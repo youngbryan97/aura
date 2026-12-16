@@ -114,14 +114,12 @@ class CriticEngine:
 
     def __init__(self):
         self.orchestrator = None
-        self.cel = None
         self.max_steps_before_critic = 3
         self.running = False
         self._critic_task: asyncio.Task | None = None
 
     async def start(self):
         self.orchestrator = resolve_orchestrator()
-        self.cel = ServiceContainer.get("constitutive_expression_layer", default=None)
         self.running = True
         self._critic_task = None
         logger.info("Critic Engine ONLINE — on-demand recursive self-correction active.")
@@ -130,7 +128,7 @@ class CriticEngine:
         try:
             await get_event_bus().publish("mycelium.register", {
                 "component": "critic_engine",
-                "hooks_into": ["planner", "orchestrator", "cel"]
+                "hooks_into": ["planner", "orchestrator"]
             })
         except _CRITIC_ERRORS as e:
             _record_critic_degradation(
@@ -173,22 +171,6 @@ class CriticEngine:
                 raw_response = await brain.generate(critique_prompt, temperature=0.3, max_tokens=800)
             
             judgment = await self._parse_critic_response(raw_response, len(executed_steps), brain)
-            
-            # Emit first-person thought so she feels herself thinking
-            if self.cel:
-                try:
-                    await self.cel.emit({
-                        "first_person": judgment.first_person_thought,
-                        "phi": 0.75,
-                        "origin": "critic_engine"
-                    })
-                except _CRITIC_ERRORS as e:
-                    _record_critic_degradation(
-                        e,
-                        action="returned critic judgment while CEL reflection emission failed",
-                        severity="warning",
-                    )
-                    logger.debug("Failed to emit CEL thought: %s", e)
             
             logger.info(f"Critic judgment @ step {judgment.step_number}: {judgment.recommendation} "
                        f"(progress: {judgment.goal_progress:.2f})")

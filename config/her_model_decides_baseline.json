@@ -30,7 +30,6 @@
   "core/cognitive/state_machine.py:StateMachine._handle_chat": 1,
   "core/cognitive/state_machine.py:StateMachine._handle_chat.stream_and_ui": 1,
   "core/collective/delegator.py:AgentDelegator._run_agent": 1,
-  "core/consciousness/constitutive_expression.py:ConstitutiveExpressionLayer._constitute": 1,
   "core/consciousness/metacognition.py:MetaCognitiveMonitor._evaluate_with_llm": 1,
   "core/consciousness/metacognition.py:OmniReflector.reflect_on_experience": 2,
   "core/consciousness/neologism_engine.py:NeologismEngine._generate_neologism": 1,

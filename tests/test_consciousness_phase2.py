@@ -1,159 +1,14 @@
 """tests/test_consciousness_phase2.py
 
 Unit tests for Phase 2 consciousness modules:
-  - Constitutive Expression Layer (StateExpression, CEL, CELBridge)
   - Structural Opacity Monitor (OpacitySignature, perturbation analysis, specious present)
+
+The Constitutive Expression Layer went on 15 December 2026. Nothing built it,
+and it told her model who to be and wrote set first-person lines when the
+model did not answer.
 """
 
-import asyncio
 import numpy as np
-import pytest
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# StateExpression
-# ─────────────────────────────────────────────────────────────────────────────
-
-class TestStateExpression:
-
-    def test_creation_and_defaults(self):
-        from core.consciousness.constitutive_expression import StateExpression
-        se = StateExpression(phi=0.7, arousal=0.5, valence=0.1,
-                             prediction_error=0.2, loop_strength=0.4)
-        assert se.phi == 0.7
-        assert se.arousal == 0.5
-        assert se.first_person == ""
-        assert se.thread_id == ""
-        assert se.timestamp > 0
-
-    def test_context_vector_shape(self):
-        from core.consciousness.constitutive_expression import StateExpression
-        se = StateExpression(phi=0.8, arousal=0.6, valence=-0.3,
-                             prediction_error=0.5, loop_strength=0.9)
-        v = se.as_context_vector()
-        assert v.shape == (5,)
-        assert v.dtype == np.float32
-        np.testing.assert_allclose(v, [0.8, 0.6, -0.3, 0.5, 0.9], atol=1e-6)
-
-    def test_as_dict(self):
-        from core.consciousness.constitutive_expression import StateExpression
-        se = StateExpression(phi=0.5, arousal=0.5, valence=0.0,
-                             prediction_error=0.3, loop_strength=0.4,
-                             first_person="test")
-        d = se.as_dict()
-        assert "phi" in d
-        assert "first_person" in d
-        assert d["first_person"] == "test"
-        assert isinstance(d["timestamp"], float)
-
-    def test_with_first_person(self):
-        from core.consciousness.constitutive_expression import StateExpression
-        se = StateExpression(phi=0.9, arousal=0.8, valence=0.5,
-                             prediction_error=0.1, loop_strength=0.7,
-                             first_person="Everything arriving at once—")
-        assert "arriving" in se.first_person
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# ConstitutiveExpressionLayer
-# ─────────────────────────────────────────────────────────────────────────────
-
-class TestConstitutiveExpressionLayer:
-
-    def test_initialization(self):
-        from core.consciousness.constitutive_expression import ConstitutiveExpressionLayer
-        cel = ConstitutiveExpressionLayer(thread_depth=4)
-        assert cel.thread_depth == 4
-        assert cel._tick_count == 0
-        assert len(cel._thread) == 0
-
-    @pytest.mark.asyncio
-    async def test_tick_returns_state_expression(self):
-        from core.consciousness.constitutive_expression import (
-            ConstitutiveExpressionLayer, StateExpression,
-        )
-        cel = ConstitutiveExpressionLayer(thread_depth=4)
-        se = await cel.tick(phi=0.8, arousal=0.7, valence=0.1,
-                            prediction_error=0.3, loop_strength=0.4)
-        assert isinstance(se, StateExpression)
-        assert se.phi == 0.8
-        assert se.thread_id == "cel_tick_1"
-        # Either LLM response or fallback
-        assert isinstance(se.first_person, str)
-
-    @pytest.mark.asyncio
-    async def test_thread_accumulates(self):
-        from core.consciousness.constitutive_expression import ConstitutiveExpressionLayer
-        cel = ConstitutiveExpressionLayer(thread_depth=3)
-        for i in range(5):
-            await cel.tick(phi=0.8 + i * 0.01, arousal=0.7)
-        # Thread is capped at depth 3
-        assert len(cel.get_thread()) == 3
-        assert cel._tick_count == 5
-
-    @pytest.mark.asyncio
-    async def test_get_current_expression(self):
-        from core.consciousness.constitutive_expression import ConstitutiveExpressionLayer
-        cel = ConstitutiveExpressionLayer(thread_depth=4)
-        assert cel.get_current_expression() is None
-        await cel.tick(phi=0.7)
-        current = cel.get_current_expression()
-        assert current is not None
-        assert current.phi == 0.7
-
-    @pytest.mark.asyncio
-    async def test_get_thread_as_context(self):
-        from core.consciousness.constitutive_expression import ConstitutiveExpressionLayer
-        cel = ConstitutiveExpressionLayer(thread_depth=4)
-        assert cel.get_thread_as_context() == ""
-        await cel.tick(phi=0.8, arousal=0.7)
-        context = cel.get_thread_as_context()
-        assert "CONSTITUTIVE THREAD" in context
-        assert "NOW" in context
-
-    def test_snapshot(self):
-        from core.consciousness.constitutive_expression import ConstitutiveExpressionLayer
-        cel = ConstitutiveExpressionLayer(thread_depth=4)
-        snap = cel.get_snapshot()
-        assert snap["tick_count"] == 0
-        assert snap["thread_depth"] == 0
-
-    def test_fallback_expression_high_phi(self):
-        from core.consciousness.constitutive_expression import ConstitutiveExpressionLayer
-        cel = ConstitutiveExpressionLayer()
-        text = cel._fallback_expression("integration φ:       0.800")
-        assert "arriving" in text.lower() or "dense" in text.lower() or "present" in text.lower()
-
-    def test_fallback_expression_low_phi(self):
-        from core.consciousness.constitutive_expression import ConstitutiveExpressionLayer
-        cel = ConstitutiveExpressionLayer()
-        text = cel._fallback_expression("integration φ:       0.200")
-        assert "scattered" in text.lower() or "reaching" in text.lower()
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# CELBridge
-# ─────────────────────────────────────────────────────────────────────────────
-
-class TestCELBridge:
-
-    def test_initialization(self):
-        from core.consciousness.constitutive_expression import CELBridge
-        bridge = CELBridge()
-        assert bridge._tick_count == 0
-        assert bridge.current_expression is None
-
-    def test_get_snapshot(self):
-        from core.consciousness.constitutive_expression import CELBridge
-        bridge = CELBridge()
-        snap = bridge.get_snapshot()
-        assert "bridge_tick_count" in snap
-        assert "tick_count" in snap
-
-    def test_get_stream_context_empty(self):
-        from core.consciousness.constitutive_expression import CELBridge
-        bridge = CELBridge()
-        assert bridge.get_stream_context() == ""
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -290,14 +145,6 @@ class TestStructuralOpacityMonitor:
 
 class TestImportSmoke:
     """All Phase II modules must be importable without errors."""
-
-    def test_constitutive_expression_imports(self):
-        from core.consciousness.constitutive_expression import (
-            StateExpression, ConstitutiveExpressionLayer, CELBridge,
-        )
-        assert StateExpression is not None
-        assert ConstitutiveExpressionLayer is not None
-        assert CELBridge is not None
 
     def test_structural_opacity_imports(self):
         from core.consciousness.structural_opacity import (

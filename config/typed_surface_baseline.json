@@ -1,6 +1,6 @@
 {
  "description": "Production modules that do not annotate every parameter and every return. This list may only SHRINK: tools/check_typed_surface.py fails on any unannotated module not listed here and refuses to add one.",
- "count": 1071,
+ "count": 1069,
  "untyped_modules": [
   "core/actuators/actuator_registry.py",
   "core/actuators/authority.py",
@@ -241,7 +241,6 @@
   "core/consciousness/closed_loop.py",
   "core/consciousness/conscious_core.py",
   "core/consciousness/consciousness_bridge.py",
-  "core/consciousness/constitutive_expression.py",
   "core/consciousness/contract.py",
   "core/consciousness/controlled_chaos.py",
   "core/consciousness/coordinator.py",
@@ -300,7 +299,6 @@
   "core/consciousness/predictive_hierarchy.py",
   "core/consciousness/qualia_synthesizer.py",
   "core/consciousness/quantum_entropy.py",
-  "core/consciousness/reasoning_queue.py",
   "core/consciousness/resource_stakes.py",
   "core/consciousness/self_awareness.py",
   "core/consciousness/self_prediction.py",

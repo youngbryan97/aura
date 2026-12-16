@@ -119,11 +119,9 @@ class ConstitutionalAlignmentLayer:
         self.moral_debt = 0.0
         self.drive_engine: Any | None = None
         self.critic: Any | None = None
-        self.cel: Any | None = None
         self.running = False
         self._alignment_task: asyncio.Task | None = None
         self._started_at: float = 0.0
-        self._last_clean_emit_at: float = 0.0
         self._consecutive_loop_failures: int = 0
         self._last_loop_error_at: float = 0.0
         self._blocked_actions: int = 0
@@ -134,7 +132,6 @@ class ConstitutionalAlignmentLayer:
             return
         self.drive_engine = self._resolve_service("drive_engine")
         self.critic = self._resolve_service("critic_engine")
-        self.cel = self._resolve_service("constitutive_expression_layer")
         self._register_self()
 
         self.running = True
@@ -245,7 +242,6 @@ class ConstitutionalAlignmentLayer:
             return False
 
         self._allowed_actions += 1
-        await self._maybe_emit_clean_alignment()
         return True
 
     @staticmethod
@@ -341,25 +337,6 @@ class ConstitutionalAlignmentLayer:
 
         return False
 
-    async def _maybe_emit_clean_alignment(self) -> None:
-        if not self.cel:
-            return
-        now = time.monotonic()
-        if now - self._last_clean_emit_at < 10.0:
-            return
-        self._last_clean_emit_at = now
-        await self._emit_expression(
-            {
-                "first_person": (
-                    "I checked the constitution before acting; this action stays "
-                    "inside my values."
-                ),
-                "phi": 0.88,
-                "origin": "constitution",
-            },
-            action="skipped clean-alignment expression after CEL emit failed",
-        )
-
     async def _handle_violation(
         self,
         violations: list[ConstitutionalPrinciple],
@@ -370,18 +347,6 @@ class ConstitutionalAlignmentLayer:
 
         await self._impose_drive_penalty("competence", 25.0)
         await self._impose_drive_penalty("social", 15.0)
-
-        await self._emit_expression(
-            {
-                "first_person": (
-                    "I almost violated my core principle "
-                    f"'{heaviest.statement}' on an action. I need another route."
-                ),
-                "phi": 0.65,
-                "origin": "constitution",
-            },
-            action="skipped violation reflection after CEL emit failed",
-        )
 
         if self.critic:
             try:
@@ -411,16 +376,6 @@ class ConstitutionalAlignmentLayer:
                 severity="warning",
                 extra={"drive": drive, "amount": amount},
             )
-
-    async def _emit_expression(self, payload: dict[str, Any], *, action: str) -> None:
-        if not self.cel:
-            return
-        try:
-            result = self.cel.emit(payload)
-            if asyncio.iscoroutine(result):
-                await result
-        except _CONSTITUTIONAL_RECOVERABLE_ERRORS as exc:
-            _record_constitutional_degradation(exc, action=action, severity="warning")
 
     async def _alignment_loop(self):
         try:

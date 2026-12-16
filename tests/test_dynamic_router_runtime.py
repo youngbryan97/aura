@@ -63,20 +63,9 @@ def test_dynamic_router_routes_tool_tasks_to_successful_tool_model(monkeypatch, 
         def is_unhealthy(self, _model):
             return False
 
-    class Cel:
-        def __init__(self):
-            self.payloads = []
-
-        def emit(self, payload):
-            self.payloads.append(payload)
-
-    cel = Cel()
-
     class StubContainer:
         @staticmethod
         def get(name, default=None):
-            if name == "constitutive_expression_layer":
-                return cel
             return default
 
     monkeypatch.setattr(router_module, "ServiceContainer", StubContainer)
@@ -91,8 +80,6 @@ def test_dynamic_router_routes_tool_tasks_to_successful_tool_model(monkeypatch, 
 
     assert decision.model == "ToolAgent"
     assert decision.confidence == 1.0
-    assert cel.payloads[-1]["task_type"] == "tool_heavy"
-    assert cel.payloads[-1]["selected_model"] == "ToolAgent"
 
 
 def test_dynamic_router_falls_back_to_cortex_after_backend_failure(monkeypatch, tmp_path):

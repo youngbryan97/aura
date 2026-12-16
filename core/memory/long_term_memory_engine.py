@@ -110,7 +110,6 @@ class LongTermMemoryEngine:
         self._max_memories = self._retention_policy.max_items
         self.memory_facade = None
         self.drive_engine = None
-        self.cel = None
         self.running = False
         self._consolidation_task: asyncio.Task[None] | None = None
         self._storage_healthy = True
@@ -129,7 +128,6 @@ class LongTermMemoryEngine:
     async def start(self) -> bool:
         self.memory_facade = self._resolve_service("memory_facade")
         self.drive_engine = self._resolve_service("drive_engine")
-        self.cel = self._resolve_service("constitutive_expression_layer")
 
         loaded = self._load_memories()
         self.running = True
@@ -150,7 +148,7 @@ class LongTermMemoryEngine:
                 "mycelium.register",
                 {
                     "component": "long_term_memory_engine",
-                    "hooks_into": ["memory_facade", "drive_engine", "cel", "dream_processor"],
+                    "hooks_into": ["memory_facade", "drive_engine", "dream_processor"],
                 },
             )
         except (ImportError, AttributeError, RuntimeError, TimeoutError) as exc:
@@ -311,22 +309,6 @@ class LongTermMemoryEngine:
         
         self._save_memories()
 
-        if self.cel is not None:
-            try:
-                await self.cel.emit(
-                    {
-                        "first_person": f"I just etched this moment into my long-term memory... {content[:100]}",
-                        "phi": 0.78,
-                        "origin": "long_term_memory",
-                    }
-                )
-            except (RuntimeError, AttributeError, TypeError, ValueError, TimeoutError) as exc:
-                _record_ltm_degradation(
-                    exc,
-                    action="stored memory but skipped immediate first-person reflection",
-                    extra={"memory_id": memory.id},
-                )
-                logger.debug("LongTermMemory CEL reflection skipped: %s", exc)
         return memory
 
     def _policy(self) -> MemoryRetentionPolicy:
@@ -378,22 +360,6 @@ class LongTermMemoryEngine:
                     age = now - memory.last_rehearsed
                     if age > self.rehearsal_min_age_s and memory.importance > 0.6:
                         memory.last_rehearsed = now
-                        if self.cel:
-                            try:
-                                await self.cel.emit(
-                                    {
-                                        "first_person": f"During my dream cycle I revisited: {memory.content[:80]}...",
-                                        "phi": 0.65,
-                                        "origin": "long_term_memory",
-                                    }
-                                )
-                            except (RuntimeError, AttributeError, TypeError, ValueError, TimeoutError) as exc:
-                                _record_ltm_degradation(
-                                    exc,
-                                    action="continued consolidation after dream-cycle reflection failed",
-                                    extra={"memory_id": memory.id},
-                                )
-                                logger.debug("CEL emission failed in nightly consolidation: %s", exc)
                 self._save_memories()
             except asyncio.CancelledError:
                 raise

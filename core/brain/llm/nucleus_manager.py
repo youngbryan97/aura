@@ -40,7 +40,6 @@ from .provider import LLMProvider
 logger = logging.getLogger("LLM.Nucleus")
 
 _CONSTITUTIVE_ORIGINS = frozenset({
-    "constitutive_expression",
     "drive_controller",
     "affect_engine",
     "autonomy_guardian",

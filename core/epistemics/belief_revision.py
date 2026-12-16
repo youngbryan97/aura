@@ -227,7 +227,7 @@ class BeliefRevisionEngine:
                         "mycelium.register",
                         {
                             "component": "belief_revision_engine",
-                            "hooks_into": ["memory", "drive_engine", "cel", "self_model"],
+                            "hooks_into": ["memory", "drive_engine", "self_model"],
                         },
                     )
                     event_registered = True

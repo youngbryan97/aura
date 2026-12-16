@@ -362,40 +362,6 @@ class DynamicRouter:
             first_person_thought=thought,
         )
 
-        # Emit to CEL so she feels the decision
-        cel = None
-        try:
-            cel = ServiceContainer.get("constitutive_expression_layer", default=None)
-        except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
-            _emit_router_fault(
-                exc,
-                action="continued route without constitutive expression emission",
-                severity="warning",
-                stage="route.cel_lookup",
-            )
-        if cel:
-            try:
-                await _maybe_await(
-                    cel.emit(
-                        {
-                            "first_person": thought,
-                            "phi": confidence,
-                            "origin": "dynamic_router",
-                            "task_type": task_type,
-                            "selected_model": best_model,
-                        }
-                    )
-                )
-            except (RuntimeError, AttributeError, TypeError, ValueError) as _e:
-                _emit_router_fault(
-                    _e,
-                    action="continued route after constitutive expression emission failed",
-                    severity="warning",
-                    stage="route.cel_emit",
-                    extra={"model": best_model, "task_type": task_type},
-                )
-                logger.debug("Dynamic router CEL emission failed: %s", _e)
-
         logger.debug("DynamicRouter -> %s | confidence %s", best_model, f"{confidence:.2f}")
         return decision
 
