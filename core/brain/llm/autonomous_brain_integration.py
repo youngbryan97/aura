@@ -270,9 +270,9 @@ def _endpoint_is_usable(endpoint: Any) -> bool:
     client = getattr(endpoint, "client", None)
     if client is None:
         return False
-    return callable(getattr(client, "think", None)) or callable(
-        getattr(client, "think_and_act", None)
-    )
+    # The ways the router reaches a client (HealthAwareLLMRouter._transport_carries_messages). Until 16 December this
+    # asked for think or a tool loop; the MLX client has neither, and answers through generate_text_async.
+    return any(callable(getattr(client, way, None)) for way in ("think", "call", "generate_text_async", "generate"))
 
 
 def _peek_endpoint_health(router, name: str) -> bool:
@@ -312,25 +312,16 @@ NOTHING_CAN_ANSWER = "My primary neural links are currently offline. I'm operati
 class ReflexClient:
     """What is registered as a model where there is none: it gives no answer.
 
-    It gave ``NOTHING_CAN_ANSWER`` as one until 30 November 2026, to whatever her code asked."""
+    It gave ``NOTHING_CAN_ANSWER`` as one until 30 November 2026, to whatever her code asked. Until 16 December its
+    stream gave "My cognitive pathways are stalled. Re-establishing primary links...", and a tool loop nothing called
+    was given a paragraph in her voice; it streams nothing now."""
     async def think(self, prompt: str, **kwargs) -> str:
         return ""
-    
-    async def think_and_act(self, objective: str, system_prompt: str, **kwargs) -> dict[str, Any]:
-        return {
-            "content": "My higher-level reasoning centers are in a refractory state. I can hear you, but I cannot currently access my deep knowledge or tools.",
-            "confidence": 0.1,
-            "reasoning": ["Emergency reflex circuit activated."]
-        }
-    
+
     async def generate_text_stream_async(self, prompt: str, **kwargs):
-        yield "My cognitive"
-        yield " pathways"
-        yield " are"
-        yield " stalled"
-        yield ". Re-establishing"
-        yield " primary"
-        yield " links..."
+        return
+        yield
+
 
 class AutonomousCognitiveEngine:
     # Error cooldown: only log at ERROR level once per 60s (CROSSWIRE-06: use instance vars)

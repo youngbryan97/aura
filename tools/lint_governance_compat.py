@@ -27,7 +27,6 @@ ALLOW_LIST = {
     "core/autonomy/behavior_controller.py",
     "core/autonomy/proactive_presence.py",
     "core/autonomy/research_cycle.py",
-    "core/brain/llm/local_agent_client.py",
     "core/cognitive/state_machine.py",
     "core/collective/delegator.py",
     "core/coordinators/cognitive_coordinator.py",

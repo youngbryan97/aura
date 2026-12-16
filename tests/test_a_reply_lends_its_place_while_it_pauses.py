@@ -386,19 +386,3 @@ def test_whatever_is_asked_cancelled_and_forced_there_is_one_generation_and_it_i
     assert her.most == 1 and her.gate.taken > 0
 
 
-def test_the_pause_between_her_steps_lends_it(her, monkeypatch):
-    """The pause itself, as her tool loop makes it, with the part of her she turns to asking her model."""
-    from core.brain.llm import pausing_between_steps as pausing
-
-    class Course:
-        async def after(self, step, done, brought_back, *, has_s):
-            came = await _ask(her, "the engine's form")
-            return ("counting", {"ok": True, "summary": came["text"]})
-
-    async def pause():
-        return await pausing.what_came_between(Course(), "a step", True, "it", write_by=time.monotonic() + 100.0,
-                                               longest_pass_s=10.0, serialize=lambda _name, what: str(what))
-
-    aside = asyncio.run(_reply(her, pause))["came"]
-    assert aside is not None and "answered the engine's form" in aside.call["result"]
-    assert her.ran == ["the engine's form"] and her.most == 1 and her.gate.free

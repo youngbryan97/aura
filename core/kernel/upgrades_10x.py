@@ -445,7 +445,6 @@ class GodModeToolPhase(Phase):
     1. Use pre-matched skills from CognitiveRoutingPhase (pattern match, zero LLM cost)
     2. Resolve remaining candidates through the capability catalogue
     3. Execute via CapabilityEngine
-    4. For requests that need multi-step reasoning, delegate to think_and_act()
     """
 
     def __init__(self, kernel: AuraKernel):

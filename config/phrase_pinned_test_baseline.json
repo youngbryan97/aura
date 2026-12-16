@@ -1,5 +1,5 @@
 {
-  "total": 250,
+  "total": 248,
   "files": 115,
   "by_file": {
     "tests/conversation/test_choice_consistency.py": 2,
@@ -49,7 +49,7 @@
     "tests/test_deferred_shard_is_not_a_failure.py": 1,
     "tests/test_distinct_keys_are_not_distinct_actors.py": 19,
     "tests/test_enterprise_hardening_fixes.py": 3,
-    "tests/test_failopen_batch_execution.py": 11,
+    "tests/test_failopen_batch_execution.py": 9,
     "tests/test_failopen_initiative_and_recovery.py": 2,
     "tests/test_false_memory_provenance.py": 2,
     "tests/test_files_attached_to_a_message_are_read_into_the_turn.py": 2,

@@ -93,11 +93,6 @@
       "complexity": 97,
       "returns": 25
     },
-    "core/brain/llm/local_agent_client.py::LocalAgentClient.think_and_act": {
-      "lines": 423,
-      "complexity": 40,
-      "returns": 7
-    },
     "core/brain/llm/mlx_latent_reasoning.py::_ReasonsInLatentSpace.latent_reason_async": {
       "lines": 630,
       "complexity": 136,

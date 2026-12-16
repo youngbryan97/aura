@@ -299,6 +299,3 @@ class FunctionCallingAdapter:
             record_degradation("function_calling_adapter", e)
             logger.error("Tool execution failed: %s", e)
             return f"Error: {_safe_error('tool execution failed', e)}"
-
-
-# Logic to be used in LocalAgentClient

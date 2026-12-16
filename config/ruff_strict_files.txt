@@ -333,7 +333,6 @@ core/brain/llm/latent_cortex/worker_handler.py
 core/brain/llm/latent_cortex/worker_origin.py
 core/brain/llm/latent_cortex/worker_origin_legacy.py
 core/brain/llm/llm_router.py
-core/brain/llm/local_agent_client.py
 core/brain/llm/local_code_model.py
 core/brain/llm/mlx_client.py
 core/brain/llm/mlx_vision_client.py
@@ -2830,7 +2829,6 @@ tests/test_llm_tool_selection_runtime.py
 tests/test_load_stress.py
 tests/test_load_threshold_is_derived.py
 tests/test_loaded_source_drift.py
-tests/test_local_agent_client_recovery.py
 tests/test_local_brain_reports_what_it_can_actually_do.py
 tests/test_local_code_model_contract.py
 tests/test_local_code_model_lane.py
@@ -3276,7 +3274,6 @@ tests/test_reliability_hardening.py
 tests/test_reminders_exist_after_she_says_so.py
 tests/test_remote_model_configuration_removed.py
 tests/test_repair_import_policy.py
-tests/test_repairing_ambiguity_into_authority.py
 tests/test_repeated_status_is_named.py
 tests/test_replay_does_not_duplicate_writes.py
 tests/test_replay_verified_recurrent_policy_states.py
@@ -3750,11 +3747,9 @@ tests/test_token_sentinel_cp126.py
 tests/test_tool_call_survives_its_stop_sequence.py
 tests/test_tool_executor_hardening.py
 tests/test_tool_failure_always_states_a_cause.py
-tests/test_tool_generation_is_unsteered.py
 tests/test_tool_handoff_is_not_search_only.py
 tests/test_tool_handoff_ungrounded_answer.py
 tests/test_tool_orchestrator_runtime_contract.py
-tests/test_tool_protocol_falls_back.py
 tests/test_tool_registry_rules.py
 tests/test_tool_result_contracts.py
 tests/test_tool_rules.py

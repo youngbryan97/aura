@@ -1,11 +1,9 @@
 """The pass of her tool loop that writes the answer cannot open a tool call, and any other pass can."""
 from __future__ import annotations
 
-import asyncio
 
 import pytest
 
-from core.brain.llm.mlx_client import MLXLocalClient
 from core.brain.llm.no_call_on_this_pass import install, no_call, tokens_that_open_a_call
 
 mx = pytest.importorskip("mlx.core")
@@ -43,23 +41,6 @@ def test_only_a_pass_that_writes_is_held():
     free: list = []
     assert install(_Tokenizer(), {"writes_no_call": False}, free) is False and free == []
     assert install(_Tokenizer(), {}, free) is False and free == []
-
-
-def test_her_loop_says_which_pass_writes(monkeypatch):
-    client = MLXLocalClient.__new__(MLXLocalClient)
-    client.max_tokens = 512
-    told: list = []
-
-    async def generate(_prompt, **kwargs):
-        told.append(kwargs.get("writes_no_call"))
-        return '```json\n{"tool": "look", "args": {}}\n```' if len(told) < 3 else "There are three."
-
-    monkeypatch.setattr(client, "generate_text_async", generate, raising=False)
-    monkeypatch.setattr(client, "get_last_surface_control_receipt", dict, raising=False)
-    # It takes something, so each pass asks her model for the call: one that takes nothing her steps make themselves.
-    tools = {"look": {"description": "Look.", "parameters": {"type": "object", "properties": {"at": {"type": "string"}}}}}
-    asyncio.run(client.think_and_act("How many?", "", tools=tools, max_turns=3))
-    assert told == [False, False, True]
 
 
 @pytest.mark.parametrize(("job", "held"), [

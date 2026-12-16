@@ -78,27 +78,3 @@ def test_a_plain_result_is_untouched() -> None:
     assert _what_a_tool_returned({"content": "hello"}) == "hello"
 
 
-def test_the_receipt_carries_the_result_itself() -> None:
-    """The recorder reads the result, not the string built for the model."""
-    from core.brain.llm import mlx_client
-
-    recorded: dict[str, object] = {}
-
-    def _capture(name, **fields):
-        recorded["name"] = name
-        recorded.update(fields)
-
-    import core.conversation.surface_disposition as surface
-
-    original = surface.record_tool_receipt
-    surface.record_tool_receipt = _capture
-    try:
-        mlx_client._record_tool_receipt_for_this_turn(
-            "file_operation", {"path": "CLAUDE.md"}, _A_FILE_READ, _envelope()
-        )
-    finally:
-        surface.record_tool_receipt = original
-
-    observed = str(recorded.get("observed_content") or "")
-    assert _RULE in observed
-    assert "authority_closure" not in observed

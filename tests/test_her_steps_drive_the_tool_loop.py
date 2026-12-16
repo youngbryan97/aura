@@ -5,8 +5,6 @@ Handed every tool a turn offered, her model chose which to call, with what, in w
 """
 from __future__ import annotations
 
-import asyncio
-import json
 
 import pytest
 
@@ -89,42 +87,6 @@ def test_a_call_with_an_unconfirmed_effect_cannot_be_repeated_or_unlock_dependen
     assert set(steps.let_go()) == {"find", "change"}
 
 
-def test_each_pass_offers_her_model_her_step_alone_and_a_call_to_another_is_not_run(monkeypatch) -> None:
-    from core.brain.llm.mlx_client import MLXLocalClient
-    from core.container import ServiceContainer
-
-    ran: list[str] = []
-    offered: list[list[str]] = []
-
-    class Engine:
-        async def execute(self, name, args, context=None, **_kwargs):
-            ran.append(name)
-            return {"ok": True, "result": name}
-
-    async def her_model(*_args, tools=None, writes_no_call=False, messages=None, **_kwargs):
-        # What the pass offers, by either protocol: native definitions, or the block in the system message.
-        system = str((messages or [{}])[0].get("content") or "")
-        offered.append(sorted(t.get("function", t).get("name", "") for t in (tools or []))
-                       or sorted(name for name in TOOLS if f"• {name}:" in system))
-        if writes_no_call:
-            return "All done."
-        # Her model would rather jump to the check every time.
-        return "```json\n" + json.dumps({"tool": "check", "args": {}}) + "\n```"
-
-    monkeypatch.setattr(ServiceContainer, "get", staticmethod(
-        lambda name, default=None: Engine() if name == "capability_engine" else default))
-    client = MLXLocalClient.__new__(MLXLocalClient)
-    client.max_tokens, client.model_path, client.generate_text_async = 512, "her-cortex", her_model
-    out = asyncio.run(client.think_and_act("make it right", "", tools=TOOLS, max_turns=8,
-                                           her_plan=["find", "change", "check"], her_needs={"check": "change"}))
-    # Every pass offered one tool, hers; the check her model kept asking for was never run before its turn, and,
-    # with the change never made, never at all.
-    assert all(len(names) <= 1 for names in offered), offered
-    assert offered[0] == ["find"]
-    assert "check" not in ran
-    assert out["content"] in ("", "All done.")
-
-
 def test_steps_let_go_in_this_piece_of_work_are_not_offered_again() -> None:
     steps = HerSteps.for_loop(TOOLS, "make it right", let_go=["find"])
     assert steps.next() == "change"
@@ -145,64 +107,3 @@ def test_a_tool_return_cannot_establish_an_effect_without_readback():
     assert _tool_turn_outcome("received a result") == "unknown"
 
 
-def test_an_unconfirmed_tool_effect_leaves_only_the_answer_pass(monkeypatch):
-    from core.brain.llm.mlx_client import MLXLocalClient, _tool_turn_outcome
-    from core.container import ServiceContainer
-
-    calls = []
-    result = {"ok": True, "manual_reconciliation_required": True, "summary": "Unable to verify the effect"}
-
-    class Engine:
-        async def execute(self, name, args, context=None, **kwargs):
-            calls.append(name)
-            return result
-
-    async def voice(*args, writes_no_call=False, messages=None, **kwargs):
-        assert writes_no_call
-        outcome = json.loads(next(turn["content"] for turn in messages if turn["role"] == "tool"))
-        assert outcome["ok"] is False and outcome["manual_reconciliation_required"] is True
-        return "I couldn't confirm the change."
-
-    monkeypatch.setattr(ServiceContainer, "get", staticmethod(
-        lambda name, default=None: Engine() if name == "capability_engine" else default))
-    client = MLXLocalClient.__new__(MLXLocalClient)
-    client.max_tokens, client.model_path, client.generate_text_async = 512, "her-cortex", voice
-    tools = {"update": TOOLS["check"], "another": TOOLS["check"]}
-    answer = asyncio.run(client.think_and_act("Update the record", "", tools=tools, max_turns=5,
-                                             her_plan=["update", "another"]))
-
-    assert calls == ["update"]
-    assert answer["content"] == "I couldn't confirm the change."
-    assert answer["tool_calls"][0]["ok"] is False
-    assert result["ok"] is True, "the raw executor receipt stays intact"
-    assert _tool_turn_outcome(result) == "unknown:effect_requires_reconciliation"
-
-
-def test_a_step_that_takes_nothing_is_called_by_her_steps_without_asking_her_model(monkeypatch) -> None:
-    """LIVE 28 November 2026, 00:4x: her model wrote no call for how_i_am_running, which takes nothing, and the step was
-    let go."""
-    from core.brain.llm.mlx_client import MLXLocalClient, _takes_anything
-    from core.container import ServiceContainer
-
-    tools = {"how": {"description": "how she is running", "parameters": {"type": "object", "properties": {}, "required": []}},
-             "find": TOOLS["find"]}
-    ran: list[tuple[str, dict]] = []
-    asked: list[list[str]] = []
-
-    class Engine:
-        async def execute(self, name, args, context=None, **_kwargs):
-            ran.append((name, dict(args)))
-            return {"ok": True, "result": name}
-
-    async def her_model(*_args, tools=None, writes_no_call=False, messages=None, **_kwargs):
-        system = str((messages or [{}])[0].get("content") or "")
-        asked.append(sorted(t.get("function", t).get("name", "") for t in (tools or [])) or sorted(n for n in ("how", "find") if f"• {n}:" in system))
-        return "All done." if writes_no_call else "I would rather say what I think."
-
-    monkeypatch.setattr(ServiceContainer, "get", staticmethod(lambda name, default=None: Engine() if name == "capability_engine" else default))
-    client = MLXLocalClient.__new__(MLXLocalClient)
-    client.max_tokens, client.model_path, client.generate_text_async = 512, "her-cortex", her_model
-    asyncio.run(client.think_and_act("how am I", "", tools=tools, max_turns=6, her_plan=["how", "find"]))
-    assert ran[0] == ("how", {}), "her steps made the call"
-    assert ["how"] not in asked, "her model was not asked to write a call that takes nothing"
-    assert not _takes_anything(tools["how"]) and _takes_anything(tools["find"]) and _takes_anything({"description": "unread"})

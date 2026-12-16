@@ -8,9 +8,7 @@ a 400, and told the person about the failure before giving the answer.
 
 from __future__ import annotations
 
-import inspect
-
-from core.brain.llm.mlx_client import MLXLocalClient, _tool_loop_evidence_messages
+from core.brain.llm.mlx_client import _tool_loop_evidence_messages
 from core.utils.injected_blocks import is_stamped_grounding
 
 
@@ -62,10 +60,6 @@ def test_a_large_document_is_bounded() -> None:
         ]
     )
     assert sum(len(m["content"]) for m in carried) <= _TOOL_LOOP_EVIDENCE_CHARS
-
-
-def test_the_loop_accepts_evidence() -> None:
-    assert "evidence" in inspect.signature(MLXLocalClient.think_and_act).parameters
 
 
 def test_the_reply_writer_receives_the_runtime_calls_after_the_request() -> None:

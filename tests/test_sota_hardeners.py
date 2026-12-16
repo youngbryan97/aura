@@ -1,73 +1,14 @@
 import pytest
 import time
-import json
 from pydantic import BaseModel, Field
 from typing import Optional, List, Dict
 
 # Import the code to test
-from core.brain.llm.local_agent_client import LocalAgentClient
 from core.capability_engine import SkillMetadata, _coerce_and_harmonize_params
 from research.protocols.resource_quotas import ComputeGovernor, QuotaExceededError
 
 
-class StreamingLocalAgentClientProbe(LocalAgentClient):
-    def generate_stream(self, *args, **kwargs):
-        return iter(())
-
-
 # 1. TEST REACT PARSER & JSON RECONSTRUCTION
-def test_parse_tool_call_robustness():
-    client = StreamingLocalAgentClientProbe()
-
-    # Case A: truncated JSON is NOT completed into an executable call.
-    # This used to assert the opposite — that missing braces were appended
-    # until the fragment parsed. Repairing ambiguity is fine for data; a tool
-    # call is authority, and an attacker-shaped fragment must not be finished
-    # into a valid one on the model's behalf.
-    raw_truncated = '{"tool": "web_search", "args": {"query": "Aura AGI"'
-    assert client._parse_tool_call(raw_truncated) is None
-
-    # Case B: JSON wrapped in markdown fences and markdown preambles
-    raw_markdown = """
-Here is the tool call you requested:
-```json
-{
-  "tool": "file_operation",
-  "args": {
-    "path": "test.txt",
-    "content": "Aura is online."
-  }
-}
-```
-Let me know if you need anything else!
-"""
-    parsed = client._parse_tool_call(raw_markdown)
-    assert parsed is not None
-    assert parsed.get("tool") == "file_operation"
-    assert parsed.get("args", {}).get("path") == "test.txt"
-
-    # Case C: Hallucinated double nested keys (flattening check)
-    raw_nested = {
-        "tool": "web_search",
-        "params": {
-            "params": {
-                "query": "Aura flagship project"
-            }
-        }
-    }
-    parsed = client._parse_tool_call(json.dumps(raw_nested))
-    assert parsed is not None
-    assert parsed.get("tool") == "web_search"
-    # Unnesting should flatten the nested params to single level args
-    assert parsed.get("args", {}).get("query") == "Aura flagship project"
-
-    # Case D: single-quoted, trailing-comma pseudo-JSON is refused.
-    # Accepting it means accepting a second grammar in the authority path, and
-    # a quote-conversion step is a repair. The contract asks for one JSON
-    # object; models produce one when asked, and the cost of refusing is a
-    # wasted turn rather than a dispatch nobody authorized.
-    raw_single_quotes = "{'tool': 'speak', 'args': {'text': 'Hello world',},}"
-    assert client._parse_tool_call(raw_single_quotes) is None
 
 
 # 2. TEST PARAMETER COERCION & SCHEMA HARMONIZATION

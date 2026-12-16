@@ -59,7 +59,7 @@
     "core.world.source_reliability",
     "core.world.timeline_engine"
   ],
-  "test_only_count": 254,
+  "test_only_count": 253,
   "test_only": [
     "core.adaptation.meta_learner",
     "core.adaptation.safe_optimizer",
@@ -89,7 +89,6 @@
     "core.brain.llm.fallback_client",
     "core.brain.llm.latent_cortex.journal_witness",
     "core.brain.llm.latent_cortex.learned_halting_bridge",
-    "core.brain.llm.local_agent_client",
     "core.brain.llm.model_runtime_roles_for_tests",
     "core.brain.llm.provider_contract",
     "core.brain.llm.retired_external_runtime",

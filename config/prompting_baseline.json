@@ -236,10 +236,6 @@
    "characters": 2085,
    "strings": 1
   },
-  "core/brain/llm/local_agent_client.py": {
-   "characters": 1253,
-   "strings": 4
-  },
   "core/brain/llm/mlx_worker.py": {
    "characters": 1861,
    "strings": 7
@@ -909,5 +905,5 @@
    "strings": 1
   }
  },
- "total_characters": 156452
+ "total_characters": 134035
 }

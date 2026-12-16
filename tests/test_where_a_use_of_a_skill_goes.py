@@ -601,27 +601,6 @@ def test_one_whose_place_was_changed_where_it_is_kept_is_not_the_act_he_is_shown
 # ── between her steps ───────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(("surface", "person", "waits", "theirs"), [
-    ("owner", "the owner", True, False),
-    ("", "", False, False),                   # something of her own
-    ("owner", "the owner", False, False),
-    ("", "", True, True),                     # somebody waits, and it is not known who
-    ("paired_device", "a device", True, True),
-    ("paired_device", "a device", False, True),
-    ("owner", "", True, True),
-])
-def test_whose_a_loop_of_hers_is_is_told_where_it_is_begun(surface, person, waits, theirs):
-    from core.brain.llm.pausing_between_steps import in_steps
-    from core.memory.what_she_was_asked_to_keep import THE_PERSON, THEIR_SURFACE
-
-    on, who = THEIR_SURFACE.set(surface), THE_PERSON.set(person)
-    try:
-        assert in_steps("x", {"a_person_is_waiting": waits}).for_somebody_else is theirs
-    finally:
-        THEIR_SURFACE.reset(on)
-        THE_PERSON.reset(who)
-
-
 def test_between_her_steps_any_part_of_her_is_hers_to_turn_to_but_for_somebody_else(monkeypatch):
     from core.agency import between_her_steps as between
     from core.agency import in_the_middle_of_something as middle

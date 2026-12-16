@@ -397,19 +397,6 @@ def test_her_tools_say_their_limits_as_they_are():
     assert her_draft.CheckDraftSkill.timeout_seconds > her_draft.CHECK_SECONDS
 
 
-def test_her_loop_on_her_own_goal_is_background_work_and_never_given_written_rules():
-    import inspect
-    import re
-
-    from core.brain.llm import mlx_client
-
-    assert mlx_client._how_the_loop_generates({}) == {}
-    assert mlx_client._how_the_loop_generates({"work_in_background": True, "origin": work.ORIGIN}) == {
-        "origin": work.ORIGIN, "is_background": True}
-    source = inspect.getsource(mlx_client.MLXLocalClient.think_and_act)
-    assert re.search(r'if native_tools and tools and kwargs\.get\("native_tools_only"\):\n\s+# Tools offered', source)
-
-
 def test_a_file_she_names_that_is_not_there_is_answered_with_where_that_name_is(her_source):
     """LIVE 10 November 2026: her goal pass asked for core/governance/permission_model.py, which is in
     core/capabilities, and it came back as a skill error, a warning in her stream and a surprise of 1.00."""

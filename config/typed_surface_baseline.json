@@ -1,6 +1,6 @@
 {
  "description": "Production modules that do not annotate every parameter and every return. This list may only SHRINK: tools/check_typed_surface.py fails on any unannotated module not listed here and refuses to add one.",
- "count": 1069,
+ "count": 1068,
  "untyped_modules": [
   "core/actuators/actuator_registry.py",
   "core/actuators/authority.py",
@@ -164,7 +164,6 @@
   "core/brain/llm/latent_cortex/workspace.py",
   "core/brain/llm/lazarus_brainstem.py",
   "core/brain/llm/llm_router.py",
-  "core/brain/llm/local_agent_client.py",
   "core/brain/llm/mlx_client.py",
   "core/brain/llm/mlx_vision_worker.py",
   "core/brain/llm/mlx_worker.py",

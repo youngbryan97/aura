@@ -74,12 +74,11 @@ def test_a_turn_that_calls_nothing_is_still_capped() -> None:
     assert _granted({"max_tokens": 2048}) == 399
 
 
-def test_the_loop_declares_what_it_may_call_either_way() -> None:
+def test_what_it_may_call_never_reaches_the_worker() -> None:
+    # The tool loop that set the field went with F25; whatever sets it now, the worker never sees it.
     from pathlib import Path
 
     body = Path("core/brain/llm/mlx_client.py").read_text()
-    assert "tool_budget_definitions=template_tools or None" in body
-    # And it never reaches the worker.
     assert 'kwargs.pop("tool_budget_definitions", None)' in body
 
 
