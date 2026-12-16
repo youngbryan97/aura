@@ -3717,3 +3717,23 @@ runtime database, migration preserved the user’s record. The first cycle
 retained the autonomous proof and skipped 548 recorded refutations.
 The next cycle evaluated zero new candidates. SQLite integrity passed.
 The replay used the archive alone, with belief writes disabled.
+
+### Composition under an observed correspondence
+
+The finite abstraction transfer worker can now compare two ordered programs
+in their respective action vocabularies. A transfer first checks every
+primitive transition against the retained source classes. The composition
+check then compares the availability and final behavior class of each
+complete program from every corresponding start. Unequal action sequences
+can have the same effect. Reversing two operations can instead produce a
+counterexample with the start and the two resulting classes. Programs that
+cannot run anywhere leave the comparison unresolved.
+
+The worker composes partial maps on behavior classes and uses repeated
+squaring for repeated programs. One test compares a program repeated
+`10^60 + 3` times with a single equivalent operation in the other
+vocabulary. A separate test checks a change in availability. The receipt
+binds both programs to the checked transition models and records the
+scope and counterexample. This checks final behavior under the supplied
+observations. Comparing intermediate traces or obtaining the observations
+from a live environment requires additional evidence.

@@ -50,6 +50,99 @@ class FiniteObservationWorld(BaseModel):
         return states
 
 
+class FiniteActionProgram(BaseModel):
+    """A word of declared operations, composed in order and repeated exactly."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    steps: list[str] = Field(max_length=64)
+    repeat: int = Field(default=1, ge=0, lt=1 << 256)
+
+
+class FiniteCompositionCheck(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    source: FiniteActionProgram
+    target: FiniteActionProgram
+
+
+def _composed_effect(
+    representatives: tuple[FiniteStateObservation, ...], partition: Mapping[str, int],
+    program: FiniteActionProgram,
+) -> dict[int, int]:
+    declared = {action for state in representatives for action in state.transitions}
+    unknown = set(program.steps) - declared
+    if unknown:
+        raise ValueError(f"the program uses undeclared operations: {sorted(unknown)!r}")
+
+    identity = {index: index for index in range(len(representatives))}
+    if not program.repeat or not program.steps:
+        return identity
+
+    def then(left: dict[int, int], right: dict[int, int]) -> dict[int, int]:
+        return {start: right[middle] for start, middle in left.items() if middle in right}
+
+    operations = {
+        action: {index: partition[row.transitions[action]] for index, row in enumerate(representatives)
+                 if action in row.transitions}
+        for action in set(program.steps)
+    }
+    power = identity
+    for action in program.steps:
+        power = then(power, operations[action])
+    # A missing entry is an unavailable composition and remains missing under squaring.
+    result = identity
+    repetitions = program.repeat
+    while repetitions:
+        if not power:
+            return {}
+        if repetitions & 1:
+            result = then(result, power)
+            if not result:
+                return {}
+        repetitions >>= 1
+        if repetitions:
+            power = then(power, power)
+    return result
+
+
+def _check_composition(
+    check: FiniteCompositionCheck,
+    source_classes: Mapping[str, int], source_rows: tuple[FiniteStateObservation, ...],
+    target_classes: Mapping[str, int], target_rows: tuple[FiniteStateObservation, ...],
+    target_to_source: tuple[int, ...], transfer_sha256: str,
+) -> dict[str, Any]:
+    """Compare the domains and final behavior of complete programs in one frame."""
+    source_effect = _composed_effect(source_rows, source_classes, check.source)
+    target_effect = _composed_effect(target_rows, target_classes, check.target)
+    applicable, blocked = 0, 0
+    counterexample = None
+    for state, start in target_classes.items():
+        before = target_to_source[start]
+        source_after = source_effect.get(before)
+        end = target_effect.get(start)
+        target_after = target_to_source[end] if end is not None else None
+        if source_after != target_after:
+            if counterexample is None:
+                counterexample = {"target_state": state, "source_start_class": before,
+                                  "source_after_class": source_after, "target_after_class_in_source": target_after}
+        elif source_after is None:
+            blocked += 1
+        else:
+            applicable += 1
+    result = {
+        "schema": "aura.finite_composition.v1",
+        "status": "refuted" if counterexample else "proved" if applicable else "unresolved",
+        "programs": check.model_dump(mode="json"),
+        "transfer_sha256": transfer_sha256,
+        "states_checked": len(target_classes),
+        "applicable_states": applicable,
+        "blocked_states": blocked,
+        "counterexample": counterexample,
+    }
+    return {**result, "receipt_sha256": canonical_request_hash(result)}
+
+
 def _facts(state: FiniteStateObservation) -> tuple[str, str, int | None]:
     return state.observation, state.owner, state.terminal
 
@@ -235,8 +328,9 @@ def transfer_finite_abstraction(
     source: FiniteObservationWorld, receipt: Mapping[str, Any], target: FiniteObservationWorld,
     state_correspondence: Mapping[str, str] | None, action_correspondence: Mapping[str, str],
     *, observation_correspondence: Mapping[str, str] | None = None,
+    composition: FiniteCompositionCheck | None = None,
 ) -> dict[str, Any]:
-    """Reuse classes under an observed correspondence, including splits into more states."""
+    """Reuse classes under a checked correspondence and optionally compare composed operations."""
     source_snapshot = FiniteObservationWorld.model_validate(source.model_dump(mode="json"))
     target_snapshot = FiniteObservationWorld.model_validate(target.model_dump(mode="json"))
     prior, prior_outcomes, representatives = _read_certificate(source_snapshot, receipt)
@@ -261,10 +355,17 @@ def transfer_finite_abstraction(
     partition = {name: renumbered.setdefault(group, len(renumbered)) for name, group in inherited.items()}
     outcomes = [prior_outcomes[group] for group in renumbered]
     quotient = _checked_representatives(states, partition)
-    return _receipt(
+    transfer = _receipt(
         target_snapshot, partition, outcomes, _checked_policy(quotient, partition, outcomes),
         parent=receipt["receipt_sha256"],
     )
+    if composition is None:
+        return transfer
+    effect = _check_composition(
+        composition, prior, representatives, partition, quotient, tuple(renumbered),
+        transfer["receipt_sha256"],
+    )
+    return {"certificate": transfer, "composition": effect}
 
 
 def _in_observation_frame(

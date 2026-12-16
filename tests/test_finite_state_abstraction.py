@@ -7,6 +7,7 @@ import pytest
 
 from core.cognition.finite_state_abstraction import (
     AmbiguousActionCorrespondence,
+    FiniteCompositionCheck,
     FiniteObservationWorld,
     abstract_finite_world,
     discover_finite_action_correspondence,
@@ -30,6 +31,78 @@ def _model():
             "failure": {"observation": "settled", "terminal": -1},
         },
     }
+
+
+@pytest.mark.asyncio
+async def test_native_transfer_compares_composed_effects_after_renaming():
+    from core.cognition.native_problem import work_out_native_problem
+
+    source = {"start": "0", "states": {
+        str(i): {"observation": str(i), "transitions": {
+            "advance": str((i + 1) % 4), "reverse": str((i - 1) % 4), "reflect": str(-i % 4),
+        }} for i in range(4)
+    }}
+    actions = {"turn": "advance", "back": "reverse", "flip": "reflect"}
+    target = {"start": "p0", "states": {
+        f"p{i}": {"observation": str(i), "transitions": {
+            label: f"p{source['states'][str(i)]['transitions'][original]}"
+            for label, original in actions.items()
+        }} for i in range(4)
+    }}
+
+    async def solve(left, right, repeat=1):
+        answer = await work_out_native_problem(json.dumps({
+            "schema": "aura.native_problem.v1", "backend": "finite abstraction transfer",
+            "inputs": {"source": source, "receipt": abstract_finite_world(FiniteObservationWorld.model_validate(source)),
+                       "target": target, "discover_actions": True,
+                       "composition": {"source": {"steps": left, "repeat": repeat}, "target": {"steps": right}}},
+        }), within_s=5)
+        assert answer is not None and answer.complete
+        evidence = answer.receipt["worker_evidence"]
+        effect = evidence["composition"]
+        assert effect["transfer_sha256"] == evidence["certificate"]["receipt_sha256"]
+        assert effect["receipt_sha256"] == canonical_request_hash(
+            {key: value for key, value in effect.items() if key != "receipt_sha256"},
+        )
+        return effect
+
+    # Unequal words can have identical effects, including over enormous powers.
+    proved = await solve(["advance"], ["back"], 10**60 + 3)
+    assert proved["status"] == "proved" and proved["applicable_states"] == 4
+
+    refuted = await solve(["advance", "reflect"], ["flip", "turn"])
+    assert refuted["status"] == "refuted"
+    witness = refuted["counterexample"]
+    assert witness["target_state"] == "p0"
+    assert witness["source_after_class"] != witness["target_after_class_in_source"]
+
+
+def test_composition_preserves_applicability_and_rejects_vacuous_proofs():
+    world = FiniteObservationWorld.model_validate(_model())
+    receipt = abstract_finite_world(world)
+
+    def compare(left, right, repeat=1):
+        check = FiniteCompositionCheck.model_validate(
+            {"source": {"steps": left, "repeat": repeat}, "target": {"steps": right}},
+        )
+        return transfer_finite_abstraction(world, receipt, world, None, {}, composition=check)["composition"]
+
+    result = compare(["advance", "land"], ["advance", "land"])
+    assert result["status"] == "proved"
+    assert result["applicable_states"] == 3 and result["blocked_states"] == 5
+
+    result = compare(["advance", "land"], ["land", "advance"])
+    assert result["status"] == "refuted"
+    assert result["counterexample"]["target_after_class_in_source"] is None
+    assert result["counterexample"]["source_after_class"] is not None
+
+    result = compare(["land", "advance"], ["land", "advance"])
+    assert result["status"] == "unresolved" and result["blocked_states"] == 8
+
+    result = compare(["advance"], [], repeat=0)
+    assert result["status"] == "proved" and result["applicable_states"] == 8
+    with pytest.raises(ValueError, match="undeclared operations"):
+        compare(["unobserved"], [])
 
 
 def test_a_transition_difference_separates_identical_local_observations():

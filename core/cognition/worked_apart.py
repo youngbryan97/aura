@@ -695,7 +695,7 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
 
 def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.finite_state_abstraction import (
-        AmbiguousActionCorrespondence, FiniteObservationWorld, discover_finite_action_correspondence,
+        AmbiguousActionCorrespondence, FiniteCompositionCheck, FiniteObservationWorld, discover_finite_action_correspondence,
         discover_finite_correspondences, transfer_finite_abstraction,
     )
     from core.runtime.chat_delivery_journal import canonical_request_hash
@@ -720,8 +720,11 @@ def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
                 actions = discover_finite_action_correspondence(
                     source, target, actions, observation_correspondence=observations,
                 )
-        receipt = transfer_finite_abstraction(
+        raw_composition = given.get("composition")
+        composition = FiniteCompositionCheck.model_validate(raw_composition) if raw_composition is not None else None
+        transferred = transfer_finite_abstraction(
             source, given["receipt"], target, states, actions, observation_correspondence=observations,
+            composition=composition,
         )
     except AmbiguousActionCorrespondence as exc:
         alternatives = " or ".join(json.dumps(name) for name in exc.source_candidates)
@@ -734,8 +737,11 @@ def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
         }
     except ValueError as exc:
         return asked, "transfer unresolved", str(exc), {"status": "unresolved"}
-    result = _finite_abstraction_result(receipt, asked, show_certificate=given.get("show_certificate") is True)
-    if not (discover or observations or discover_observations):
+    effect = transferred["composition"] if composition is not None else None
+    receipt = transferred["certificate"] if effect is not None else transferred
+    show_certificate = given.get("show_certificate") is True
+    result = _finite_abstraction_result(receipt, asked, show_certificate=show_certificate and effect is None)
+    if not (discover or observations or discover_observations or effect is not None):
         return result
     question, answer, method, certificate = result
     evidence: dict[str, Any] = {"actions": actions, "certificate_sha256": receipt["receipt_sha256"]}
@@ -750,9 +756,33 @@ def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
         description += "The observation labels were matched by their place in the transition models. "
     elif observations:
         description += "This check uses the supplied correspondence between observation labels. "
-    return question, answer, f"{description}{method}", {
+    proof: dict[str, Any] = {
         "status": "proved", "certificate": certificate, "observed_correspondence": observed,
     }
+    if effect is None:
+        return question, answer, f"{description}{method}", proof
+    proof["composition"] = effect
+    proof["status"] = effect["status"]
+    answer = {
+        "proved": "The composed operations preserve behavior",
+        "refuted": "The composed operations differ",
+        "unresolved": "Neither complete program is available from any corresponding state",
+    }[effect["status"]]
+    scope = (f"Checked {effect['states_checked']} target states. Both complete programs reach the same behavior "
+             f"from {effect['applicable_states']} starts. "
+             f"Both are unavailable from {effect['blocked_states']} starts.")
+    if witness := effect["counterexample"]:
+        source_after = witness["source_after_class"]
+        target_after = witness["target_after_class_in_source"]
+        if source_after is None or target_after is None:
+            blocked_world = "source" if source_after is None else "target"
+            difference = f"only the {blocked_world} program is unavailable"
+        else:
+            difference = f"the source ends in class {source_after} and the target ends in source class {target_after}"
+        scope += f" From target state {json.dumps(witness['target_state'])}, {difference}."
+    if show_certificate:
+        scope += f"\n\n```json\n{json.dumps(proof, ensure_ascii=True, sort_keys=True)}\n```"
+    return "check whether composed operations preserve behavior", answer, f"{description}{method} {scope}", proof
 
 
 def _finite_abstraction_result(receipt: dict[str, Any], asked: str, *, show_certificate: bool) -> _EngineAnswer:

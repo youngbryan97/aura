@@ -35,7 +35,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from core.cognition.finite_state_abstraction import FINITE_STATE_LIMIT, FiniteObservationWorld
+from core.cognition.finite_state_abstraction import FINITE_STATE_LIMIT, FiniteCompositionCheck, FiniteObservationWorld
 from core.cognition.finite_trace_model import FiniteTraceSpec
 from core.cognition.floor_problem import FloorProblemRequest
 from core.cognition.floor_procedure import FLOOR_PROBLEM, FLOOR_WAY, ObservedFloorProblem
@@ -223,6 +223,7 @@ class _FiniteAbstractionTransfer(Form):
     observations: dict[str, str] = Field(default_factory=dict, max_length=FINITE_STATE_LIMIT)
     discover_actions: bool = False
     discover_observations: bool = False
+    composition: FiniteCompositionCheck | None = None
     show_certificate: bool = False
 
 
