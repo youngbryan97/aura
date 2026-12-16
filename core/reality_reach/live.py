@@ -561,6 +561,13 @@ class RealityReachService:
                     return entry
         return None
 
+    def adapter_registration(self, adapter: LiveChannelAdapter) -> AdapterInventoryEntry | None:
+        """Resolve the registration owned by this exact adapter instance."""
+        with self._lock:
+            if self._adapters.get(adapter.adapter_id) is adapter:
+                return self._adapter_inventory[adapter.adapter_id]
+        return None
+
     def adapter_id_for_channel(self, channel_id: str) -> str | None:
         """Resolve channel ownership without exposing executable adapters."""
 
@@ -628,29 +635,35 @@ class RealityReachService:
     def refresh(self) -> dict[str, ChannelReading]:
         with self._refresh_lock:
             with self._lock:
-                adapters = tuple(self._adapters.items())
+                adapters = tuple(
+                    (adapter_id, adapter, self._adapter_channels[adapter_id], self._adapter_inventory[adapter_id])
+                    for adapter_id, adapter in self._adapters.items()
+                )
                 refresh_generation = self._refresh_generation + 1
             last_wall_ns = int(self._clock_ns())
             last_monotonic_ns = int(self._monotonic_clock_ns())
-            for adapter_id, adapter in adapters:
-                expected = self._adapter_channels[adapter_id]
-                identity = self._adapter_inventory[adapter_id]
+            for adapter_id, adapter, expected, identity in adapters:
                 with self._lock:
+                    if self._adapter_inventory.get(adapter_id) is not identity:
+                        continue
                     self._ingest_generation += 1
                     sequence = self._ingest_generation
                 try:
                     returned = tuple(adapter.read())
                     last_wall_ns = int(self._clock_ns())
                     last_monotonic_ns = int(self._monotonic_clock_ns())
-                    by_channel = self._validate_adapter_readings(
-                        adapter_id,
-                        expected,
-                        returned,
-                        now_ns=last_wall_ns,
-                        monotonic_now_ns=last_monotonic_ns,
-                        sequence=sequence,
-                        adapter_identity=identity,
-                    )
+                    with self._lock:
+                        if self._adapter_inventory.get(adapter_id) is not identity:
+                            continue
+                        by_channel = self._validate_adapter_readings(
+                            adapter_id,
+                            expected,
+                            returned,
+                            now_ns=last_wall_ns,
+                            monotonic_now_ns=last_monotonic_ns,
+                            sequence=sequence,
+                            adapter_identity=identity,
+                        )
                 except (
                     AttributeError,
                     LookupError,
@@ -661,19 +674,23 @@ class RealityReachService:
                 ) as exc:
                     last_wall_ns = int(self._clock_ns())
                     last_monotonic_ns = int(self._monotonic_clock_ns())
-                    by_channel = {
-                        channel_id: self._unavailable_reading(
-                            channel_id,
-                            captured_at_ns=last_wall_ns,
-                            ingested_monotonic_ns=last_monotonic_ns,
-                            sequence=sequence,
-                            adapter_identity=identity,
-                            error=f"{type(exc).__name__}:{exc}",
-                        )
-                        for channel_id in expected
-                    }
+                    with self._lock:
+                        if self._adapter_inventory.get(adapter_id) is not identity:
+                            continue
+                        by_channel = {
+                            channel_id: self._unavailable_reading(
+                                channel_id,
+                                captured_at_ns=last_wall_ns,
+                                ingested_monotonic_ns=last_monotonic_ns,
+                                sequence=sequence,
+                                adapter_identity=identity,
+                                error=f"{type(exc).__name__}:{exc}",
+                            )
+                            for channel_id in expected
+                        }
                 with self._lock:
-                    self._readings.update(by_channel)
+                    if self._adapter_inventory.get(adapter_id) is identity:
+                        self._readings.update(by_channel)
             with self._lock:
                 self._refresh_generation = refresh_generation
                 self._last_refresh_ns = last_wall_ns
@@ -687,6 +704,8 @@ class RealityReachService:
         self,
         adapter_id: str,
         readings: Iterable[ChannelReading],
+        *,
+        expected_registration: AdapterInventoryEntry | None = None,
     ) -> dict[str, ChannelReading]:
         """Normalize one async sensor batch through the canonical live boundary."""
 
@@ -706,22 +725,26 @@ class RealityReachService:
                     )
                 )
                 identity = self._adapter_inventory[adapter_id]
+                if expected_registration is not None and identity is not expected_registration:
+                    raise LookupError(f"adapter registration changed: {adapter_id}")
                 self._ingest_generation += 1
                 sequence = self._ingest_generation
             if not expected:
                 raise ValueError(f"adapter has no sensor channels: {adapter_id}")
             now_ns = int(self._clock_ns())
             monotonic_now_ns = int(self._monotonic_clock_ns())
-            normalized = self._validate_adapter_readings(
-                adapter_id,
-                expected,
-                returned,
-                now_ns=now_ns,
-                monotonic_now_ns=monotonic_now_ns,
-                sequence=sequence,
-                adapter_identity=identity,
-            )
             with self._lock:
+                if self._adapter_inventory.get(adapter_id) is not identity:
+                    raise LookupError(f"adapter registration changed: {adapter_id}")
+                normalized = self._validate_adapter_readings(
+                    adapter_id,
+                    expected,
+                    returned,
+                    now_ns=now_ns,
+                    monotonic_now_ns=monotonic_now_ns,
+                    sequence=sequence,
+                    adapter_identity=identity,
+                )
                 self._readings.update(normalized)
                 self._last_refresh_ns = now_ns
                 self._last_refresh_monotonic_ns = monotonic_now_ns

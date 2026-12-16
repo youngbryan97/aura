@@ -351,6 +351,87 @@ async def test_async_sampler_uses_canonical_normalization_and_preserves_lineage(
     assert reading["ingested_monotonic_ns"] > 0
 
 
+def test_a_sync_read_cannot_restore_a_removed_registration() -> None:
+    service = RealityReachService()
+    declaration = _declaration("test.replaced_probe")
+
+    class RemovedDuringRead(AsyncAdapter):
+        def read(self) -> tuple[ChannelReading, ...]:
+            service.unregister_adapter(self.adapter_id)
+            service.register_adapter(replacement)
+            return (_reading(self.declaration.channel_id, 81),)
+
+    original = RemovedDuringRead("test.probe", declaration)
+    replacement = AsyncAdapter(original.adapter_id, declaration, value=24)
+    service.register_adapter(original)
+    assert declaration.channel_id not in service.refresh()
+    reading = service.refresh()[declaration.channel_id]
+    assert reading.value == 24
+    assert reading.adapter_registration_generation == service.adapter_registration(replacement).registration_generation
+
+
+@pytest.mark.asyncio
+async def test_a_sample_in_progress_keeps_its_original_device_registration() -> None:
+    service = RealityReachService()
+    router = RealityObservationRouter(service)
+    declaration = _declaration("test.replace_while_sampling")
+    started, released = asyncio.Event(), asyncio.Event()
+
+    class InFlight(AsyncAdapter):
+        async def refresh_readback(self) -> ChannelReading:
+            started.set()
+            await released.wait()
+            return _reading(self.declaration.channel_id, 86)
+
+    original = InFlight("test.probe", declaration)
+    replacement = AsyncAdapter(original.adapter_id, declaration, value=22)
+    service.register_adapter(original)
+    router.register_sampler(original)
+    pending = asyncio.create_task(router.poll_once())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        router.unregister_sampler(original.adapter_id)
+        service.unregister_adapter(original.adapter_id)
+        service.register_adapter(replacement)
+        router.register_sampler(replacement)
+    finally:
+        released.set()
+        assert await asyncio.wait_for(pending, timeout=2) == 0
+    assert service.reading(declaration.channel_id) is None
+    assert router.latest() == {}
+    assert await router.poll_once() == 1
+    assert router.latest()[declaration.channel_id]["reading"]["value"] == 22
+
+
+@pytest.mark.asyncio
+async def test_focusing_an_exact_instrument_obtains_its_fresh_reading(monkeypatch) -> None:
+    from core.skills import embodiment_skill
+
+    service = RealityReachService()
+    router = RealityObservationRouter(service)
+    chosen = AsyncAdapter("test.unknown_device", _declaration("test.unknown_reading"), value=37)
+    bystander = AsyncAdapter("test.other_device", _declaration("test.other_reading"), value=100)
+    for adapter in (chosen, bystander):
+        service.register_adapter(adapter)
+        router.register_sampler(adapter)
+    monkeypatch.setattr(embodiment_skill, "_service",
+                        lambda name: router if name == "reality_observation_router" else None)
+
+    skill = embodiment_skill.EmbodimentSkill()
+    result = await skill.execute({"action": "focus_sensor", "channel_id": chosen.declaration.channel_id}, {})
+    observation = result["observation"]
+    assert observation["status"] == "observed" and observation["reading"]["value"] == 37
+    assert observation["reading_sha256"] == service.reading(chosen.declaration.channel_id).sha256
+    assert chosen.refreshes == 1 and bystander.refreshes == 0
+
+    wildcard = await skill.execute({"action": "focus_sensor", "channel_id": "test.*"}, {})
+    assert wildcard["observation"] == {"status": "focus_unavailable"}
+    router.pause_acquisition()
+    blocked = await skill.execute({"action": "focus_sensor", "channel_id": bystander.declaration.channel_id}, {})
+    assert blocked["observation"] == {"status": "focus_unavailable"}
+    assert bystander.refreshes == 0
+
+
 @pytest.mark.asyncio
 async def test_historian_records_unattended_reading_without_forcing_attention(
     tmp_path,

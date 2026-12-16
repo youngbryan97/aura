@@ -254,9 +254,11 @@ class EmbodimentSkill(BaseSkill):  # type: ignore[misc]  # skipped import is unt
                 max_rate_hz=float(params.get("max_rate_hz") or 4.0),
                 min_salience=float(params.get("min_salience") or 0.0),
             )
+            observation = await router.sample_focused_channel(subscription)
             return {
                 "ok": True,
                 "subscription": subscription.to_dict(),
+                "observation": observation,
                 "summary": f"Focused physical attention on {selector} for a bounded interval.",
             }
         if action in {"pause_sensors", "resume_sensors"}:

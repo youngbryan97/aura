@@ -43,6 +43,7 @@ from core.reality_reach.historian import (
     RealityHistorian,
 )
 from core.reality_reach.live import (
+    AdapterInventoryEntry,
     ChannelReading,
     ReadingStatus,
     RealityReachService,
@@ -658,10 +659,12 @@ class _SourceState:
 @dataclass(slots=True)
 class _Sampler:
     adapter_id: str
+    registration: AdapterInventoryEntry
     declarations: dict[str, ChannelDeclaration]
     callback: Callable[[], Awaitable[ChannelReading | tuple[ChannelReading, ...]]]
     sample_rate_hz: float
     next_due_monotonic: float = 0.0
+    active: bool = False
 
 
 class RealityObservationRouter:
@@ -711,6 +714,7 @@ class RealityObservationRouter:
             )
         }
         self._samplers: dict[str, _Sampler] = {}
+        self._sample_slots = checked_semaphore("observation_router", 8)
         self._lock = checked_lock("reality_observation_router.state", reentrant=True)
         self._wake = asyncio.Event()
         self._worker_task: asyncio.Task[Any] | None = None
@@ -811,6 +815,9 @@ class RealityObservationRouter:
             raise TypeError("sampled adapter requires async refresh_readback")
         if not callable(declarations_fn):
             raise TypeError("sampled adapter requires declarations")
+        registration = self._service.adapter_registration(adapter)
+        if registration is None:
+            raise LookupError(f"sampled adapter is not registered: {adapter_id}")
         declarations = {
             item.channel_id: item
             for item in tuple(declarations_fn())
@@ -828,6 +835,7 @@ class RealityObservationRouter:
                 raise ValueError(f"sampler already registered: {adapter_id}")
             self._samplers[adapter_id] = _Sampler(
                 adapter_id=adapter_id,
+                registration=registration,
                 declarations=declarations,
                 callback=callback,
                 sample_rate_hz=rate,
@@ -1107,17 +1115,57 @@ class RealityObservationRouter:
     async def _poll_samplers(self) -> int:
         now = time.monotonic()
         with self._lock:
+            if self._acquisition_paused:
+                return 0
             due = [
-                sampler for sampler in self._samplers.values() if now >= sampler.next_due_monotonic
+                sampler for sampler in self._samplers.values()
+                if not sampler.active and now >= sampler.next_due_monotonic
             ]
             for sampler in due:
                 sampler.next_due_monotonic = now + (1.0 / sampler.sample_rate_hz)
-        if not due:
-            return 0
-        semaphore = checked_semaphore("observation_router", 8)
+                sampler.active = True
+        return sum(delivered for delivered, _ in await asyncio.gather(*(self._sample_one(item) for item in due)))
 
-        async def _sample(sampler: _Sampler) -> int:
-            async with semaphore:
+    async def sample_focused_channel(self, subscription: ObservationSubscription) -> dict[str, Any]:
+        """Take one fresh measurement using the exact, currently focused instrument."""
+        channel = subscription.selector
+        now = time.monotonic()
+        identity = self._service.adapter_identity_for_channel(channel)
+        with self._lock:
+            if (self._acquisition_paused or self._attention_paused
+                    or self._subscriptions.get(subscription.subscription_id) is not subscription
+                    or not subscription.matches(channel, now=now) or "*" in channel):
+                return {"status": "focus_unavailable"}
+            sampler = self._samplers.get(identity.adapter_id) if identity is not None else None
+            if sampler is None or sampler.registration is not identity or channel not in sampler.declarations:
+                return {"status": "instrument_unavailable"}
+            if sampler.active or now < sampler.next_due_monotonic:
+                return {"status": "instrument_busy"}
+            sampler.active = True
+            sampler.next_due_monotonic = now + (1.0 / sampler.sample_rate_hz)
+        started_ns = time.time_ns()
+        try:
+            async with asyncio.timeout(self._sampler_timeout_s):
+                _, observations = await self._sample_one(sampler)
+        except TimeoutError:
+            return {"status": "observation_timeout"}
+        sample = observations.get(channel)
+        current = self._service.adapter_identity_for_channel(channel)
+        with self._lock:
+            if (self._acquisition_paused or self._attention_paused
+                    or self._subscriptions.get(subscription.subscription_id) is not subscription
+                    or not subscription.matches(channel, now=time.monotonic())
+                    or current is not identity):
+                return {"status": "focus_unavailable"}
+        if (sample is None or sample.status not in _AVAILABLE or sample.value is None
+                or sample.captured_at_ns < started_ns):
+            return {"status": "observation_unavailable"}
+        return {"status": "observed", "subscription_id": subscription.subscription_id,
+                "reading": sample.to_dict(), "reading_sha256": sample.sha256}
+
+    async def _sample_one(self, sampler: _Sampler) -> tuple[int, dict[str, ChannelReading]]:
+        try:
+            async with self._sample_slots:
                 try:
                     result = await asyncio.wait_for(
                         sampler.callback(),
@@ -1128,7 +1176,11 @@ class RealityObservationRouter:
                         self._service.ingest_sensor_readings,
                         sampler.adapter_id,
                         readings,
+                        expected_registration=sampler.registration,
                     )
+                    with self._lock:
+                        if self._samplers.get(sampler.adapter_id) is not sampler:
+                            return 0, {}
                     accepted = 0
                     for reading in normalized.values():
                         if not isinstance(reading, ChannelReading):
@@ -1142,19 +1194,20 @@ class RealityObservationRouter:
                             adapter_id=sampler.adapter_id,
                         )
                         accepted += int(receipt.accepted)
-                    return accepted
+                    return accepted, normalized
                 except asyncio.CancelledError:
                     raise
-                except (OSError, RuntimeError, TimeoutError, TypeError, ValueError) as exc:
+                except (LookupError, OSError, RuntimeError, TimeoutError, TypeError, ValueError) as exc:
                     self._sampler_failures += 1
                     record_degradation(
                         "reality_observation_router.sampler",
                         exc,
                         action=f"retained other physical samplers after {sampler.adapter_id} failed",
                     )
-                    return 0
-
-        return sum(await asyncio.gather(*(_sample(item) for item in due)))
+                    return 0, {}
+        finally:
+            with self._lock:
+                sampler.active = False
 
     def _resolve_sink_dependency(self, requirement: _RequiredSink) -> Any:
         if requirement.sink_id == "digital_twin":
