@@ -525,6 +525,46 @@ async def test_fixed_divisor_follows_an_affine_lattice_with_shared_parameters():
         solve_floor_problem(invalid)
 
 
+@pytest.mark.asyncio
+async def test_fixed_divisor_reuses_a_small_newton_grid_for_a_clipped_lattice():
+    from math import gcd
+
+    x, y = V("x"), V("y")
+    polynomial = PLUS(TIMES(x, MINUS(x, N(1))), TIMES(N(6), TIMES(y, MINUS(y, N(1)))))
+    data = {"schema": "aura.floor_problem.v1", "problem": {
+        "kind": "fixed_divisor", "variables": ["x", "y"],
+        "polynomial": written_down(build(polynomial, ("x", "y"))),
+        "lattice": {"parameters": ["u", "v"], "counts": {"u": 2, "v": 10 ** 62},
+                    "coordinates": {"x": {"coefficients": {"u": 1}, "offset": 0},
+                                    "y": {"coefficients": {"v": 1}, "offset": -3}}},
+    }}
+    request = FloorProblemRequest.model_validate(data)
+    proof = solve_floor_problem(request)
+    independent = gcd(*(x * (x - 1) + 6 * y * (y - 1)
+                        for x in range(2) for y in range(-3, 5)))
+    assert proof["status"] == "proved" and proof["fixed_divisor"] == str(independent) == "12"
+    assert proof["checked"] == 4
+    assert floor_receipt_matches(proof, request)
+
+    reply, status = await read_explicit_floor_problem(json.dumps(data))
+    assert status == "floor_proved"
+    assert "specified part of the affine lattice is 12" in reply
+
+    lattice = data["problem"]["lattice"]
+    lattice["counts"] = {"u": 2}
+    mixed = FloorProblemRequest.model_validate(data)
+    assert solve_floor_problem(mixed)["fixed_divisor"] == "12"
+    assert not floor_receipt_matches(proof, mixed)
+
+    lattice["counts"] = {"u": 2, "v": 1}
+    lattice["coordinates"]["y"]["offset"] = 0
+    assert solve_floor_problem(FloorProblemRequest.model_validate(data))["fixed_divisor"] == "0"
+
+    lattice["counts"] = {"undeclared": 2}
+    with pytest.raises(ValueError, match="must name a lattice parameter"):
+        solve_floor_problem(FloorProblemRequest.model_validate(data))
+
+
 def test_divisibility_skips_terms_that_vanish_at_a_grid_point():
     variables = tuple(f"x{axis}" for axis in range(32))
     terms = [MINUS(TIMES(TIMES(axis, axis), axis), axis) for axis in map(V, variables)]

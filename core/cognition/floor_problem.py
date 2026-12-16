@@ -239,6 +239,9 @@ class FloorDivisibilityProblem(_FloorIntegerPolynomial):
 class FloorDivisorLattice(_Request):
     parameters: list[_Name] = Field(max_length=48)
     coordinates: dict[_Name, FloorAffineCombination] = Field(max_length=48)
+    counts: dict[_Name, Annotated[int, Field(gt=0, lt=1 << _MAX_BITS)]] = Field(
+        default_factory=dict, max_length=48,
+    )
 
 
 class FloorFixedDivisorProblem(_FloorIntegerPolynomial):
@@ -1503,8 +1506,12 @@ def _request_digest(request: FloorProblemRequest) -> str:
             body["problem"].pop("admit_within_target")
         if not request.problem.anchors:
             body["problem"].pop("anchors")
-    if isinstance(request.problem, FloorFixedDivisorProblem) and request.problem.lattice is None:
-        body["problem"].pop("lattice")
+    if isinstance(request.problem, FloorFixedDivisorProblem):
+        lattice = request.problem.lattice
+        if lattice is None:
+            body["problem"].pop("lattice")
+        elif not lattice.counts:
+            body["problem"]["lattice"].pop("counts")
     if isinstance(request.problem, FloorTransitionProblem):
         if request.problem.result_symmetry is None:
             body["problem"].pop("result_symmetry", None)
@@ -1591,6 +1598,7 @@ def _fixed_divisor(
     request: FloorProblemRequest, problem: FloorFixedDivisorProblem, compiler: _Compiler,
 ) -> dict[str, Any]:
     program = compiler.program(problem.polynomial, tuple(problem.variables))
+    axis_counts = None
     affine = AffineWork(request.fuel, _MAX_BITS)
     if (lattice := problem.lattice) is not None:
         from core.cognition.floor_regime import _call
@@ -1599,6 +1607,9 @@ def _fixed_divisor(
         parameters = set(free)
         if len(parameters) != len(free) or set(lattice.coordinates) != set(program.scope):
             raise ValueError("the lattice requires distinct parameters and a map for each polynomial input")
+        if lattice.counts.keys() - parameters:
+            raise ValueError("a bounded axis must name a lattice parameter")
+        axis_counts = tuple(lattice.counts.get(name) for name in free)
         if any(change.coefficients.keys() - parameters for change in lattice.coordinates.values()):
             raise ValueError("the lattice map reads an undeclared parameter")
         try:
@@ -1613,7 +1624,7 @@ def _fixed_divisor(
         except AffineProofLimit as exc:
             return {"status": "unresolved", "reason": str(exc), "work": affine.spent}
     meter = _Meter(request.fuel - affine.spent, integer_bits=_MAX_BITS)
-    proof = fixed_polynomial_divisor(program, meter=meter, space=request.space)
+    proof = fixed_polynomial_divisor(program, meter=meter, space=request.space, axis_counts=axis_counts)
     spent = affine.spent + meter.used
     if proof is None:
         return {"status": "unresolved", "reason": "No complete fixed-divisor proof within the supplied form and budget.",

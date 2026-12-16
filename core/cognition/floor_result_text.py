@@ -78,7 +78,12 @@ def floor_result_text(
         summary = _summarize_divisibility(request.problem, receipt)
     elif isinstance(request.problem, FloorFixedDivisorProblem) and status == "proved":
         divisor = receipt["fixed_divisor"]
-        lattice = "the supplied affine lattice" if request.problem.lattice is not None else "the integer lattice"
+        domain = request.problem.lattice
+        lattice = "the integer lattice"
+        if domain is not None:
+            lattice = "the supplied affine lattice"
+            if domain.counts:
+                lattice = "the specified part of the affine lattice"
         if divisor == "0":
             summary = f"The polynomial is zero throughout {lattice}, so every positive integer divides all its values there."
         else:

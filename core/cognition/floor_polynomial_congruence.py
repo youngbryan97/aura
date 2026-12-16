@@ -38,15 +38,21 @@ class FixedPolynomialDivisor:
 
 def fixed_polynomial_divisor(
     program: OpenFloorProgram, *, meter: _Meter, space: int | None = None,
+    axis_counts: tuple[int | None, ...] | None = None,
 ) -> FixedPolynomialDivisor | None:
-    """Compute the exact GCD of a polynomial's values over the integer lattice.
+    """Compute the GCD of a polynomial on an integer lattice or a clipped box.
 
-    Its monomials determine a lower set of Newton indices. Every Newton
-    coefficient is an integer combination of values at those indices, and
-    every lattice value is an integer combination of those coefficients.
-    The GCD of the lower set therefore divides the entire lattice, including
-    negative points. A GCD of one settles the result before the full scan.
+    Each monomial determines a lower set of Newton indices. An index at
+    or above a finite axis count contributes zero at every point on that
+    axis. The remaining coefficients are integer combinations of the
+    measured grid values. Unbounded axes retain all their Newton indices
+    and allow negative integers.
     """
+    counts = (None,) * len(program.scope) if axis_counts is None else axis_counts
+    if len(counts) != len(program.scope) or any(
+        count is not None and (type(count) is not int or count < 1) for count in counts
+    ):
+        raise ValueError("the polynomial grid needs a positive count for each bounded axis")
     try:
         form = polynomial_floor_form(program.code, (None,) * len(program.scope), meter=meter)
         if form is None:
@@ -57,8 +63,10 @@ def fixed_polynomial_divisor(
         values: dict[Monomial, int] = {}
         for powers in sorted(form, key=sum, reverse=True):
             # itertools materializes each input pool before its first yield.
-            meter.step(sum(powers) + len(powers))
-            for point in product(*(range(degree + 1) for degree in powers)):
+            stops = tuple(degree + 1 if count is None else min(degree + 1, count)
+                          for degree, count in zip(powers, reversed(counts), strict=True))
+            meter.step(sum(stops))
+            for point in product(*(range(stop) for stop in stops)):
                 meter.step(len(point) + 1)
                 if point in values:
                     continue
