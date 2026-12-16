@@ -5097,6 +5097,8 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 # otherwise reduced a 1,536-token code explanation to 344
                 # characters and stopped in the middle of a sentence.
                 llm_kwargs["user_surface_completion_floor"] = capped_tokens
+            if private_budget := runtime_context.get("private_channel_budget"):
+                llm_kwargs["private_channel_budget"] = private_budget
             if runtime_context.get("skip_runtime_payload"):
                 llm_kwargs["skip_runtime_payload"] = True
             if runtime_context.get("disable_prompt_cache"):

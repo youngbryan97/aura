@@ -1280,12 +1280,14 @@ async def test_response_generation_biases_cannot_erase_compound_answer_capacity(
             "cognitive_engine_required": True,
             "visible_user_message": state.cognition.current_objective,
             "max_tokens": 1536,
+            "private_channel_budget": 192,
         },
     )
 
     assert router.calls
     assert router.calls[0]["max_tokens"] >= 2304
     assert router.calls[0]["user_surface_completion_floor"] == 2304
+    assert router.calls[0]["private_channel_budget"] == 192
 
 
 @pytest.mark.asyncio

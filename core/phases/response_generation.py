@@ -1921,6 +1921,8 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
                     final_generation_kwargs = {
                         **resume_capability.context,
                     }
+                    if private_budget := runtime_context.get("private_channel_budget"):
+                        final_generation_kwargs["private_channel_budget"] = private_budget
                     if incoming_continuation_contract:
                         final_generation_kwargs.update(
                             {
@@ -2540,6 +2542,7 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
                     ),
                     semantic_output_token_cap=visible_output_contract.semantic_token_cap,
                     hard_output_token_ceiling=visible_output_contract.hard_token_ceiling,
+                    private_channel_budget=runtime_context.get("private_channel_budget"),
                     timeout=retry_timeout,
                 )
                 retried_text = str(retried or "").strip()
