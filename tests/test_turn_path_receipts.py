@@ -87,6 +87,14 @@ def test_full_pipeline_is_derived_and_cannot_be_asserted():
         assert receipt.full_pipeline_ran
 
 
+def test_a_native_recovery_does_not_erase_generation_attempted_before_it():
+    with recording_turn("t", phases_available=PHASES) as receipt:
+        record_response_path("generation_timed_out", model_generation=True)
+        record_response_path("verified_rational_arithmetic", model_generation=False)
+    assert receipt.response_path == "verified_rational_arithmetic"
+    assert receipt.as_dict()["model_generation"] is True
+
+
 def test_a_partial_pipeline_names_what_it_skipped():
     with recording_turn("t", phases_available=PHASES) as receipt:
         record_phase("Perception")

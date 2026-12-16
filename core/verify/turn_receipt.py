@@ -370,12 +370,12 @@ def record_phase(name: str) -> None:
 
 
 def record_response_path(path: str, *, model_generation: bool) -> None:
-    """Name the lane that produced the reply, and whether the model was called."""
+    """Name the reply lane while retaining any earlier generation in this turn."""
 
     receipt = _CURRENT.get()
     if receipt is not None:
         receipt.response_path = str(path)
-        receipt.model_generation = bool(model_generation)
+        receipt.model_generation |= bool(model_generation)
 
 
 #: The components a turn's latency is split into. A name outside this set is
