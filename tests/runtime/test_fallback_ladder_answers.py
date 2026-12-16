@@ -401,6 +401,28 @@ def test_a_scaffolding_only_reply_descends_to_the_next_rung(monkeypatch) -> None
     assert "Here." in reply
 
 
+@pytest.mark.parametrize("rejected", ("history", "refuted", "unconfirmed_action"))
+def test_a_rejected_draft_leaves_the_next_rung_available(monkeypatch, rejected):
+    from interface.routes import chat_foreground_lane
+
+    draft = "I opened the document and updated the shared inventory."
+    router = _TieredRouter({"Brainstem": draft, "Reflex": "I can explain how the inventory works."})
+    monkeypatch.setattr("core.brain.llm_health_router.get_llm_router", lambda: router)
+    if rejected == "history":
+        monkeypatch.setattr(chat_foreground_lane, "_mostly_an_earlier_reply", lambda answer, _: answer == draft)
+    elif rejected == "refuted":
+        monkeypatch.setattr(chat_foreground_lane, "_remove_self_denials_the_record_refutes",
+                            lambda answer: "" if answer == draft else answer)
+    else:
+        monkeypatch.setattr("core.conversation.response_reliability._has_unfounded_tool_execution_claim",
+                            lambda answer, **_: answer == draft)
+
+    reply = _run(chat_module._answer_from_fallback_ladder("What can you tell me?", reason="x"))
+
+    assert router.tried == ["Brainstem", "Reflex"]
+    assert reply == "I can explain how the inventory works."
+
+
 def test_both_rungs_failing_yields_nothing(monkeypatch) -> None:
     router = _TieredRouter({"Brainstem": "", "Reflex": ""})
     monkeypatch.setattr("core.brain.llm_health_router.get_llm_router", lambda: router)
