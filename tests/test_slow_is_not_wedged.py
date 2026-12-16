@@ -18,6 +18,7 @@ wedged and may still be killed.
 """
 from __future__ import annotations
 
+import inspect
 import time
 
 import pytest
@@ -97,10 +98,13 @@ class TestTheGenerationClockIsStamped:
         from core.brain.llm import mlx_client
 
         src = family_text(mlx_client)
-        assert src.count("_active_generation_started_at = time.time()") >= 3, (
-            "every path that increments _active_generations must stamp the "
-            "clock, or a wedged generation becomes indistinguishable from a "
-            "slow one"
+        counting_in = inspect.getsource(mlx_client.MLXLocalClient._count_in)
+        assert "_active_generation_started_at = time.time()" in counting_in, (
+            "every path that counts a generation in must stamp the clock, or a "
+            "wedged generation becomes indistinguishable from a slow one"
+        )
+        assert src.count("self._count_in(") >= 3, (
+            "the paths that start a generation count it in the one way that stamps the clock"
         )
         assert "_active_generation_started_at = 0.0" in src, (
             "the clock must be initialised so a fresh client is not treated "

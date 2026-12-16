@@ -604,8 +604,7 @@ class _ReasonsInLatentSpace:
 
         self._latent_turn_progress = capture_progress()
         self._current_gen_future = fut
-        self._active_generations += 1
-        self._active_generation_started_at = time.time()
+        self._count_in(req_id)
         requested_tokens_raw = wire_config.get("decode_max_tokens", 0)
         requested_tokens = (
             requested_tokens_raw
@@ -1516,8 +1515,7 @@ class _ReasonsInLatentSpace:
             future = _new_shared_future()
             self._pending_generations[request_id] = future
             self._current_gen_future = future
-            self._active_generations += 1
-            self._active_generation_started_at = time.time()
+            self._count_in(request_id)
             await run_io_bound(
                 self._req_q.put,
                 self._authorize_job(request, principal="mlx_client.encode_hidden"),
@@ -1688,8 +1686,7 @@ class _ReasonsInLatentSpace:
             future = _new_shared_future()
             self._pending_generations[request_id] = future
             self._current_gen_future = future
-            self._active_generations += 1
-            self._active_generation_started_at = time.time()
+            self._count_in(request_id)
             await run_io_bound(
                 self._req_q.put,
                 self._authorize_job(

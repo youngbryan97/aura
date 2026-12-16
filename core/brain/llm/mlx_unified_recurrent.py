@@ -138,8 +138,7 @@ class _RunsTheUnifiedRecurrentLane:
             future = _new_shared_future()
             self._pending_generations[request_id] = future
             self._current_gen_future = future
-            self._active_generations += 1
-            self._active_generation_started_at = time.time()
+            self._count_in(request_id)
             self._mark_generation_started(
                 request_id,
                 first_token_hard_ceiling_s=bounded_timeout_s,
@@ -324,8 +323,7 @@ class _RunsTheUnifiedRecurrentLane:
             future = _new_shared_future()
             self._pending_generations[request_id] = future
             self._current_gen_future = future
-            self._active_generations += 1
-            self._active_generation_started_at = time.time()
+            self._count_in(request_id)
             self._mark_generation_started(
                 request_id,
                 requested_max_tokens=max_tokens,
@@ -626,8 +624,7 @@ class _RunsTheUnifiedRecurrentLane:
             future = _new_shared_future()
             self._pending_generations[request_id] = future
             self._current_gen_future = future
-            self._active_generations += 1
-            self._active_generation_started_at = time.time()
+            self._count_in(request_id)
             self._mark_generation_started(
                 request_id,
                 requested_max_tokens=max_tokens,

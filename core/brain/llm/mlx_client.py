@@ -5144,6 +5144,8 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
         self._lane_transition_monotonic_at = time.monotonic()
         self._active_generations = 0
         self._active_generation_started_at = 0.0
+        #: The requests counted in ``_active_generations``, each counted out once by ``_finish_generation_ownership``.
+        self._counted_in: set[str] = set()
         #: True when an adapter swap timed out with its command still queued,
         #: so which adapter is resident is genuinely not known until identity
         #: is re-read. Surfaced in supervision status; cleared by a swap that
@@ -7386,6 +7388,7 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
         self._pending_generations.clear()
         self._current_gen_future = None
         self._active_generations = 0
+        self._counted_in = set()
         self._warmup_in_flight = False
         self._init_done = False
         self._process = None
@@ -8590,6 +8593,7 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
             self._pending_generations.clear()
             self._current_gen_future = None
             self._active_generations = 0
+            self._counted_in = set()
             self._deferred_reboot_reason = None
             self._warmup_in_flight = False
             self._init_done = False
@@ -10330,8 +10334,7 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
                     self._pending_reply_previews = {}
                 self._pending_reply_previews[req_id] = ReplyPreviewDelivery(channel)
         self._current_gen_future = fut
-        self._active_generations += 1
-        self._active_generation_started_at = time.time()
+        self._count_in(req_id)
         first_token_hard_ceiling = self._deadline_bound_first_token_hard_ceiling(
             deadline.remaining,
             foreground_request=foreground_request,
@@ -11515,6 +11518,14 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
             )
             return False
 
+    def _count_in(self, request_id: Any) -> None:
+        """One generation more on this lane, owned by ``request_id`` until ``_finish_generation_ownership`` counts it out."""
+        self._active_generations += 1
+        self._active_generation_started_at = time.time()
+        if getattr(self, "_counted_in", None) is None:
+            self._counted_in = set()
+        self._counted_in.add(str(request_id))
+
     async def _finish_generation_ownership(
         self,
         request_id: str,
@@ -11538,12 +11549,22 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
         # could publish the lane as preemptible while another generation was
         # still decoding. Cleanup has to be idempotent, because the paths that
         # call it are not mutually exclusive.
+        #
+        # A request is counted out where it was counted in, and once. Reading whether it was by what still names it
+        # missed one: its result's arrival takes it from the pending and clears the current request, and where another
+        # generation had begun meanwhile the current future was that one's, so nothing named it and it was never counted
+        # out. LIVE 16 December 2026 her lane read one generation in flight for half an hour with none running, and
+        # everything that waits for her model to be free, her own time with it, waited all that time.
+        counted = getattr(self, "_counted_in", None)
+        counted_in = counted is not None and str(request_id) in counted
+        if counted is not None:
+            counted.discard(str(request_id))
         was_pending = self._pending_generations.pop(request_id, None) is not None
         was_current_future = self._current_gen_future is future
         if was_current_future:
             self._current_gen_future = None
         was_current_request = self._current_request_id == request_id
-        already_cleaned = not (was_pending or was_current_future or was_current_request)
+        already_cleaned = not (counted_in or was_pending or was_current_future or was_current_request)
         if already_cleaned:
             logger.debug(
                 "Generation ownership for %s was already released; skipping decrement.",
@@ -11791,6 +11812,7 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
             self._current_gen_future = None
             self._init_future = None
             self._active_generations = 0
+            self._counted_in = set()
             self._init_done = False
             self._warmup_in_flight = False
             self._deferred_reboot_reason = None

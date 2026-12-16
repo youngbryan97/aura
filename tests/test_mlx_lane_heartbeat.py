@@ -415,6 +415,44 @@ async def test_generation_boundary_updates_durable_owner_preemptibility(
 
 
 @pytest.mark.asyncio
+async def test_a_generation_whose_result_came_while_another_began_is_counted_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A result's arrival takes its request from the pending and clears the current request; where another generation
+    began meanwhile, the current future is that one's. Each is still counted out once, and the lane reads free after."""
+    from core.runtime import model_lane_control
+
+    class _Controller:
+        async def update_owner_preemptibility(self, owner_id: str, *, fencing_token: int, preemptible: bool) -> bool:
+            return True
+
+    monkeypatch.setattr(model_lane_control, "get_model_lane_controller", lambda: _Controller())
+    client = MLXLocalClient(model_path="/models/test-1.5b")
+    loop = asyncio.get_running_loop()
+    first, second = loop.create_future(), loop.create_future()
+    client._pending_generations["first"] = first
+    client._current_gen_future = first
+    client._count_in("first")
+    client._pending_generations["second"] = second
+    client._current_gen_future = second
+    client._count_in("second")
+    assert client._active_generations == 2
+
+    # The first's result arrives: the reader takes it from the pending, and its completion clears the current request.
+    client._pending_generations.pop("first")
+    client._clear_active_generation_tracking()
+    await client._finish_generation_ownership("first", first, None)
+    assert client._active_generations == 1
+
+    await client._finish_generation_ownership("second", second, None)
+    assert client._active_generations == 0
+    # A second cleanup of the same request counts nothing out again.
+    await client._finish_generation_ownership("first", first, None)
+    assert client._active_generations == 0
+    client.close()
+
+
+@pytest.mark.asyncio
 async def test_mlx_lane_preemption_refuses_active_generation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
