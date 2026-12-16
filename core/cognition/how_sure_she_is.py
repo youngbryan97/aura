@@ -78,9 +78,15 @@ def how_sure(seen: Sequence[float], *, sure: float = 0.95) -> tuple[float, float
     """
     if not seen:
         return 0.0, float("inf")
+    return statistics.mean(seen), confidence_half_width(len(seen), sure=sure)
+
+
+def confidence_half_width(trials: int, *, sure: float) -> float:
+    """Hoeffding half-width for independent samples in the unit interval."""
+    if trials <= 0:
+        raise ValueError("sample size must be positive")
     doubt = max(1e-9, min(0.5, 1.0 - float(sure)))
-    width = math.sqrt(math.log(2.0 / doubt) / (2.0 * len(seen)))
-    return statistics.mean(seen), width
+    return math.sqrt(math.log(2.0 / doubt) / (2.0 * trials))
 
 
 def sure_enough(

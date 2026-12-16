@@ -924,7 +924,10 @@ async def test_native_stochastic_choice_keeps_sample_support_distinct_from_a_pro
     }
     answer = await work_out_native_problem(json.dumps(problem), within_s=8)
     assert answer is not None
-    evidence = answer.receipt["worker_evidence"]["statistical_comparison"]
+    assert answer.receipt["status"] == ("supported" if selected else "unresolved")
+    worker = answer.receipt["worker_evidence"]
+    assert worker["status"] == answer.receipt["status"]
+    evidence = worker["statistical_comparison"]
     assert evidence["selected"] == selected
     assert evidence["status"] == ("supported" if selected else "unresolved")
     assert answer.complete is (selected is not None)

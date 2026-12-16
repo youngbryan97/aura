@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.cognition.how_sure_she_is import how_sure
+from core.cognition.how_sure_she_is import confidence_half_width
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
 
@@ -44,22 +44,33 @@ def acquire_stochastic_choice(
         raise ValueError("invalid choices or statistical trial budget")
     confidence_at_each_look = 1 - (1 - confidence) / (trials_per_choice * len(choices))
     trials: dict[str, list[bool]] = {name: [] for name in choices}
+    successes = dict.fromkeys(choices, 0)
     bounds = {name: (0.0, 1.0) for name in choices}
     remaining = choices
     selection = None
     reason = "trial_budget"
-    missing = None
-    for _ in range(trials_per_choice):
+    missing = inconsistent = None
+    for count in range(1, trials_per_choice + 1):
+        error = confidence_half_width(count, sure=confidence_at_each_look)
         for name in remaining:
             outcome = try_choice(name)
             if type(outcome) is not bool:
                 missing = name
                 break
             trials[name].append(outcome)
-            mean, error = how_sure(trials[name], sure=confidence_at_each_look)
-            bounds[name] = (max(0.0, mean - error), min(1.0, mean + error))
+            successes[name] += outcome
+            mean = successes[name] / count
+            lower, upper = bounds[name]
+            narrowed = max(lower, mean - error), min(upper, mean + error)
+            if narrowed[0] > narrowed[1]:
+                inconsistent = name
+                break
+            bounds[name] = narrowed
         if missing is not None:
             reason = "outcome_unavailable"
+            break
+        if inconsistent is not None:
+            reason = "inconsistent_trial_intervals"
             break
         best_lower = max(bounds[name][0] for name in remaining)
         remaining = tuple(name for name in remaining if bounds[name][1] >= best_lower)
@@ -73,6 +84,7 @@ def acquire_stochastic_choice(
         "termination": reason,
         "selected": selection,
         "unobserved_choice": missing,
+        "inconsistent_choice": inconsistent,
         "remaining": remaining,
         "simultaneous_confidence": confidence,
         "trials_per_choice_budget": trials_per_choice,

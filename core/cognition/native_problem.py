@@ -61,10 +61,13 @@ async def work_out_native_problem(
         return None
     backend, way, inputs = admitted
     result = await worked_apart(backend, inputs, within_s=within_s - (time.monotonic() - started))
-    complete = isinstance(result, Worked) and result.engine == backend and result.established
+    worked = isinstance(result, Worked) and result.engine == backend
+    supported = (worked and backend == "stochastic choice acquisition"
+                 and result.evidence is not None and result.evidence.get("status") == "supported")
+    complete = worked and (result.established or supported)
     payload = {
         "schema": "aura.native_problem_result.v1", "backend": backend, "way": way, "complete": complete,
-        "status": "checked" if complete else "unresolved",
+        "status": "supported" if supported else "checked" if complete else "unresolved",
         "source_sha256": hashlib.sha256(text.encode()).hexdigest(), "source_roots": source_roots,
         "inputs": inputs,
     }

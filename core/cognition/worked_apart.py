@@ -756,9 +756,13 @@ def _stochastic_choice_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
     selected = result["selected"]
     trials = sum(map(len, result["trials"].values()))
     asked = "compare the available choices in the supplied resettable simulator"
-    evidence = {"status": "proved" if selected else "unresolved", "statistical_comparison": result}
+    evidence = {"status": result["status"], "statistical_comparison": result}
     if not selected:
-        return asked, "the choice is unresolved", f"The success-rate bounds still overlap after {trials} trials.", evidence
+        detail = {
+            "inconsistent_trial_intervals": "The trial bounds no longer share a common rate.",
+            "outcome_unavailable": "An experiment did not return a success or failure reading.",
+        }.get(result["termination"], "The success-rate bounds still overlap.")
+        return asked, "the choice is unresolved", f"{detail} Collected {trials} trials.", evidence
     return asked, f"statistical support for {json.dumps(selected)}", (
         f"Across {trials} trials its lower bound exceeded the upper bounds of its alternatives "
         f"at {spec.confidence:.0%} simultaneous confidence under the simulator's independent trial design."
