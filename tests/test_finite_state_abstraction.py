@@ -1007,3 +1007,75 @@ async def test_outcome_classes_recover_local_actions_in_different_representation
     assert not recheck_finite_outcomes(FiniteObservationWorld.model_validate(changed), certificate)
     altered = {**certificate, "optimal_actions_by_state": {**certificate["optimal_actions_by_state"], "cabinet": ["write value"]}}
     assert not recheck_finite_outcomes(world, altered)
+
+
+@pytest.mark.asyncio
+async def test_product_game_proves_outcomes_at_exact_addresses_without_ranging_over_them():
+    from core.cognition.native_problem import work_out_native_problem
+
+    radix = 10**22
+    width = radix**2
+    inputs = {"world": {"start": "measure", "states": {
+        "measure": {"observation": "instrument waiting", "transitions": {"apply": "review"}},
+        "review": {"observation": "in trial", "owner": "against", "transitions": {"inspect": "done"}},
+        "done": {"observation": "target verified", "terminal": 1},
+    }}, "radices": {"x": radix, "y": radix}, "ordinal": 2 * width - 1,
+        "shifts": {"measure": {"apply": {"x": 2, "y": -1}}}}
+
+    async def run(given):
+        return await work_out_native_problem(json.dumps({
+            "schema": "aura.native_problem.v1", "backend": "finite product game", "inputs": given,
+        }), within_s=8)
+
+    original = await run(inputs)
+    assert original is not None and original.complete
+    result = original.receipt["worker_evidence"]
+    assert result["represented_positions"] == str(3 * 10**44)
+    assert result["examined_base_states"] == 3
+    assert result["state"] == "measure" and result["coordinates"] == {"x": str(radix - 1), "y": str(radix - 1)}
+    assert result["outcome"] == 1 and result["distance"] == 2 and result["optimal_actions"] == ["apply"]
+    transition, = result["transitions"]
+    addressed = {key: value for key, value in inputs.items() if key != "ordinal"}
+    addressed["address"] = transition["address"]
+    landed = await run(addressed)
+    assert landed is not None and landed.complete
+    reading = landed.receipt["worker_evidence"]
+    assert reading["state"] == "review" and reading["coordinates"] == {"x": "1", "y": str(radix - 2)}
+    assert reading["distance"] == 1
+
+    addressed["shifts"] = {"measure": {"apply": {"x": 1, "y": -1}}}
+    changed = await run(addressed)
+    assert changed is not None and not changed.complete
+    assert "different product game" in changed.text
+
+
+def test_product_game_composes_repeatable_operations_and_rechecks_the_retained_strategy(monkeypatch):
+    import core.cognition.finite_product_game as product
+
+    radix = 10**44
+    inputs = {"world": {"start": "a", "states": {
+        "a": {"observation": "position one", "transitions": {"rotate": "b", "finish": "end"}},
+        "b": {"observation": "position two", "transitions": {"shift": "a"}},
+        "end": {"observation": "goal", "terminal": 1},
+    }}, "radices": {"phase": radix}, "shifts": {
+        "a": {"rotate": {"phase": 8}}, "b": {"shift": {"phase": -5}},
+    }}
+    solved = product.solve_finite_product(product.FiniteProductGame.model_validate(inputs))
+    monkeypatch.setattr(product, "abstract_finite_outcomes", lambda _: pytest.fail("the retained proof was solved again"))
+
+    repetitions = 10**40 + 7
+    carried = product.FiniteProductGame.model_validate({
+        **inputs, "base_certificate": solved["base_certificate"], "address": solved["address"],
+        "program": {"steps": ["rotate", "shift"], "repeat": repetitions},
+    })
+    composed = product.solve_finite_product(carried)
+    assert composed["base_certificate_rechecked"]
+    assert composed["scope_sha256"] == solved["scope_sha256"]
+    assert composed["program"]["available"] and composed["program"]["state"] == "a"
+    assert composed["program"]["translation"] == {"phase": str((3 * repetitions) % radix)}
+    assert composed["program"]["address"]["numerator"] == str(3 * repetitions)
+    invalid = carried.model_copy(update={"program": carried.program.model_copy(update={"steps": ["finish", "rotate"]})})
+    assert product.solve_finite_product(invalid)["program"]["available"] is False
+    altered_proof = {**solved["base_certificate"], "states": 4}
+    with pytest.raises(ValueError, match="retained outcome certificate"):
+        product.solve_finite_product(carried.model_copy(update={"base_certificate": altered_proof}))

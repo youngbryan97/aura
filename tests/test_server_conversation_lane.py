@@ -18692,6 +18692,10 @@ async def test_owner_receives_multiple_closed_calculations_without_generation(mo
 @pytest.mark.parametrize(("contents", "answer", "status"), [
     ('{"schema":"aura.native_problem.v1","backend":"quantity",'
      '"inputs":{"value":3.6,"unit":"km/h","to":"m/s"}}', "yielded 1 m/s", "native_problem_checked"),
+    ('{"schema":"aura.native_problem.v1","backend":"finite product game","inputs":'
+     '{"world":{"start":"ready","states":{"ready":{"observation":"idle","transitions":{"test":"done"}},'
+     '"done":{"observation":"verified","terminal":1}}},"radices":{"phase":1000}}}',
+     "exact outcomes across 2000 positions", "native_problem_checked"),
     ("max x in [0, 19]: x*(19-x)", "exact maximum is 90", "floor_proved"),
 ])
 async def test_owner_can_solve_a_native_problem_from_an_attached_file(tmp_path, monkeypatch, practical, contents, answer, status):

@@ -658,6 +658,33 @@ def _finite_state_abstraction(given: Mapping[str, Any]) -> _EngineAnswer:
     )
 
 
+def _finite_product_game(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_product_game import FiniteProductGame, solve_finite_product
+
+    asked = "solve the supplied product extension of an observed finite game"
+    try:
+        spec = FiniteProductGame.model_validate({key: value for key, value in given.items() if key != "within_s"})
+        receipt = solve_finite_product(spec)
+    except ValueError as exc:
+        return asked, "product game unresolved", str(exc), {"status": "unresolved"}
+    moves = receipt["optimal_actions"]
+    method = f"At the supplied address the game value is {receipt['outcome']}."
+    if receipt["distance"] >= 0:
+        method += f" Optimal play reaches its terminal value in {receipt['distance']} actions."
+    if moves:
+        method += f" The optimal local actions are {json.dumps(moves)}."
+    if (program := receipt.get("program")) is not None:
+        if program["available"]:
+            method += f" The composed program reaches address {program['address']['numerator']}/{program['address']['denominator']}."
+        else:
+            method += " The composed program meets an unavailable action from this address."
+    return asked, f"exact outcomes across {receipt['represented_positions']} positions", (
+        f"I solved the {receipt['examined_base_states']} base states."
+        " Each declared translation preserves the available choices and their outcomes throughout the product."
+        f" {method}"
+    ), receipt
+
+
 def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.finite_trace_model import FiniteTraceSpec, learn_finite_trace
 
@@ -966,7 +993,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "observed_procedure": _observed_procedure,
     "procedure observation": _procedure_observation,
     "finite state abstraction": _finite_state_abstraction,
-    "finite trace model": _finite_trace_model, "finite trace acquisition": _finite_trace_acquisition,
+    "finite product game": _finite_product_game, "finite trace model": _finite_trace_model, "finite trace acquisition": _finite_trace_acquisition,
     "stochastic choice acquisition": _stochastic_choice_acquisition,
     "motion investigation": _motion_investigation,
     "finite abstraction transfer": _finite_abstraction_transfer,

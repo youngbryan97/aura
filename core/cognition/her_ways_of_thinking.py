@@ -35,6 +35,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from core.cognition.finite_product_game import FiniteProductGame
 from core.cognition.finite_state_abstraction import FINITE_STATE_LIMIT, FiniteCompositionCheck, FiniteObservationWorld
 from core.cognition.finite_trace_acquisition import FiniteTraceAcquisitionSpec
 from core.cognition.finite_trace_model import FiniteTraceSpec
@@ -398,6 +399,12 @@ async def procedure_observation(concern: Concern) -> Worked | DeferredWork | Non
             "finds exactly interchangeable states from a complete observed transition model")
 async def finite_state_abstraction(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite state abstraction", _FiniteAbstractionInput, concern)
+
+
+@_exact_way("finite product game", FiniteProductGame, "solving an addressed product game",
+            "lifts a checked finite game's policies through exact modular coordinate translations")
+async def finite_product_game(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite product game", FiniteProductGame, concern)
 
 
 @_exact_way("finite trace model", FiniteTraceSpec, "learning a finite transition model",
