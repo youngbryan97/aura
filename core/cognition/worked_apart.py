@@ -749,33 +749,59 @@ def _finite_trace_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
 
 
 def _motion_investigation(given: Mapping[str, Any]) -> _EngineAnswer:
-    from core.cognition.observed_dynamics import MotionInvestigation, investigate_dynamics, pursue_observed_target
+    from core.cognition.observed_dynamics import (
+        MotionInvestigation,
+        investigate_dynamics,
+        position_history_observer,
+        pursue_observed_target,
+    )
     from core.embodiment.simulator_bridge import LocalPhysics2DSimulator
 
     spec = MotionInvestigation.model_validate({key: value for key, value in given.items() if key != "within_s"})
     simulator = LocalPhysics2DSimulator()
-    result = investigate_dynamics(
-        lambda seed: simulator.reset(seed).to_vector()[:4],
-        lambda action: simulator.step(action).to_vector()[:4],
-        controls=2, seed=spec.seed, tolerance=1e-5,
-    )
+    target = (0.0, 0.0)
+    resets = 0
+
+    def read_reset(seed: int) -> tuple[float, ...]:
+        nonlocal resets, target
+        observation = simulator.reset(seed)
+        resets += 1
+        target = observation.target
+        return observation.position if spec.position_only else (*observation.position, *observation.velocity)
+
+    def read_step(action: tuple[float, ...]) -> tuple[float, ...]:
+        observation = simulator.step((action[0], action[1]))
+        return observation.position if spec.position_only else (*observation.position, *observation.velocity)
+
+    reset, advance = read_reset, read_step
+    if spec.position_only:
+        reset, advance = position_history_observer(reset, advance, controls=2)
+    result = investigate_dynamics(reset, advance, controls=2, seed=spec.seed, tolerance=1e-5)
     asked = "investigate how the local simulator's motion responds to its controls"
+    evidence = {"status": result["status"], "law": result}
+    if spec.position_only:
+        evidence.update(state_representation="position_history", reset_probe_steps=resets)
     if result["status"] != "proved":
-        return asked, "the transition law is unresolved", "The fitted law failed its identification or prediction check.", result
+        return asked, "the transition law is unresolved", "The fitted law failed its identification or prediction check.", (
+            evidence if spec.position_only else result
+        )
     count, checks = len(result["fit"]), len(result["checks"])
+    state_description = "position and displacement between observations" if spec.position_only else "position and velocity"
     method = (
-        f"I fitted position and velocity from {count} observed interventions, then predicted {checks} new steps."
+        f"I fitted {state_description} from {count} observed interventions, then predicted {checks} new steps."
         f" The largest held-out error was {result['maximum_error']:.3g} in simulator coordinates."
         " The result covers the region probed in these trials."
     )
     if not spec.try_goal:
-        return asked, "a checked local transition law", method, result
-    new_scene = simulator.reset(spec.seed * 16 + 12)
+        return asked, "a checked local transition law", method, evidence if spec.position_only else result
+    state = reset(spec.seed * 16 + 12)
     pursuit = pursue_observed_target(
-        result, new_scene.to_vector()[:4], new_scene.target,
-        lambda action: simulator.step(action).to_vector()[:4], steps=160, arrival_error=.02,
+        result, state, target, advance, steps=160, arrival_error=.02,
+        stationary_error=.002 if spec.position_only else .02,
     )
-    evidence = {"status": pursuit["status"], "law": result, "pursuit": pursuit}
+    evidence.update(status=pursuit["status"], pursuit=pursuit)
+    if spec.position_only:
+        evidence["reset_probe_steps"] = resets
     detail = f"On a new reset I checked {len(pursuit['trials'])} control steps."
     target = "the target was reached" if pursuit["status"] == "proved" else "the target remains unresolved"
     return asked, target, f"{method} {detail}", evidence

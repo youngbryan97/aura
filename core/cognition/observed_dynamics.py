@@ -17,6 +17,36 @@ class MotionInvestigation(BaseModel):
 
     seed: int = Field(ge=0, lt=1 << 32)
     try_goal: bool = False
+    position_only: bool = False
+
+
+def position_history_observer(
+    reset: Callable[[int], Sequence[float]],
+    advance: Callable[[tuple[float, ...]], Sequence[float]],
+    *, controls: int,
+) -> tuple[Callable[[int], tuple[float, ...]], Callable[[tuple[float, ...]], tuple[float, ...]]]:
+    """Observe position and measured displacement without a velocity channel.
+
+    One neutral step after reset obtains a genuine second position. Both
+    readings travel into the subsequent history rather than assuming rest.
+    """
+    previous: tuple[float, ...] | None = None
+
+    def step(action: tuple[float, ...]) -> tuple[float, ...]:
+        nonlocal previous
+        current = tuple(map(float, advance(action)))
+        if previous is None or len(current) != len(previous):
+            raise ValueError("position history needs two readings in the same coordinate space")
+        displacement = tuple(got - before for got, before in zip(current, previous, strict=True))
+        previous = current
+        return (*current, *displacement)
+
+    def begin(seed: int) -> tuple[float, ...]:
+        nonlocal previous
+        previous = tuple(map(float, reset(seed)))
+        return step((0.0,) * controls)
+
+    return begin, step
 
 
 def investigate_dynamics(
@@ -109,18 +139,20 @@ def pursue_observed_target(
     state: Sequence[float],
     target: Sequence[float],
     advance: Callable[[tuple[float, ...]], Sequence[float]],
-    *, steps: int, arrival_error: float,
+    *, steps: int, arrival_error: float, stationary_error: float | None = None,
 ) -> dict[str, Any]:
     """Use a fitted law to move toward a measured goal in its experiment.
 
-    The adapter's state starts with position and ends with velocity. The
+    The adapter's state pairs position with velocity or observed displacement. The
     controller plans a bounded action sequence to approach the target at
     rest, checks each first action against the instrument, and replans.
     """
     import numpy as np
 
+    stationary_error = arrival_error if stationary_error is None else stationary_error
     if (law.get("status") != "proved" or not 1 <= steps <= 160
-            or not math.isfinite(arrival_error) or arrival_error <= 0):
+            or not math.isfinite(arrival_error) or arrival_error <= 0
+            or not math.isfinite(stationary_error) or stationary_error <= 0):
         raise ValueError("target pursuit needs a checked law and a finite goal budget")
     dimensions = len(target)
     controls = law["control_dimensions"]
@@ -150,7 +182,7 @@ def pursue_observed_target(
     for _ in range(steps + 1):
         distance = float(np.linalg.norm(current[:dimensions] - destination[:dimensions]))
         speed = float(np.linalg.norm(current[dimensions:]))
-        if distance <= arrival_error and speed <= arrival_error:
+        if distance <= arrival_error and speed <= stationary_error:
             reason = "goal_observed"
             break
         if len(trials) == steps:
@@ -180,7 +212,8 @@ def pursue_observed_target(
         "schema": "aura.observed_target_pursuit.v1",
         "status": "proved" if reason == "goal_observed" else "unresolved",
         "termination": reason, "law_sha256": law["receipt_sha256"], "step_budget": steps,
-        "target": list(target), "arrival_error": arrival_error, "final_state": current.tolist(),
+        "target": list(target), "arrival_error": arrival_error, "stationary_error": stationary_error,
+        "final_state": current.tolist(),
         "trials": trials,
     }
     return {**body, "receipt_sha256": canonical_request_hash(body)}

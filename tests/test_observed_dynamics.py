@@ -79,3 +79,38 @@ def test_target_pursuit_stops_after_a_prediction_error():
     )
     assert outcome["status"] == "unresolved" and outcome["termination"] == "dynamics_changed"
     assert len(outcome["trials"]) == 1 and outcome["trials"][0]["error"] > law["tolerance"]
+
+
+@pytest.mark.asyncio
+async def test_native_investigation_reaches_a_goal_without_a_velocity_channel():
+    from core.cognition.native_problem import work_out_native_problem
+
+    request = {"schema": "aura.native_problem.v1", "backend": "motion investigation",
+               "inputs": {"seed": 123, "try_goal": True, "position_only": True}}
+    answer = await work_out_native_problem(json.dumps(request), within_s=8)
+    assert answer is not None and answer.complete
+    evidence = answer.receipt["worker_evidence"]
+    assert evidence["state_representation"] == "position_history"
+    assert evidence["reset_probe_steps"] == 13
+    assert evidence["law"]["rank"] == evidence["law"]["columns"] == 7
+    assert evidence["pursuit"]["termination"] == "goal_observed"
+    assert "displacement between observations" in answer.text
+    for row in evidence["pursuit"]["trials"]:
+        dx, dy = row["observed"][2:]
+        assert dx == pytest.approx(row["observed"][0] - row["before"][0])
+        assert dy == pytest.approx(row["observed"][1] - row["before"][1])
+
+
+def test_position_history_measures_motion_instead_of_assuming_rest_at_reset():
+    from core.cognition.observed_dynamics import position_history_observer
+
+    observed_controls = []
+
+    def advance(action):
+        observed_controls.append(action)
+        return (5.0,) if len(observed_controls) == 1 else (10.0,)
+
+    reset, step = position_history_observer(lambda _seed: (2.0,), advance, controls=2)
+    assert reset(20) == (5.0, 3.0)
+    assert observed_controls == [(0.0, 0.0)]
+    assert step((0.5, -0.5)) == (10.0, 5.0)
