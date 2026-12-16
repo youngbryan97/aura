@@ -7670,16 +7670,13 @@ function laneHasActiveGeneration(lane) {
         || reason === 'active_generation_in_flight';
 }
 
-// A generation that is answering THIS window's person. The lane says who
-// owns a generation; a background thought of her own — a synthesis pass, a
-// planner, a reflection — holds the lane without owning the foreground, and
-// it is not her thinking about the message in the composer. LIVE
-// 2026-09-15: "Aura is thinking…" and the typing dots stood for eleven
-// minutes with no user turn in flight, over a background pass.
+// The runtime's foreground lease can belong to Work or another window.
+// A reply label also needs an active delivery in the displayed conversation.
 function laneHasForegroundGeneration(lane) {
     if (!laneHasActiveGeneration(lane)) return false;
     if (lane && typeof lane === 'object' && lane.foreground_owned === false) return false;
-    return true;
+    const deliveryScope = state.activeChatRequest?.handoffScope;
+    return Boolean(state.isSubmitting && deliveryScope && deliveryScope === chatHandoffScope());
 }
 
 function surfaceWorkloadMode() {

@@ -201,6 +201,35 @@ def test_lane_state_is_a_key_not_the_words_shown_to_the_user():
     assert "laneText ===" not in _code_only(js)
 
 
+
+def test_global_generation_labels_replying_only_for_the_current_delivery():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required to exercise the live shell logic")
+    js = (PROJECT_ROOT / "interface" / "static" / "aura.js").read_text(encoding="utf-8")
+    functions = "\n".join(
+        re.search(r"^function " + name + r"\(.*?^}", js, re.M | re.S).group()
+        for name in ("laneHasActiveGeneration", "laneHasForegroundGeneration", "chatHandoffScope",
+                     "conversationLaneStateKey")
+    )
+    script = functions + """
+    const state = { accessProfile: { surface: "desktop", handoff_scope: "a".repeat(64) } };
+    const lane = { state: "ready", conversation_ready: false, active_generations: 1, foreground_owned: true };
+    const values = [conversationLaneStateKey(lane)];
+    state.isSubmitting = true;
+    state.activeChatRequest = { handoffScope: "desktop:" + "b".repeat(64) };
+    values.push(conversationLaneStateKey(lane));
+    state.activeChatRequest.handoffScope = chatHandoffScope();
+    values.push(conversationLaneStateKey(lane));
+    lane.foreground_owned = false;
+    values.push(conversationLaneStateKey(lane));
+    function laneFailureClass() { return ""; }
+    console.log(JSON.stringify(values));
+    """
+    result = subprocess.run([node], input=script, text=True, capture_output=True, check=True, timeout=10)
+    assert json.loads(result.stdout) == ["working", "working", "thinking", "working"]
+
+
 def test_shell_never_prints_raw_runtime_blocker_tokens_as_status():
     """`runtimeHealthStatusText` returned `blockers.slice(0, 2).join(', ')`,
     so the first line a newcomer read could be
