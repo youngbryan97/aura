@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
-from math import lcm
+from math import gcd, lcm
 from types import MappingProxyType
 
 from core.cognition.integer_possibilities import (
@@ -263,6 +263,74 @@ def lift_integer_symmetry(
     return lifted
 
 
+def _weighted_sum_domain(
+    terms: tuple[tuple[str, int], ...], domains: Mapping[str, IntegerChoices], work: AffineWork,
+) -> IntegerChoices:
+    """Calculate a sum of independent axes, using one progression when the intervals join."""
+    if len(terms) == 1 and terms[0][1] == 1:
+        return domains[terms[0][0]]
+    inputs = [(domains[name], coefficient) for name, coefficient in terms]
+    work.charge(len(inputs))
+    if all(isinstance(axis, range) for axis, _ in inputs):
+        pieces = []
+        for axis, coefficient in inputs:
+            ends = (axis[0] * coefficient, axis[-1] * coefficient)
+            stride = axis.step * abs(coefficient)
+            work.check(*ends, stride)
+            pieces.append((stride, min(ends), max(ends)))
+        pieces.sort()
+        stride, low, high = pieces[0]
+        for next_stride, first, last in pieces[1:]:
+            # The translates share a residue, and each reaches the next translate.
+            if next_stride % stride or next_stride > high - low + stride:
+                break
+            low += first
+            high += last
+            work.check(low, high)
+        else:
+            return range(low, high + 1, stride)
+
+    totals = {0}
+    for axis, coefficient in sorted(inputs, key=lambda item: choices_size(item[0])):
+        work.charge(len(totals) * choices_size(axis))
+        totals = {prior + coefficient * value for prior in totals for value in axis}
+        work.check(min(totals), max(totals))
+    return frozenset(totals)
+
+
+def _separable_rank_one_image(
+    worlds: IntegerPossibilities, coordinates: Mapping[str, AffineExpression], work: AffineWork,
+) -> tuple[IntegerPossibilities, Mapping[str, AffineExpression]] | None:
+    """Factor a product image into disjoint sums, each with one independent coordinate."""
+    envelope, retained = worlds.retained_worlds_key()
+    if retained != {(envelope, 1)}:
+        return None
+    axes = {}
+    groups = {}
+    used: set[str] = set()
+    visible = {}
+    for name, expression in coordinates.items():
+        work.charge(1 + len(expression.terms))
+        if not expression.terms:
+            visible[name] = expression
+            continue
+        scale = gcd(*(coefficient for _, coefficient in expression.terms))
+        if expression.terms[0][1] < 0:
+            scale = -scale
+        weights = tuple((axis, coefficient // scale) for axis, coefficient in expression.terms)
+        parameter = groups.get(weights)
+        if parameter is None:
+            sources = {axis for axis, _ in weights}
+            if used.intersection(sources):
+                return None
+            used.update(sources)
+            parameter = groups[weights] = name
+            axes[parameter] = weights
+        visible[name] = AffineExpression(((parameter, scale),), expression.offset)
+    domains = {name: _weighted_sum_domain(weights, worlds.unknowns, work) for name, weights in axes.items()}
+    return IntegerPossibilities(domains), MappingProxyType(visible)
+
+
 @dataclass(frozen=True, slots=True)
 class LinearIntegerFrame:
     """A visible coordinate system over an injective image of a factored support."""
@@ -303,6 +371,10 @@ class LinearIntegerFrame:
         work.charge(len(axes) * len(matrix))
         _, pivots = _reduced_rows([[row.get(axis, 0) for axis in axes] for row in matrix], len(axes), work)
         if len(pivots) != len(axes):
+            if not self.conditions:
+                image = _separable_rank_one_image(worlds, composed, work)
+                if image is not None:
+                    return LinearIntegerFrame(*image)
             raise AffineProofLimit("the coupled image has a kernel and its distinct states have not been counted")
         if not self.conditions and used != worlds.unknowns.keys():
             projection = worlds.project(used, max_work=work.remaining)

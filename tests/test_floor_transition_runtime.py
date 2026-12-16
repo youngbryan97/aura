@@ -219,9 +219,11 @@ def test_coupled_affine_proof_keeps_uncounted_images_open_and_counts_an_observed
         "kind": "transition",
         "state_space": {"x": {"start": 0, "stop": 10**20}, "y": {"start": 0, "stop": 10**20}},
         "changes": {"x": {"coefficients": {"x": 1, "y": 1}}, "y": {"scale": 0, "offset": 0}},
+        "refutations": [{"where": {"x": [0], "y": [0]}, "because": "excluded a source pair"}],
     }}
     result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
     assert result["status"] == "unresolved" and "kernel" in result["reason"]
+    raw["problem"].pop("refutations")
     raw["problem"]["changes"].pop("y")
     raw["problem"]["state_space"]["z"] = {"start": 0, "stop": 10**20}
     raw["problem"]["changes"]["x"]["coefficients"]["z"] = 1
@@ -238,6 +240,60 @@ def test_coupled_affine_proof_keeps_uncounted_images_open_and_counts_an_observed
     problem["following"][0]["observations"]["x"] = 8
     rejected = solve_floor_problem(FloorProblemRequest.model_validate(raw))
     assert rejected["status"] == "refuted" and rejected["conflict_step"] == 2
+
+
+
+def test_rank_one_groups_share_exact_sum_coordinates_and_carry_later_readings():
+    extent = 10**25
+    width = 3 * (extent - 1) + 1
+    raw = {"schema": "aura.floor_problem.v1", "fuel": 15_000, "problem": {
+        "kind": "transition",
+        "state_space": {name: {"start": 0, "stop": extent} for name in ("x", "y", "z", "w")},
+        "changes": {
+            "x": {"coefficients": {"x": 1, "y": 2}},
+            "y": {"coefficients": {"x": -2, "y": -4}, "offset": 7},
+            "z": {"coefficients": {"z": 1, "w": 2}},
+            "w": {"scale": 0, "offset": 0},
+        },
+        "following": [{"changes": {}, "observations": {"y": 7 - 2 * extent, "z": extent + 2}}],
+    }}
+    request = FloorProblemRequest.model_validate(raw)
+    result = solve_floor_problem(request)
+    assert result["status"] == "proved", result
+    assert floor_receipt_matches(result, request)
+    assert result["source_count"] == str(extent**4)
+    assert result["completed_steps"][0]["transition_count"] == str(width**2)
+    assert result["retained_count"] == "1"
+    assert result["support"]["coordinates"]["y"] == {"coefficients": {"x": -2}, "offset": 7}
+    assert result["support"]["envelope"] == {"x": {"values": [extent]}, "z": {"values": [extent + 2]}}
+    assert result["work"] < 1_000
+
+    raw["problem"]["following"][0]["observations"]["x"] = extent + 1
+    conflict = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert conflict["status"] == "refuted" and conflict["conflict_step"] == 2
+
+
+def test_rank_one_reduction_leaves_holes_and_does_not_factor_overlapping_sums():
+    raw = {"schema": "aura.floor_problem.v1", "problem": {
+        "kind": "transition",
+        "state_space": {"a": [0, 2, 4], "b": [0, 3, 6]},
+        "changes": {"a": {"coefficients": {"a": 1, "b": 1}}, "b": {"scale": 0, "offset": 0}},
+    }}
+    result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    exact = sorted({a + b for a in (0, 2, 4) for b in (0, 3, 6)})
+    assert result["status"] == "proved"
+    assert result["support"]["envelope"] == {"a": {"values": exact}}
+    assert result["retained_count"] == str(len(exact))
+
+    problem = raw["problem"]
+    problem["observations"] = {"a": 1}
+    assert solve_floor_problem(FloorProblemRequest.model_validate(raw))["status"] == "refuted"
+    problem.pop("observations")
+    problem["state_space"]["c"] = [0, 1, 2]
+    problem["changes"]["b"] = {"coefficients": {"b": 1, "c": 1}}
+    problem["changes"]["c"] = {"scale": 0, "offset": 0}
+    result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert result["status"] == "unresolved" and "kernel" in result["reason"]
 
 
 def test_large_coupled_observation_counts_stay_with_following_computations():
