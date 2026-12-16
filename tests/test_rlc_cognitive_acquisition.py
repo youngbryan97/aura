@@ -419,7 +419,7 @@ async def test_service_runs_at_most_one_continuation_with_new_context(monkeypatc
     )
 
     result = await service.deep_reason_with_acquisition(
-        OBJECTIVE,
+        'Search your memory for the scheduler lock discussion.',
         stakes=0.7,
         uncertainty=0.7,
         timeout_s=60.0,
@@ -431,6 +431,7 @@ async def test_service_runs_at_most_one_continuation_with_new_context(monkeypatc
     assert len(calls) == 2
     assert len(acquired_queries) == 1
     assert acquired_queries[0][1] == "memory"
+    assert FIRST_TEXT not in acquired_queries[0][0]
     assert calls[0]["publish_workspace_conclusion"] is False
     assert calls[1]["publish_workspace_conclusion"] is True
     assert calls[1]["cognitive_context"] == [NEW_MEMORY]
@@ -452,7 +453,7 @@ async def test_service_feeds_formal_verdict_into_one_recurrent_continuation(
 
     objective = "Compute 12 * 13 exactly."
     service = LatentCortexService()
-    first_receipt = _episode_receipt("formalize")
+    first_receipt = _episode_receipt("simulate")
     first_receipt["adaptive_compute"] = {
         "plan": _adaptive_plan(deadline_s=240.0)
     }
@@ -479,7 +480,8 @@ async def test_service_feeds_formal_verdict_into_one_recurrent_continuation(
         "source_version": "aura.rlc.compute_acquisition.v1",
     }
 
-    async def fake_compute(**_kwargs):
+    async def fake_compute(**kwargs):
+        assert kwargs["task_type"] == "math" and kwargs["action"].value == "formalize"
         return ComputeAcquisition((evidence,), {"schema": "compute-test"})
 
     monkeypatch.setattr(service, "deep_reason", fake_deep_reason)
@@ -516,7 +518,7 @@ async def test_service_acquires_live_web_evidence_after_reference_miss(monkeypat
     from core.brain.latent_cortex_service import LatentCortexService
 
     service = LatentCortexService()
-    first_receipt = _episode_receipt("retrieve_evidence")
+    first_receipt = _episode_receipt("simulate")
     first_receipt["adaptive_compute"] = {"plan": _adaptive_plan(deadline_s=240.0)}
     first = {"ok": True, "text": FIRST_TEXT, "receipt": first_receipt}
     second = {
@@ -569,7 +571,7 @@ async def test_service_acquires_live_web_evidence_after_reference_miss(monkeypat
     )
 
     result = await service.deep_reason_with_acquisition(
-        OBJECTIVE,
+        'Search the web for scheduler lease recovery.',
         orchestrator=orchestrator,
         stakes=0.8,
         uncertainty=0.8,
@@ -580,6 +582,7 @@ async def test_service_acquires_live_web_evidence_after_reference_miss(monkeypat
 
     assert result is second
     assert len(orchestrator.tool_calls) == 1
+    assert orchestrator.tool_calls[0][0][1]["query"] == "scheduler lease recovery"
     assert len(calls) == 2
     assert any(
         row["source"] == "capability.web_search"
@@ -614,7 +617,7 @@ async def test_service_preserves_answer_when_adaptive_tool_budget_is_zero(monkey
     monkeypatch.setattr(service, "_broadcast_conclusion", fake_broadcast)
 
     result = await service.deep_reason_with_acquisition(
-        OBJECTIVE,
+        'Search your memory for the scheduler lock discussion.',
         stakes=0.8,
         uncertainty=0.8,
         timeout_s=35.0,
@@ -674,7 +677,7 @@ async def test_service_does_not_continue_when_acquisition_repeats_context(monkey
     )
 
     result = await service.deep_reason_with_acquisition(
-        OBJECTIVE,
+        'Search your memory for the scheduler lock discussion.',
         stakes=0.7,
         uncertainty=0.7,
         timeout_s=60.0,
@@ -688,6 +691,31 @@ async def test_service_does_not_continue_when_acquisition_repeats_context(monkey
     continuation = result["receipt"]["cognitive_acquisition"]
     assert continuation["continuation_reason"] == "no_new_context"
     assert continuation["second_attempted"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ("simulate", "retrieve_evidence", "search_memory"))
+async def test_worker_transition_does_not_authorize_acquisition(monkeypatch, action):
+    from unittest.mock import AsyncMock
+
+    from core.brain import cognitive_ingress, cortex_compute_acquisition, cortex_web_acquisition
+    from core.brain.latent_cortex_service import LatentCortexService
+
+    first = {"ok": True, "text": FIRST_TEXT, "receipt": _episode_receipt(action)}
+    service = LatentCortexService()
+    reason = AsyncMock(return_value=first)
+    monkeypatch.setattr(service, "deep_reason", reason)
+    monkeypatch.setattr(service, "_broadcast_conclusion", AsyncMock())
+    for module, name in (
+        (cognitive_ingress, "assemble_cognitive_ingress_async"),
+        (cortex_compute_acquisition, "acquire_cognitive_compute"),
+        (cortex_web_acquisition, "acquire_live_web_evidence"),
+    ):
+        monkeypatch.setattr(module, name, AsyncMock(side_effect=AssertionError("ungrounded acquisition")))
+
+    assert await service.deep_reason_with_acquisition(OBJECTIVE) is first
+    reason.assert_awaited_once()
+    assert "cognitive_acquisition" not in first["receipt"]
 
 
 @pytest.mark.asyncio

@@ -1,10 +1,4 @@
-"""Bounded governed web evidence acquisition for foreground recurrent thought.
-
-The resident model selects a retrieval-class cognitive action.  This service-
-side broker, never the MLX worker, may satisfy that request through the
-canonical CapabilityEngine path when local reference evidence is stale or
-absent.  Results return as non-authoritative typed evidence.
-"""
+"""Bounded service-side acquisition of web observations for foreground thought."""
 
 from __future__ import annotations
 
@@ -95,6 +89,7 @@ async def acquire_live_web_evidence(
     cognitive_context: list[dict[str, Any]] | None,
     selection_reason: str,
     timeout_s: float = WEB_ACQUISITION_TIMEOUT_S,
+    bound_query: str | None = None,
 ) -> CortexWebAcquisition:
     """Execute one read-only web search and merge its admitted observation."""
 
@@ -102,10 +97,10 @@ async def acquire_live_web_evidence(
     # The first episode's tentative answer belongs in Aura's private
     # recurrence receipt, not in a third-party search query. The public
     # objective is sufficient to retrieve corroborating evidence.
-    query = objective[:600]
+    query = objective[:600] if bound_query is None else bound_query.strip()
     receipt = _base_receipt(objective, query, selection_reason)
     executor = getattr(orchestrator, "execute_tool", None)
-    if not objective or not query:
+    if not objective or not query or len(query) > 600:
         receipt["status"] = "invalid_query"
         return CortexWebAcquisition(cognitive_context, _finish_receipt(receipt))
     if not callable(executor):

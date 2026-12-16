@@ -1,11 +1,4 @@
-"""Bounded service-side acquisition for recurrent cognitive actions.
-
-The MLX worker may decide that admitted memory or evidence deserves focus, but
-it never performs I/O. This contract converts one validated worker decision
-into one content-addressed acquisition request, distinguishes repeated context
-from genuinely new observations, and binds an optional second episode to the
-first. It does not grant instruction authority to retrieved text.
-"""
+"""Content-addressed service acquisition and recurrent continuation receipts."""
 
 from __future__ import annotations
 
@@ -126,8 +119,9 @@ def build_acquisition_request(
     first_text: str,
     first_receipt: Mapping[str, Any],
     cognitive_context: Sequence[Mapping[str, Any]] | None,
+    grounded: tuple[OperationKind, str] | None = None,
 ) -> dict[str, Any] | None:
-    """Create one query from the latest successful retrieval-class action."""
+    """Bind one grounded query or reconstruct a historical worker receipt."""
 
     if not isinstance(first_receipt, Mapping):
         raise ValueError("first episode receipt is invalid")
@@ -135,11 +129,15 @@ def build_acquisition_request(
     first_text = str(first_text or "").strip()
     if not objective or not first_text:
         raise ValueError("acquisition objective and first answer must be non-empty")
-    selected = _selected_transition(first_receipt)
-    if selected is None:
-        return None
-    step, action, transition = selected
-    transition_sha256 = canonical_sha256(transition)
+    if grounded is None:
+        selected = _selected_transition(first_receipt)
+        if selected is None:
+            return None
+        step, action, transition = selected
+    else:
+        action, query = grounded
+        step = -1
+        transition = {"action": action.value, "authority": "native_request", "query": query}
     directives = {
         OperationKind.SEARCH_MEMORY: (
             "Recall prior context that could confirm, contradict, or refine this "
@@ -159,7 +157,7 @@ def build_acquisition_request(
         ),
     }
     directive = directives[action]
-    retrieval_query = (
+    retrieval_query = query.strip() if grounded is not None else (
         f"{objective}\n{directive}\n{first_text[:800]}"
     )[:MAX_RETRIEVAL_QUERY_CHARS].strip()
     inventory = _source_inventory(cognitive_context, action)
@@ -169,7 +167,7 @@ def build_acquisition_request(
         "action_step": step,
         "objective_sha256": _text_sha256(objective),
         "first_answer_sha256": _text_sha256(first_text),
-        "transition_sha256": transition_sha256,
+        "transition_sha256": canonical_sha256(transition),
         "retrieval_query": retrieval_query,
         "retrieval_query_sha256": _text_sha256(retrieval_query),
         "before_inventory": [list(row) for row in inventory],
@@ -181,6 +179,23 @@ def build_acquisition_request(
     return {**payload, "request_sha256": canonical_sha256(payload)}
 
 
+def read_acquisition_objective(objective: str) -> tuple[OperationKind, str] | None:
+    """Read a source or a checkable calculation from the original request."""
+    from core.language.search_request import read_search_request
+    from core.language.what_she_is_asked_to_do import the_acts_asked_of_her
+    from core.reasoning.mechanisms import arithmetic_question_value
+
+    inquiry = read_search_request(objective, grammar_only=True)
+    if inquiry.query and len(inquiry.query) <= 600 and the_acts_asked_of_her(objective):
+        if inquiry.local_place == "memory":
+            return OperationKind.SEARCH_MEMORY, inquiry.query
+        if inquiry.about_the_world and inquiry.explicit_web_source:
+            return OperationKind.RETRIEVE_EVIDENCE, inquiry.query
+    if arithmetic_question_value(objective) is not None:
+        return OperationKind.FORMALIZE, objective[:MAX_RETRIEVAL_QUERY_CHARS]
+    return None
+
+
 def validate_acquisition_request(
     value: Any,
     *,
@@ -188,12 +203,14 @@ def validate_acquisition_request(
     first_text: str,
     first_receipt: Mapping[str, Any],
     cognitive_context: Sequence[Mapping[str, Any]] | None,
+    grounded: tuple[OperationKind, str] | None = None,
 ) -> dict[str, Any]:
     expected = build_acquisition_request(
         objective=objective,
         first_text=first_text,
         first_receipt=first_receipt,
         cognitive_context=cognitive_context,
+        grounded=grounded,
     )
     if expected is None or value != expected:
         raise ValueError("cognitive acquisition request differs")

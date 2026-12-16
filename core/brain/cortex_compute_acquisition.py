@@ -75,6 +75,7 @@ async def acquire_cognitive_compute(
     first_text: str,
     action: OperationKind | str,
     timeout_s: float,
+    task_type: str | None = None,
 ) -> ComputeAcquisition:
     """Run one verifier/sandbox pass and emit a content-addressed observation."""
 
@@ -90,7 +91,7 @@ async def acquire_cognitive_compute(
     from core.brain.reasoning_amplifier_v2 import classify_task_type
     from core.brain.verifiers import VerificationResult, verify_candidate
 
-    task_type = classify_task_type(objective)
+    task_type = task_type or classify_task_type(objective)
     if operation is OperationKind.FORMALIZE:
         verification = await verify_candidate(
             candidate,
@@ -98,6 +99,7 @@ async def acquire_cognitive_compute(
             context={
                 "objective": objective,
                 "read_only_evaluation": True,
+                "verifier_deadline_s": bounded_timeout,
                 "task_key": _canonical_sha256(
                     {"objective": objective, "candidate": candidate}
                 ),

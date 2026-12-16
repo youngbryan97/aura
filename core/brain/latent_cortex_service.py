@@ -1757,15 +1757,18 @@ class LatentCortexService(_ReasonsDeeply, _ChecksTheReceiptEvidence, _ChecksTheR
                 build_acquisition_receipt,
                 build_acquisition_request,
                 build_continuation_receipt,
+                read_acquisition_objective,
                 validate_acquisition_receipt,
                 validate_continuation_receipt,
             )
 
-            request = build_acquisition_request(
+            grounded = await asyncio.to_thread(read_acquisition_objective, objective)
+            request = None if grounded is None else build_acquisition_request(
                 objective=objective,
                 first_text=str(first.get("text") or ""),
                 first_receipt=first_receipt,
                 cognitive_context=actual_context,
+                grounded=grounded,
             )
         except (ImportError, TypeError, ValueError) as exc:
             record_degradation(
@@ -1846,6 +1849,7 @@ class LatentCortexService(_ReasonsDeeply, _ChecksTheReceiptEvidence, _ChecksTheR
                     objective=objective,
                     first_text=str(first.get("text") or ""),
                     action=action,
+                    task_type="math",
                     timeout_s=max(
                         0.1,
                         min(
@@ -1911,9 +1915,11 @@ class LatentCortexService(_ReasonsDeeply, _ChecksTheReceiptEvidence, _ChecksTheR
                 )
                 use_web, web_reason = should_acquire_live_web(
                     objective,
-                    str(request["retrieval_query"]),
+                    objective,
                     local_context_is_new=local_context_is_new,
                 )
+                if local_context_is_new:
+                    use_web, web_reason = False, "local_reference_sufficient"
                 ingress_receipt["live_web_selection"] = {
                     "selected": use_web,
                     "reason": web_reason,
@@ -1936,6 +1942,7 @@ class LatentCortexService(_ReasonsDeeply, _ChecksTheReceiptEvidence, _ChecksTheR
                         cognitive_context=acquired_context,
                         selection_reason=web_reason,
                         timeout_s=remaining_acquisition_s,
+                        bound_query=str(request["retrieval_query"]),
                     )
                     acquired_context = web.context
                     ingress_receipt["live_web_acquisition"] = web.receipt
