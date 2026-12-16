@@ -19,6 +19,9 @@ def _summarize_divisibility(problem: FloorDivisibilityProblem, receipt: dict[str
         scope = " for every integer assignment" if problem.variables else ""
         conclusion = f"The polynomial is divisible by {divisor}{scope}."
         checked = receipt.get("checked")
+        if receipt.get("proof_method") == "independent_product":
+            return (f"{conclusion} I worked out the greatest common divisor of each factor's values on its own axes. "
+                    f"Their product is a multiple of {divisor}. The proof needed {checked:,} evaluations.")
         if checked == 0:
             return f"{conclusion} Every coefficient is already a multiple of {divisor}."
         if problem.variables and type(checked) is int and checked > 0:

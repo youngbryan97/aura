@@ -24,6 +24,8 @@ class PolynomialCongruence:
     checked: int
     counterexample: tuple[tuple[str, int], ...] = ()
     remainder: int | None = None
+    reused_factors: int = 0
+    proof_method: str = "newton_grid"
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,6 +240,30 @@ def prove_polynomial_divisibility(
     checked: set[Monomial] = set()
     try:
         meter.check_value(divisor)
+        # Keep most of the fuel for the modular grid if the exact factors
+        # cannot be proved without expanding or evaluating large integers.
+        if program.code.head == "times" and len(program.scope) > 1:
+            probe = _Meter((meter.limit - meter.used) // 4, integer_bits=meter.integer_bits)
+            try:
+                fixed = _independent_product_divisor(
+                    program, meter=probe, space=space, axis_counts=(None,) * len(program.scope),
+                )
+                if fixed is not None:
+                    point = fixed.counterexample(divisor)
+                    if point is None:
+                        return PolynomialCongruence("proved", fixed.checked, reused_factors=fixed.reused_factors,
+                                                    proof_method="independent_product")
+                    remainder = run(program.code, point, meter=probe) % divisor
+                    if remainder:
+                        witness = tuple(zip(program.scope, reversed(point), strict=True))
+                        return PolynomialCongruence("refuted", fixed.checked, witness, remainder, fixed.reused_factors,
+                                                    "independent_product")
+            except (OutOfFuel, FloorResourceLimit, Stuck):
+                # The modular path can still check when full values exceed
+                # the bounds of the integer evaluator.
+                pass
+            finally:
+                meter.step(probe.used)
         form = polynomial_floor_form(program.code, (None,) * len(program.scope), meter=meter)
         if form is None:
             return PolynomialCongruence("unresolved", 0)

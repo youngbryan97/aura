@@ -536,6 +536,19 @@ async def test_independent_product_proof_does_not_materialize_the_tensor_grid():
     reply, status = await read_explicit_floor_problem(json.dumps(data))
     assert status == "floor_proved" and "needed 3 evaluations" in reply
 
+    # A direct divisibility question uses the same three measurements.
+    data["problem"].update(kind="divisibility", divisor=2 ** 16)
+    direct = FloorProblemRequest.model_validate(data)
+    proved = solve_floor_problem(direct)
+    assert floor_receipt_matches(proved, direct)
+    assert proved["status"] == "proved" and proved["checked"] == 3
+    assert proved["proof_method"] == "independent_product" and proved["reused_factors"] == 15
+    data["problem"]["divisor"] = modulus
+    counterexample = solve_floor_problem(FloorProblemRequest.model_validate(data))
+    assert counterexample["status"] == "refuted"
+    witness = tuple(counterexample["counterexample"][axis] for axis in reversed(axes))
+    assert run(program.code, witness) % modulus == counterexample["remainder"] != 0
+
     # A product of two different factors needs a combined counterexample
     # even where each factor has several possible residues.
     names = ("x", "y")
@@ -648,20 +661,20 @@ def test_divisibility_skips_terms_that_vanish_at_a_grid_point():
 
 def test_mixed_factorials_remove_coupled_points_from_the_required_grid():
     x, y = V("x"), V("y")
-    polynomial = TIMES(TIMES(x, MINUS(x, N(1))), TIMES(y, MINUS(y, N(1))))
+    polynomial = PLUS(TIMES(TIMES(x, MINUS(x, N(1))), TIMES(y, MINUS(y, N(1)))), TIMES(N(4), TIMES(x, y)))
     data = {"schema": "aura.floor_problem.v1", "space": 8, "problem": {
         "kind": "divisibility", "variables": ["x", "y"], "divisor": 4,
         "polynomial": written_down(build(polynomial, ("x", "y"))),
     }}
     proved = solve_floor_problem(FloorProblemRequest.model_validate(data))
     assert proved["status"] == "proved" and proved["checked"] == 8
-    assert all(x * (x - 1) * y * (y - 1) % 4 == 0 for x in range(-4, 4) for y in range(-4, 4))
+    assert all((x * (x - 1) * y * (y - 1) + 4*x*y) % 4 == 0 for x in range(-4, 4) for y in range(-4, 4))
 
     data["space"], data["problem"]["divisor"] = 9, 8
     refuted = solve_floor_problem(FloorProblemRequest.model_validate(data))
     assert refuted["status"] == "refuted"
     x, y = (refuted["counterexample"][name] for name in ("x", "y"))
-    assert x * (x - 1) * y * (y - 1) % 8 == refuted["remainder"] == 4
+    assert (x * (x - 1) * y * (y - 1) + 4*x*y) % 8 == refuted["remainder"] == 4
 
 
 async def test_native_chat_receives_the_divisibility_worker_receipt():

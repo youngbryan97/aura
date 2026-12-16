@@ -1585,6 +1585,8 @@ def _divisibility(
     meter = _Meter(request.fuel, integer_bits=_MAX_BITS)
     check = prove_polynomial_divisibility(program, problem.divisor, meter=meter, space=request.space)
     answer: dict[str, Any] = {"status": check.status, "checked": check.checked, "work": meter.used}
+    if check.proof_method == "independent_product":
+        answer.update(proof_method=check.proof_method, reused_factors=check.reused_factors)
     if check.status == "refuted":
         answer["counterexample"] = dict(check.counterexample)
         answer["remainder"] = check.remainder
