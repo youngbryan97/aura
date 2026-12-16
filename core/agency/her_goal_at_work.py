@@ -157,6 +157,18 @@ class GoalRecord:
         observations = (step.get("observed") for step in self.steps[steps:])
         return sum(isinstance(observed, dict) and observed.get("ok") is True for observed in observations)
 
+    def carry_offer_to(self, commit: str, *, previous_base: str) -> None:
+        """Keep a replayed draft's gate results attached to the revision they checked."""
+        offer = self.offer
+        previous_commit = offer.get("commit")
+        if commit == previous_commit:
+            return
+        carried = {**offer, "commit": commit}
+        if offer.get("gates"):
+            carried["gates_commit"] = offer.get("gates_commit") or previous_commit
+            carried["gates_source"] = offer.get("gates_source") or offer.get("asked_again_on") or previous_base
+        self.offer = carried
+
     def checked_source_landing(self) -> str:
         """Return a settled revision proved on the checked source, for source milestones."""
         offer = self.offer
@@ -943,6 +955,7 @@ def take_it_herself(slug: str) -> dict[str, Any]:
         # as it is now before a gate is asked. LIVE 26 November 2026 her yes asked every gate of her morphogenesis draft,
         # the outside check among them, on each pass for hours, and each time approve said only that her source had
         # moved, which nothing wrote down.
+        previous_base = record.base
         try:
             replayed = brought_up(record, head)
         except WorkspaceEvidenceUnavailable as exc:
@@ -960,8 +973,9 @@ def take_it_herself(slug: str) -> dict[str, Any]:
             logger.info("her draft for '%s' could not be carried onto her source as it is now; it is hers to make again",
                         record.goal[:60])
             return {"ok": False, "why": "her draft could not be carried onto the source she runs on"}
+        record.carry_offer_to(replayed, previous_base=previous_base)
         record.base = head
-        record.offer = {**record.offer, "commit": replayed, "asked_on": head}
+        record.offer = {**record.offer, "asked_on": head}
         record.said.append({"words": f"My draft is on my source as it is now ({head[:9]}); I asked my gates of it there.",
                             "at": time.time()})
         _write_now(record)
@@ -992,7 +1006,8 @@ def take_it_herself(slug: str) -> dict[str, Any]:
     standing = change_on_probation()
     if doubted and standing is not None:
         # Kept, so it is not asked of every gate again until that probation settles.
-        record.offer = {**record.offer, "gates": gates, "gates_commit": checked_commit, "waited_behind": standing.slug}
+        record.offer = {**record.offer, "gates": gates, "gates_commit": checked_commit,
+                        "gates_source": head, "waited_behind": standing.slug}
         _write_now(record)
         logger.info("her draft for '%s' waits: '%s' is still on probation", record.goal[:60], standing.goal[:60])
         return {"ok": False, "why": f"another change of hers is on probation: {standing.slug}"}

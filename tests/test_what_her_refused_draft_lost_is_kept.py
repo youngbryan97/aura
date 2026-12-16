@@ -248,3 +248,57 @@ def test_failed_revision_read_keeps_a_refused_mend_available_for_retry(her_sourc
     assert outcome["worked"] is False
     assert record.offer == original == work.load(record.slug).offer
     assert "revision count was unavailable" in outcome["why"]
+
+
+@pytest.mark.parametrize("unoffered", ["committed", "uncommitted"])
+def test_a_refused_draft_cannot_set_aside_unoffered_workspace_work(her_source, unoffered):
+    record = _refused_draft(her_source, [_NOTE_LOST])
+    workspace = record.workspace
+    original = dict(record.offer)
+    note = workspace / "core" / "notes.py"
+    note.write_text("def note_count():\n    return 42\n")
+    if unoffered == "committed":
+        _git(workspace, "add", "core/notes.py")
+        _git(workspace, "commit", "-qm", "unoffered work")
+    preserved_tip = _git(workspace, "rev-parse", "HEAD")
+
+    outcome = asyncio.run(mending._her_draft_asked_again(record, workspace, fault=None))
+    assert outcome["worked"] is False
+    assert "offered" in outcome["why"]
+    assert _git(workspace, "rev-parse", "HEAD") == preserved_tip
+    assert note.read_text().endswith("    return 42\n")
+    assert record.offer == original == work.load(record.slug).offer
+
+
+def test_retry_checks_rebased_mend_before_reusing_an_old_rejection(her_source, monkeypatch):
+    from types import SimpleNamespace
+
+    record = _refused_draft(her_source, [_NOTE_LOST])
+    old_draft = record.offer["commit"]
+    old_base = record.base
+    (her_source / "notice.txt").write_text("The source has advanced.")
+    _git(her_source, "add", "notice.txt")
+    _git(her_source, "commit", "-qm", "Move the source")
+    current = _git(her_source, "rev-parse", "HEAD")
+    agreed = []
+
+    async def inspect_draft(*_args):
+        return None
+
+    async def take(offer, _fault):
+        agreed.append(offer.offer["commit"])
+        assert (offer.offer["gates_commit"], offer.offer["gates_source"]) == (old_draft, old_base)
+        return {"ok": False}
+
+    async def stale_trial(*_args):
+        pytest.fail("the old outside rejection was applied to a different revision")
+
+    monkeypatch.setattr(mending, "goal_for", lambda _fault: record.goal)
+    monkeypatch.setattr(work, "slug_of", lambda _goal: record.slug)
+    monkeypatch.setattr(mending, "_a_draft_that_silences", inspect_draft)
+    monkeypatch.setattr(mending, "_taken_and_loaded", take)
+    monkeypatch.setattr(mending, "_search_again_keeping_what_was_lost", stale_trial)
+    result = asyncio.run(mending.mend(SimpleNamespace(call=SimpleNamespace(file="core/notes.py")), proposals=1, seconds=1))
+    assert result["why"] == "her draft asked of her gates again"
+    assert agreed == [_git(record.workspace, "rev-parse", "HEAD")]
+    assert agreed[0] != old_draft and _git(record.workspace, "rev-parse", "HEAD^") == current

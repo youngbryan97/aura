@@ -179,18 +179,33 @@ async def _why_it_is_left(fault: Any, rests: Any, workspace: Path, source: str) 
             else f"its check lets others by, as in {past}" if past else "")
 
 
+async def _workspace_matches_draft(workspace: Path, commit: str, *, require_clean: bool) -> bool:
+    status, snapshot = await _governed_run(
+        ["git", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch", "--untracked-files=no"],
+        cwd=workspace, env=None, timeout=30.0, effect="compute",
+    )
+    lines = snapshot.splitlines()
+    return (status == 0 and f"# branch.oid {commit}" in lines
+            and (not require_clean or all(line.startswith("# ") for line in lines)))
+
+
 async def _left_as_it_is(record: Any, workspace: Path, fault: Any, rests: Any, why: str) -> dict[str, Any]:
     """The function left as it is, since it made the error itself and nothing shows that its check is wrong, so a change
     there would stop it saying so: a draft of hers that changed it is set aside, and her workspace goes back to where the
     draft began."""
     offer = dict(record.offer or {})
     if offer.get("commit") and not offer.get("merged_at"):
+        if not record.base or not await _workspace_matches_draft(Path(workspace), offer["commit"], require_clean=True):
+            return await _stop(record, "the workspace changed since the draft was offered", why, by_design=True)
+        status, detail = await _governed_run(
+            ["git", "-c", "core.fsmonitor=false", "reset", "-q", "--keep", record.base],
+            cwd=Path(workspace), env=None, timeout=60.0, effect="commit",
+        )
+        if status:
+            return await _stop(record, "the refused draft could not be set aside", detail)
         record.offers_before = [*record.offers_before,
                                 {**offer, "set_aside": "the function made this error itself, and the draft changed it"}]
         record.offer = {}
-        if record.base and (Path(workspace) / ".git").exists():
-            await _governed_run(["git", "-c", "core.fsmonitor=false", "reset", "-q", "--hard", record.base],
-                                cwd=Path(workspace), env=None, timeout=60.0, effect="commit")
     return await _stop(record, f"{fault.call.qualname} makes this error itself, so I leave it as it is: {why}. "
                                f"It rests on {rests.says()}",
                        json.dumps(rests.as_kept()), by_design=True)
@@ -447,10 +462,19 @@ async def mend(fault: Any, *, proposals: int, seconds: float,
         # LIVE 16 November 2026 her drill's retry ran in the workspace of the try before, on the old source.
         record.status = goals.WORKING
     try:
-        workspace = await asyncio.to_thread(goals.ensure_workspace, record)
         source_head = await asyncio.to_thread(goals.source_head)
         if not source_head:
             raise goals.WorkspaceEvidenceUnavailable("the current source revision could not be read")
+        offer = record.offer
+        offered = str(offer.get("commit") or "")
+        if offered and not offer.get("merged_at") and not offer.get("reverted"):
+            workspace = record.workspace
+            old_base = record.base
+            replayed = await asyncio.to_thread(goals.brought_up, record, source_head)
+            if replayed:
+                record.carry_offer_to(replayed, previous_base=old_base)
+        else:
+            workspace = await asyncio.to_thread(goals.ensure_workspace, record)
     except goals.WorkspaceEvidenceUnavailable as exc:
         return {"slug": record.slug, "status": record.status, "why": str(exc), "worked": False}
     if record.base != source_head:
@@ -684,23 +708,28 @@ async def _her_draft_asked_again(record: Any, workspace: Path, fault: Any) -> di
     refused = any(not (gate or {}).get("passed") for gate in (offer.get("gates") or {}).values())
     if not offer.get("commit") or offer.get("merged_at") or offer.get("reverted") or not refused:
         return None
-    judged = (offer.get("gates") or {}).get("outside-check") or {}
-    if judged and not judged.get("passed"):
-        # The outside check refused the draft itself, not her source around it: asked again, the same draft gets the
-        # same verdict every cycle. So it is set aside and searched for again, keeping what the refusal said it lost.
-        return await _search_again_keeping_what_was_lost(record, workspace, judged)
     ahead = await asyncio.to_thread(goals._revision_count, record.base, "HEAD", workspace=workspace)
     if ahead == 0:
         return None
     if ahead is None:
         return {"slug": record.slug, "status": record.status, "why": "the workspace revision count was unavailable",
                 "worked": False}
-    head_status, head = await _governed_run(
-        ["git", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"], cwd=workspace, env=None,
-        timeout=30.0, effect="compute",
-    )
+    if not await _workspace_matches_draft(workspace, offer["commit"], require_clean=False):
+        return {"slug": record.slug, "status": record.status,
+                "why": "the workspace revision does not match the offered draft",
+                "worked": False}
+    gate_commit = offer.get("gates_commit")
     gate_source = offer.get("gates_source") or offer.get("asked_again_on")
-    if head_status == 0 and head.strip() and head.strip() == offer.get("gates_commit") and gate_source == record.base:
+    judged = (offer.get("gates") or {}).get("outside-check") or {}
+    if (judged and not judged.get("passed")
+            and gate_commit in (None, offer["commit"]) and gate_source in (None, record.base)):
+        # The rejected revision can teach the next search what its changes
+        # lost. A replayed revision needs a fresh check before that conclusion.
+        if not await _workspace_matches_draft(workspace, offer["commit"], require_clean=True):
+            return {"slug": record.slug, "status": record.status,
+                    "why": "the refused draft workspace has unoffered changes", "worked": False}
+        return await _search_again_keeping_what_was_lost(record, workspace, judged)
+    if gate_commit == offer["commit"] and gate_source == record.base:
         rejected = next(
             (name for name, gate in offer["gates"].items()
              if isinstance(gate, Mapping) and gate.get("passed") is False and gate.get("finished") is True),
@@ -716,19 +745,19 @@ async def _her_draft_asked_again(record: Any, workspace: Path, fault: Any) -> di
         ["git", "-c", "core.fsmonitor=false", "show", f"{record.base}:{file}"], cwd=workspace, env=None,
         timeout=30.0, effect="compute",
     )
-    if head_status != 0 or not head.strip() or before_status != 0:
+    if before_status != 0:
         return {"slug": record.slug, "status": record.status, "why": "the draft or its source revision was unreadable",
                 "worked": False}
     left = await _a_draft_that_silences(record, fault, before, Path(workspace))
     if left is not None:
         return await _left_as_it_is(record, workspace, fault, *left)
     record.status = goals.OFFERED
-    record.offer = {**offer, "commit": head.strip(), "at": time.time(), "asked_again_on": record.base}
+    record.offer = {**offer, "at": time.time(), "asked_again_on": record.base}
     record.said.append({"words": f"My draft is on my source as it is now ({record.base[:9]}); I asked my gates again.",
                         "at": time.time()})
     await goals.save(record)
     taken = await _taken_and_loaded(record, fault)
-    return {"slug": record.slug, "status": taken.get("record_status", goals.OFFERED), "commit": head.strip(),
+    return {"slug": record.slug, "status": taken.get("record_status", goals.OFFERED), "commit": offer["commit"],
             "origin": str(offer.get("origin") or ""), "taken": taken, "loaded": taken.get("loaded") or {},
             "why": "her draft asked of her gates again"}
 
@@ -783,16 +812,27 @@ async def _search_again_keeping_what_was_lost(record: Any, workspace: Path, judg
     path = path_of_what_it_must_keep(record.slug)
     # Each kept test must fail on her refused draft, which lost what it keeps, and pass on the code before it, which
     # had it: one that does neither would hold her next try to a fault or keep nothing (round nine of the red team).
+    trial_path = workspace / path
+    if source and (trial_path.exists() or trial_path.is_symlink()):
+        return {"slug": record.slug, "status": record.status,
+                "why": "the next test already exists in the workspace", "worked": False}
     passing_on_the_draft = await _the_tests_that_pass(workspace, path, source) if source else set()
-    record.offers_before = [*record.offers_before, {**offer, "set_aside": "the outside check refused it"}]
+    if source and not await _workspace_matches_draft(workspace, offer["commit"], require_clean=True):
+        return {"slug": record.slug, "status": record.status,
+                "why": "the workspace changed during the refused draft's trial", "worked": False}
     if not source:
+        record.offers_before = [*record.offers_before, {**offer, "set_aside": "the outside check refused it"}]
         record.offer = {"must_keep": must_keep}
         return await _stop(record, "the outside check refused my draft, and nothing it said it lost can be kept as a "
                                    "test, so a search from the same place would find the same draft",
                            str(judged.get("tail") or "")[-1500:])
-    code, out = await _governed_run(["git", "-c", "core.fsmonitor=false", "reset", "-q", "--hard", record.base],
+    code, out = await _governed_run(["git", "-c", "core.fsmonitor=false", "reset", "-q", "--keep", record.base],
                                     cwd=workspace, env=None, timeout=60.0, effect="commit")
     if code == 0:
+        record.offers_before = [*record.offers_before, {**offer, "set_aside": "the outside check refused it"}]
+        if trial_path.exists() or trial_path.is_symlink():
+            record.offer = {"must_keep": must_keep}
+            return await _stop(record, "the next test already exists on the source before the draft", path)
         passing_before = await _the_tests_that_pass(workspace, path, source)
         source = only_these_tests(source, passing_before - passing_on_the_draft)
         if not source:
@@ -1019,6 +1059,7 @@ async def _ask_again_of_a_draft_that_waits(*, only_a_changed_judge: bool = False
         if left is not None:
             return await _left_as_it_is(record, record.workspace, fault, *left)
     record.offer = {**record.offer, "asked_on": head, "asked_at": time.time()}
+    previous_base = record.base
     try:
         replayed = await asyncio.to_thread(_brought_up, record, head)
     except (RuntimeError, OSError) as exc:
@@ -1032,7 +1073,7 @@ async def _ask_again_of_a_draft_that_waits(*, only_a_changed_judge: bool = False
             {"workspace_base": record.base, "source_head": head, "draft": record.offer.get("commit"),
              "replay_conflict": record.replay_conflict},
         )
-    record.offer = {**record.offer, "commit": replayed}
+    record.carry_offer_to(replayed, previous_base=previous_base)
     await goals.save(record)
     done = await _taken_and_loaded(record, fault)
     return {"slug": record.slug, "status": done.get("record_status", record.status),
