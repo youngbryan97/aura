@@ -512,18 +512,19 @@ async def test_independent_product_proof_does_not_materialize_the_tensor_grid():
     for factor in factors[1:]:
         product = TIMES(product, factor)
     program = OpenFloorProgram(build(product, axes), axes)
-    proof = fixed_polynomial_divisor(program, meter=_Meter(100_000, integer_bits=4096), space=48)
-    assert proof is not None and proof.checked == 48 and proof.divisor == 2 ** 16
+    proof = fixed_polynomial_divisor(program, meter=_Meter(100_000, integer_bits=4096), space=3)
+    assert proof is not None and proof.checked == 3 and proof.divisor == 2 ** 16
+    assert proof.reused_factors == 15
     modulus = 3 * 2 ** 10
     point = proof.counterexample(modulus)
     assert point is not None and run(program.code, point) % modulus != 0
     assert proof.counterexample(2 ** 16) is None
-    assert fixed_polynomial_divisor(program, meter=_Meter(100_000), space=47) is None
-    clipped = fixed_polynomial_divisor(program, meter=_Meter(100_000), space=48,
+    assert fixed_polynomial_divisor(program, meter=_Meter(100_000), space=2) is None
+    clipped = fixed_polynomial_divisor(program, meter=_Meter(100_000), space=5,
                                        axis_counts=(2,) + (10,) * 15)
     assert clipped is not None and clipped.divisor == 0
 
-    data = {"schema": "aura.floor_problem.v1", "space": 48, "problem": {
+    data = {"schema": "aura.floor_problem.v1", "space": 3, "problem": {
         "kind": "fixed_divisor", "variables": list(axes),
         "polynomial": written_down(program.code),
     }}
@@ -531,9 +532,9 @@ async def test_independent_product_proof_does_not_materialize_the_tensor_grid():
     receipt = solve_floor_problem(request)
     assert floor_receipt_matches(receipt, request)
     assert receipt["fixed_divisor"] == "65536"
-    assert receipt["proof_method"] == "independent_product" and receipt["checked"] == 48
+    assert receipt["proof_method"] == "independent_product" and receipt["checked"] == 3
     reply, status = await read_explicit_floor_problem(json.dumps(data))
-    assert status == "floor_proved" and "needed 48 evaluations" in reply
+    assert status == "floor_proved" and "needed 3 evaluations" in reply
 
     # A product of two different factors needs a combined counterexample
     # even where each factor has several possible residues.

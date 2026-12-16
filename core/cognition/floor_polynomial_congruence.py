@@ -8,9 +8,14 @@ from itertools import product
 from math import gcd
 from typing import Literal
 
-from core.cognition.floor_classes import OpenFloorProgram
+from core.cognition.floor_classes import (
+    OpenFloorProgram,
+    commutative_floor_key,
+    floor_input_dependencies,
+    reorder_floor_inputs,
+)
 from core.cognition.floor_polynomial import Monomial, polynomial_floor_form
-from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck, _Meter, run
+from core.cognition.the_floor_she_stands_on import Code, FloorResourceLimit, OutOfFuel, Stuck, _Meter, run
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +34,7 @@ class FixedPolynomialDivisor:
     product: tuple[FixedPolynomialDivisor, FixedPolynomialDivisor, frozenset[int]] | None = field(
         default=None, repr=False,
     )
+    reused_factors: int = 0
 
     def counterexample(self, modulus: int) -> Monomial | None:
         """Return an integer point that rules out an incompatible divisor."""
@@ -49,35 +55,81 @@ class FixedPolynomialDivisor:
         return point, left_value * right_value
 
 
+def _product_groups(code: Code, scope: tuple[str, ...], meter: _Meter) -> list[tuple[Code, frozenset[str]]]:
+    """Collect connected factors even when the written product interleaves their axes."""
+    groups: list[tuple[Code, frozenset[str]]] = []
+    pending = [code]
+    while pending:
+        meter.step()
+        term = pending.pop()
+        if term.head == "times" and len(term.parts) == 2:
+            pending.extend(reversed(term.parts))
+            continue
+        needed = floor_input_dependencies(term, scope, meter)
+        separate = []
+        for other, axes in groups:
+            meter.step(1 + min(len(axes), len(needed)))
+            if axes & needed:
+                term = Code("times", (other, term))
+                needed |= axes
+            else:
+                separate.append((other, axes))
+        groups = [*separate, (term, needed)]
+    return groups
+
+
 def _independent_product_divisor(
     program: OpenFloorProgram, *, meter: _Meter, space: int | None,
     axis_counts: tuple[int | None, ...],
 ) -> FixedPolynomialDivisor | None:
     if program.code.head != "times" or len(program.code.parts) != 2 or len(program.scope) < 2:
         return None
-    from core.cognition.factored_floor_game import _dependencies
+    groups = _product_groups(program.code, program.scope, meter)
+    if sum(bool(axes) for _, axes in groups) < 2:
+        return None
 
-    left_code, right_code = program.code.parts
-    left_axes = _dependencies(left_code, program.scope, meter)
-    right_axes = _dependencies(right_code, program.scope, meter)
-    if not left_axes or not right_axes or left_axes & right_axes:
-        return None
-    left = fixed_polynomial_divisor(OpenFloorProgram(left_code, program.scope),
-                                    meter=meter, space=space, axis_counts=axis_counts)
-    if left is None:
-        return None
-    remaining = None if space is None else space - left.checked
-    right = fixed_polynomial_divisor(OpenFloorProgram(right_code, program.scope),
-                                     meter=meter, space=remaining, axis_counts=axis_counts)
-    if right is None:
-        return None
-    # Every product is a multiple of the product of the two GCDs. Multiplying
-    # the factors' integer Bézout combinations expresses that multiple using
-    # actual points of the product domain, including for clipped axes.
-    meter.step(1 + (left.divisor.bit_length() + right.divisor.bit_length()) // 64)
-    divisor = meter.check_value(left.divisor * right.divisor)
-    indices = frozenset(index for index, name in enumerate(reversed(program.scope)) if name in right_axes)
-    return FixedPolynomialDivisor(divisor, left.checked + right.checked, (), (left, right, indices))
+    memo: dict[tuple, FixedPolynomialDivisor] = {}
+    retained: FixedPolynomialDivisor | None = None
+    for term, axes in groups:
+        scope = tuple(name for name in program.scope if name in axes)
+        narrowed = reorder_floor_inputs(OpenFloorProgram(term, program.scope), scope,
+                                        meter=meter, omit_unused=True)
+        counts = tuple(count for name, count in zip(program.scope, axis_counts, strict=True) if name in axes)
+        shape = commutative_floor_key(narrowed.code, meter=meter)
+        key = (shape, counts)
+        proof = memo.get(key) if shape is not None else None
+        reused = proof is not None
+        if proof is None:
+            remaining = None if space is None else space - (retained.checked if retained is not None else 0)
+            proof = _divisor_on_grid(narrowed, meter=meter, space=remaining, counts=counts)
+            if proof is None:
+                return None
+            if shape is not None:
+                memo[key] = proof
+
+        positions = [index for index, name in enumerate(reversed(program.scope)) if name in axes]
+        points = []
+        for point, value in proof.values:
+            meter.step(len(program.scope))
+            expanded = [0] * len(program.scope)
+            for index, coordinate in zip(positions, point, strict=True):
+                expanded[index] = coordinate
+            points.append((tuple(expanded), value))
+        factor = FixedPolynomialDivisor(proof.divisor, 0 if reused else proof.checked, tuple(points),
+                                        reused_factors=int(reused))
+        if retained is None:
+            retained = factor
+            continue
+
+        # The product of the two Bézout combinations expresses the product of
+        # their GCDs using actual points of the independent product domain.
+        meter.step(1 + (retained.divisor.bit_length() + factor.divisor.bit_length()) // 64)
+        divisor = meter.check_value(retained.divisor * factor.divisor)
+        retained = FixedPolynomialDivisor(
+            divisor, retained.checked + factor.checked, (), (retained, factor, frozenset(positions)),
+            reused_factors=retained.reused_factors + factor.reused_factors,
+        )
+    return retained
 
 
 def fixed_polynomial_divisor(
@@ -101,34 +153,40 @@ def fixed_polynomial_divisor(
         product_proof = _independent_product_divisor(program, meter=meter, space=space, axis_counts=counts)
         if product_proof is not None:
             return product_proof
-        form = polynomial_floor_form(program.code, (None,) * len(program.scope), meter=meter)
-        if form is None:
-            return None
-        if not form:
-            return FixedPolynomialDivisor(0, 0, ())
-        divisor = 0
-        values: dict[Monomial, int] = {}
-        for powers in sorted(form, key=sum, reverse=True):
-            # itertools materializes each input pool before its first yield.
-            stops = tuple(degree + 1 if count is None else min(degree + 1, count)
-                          for degree, count in zip(powers, reversed(counts), strict=True))
-            meter.step(sum(stops))
-            for point in product(*(range(stop) for stop in stops)):
-                meter.step(len(point) + 1)
-                if point in values:
-                    continue
-                if space is not None and len(values) >= space:
-                    return None
-                observed = run(program.code, point, meter=meter)
-                if type(observed) is not int:
-                    return None
-                meter.step(max(1, (abs(observed).bit_length() + divisor.bit_length()) // 64))
-                divisor = gcd(divisor, observed)
-                values[point] = observed
-                if divisor == 1:
-                    return FixedPolynomialDivisor(divisor, len(values), tuple(values.items()))
+        return _divisor_on_grid(program, meter=meter, space=space, counts=counts)
     except (FloorResourceLimit, OutOfFuel, Stuck):
         return None
+
+
+def _divisor_on_grid(
+    program: OpenFloorProgram, *, meter: _Meter, space: int | None, counts: tuple[int | None, ...],
+) -> FixedPolynomialDivisor | None:
+    form = polynomial_floor_form(program.code, (None,) * len(program.scope), meter=meter)
+    if form is None:
+        return None
+    if not form:
+        return FixedPolynomialDivisor(0, 0, ())
+    divisor = 0
+    values: dict[Monomial, int] = {}
+    for powers in sorted(form, key=sum, reverse=True):
+        # itertools materializes each input pool before its first yield.
+        stops = tuple(degree + 1 if count is None else min(degree + 1, count)
+                      for degree, count in zip(powers, reversed(counts), strict=True))
+        meter.step(sum(stops))
+        for point in product(*(range(stop) for stop in stops)):
+            meter.step(len(point) + 1)
+            if point in values:
+                continue
+            if space is not None and len(values) >= space:
+                return None
+            observed = run(program.code, point, meter=meter)
+            if type(observed) is not int:
+                return None
+            meter.step(max(1, (abs(observed).bit_length() + divisor.bit_length()) // 64))
+            divisor = gcd(divisor, observed)
+            values[point] = observed
+            if divisor == 1:
+                return FixedPolynomialDivisor(divisor, len(values), tuple(values.items()))
     return FixedPolynomialDivisor(divisor, len(values), tuple(values.items()))
 
 

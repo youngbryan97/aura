@@ -17,6 +17,7 @@ from core.cognition.floor_classes import (
     affine_extremizing_assignment,
     bound_integer_floor_program,
     classify_floor_program,
+    floor_input_dependencies,
     integer_choices,
 )
 from core.cognition.floor_monotonicity import (
@@ -141,25 +142,6 @@ def _additive_terms(code: Code, meter: _Meter) -> Iterable[Code]:
             yield term if sign > 0 else Code("minus", (Code("a number", value=0), term))
 
 
-def _dependencies(code: Code, scope: tuple[str, ...], meter: _Meter) -> frozenset[str]:
-    """Find free reads in a term without renumbering it or inspecting quoted data."""
-    needed: set[str] = set()
-    pending = [(code, 0)]
-    while pending:
-        meter.step()
-        term, depth = pending.pop()
-        if term.head == "the one it was given":
-            lexical_index = int(term.value or 0)
-            if lexical_index < 0 or lexical_index >= depth + len(scope):
-                raise Stuck("the payoff reads outside its scope")
-            if lexical_index >= depth:
-                needed.add(scope[depth - lexical_index - 1])
-        elif term.head != "as it is written":
-            deeper = depth + (term.head == "given a thing")
-            pending.extend((child, deeper) for child in term.parts)
-    return frozenset(needed)
-
-
 def _payoff_factors(
     payoff: OpenFloorProgram, fixed: frozenset[str], order: Mapping[str, int],
     sizes: tuple[int, ...], max_table_entries: int, meter: _Meter,
@@ -170,7 +152,7 @@ def _payoff_factors(
     blocked: set[str] = set()
     separators: dict[str, set[str]] = {}
     for term in _additive_terms(payoff.code, meter):
-        needed = _dependencies(term, payoff.scope, meter) - fixed
+        needed = floor_input_dependencies(term, payoff.scope, meter) - fixed
         latest = max(needed, key=order.__getitem__, default=None)
         if latest is not None:
             earlier = needed - {latest}

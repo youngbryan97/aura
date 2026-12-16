@@ -139,7 +139,10 @@ def test_one_lattice_divisor_covers_multiple_moduli_and_signed_inputs():
         return fixed_polynomial_divisor(program, meter=_Meter(budget, integer_bits=512))
 
     exact = fixed("x*(x-1)*y*(y-1)")
-    assert exact is not None and exact.divisor == 4 and exact.checked == 9
+    assert exact is not None and exact.divisor == 4 and exact.checked == 3
+    interleaved = fixed("x*y*(x-1)*(y-1)")
+    assert interleaved is not None and interleaved.divisor == 4 and interleaved.checked == 3
+    assert interleaved.counterexample(3) == (2, 2)
     assert exact.counterexample(2) is None and exact.counterexample(3) == (2, 2)
     assert gcd(*(x * (x - 1) * y * (y - 1) for x in range(-5, 6) for y in range(-5, 6))) == exact.divisor
     zero = fixed("x*y-y*x")

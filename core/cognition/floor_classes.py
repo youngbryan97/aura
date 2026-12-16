@@ -69,14 +69,37 @@ class OpenFloorProgram:
         return OpenFloorProgram(Code("same as", (self.code, Code("a number", value=expected))), self.scope)
 
 
-def reorder_floor_inputs(program: OpenFloorProgram, scope: tuple[str, ...], *, meter: _Meter) -> OpenFloorProgram:
-    """Carry a program to a new order of its named inputs without moving local binders."""
+def floor_input_dependencies(code: Code, scope: tuple[str, ...], meter: _Meter) -> frozenset[str]:
+    """Find free reads in a term without renumbering it or inspecting quoted data."""
+    needed: set[str] = set()
+    pending = [(code, 0)]
+    while pending:
+        meter.step()
+        term, depth = pending.pop()
+        if term.head == "the one it was given":
+            lexical_index = int(term.value or 0)
+            if lexical_index < 0 or lexical_index >= depth + len(scope):
+                raise Stuck("the program reads outside its scope")
+            if lexical_index >= depth:
+                needed.add(scope[depth - lexical_index - 1])
+        elif term.head != "as it is written":
+            deeper = depth + (term.head == "given a thing")
+            pending.extend((child, deeper) for child in term.parts)
+    return frozenset(needed)
+
+
+def reorder_floor_inputs(
+    program: OpenFloorProgram, scope: tuple[str, ...], *, meter: _Meter, omit_unused: bool = False,
+) -> OpenFloorProgram:
+    """Reorder named inputs, optionally dropping only inputs the program never reads."""
     if program.scope == scope:
         return program
-    if len(scope) != len(program.scope) or set(scope) != set(program.scope):
-        raise ValueError("the new scope must permute the program's declared inputs")
     new_position = {name: index for index, name in enumerate(reversed(scope))}
-    positions = tuple(new_position[name] for name in reversed(program.scope))
+    if (len(scope) != len(new_position) or new_position.keys() - set(program.scope)
+            or not omit_unused and len(scope) != len(program.scope)):
+        operation = "select from" if omit_unused else "permute"
+        raise ValueError(f"the new scope must {operation} the program's declared inputs")
+    positions = tuple(new_position.get(name) for name in reversed(program.scope))
     pending = [(program.code, 0, False)]
     transported: dict[tuple[int, int], Code] = {}
     while pending:
@@ -89,7 +112,12 @@ def reorder_floor_inputs(program: OpenFloorProgram, scope: tuple[str, ...], *, m
         if term.head == "the one it was given":
             if type(term.value) is not int or term.value < 0 or term.value >= depth + len(positions):
                 raise ValueError("the program reads an undeclared input")
-            rebound = Code(term.head, value=depth + positions[term.value - depth]) if term.value >= depth else term
+            rebound = term
+            if term.value >= depth:
+                position = positions[term.value - depth]
+                if position is None:
+                    raise ValueError("the new scope omits an input the program reads")
+                rebound = Code(term.head, value=depth + position)
         elif not term.parts or term.head == "as it is written":
             rebound = term
         else:
