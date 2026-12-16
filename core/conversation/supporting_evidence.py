@@ -142,7 +142,31 @@ def complete_supported_reply(request: str) -> str:
     if len(scopes) == 1:
         scope, = scopes
         return "\n\n".join([*(answer for answer, _ in ordered), scope])
-    return "\n\n".join(f"{answer} {scope}" for answer, scope in ordered)
+    return "\n\n".join(f"{answer}\n\n{scope}" for answer, scope in ordered)
+
+
+def restore_checked_reply_plots(request: str, reply: str) -> str:
+    """Carry checked visuals into the response that uses their result."""
+    from core.conversation.request_coverage import markdown_fences
+
+    digest = sha256(request.encode()).hexdigest()
+    plots = {}
+    for item in checked_specialist_observations():
+        text = item["observation"]
+        if item["request_sha256"] != digest or "aura-plot" not in text:
+            continue
+        for block in markdown_fences(text):
+            if block.closed and block.info == "aura-plot" and len(block.body) <= 32_000:
+                plots.setdefault(block.body.strip(), text[block.start:block.end].strip())
+    if not reply.strip() or not plots:
+        return reply
+    blocks = markdown_fences(reply)
+    if any(not block.closed for block in blocks):
+        return reply
+    for block in blocks:
+        if block.info == "aura-plot":
+            plots.pop(block.body.strip(), None)
+    return "\n\n".join((reply.rstrip(), *plots.values())) if plots else reply
 
 
 def supporting_reply_evidence(request: str, *, producer: str | None = None) -> str:

@@ -19094,6 +19094,82 @@ def test_a_consumed_formal_input_is_projected_only_with_its_observation():
 
 
 @pytest.mark.asyncio
+async def test_a_checked_plot_survives_in_a_reply_to_a_mixed_request():
+    from core.conversation.request_coverage import markdown_fences
+    from core.conversation.supporting_evidence import restore_checked_reply_plots
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_supporting_evidence import record_computational_support
+
+    request = _supporting_native_problem("integer function plot", {
+        "expression": "z*z-1", "variable": "z", "lower": -1, "upper": 1,
+    }) + "\n\nWhat does the minimum mean for the workshop?"
+    turn = TurnOutcome(origin="user_chat")
+    reply = "The practical interpretation depends on what the quantity measures."
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="workshop-plot", turn_id=turn.turn_id):
+        await record_computational_support(request)
+        rendered = restore_checked_reply_plots(request, reply)
+        assert rendered.startswith(reply + "\n\n")
+        block, = markdown_fences(rendered)
+        assert block.info == "aura-plot" and block.closed
+        plot = json.loads(block.body)
+        assert plot["series"][0]["points"] == [[-1, 0], [0, -1], [1, 0]]
+        assert restore_checked_reply_plots(request, rendered) == rendered
+        assert restore_checked_reply_plots("Could you explain that workshop?", reply) == reply
+        unclosed = reply + "\n\n```text\nExample"
+        assert restore_checked_reply_plots(request, unclosed) == unclosed
+    assert restore_checked_reply_plots(request, reply) == reply
+
+
+@pytest.mark.asyncio
+async def test_chat_delivers_a_native_plot_with_the_remaining_conversation(monkeypatch):
+    from core.conversation.request_coverage import markdown_fences
+    from interface import server as server_module
+    from interface.routes import chat as chat_routes
+
+    problem = _supporting_native_problem("integer function plot", {
+        "expression": "z+1", "variable": "z", "lower": 0, "upper": 2,
+    }).split("\n\n", 1)[1]
+    message = "How could I use the pattern to plan the next three loads?\n\n" + problem
+    reply = "To plan the next three loads, add one to each load's position to get its amount."
+
+    async def compose(*_args, turn_trace=None, **_kwargs):
+        turn_trace.update({
+            **_bound_live_mind_controls_trace(),
+            "engine_think_invoked": True,
+            "cognitive_engine_reply_accepted": True,
+            "live_mind_context_present": True,
+            "live_mind_snapshot_present": True,
+            "live_mind_snapshot_ready": True,
+            "live_mind_required_subsystems_ok": True,
+            "response_path": "cognitive_engine",
+        })
+        return reply
+
+    patch_chat_lane(monkeypatch, "_restore_owner_session_from_request", lambda *_args, **_kwargs: None)
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", compose)
+    patch_chat_lane(monkeypatch, "_collect_conversation_lane_status", lambda: {
+        "conversation_ready": True, "state": "ready", "desired_model": "Cortex",
+        "desired_endpoint": "Cortex", "foreground_endpoint": "Cortex",
+    })
+    _force_full_mind_runtime(monkeypatch, chat_routes)
+    response = await server_module.api_chat(
+        server_module.ChatRequest(message=message, session_id="loads-with-checked-plot"),
+        SimpleNamespace(headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
+                        client=SimpleNamespace(host="test")),
+        None,
+        None,
+    )
+    payload = json.loads(response.body)
+    assert payload["status"] == "cognitive_engine", payload
+    assert payload["delivery_state"] == "completed"
+    assert reply in payload["response"]
+    block, = markdown_fences(payload["response"])
+    assert block.closed and block.info == "aura-plot"
+    assert json.loads(block.body)["series"][0]["points"] == [[0, 1], [1, 2], [2, 3]]
+
+
+@pytest.mark.asyncio
 async def test_a_partial_native_result_survives_an_unmet_shape_contract(monkeypatch):
     from core.conversation.supporting_evidence import record_supporting_reply_evidence
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody

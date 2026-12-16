@@ -637,6 +637,7 @@ _BREVITY_PSEUDO_PHRASE_HEADS = frozenset(
 
 
 def _requested_required_phrases(user_message: Any) -> tuple[str, ...]:
+    from .request_coverage import markdown_fences
     from .response_reliability import (
         _WORD_RE,
     )
@@ -644,6 +645,7 @@ def _requested_required_phrases(user_message: Any) -> tuple[str, ...]:
     text = str(user_message or "")
     if not text:
         return ()
+    fences = markdown_fences(text) if "```" in text or "~~~" in text else ()
     phrases: list[str] = []
     for pattern in (
         _QUOTED_REQUIRED_PHRASE_RE,
@@ -651,6 +653,9 @@ def _requested_required_phrases(user_message: Any) -> tuple[str, ...]:
         _USE_REQUIRED_PHRASE_RE,
     ):
         for match in pattern.finditer(text):
+            if (any(match.start() < fence.end and fence.start < match.end() for fence in fences)
+                    or not _text_index_is_unquoted(text, match.start())):
+                continue
             phrase = " ".join(str(match.group("phrase") or "").strip(" .,:;!?\"'“”‘’").split())
             if not phrase:
                 continue

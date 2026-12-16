@@ -11333,6 +11333,23 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 user_message=_semantic_user_message,
                 reply_text=_final_reply,
             )
+        if (not _qualified_exact_delivery
+                and _live_turn_trace.get("final_requested_output_contract_required") is False):
+            from core.conversation.supporting_evidence import restore_checked_reply_plots
+
+            _with_plots = restore_checked_reply_plots(_original_user_message, _final_reply)
+            if _with_plots != _final_reply:
+                _append_turn_text_mutation(
+                    _live_turn_trace,
+                    stage="chat.checked_reply_plots",
+                    method="retained_specialist_visuals",
+                    reasons=["checked_specialist_result"],
+                    before=_final_reply,
+                    after=_with_plots,
+                    deterministic=True,
+                    authorship_effect="augmented_by_runtime",
+                )
+                _final_reply = _with_plots
         _bind_public_latent_output_quality(
             _live_turn_trace,
             user_message=_semantic_user_message,
