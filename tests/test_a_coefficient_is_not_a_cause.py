@@ -141,6 +141,7 @@ def test_learning_is_partitioned_by_subject():
         outcome="good",
         subject="bryan",
         evidence_basis=Basis.MEASURED.value,
+        evidence_id="turn-1",
     )
 
     assert engine.snapshot(subject="bryan")["attractor_bias"], "the subject learned nothing"
@@ -153,7 +154,7 @@ def test_an_unattributed_reward_teaches_the_anonymous_subject_only():
     engine = _engine()
     frame = engine.imagine("a question")
     engine.learn_from_feedback(
-        frame, reward=1.0, outcome="ok", evidence_basis=Basis.MEASURED.value
+        frame, reward=1.0, outcome="ok", evidence_basis=Basis.MEASURED.value, evidence_id="turn-1"
     )
     assert engine.snapshot(subject="anonymous")["attractor_bias"]
     assert engine.snapshot(subject="bryan")["attractor_bias"] == {}
@@ -313,4 +314,7 @@ def test_the_status_summarises_what_its_numbers_rest_on():
     assert summary["measured_or_better"] == 0, (
         "the status claims a measured field where none exists"
     )
-    assert summary["lexical_or_template"] == summary["fields"]
+    # Links are read from the grammatical relations supplied (e3e474a37), which
+    # is parsed: neither measured nor a keyword count.
+    parsed = sum(1 for basis in DEFAULT_BASES.values() if basis == Basis.PARSED.value)
+    assert summary["lexical_or_template"] == summary["fields"] - parsed
