@@ -11599,6 +11599,23 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
             else:
                 self._durable_lane_release_owed = False
 
+    def _started_with_nobody_waiting(self) -> bool:
+        """Whether this lane's worker is up and said it had started after whoever asked for it stopped waiting.
+
+        Only the one waiting takes a worker's start in (``_init_done``), so such a worker holds its model and the lane
+        reads it as not there, and nothing that lets an idle lane go ever let it go. LIVE 16 December 2026 a 10 GB lane
+        started for a request given up on 21 s in held its memory for over half an hour, while her tree stood near the
+        line where her own time is held back.
+        """
+        process = self._process
+        started = self._init_future
+        if process is None or self._init_done or started is None or not started.done():
+            return False
+        try:
+            return bool(process.is_alive())
+        except ValueError:
+            return False
+
     def _unload_safety_blocker(self) -> str | None:
         """Return why an idle VRAM unload is unsafe right now, or None if safe.
 
@@ -11611,7 +11628,7 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
             return "closed"
         if _runtime_shutdown_requested():
             return "shutdown"
-        if not self.is_alive():
+        if not self.is_alive() and not self._started_with_nobody_waiting():
             return "already_unloaded"
         if self._active_generations > 0:
             return "active_generation"

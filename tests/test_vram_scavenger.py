@@ -136,6 +136,20 @@ def test_dead_lane_reports_already_unloaded(monkeypatch):
     assert c._unload_safety_blocker() == "already_unloaded"
 
 
+def test_a_worker_that_started_after_its_caller_gave_up_is_let_go(monkeypatch):
+    """Nobody took its start in, so the lane read it as not there while it held its model."""
+    c = _make_alive_client(monkeypatch, idle_s=10_000.0)
+    c._init_done = False
+    c._init_future = mc._new_shared_future()
+    assert c._unload_safety_blocker() is not None  # still starting: never torn down mid-load
+
+    mc._set_shared_future_result(c._init_future, {"status": "ok"})
+    monkeypatch.setattr(mc, "get_memory_pressure_snapshot", lambda: _Snap(warning=False))
+    assert c._unload_safety_blocker() is None
+    outcome = asyncio.run(c.maybe_unload_idle())
+    assert outcome["unloaded"] is True and c._rebooted == ["idle_vram_scavenge"]
+
+
 def test_unloads_under_pressure_after_short_idle(monkeypatch):
     c = _make_alive_client(monkeypatch, idle_s=120.0)
     monkeypatch.setattr(mc, "get_memory_pressure_snapshot", lambda: _Snap(warning=True))
