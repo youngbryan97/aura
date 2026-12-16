@@ -187,12 +187,25 @@ def has_actionable_supporting_gap(request: str) -> bool:
 
 
 
+def _composition_observation(item: dict) -> str:
+    """Leave checked drawing data at the delivery boundary."""
+    text = item["observation"]
+    if not item.get("evidence_roots") or "aura-plot" not in text:
+        return text
+    from core.conversation.request_coverage import markdown_fences
+
+    for block in reversed(markdown_fences(text)):
+        if block.closed and block.info == "aura-plot":
+            text = text[:block.start] + text[block.end:]
+    return text.strip()
+
+
 def fenced_specialist_findings(request: str) -> str:
     """Quote the current request's observations and unresolved computations for language generation."""
     from core.security.prompt_fencing import fence
 
     material = "\n".join(filter(None, (
-        supporting_reply_evidence(request), supporting_reply_dispositions(request),
+        _render_support(_RECEIPT_KIND, request, for_composition=True), supporting_reply_dispositions(request),
     )))
     return fence(material, label="specialist findings and limits for this request") if material else ""
 
@@ -209,9 +222,12 @@ def the_question_after_specialist_inputs(request: str, message: str, delivered_e
     answered: dict[str, list[str]] = {}
     for kind in (_RECEIPT_KIND, _DISPOSITION_KIND):
         for item in _supporting_observations(kind):
-            if item["request_sha256"] != request_digest or item["observation"] not in delivered_evidence:
+            if item["request_sha256"] != request_digest:
                 continue
-            result = "\n".join(filter(None, (item["observation"], item["scope"])))
+            observed = _composition_observation(item) if kind == _RECEIPT_KIND else item["observation"]
+            if not observed or observed not in delivered_evidence:
+                continue
+            result = "\n".join(filter(None, (observed, item["scope"])))
             if item.get("input_consumed_by_specialist") is True:
                 consumed.setdefault(item["source_sha256"], []).append(result)
             if kind == _RECEIPT_KIND and item.get("clause_completed_by_specialist") is True:
@@ -242,10 +258,15 @@ def the_question_after_specialist_inputs(request: str, message: str, delivered_e
     return message
 
 
-def _render_support(kind: str, request: str, producer: str | None = None) -> str:
+def _render_support(
+    kind: str, request: str, producer: str | None = None, *, for_composition: bool = False,
+) -> str:
     request_digest = sha256(request.encode()).hexdigest()
     return "\n\n".join(dict.fromkeys(
-        "\n".join(filter(None, (observation["observation"], observation["scope"])))
+        "\n".join(filter(None, (
+            _composition_observation(observation) if for_composition else observation["observation"],
+            observation["scope"],
+        )))
         for observation in _supporting_observations(kind) if observation["request_sha256"] == request_digest
         and (producer is None or observation["producer"] == producer)
     ))

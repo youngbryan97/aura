@@ -460,7 +460,10 @@ def _integer_function_plot(given: Mapping[str, Any]) -> _EngineAnswer:
         "series": [{"label": "Integer samples", "mode": "points", "points": result["points"]}],
     }
     rendered = f"```aura-plot\n{json.dumps(plot, ensure_ascii=False, separators=(',', ':'))}\n```"
-    return asked, f"{len(result['points'])} checked points", f"{description}\n\n{rendered}", result
+    low = min(point[-1] for point in result["points"])
+    high = max(point[-1] for point in result["points"])
+    values = f"The sampled output was {low} throughout." if low == high else f"The sampled outputs range from {low} to {high}."
+    return asked, f"{len(result['points'])} checked points", f"{description} {values}\n\n{rendered}", result
 
 
 def _python_syntax(given: Mapping[str, Any]) -> _EngineAnswer:

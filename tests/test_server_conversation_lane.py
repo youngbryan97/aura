@@ -19096,7 +19096,9 @@ def test_a_consumed_formal_input_is_projected_only_with_its_observation():
 @pytest.mark.asyncio
 async def test_a_checked_plot_survives_in_a_reply_to_a_mixed_request():
     from core.conversation.request_coverage import markdown_fences
-    from core.conversation.supporting_evidence import restore_checked_reply_plots
+    from core.conversation.supporting_evidence import (
+        fenced_specialist_findings, restore_checked_reply_plots, the_question_after_specialist_inputs,
+    )
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from interface.routes.chat_supporting_evidence import record_computational_support
@@ -19108,6 +19110,10 @@ async def test_a_checked_plot_survives_in_a_reply_to_a_mixed_request():
     reply = "The practical interpretation depends on what the quantity measures."
     with bind_turn(turn), bind_turn_evidence_custody(session_id="workshop-plot", turn_id=turn.turn_id):
         await record_computational_support(request)
+        evidence = fenced_specialist_findings(request)
+        assert "sampled outputs range from -1 to 0" in evidence and "aura-plot" not in evidence
+        compact = the_question_after_specialist_inputs(request, request, evidence)
+        assert "aura-problem" not in compact and "minimum mean for the workshop" in compact
         rendered = restore_checked_reply_plots(request, reply)
         assert rendered.startswith(reply + "\n\n")
         block, = markdown_fences(rendered)
