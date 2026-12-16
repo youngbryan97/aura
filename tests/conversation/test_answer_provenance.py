@@ -612,7 +612,7 @@ def test_answer_provenance_preserves_checked_reasoning_as_conditional_after_relo
         assert record_supporting_reply_evidence(
             asked, producer="rational arithmetic", source="two groups of six",
             observed="The groups need 12 seats.", scope="This holds under the assumed capacity.",
-            evidence_roots=(_digest("proof"),),
+            evidence_roots=(_digest("proof"), "not an evidence digest", _digest("proof")),
         )
         assert record_supporting_reply_evidence(
             asked, producer="unproved", source="absence of information",
@@ -622,6 +622,9 @@ def test_answer_provenance_preserves_checked_reasoning_as_conditional_after_relo
     assert not answer_provenance_from_turn(answer).specialist_findings
     restored = AnswerProvenance.from_value(record)
     assert restored is not None
+    finding, = restored.specialist_findings
+    assert finding["evidence_roots"] == (_digest("proof"),)
+    assert finding["request_sha256"] == _digest(asked)
     result = answer_provenance_reply(restored)
     assert "The groups need 12 seats." in result
     assert "This holds under the assumed capacity." in result

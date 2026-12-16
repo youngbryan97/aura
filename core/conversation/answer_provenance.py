@@ -247,12 +247,20 @@ def _bounded_specialist_findings(rows: Any) -> tuple[dict[str, Any], ...]:
         if (not producer or not all(isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
                                     for digest in (source, observation))):
             continue
+        raw_roots = row.get("evidence_roots")
+        roots = tuple(dict.fromkeys(
+            root for root in raw_roots[:8]
+            if isinstance(root, str) and re.fullmatch(r"(?:sha256:)?[0-9a-f]{64}", root)
+        )) if isinstance(raw_roots, (list, tuple)) else ()
+        request = row.get("request_sha256")
         findings.append({
             "producer": producer,
             "source_sha256": source,
             "observation_sha256": observation,
             "finding": _text(row.get("observation") or row.get("finding"), limit=480),
             "scope": _text(row.get("scope"), limit=240),
+            **({"evidence_roots": roots} if roots else {}),
+            **({"request_sha256": request} if isinstance(request, str) and re.fullmatch(r"[0-9a-f]{64}", request) else {}),
         })
     return tuple(findings)
 
