@@ -14,6 +14,7 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from core.epistemics.checked_answer import AnswerEvidence
     from core.learning.cognitive_loop import LoopResult
 
 COGNITIVE_LOOP_PATHWAY_SCHEMA = "aura.cognitive_loop_pathway.v1"
@@ -79,7 +80,7 @@ def is_enabled() -> bool:
 
 
 class _ObservedInquiry:
-    async def arun(self, query: str) -> LoopResult:
+    async def _answer(self, query: str) -> tuple[AnswerEvidence | None, str]:
         from core.cognition.floor_execution import (
             FLOOR_INPUT_DEFERRED,
             FloorInputDeferred,
@@ -87,13 +88,11 @@ class _ObservedInquiry:
             work_out_floor_problem,
         )
         from core.epistemics.checked_answer import answer_from_floor, checked_answer
-        from core.learning.cognitive_loop import LoopResult, StageResult
 
         try:
             admitted = await read_floor_input(query)
         except FloorInputDeferred:
-            stage = StageResult("resolve", "unavailable", {"disposition": FLOOR_INPUT_DEFERRED})
-            return LoopResult(query, None, False, 1, [stage], False)
+            return None, FLOOR_INPUT_DEFERRED
         if admitted is not None:
             worked = await work_out_floor_problem(query, admitted, task="cognitive_loop", origin="agency-goal")
             evidence = answer_from_floor(query, worked) if worked is not None else None
@@ -101,9 +100,36 @@ class _ObservedInquiry:
         else:
             evidence = await asyncio.to_thread(checked_answer, query)
             status = "checked_answer" if evidence is not None else "no_checked_answer"
-        stage = StageResult("resolve", "ok" if evidence else "unavailable", {"disposition": status})
-        return LoopResult(query, evidence.answer if evidence else None, evidence is not None, 1, [stage], False,
-                          evidence=asdict(evidence) if evidence is not None else None)
+        return evidence, status
+
+    async def arun(self, query: str) -> LoopResult:
+        from core.learning.cognitive_loop import LoopResult, StageResult
+        from core.runtime.structured_input import literal_question_segments
+
+        evidence, status = await self._answer(query)
+        stages = [StageResult("resolve", "ok" if evidence else "unavailable", {"disposition": status})]
+        if evidence is not None:
+            return LoopResult(query, evidence.answer, True, 1, stages, False, evidence=asdict(evidence))
+        if status != "no_checked_answer" or len(query) > 4096 or query.count("?") < 2:
+            return LoopResult(query, None, False, 1, stages, False)
+        parts = await asyncio.to_thread(literal_question_segments, query)
+        if not 2 <= len(parts) <= 4:
+            return LoopResult(query, None, False, 1, stages, False)
+        findings = []
+        for part in parts:
+            evidence, status = await self._answer(part)
+            detail = {"question": part, "disposition": status}
+            if evidence is not None:
+                retained = asdict(evidence)
+                findings.append(retained)
+                detail["evidence"] = retained
+            stages.append(StageResult("resolve_clause", "ok" if evidence else "unavailable", detail))
+        attempts = len(stages)
+        if len(findings) != len(parts):
+            return LoopResult(query, None, False, attempts, stages, False)
+        answer = "\n\n".join(finding["answer"] for finding in findings)
+        proof = {"schema": "aura.checked_question_group.v1", "question": query, "readings": findings}
+        return LoopResult(query, answer, True, attempts, stages, False, evidence=proof)
 
 
 def build_live_loop() -> _ObservedInquiry:

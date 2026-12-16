@@ -869,6 +869,14 @@ def _question_segments(text: str) -> tuple[str, ...]:
     return (*prefix_asks, *inline_obligations, *suffix_asks)
 
 
+def literal_question_segments(text: str) -> tuple[str, ...]:
+    """Return a decomposition only if the segments account for every source word."""
+    segments = analyze_prompt_shape(text).question_segments
+    if len(segments) < 2 or " ".join(" ".join(segments).split()) != " ".join(text.split()):
+        return ()
+    return segments
+
+
 def analyze_prompt_shape(text: str) -> PromptShape:
     raw = str(text or "").strip()
     if not raw:

@@ -116,13 +116,12 @@ def remaining_composition_budget(request: str) -> int | None:
 
 def complete_supported_reply(request: str) -> str:
     """Render a whole response only when checked findings answer every written clause."""
-    from core.runtime.structured_input import analyze_prompt_shape
+    from core.runtime.structured_input import literal_question_segments
 
     findings = checked_specialist_observations()
     if len(findings) < 2:
         return ""
-    segments = analyze_prompt_shape(request).question_segments
-    if len(segments) < 2 or " ".join(" ".join(segments).split()) != " ".join(request.split()):
+    if not (segments := literal_question_segments(request)):
         return ""
     digest = sha256(request.encode()).hexdigest()
     if any(item["request_sha256"] == digest for item in _supporting_observations(_DISPOSITION_KIND)):

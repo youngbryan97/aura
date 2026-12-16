@@ -121,6 +121,48 @@ async def test_an_open_question_records_its_gap_without_drafting_or_publishing(m
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("other,closed", [
+    ("Is n * (n - 1) divisible by 2 for every integer n?", True),
+    ("How should we use that result in a spare-capacity plan?", False),
+])
+async def test_autonomous_thinking_keeps_verified_parts_of_a_compound_goal(monkeypatch, other, closed):
+    from core.epistemics.checked_answer import AnswerEvidence
+
+    first = "Is n^3 - n divisible by 6 for every integer n?"
+    goal = f"{first} {other}"
+    workspace = _Workspace()
+    original = ServiceContainer.get
+
+    def get(name, default=None):
+        if name == "global_workspace":
+            return workspace
+        if name == "llm_router":
+            pytest.fail("Independent clauses reached the language model.")
+        return original(name, default=default)
+
+    monkeypatch.setattr(ServiceContainer, "get", get)
+    agency = _Agency({"text": goal})
+    assert await _pulse(agency) is None
+    await agency._cognitive_loop_task
+    reflection = await _pulse(agency)
+    receipt = agency._last_cognitive_loop_receipt
+    assert receipt["query"] == goal
+    assert receipt["verified"] is closed, receipt
+    _, proved, following = receipt["stages"]
+    assert AnswerEvidence.of(proved["evidence"]).matches(first)
+    assert following["question"] == other
+    if closed:
+        assert reflection["verified"] and reflection["workspace_admitted"]
+        group = receipt["evidence"]
+        assert group["question"] == goal
+        assert len(group["readings"]) == 2
+        assert AnswerEvidence.of(group["readings"][1]).matches(other)
+    else:
+        assert reflection is None and "evidence" not in following
+        assert all(call.get("source") != "cognitive_loop_pathway" for call in workspace.calls)
+
+
+@pytest.mark.asyncio
 async def test_a_monologue_cannot_schedule_its_own_activity():
     agency = _Agency(monologue="Is n^5 - n divisible by 30 for every integer n?")
     assert await _pulse(agency) is None
