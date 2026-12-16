@@ -134,6 +134,44 @@ def _certificate(channel_id: str, calibration_id: str) -> CalibrationCertificate
 
 
 @pytest.mark.asyncio
+async def test_native_measurement_acquisition_supplies_a_dimension_checked_estimate(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    import core.skills.embodiment_skill as skill_module
+
+    distance = replace(_declaration("rig.distance"), unit="metre")
+    elapsed = replace(_declaration("rig.elapsed"), unit="second")
+    samples = (replace(_reading("rig.distance", 30), unit="metre"),
+               replace(_reading("rig.elapsed", 12), unit="second"))
+    service = _service(tmp_path, (distance, elapsed), [samples])
+    await service.start()
+    monkeypatch.setattr(skill_module, "_service", lambda name: service if name == "reality_metrology" else None)
+    args = {
+        "action": "run_acquisition",
+        "channels": ["rig.distance", "rig.elapsed"],
+        "calculation": {
+            "expression": "distance / time", "unit": "m/s",
+            "inputs": {"distance": "rig.distance", "time": "rig.elapsed"},
+        },
+    }
+    skill = skill_module.EmbodimentSkill()
+    result = await skill.execute(args, {})
+    assert result["ok"], result
+    claim = result["calculation"]
+    assert claim["value"] == "5/2" and claim["unit"] == "m/s"
+    assert claim["acquisition_sha256"] == result["acquisition"]["evidence_sha256"]
+    assert claim["sources"] == {"rig.distance": "live", "rig.elapsed": "live"}
+    assert claim["status"] == "conditional_estimate" and not claim["uncertainty_propagated"]
+    assert not claim["computation"]["hard_constraint"]
+
+    invalid = {**args, "calculation": {**args["calculation"], "unit": "metre"}}
+    result = await skill.execute(invalid, {})
+    assert not result["ok"] and result["calculation"]["status"] == "unresolved"
+    assert result["acquisition"]["summaries"]
+    await service.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_calibrated_acquisition_propagates_uncertainty_and_restores_live(
     tmp_path: Path,
 ) -> None:

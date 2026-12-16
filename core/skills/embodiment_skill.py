@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import uuid
 from collections.abc import Mapping
@@ -19,6 +20,7 @@ from core.reality_reach.attachments import AttachmentAccess
 from core.reality_reach.metrology import (
     AcquisitionChannel,
     AcquisitionMode,
+    AcquisitionReceipt,
     AcquisitionTask,
     EvidenceSource,
     MetrologyError,
@@ -84,6 +86,72 @@ def _bounded_float_parameter(
     if not minimum <= parsed <= maximum:
         raise ValueError(f"{name} must lie inside [{minimum}, {maximum}]")
     return parsed
+
+
+def _acquisition_formula(raw: object, task: AcquisitionTask) -> tuple[str, str, dict[str, str]] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) != {"expression", "unit", "inputs"}:
+        raise ValueError("a measurement formula requires an expression, output unit and input-channel bindings")
+    expression, unit, bindings = raw["expression"], raw["unit"], raw["inputs"]
+    if (not isinstance(expression, str) or not 0 < len(expression) <= 1024
+            or not isinstance(unit, str) or not 0 < len(unit) <= 64
+            or not isinstance(bindings, dict) or not 0 < len(bindings) <= 64
+            or any(not isinstance(symbol, str) or not symbol.isidentifier() or not isinstance(channel, str)
+                   for symbol, channel in bindings.items())):
+        raise ValueError("the measurement formula exceeds its input contract")
+    try:
+        names = {word.id for word in ast.walk(ast.parse(expression, mode="eval")) if isinstance(word, ast.Name)}
+    except (SyntaxError, RecursionError) as exc:
+        raise ValueError("the measurement formula is not an arithmetic expression") from exc
+    if names != bindings.keys() or set(bindings.values()) != {item.channel_id for item in task.channels}:
+        raise ValueError("each formula variable must bind to a requested measurement, with no unused channels")
+    return expression, unit, dict(bindings)
+
+
+def _work_out_from_acquisition(
+    formula: tuple[str, str, dict[str, str]], receipt: AcquisitionReceipt, task: AcquisitionTask,
+) -> dict[str, Any]:
+    from core.reasoning.computational_knowledge import (
+        ComputationModel,
+        ComputationRequest,
+        KnowledgeContext,
+        QuantityBounds,
+        ScopedPremise,
+        compute_knowledge,
+    )
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    expression, unit, bindings = formula
+    summary = {row.channel_id: row for row in receipt.summaries}
+    if (not receipt.verify_evidence() or receipt.task_sha256 != task.sha256
+            or receipt.mode is not task.mode or receipt.scenario_id != task.scenario_id
+            or len(summary) != len(receipt.summaries) or len(summary) != len(task.channels)
+            or any(item.channel_id not in summary or summary[item.channel_id].source is not item.expected_source
+                   for item in task.channels)):
+        raise ValueError("the acquired measurements do not verify against the requested channels and sources")
+    source = receipt.evidence_sha256
+    scope = canonical_request_hash({"acquisition": source, "expression": expression, "unit": unit, "bindings": bindings})
+    measured = tuple(
+        ScopedPremise(channel, scope, QuantityBounds.of(row.mean, unit=row.unit),
+                      row.source.value, f"{source}/{channel}", "estimate")
+        for channel, row in sorted(summary.items())
+    )
+    model = ComputationModel(
+        "acquisition_formula.v1", "calculation from measured means",
+        tuple((name, summary[channel].unit) for name, channel in sorted(bindings.items())),
+        unit, expression, (), "Caller-supplied formula evaluated using synchronized acquisition means",
+    )
+    request = ComputationRequest("measurement_estimate", model, tuple(sorted(bindings.items())))
+    result = compute_knowledge(request, KnowledgeContext(scope, receipt.completed_at_ns / 1e9, measured))
+    value = str(result.result.lower / QuantityBounds.of(1, unit=unit).lower)
+    document = {
+        "schema": "aura.acquisition_calculation.v1", "status": "conditional_estimate",
+        "acquisition_sha256": source, "sources": {channel: row.source.value for channel, row in summary.items()},
+        "value": value, "unit": unit, "uncertainty_propagated": False,
+        "computation": result.to_dict(),
+    }
+    return {**document, "receipt_sha256": canonical_request_hash(document)}
 
 
 def _service(name: str) -> Any | None:
@@ -177,6 +245,7 @@ class EmbodimentSkill(BaseSkill):  # type: ignore[misc]  # skipped import is unt
         "sample_interval_s": "Bounded delay between sample sets.",
         "max_capture_skew_ns": "Maximum accepted timestamp skew inside a sample set.",
         "require_calibration": "Whether every requested channel must have valid calibration.",
+        "calculation": "Optional arithmetic expression, output unit and variable-to-channel bindings for an acquisition.",
     }
 
     @staticmethod
@@ -535,10 +604,11 @@ class EmbodimentSkill(BaseSkill):  # type: ignore[misc]  # skipped import is unt
                 ),
                 scenario_id=str(params.get("scenario_id") or ""),
             )
+            formula = _acquisition_formula(params.get("calculation"), task)
             receipt = await service.acquire(task)
         except (LookupError, MetrologyError, TypeError, ValueError) as exc:
             return {"ok": False, "error": str(exc), "metrology": service.status()}
-        return {
+        result = {
             "ok": True,
             "acquisition": receipt.to_dict(),
             "metrology": service.status(),
@@ -547,6 +617,19 @@ class EmbodimentSkill(BaseSkill):  # type: ignore[misc]  # skipped import is unt
                 f"across {len(receipt.summaries)} channel(s); live mode restored."
             ),
         }
+        if formula is not None:
+            try:
+                estimate = await asyncio.to_thread(_work_out_from_acquisition, formula, receipt, task)
+                result["calculation"] = estimate
+                result["summary"] += (
+                    f" The recorded means give {estimate['value']} {estimate['unit']} under the supplied formula."
+                    " This estimate leaves the measurement uncertainty unpropagated."
+                )
+            except (ArithmeticError, SyntaxError, TypeError, ValueError) as exc:
+                result["ok"] = False
+                result["calculation"] = {"status": "unresolved", "reason": str(exc)}
+                result["summary"] += " The acquired data did not establish an estimate under that formula."
+        return result
 
     @staticmethod
     async def _middleware(action: str, params: Mapping[str, Any]) -> dict[str, Any]:
