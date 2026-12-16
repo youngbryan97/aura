@@ -775,7 +775,7 @@
       {
         "kind": "test",
         "name": "tests/test_cognitive_situation_frame.py",
-        "why": "Decides that the frame is causal and not decorative: the cognitive engine applies it to live state, the context assembler and response generation consume it, the desktop quick path reads it, fused perception changes attention, routing, response and planning, and a calibrated social rupture changes routing and planning. It also decides the frame uses the requested agent and never a spoofed one. It does not decide the unified situation graph the requirement still asks for: identity across Aura, operator, agent and object, hazards, affordances, welfare and resource costs, contradiction history, interruption, replanning, or post-action learning."
+        "why": "Decides that the frame is causal and not decorative: the cognitive engine applies it to live state, the context assembler and response generation consume it, the desktop quick path reads it, fused perception changes attention, routing and response, and a calibrated social rupture changes routing. The frame no longer reaches planning: it reached it only as words in a prompt to her model, removed on 15 December 2026, and a plan records the frame without its steps changing with it. It also decides the frame uses the requested agent and never a spoofed one. It does not decide the unified situation graph the requirement still asks for: identity across Aura, operator, agent and object, hazards, affordances, welfare and resource costs, contradiction history, interruption, replanning, or post-action learning."
       }
     ],
     "CTX3-PERCEPT-001": [
@@ -2257,7 +2257,7 @@
       {
         "kind": "test",
         "name": "tests/test_cognitive_situation_frame.py",
-        "why": "Decides the part the requirement says is in place: a calibrated social rupture changes response routing and planning, fused perception changes attention, routing, response and planning, and an unknown social state asks for clarity rather than diagnosing. It does not decide unified option generation and selection over expected outcomes, uncertainty, cost, reversibility and replanning, or learning from receipted outcomes."
+        "why": "Decides the part the requirement says is in place: a calibrated social rupture changes response routing, fused perception changes attention, routing and response, and an unknown social state asks for clarity rather than diagnosing. Planning is not among them: the frame reached planning only as words in a prompt to her model, removed on 15 December 2026, and the plan's steps do not yet change with it. It does not decide unified option generation and selection over expected outcomes, uncertainty, cost, reversibility and replanning, or learning from receipted outcomes."
       }
     ],
     "FND-08-DEPTH": [

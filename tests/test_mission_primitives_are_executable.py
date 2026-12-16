@@ -1,11 +1,10 @@
-"""The planner's menu and the executor must be the same list.
+"""What a plan can hold and what the executor can run must be the same list.
 
-task_decomposer advertises an AVAILABLE PRIMITIVES block to the planning
-model; mission_state._execute_node is what can actually run. Six entries were
-on the menu with no handler — including extract_article and
-summarize_sources, which is precisely what "find 3 articles, read them, and
-write a synthesis" decomposes into. The plan was valid, the model was told
-those primitives existed, and the step died as "Unknown action".
+task_decomposer once advertised an AVAILABLE PRIMITIVES block to a planning
+model, and six entries on it had no handler in mission_state._execute_node,
+so a valid plan died as "Unknown action". No model plans now (15 December
+2026); the actions a plan can hold are the ones the decomposer writes into
+its steps, and each needs a handler.
 
 Alongside that: {{generated_content}} was emitted by the decomposer in three
 places and resolved nowhere, so a heuristic plan wrote that literal string
@@ -15,6 +14,7 @@ never enforced, so a hung fetch stalled a mission with nothing to show.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import re
 from pathlib import Path
@@ -25,10 +25,16 @@ from core.planning.mission_state import Mission, MissionState, MissionStatus
 from core.planning.task_graph import TaskGraph, TaskNode, TaskStatus
 
 
-def _advertised_primitives() -> list[str]:
-    source = Path("core/planning/task_decomposer.py").read_text(encoding="utf-8")
-    block = source.split("AVAILABLE PRIMITIVES:")[1].split("\n\n")[0]
-    return re.findall(r"^- (\w+):", block, re.M)
+def _actions_a_plan_can_hold() -> list[str]:
+    """Each action, rollback and fallback the decomposer writes into a step."""
+    tree = ast.parse(Path("core/planning/task_decomposer.py").read_text(encoding="utf-8"))
+    return sorted({
+        value.value
+        for node in ast.walk(tree) if isinstance(node, ast.Dict)
+        for key, value in zip(node.keys, node.values, strict=True)
+        if isinstance(key, ast.Constant) and key.value in {"action", "rollback", "fallback"}
+        and isinstance(value, ast.Constant) and value.value
+    })
 
 
 def _implemented_actions() -> set[str]:
@@ -39,13 +45,13 @@ def _implemented_actions() -> set[str]:
     return actions
 
 
-def test_every_advertised_primitive_has_an_executor_handler():
-    """A primitive on the planner's menu that cannot run is a trap."""
-    advertised = _advertised_primitives()
-    assert advertised, "could not parse the AVAILABLE PRIMITIVES block"
-    missing = sorted(set(advertised) - _implemented_actions())
+def test_every_action_a_plan_can_hold_has_an_executor_handler():
+    """An action the decomposer can write into a plan that cannot run is a trap."""
+    held = _actions_a_plan_can_hold()
+    assert held, "found no action the decomposer writes"
+    missing = sorted(set(held) - _implemented_actions())
     assert not missing, (
-        "task_decomposer offers the planner primitives mission_state cannot "
+        "task_decomposer writes actions into plans that mission_state cannot "
         f"execute: {missing}"
     )
 

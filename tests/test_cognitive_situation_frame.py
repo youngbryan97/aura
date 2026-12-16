@@ -13,7 +13,6 @@ from core.brain.llm.context_assembler import ContextAssembler
 from core.brain.types import ThinkingMode
 from core.container import ServiceContainer
 from core.phases.response_generation import ResponseGenerationPhase
-from core.planning.task_decomposer import TaskDecomposer
 from core.social.other_agent_model import OtherAgentStateEstimator
 from core.social.relational_memory import RelationalMemoryAuthority
 from core.state.aura_state import AuraState, CognitiveMode
@@ -177,7 +176,7 @@ def test_render_cognitive_situation_prompt_block_handles_malformed_frame():
     assert render_cognitive_situation_prompt_block({"salience": object()}) == ""
 
 
-def test_fused_perception_changes_attention_routing_response_and_planning() -> None:
+def test_fused_perception_changes_attention_routing_and_response() -> None:
     class Pump:
         def get_status(self):
             return {
@@ -234,13 +233,8 @@ def test_fused_perception_changes_attention_routing_response_and_planning() -> N
     assert frame.causal_effects["unresolved_sensor_conflicts"] == 1
 
     rendered = render_cognitive_situation_prompt_block(frame.to_dict())
-    planning = TaskDecomposer._render_cognitive_situation_for_planning(
-        {"cognitive_situation_frame": frame.to_dict()}
-    )
     assert "abstain from unsupported scene claims" in rendered
     assert "verify-before-action:scene.person_present" in rendered
-    assert "verify-before-action:scene.person_present" in planning
-    assert "request-consent:audio" in planning
 
     cognitive_engine = CognitiveEngine()
     cognitive_engine._apply_cognitive_situation_frame(
@@ -257,7 +251,7 @@ def test_fused_perception_changes_attention_routing_response_and_planning() -> N
     assert state.cognition.modifiers["perception_repair_required"] is True
 
 
-def test_calibrated_social_rupture_changes_response_routing_and_planning(tmp_path) -> None:
+def test_calibrated_social_rupture_changes_response_routing(tmp_path) -> None:
     authority = RelationalMemoryAuthority(
         tmp_path / "relational.json",
         encryption_key=b"c" * 32,
@@ -305,11 +299,7 @@ def test_calibrated_social_rupture_changes_response_routing_and_planning(tmp_pat
         for constraint in frame.causal_effects["social_planning_constraints"]
     )
     rendered = render_cognitive_situation_prompt_block(frame.to_dict())
-    planning = TaskDecomposer._render_cognitive_situation_for_planning(
-        {"cognitive_situation_frame": frame.to_dict()}
-    )
     assert "do not diagnose" in rendered
-    assert "confirm consequential" in planning
 
     CognitiveEngine()._apply_cognitive_situation_frame(
         state,

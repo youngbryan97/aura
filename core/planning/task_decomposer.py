@@ -4,17 +4,21 @@ Converts vague natural-language objectives into structured TaskGraph DAGs
 with dependency ordering, verification predicates, rollback actions,
 and fallback alternatives.
 
-Uses the LLM router to decompose, then validates against the AppRegistry
-to ensure all required apps/capabilities exist. Falls back to pattern-
-matching heuristics if LLM is unavailable.
+No model plans the steps. Until 15 December 2026 a planning prompt of 3,229
+characters went to her model first, and its answer set every step and its
+order. Nothing she runs reaches this module (MissionState.create_mission has
+no caller), so that plan was never seen live either.
+
+What is left matches a few patterns of words in the objective (a wallpaper,
+a note, a PDF, a web search), which is no general planner. Planning an
+objective is hers to do, and that gap stays open (F06). A plan records the
+situation frame it was made in; its steps do not change with it.
 
 The decomposer never hardcodes specific demo flows. It produces general
 task graphs that the MissionState executor runs.
 """
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
 import re
 from pathlib import Path
@@ -31,86 +35,6 @@ logger = logging.getLogger("Aura.TaskDecomposer")
 # ---------------------------------------------------------------------------
 # Task decomposition prompt template
 # ---------------------------------------------------------------------------
-
-DECOMPOSE_PROMPT = """You are a task planner for an AI desktop assistant on macOS.
-
-Given a natural-language objective, decompose it into an ordered list of concrete steps.
-Each step is a single atomic action using one of these primitives:
-
-AVAILABLE PRIMITIVES:
-- launch_app: Open an application. Params: {name: str}
-- focus_app: Bring app to front. Params: {name: str}
-- close_app: Quit an app. Params: {name: str}
-- create_folder: Create a folder. Params: {path: str}
-- create_text_file: Write text to file. Params: {path: str, content: str}
-- create_pdf: Render text to PDF. Params: {path: str, title: str, body: str}
-- move_file: Move a file. Params: {source: str, destination: str}
-- type_text: Type text into active app. Params: {text: str}
-- hotkey: Press keyboard shortcut. Params: {keys: [str]}
-- menu_select: Click a menu item. Params: {app: str, path: [str]}
-- click_at: Click screen coordinates. Params: {x: int, y: int}
-- open_url: Open URL in browser. Params: {url: str}
-- search_web: Search and open results. Params: {query: str, count: int}
-- search_images: Search for images. Params: {query: str}
-- download_image: Download an image. Params: {url: str, save_dir: str}
-- set_wallpaper: Set desktop wallpaper. Params: {image_path: str}
-- get_wallpaper: Get current wallpaper path. Params: {}
-- take_screenshot: Capture screen. Params: {save_path: str}
-- get_screen_text: OCR the screen. Params: {}
-- run_command: Run a shell command. Params: {command: str}
-- extract_article: Extract article text from URL. Params: {url: str}
-- summarize_sources: Assemble cited excerpts from completed extract_article dependencies. Params: {sources: "{{sources}}", target_words: int (optional)}
-- set_clipboard: Set clipboard content. Params: {text: str}
-- paste: Paste clipboard. Params: {}
-- wait: Wait seconds. Params: {seconds: float}
-- notify_user: Show notification. Params: {message: str}
-
-AVAILABLE APPS ON THIS MACHINE:
-{available_apps}
-
-CURRENT STATE:
-{current_state}
-
-COGNITIVE SITUATION:
-{cognitive_situation}
-
-OBJECTIVE: {objective}
-
-Respond with a JSON array of steps:
-```json
-[
-  {{
-    "id": "t1",
-    "action": "<one primitive from the list>",
-    "params": {{}},
-    "depends_on": [],
-    "verify": "<predicate>",
-    "verify_args": {{}},
-    "rollback": "",
-    "rollback_params": {{}},
-    "fallback": "",
-    "fallback_params": {{}},
-    "risk": "low",
-    "description": "<what this step does>",
-    "critical": true
-  }}
-]
-```
-
-Rules:
-1. Each step must use exactly ONE primitive from the list above.
-2. Steps must have explicit dependencies (depends_on) for ordering.
-3. Each step must have a verification predicate.
-4. Non-critical steps (like opening a tab for visual reference) can have critical: false.
-5. Include rollback actions where possible.
-6. Include fallback alternatives (another available app that does the same job).
-7. Use the most reliable method first (direct API > AppleScript > UI clicking).
-8. For long text, use create_text_file or clipboard+paste, NOT keystroke typing.
-9. Bind prior results to their exact ancestor step and field, for example {{research.result.text}}.
-   Declare the referenced step in depends_on, either directly or through an intermediate step.
-10. Keep the plan to 20 steps or fewer.
-"""
-
 
 class TaskDecomposer:
     """Converts natural-language objectives into TaskGraph DAGs.
@@ -138,18 +62,14 @@ class TaskDecomposer:
     ) -> TaskGraph:
         """Decompose a natural-language objective into a TaskGraph.
 
-        1. Gather available apps and current state
-        2. Ask LLM to decompose into steps
-        3. Parse and validate the response
-        4. Build TaskGraph with dependencies
-        5. Fall back to heuristic decomposition if LLM fails
+        1. Read the current state and the situation the objective is in
+        2. Decompose it into steps
+        3. Build the TaskGraph with dependencies, and validate it
         """
         context = context or {}
         self._decomposition_count += 1
         mission_id = f"m_{uuid4().hex}"
 
-        # Gather environment info
-        available_apps = await self._get_available_apps()
         current_state = self._get_current_state()
 
         context = dict(context)
@@ -173,18 +93,7 @@ class TaskDecomposer:
                 exc,
             )
 
-        # Try LLM decomposition first
-        steps = await self._llm_decompose(
-            objective,
-            available_apps,
-            current_state,
-            context,
-        )
-
-        # Fall back to heuristic if LLM failed
-        if not steps:
-            logger.info("LLM decomposition failed, using heuristic fallback")
-            steps = self._heuristic_decompose(objective, context)
+        steps = self._heuristic_decompose(objective, context)
 
         # Build the TaskGraph
         graph = TaskGraph(
@@ -194,9 +103,6 @@ class TaskDecomposer:
                 "planning_context": {
                     "cognitive_situation_frame": cognitive_situation,
                     "current_state": current_state,
-                    "available_apps_digest": hashlib.sha256(
-                        available_apps.encode("utf-8", errors="ignore")
-                    ).hexdigest()[:16],
                 }
             },
         )
@@ -257,21 +163,6 @@ class TaskDecomposer:
             )
             return {}
 
-    async def _get_available_apps(self) -> str:
-        """Get available apps summary from AppRegistry."""
-        try:
-            registry = ServiceContainer.get("app_registry", default=None)
-            if registry:
-                report = registry.get_capability_report()
-                categories = report.get("categories", {})
-                lines = []
-                for cat, apps in categories.items():
-                    lines.append(f"  {cat}: {', '.join(apps)}")
-                return "\n".join(lines) if lines else "Unknown apps"
-            return "App registry not available"
-        except (ImportError, AttributeError, RuntimeError):
-            return "App registry not available"
-
     def _get_current_state(self) -> str:
         """Get current environment state summary."""
         try:
@@ -288,183 +179,8 @@ class TaskDecomposer:
         except (ImportError, AttributeError, RuntimeError):
             return "WorldState not available"
 
-    async def _llm_decompose(
-        self,
-        objective: str,
-        available_apps: str,
-        current_state: str,
-        context: dict[str, Any],
-    ) -> list[dict[str, Any]]:
-        """Use the LLM router to decompose the objective."""
-        try:
-            # Get LLM router
-            router = ServiceContainer.get("llm_router", default=None)
-            if router is None:
-                return []
-
-            prompt = self._render_decompose_prompt(
-                objective=objective,
-                available_apps=available_apps,
-                current_state=current_state,
-                cognitive_situation=self._render_cognitive_situation_for_planning(context),
-            )
-
-            # The router's entry point is `think`; this called `route`, which
-            # no router has, so the AttributeError below fired on every
-            # decomposition and the LLM path never ran. The plan is a JSON
-            # array, and the decoder holds that shape.
-            text = await router.think(
-                prompt,
-                origin="task_decomposer",
-                is_background=True,
-                max_tokens=2000,
-                output_shape="json_array",
-            )
-            if not text:
-                return []
-            parsed = self._parse_llm_response(str(text))
-            if not parsed:
-                # The shape was declared on the request; text that holds no
-                # steps means it was not held, and the plan the model made is
-                # being thrown away. Silent, this reads as "the model had no
-                # plan" — the 2026-09-19 run fell back deterministically on
-                # every decomposition and nothing said why.
-                record_degradation(
-                    "task_decomposer.llm",
-                    ValueError("model answer carried no steps"),
-                    severity="warning",
-                    action="planned from the heuristic decomposition instead",
-                    extra={
-                        "objective": objective[:120],
-                        "answer_head": str(text)[:200],
-                        "answer_length": len(str(text)),
-                    },
-                )
-            return parsed
-
-        except (ImportError, AttributeError, RuntimeError, TypeError) as e:
-            record_degradation("task_decomposer.llm", e)
-            logger.debug("LLM decomposition failed: %s", e)
-            return []
-
-    @staticmethod
-    def _render_decompose_prompt(
-        *,
-        objective: str,
-        available_apps: str,
-        current_state: str,
-        cognitive_situation: str,
-    ) -> str:
-        """Render the planning prompt without interpreting JSON examples as format fields."""
-
-        return (
-            DECOMPOSE_PROMPT.replace("{available_apps}", available_apps)
-            .replace("{current_state}", current_state)
-            .replace("{cognitive_situation}", cognitive_situation)
-            .replace("{objective}", objective)
-        )
-
-    @staticmethod
-    def _render_cognitive_situation_for_planning(context: dict[str, Any]) -> str:
-        frame = context.get("cognitive_situation_frame")
-        if not isinstance(frame, dict) or not frame:
-            return "No cognitive situation frame available; use direct objective and current state."
-
-        def _num(name: str) -> float:
-            try:
-                return float(frame.get(name, 0.0) or 0.0)
-            # not a failure: a value that is not a number is not one this can read.
-            except (TypeError, ValueError, OverflowError):
-                return 0.0
-
-        affordances = frame.get("embodied_affordances")
-        interpretations = frame.get("semantic_interpretations")
-        bridges = frame.get("analogy_bridges")
-        causal_effects = frame.get("causal_effects")
-        lines = [
-            (
-                f"semantic_flexibility={_num('semantic_flexibility'):.2f}; "
-                f"analogical_leap_pressure={_num('analogical_leap_pressure'):.2f}; "
-                f"sensorimotor_grounding={_num('sensorimotor_grounding'):.2f}; "
-                f"verification_pressure={_num('verification_pressure'):.2f}; "
-                f"social_uncertainty={_num('social_uncertainty'):.2f}; "
-                f"social_repair_pressure={_num('social_repair_pressure'):.2f}"
-            ),
-            "Planning effects: preserve multiple valid interpretations, use analogous known workflows when useful, and bind every screen/tool step to observable verification.",
-        ]
-        if isinstance(interpretations, list) and interpretations:
-            labels = [
-                str(item.get("label") or item.get("focus") or "")[:80]
-                for item in interpretations[:3]
-                if isinstance(item, dict)
-            ]
-            labels = [item for item in labels if item]
-            if labels:
-                lines.append("Candidate interpretations: " + "; ".join(labels))
-        if isinstance(bridges, list) and bridges:
-            labels = [
-                str(item.get("bridge") or item.get("source") or "")[:80]
-                for item in bridges[:3]
-                if isinstance(item, dict)
-            ]
-            labels = [item for item in labels if item]
-            if labels:
-                lines.append("Analogical bridges: " + "; ".join(labels))
-        if isinstance(affordances, list) and affordances:
-            lines.append("Embodied affordances: " + ", ".join(map(str, affordances[:6])))
-        if isinstance(causal_effects, dict):
-            constraints = causal_effects.get("perception_planning_constraints")
-            if isinstance(constraints, list) and constraints:
-                lines.append(
-                    "Perception constraints: "
-                    + ", ".join(str(item)[:120] for item in constraints[:8])
-                )
-            repairs = causal_effects.get("perception_repair_requirements")
-            if isinstance(repairs, list) and repairs:
-                lines.append(
-                    "Evidence repair before irreversible action: "
-                    + ", ".join(str(item)[:120] for item in repairs[:8])
-                )
-            social_constraints = causal_effects.get("social_planning_constraints")
-            if isinstance(social_constraints, list) and social_constraints:
-                lines.append(
-                    "Social/consent constraints: "
-                    + ", ".join(str(item)[:120] for item in social_constraints[:8])
-                )
-        return "\n".join(lines)
-
-    def _parse_llm_response(self, text: str) -> list[dict[str, Any]]:
-        """Parse JSON steps from LLM response text."""
-        # Try to extract JSON from various formats
-        candidates = []
-
-        # Try fenced code blocks first
-        for match in re.finditer(r"```(?:json)?\s*(.*?)```", text, re.DOTALL):
-            candidates.append(match.group(1).strip())
-
-        # Try bare JSON
-        for bracket_open, bracket_close in [("[", "]"), ("{", "}")]:
-            start = text.find(bracket_open)
-            end = text.rfind(bracket_close)
-            if start >= 0 and end > start:
-                candidates.append(text[start:end + 1])
-
-        for candidate in candidates:
-            try:
-                parsed = json.loads(candidate)
-                if isinstance(parsed, list):
-                    return [s for s in parsed if isinstance(s, dict) and "action" in s][:20]
-                if isinstance(parsed, dict) and "steps" in parsed:
-                    steps = parsed["steps"]
-                    if isinstance(steps, list):
-                        return [s for s in steps if isinstance(s, dict) and "action" in s][:20]
-            except (json.JSONDecodeError, TypeError):
-                continue
-
-        return []
-
     # ------------------------------------------------------------------
-    # Heuristic decomposition (fallback when LLM unavailable)
+    # Decomposition
     # ------------------------------------------------------------------
 
     def _heuristic_decompose(

@@ -692,10 +692,6 @@
    "characters": 800,
    "strings": 2
   },
-  "core/planning/task_decomposer.py": {
-   "characters": 3038,
-   "strings": 1
-  },
   "core/reasoning/critic_engine.py": {
    "characters": 394,
    "strings": 1

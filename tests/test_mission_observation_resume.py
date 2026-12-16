@@ -78,12 +78,11 @@ async def test_concurrent_missions_with_the_same_objective_keep_separate_records
 
     monkeypatch.setattr(time, "time", lambda: 1_796_665_000.0)
     decomposer = TaskDecomposer()
-    monkeypatch.setattr(decomposer, "_get_available_apps", AsyncMock(return_value=""))
     monkeypatch.setattr(decomposer, "_get_current_state", lambda: "")
     monkeypatch.setattr(decomposer, "_cognitive_situation_for_objective", lambda *_args: {})
-    monkeypatch.setattr(decomposer, "_llm_decompose", AsyncMock(return_value=[
+    monkeypatch.setattr(decomposer, "_heuristic_decompose", lambda *_args: [
         {"id": "read", "action": "get_screen_text", "params": {}},
-    ]))
+    ])
     monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: decomposer
                         if name == "task_decomposer" else default)
     monkeypatch.setattr(state, "_log_to_life_trace", lambda *_args: None)

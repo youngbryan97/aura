@@ -103,7 +103,8 @@ def test_an_app_that_is_not_installed_is_not_guessed(monkeypatch):
 
 
 def test_the_planner_is_not_shown_one_app_as_the_way_to_begin():
-    """Its only worked example opened Notes, so a plan that copied it did."""
+    """Its only worked example opened Notes, so a plan that copied it did. The
+    prompt that held it is gone (15 December 2026), and with it every example."""
     from core.planning import task_decomposer
 
-    assert '"Notes"' not in task_decomposer.DECOMPOSE_PROMPT
+    assert not hasattr(task_decomposer, "DECOMPOSE_PROMPT")

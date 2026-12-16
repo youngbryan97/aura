@@ -28,45 +28,28 @@ async def test_task_decomposer_builds_general_graph_without_llm() -> None:
 
 
 @pytest.mark.asyncio
-async def test_task_decomposer_passes_cognitive_situation_to_llm_planner(monkeypatch) -> None:
+async def test_the_decomposer_asks_her_model_nothing_and_keeps_the_frame_it_planned_in() -> None:
+    """Until 15 December 2026 the decomposer sent her model a planning prompt
+    first and took its steps and their order. Planning is hers; the plan comes
+    from the decomposer alone, and records the situation it was made in."""
     ServiceContainer.clear()
-
-    captured: dict[str, object] = {}
+    asked: list[str] = []
 
     class Router:
-        # The real router's entry point. The fake used to answer `route`,
-        # which no router has ever had — so the test passed against a call the
-        # decomposer could never make, and the LLM path was dead in production.
         async def think(self, prompt, **kwargs):
-            captured.update(kwargs)
-            captured["prompt"] = prompt
-            return (
-                '[{"id":"t1","action":"get_screen_text","params":{},'
-                '"depends_on":[],"verify":"true","description":"observe"}]'
-            )
+            asked.append(str(prompt))
+            return '[{"id":"t1","action":"get_screen_text","params":{}}]'
 
     ServiceContainer.register_instance("llm_router", Router(), required=False)
-
-    frame = {
-        "frame_id": "frame-test",
-        "salience": 0.9,
-        "semantic_flexibility": 0.77,
-        "analogical_leap_pressure": 0.64,
-        "sensorimotor_grounding": 0.82,
-        "verification_pressure": 0.7,
-        "embodied_affordances": ["frontmost app: Google Docs", "focused text field"],
-    }
+    frame = {"frame_id": "frame-test", "salience": 0.9, "verification_pressure": 0.7}
 
     graph = await TaskDecomposer().decompose(
-        "Use the visible document like a canvas and summarize the articles.",
+        "Create a journal note, export it as a PDF, then search web articles about climate news.",
         context={"cognitive_situation_frame": frame},
     )
 
-    prompt = str(captured["prompt"])
-    assert captured["output_shape"] == "json_array", "the plan's shape is held by the decoder"
-    assert "COGNITIVE SITUATION" in prompt
-    assert "semantic_flexibility=0.77" in prompt
-    assert "frontmost app: Google Docs" in prompt
+    assert asked == []
+    assert "get_screen_text" not in [node.action for node in graph.nodes.values()]
     assert graph.metadata["planning_context"]["cognitive_situation_frame"]["frame_id"] == "frame-test"
 
 

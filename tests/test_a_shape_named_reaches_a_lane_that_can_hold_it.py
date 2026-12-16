@@ -13,6 +13,9 @@ Two holds, and the second is why the first went unnoticed for a month:
 1. A declared ``output_shape`` disqualifies the substrate-primary path.
 2. When the answer carries no steps, the discarded plan is recorded. Silent,
    the fallback reads as "the model had no plan".
+
+The second went with the planner's model path on 15 December 2026: no model
+plans for the decomposer now, so there is no answer of its to discard.
 """
 
 from __future__ import annotations
@@ -23,7 +26,6 @@ from typing import Any
 import pytest
 
 from core.brain.llm import llm_router as router_module
-from core.planning.task_decomposer import TaskDecomposer
 
 
 class _Substrate:
@@ -154,67 +156,3 @@ def test_an_unshaped_background_turn_still_reaches_the_substrate(
         )
     )
     assert asked == ["yes"]
-
-
-def test_a_plan_that_parsed_to_nothing_is_recorded(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    recorded: list[tuple[str, str]] = []
-
-    monkeypatch.setattr(
-        "core.planning.task_decomposer.record_degradation",
-        lambda subsystem, error, **kwargs: recorded.append(
-            (subsystem, kwargs.get("action", ""))
-        ),
-        raising=False,
-    )
-
-    class _Prose:
-        async def think(self, *args: Any, **kwargs: Any) -> str:
-            return "world action hold grounded choose loop result repair"
-
-    monkeypatch.setattr(
-        "core.container.ServiceContainer.get",
-        staticmethod(lambda name, default=None: _Prose() if name == "llm_router" else default),
-        raising=False,
-    )
-
-    decomposer = TaskDecomposer.__new__(TaskDecomposer)
-    steps = asyncio.run(
-        TaskDecomposer._llm_decompose(
-            decomposer, "group these files by extension", "", "", {}
-        )
-    )
-    assert steps == []
-    assert recorded and recorded[0][0] == "task_decomposer.llm"
-    assert "heuristic" in recorded[0][1]
-
-
-def test_a_plan_that_parsed_is_not_recorded(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The null for the record: a parsed plan writes no degradation."""
-    recorded: list[str] = []
-
-    monkeypatch.setattr(
-        "core.planning.task_decomposer.record_degradation",
-        lambda subsystem, error, **kwargs: recorded.append(subsystem),
-        raising=False,
-    )
-
-    class _Shaped:
-        async def think(self, *args: Any, **kwargs: Any) -> str:
-            return '[{"id": "t1", "action": "open_app", "params": {"name": "Notes"}}]'
-
-    monkeypatch.setattr(
-        "core.container.ServiceContainer.get",
-        staticmethod(lambda name, default=None: _Shaped() if name == "llm_router" else default),
-        raising=False,
-    )
-
-    decomposer = TaskDecomposer.__new__(TaskDecomposer)
-    steps = asyncio.run(
-        TaskDecomposer._llm_decompose(decomposer, "open Notes", "", "", {})
-    )
-    assert [step["action"] for step in steps] == ["open_app"]
-    assert recorded == []
