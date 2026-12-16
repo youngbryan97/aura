@@ -7697,6 +7697,16 @@ needs her 27B free (her app down, or her app's own influence trials).
   past it only when a tool carries a document, read from argument names;
   edit_draft's file text is `new_text`, which the exact-name list did not
   have. An argument is read by its last word now.
+  - 15 December. Why no change of hers has been promoted since 26 November. Her change merged that day at 11:32 went
+    on probation, which only the outside benchmarks end, and the comparison that would end it never ran: her loop
+    wrote its launcher into the harness's folder, which since 18 November takes no write of any runtime of hers, so
+    each start was refused before anything ran (eight times in her logs from 12 to 14 December). A later draft her
+    checks doubted waited behind it 122 times in the same logs. The launcher is now written in her own state, and the
+    harness still takes no write of hers. Of what this item leaves, one repair of hers promoted is done and is
+    recorded under F16 (part 3, 22 November): 362938394, the young collection her loop proposed from her own
+    measurement at core/ops/lymphatic_reaper.py:360, taken by her own yes on 17 November and measured after at 1 ms a
+    collection against 203 ms before. Left: the night run with long budgets on the defects from her history, and a
+    probation settled by the outside comparison, live.
 - [ ] F06 Her state reaches her words through the model, not as instructions.
   Done: instructions out of her turns, canned answers out, her model answers
   identity and capability turns. Left: the prompts still in background loops
@@ -7807,6 +7817,49 @@ needs her 27B free (her app down, or her app's own influence trials).
   her model what to say and checks the reply for four required words; it reaches 32 files and did not run in that time.
   It was taken out that evening, with its sampling, its retry, its word lists and the first sentence it wrote into her
   reply before her model went on; the census then read 117,775 characters in 372 strings.
+  - 14 December, evening. A background dispatch whose own words do not turn to her goes without her readings of herself
+    (`core/brain/inference_gate.py`, read by `what_she_is_given._turns_to_her`). Her curriculum's tasks had gone inside
+    4,694 characters of them on average, 361,449 of the day's 410,387. Through the gate with her real context builder, a
+    curriculum task now goes with 304 characters, the present-moment block every dispatch carries, and a background
+    question about her still goes with her state. Her code requests lost the orders written in front of them: the
+    generator's "You are Aura's production Python code generator ..." where a caller wrote no system text, its
+    "## Production Constraints", and the reimplementation lab's "## Instructions" (2,509 characters a dispatch, 48,433
+    that day). Each repeated a check on what comes back. The census went from 119,804 to 118,853 characters. Left: the
+    same day read live after a restart, and the present-moment block, which is still system text on every dispatch.
+- 14 December 2026: `tools/what_instructs_her.py` from 10:00 local to 18:26 found three origins: the curriculum's
+  readings of herself (126,904 characters in 27 dispatches, answered by 48b6baedb), the chat route's "mind context
+  contract" ("Do not answer as a raw assistant ...", 846 characters in six) and the executable-reasoning program
+  request ("Never assert a literal expected final answer ...", one). The contract and the sentences after her
+  LIVE MIND CONTEXT block are gone; she gets her state as data. Gone with them: the "REMEMBER: You are Aura"
+  message on long deliberate turns, the orders written in front of a person's words when she looked through her
+  camera or switched it, and the orders closing her failure block. What came of a camera switch is now recorded
+  as a reading. Left on the live census: the executable-reasoning request, whose replacement needs measuring
+  against its current wording, and the desktop planning contract, which has her model plan and waits on her own
+  planner.
+  - 15 December. Read live after her restart at 00:17 (`tools/what_instructs_her.py --since 2026-12-15T08:17`): one
+    origin still told her model who to be, her curriculum, and all 19 of its tasks since the restart went inside 4,718
+    characters of her physiology, unity and affect. The reader the gate asked whether a background dispatch turns to
+    her also answers yes whenever her recent turns have gone worse than she expected, whatever the words, and live
+    that held. The gate now asks only whether the dispatch's own words address her, in the second person or by name;
+    the case with her record saying something is off fails on the old gate. Also gone: 5,464 characters of example
+    exchanges in `core/brain/aura_persona.py` that nothing had handed her model since 3 December. The static census
+    falls from 118,853 to 113,389 characters. Left on her chat path: her amplifier's program request
+    (`core/brain/executable_reasoning.py`), which picks one of 15 written strategies by lists of words such as
+    "posterior" and "deadline"; and her desktop lane, where her model writes the plan of steps and her own derivation
+    of them is the fallback.
+  - The tasks she sets herself to practise go to her whole mind, and her model is asked nothing (15 December). Her
+    curriculum put each task to her model, the first of them "Compute 317 * 220. Answer with just the integer.", and
+    from 05:02 to 09:31 UTC it answered 8 of 38 in the 30 s each had, 6 of them verified. Every win it had kept since 17
+    November was a multiplication (38 playbooks, none ever used again). No way of hers read such a task, because her
+    arithmetic reader takes a request only where the whole of it is the calculation. A task is now put to her whole
+    mind as any concern of hers is (core/autonomy/autonomous_initiative_loop.py), and where exactly one of the
+    sentences that put something to her is a calculation, it is given to her mathematics engine in its own form
+    (core/cognition/her_ways_of_thinking.py, the_calculation_asked). On 256 tasks from batteries not used while it was
+    built, her mind answered all 64 multiplications, each verified, in 2.3 s at most, and none of the 192 others: who
+    is oldest from two comparisons, a function to write, and a fact of geography. Her model's kept wins held none of
+    those either. Nothing is compounded now, since what her engines work out is no win of her model's to train on.
+    Open: no way of hers reads comparisons into an order, writes a function from a sentence, or looks a fact up in
+    the time a practice task has.
 - [ ] F07 Digital organism. Repair by selection has fitness and heredity (best
   parent, child patch, lineage). Left: variants of her that reproduce, inherit
   and are selected over generations, with fitness measured. Lane: no, for the
@@ -7816,6 +7869,26 @@ needs her 27B free (her app down, or her app's own influence trials).
   what she cares about, into the substrate, shaping her words by measure. No
   build can show that anything is felt; the check is that the state is rich,
   caused and causal. Lane: no.
+- 14 December 2026: Begun, not "not started". The appraisal (core/interiority/appraisal.py, 43 faculties) is wired
+  and runs on her turns. Offline, `tools/interiority_proof.py` holds: 91 of 91 declared refutations, 43 of 43
+  faculties silent when nothing happens, 43 of 43 reach a measured behaviour, 7 of 7 long-running properties, 6 of
+  6 published targets; 8 of its 35 guessed numbers reorder the system. Live, in the 47 minutes and 25 turns since
+  her last start, 8 of the 43 fired. The rest declined, because the appraisal checks they need were never
+  supplied: irreversibility 111 times, norm_endorsed 50, vulnerability 42, urgency 36. Nothing outside the tests
+  writes an undo cost, an observer count or an available repair into her relational ledger, so irreversibility,
+  publicity and repair stay absent for every event that is not a loss. Urgency reads a deadline only from a promise
+  whose concerns name the event's object, and the events and the ledger name things differently. Left: writers for
+  those checks from what she does and what happens to her, measured as the share of faculties that fire live.
+  - 15 December. Which faculty each missing check holds back, from five ordinary turns appraised offline with no model:
+    irreversibility alone stops despair recognition, bereavement shock, gentleness and stewardship; vulnerability
+    alone stops custodial bond, quiet care and conferral; norm endorsement alone stops reformation and conscientious
+    refusal. "My dad is in hospital again" was among the five, and no turn had a reading of the other's
+    vulnerability, because nothing live supplies one: the other-minds estimate takes vulnerability, coping and
+    capability as arguments, and only the proving harness passes them. No store of hers holds any of the three, or
+    an undo cost: the only undo-cost figures in her code are word lists and hand-set constants
+    (core/advanced_cognition/world_model.py), and custody is taken only by the harnesses. Each would need a judgement
+    of what an event means, which her model may not make and a word list must not, so the gap is left open. Left:
+    a reader of what an event does to what she or another holds, from her own records.
 - [ ] F09 Integration measures pass on every run. Not started. The system
   changes, never the battery. Lane: no, but the battery needs the machine to
   itself for hours.
@@ -7964,6 +8037,25 @@ needs her 27B free (her app down, or her app's own influence trials).
   call), on a launch with `AURA_MODULE_ACTIVITY=1`, and
   `/api/system/modules-that-ran` reports each module's functions, which ran,
   and when. Then lesions, on what runs.
+- 14 December 2026: The first measure, taken live. Her launch carries AURA_MODULE_ACTIVITY=1, and in the 56 minutes
+  watched since she started, 133 of the 158 modules in `core/consciousness` ran: 1,475 of their 3,549 functions.
+  Most called: phi_core 60 of 101 functions, global_workspace 50 of 103, closed_loop 43 of 68. 23 never ran, among
+  them conscious_core, dreaming, neologism_engine, mood_weight, hrr, the steering modules (steering_vectors,
+  steering_vector_cache, production_caa, alpha_controller, steering_geometry) and substrate_policy_head. The watch
+  sees her main process only. Steering is applied in her model's worker process (core/brain/llm/mlx_worker.py), and
+  its side in the main process, steering_channel, ran 6 of its 9 functions, so "never ran" does not hold for those
+  five. Lesions come next, on what runs, and they need turns through her model, which cannot run beside hers.
+  - 15 December. Her lesion campaigns run live, one channel at a time, three trials each, and none of what they
+    measured outlived a restart. The ledger was written through the gateway's envelope and
+    read back whole, so it found no version and kept nothing: her logs from 5 to 14 December hold 84 campaigns, 73
+    with all three trials done, and not one restart that restored a sample, and her ledger file holds the last
+    campaign's three for one channel, `affect.circumplex_sampling`. A campaign takes the channel with the fewest
+    samples, ties by name, so each restart began again at the front of the alphabet: of the channel results logged,
+    43 were that channel and 21 `affect.generation_controls`, and steering alpha, qualia richness and the spiking
+    bias were never measured. That channel was called inert 15 times and influential twice, each on one run's
+    trials. Fixed, with a test through the real file, and
+    two other stores of the same fault with it (her durable learning ledger and her release certificates, which also
+    never wrote). Left: verdicts, which now accumulate from her next restart.
 - [ ] F15 She maintains herself while she runs. Added 14 November, Bryan:
   "Aura could maintain herself and fix her faults as she's running if issues
   pop up", by systems built to do it, not by training her to code. F05 is one
@@ -8103,6 +8195,20 @@ needs her 27B free (her app down, or her app's own influence trials).
     (core/brain/lane_admission.py). Her own controller's drain, run with the
     first rule at 16:03, cleared her ledger; the rules reach her running
     process at her next restart.
+  - A failure her network gateway answered was taken for a fault of her own code (15 December). The gateway answers a
+    request a host refused, or that timed out, with a response marked failed, and eleven places that call it raised a
+    RuntimeError or a bare OSError of its words. Her hearing leaves the world's faults alone by their class, so it took
+    these for hers: of 13 goals of hers to mend her code that stood stalled on "its test did not raise what she
+    raised", one was a 403 from a page she read and one a search that timed out. A failed response is now raised as
+    what it was (core/runtime/network_gateway.py, failure_of): a NetworkRequestError, a ConnectionError, where the
+    host or the network did not answer as asked, and a RequestRefusedError, a PermissionError, where a rule of hers
+    refused the request before it left, which is hers to look into. Three more of the 13 are stale: a feed that timed
+    out, wrapped in a RuntimeError by a supervisor that keeps the cause since 6 December (66463708a), and two timeouts
+    of the gateway itself from 21 November, before her hearing knew them. A desktop refusal was a fault of hers,
+    mended on 6 December (0b4d01218) and heard on 7 December, before the mend reached her running process. Open: the other seven are her own runtime's and
+    no test of hers makes them again as they happened: a database another writer held, an event loop held 59 s, a
+    closed worker process, an unreadable state file, two faults inside a compiled model and a browser whose driver
+    closed.
 - [ ] F16 She is her own senior engineer. Added 16 November, Bryan: "senior
   engineering level. literally as capable as you can possibly make it ... a
   time where i dont really have to physically maintain aura ... if she
@@ -10128,6 +10234,15 @@ needs her 27B free (her app down, or her app's own influence trials).
     they may reach what his own programs reach, and she can still keep one to itself.
   - Not yet checked closely enough to say: 4, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 29, 30, 31, 36, 37, 39,
     40, 41 and 42. Parts of several are built under other items.
+- 14 December 2026: Two of the parts left to be seen live are in her logs. Her image model was let go when idle
+  on 7 December at 19:20 and 19:27 ("nothing has been made with it for 98 s", then 133 s), 26 times across her three
+  current logs, and her eyes today at 00:03, 01:19 and 04:03 after 924, 246 and 954 s. Work of her own was put
+  down for foreground work six times, the first on 4 December at 19:03, and 66 pieces of it came to an end. Not yet
+  found live: an act given longer while it moves, and something stopped by somebody staying stopped.
+- 14 December 2026: `core/brain/executable_reasoning.py` is still model-first. Word patterns decide which requests
+  go to it ("calculate|compute|count ..."), and her model is handed one of 15 written strategies ("Translate each
+  ordering phrase literally ...") with the orders around them. Her own ways are not asked first. It is the
+  amplifier origin left on the F06 census, and replacing it belongs here.
 - [ ] F24 A goal of hers ends. Added 30 November, Bryan: "anything else she can do or clear should be cleared instead of
   hanging around or coming back. it's ok for her to be done with a goal. generally." Closed when, after a restart, what
   has ended is ended, what she holds is still there, and none of it has come back. As found that day, in her store and in
@@ -10151,6 +10266,25 @@ needs her 27B free (her app down, or her app's own influence trials).
     has, and three of what keeps failing her, queued since 26 November (F16). Each of the day's four starts (13:16,
     16:24, 16:27 and 17:09) put down one objective taken up in the run before with nothing done toward it. Left: those
     three goals hang around, and what took an old goal up again on 25 November, whose logs are gone.
+  - 14 December, evening. What took an old goal up again on 25 November, from her goal store: a restart put back what
+    she had pending (`core/continuity.py`), executive authority took it up by its words, and the store merged it into
+    the goal made on 14 November, still open then; that evening a commitment check's inline dispatch moved one made on
+    29 August. The sweep ended both on 1 December. Continuity keeps pending work by its words and never asked the store
+    whether it had ended, so an ended goal could have come back as a new one. Built: what a restart puts back is held
+    against her store before it is taken up, and where the store has ended it and holds it open nowhere, it is not
+    (`core/consciousness/executive_authority.py`, `GoalEngine.ended_and_open_nowhere`). Left: one restart with it live.
+  - 15 December. Live: at her restarts of 21:36 and 23:15 on 14 December, a pending objective put back by continuity
+    was not taken up, both times the same one, whose goal ended on 30 June and was made 25 times in the same words
+    from June to August, and twice more after the restart of 00:17 (00:59 and 01:04), because a pass that takes
+    nothing up does not keep what it left out, so the next pass asks the store again. All 26 are still ended and none
+    is open. Her store held 8 open goals after the restart of
+    00:17: four she always has, one taken up since, and three to mend a way her work keeps failing, from 26 November.
+    The goal to mend her outside check had nothing left to mend: the three drafts the check refused all passed it
+    later, two merged on 26 November. Nothing ended such a goal. Now each pass that sets these goals ends, in her own
+    records and her store, each one whose way stops none of her goals; a draft of it waiting on her yes is left to
+    that, and it is set again if the way stops her again. Over her records it ends that goal and leaves the other
+    two, whose ways still stop 3 and 13 of her goals. Left: those two are offered to her own time and chosen once in
+    the 320 choices in her log since 10 December (14 December, 01:11, which stalled).
 - [ ] F25 Her whole mind answers an open question, and her model comes last. Added 30 November. Bryan: "anything lookup
   related would use internet first if available. wikipedia corpus 2nd"; "lets extend memory to mean mind"; "figure out
   what part should consult where"; and, of proposing an answer to an open question, "maybe involve the imagination side
@@ -10532,6 +10666,14 @@ needs her 27B free (her app down, or her app's own influence trials).
     an instrument calibration sequence. An ordinary request still needs grounding of its expressions, roles and effects.
     Computed answers belong to their exact conversation turn and survive overlapping turns. The terminal chat gates
     can include those answers and current-turn tool results in a runtime notice when a draft is withheld.
+- 14 December 2026: Her self-practice curriculum is answered by her model alone, and no part of her can answer
+  any of it yet. Of 60 battery tasks (three seeds, 15 each of math, reasoning, coding and factual), her checked
+  answerer took none and none of her ways was ready for any. The tasks are worded for a model ("Compute 276 * 336.
+  Answer with just the integer."), and "What is 276 * 336?" reaches none of her parts either. Only the bare
+  expression does, because her mathematics way takes a text only when all of it is mathematics. Reading the
+  calculation out of a question needs grammatical reading of what is asked: a date or a version string in a
+  sentence reads as subtraction otherwise. Left open; the curriculum still goes to her model, now without her
+  readings of herself (48b6baedb).
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act
