@@ -19307,8 +19307,13 @@ async def test_native_support_only_starts_a_registered_well_formed_problem(monke
     ("max x in [0, 22]: x*(22-x)", "exact maximum is 121", True),
     ("The source is missing its formula.", "has no checked result", False),
 ])
+@pytest.mark.parametrize("follow_up", [
+    "How should we plan for spare capacity?",
+    "Explain how to plan for spare capacity.",
+    "Tell me whether the result is enough to plan for spare capacity.",
+])
 async def test_owner_conversation_uses_a_checked_source_computation_in_a_broader_question(
-    monkeypatch, contents, expected, complete,
+    monkeypatch, contents, expected, complete, follow_up,
 ):
     from unittest.mock import AsyncMock
     from uuid import uuid4
@@ -19324,7 +19329,7 @@ async def test_owner_conversation_uses_a_checked_source_computation_in_a_broader
     from interface.routes import chat_capability_inventory
 
     url = "https://example.org/capacity"
-    message = f"Fetch {url} and solve it. How should we plan for spare capacity?"
+    message = f"Fetch {url} and solve it. {follow_up}"
     skill = http_request.HttpRequestSkill
     form = skill.input_model
     registration = SimpleNamespace(name=skill.name, enabled=True, effect_scope="external_io",
@@ -19554,3 +19559,15 @@ async def test_speculative_inventory_stays_conditional_alongside_practical_quest
         receipt, = checked_specialist_observations()
         assert receipt["clause_completed_by_specialist"] is True
         assert "pack" not in receipt["observation"].casefold()
+
+
+@pytest.mark.parametrize("following", [
+    "Change how we plan for spare capacity.",
+    "Tell me how to plan capacity and schedule it in the calendar.",
+    '"Explain how to plan for spare capacity."',
+    "Do not explain how to plan for spare capacity.",
+])
+def test_source_computation_does_not_treat_an_action_or_quote_as_its_reply(following):
+    from core.cognition.operation_requests import question_boundary_after_operation
+
+    assert question_boundary_after_operation("Fetch https://example.org/capacity and solve it. " + following) is None

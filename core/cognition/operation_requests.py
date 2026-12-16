@@ -90,8 +90,9 @@ def operation_clauses(said: str) -> OperationClauses | None:
 
 
 def question_boundary_after_operation(said: str) -> int | None:
-    """Find a complete opening sentence followed only by independent questions."""
-    from core.language.what_she_is_asked_to_do import the_acts_asked_of_her, the_questions_put_to_her
+    """Find a complete opening operation followed by requests for a verbal answer."""
+    from core.language.what_she_is_asked_to_do import directed_predicates, the_questions_put_to_her
+    from core.language.typography import quotation_spans
 
     written = _written_in(said)
     plain, _ = _in_plain_words(said, written)
@@ -99,11 +100,43 @@ def question_boundary_after_operation(said: str) -> int | None:
     if document is None or len(sentences := tuple(document.sents)) < 2:
         return None
     boundary = _back(written, sentences[1].start_char - ahead)
-    remainder = said[boundary:].strip()
-    if boundary <= 0 or not remainder or the_acts_asked_of_her(remainder) != []:
+    if boundary <= 0:
         return None
-    questions = the_questions_put_to_her(remainder)
-    return boundary if questions is not None and len(questions) == len(sentences) - 1 else None
+    directed = directed_predicates(document)
+    denied = denied_predicates(document)
+    quotations = quotation_spans(said, include_unclosed=True)
+    for sentence in sentences[1:]:
+        begin = _back(written, sentence.start_char - ahead)
+        predicate = _back(written, sentence.root.idx - ahead)
+        if any(left <= begin < right or left <= predicate < right for left, right in quotations):
+            return None
+        acts = directed.intersection(range(sentence.start, sentence.end))
+        if denied.intersection(range(sentence.start, sentence.end)):
+            return None
+        if not acts and the_questions_put_to_her(sentence.text):
+            continue
+        if acts != {sentence.root.i} or not _asks_for_spoken_explanation(sentence.root):
+            return None
+    return boundary
+
+
+def _asks_for_spoken_explanation(root: Any) -> bool:
+    """Read a communication predicate with an embedded question as a reply obligation."""
+    if root.lemma_ not in {"tell", "explain", "describe"}:
+        return False
+    questions = [
+        child for child in root.children if child.dep_ in {"ccomp", "xcomp", "dobj", "obj"}
+        and any(token.tag_ in {"WDT", "WP", "WP$", "WRB"}
+                or (token.dep_ == "mark" and token.lemma_ in {"whether", "if"}) for token in child.subtree)
+    ]
+    if len(questions) != 1:
+        return False
+    question, = questions
+    return all(
+        child == question or child.dep_ in {"nsubj", "aux", "punct", "intj", "advmod"}
+        or (child.dep_ in {"dative", "dobj", "obj"} and "1" in child.morph.get("Person"))
+        for child in root.children
+    )
 
 
 @dataclass(frozen=True, slots=True)
