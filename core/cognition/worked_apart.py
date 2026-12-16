@@ -644,7 +644,17 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
             method += " The prior certificate did not cover this model. The worker proved the result from the current trials."
     else:
         answer = "model unresolved"
-        method = f"{receipt['observed_state_actions']} of {receipt['declared_state_actions']} legal choices were observed."
+        missing_inventories = receipt.get("missing_action_inventories", ())
+        conflicting_inventories = receipt.get("conflicting_action_inventories", {})
+        if missing_inventories or conflicting_inventories:
+            method = f"Trials cover {receipt['observed_state_actions']} state and action pairs."
+            if missing_inventories:
+                method += f" The full list of legal actions at {missing_inventories[0]!r} is still unknown."
+            if conflicting_inventories:
+                name = next(iter(conflicting_inventories))
+                method += f" Observations disagree about which actions are legal at {name!r}."
+        else:
+            method = f"{receipt['observed_state_actions']} of {receipt['declared_state_actions']} legal choices were observed."
         if receipt["missing"]:
             state, action = receipt["missing"][0]
             method += f" One unobserved choice is {action!r} at {state!r}."
@@ -652,8 +662,7 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
             conflict = receipt["conflicts"][0]
             method += f" Trials of {conflict['action']!r} at {conflict['state']!r} disagree on the successor."
         if observation := receipt.get("next_observation"):
-            action, state = observation["action"], observation["state"]
-            verb = "Reconcile the trials of" if observation["kind"] == "reconcile" else "Observe"
+            kind, state = observation["kind"], observation["state"]
             path = observation["path"]
             distance = len(path)
             if distance == 0:
@@ -661,7 +670,14 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
             else:
                 steps = "action" if distance == 1 else "actions"
                 location = f"{distance} {steps} from the start"
-            method += f" The nearest gap is {location}. {verb} {action!r} at {state!r}."
+            method += f" The nearest gap is {location}."
+            if kind == "observe_actions":
+                method += f" Observe the full list of legal actions at {state!r}."
+            elif kind == "reconcile_actions":
+                method += f" Reconcile the observations of legal actions at {state!r}."
+            else:
+                verb = "Reconcile the trials of" if kind == "reconcile" else "Observe"
+                method += f" {verb} {observation['action']!r} at {state!r}."
             if path:
                 edge = path[-1]
                 method += f" The supplied trial of {edge['action']!r} at {edge['before']!r} reached {edge['after']!r}."

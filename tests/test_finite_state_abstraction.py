@@ -408,3 +408,50 @@ def test_closed_abstraction_describes_neutral_value_without_claiming_a_terminal_
     assert "No terminal distance was established." in method
     assert 'An optimal first action is "wait".' in method
     assert result is certificate
+
+
+@pytest.mark.asyncio
+async def test_trace_worker_can_learn_action_inventories_after_the_first_trial():
+    from core.cognition.native_problem import work_out_native_problem
+
+    trace = {
+        "start": "intake",
+        "states": {
+            "intake": {"observation": "ready"},
+            "sorted": {"observation": "done", "terminal": 1},
+            "discarded": {"observation": "lost", "terminal": -1},
+        },
+        "observations": [{"before": "intake", "action": "sort", "after": "sorted"}],
+    }
+
+    async def solve(**additions):
+        result = await work_out_native_problem(json.dumps({
+            "schema": "aura.native_problem.v1", "backend": "finite trace model",
+            "inputs": {**trace, **additions},
+        }), within_s=5)
+        assert result is not None
+        return result, result.receipt["worker_evidence"]
+
+    result, receipt = await solve()
+    assert not result.complete
+    assert receipt["missing_action_inventories"] == ["intake"]
+    assert receipt["next_observation"] == {"state": "intake", "kind": "observe_actions", "path": []}
+    assert "world" not in receipt
+
+    inventories = [{"state": "intake", "actions": ["sort", "discard"]}]
+    result, receipt = await solve(action_inventories=inventories)
+    assert not result.complete
+    assert receipt["missing"] == [["intake", "discard"]]
+    assert receipt["next_observation"]["action"] == "discard"
+
+    result, receipt = await solve(action_inventories=[*inventories, {"state": "intake", "actions": ["discard"]}])
+    assert not result.complete
+    assert receipt["next_observation"]["kind"] == "reconcile_actions"
+    assert receipt["conflicting_action_inventories"]["intake"]["tried_actions"] == ["sort"]
+
+    result, receipt = await solve(action_inventories=inventories, observations=[
+        *trace["observations"], {"before": "intake", "action": "discard", "after": "discarded"},
+    ])
+    assert result.complete
+    assert 'An optimal first action is "sort".' in result.text
+    assert receipt["world"]["states"]["intake"]["transitions"] == {"sort": "sorted", "discard": "discarded"}
