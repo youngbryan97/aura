@@ -74,6 +74,28 @@ def _axis_work(values: IntegerChoices) -> int:
     return len(values) if isinstance(values, frozenset) else 1
 
 
+def _bounds(values: IntegerChoices) -> tuple[int, int]:
+    if isinstance(values, IntegerProgressions):
+        return values.pieces[0][0], values.pieces[-1][-1]
+    if isinstance(values, range):
+        first, last = values[0], values[-1]
+        return (first, last) if first <= last else (last, first)
+    return min(values), max(values)
+
+
+def _axis_value_at(values: IntegerChoices, at: int) -> int:
+    if isinstance(values, IntegerProgressions):
+        for part in values.pieces:
+            size = choices_size(part)
+            if at < size:
+                return part[at]
+            at -= size
+        raise IndexError(at)
+    if isinstance(values, range):
+        return values[at]
+    return sorted(values)[at]
+
+
 def _intersection_work(left: IntegerChoices, right: IntegerChoices) -> int:
     return _axis_work(left) + _axis_work(right)
 
@@ -347,11 +369,58 @@ class IntegerPossibilities:
             count += coefficient * volume
         return count, work
 
-    def witness_product_within(self, domain: Domain, *, max_work: int) -> tuple[dict[str, int] | None, int]:
-        """Pick one retained point by counting slices of the compressed support."""
+    def rank_within(self, point: Mapping[str, int], *, max_work: int) -> tuple[int | None, int]:
+        """Count retained assignments before a retained point, in sorted axis order."""
+        if point.keys() != self.unknowns.keys() or any(type(value) is not int for value in point.values()):
+            raise ValueError("ranking requires one integer for each state coordinate")
+        present, work = self.count_within(max_work, **point)
+        if not present:
+            return None, work
+        rank = 0
+        prefix: dict[str, IntegerChoices] = {}
+        for name, values in sorted(self.unknowns.items()):
+            cost = _axis_work(values)
+            if work + cost > max_work:
+                return None, work
+            work += cost
+            value = point[name]
+            low, _ = _bounds(values)
+            if low < value:
+                prefix[name] = range(low, value)
+                count, spent = self.count_product_within(tuple(prefix.items()), max_work=max_work - work)
+                work += spent
+                if count is None:
+                    return None, work
+                rank += count
+            prefix[name] = frozenset((value,))
+        return rank, work
+
+    def witness_product_within(
+        self, domain: Domain, *, max_work: int, ordinal: int | None = None,
+    ) -> tuple[dict[str, int] | None, int]:
+        """Select a retained point by exact slice counts. An ordinal uses sorted axes."""
         candidates = {**self.unknowns, **dict(domain)}
+        rank = 0
+        if ordinal is not None:
+            if type(ordinal) is not int or ordinal < 0:
+                raise ValueError("a retained position needs a nonnegative integer index")
+            candidates = dict(sorted(candidates.items()))
+            rank = ordinal
+            if not domain and self._terms == {self._domain: 1}:
+                cost = sum(
+                    1 + (_axis_work(values) * len(values).bit_length()
+                         if isinstance(values, frozenset) else _axis_work(values))
+                    for values in candidates.values()
+                )
+                if cost > max_work:
+                    return None, 0
+                witness = {}
+                for name, values in reversed(candidates.items()):
+                    rank, coordinate = divmod(rank, choices_size(values))
+                    witness[name] = _axis_value_at(values, coordinate)
+                return (None if rank else witness), cost
         population, work = self.count_product_within(tuple(candidates.items()), max_work=max_work)
-        if not population:
+        if population is None or rank >= population:
             return None, work
         witness = {}
         for name, values in candidates.items():
@@ -359,21 +428,17 @@ class IntegerPossibilities:
             if work + cost > max_work:
                 return None, work
             work += cost
-            if isinstance(values, IntegerProgressions):
-                low, high = values.pieces[0][0], values.pieces[-1][-1]
-            elif isinstance(values, range):
-                low, high = sorted((values[0], values[-1]))
-            else:
-                low, high = min(values), max(values)
+            low, high = _bounds(values)
             if low < high:
                 candidates[name] = frozenset({low})
                 found, spent = self.count_product_within(tuple(candidates.items()), max_work=max_work - work)
                 work += spent
                 if found is None:
                     return None, work
-                if found:
+                if rank < found:
                     high = low
                 else:
+                    rank -= found
                     low += 1
             while low < high:
                 if work + cost > max_work:
@@ -385,9 +450,10 @@ class IntegerPossibilities:
                 work += spent
                 if found is None:
                     return None, work
-                if found:
+                if rank < found:
                     high = middle
                 else:
+                    rank -= found
                     low = middle + 1
             candidates[name] = frozenset({low})
             witness[name] = low

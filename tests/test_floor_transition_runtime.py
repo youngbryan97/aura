@@ -407,6 +407,78 @@ def test_shared_kernel_representatives_preserve_observed_small_worlds_and_defer_
     assert result["status"] == "unresolved" and "kernel" in result["reason"]
 
 
+def test_exact_position_addresses_match_sorted_retained_points_and_refute_stale_addresses():
+    from itertools import product
+
+    raw = {"schema": "aura.floor_problem.v1", "problem": {
+        "kind": "position_index",
+        "state_space": {"b": [0, 2, 8], "a": {"progressions": [
+            {"start": -12, "stop": -2, "step": 4}, {"start": 15, "stop": 20, "step": 2},
+        ]}},
+        "refutations": [{"where": {"a": [-8, 15], "b": [0, 8]}, "because": "observed obstruction"}],
+    }}
+    expected = [(a, b) for a, b in product((-12, -8, -4, 15, 17, 19), (0, 2, 8))
+                if not (a in (-8, 15) and b in (0, 8))]
+
+    def solve(**selection):
+        request = FloorProblemRequest.model_validate({**raw, "problem": {**raw["problem"], **selection}})
+        result = solve_floor_problem(request)
+        assert floor_receipt_matches(result, request)
+        return result
+
+    for ordinal, (a, b) in enumerate(expected):
+        proved = solve(position={"b": b, "a": a})
+        assert proved["status"] == "proved" and proved["address"]["numerator"] == str(ordinal)
+        assert proved["address"]["denominator"] == str(len(expected))
+        decoded = solve(address=proved["address"])
+        assert decoded["status"] == "proved" and decoded["position"] == {"a": a, "b": b}
+        assert solve(ordinal=ordinal)["address"] == decoded["address"]
+    assert solve(position={"a": -8, "b": 8})["status"] == "refuted"
+    assert solve(ordinal=len(expected))["status"] == "refuted"
+    old = solve(ordinal=3)["address"]
+    raw["problem"]["state_space"] = dict(reversed(tuple(raw["problem"]["state_space"].items())))
+    assert solve(address=old)["status"] == "proved"
+    raw["problem"]["refutations"][0]["where"]["b"] = [0, 2]
+    assert solve(address=old)["status"] == "refuted"
+
+
+def test_exact_position_address_covers_a_non_enumerable_product():
+    n = 10**60
+    raw = {"schema": "aura.floor_problem.v1", "fuel": 5_000, "problem": {
+        "kind": "position_index",
+        "state_space": {name: {"start": -n, "stop": n, "step": 2} for name in "abcdef"},
+    }}
+    index = n**6 - n**2 + 21
+    first = solve_floor_problem(FloorProblemRequest.model_validate({
+        **raw, "problem": {**raw["problem"], "ordinal": str(index)},
+    }))
+    assert first["status"] == "proved" and first["address"]["denominator"] == str(n**6)
+    assert first["work"] < 100
+    second = solve_floor_problem(FloorProblemRequest.model_validate({
+        **raw, "problem": {**raw["problem"], "position": first["position"]},
+    }))
+    assert first["address"] == second["address"]
+
+
+@pytest.mark.asyncio
+async def test_floor_chat_returns_the_exact_address_for_a_restricted_state_space():
+    import json
+
+    from core.verify.turn_receipt import recording_turn
+    from interface.routes.chat_preflight import _read_native_chat_answer
+
+    raw = {"schema": "aura.floor_problem.v1", "problem": {
+        "kind": "position_index", "ordinal": 2,
+        "state_space": {"x": [-2, 1, 4], "y": [0, 3]},
+        "refutations": [{"where": {"x": [1], "y": [0]}, "because": "measured obstruction"}],
+    }}
+    with recording_turn("position-index", phases_available=()) as turn:
+        response = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+    assert response is not None and response.status == "floor_proved"
+    assert "x = 1, y = 3" in response.text and "exact address `2/5`" in response.text
+    assert not turn.model_generation
+
+
 def test_large_coupled_observation_counts_stay_with_following_computations():
     from math import comb
 

@@ -204,6 +204,22 @@ class FloorTransportProblem(_FloorState):
     correction: FloorTerm | None = None
 
 
+_PositionNumber = Annotated[str, Field(max_length=17_410, pattern=r"^(?:[0-9]+|0x[0-9a-f]+)$")]
+
+
+class FloorPositionAddress(_Request):
+    numerator: _PositionNumber
+    denominator: _PositionNumber
+    scope_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class FloorPositionIndexProblem(_FloorState):
+    kind: Literal["position_index"]
+    position: dict[_Name, int] | None = Field(default=None, max_length=16)
+    ordinal: int | _PositionNumber | None = None
+    address: FloorPositionAddress | None = None
+
+
 class _FloorIntegerPolynomial(_Request):
     variables: list[_Name] = Field(max_length=48)
     polynomial: FloorTerm
@@ -236,7 +252,7 @@ class FloorProblemRequest(_Request):
     schema_id: Literal["aura.floor_problem.v1"] = Field(alias="schema")
     problem: Annotated[
         FloorGameProblem | FloorRegimeProblem | FloorTransitionProblem | FloorObservationProblem | FloorSymmetryProblem
-        | FloorTransportProblem | FloorDivisibilityProblem | FloorFixedDivisorProblem
+        | FloorTransportProblem | FloorPositionIndexProblem | FloorDivisibilityProblem | FloorFixedDivisorProblem
         | FloorLatticePathProblem | FloorLatticeTilesProblem,
         Field(discriminator="kind"),
     ]
@@ -863,6 +879,72 @@ def _transport(request: FloorProblemRequest, problem: FloorTransportProblem, com
         if (population := checked.get(name)) is not None:
             checked[name] = _population(population) or hex(population)
     return {**checked, "work": spent + checked["work"]}
+
+
+def _read_position_number(value: int | str) -> int:
+    if isinstance(value, str):
+        base = 16 if value.startswith("0x") else 10
+        if base == 10 and len(value) > 3_613:
+            raise ValueError("use hexadecimal for a position index of this size")
+        value = int(value, base)
+    if value.bit_length() > 17 * _MAX_BITS:
+        raise ValueError("the position index exceeds the integer budget")
+    return value
+
+
+def _position_index(request: FloorProblemRequest, problem: FloorPositionIndexProblem) -> dict[str, Any]:
+    if sum(item is not None for item in (problem.position, problem.ordinal, problem.address)) != 1:
+        raise ValueError("supply one position, ordinal or exact address")
+    position = problem.position
+    if position is not None and (
+        position.keys() != problem.state_space.keys() or any(integer.bit_length() > _MAX_BITS for integer in position.values())
+    ):
+        raise ValueError("a position needs one bounded integer for each coordinate")
+    worlds, work, reason = _source_worlds(problem, fuel=request.fuel, space=request.space)
+    if worlds is None:
+        return {"status": "unresolved", "reason": reason, "work": work}
+    scope = _digest({
+        "schema": "aura.floor_position_address.v1",
+        "state_space": problem.model_dump(mode="json")["state_space"],
+        "excluded": [exclusion.model_dump(mode="json")["where"] for exclusion in problem.refutations],
+    })
+    population, spent = worlds.count_within(request.fuel - work)
+    work += spent
+    unresolved = {"status": "unresolved", "reason": "the available work did not establish the position index"}
+    if population is None:
+        return {**unresolved, "work": work}
+    if position is not None:
+        present, spent = worlds.count_within(request.fuel - work, **position)
+        work += spent
+        if present is None:
+            return {**unresolved, "work": work}
+        if not present:
+            return {"status": "refuted", "reason": "the supplied position is outside the retained state space",
+                    "work": work, "counterexample": position}
+        ordinal, spent = worlds.rank_within(position, max_work=request.fuel - work)
+        work += spent
+        if ordinal is None:
+            return {**unresolved, "work": work}
+    else:
+        if problem.address is not None:
+            address = problem.address
+            if address.scope_sha256 != scope or _read_position_number(address.denominator) != population:
+                return {"status": "refuted", "reason": "the exact address belongs to a different state space", "work": work}
+            ordinal = _read_position_number(address.numerator)
+        else:
+            assert problem.ordinal is not None
+            ordinal = _read_position_number(problem.ordinal)
+        if not 0 <= ordinal < population:
+            return {"status": "refuted", "reason": "the ordinal is outside the retained state space", "work": work}
+        position, spent = worlds.witness_product_within((), max_work=request.fuel - work, ordinal=ordinal)
+        work += spent
+        if position is None:
+            return {**unresolved, "work": work}
+    return {
+        "status": "proved", "position": position, "work": work,
+        "address": {"numerator": _population(ordinal) or hex(ordinal),
+                    "denominator": _population(population) or hex(population), "scope_sha256": scope},
+    }
 
 
 def _transition_observation(
@@ -1515,6 +1597,8 @@ def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemo
         answer = _observations(request, problem, compiler)
     elif isinstance(problem, FloorTransportProblem):
         answer = _transport(request, problem, compiler)
+    elif isinstance(problem, FloorPositionIndexProblem):
+        answer = _position_index(request, problem)
     elif isinstance(problem, (FloorLatticePathProblem, FloorLatticeTilesProblem)):
         answer = problem.prove(fuel=request.fuel, max_bits=_MAX_BITS)
         answer["work"] = answer["proof_steps"]

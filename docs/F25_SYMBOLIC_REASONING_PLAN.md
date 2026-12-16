@@ -3531,6 +3531,27 @@ change and observation. The scan checks the work and representation
 budgets. A larger coupled image still returns unresolved when the scan
 cannot fit.
 
+### Exact positions in a unit interval
+
+The Floor can address an integer position by its zero-based rank divided
+by the number of retained positions. The address records its numerator,
+denominator, and a digest of the declared state space and exclusions.
+Decoding checks that scope before selecting a position. Rank is computed
+from exact prefix counts. Selection in a full product uses mixed-radix
+division. With exclusions it bisects the candidate coordinates, using
+the retained population of each slice to decide where the rank falls.
+The solver represented `10**360` states and recovered a position near the
+end without enumerating the product. A smaller case agreed with every
+explicitly enumerated retained position, including disconnected axes.
+
+Rescaling the address leaves the information needed to identify a position
+unchanged. It also leaves value and adjacency questions to the model of
+legal motion. The Floor can use checked affine maps, interval arguments,
+and discrete payoffs for those questions. Symbolic model checking uses
+the same distinction between representing state sets and proving their
+behavior over a transition relation.
+[Burch et al., Symbolic Model Checking](https://doi.org/10.1016/0890-5401(92)90017-A).
+
 A finite trace can request a model limited to states reachable from its
 starting observation. The worker follows every observed successor and still
 requires a consistent trial for every legal choice it reaches. It reports the
