@@ -81,10 +81,12 @@ def _points(ended: str, hers: int) -> float:
 
 def a_game(family: Family, position: Position, earlier: Sequence[Position], *, hers: int, her_way: HerWay,
            their_way: Callable[[Position, list[Move]], Move | None],
-           plies_at_most: int = GAME_PLIES_AT_MOST, met: list[Position] | None = None) -> float | None:
+           plies_at_most: int = GAME_PLIES_AT_MOST, met: list[Position] | None = None,
+           unfinished_points: float | None = 0.5) -> float | None:
     """One game from ``position``, she playing side ``hers`` by ``her_way`` and the other player the other side by
     ``their_way``, which is given the moves her rules allow; her points, by her rules. None where either plays no move
-    her rules allow. Each position a move was asked for is added to ``met``, where given."""
+    her rules allow. Each position a move was asked for is added to ``met``, where given. An ongoing game at the cap
+    receives the caller’s ``unfinished_points`` (None when measuring only actual endings)."""
     earlier = list(earlier)
     for _ in range(int(plies_at_most)):
         legal = allowed(family, position)
@@ -100,7 +102,8 @@ def a_game(family: Family, position: Position, earlier: Sequence[Position], *, h
             return None
         earlier.append(position)
         position = after(family, position, move)
-    return 0.5
+    ended = outcome(family, position)
+    return _points(ended, hers) if ended else unfinished_points
 
 
 def paired_games(family: Family, openings: Sequence[int], ways: Mapping[str, HerWay], player: Callable[[], Any],

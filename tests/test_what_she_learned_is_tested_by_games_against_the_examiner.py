@@ -131,7 +131,7 @@ def test_her_rules_referee_every_game_and_say_how_it_ended():
         return move
 
     start = CHESS.the_start()
-    assert a_game(CHESS, start, [], hers=1, her_way=scripted(1), their_way=scripted(0)) == 1.0
+    assert a_game(CHESS, start, [], hers=1, her_way=scripted(1), their_way=scripted(0), plies_at_most=4, unfinished_points=None) == 1.0
     assert a_game(CHESS, start, [], hers=0, her_way=scripted(0), their_way=scripted(1)) == 0.0
 
 
@@ -143,6 +143,8 @@ def test_a_move_her_rules_do_not_allow_ends_the_game_uncounted_and_one_no_side_e
     assert a_game(CHESS, start, [], hers=0, her_way=first, their_way=lambda _p, _l: None) is None
     last = lambda _p, legal: legal[-1]  # noqa: E731
     assert a_game(CHESS, start, [], hers=0, her_way=first, their_way=last, plies_at_most=6) == 0.5
+    assert a_game(CHESS, start, [], hers=0, her_way=first, their_way=last, plies_at_most=6,
+                  unfinished_points=None) is None
 
 
 def test_each_opening_is_played_with_every_way_of_hers_from_one_side_or_the_other_in_turn():

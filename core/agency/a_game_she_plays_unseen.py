@@ -216,7 +216,8 @@ def a_game_unseen(kept: dict[str, Any], rehearsal: Any, *, family: Any, first: i
             made.append(_named(move))
         return move
 
-    points = a_game(family, start, [], hers=FIRST, her_way=hers, their_way=theirs, met=met)
+    points = a_game(family, start, [], hers=FIRST, her_way=hers, their_way=theirs, met=met,
+                    unfinished_points=None)
     if broken_off:
         return None
     return Unseen(against=against, points=None if past else points, plies=len(met),
