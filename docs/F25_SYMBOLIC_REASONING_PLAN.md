@@ -3785,3 +3785,63 @@ outcome contradicts it, the reading becomes unmeasurable, or the action
 leaves the available set. The native per-move decision still uses current
 forecasts and action authority. Retained prose cannot restore an executable
 strategy on a fresh pursuit.
+
+### Verified outcome classes and endgame scaling
+
+An address recovers a state within the domain it describes. An outcome
+certificate also needs complete legal successors, terminal results, and the
+side that chooses each action. To prove a forced terminal result, a strategy
+must reduce the remaining distance on every allowed reply. A closed quotient
+can cover a large family and still yield a legal move in each concrete state.
+
+The numbered board solver now excludes entire address prefixes when a
+rule-preserving geometry maps the first ordered placement coordinate
+earlier. The normal orbit check still handles the surviving placements,
+including identical kinds and transformations that exchange sides. The
+compiled result crosses into Python as packed bytes. Both mechanisms apply
+to a declared board family. Both operate within the original address space.
+
+The independent chess ladder is an evaluator for this shared solver. It
+enumerates legal reference placements with python-chess and compares
+outcome signs against local Syzygy files only after Aura has completed the
+material class. The engine supplies its own transitions and outcomes.
+Record wall time, peak whole-process RSS, raw and packed result size, the
+reference hashes, and whether coverage was exhaustive or a seeded sample.
+
+The board tests begin with empty game history, a zero halfmove count, and
+cleared castling and en passant rights. Those restrictions matter. The live
+game adapter still has to account for the side to move, move rights, draw
+clocks and repetition claims before it can apply an ending. The pilot
+recovers a directional piece's initial move from its declared home row
+when that row cannot be re-entered and the opposing material cannot use an
+in-passing option. A position with unknown or conflicting rights cannot be
+assigned that outcome by the runtime lookup.
+
+Use the FIDE rules for full-game semantics and retain Hurd's formally
+verified pawnless model and Syzygy's tablebases as separate reference
+points. A WDL comparison checks outcome signs in the declared scope.
+A distance-to-mate proof cannot be inferred from a match to Syzygy's
+distance-to-zero metric.
+
+- [FIDE Laws of Chess](https://handbook.fide.com/chapter/e012023)
+- [Hurd, Formal Verification of Chess Endgame Databases](https://www.cs.ox.ac.uk/techreports/oucl/RR-05-02.pdf#page=92)
+- [Lichess, 7-piece Syzygy tablebases](https://lichess.org/@/lichess/blog/7-piece-syzygy-tablebases-are-complete/W3WeMyQA)
+
+On 16 December 2026, the three-piece runs covered every legal placement
+and side to move within the stated scope.
+
+| Material | Reference positions | Baseline disagreements | Candidate disagreements |
+| --- | ---: | ---: | ---: |
+| King and queen against king | 368,452 | 0 | 0 |
+| King and rook against king | 399,112 | 0 | 0 |
+| King and pawn against king | 331,352 | 4,876 | 0 |
+
+The first two classes kept identical full value-array digests. The pawn
+class exposed missing initial move rights and was rerun against the same
+reference after correcting the rule representation. Queen against rook
+remained incomplete at the 160-second solver budget. It produced zero valid
+reference comparisons in that run. Whole-process peak RSS on that attempt
+was 256 MB, compared with 830 MB on a 45-second baseline attempt. These are
+measurements of separate incomplete attempts. The differing budgets do not
+establish a runtime speedup. The receipt retains both estimates and all
+reference file hashes. [Endgame ladder receipt](evidence/F25_ENDGAME_LADDER_2026-12-16.json)

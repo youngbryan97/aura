@@ -1,0 +1,232 @@
+{
+  "candidate_wheel_sha256": "538fdbcd9ed182e7642f56a98180d916215412ca2ec95e4a2292d0579f8ead98",
+  "date": "2026-12-16",
+  "independent_reference": {
+    "files_sha256": {
+      "KBvK.rtbw": "bc0d8ab3560de9038460f0e8f61e3b7efd3e3d0327d19ae0387c0da7ddeb244d",
+      "KNvK.rtbw": "9d3518b12df3d2006441df758bce31e961346e70a11920aaad75c647003bb6e7",
+      "KPvK.rtbw": "02fd2bdcd92821c869458f019f63524def1c9e7a2862ca8d2b16dc7712b16183",
+      "KQvK.rtbw": "517667dff787162dbb1ed9d5d6484d30ee854e686ee0675c08d99ecf045d2d50",
+      "KQvKR.rtbw": "8cdbe3c8e098037875de5854c656f8afeadb8327c85b5b7b1cac81719afd3e2c",
+      "KRvK.rtbw": "386fbde73308e49a4207836922c68b30b664e83c5a37f7fa37305a15cd16f2f1"
+    },
+    "package": "chess 1.11.2"
+  },
+  "interpreter": "CPython 3.12 arm64 macOS",
+  "runs": {
+    "candidate": [
+      {
+        "build_seconds": 1.165,
+        "compared": 368452,
+        "comparison": "all_placements",
+        "complete": true,
+        "counterexamples": [],
+        "material": "KQvK",
+        "packed_value_bytes": 64424,
+        "peak_rss_bytes": 72024064,
+        "placement_slots": 524288,
+        "raw_value_bytes": 1048576,
+        "reference_cursed": 0,
+        "rules": "5552bb10adc05b73",
+        "sample_seed": 163,
+        "samples_requested": 0,
+        "scope": "board placements with cleared castling and en passant rights, zero clock and empty history",
+        "values_sha256": "48d20a050bb8dede5f1a4c4d360c21bd9110969f8b9ae225e604416e464fea46",
+        "verification_seconds": 30.024,
+        "wrong": 0
+      },
+      {
+        "build_seconds": 1.774,
+        "compared": 399112,
+        "comparison": "all_placements",
+        "complete": true,
+        "counterexamples": [],
+        "material": "KRvK",
+        "packed_value_bytes": 68904,
+        "peak_rss_bytes": 63275008,
+        "placement_slots": 524288,
+        "raw_value_bytes": 1048576,
+        "reference_cursed": 0,
+        "rules": "1ae8498c85859f24",
+        "sample_seed": 163,
+        "samples_requested": 0,
+        "scope": "board placements with cleared castling and en passant rights, zero clock and empty history",
+        "values_sha256": "2acf2bb03e4d367ff23e539640e8eae469102b9046988ef6989bc42b349b1d71",
+        "verification_seconds": 29.556,
+        "wrong": 0
+      },
+      {
+        "build_seconds": 23.158,
+        "compared": 331352,
+        "comparison": "all_placements",
+        "complete": true,
+        "counterexamples": [],
+        "material": "KPvK",
+        "packed_value_bytes": 48564,
+        "peak_rss_bytes": 86654976,
+        "placement_slots": 524288,
+        "raw_value_bytes": 1048576,
+        "reference_cursed": 0,
+        "rules": "3064f59abb419d61",
+        "sample_seed": 163,
+        "samples_requested": 0,
+        "scope": "board placements with cleared castling and en passant rights, zero clock and empty history",
+        "values_sha256": "4301c2f8bd0c692ac2902abb0ca9c1df51392810b81ff1be52f65b78c9527f1a",
+        "verification_seconds": 36.684,
+        "wrong": 0
+      },
+      {
+        "build_seconds": 172.886,
+        "compared": 0,
+        "comparison": "sampled_addresses",
+        "complete": false,
+        "counterexamples": [],
+        "material": "KQvKR",
+        "peak_rss_bytes": 255852544,
+        "placement_slots": 33554432,
+        "raw_value_bytes": 67108864,
+        "reference_cursed": null,
+        "rules": "20083336b554628b",
+        "sample_seed": 163,
+        "samples_requested": 20000,
+        "scope": "board placements with cleared castling and en passant rights, zero clock and empty history",
+        "wrong": null
+      }
+    ],
+    "installed_baseline": [
+      {
+        "build_seconds": 1.063,
+        "compared": 368452,
+        "comparison": "all_placements",
+        "complete": true,
+        "counterexamples": [],
+        "material": "KQvK",
+        "packed_value_bytes": 64424,
+        "peak_rss_bytes": 80035840,
+        "placement_slots": 524288,
+        "raw_value_bytes": 1048576,
+        "reference_cursed": 0,
+        "rules": "0e30b4547c49b889",
+        "sample_seed": 163,
+        "samples_requested": 0,
+        "scope": "board placements with cleared castling and en passant rights, zero clock and empty history",
+        "values_sha256": "48d20a050bb8dede5f1a4c4d360c21bd9110969f8b9ae225e604416e464fea46",
+        "verification_seconds": 31.695,
+        "wrong": 0
+      },
+      {
+        "build_seconds": 2.257,
+        "compared": 399112,
+        "comparison": "all_placements",
+        "complete": true,
+        "counterexamples": [],
+        "material": "KRvK",
+        "packed_value_bytes": 68904,
+        "peak_rss_bytes": 79265792,
+        "placement_slots": 524288,
+        "raw_value_bytes": 1048576,
+        "reference_cursed": 0,
+        "rules": "84b7c64824c0dd7a",
+        "sample_seed": 163,
+        "samples_requested": 0,
+        "scope": "board placements with cleared castling and en passant rights, zero clock and empty history",
+        "values_sha256": "2acf2bb03e4d367ff23e539640e8eae469102b9046988ef6989bc42b349b1d71",
+        "verification_seconds": 25.484,
+        "wrong": 0
+      },
+      {
+        "build_seconds": 23.359,
+        "compared": 331352,
+        "comparison": "all_placements",
+        "complete": true,
+        "counterexamples": [
+          {
+            "computed": 0,
+            "fen": "8/8/8/8/8/8/P7/K1k5 b - - 0 1",
+            "syzygy_wdl": 2
+          },
+          {
+            "computed": 0,
+            "fen": "8/8/8/8/8/8/P7/K2k4 b - - 0 1",
+            "syzygy_wdl": 2
+          },
+          {
+            "computed": 0,
+            "fen": "8/8/8/8/8/8/P7/K3k3 b - - 0 1",
+            "syzygy_wdl": 2
+          },
+          {
+            "computed": 0,
+            "fen": "8/8/8/8/8/8/P7/K4k2 b - - 0 1",
+            "syzygy_wdl": 2
+          },
+          {
+            "computed": 0,
+            "fen": "8/8/8/8/8/8/P1k5/K7 w - - 0 1",
+            "syzygy_wdl": 2
+          },
+          {
+            "computed": 0,
+            "fen": "8/8/8/8/8/8/P2k4/K7 w - - 0 1",
+            "syzygy_wdl": 2
+          },
+          {
+            "computed": 0,
+            "fen": "8/8/8/8/8/8/P3k3/K7 w - - 0 1",
+            "syzygy_wdl": 2
+          },
+          {
+            "computed": 0,
+            "fen": "8/8/8/8/8/8/P6k/K7 b - - 0 1",
+            "syzygy_wdl": 2
+          }
+        ],
+        "material": "KPvK",
+        "packed_value_bytes": 50804,
+        "peak_rss_bytes": 83689472,
+        "placement_slots": 524288,
+        "raw_value_bytes": 1048576,
+        "reference_cursed": 0,
+        "rules": "33c7c48ce3482cc2",
+        "sample_seed": 163,
+        "samples_requested": 0,
+        "scope": "board placements with cleared castling and en passant rights, zero clock and empty history",
+        "values_sha256": "7d067393ad6853368d227b8e91ff21f57402d301f121f5d64bceec182f104462",
+        "verification_seconds": 32.409,
+        "wrong": 4876
+      },
+      {
+        "build_seconds": 50.296,
+        "compared": 0,
+        "comparison": "sampled_addresses",
+        "complete": false,
+        "counterexamples": [],
+        "material": "KQvKR",
+        "peak_rss_bytes": 830111744,
+        "placement_slots": 33554432,
+        "raw_value_bytes": 67108864,
+        "reference_cursed": null,
+        "rules": "90c9f1df0d0dae44",
+        "sample_seed": 163,
+        "samples_requested": 20000,
+        "scope": "board placements with cleared castling and en passant rights, zero clock and empty history",
+        "wrong": null
+      }
+    ]
+  },
+  "schema": "aura.endgame_ladder_audit.v1",
+  "solver_budgets_seconds": {
+    "candidate": [
+      45,
+      45,
+      45,
+      160
+    ],
+    "installed_baseline": [
+      45,
+      45,
+      45,
+      45
+    ]
+  }
+}
