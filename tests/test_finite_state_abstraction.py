@@ -970,3 +970,40 @@ def test_exploration_does_not_follow_a_changed_path_into_a_proved_policy():
     assert result["model"]["conflicts"] == [
         {"state": "begin", "action": "advance", "successors": ["changed", "loaded"]},
     ]
+
+
+@pytest.mark.asyncio
+async def test_outcome_classes_recover_local_actions_in_different_representations():
+    from core.cognition.finite_state_abstraction import (
+        FiniteObservationWorld, abstract_finite_world, recheck_finite_outcomes,
+    )
+    from core.cognition.native_problem import work_out_native_problem
+
+    rules = {"start": "cabinet", "states": {
+        "cabinet": {"observation": "door closed", "transitions": {"unlatch": "challenge"}},
+        "worksheet": {"observation": "formula unset", "transitions": {"write value": "review", "paste value": "review"}},
+        "challenge": {"observation": "defender chooses", "owner": "against", "transitions": {"delay": "safe"}},
+        "review": {"observation": "reviewer chooses", "owner": "against", "transitions": {"check": "safe"}},
+        "counterexample": {"observation": "similar review", "owner": "against",
+                           "transitions": {"check": "safe", "reject": "failure"}},
+        "safe": {"observation": "objective reached", "terminal": 1},
+        "failure": {"observation": "objective lost", "terminal": -1},
+    }}
+    world = FiniteObservationWorld.model_validate(rules)
+    request = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite state abstraction",
+                          "inputs": {**rules, "outcome_only": True}})
+    answer = await work_out_native_problem(request, within_s=8)
+    assert answer is not None and answer.complete and '"unlatch"' in answer.text
+    certificate = answer.receipt["worker_evidence"]
+    partition = certificate["class_by_state"]
+    assert partition["cabinet"] == partition["worksheet"]
+    assert partition["review"] == partition["challenge"] != partition["counterexample"]
+    assert certificate["classes"] < abstract_finite_world(world)["classes"]
+    assert certificate["optimal_actions_by_state"]["worksheet"] == ["paste value", "write value"]
+    assert recheck_finite_outcomes(world, certificate)
+
+    changed = json.loads(json.dumps(rules))
+    changed["states"]["review"]["transitions"]["reject"] = "failure"
+    assert not recheck_finite_outcomes(FiniteObservationWorld.model_validate(changed), certificate)
+    altered = {**certificate, "optimal_actions_by_state": {**certificate["optimal_actions_by_state"], "cabinet": ["write value"]}}
+    assert not recheck_finite_outcomes(world, altered)

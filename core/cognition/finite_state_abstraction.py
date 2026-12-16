@@ -215,10 +215,12 @@ Outcome = tuple[int, int]
 
 def _checked_policy(
     quotient: tuple[FiniteStateObservation, ...], partition: Mapping[str, int], outcomes: list[Outcome],
+    *, row_classes: tuple[int, ...] | None = None,
 ) -> list[list[str]]:
     """Check outcome and distance obligations by inspecting each class's outgoing actions."""
     policy = []
-    for row, (score, distance) in zip(quotient, outcomes, strict=True):
+    row_outcomes = outcomes if row_classes is None else [outcomes[index] for index in row_classes]
+    for row, (score, distance) in zip(quotient, row_outcomes, strict=True):
         if row.terminal is not None:
             if (score, distance) != (row.terminal, 0):
                 raise ValueError("a terminal class has the wrong outcome or distance")
@@ -276,6 +278,85 @@ def abstract_finite_world(world: FiniteObservationWorld) -> dict[str, Any]:
         raise ValueError("the quotient did not settle on the declared transition model")
     outcomes = list(zip(map(int, solved.forced), map(int, solved.turns), strict=True))
     return _receipt(snapshot, partition, outcomes, _checked_policy(quotient, partition, outcomes))
+
+
+def _outcome_signature(row: FiniteStateObservation, groups: Mapping[str, int]) -> tuple:
+    return row.owner, row.terminal, tuple(sorted({groups[target] for target in row.transitions.values()}))
+
+
+def _outcome_partition(states: dict[str, FiniteStateObservation]) -> dict[str, int]:
+    # These groups preserve what either side can force. The local spelling
+    # of an action and repeated ways of reaching one group are immaterial.
+    groups = _group({name: (row.owner, row.terminal) for name, row in states.items()})
+    while True:
+        refined = _group({name: (groups[name], _outcome_signature(row, groups)) for name, row in states.items()})
+        if refined == groups:
+            return groups
+        groups = refined
+
+
+def _check_outcome_partition(
+    states: dict[str, FiniteStateObservation], groups: dict[str, int],
+) -> tuple[FiniteStateObservation, ...]:
+    if (states.keys() != groups.keys()
+            or any(type(group) is not int for group in groups.values())
+            or set(groups.values()) != set(range(len(set(groups.values()))))):
+        raise ValueError("each observed state needs one bounded, contiguous outcome class")
+    witnesses = {}
+    for name, row in states.items():
+        witness = witnesses.setdefault(groups[name], row)
+        if _outcome_signature(witness, groups) != _outcome_signature(row, groups):
+            raise ValueError("a class changes an owner, terminal value or available successor class")
+    return tuple(witnesses[index] for index in range(len(witnesses)))
+
+
+def _outcome_certificate(world: FiniteObservationWorld, groups: dict[str, int], outcomes: list[Outcome]) -> dict[str, Any]:
+    states = world.checked()
+    actions = _checked_policy(tuple(states.values()), groups, outcomes, row_classes=tuple(groups[name] for name in states))
+    body = {
+        "schema": "aura.finite_outcome_abstraction.v1", "status": "proved",
+        "world_sha256": canonical_request_hash(world.model_dump(mode="json")),
+        "classes": len(outcomes), "states": len(states), "class_by_state": groups,
+        "outcomes": [list(outcome) for outcome in outcomes],
+        "start_class": groups[world.start], "optimal_actions_by_state": dict(zip(states, actions, strict=True)),
+    }
+    return {**body, "receipt_sha256": canonical_request_hash(body)}
+
+
+def abstract_finite_outcomes(world: FiniteObservationWorld) -> dict[str, Any]:
+    """Solve a behavioral quotient while recovering legal choices in every original state."""
+    from core.cognition.what_a_small_world_comes_to import worked_out_by_number
+
+    snapshot = FiniteObservationWorld.model_validate(world.model_dump(mode="json"))
+    states = dict(sorted(snapshot.checked().items()))
+    groups = _outcome_partition(states)
+    quotient = _check_outcome_partition(states, groups)
+    solved = worked_out_by_number(
+        len(quotient), quotient.__getitem__, lambda row: _outcome_signature(row, groups)[-1],
+        lambda row: row.terminal, lambda row: row.owner,
+    )
+    if not solved.complete:
+        raise ValueError("the outcome quotient is incomplete")
+    outcomes = list(zip(map(int, solved.forced), map(int, solved.turns), strict=True))
+    return _outcome_certificate(snapshot, groups, outcomes)
+
+
+def recheck_finite_outcomes(world: FiniteObservationWorld, certificate: Mapping[str, Any]) -> bool:
+    """Verify every local optimality and distance obligation without a game search."""
+    try:
+        groups = certificate["class_by_state"]
+        if not isinstance(groups, dict):
+            return False
+        quotient = _check_outcome_partition(world.checked(), groups)
+        rows = certificate["outcomes"]
+        if not isinstance(rows, list) or len(rows) != len(quotient):
+            return False
+        if any(not isinstance(row, list) or len(row) != 2 or any(type(x) is not int for x in row)
+               or row[0] not in (-1, 0, 1) or not -1 <= row[1] < len(quotient) for row in rows):
+            return False
+        return certificate == _outcome_certificate(world, groups, [tuple(row) for row in rows])
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def _read_certificate(

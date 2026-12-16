@@ -215,6 +215,7 @@ class _ObservationChoice(Form):
 
 
 class _FiniteAbstractionInput(FiniteObservationWorld):
+    outcome_only: bool = False
     show_certificate: bool = False
 
 

@@ -644,12 +644,17 @@ def _procedure_observation(given: Mapping[str, Any]) -> _EngineAnswer:
 
 
 def _finite_state_abstraction(given: Mapping[str, Any]) -> _EngineAnswer:
-    from core.cognition.finite_state_abstraction import FiniteObservationWorld, abstract_finite_world
+    from core.cognition.finite_state_abstraction import (
+        FiniteObservationWorld,
+        abstract_finite_outcomes,
+        abstract_finite_world,
+    )
 
     world = FiniteObservationWorld.model_validate({key: given[key] for key in ("states", "start")})
+    receipt = abstract_finite_outcomes(world) if given.get("outcome_only") else abstract_finite_world(world)
     return _finite_abstraction_result(
-        abstract_finite_world(world), "derive behavior classes from the observed finite world",
-        show_certificate=given.get("show_certificate") is True,
+        receipt, "derive behavior classes from the observed finite world",
+        show_certificate=given.get("show_certificate") is True, asked_start=world.start,
     )
 
 
@@ -920,9 +925,12 @@ def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
     return "check whether composed operations preserve behavior", answer, f"{description}{method} {scope}", proof
 
 
-def _finite_abstraction_result(receipt: dict[str, Any], asked: str, *, show_certificate: bool) -> _EngineAnswer:
+def _finite_abstraction_result(
+    receipt: dict[str, Any], asked: str, *, show_certificate: bool, asked_start: str = "",
+) -> _EngineAnswer:
     value, turns = receipt["outcomes"][receipt["start_class"]]
-    moves = receipt["optimal_actions"][receipt["start_class"]]
+    moves = (receipt["optimal_actions"][receipt["start_class"]] if "optimal_actions" in receipt
+             else receipt["optimal_actions_by_state"][asked_start])
     if turns < 0:
         terminal = "At the start, the model's optimal choices have value 0. No terminal distance was established."
     elif turns == 0:
@@ -934,7 +942,10 @@ def _finite_abstraction_result(receipt: dict[str, Any], asked: str, *, show_cert
         description = "An optimal first action is" if len(moves) == 1 else "The optimal first actions are"
         named = json.dumps(moves[0] if len(moves) == 1 else moves)
         terminal += f" {description} {named}."
-    method = f"Every class preserves observations, legal actions and successor classes in the supplied model. {terminal}"
+    basis = ("The classes preserve who acts, terminal values and reachable successor classes. "
+             "Each state keeps its own legal actions." if asked_start and "optimal_actions_by_state" in receipt
+             else "Every class preserves observations, legal actions and successor classes in the supplied model.")
+    method = f"{basis} {terminal}"
     if show_certificate:
         method += f"\n\n```json\n{json.dumps(receipt, ensure_ascii=True, sort_keys=True)}\n```"
     states, classes = receipt["states"], receipt["classes"]
