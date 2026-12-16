@@ -126,7 +126,7 @@ def test_a_notice_is_delivered_as_a_failed_turn():
 
 async def test_a_complete_native_answer_survives_a_lane_failure(monkeypatch):
     from core.conversation.answer_provenance import select_prior_delivered_answer
-    from core.conversation.computable_math import complete_integer_arithmetic
+    from core.epistemics.checked_answer import answer_from_calculation
     from core.conversation.turn_evidence_custody import CompleteRuntimeAnswer, bind_turn_evidence_custody
     from core.verify.turn_receipt import current_receipt, record_response_path
     from interface.routes import chat, chat_no_reply, chat_preflight
@@ -148,7 +148,7 @@ async def test_a_complete_native_answer_survives_a_lane_failure(monkeypatch):
     monkeypatch.setattr(chat, "_emit_chat_output_receipt", receipt)
     monkeypatch.setattr(chat_preflight, "_complete_logged_exchange", complete)
     with bind_turn_evidence_custody(session_id="test-session", turn_id="test-turn") as custody:
-        native = await chat_preflight._read_native_chat_answer(message, complete_integer_arithmetic(message))
+        native = await chat_preflight._read_native_chat_answer(message, answer_from_calculation(message))
         assert native is not None and native.text == "2343"
         record_response_path("generation_timed_out", model_generation=True)
         response = await chat_no_reply.what_a_turn_with_no_reply_returns(
@@ -254,8 +254,8 @@ async def test_lane_failure_reads_the_request_and_keeps_the_original_turn(monkey
 
 
 async def test_lane_failure_can_recover_a_native_answer_keyed_by_the_original_request(monkeypatch):
-    from core.conversation.computable_math import complete_integer_arithmetic
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.epistemics.checked_answer import answer_from_calculation
     from interface.routes import chat, chat_preflight
 
     original = "I'm Ana. What is 71 * 33?"
@@ -272,7 +272,7 @@ async def test_lane_failure_can_recover_a_native_answer_keyed_by_the_original_re
     monkeypatch.setattr(chat_preflight, "_complete_logged_exchange", complete)
     monkeypatch.setattr(chat, "_emit_chat_output_receipt", receipt)
     with bind_turn_evidence_custody(session_id=session, turn_id="native-turn") as custody:
-        answer = await chat_preflight._read_native_chat_answer(original, complete_integer_arithmetic(semantic))
+        answer = await chat_preflight._read_native_chat_answer(original, answer_from_calculation(semantic))
         assert answer is not None and custody.complete_answer(semantic) is None
         response = await chat._the_lane_formed_no_reply(
             {"state": "failed"}, status="conversation_unavailable", pending_exchange_id="exchange",

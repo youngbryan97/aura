@@ -18633,6 +18633,32 @@ async def test_whole_arithmetic_delivers_the_exact_expression_without_a_draft(mo
 
 
 @pytest.mark.asyncio
+async def test_owner_receives_a_closed_fraction_without_generation(monkeypatch):
+    from interface import server as server_module
+
+    async def forbidden(*_args, **_kwargs):
+        pytest.fail("A fully checked fraction reached the conversation model.")
+
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", forbidden)
+    patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", forbidden)
+    response = await server_module.api_chat(
+        server_module.ChatRequest(message="What is 20 divided by 17?", session_id="exact-rational"),
+        SimpleNamespace(
+            headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
+            client=SimpleNamespace(host="test"),
+        ),
+        None,
+        None,
+    )
+    payload = json.loads(response.body)
+    assert payload["status"] == "verified_rational_arithmetic", payload
+    assert payload["response"] == "20/17"
+    contract = payload["live_turn_contract"]
+    assert contract["semantic_completion_satisfied"] and not contract["model_native_output"]
+    assert contract["final_text_authorship"] == "exact_computation_serialization"
+
+
+@pytest.mark.asyncio
 async def test_owner_receives_multiple_closed_calculations_without_generation(monkeypatch):
     from interface import server as server_module
 

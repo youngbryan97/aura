@@ -50,6 +50,14 @@ def test_right_mod_passes():
     assert r.ok is True and r.checked is True
 
 
+def test_the_verifier_distinguishes_an_exact_fraction_from_its_rounded_value():
+    question = "What is 20 divided by 17?"
+    right = _verify("40/34", question)
+    rounded = _verify("1.176470588", question)
+    assert right.ok and right.checked
+    assert not rounded.ok and rounded.checked
+
+
 def test_wrong_power_is_hard_fail():
     r = _verify("17^4 = 81000", "What is 17 to the power of 4?")
     assert r.ok is False and r.checked is True

@@ -42,11 +42,11 @@ def _derive_exact_answer(question: str) -> tuple[str, str] | None:
     isn't one of these. This is what makes the verifier *sound* for these classes: a
     wrong final number becomes a hard fail the amplifier can filter out.
     """
-    from core.conversation.computable_math import complete_integer_arithmetic
+    from core.conversation.computable_math import complete_arithmetic_term
 
-    whole = complete_integer_arithmetic(question)
+    whole = complete_arithmetic_term(question)
     if whole is not None:
-        return question.strip(), str(whole.value)
+        return question.strip(), str(whole[1])
     q = str(question or "").lower().strip().rstrip("?.").strip()
     q = re.sub(r"^(?:what(?: is|'s)|calculate|compute|evaluate|find)\s+(?:the\s+)?", "", q)
     try:

@@ -3125,10 +3125,17 @@ def _arithmetic_answer_missing(user_message: Any, reply_text: Any) -> bool:
 
     Fails OPEN: if the question is not computable here, this says nothing.
     """
+    from core.conversation.computable_math import complete_arithmetic_term
+
+    reply = str(reply_text or "")
+    whole = complete_arithmetic_term(str(user_message or ""))
+    if whole is not None and whole[1].denominator != 1:
+        from core.brain.verifiers.math_engine import _final_answer_matches
+
+        return not _final_answer_matches(reply, str(whole[1]))
     expected = requested_arithmetic_result(user_message)
     if expected is None:
         return False
-    reply = str(reply_text or "")
     if not reply.strip():
         return True
     for token in ARITHMETIC_NUMBER_RE.findall(reply.replace(",", "")):

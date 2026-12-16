@@ -5392,6 +5392,10 @@ _VERIFIED_STATE_PROJECTION_AUTHORITIES: dict[str, tuple[str, str]] = {
         "exact_computation_serialization",
         "complete_numeric_expression",
     ),
+    "verified_rational_arithmetic": (
+        "exact_computation_serialization",
+        "complete_numeric_expression",
+    ),
     "verified_named_work_record": (
         "named_work_record_serialization",
         "observed_work_design_and_outcomes",
@@ -8013,7 +8017,12 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             record_response_path(FLOOR_INPUT_DEFERRED, model_generation=False)
             await _chat_preflight._log_exchange(_original_user_message, deferred_read, session_id=session, record_experience=False)
             return observed_capability_response(_original_user_message, deferred_read, status=FLOOR_INPUT_DEFERRED, complete=False)
-    if _owner_text_turn and body.binding_reply_to is None and floor_input is None:
+    calculation = None
+    if floor_input is None and not (is_benchmark or conversation_only_surface or body.attachments or body.binding_reply_to):
+        from core.epistemics.checked_answer import answer_from_calculation
+
+        calculation = answer_from_calculation(_semantic_user_message)
+    if _owner_text_turn and body.binding_reply_to is None and floor_input is None and calculation is None:
         from interface.routes.chat_bound_self import run_bound_self_description
 
         from interface.routes.chat_floor_analysis import run_explicit_native_problem
@@ -8027,7 +8036,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         if (self_description := await run_bound_self_description(_semantic_user_message)) is not None:
             return self_description
 
-    if _owner_text_turn and not body.pasted and floor_input is None:
+    if _owner_text_turn and not body.pasted and floor_input is None and calculation is None:
         from core.cognition.what_each_input_is import share_held_observations
         from interface.routes.chat_registered_binding import run_registered_binding
 
@@ -8055,11 +8064,6 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         )
 
     read_started = time.monotonic()
-    calculation = None
-    if floor_input is None and not (is_benchmark or conversation_only_surface or body.attachments):
-        from core.conversation.computable_math import complete_integer_arithmetic
-
-        calculation = complete_integer_arithmetic(_semantic_user_message)
     # A complete expression already establishes the whole requested effect.
     # Everything else still needs its ordinary reading beside the conversation.
     _turns_session = _chat_preflight.the_turns_session(body, request, conversation_only_surface=conversation_only_surface)

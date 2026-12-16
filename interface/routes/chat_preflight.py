@@ -2274,7 +2274,7 @@ def the_turns_session(body: Any, request: Any, *, conversation_only_surface: boo
 
 
 if TYPE_CHECKING:
-    from core.conversation.computable_math import ComputedNumber
+    from core.epistemics.checked_answer import AnswerEvidence
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2387,7 +2387,7 @@ async def _resolve_play_request_off_the_loop(message: str) -> Any | None:
 
 
 async def _read_native_chat_answer(
-    message: str, calculation: ComputedNumber | None, *, floor_only: bool = False, floor_input: Any = None,
+    message: str, calculation: AnswerEvidence | None, *, floor_only: bool = False, floor_input: Any = None,
 ) -> _NativeChatAnswer | None:
     from core.conversation.turn_evidence_custody import CompleteRuntimeAnswer, record_complete_runtime_answer
     from core.verify.turn_receipt import record_response_path
@@ -2401,11 +2401,17 @@ async def _read_native_chat_answer(
         return _NativeChatAnswer(*floor_reply, closed_floor_request=True)
     if calculation is not None:
         from core.conversation.session_scope import record_solved_answer
-        from core.conversation.turn_evidence_custody import record_turn_grounding
+        from core.conversation.supporting_evidence import record_supporting_reply_evidence
 
-        record_turn_grounding(f"Computed {calculation.value} using {calculation.source}.")
-        record_solved_answer("computed arithmetic", f"{calculation.value}.")
-        answer = _NativeChatAnswer(str(calculation.value), "verified_integer_arithmetic")
+        reading, = calculation.readings
+        record_supporting_reply_evidence(
+            message, producer="rational arithmetic", source=calculation.question, observed=calculation.answer,
+            scope="The calculation uses the exact numbers supplied in the question.", evidence_roots=(reading.digest,),
+        )
+        value = calculation.candidate
+        status = "verified_rational_arithmetic" if "/" in value else "verified_integer_arithmetic"
+        record_solved_answer("computed arithmetic", f"{value}.")
+        answer = _NativeChatAnswer(value, status)
         record_complete_runtime_answer(CompleteRuntimeAnswer(message, answer.text, answer.status, "computed"))
         if floor_only:
             # The ordinary turn still serves this surface. If it fails, the
@@ -2477,7 +2483,7 @@ async def _run_chat_preflight(
     _chat_session_id: Any,
     _grounded_recall_context: Any,
     raw_user_message: Any = None,
-    calculation: ComputedNumber | None = None,
+    calculation: AnswerEvidence | None = None,
     floor_input: Any = None,
     asked_this_turn: Any = None,
 ) -> _ChatPreflight:
