@@ -4,37 +4,72 @@ from __future__ import annotations
 
 import json
 import re
+from itertools import product
+from math import prod
 
 from pydantic import BaseModel, ConfigDict, Field
 
+_VARIABLE = r"[A-Za-z][A-Za-z0-9_]{0,24}"
+_INTEGER = r"[+-]?[0-9]{1,16}"
+
+
+def _axis_pattern(suffix: str = "") -> str:
+    return (
+        rf"(?P<variable{suffix}>{_VARIABLE})\s+in\s+"
+        rf"\[\s*(?P<lower{suffix}>{_INTEGER})\s*,\s*(?P<upper{suffix}>{_INTEGER})\s*\]"
+    )
+
+
 _FUNCTION_PLOT = re.compile(
-    r"plot\s+(?P<expression>.+?)\s+for\s+(?P<variable>[A-Za-z][A-Za-z0-9_]*)\s+in\s+"
-    r"\[\s*(?P<lower>[+-]?[0-9]{1,16})\s*,\s*(?P<upper>[+-]?[0-9]{1,16})\s*\]",
+    rf"plot\s+(?P<expression>[^\r\n]+?)\s+for\s+{_axis_pattern()}"
+    rf"(?:\s+and\s+{_axis_pattern('_second')})?",
     re.IGNORECASE,
 )
 
 
-class IntegerFunctionPlot(BaseModel):
+class IntegerPlotAxis(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    expression: str = Field(min_length=1, max_length=512)
-    variable: str = Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_]{0,24}$")
+    variable: str = Field(pattern=rf"^{_VARIABLE}$")
     lower: int = Field(gt=-(1 << 53), lt=1 << 53)
     upper: int = Field(gt=-(1 << 53), lt=1 << 53)
+
+    @property
+    def size(self) -> int:
+        return self.upper - self.lower + 1
+
+    def samples(self, limit: int) -> range | tuple[int, ...]:
+        if self.size <= limit:
+            return range(self.lower, self.upper + 1)
+        return tuple(self.lower + (self.size - 1) * index // (limit - 1) for index in range(limit))
+
+
+class IntegerFunctionPlot(IntegerPlotAxis):
+    expression: str = Field(min_length=1, max_length=512)
+    second_axis: IntegerPlotAxis | None = None
+
+    @property
+    def axes(self) -> tuple[IntegerPlotAxis, ...]:
+        return (self,) if self.second_axis is None else (self, self.second_axis)
 
 
 def read_written_plot(said: str) -> str | None:
     """Bind the whole request as written notation and leave prose to chat."""
-    if len(said) > 600 or (match := _FUNCTION_PLOT.fullmatch(said.strip().removesuffix("?"))) is None:
+    if len(said) > 700 or (match := _FUNCTION_PLOT.fullmatch(said.strip().removesuffix("?"))) is None:
         return None
-    expression, variable = match["expression"], match["variable"]
-    if (len(variable) > 25 or len(expression) > 512
-            or not re.fullmatch(r"[\w \t()+*/^%−÷×-]+", expression)):
+    expression = match["expression"]
+    if len(expression) > 512 or not re.fullmatch(r"[\w \t()+*/^%−÷×-]+", expression):
         return None
-    return json.dumps({"schema": "aura.native_problem.v1", "backend": "integer function plot", "inputs": {
-        "expression": expression, "variable": variable,
+    inputs: dict[str, object] = {
+        "expression": expression, "variable": match["variable"],
         "lower": int(match["lower"]), "upper": int(match["upper"]),
-    }})
+    }
+    if match["variable_second"] is not None:
+        inputs["second_axis"] = {
+            "variable": match["variable_second"],
+            "lower": int(match["lower_second"]), "upper": int(match["upper_second"]),
+        }
+    return json.dumps({"schema": "aura.native_problem.v1", "backend": "integer function plot", "inputs": inputs})
 
 
 def sample_integer_function(spec: IntegerFunctionPlot) -> tuple[str, dict]:
@@ -42,36 +77,46 @@ def sample_integer_function(spec: IntegerFunctionPlot) -> tuple[str, dict]:
     from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
 
     source = spec.expression.strip().translate(str.maketrans("−÷×", "-/*")).replace("^", "**")
-    if spec.lower > spec.upper:
-        raise ValueError("the plot needs an increasing interval")
-    program = compile_open_integer_expression(source, scope=(spec.variable,))
+    axes = spec.axes
+    if any(axis.size < 1 for axis in axes):
+        raise ValueError("Each plot axis needs an increasing interval.")
+    variables = tuple(axis.variable for axis in axes)
+    if len(set(variables)) != len(variables):
+        raise ValueError("Each plot axis needs a distinct variable.")
+    program = compile_open_integer_expression(source, scope=variables)
     if program is None:
-        raise ValueError("the expression must use the declared variable and integer arithmetic")
-    count = spec.upper - spec.lower + 1
-    stride = min(count, 96)
-    choices = (range(spec.lower, spec.upper + 1) if stride == count else
-               (spec.lower + (count - 1) * index // (stride - 1) for index in range(stride)))
+        raise ValueError("The expression must use the declared variables and integer arithmetic.")
+    count = prod(axis.size for axis in axes)
+    choices = tuple(axis.samples(96 if len(axes) == 1 else 10) for axis in axes)
+    sampled = prod(len(axis_samples) for axis_samples in choices)
     meter = _Meter(80_000, integer_bits=4096)
     points: list[list[int]] = []
-    missing: list[int] = []
-    for value in choices:
+    missing: list[int | list[int]] = []
+    for inputs in product(*choices):
         try:
-            output = run(program.code, (value,), meter=meter)
+            # Floor addresses the last declared variable at lexical index zero.
+            output = run(program.code, inputs[::-1], meter=meter)
         except Stuck:
-            missing.append(value)
+            missing.append(inputs[0] if len(inputs) == 1 else list(inputs))
             continue
         except (OutOfFuel, FloorResourceLimit):
             return "The plot reached its calculation budget.", {"status": "unresolved"}
         if type(output) is not int or abs(output).bit_length() > 53:
             return "The result exceeds the coordinate range of this chart.", {"status": "unresolved"}
-        points.append([value, output])
+        points.append([*inputs, output])
     if not points:
         return "The expression is undefined at every sampled input.", {"status": "unresolved"}
-    scope = (
-        "Every integer input in the supplied interval was tried." if count == stride
-        else f"Showing {stride} evenly spaced integer inputs, including both ends of the interval."
-    )
+    if len(axes) == 2:
+        scope = (
+            "Every integer coordinate pair in the supplied rectangle was tried." if count == sampled
+            else f"Showing {sampled} coordinate pairs on a sampled integer grid, including the corners."
+        )
+    else:
+        scope = (
+            "Every integer input in the supplied interval was tried." if count == sampled
+            else f"Showing {sampled} evenly spaced integer inputs, including both ends of the interval."
+        )
     if missing:
         scope += f" The expression was undefined at {len(missing)} of the tried inputs."
     return scope, {"status": "proved", "points": points, "undefined_inputs": missing, "interval_size": count,
-                   "sampled_inputs": stride}
+                   "sampled_inputs": sampled}

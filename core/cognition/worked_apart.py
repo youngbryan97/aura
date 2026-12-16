@@ -445,7 +445,8 @@ def _integer_function_plot(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.plot_integer_function import IntegerFunctionPlot, sample_integer_function
 
     spec = IntegerFunctionPlot.model_validate({key: value for key, value in given.items() if key != "within_s"})
-    asked = f"plot {spec.expression} over {spec.variable} in [{spec.lower}, {spec.upper}]"
+    ranges = " and ".join(f"{axis.variable} in [{axis.lower}, {axis.upper}]" for axis in spec.axes)
+    asked = f"plot {spec.expression} over {ranges}"
     try:
         description, result = sample_integer_function(spec)
     except ValueError as error:
@@ -455,7 +456,7 @@ def _integer_function_plot(given: Mapping[str, Any]) -> _EngineAnswer:
     plot = {
         "title": spec.expression if len(spec.expression) <= 100 else "Function values",
         "caption": description, "basis": "computed",
-        "axes": [spec.variable, "Value"], "interactive": True,
+        "axes": [*(axis.variable for axis in spec.axes), "Value"], "interactive": True,
         "series": [{"label": "Integer samples", "mode": "points", "points": result["points"]}],
     }
     rendered = f"```aura-plot\n{json.dumps(plot, ensure_ascii=False, separators=(',', ':'))}\n```"

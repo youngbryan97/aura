@@ -4443,6 +4443,8 @@ _OBSERVED_NATIVE_WORLD = json.dumps({
 @pytest.mark.parametrize(("message", "expected"), [
     (_OBSERVED_NATIVE_QUANTITY, "yielded 1 m/s"),
     ("Plot t^2 - 1 for t in [-2, 2]", '"points":[[-2,3],[-1,0],[0,-1],[1,0],[2,3]]'),
+    ("Plot x^2 - y for x in [-1, 1] and y in [0, 1]",
+     '"points":[[-1,0,1],[-1,1,0],[0,0,0],[0,1,-1],[1,0,1],[1,1,0]]'),
     (_OBSERVED_NATIVE_QUANTITY.replace("3.6", "9007199254740993").replace("km/h", "m").replace("m/s", "m"),
      "yielded 9007199254740993 m"),
     (_OBSERVED_NATIVE_QUANTITY.replace("3.6", "0").replace("km/h", "degC").replace("m/s", "degF"),
