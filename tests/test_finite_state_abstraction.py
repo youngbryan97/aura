@@ -877,6 +877,41 @@ def test_public_acquisition_retains_the_readings_that_break_a_history_model():
     assert "abstraction" not in result["model"]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("alternatives", "selected"), [
+    ({"dry cycle": 9500, "rinse cycle": 500, "hold cycle": 100}, "dry cycle"),
+    ({"dry cycle": 5000, "rinse cycle": 5000}, None),
+])
+async def test_native_stochastic_choice_keeps_sample_support_distinct_from_a_proof(alternatives, selected):
+    from core.cognition.native_problem import work_out_native_problem
+
+    problem = {
+        "schema": "aura.native_problem.v1", "backend": "stochastic choice acquisition",
+        "inputs": {"success_per_10000": alternatives, "seed": 11, "trials_per_choice": 96, "confidence": 0.95},
+    }
+    answer = await work_out_native_problem(json.dumps(problem), within_s=8)
+    assert answer is not None
+    evidence = answer.receipt["worker_evidence"]["statistical_comparison"]
+    assert evidence["selected"] == selected
+    assert evidence["status"] == ("supported" if selected else "unresolved")
+    assert answer.complete is (selected is not None)
+    assert max(map(len, evidence["trials"].values())) <= 96
+    if selected is not None:
+        intervals = evidence["success_intervals"]
+        assert intervals[selected][0] > max(upper for name, (_lower, upper) in intervals.items() if name != selected)
+        assert "statistical support" in answer.text
+
+
+def test_stochastic_acquisition_marks_a_missing_trial_without_counting_it_as_failure():
+    from core.cognition.stochastic_choice_acquisition import acquire_stochastic_choice
+
+    result = acquire_stochastic_choice(("open", "close"), lambda name: True if name == "close" else None,
+                                       trials_per_choice=4, confidence=0.95)
+    assert result["termination"] == "outcome_unavailable"
+    assert result["selected"] is None and result["unobserved_choice"] == "open"
+    assert result["trials"] == {"close": [True], "open": []}
+
+
 def test_exploration_does_not_follow_a_changed_path_into_a_proved_policy():
     from core.cognition.finite_trace_acquisition import TraceVisit, acquire_finite_trace
     from core.cognition.finite_trace_model import StateObservation, TransitionObservation

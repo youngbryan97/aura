@@ -739,6 +739,23 @@ def _finite_trace_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
     return asked, answer, f"Collected {result['visits']} visits{source}. {method}", result
 
 
+def _stochastic_choice_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.stochastic_choice_acquisition import StochasticChoiceWorld, explore_stochastic_snapshot
+
+    spec = StochasticChoiceWorld.model_validate({key: value for key, value in given.items() if key != "within_s"})
+    result = explore_stochastic_snapshot(spec)
+    selected = result["selected"]
+    trials = sum(map(len, result["trials"].values()))
+    asked = "compare the available choices in the supplied resettable simulator"
+    evidence = {"status": "proved" if selected else "unresolved", "statistical_comparison": result}
+    if not selected:
+        return asked, "the choice is unresolved", f"The success-rate bounds still overlap after {trials} trials.", evidence
+    return asked, f"statistical support for {json.dumps(selected)}", (
+        f"Across {trials} trials its lower bound exceeded the upper bounds of its alternatives "
+        f"at {spec.confidence:.0%} simultaneous confidence under the simulator's independent trial design."
+    ), evidence
+
+
 def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.finite_state_abstraction import (
         AmbiguousActionCorrespondence, FiniteCompositionCheck, FiniteObservationWorld, discover_finite_action_correspondence,
@@ -867,6 +884,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "procedure observation": _procedure_observation,
     "finite state abstraction": _finite_state_abstraction,
     "finite trace model": _finite_trace_model, "finite trace acquisition": _finite_trace_acquisition,
+    "stochastic choice acquisition": _stochastic_choice_acquisition,
     "finite abstraction transfer": _finite_abstraction_transfer,
     "quantity bounds": bound_supplied_quantity, "python syntax": _python_syntax,
     "integer function plot": _integer_function_plot,
