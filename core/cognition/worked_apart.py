@@ -749,7 +749,7 @@ def _finite_trace_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
 
 
 def _motion_investigation(given: Mapping[str, Any]) -> _EngineAnswer:
-    from core.cognition.observed_dynamics import MotionInvestigation, investigate_dynamics
+    from core.cognition.observed_dynamics import MotionInvestigation, investigate_dynamics, pursue_observed_target
     from core.embodiment.simulator_bridge import LocalPhysics2DSimulator
 
     spec = MotionInvestigation.model_validate({key: value for key, value in given.items() if key != "within_s"})
@@ -768,7 +768,17 @@ def _motion_investigation(given: Mapping[str, Any]) -> _EngineAnswer:
         f" The largest held-out error was {result['maximum_error']:.3g} in simulator coordinates."
         " The result covers the region probed in these trials."
     )
-    return asked, "a checked local transition law", method, result
+    if not spec.try_goal:
+        return asked, "a checked local transition law", method, result
+    new_scene = simulator.reset(spec.seed * 16 + 12)
+    pursuit = pursue_observed_target(
+        result, new_scene.to_vector()[:4], new_scene.target,
+        lambda action: simulator.step(action).to_vector()[:4], steps=160, arrival_error=.02,
+    )
+    evidence = {"status": pursuit["status"], "law": result, "pursuit": pursuit}
+    detail = f"On a new reset I checked {len(pursuit['trials'])} control steps."
+    target = "the target was reached" if pursuit["status"] == "proved" else "the target remains unresolved"
+    return asked, target, f"{method} {detail}", evidence
 
 
 def _stochastic_choice_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:

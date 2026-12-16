@@ -41,3 +41,41 @@ def test_investigation_does_not_keep_a_transition_law_after_a_regime_change():
     assert result["termination"] == "held_out_mismatch"
     assert result["coefficients"] is None
     assert result["maximum_error"] > .01
+
+
+@pytest.mark.asyncio
+async def test_native_investigation_uses_the_law_to_reach_a_fresh_target():
+    from core.cognition.native_problem import work_out_native_problem
+
+    request = {"schema": "aura.native_problem.v1", "backend": "motion investigation",
+               "inputs": {"seed": 123, "try_goal": True}}
+    answer = await work_out_native_problem(json.dumps(request), within_s=8)
+    assert answer is not None and answer.complete
+    result = answer.receipt["worker_evidence"]
+    assert result["pursuit"]["law_sha256"] == result["law"]["receipt_sha256"]
+    assert result["pursuit"]["termination"] == "goal_observed"
+    assert all(row["error"] <= result["law"]["tolerance"] for row in result["pursuit"]["trials"])
+    assert 1 <= len(result["pursuit"]["trials"]) < 160
+    assert "the target was reached" in answer.text
+
+
+def test_target_pursuit_stops_after_a_prediction_error():
+    from core.cognition.observed_dynamics import investigate_dynamics, pursue_observed_target
+    from core.embodiment.simulator_bridge import LocalPhysics2DSimulator
+
+    simulator = LocalPhysics2DSimulator()
+
+    def step(action):
+        return simulator.step(action).to_vector()[:4]
+
+    law = investigate_dynamics(
+        lambda seed: simulator.reset(seed).to_vector()[:4],
+        step, controls=2, seed=17, tolerance=1e-5,
+    )
+    initial = simulator.reset(800)
+    simulator.damping = .3
+    outcome = pursue_observed_target(
+        law, initial.to_vector()[:4], initial.target, step, steps=40, arrival_error=.02,
+    )
+    assert outcome["status"] == "unresolved" and outcome["termination"] == "dynamics_changed"
+    assert len(outcome["trials"]) == 1 and outcome["trials"][0]["error"] > law["tolerance"]

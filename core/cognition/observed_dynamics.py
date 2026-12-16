@@ -16,6 +16,7 @@ class MotionInvestigation(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     seed: int = Field(ge=0, lt=1 << 32)
+    try_goal: bool = False
 
 
 def investigate_dynamics(
@@ -101,3 +102,85 @@ def investigate_dynamics(
         "checks": checks,
     }
     return {**result, "receipt_sha256": canonical_request_hash(result)}
+
+
+def pursue_observed_target(
+    law: dict[str, Any],
+    state: Sequence[float],
+    target: Sequence[float],
+    advance: Callable[[tuple[float, ...]], Sequence[float]],
+    *, steps: int, arrival_error: float,
+) -> dict[str, Any]:
+    """Use a fitted law to move toward a measured goal in its experiment.
+
+    The adapter's state starts with position and ends with velocity. The
+    controller plans a bounded action sequence to approach the target at
+    rest, checks each first action against the instrument, and replans.
+    """
+    import numpy as np
+
+    if (law.get("status") != "proved" or not 1 <= steps <= 160
+            or not math.isfinite(arrival_error) or arrival_error <= 0):
+        raise ValueError("target pursuit needs a checked law and a finite goal budget")
+    dimensions = len(target)
+    controls = law["control_dimensions"]
+    if not 1 <= dimensions <= 6 or 2 * dimensions != law["state_dimensions"]:
+        raise ValueError("the instrument needs paired position and velocity coordinates")
+    coefficients = np.asarray(law["coefficients"], dtype=float).T
+    matrix, control, bias = (
+        coefficients[:, :2 * dimensions],
+        coefficients[:, 2 * dimensions:-1],
+        coefficients[:, -1],
+    )
+    current = np.asarray(state, dtype=float)
+    destination = np.asarray((*target, *((0.0,) * dimensions)), dtype=float)
+    if current.shape != destination.shape or not np.isfinite(current).all() or not np.isfinite(destination).all():
+        raise ValueError("the instrument needs finite observations of state and target")
+
+    # Terminal state is affine in the entire control sequence. Compute its
+    # control matrix once and reuse it after every observed first action.
+    horizon = 12
+    influence = np.concatenate([np.linalg.matrix_power(matrix, i) @ control for i in reversed(range(horizon))], axis=1)
+    response = np.linalg.matrix_power(matrix, horizon)
+    offset = sum(np.linalg.matrix_power(matrix, i) @ bias for i in range(horizon))
+    step_size = 1 / (np.linalg.norm(influence, ord=2) ** 2 + 1e-6)
+    planned = np.zeros(horizon * controls)
+    trials = []
+    reason = "step_budget"
+    for _ in range(steps + 1):
+        distance = float(np.linalg.norm(current[:dimensions] - destination[:dimensions]))
+        speed = float(np.linalg.norm(current[dimensions:]))
+        if distance <= arrival_error and speed <= arrival_error:
+            reason = "goal_observed"
+            break
+        if len(trials) == steps:
+            break
+        remaining = destination - response @ current - offset
+        for _ in range(32):
+            delta = influence @ planned - remaining
+            planned = np.clip(planned - step_size * (influence.T @ delta + 1e-6 * planned), -1.0, 1.0)
+        action = tuple(map(float, planned[:controls]))
+        expected = matrix @ current + control @ np.asarray(action) + bias
+        proposal = {"before": current.tolist(), "action": action, "expected": expected.tolist()}
+        root = canonical_request_hash(proposal)
+        observed = np.asarray(advance(action), dtype=float)
+        if observed.shape != current.shape or not np.isfinite(observed).all():
+            trials.append({**proposal, "prediction_sha256": root, "observation_available": False})
+            reason = "missing_observation"
+            break
+        error = float(np.max(np.abs(observed - expected)))
+        trials.append({**proposal, "prediction_sha256": root, "observed": observed.tolist(), "error": error})
+        current = observed
+        if error > law["tolerance"]:
+            reason = "dynamics_changed"
+            break
+        planned = np.concatenate((planned[controls:], np.zeros(controls)))
+
+    body = {
+        "schema": "aura.observed_target_pursuit.v1",
+        "status": "proved" if reason == "goal_observed" else "unresolved",
+        "termination": reason, "law_sha256": law["receipt_sha256"], "step_budget": steps,
+        "target": list(target), "arrival_error": arrival_error, "final_state": current.tolist(),
+        "trials": trials,
+    }
+    return {**body, "receipt_sha256": canonical_request_hash(body)}
