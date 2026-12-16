@@ -67,20 +67,33 @@ def host_of(url: str) -> str:
         return ""
 
 
+def _destination(url: str) -> tuple[str, str, int, str, str, str, str] | None:
+    """Retain the resource identity, including its query and fragment."""
+    try:
+        parsed = urlparse(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
+            return None
+        port = parsed.port if parsed.port is not None else (443 if parsed.scheme == "https" else 80)
+        return parsed.scheme, parsed.hostname, port, parsed.path or "/", parsed.params, parsed.query, parsed.fragment
+    except (TypeError, ValueError):
+        return None
+
+
 def _usable(rows: Any) -> list[dict[str, str]]:
-    """One candidate per host, with the words that describe it."""
+    """One candidate per resource, with the words that describe it."""
     if not isinstance(rows, list):
         return []
-    seen: set[str] = set()
+    seen = set()
     candidates: list[dict[str, str]] = []
     for row in rows:
         if not isinstance(row, dict):
             continue
         url = str(row.get("url") or "").strip()
         host = host_of(url)
-        if not url or not host or host in seen:
+        destination = _destination(url)
+        if destination is None or destination in seen:
             continue
-        seen.add(host)
+        seen.add(destination)
         candidates.append({"url": url, "title": str(row.get("title") or host).strip()})
     return candidates[:CANDIDATES]
 
@@ -142,11 +155,9 @@ LOOK_EVERY_S = 0.2
 async def _once_it_has_settled(browser: Any, going_to: str) -> dict[str, str]:
     """Where the browser is, once it has stopped being where it was.
 
-    Waits for the tab to show the URL that was asked for — or anything the
-    server redirected it to — with a title on it. Gives up and reports what it
-    can see, because a page that never settles is a fact worth reading too.
+    Wait for the browser to observe the resource itself with its title.
     """
-    asked_host = host_of(going_to)
+    requested = _destination(going_to)
     page: dict[str, str] = {}
     until = monotonic_time() + SETTLING_SECONDS
     while True:
@@ -155,7 +166,7 @@ async def _once_it_has_settled(browser: Any, going_to: str) -> dict[str, str]:
         except (RuntimeError, OSError, AttributeError, TypeError, ValueError):
             page = {}
         landed = str(page.get("url") or "")
-        arrived_here = landed == going_to or (bool(asked_host) and host_of(landed) == asked_host)
+        arrived_here = requested is not None and _destination(landed) == requested
         if arrived_here and str(page.get("title") or "").strip():
             return page
         if monotonic_time() >= until:
@@ -200,13 +211,13 @@ async def _choose_destination(
 
     options = [
         ActionOption(
-            name=host_of(row["url"]),
+            name=row["url"],
             params={"url": row["url"]},
             detail=row["title"][:120],
             expectation=Expectation(
                 changed=True,
-                contains=(host_of(row["url"]),),
-                describes=f"the browser to be on {host_of(row['url'])}",
+                contains=(row["url"],),
+                describes=f"the browser to be on {row['url']}",
             ),
         )
         for row in candidates
@@ -322,15 +333,16 @@ async def reach(
     except (RuntimeError, OSError, AttributeError, TypeError, ValueError):
         already = {}
     here = str(already.get("url") or "")
-    asked_host = host_of(named_url(wanted) or wanted)
-    if here and asked_host and host_of(here) == asked_host:
+    url = named_url(wanted)
+    asked = _destination(url)
+    if (asked is not None and _destination(here) == asked and str(already.get("title") or "").strip()
+            and not _says_it_is_not_there(str(already.get("title") or ""))):
         outcome.url = here
         outcome.title = str(already.get("title") or "")
         outcome.arrived = True
         outcome.because = "already there"
         return outcome
 
-    url = named_url(wanted)
     if not url:
         # Somewhere she has already been, before asking anyone.
         known = where_she_went_before(wanted, graph=graph)
@@ -382,11 +394,14 @@ async def reach(
         if not going_to:
             continue
         try:
-            await browser.open_url(going_to, new_tab=False)
+            navigation = await browser.open_url(going_to, new_tab=False)
         except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as exc:
             record_degradation("reach_place", exc, action="open the page a task happens on")
             outcome.reason = f"the page would not open ({type(exc).__name__})"
             continue
+        if getattr(navigation, "success", None) is False or navigation is False:
+            outcome.reason = "the browser did not confirm dispatch of the navigation"
+            return outcome
 
         # Arrival is read back, never assumed — and a read-back that happens
         # before the page arrives is not a read-back. Opening returns as soon
@@ -401,8 +416,16 @@ async def reach(
         outcome.title = str(page.get("title") or row.get("title") or "")
         outcome.detail = {"asked_for": going_to, "landed_on": landed}
         wanted_host = host_of(going_to)
-        if not wanted_host or host_of(landed) != wanted_host:
-            outcome.reason = f"the browser is on {host_of(landed) or 'nothing'}, not {wanted_host}"
+        requested = _destination(going_to)
+        if requested is None or _destination(landed) != requested:
+            actual_host = host_of(landed)
+            if actual_host == wanted_host:
+                outcome.reason = f"{wanted_host} is showing a different resource"
+            else:
+                outcome.reason = f"the browser is on {actual_host or 'nothing'}, not {wanted_host}"
+            continue
+        if not str(page.get("title") or "").strip():
+            outcome.reason = "the requested resource did not finish loading"
             continue
         if _says_it_is_not_there(outcome.title):
             # And a place she remembered getting to, which is not there any

@@ -202,6 +202,49 @@ async def test_a_page_that_never_settles_is_read_as_it_is(choosing, monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_an_open_sibling_resource_does_not_satisfy_the_requested_address(choosing):
+    requested = "https://library.example/book?edition=2#chapter3"
+    previous = "https://library.example/book?edition=1#chapter3"
+    browser = SlowBrowser(serves={requested: "Second edition", previous: "First edition"}, lag=1)
+    browser._at = previous
+
+    got = await reach(requested, browser=browser)
+
+    assert browser.opened == [requested]
+    assert got.arrived and got.url == requested
+
+
+@pytest.mark.asyncio
+async def test_search_keeps_distinct_resources_from_the_same_host(choosing):
+    before = "https://library.example/missing"
+    target = "https://library.example/reference"
+    browser = Browser(
+        serves={before: "404 Not Found", target: "Reference manual"},
+        results=[{"url": before, "title": "Missing manual"}, {"url": target, "title": "Manual"}],
+    )
+
+    got = await reach("the reference manual", browser=browser)
+    assert got.arrived and got.url == target
+    assert browser.opened == [before, target]
+
+
+@pytest.mark.asyncio
+async def test_a_denied_navigation_cannot_use_the_same_host_as_a_receipt(choosing):
+    from types import SimpleNamespace
+
+    requested = "https://library.example/book"
+    browser = Browser(serves={requested: "The book"})
+
+    async def denied(*_args, **_kwargs):
+        return SimpleNamespace(success=False, evidence={"input_dispatched": False})
+
+    browser.open_url = denied
+    got = await reach(requested, browser=browser)
+    assert not got.arrived
+    assert "dispatch" in got.reason
+
+
+@pytest.mark.asyncio
 async def test_a_remembered_place_that_is_gone_is_forgotten(choosing, monkeypatch):
     forgotten: list[tuple[str, str, bool]] = []
 
