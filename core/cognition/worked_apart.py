@@ -702,6 +702,7 @@ def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
 
     asked = "check reuse of the retained behavior classes"
     discover = given.get("discover_actions") is True
+    observations = given.get("observations", {})
     try:
         source = FiniteObservationWorld.model_validate(given["source"])
         target = FiniteObservationWorld.model_validate(given["target"])
@@ -709,8 +710,12 @@ def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
         if discover:
             if states is not None:
                 raise ValueError("action discovery derives the state correspondence from the two observed worlds")
-            actions = discover_finite_action_correspondence(source, target, actions)
-        receipt = transfer_finite_abstraction(source, given["receipt"], target, states, actions)
+            actions = discover_finite_action_correspondence(
+                source, target, actions, observation_correspondence=observations,
+            )
+        receipt = transfer_finite_abstraction(
+            source, given["receipt"], target, states, actions, observation_correspondence=observations,
+        )
     except AmbiguousActionCorrespondence as exc:
         alternatives = " or ".join(json.dumps(name) for name in exc.source_candidates)
         method = (f"{exc}. {json.dumps(exc.target_action)} could correspond to {alternatives}. "
@@ -723,15 +728,18 @@ def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
     except ValueError as exc:
         return asked, "transfer unresolved", str(exc), {"status": "unresolved"}
     result = _finite_abstraction_result(receipt, asked, show_certificate=given.get("show_certificate") is True)
-    if not discover:
+    if not discover and not observations:
         return result
     question, answer, method, certificate = result
-    evidence = {"actions": actions, "certificate_sha256": receipt["receipt_sha256"]}
+    evidence: dict[str, Any] = {"actions": actions, "certificate_sha256": receipt["receipt_sha256"]}
+    if observations:
+        evidence["declared_observations"] = observations
     observed = {**evidence, "correspondence_sha256": canonical_request_hash(evidence)}
     correspondence = ", ".join(f"{json.dumps(name)} ↔ {json.dumps(actions[name])}" for name in sorted(actions))
-    description = (f"The observed action correspondence is {correspondence}." if correspondence
-                   else "The target exposes no actions in the supplied observations.")
-    return question, answer, f"{description} {method}", {
+    description = f"The observed action correspondence is {correspondence}. " if correspondence else ""
+    if observations:
+        description += "This check uses the supplied correspondence between observation labels. "
+    return question, answer, f"{description}{method}", {
         "status": "proved", "certificate": certificate, "observed_correspondence": observed,
     }
 

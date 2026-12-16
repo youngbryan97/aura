@@ -234,19 +234,21 @@ def recheck_finite_abstraction(world: FiniteObservationWorld, receipt: Mapping[s
 def transfer_finite_abstraction(
     source: FiniteObservationWorld, receipt: Mapping[str, Any], target: FiniteObservationWorld,
     state_correspondence: Mapping[str, str] | None, action_correspondence: Mapping[str, str],
+    *, observation_correspondence: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Reuse classes under an observed correspondence, including splits into more states."""
     source_snapshot = FiniteObservationWorld.model_validate(source.model_dump(mode="json"))
     target_snapshot = FiniteObservationWorld.model_validate(target.model_dump(mode="json"))
     prior, prior_outcomes, representatives = _read_certificate(source_snapshot, receipt)
     states = target_snapshot.checked()
+    compared = _in_observation_frame(source_snapshot.states, states, observation_correspondence)
     if state_correspondence is None:
-        state_correspondence = _derive_correspondence(source_snapshot.states, states, action_correspondence)
+        state_correspondence = _derive_correspondence(source_snapshot.states, compared, action_correspondence)
     if (state_correspondence.keys() != states.keys()
             or any(state not in prior for state in state_correspondence.values())):
         raise ValueError("each target state needs a known source state")
     inherited = {name: prior[state_correspondence[name]] for name in sorted(states)}
-    for name, row in states.items():
+    for name, row in compared.items():
         previous = representatives[inherited[name]]
         reflected = {
             action_correspondence.get(action, action): inherited[successor]
@@ -263,6 +265,23 @@ def transfer_finite_abstraction(
         target_snapshot, partition, outcomes, _checked_policy(quotient, partition, outcomes),
         parent=receipt["receipt_sha256"],
     )
+
+
+def _in_observation_frame(
+    source: Mapping[str, FiniteStateObservation], target: Mapping[str, FiniteStateObservation],
+    coordinates: Mapping[str, str] | None,
+) -> Mapping[str, FiniteStateObservation]:
+    """Apply declared observation correspondences without merging distinct readings."""
+    if not coordinates:
+        return target
+    source_labels = {row.observation for row in source.values()}
+    target_labels = {row.observation for row in target.values()}
+    if coordinates.keys() - target_labels or set(coordinates.values()) - source_labels:
+        raise ValueError("observation correspondence refers to a label absent from its world")
+    compared = {label: coordinates.get(label, label) for label in target_labels}
+    if len(set(compared.values())) != len(compared):
+        raise ValueError("observation correspondence merges distinct readings")
+    return {name: row.model_copy(update={"observation": compared[row.observation]}) for name, row in target.items()}
 
 
 def _derive_correspondence(
@@ -314,9 +333,11 @@ class AmbiguousActionCorrespondence(ValueError):
 
 def discover_finite_action_correspondence(
     source: FiniteObservationWorld, target: FiniteObservationWorld, anchors: Mapping[str, str],
+    *, observation_correspondence: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """Bind action identities only when one renaming preserves observed transitions."""
     source_states, target_states = source.checked(), target.checked()
+    target_states = _in_observation_frame(source_states, target_states, observation_correspondence)
     source_profiles, target_profiles = _action_profiles(source_states), _action_profiles(target_states)
     if len(source_profiles) > 128 or len(target_profiles) > 128:
         raise ValueError("action correspondence exceeded the symbol budget")

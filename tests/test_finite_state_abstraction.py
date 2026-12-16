@@ -298,6 +298,43 @@ def test_action_correspondence_surfaces_symmetry_and_accepts_an_observed_anchor(
     }
 
 
+@pytest.mark.asyncio
+async def test_action_correspondence_can_translate_anchored_observation_labels():
+    from core.cognition.native_problem import work_out_native_problem
+
+    source, target, _, expected = _transfer()
+    observation_names = {
+        "pixel-grid pulse": "at checkpoint", "pixel-grid turn": "at approach", "pixel-grid settled": "settled",
+    }
+    source_to_target = {label: name for name, label in observation_names.items()}
+    for row in target["states"].values():
+        row["observation"] = source_to_target[row["observation"]]
+    artifact = abstract_finite_world(FiniteObservationWorld.model_validate(source))
+
+    async def solve(observations):
+        native = await work_out_native_problem(json.dumps({
+            "schema": "aura.native_problem.v1", "backend": "finite abstraction transfer",
+            "inputs": {"source": source, "receipt": artifact, "target": target, "discover_actions": True,
+                       "observations": observations},
+        }), within_s=5)
+        assert native is not None
+        return native
+
+    positive = await solve(observation_names)
+    assert positive.complete and "uses the supplied correspondence between observation labels" in positive.text
+    evidence = positive.receipt["worker_evidence"]
+    assert evidence["observed_correspondence"]["actions"] == expected
+    assert evidence["observed_correspondence"]["declared_observations"] == observation_names
+    assert recheck_finite_abstraction(FiniteObservationWorld.model_validate(target), evidence["certificate"])
+
+    missing = await solve({})
+    assert not missing.complete
+    wrong = await solve({**observation_names, "pixel-grid pulse": "at approach", "pixel-grid turn": "at checkpoint"})
+    assert not wrong.complete
+    merged = await solve({**observation_names, "pixel-grid pulse": "at approach"})
+    assert not merged.complete and "merges distinct readings" in merged.text
+
+
 def test_draw_strategy_avoids_a_forced_loss_and_transfers_from_legacy_proofs():
     world = FiniteObservationWorld.model_validate({
         "start": "start", "states": {

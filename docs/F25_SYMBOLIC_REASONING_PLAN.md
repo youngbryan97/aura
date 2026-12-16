@@ -3410,9 +3410,37 @@ together. This verifies that the map preserves the effects of composing
 actions inside the observed models. A second valid renaming leaves the
 meaning open and identifies an action whose alternatives need new evidence.
 The receipt links the unique map to the independently rechecked policy.
-The check uses shared observation labels and a bounded search. Audio,
-text, and perception must supply their observations before the worker
-can compare them.
+The check also accepts a declared correspondence between observation labels.
+It preserves each label's identity within its world and refuses duplicate
+meanings in the declared map. The target certificate keeps the target labels.
+A worker test uses independently named labels and actions and rejects a
+swapped or merged reading. Audio, text, and perception still need to supply
+their observations and the evidence for the shared labels.
+
+### Compositional correspondence between meanings and computations
+
+For concentric circles of positive radii `r` and `R`, the map
+`x ↦ (R/r)x` preserves angles and maps every point at once. Likewise, a
+finite transition certificate establishes a commuting step for every
+represented state. By induction, the same correspondence preserves every
+legal finite composition of those actions, even in a cyclic model with
+arbitrarily long paths. Each physical application still depends on
+observing the conditions represented by the model.
+
+Finite expressions can have integer codes, and short formulas can denote
+infinitely many cases. Meaning also has roles, composition and context.
+An equivalent description can use other words, and a phrase can admit
+different meanings under different observations. A correspondence should
+retain those alternatives when the evidence cannot distinguish them.
+[Gödel numbering](https://plato.stanford.edu/entries/goedel-incompleteness/).
+[Montague semantics](https://plato.stanford.edu/entries/montague-semantics/).
+
+Approximate relational alignment can propose correspondences in larger or
+noisier domains. The same action checker can test a resulting map when
+independent observations establish a finite model. Symbol grounding
+requires observations from the domain that uses the map.
+[Peyré, Cuturi and Solomon on relational alignment](https://proceedings.mlr.press/v48/peyre16.html).
+[Harnad on symbol grounding](https://arxiv.org/abs/cs/9906002).
 
 In a 128-state chain with 20 repetitions, solving the renamed model took a
 median of 11.62 ms. Checking and transporting its certificate took 1.54 ms.
