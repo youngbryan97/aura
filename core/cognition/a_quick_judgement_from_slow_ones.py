@@ -95,7 +95,9 @@ FIT_WORKER_BUDGET_S = 7200.0
 class LearnedJudgement:
     """One hidden layer: a row of weights into it for each part, its biases, and its output's weights and bias; the
     output is in the judgement's own units. ``out_across`` weighs the layer as the thing's other side sees it, where it
-    was learned from both."""
+    was learned from both. Where there is a second hidden layer, ``upper`` holds a row of weights into it for each unit
+    of the first as each side sees the thing, the mover's first, and ``upper_bias`` its bias; ``out`` then weighs its
+    units, and there is no ``out_across``."""
 
     first: np.ndarray
     first_bias: np.ndarray
@@ -104,24 +106,44 @@ class LearnedJudgement:
     held_out_before: float
     held_out_after: float
     out_across: np.ndarray | None = None
+    upper: np.ndarray | None = None
+    upper_bias: np.ndarray | None = None
+    #: Where each side's parts are also read in a zone: parts numbered below ``zoned`` are then read in the zone of
+    #: the side seeing the thing as well, part ``p`` in zone ``z`` through the row numbered ``zoned_at + z * zoned + p``.
+    zoned: int = 0
+    zoned_at: int = 0
 
-    def of(self, parts: Any, across: np.ndarray | None = None) -> np.ndarray:
+    def of(self, parts: Any, across: np.ndarray | None = None, zones: np.ndarray | None = None) -> np.ndarray:
         """What the layer adds to the first look, for each thing given as the indices of its parts, with ``across`` the
-        number each part has from its other side where the layer was learned from both."""
+        number each part has from its other side where the layer was learned from both, and ``zones`` the zone each
+        side sees each thing from (a row a thing, a column a side) where it reads zones."""
         if not isinstance(parts, np.ndarray):
             wide = max((len(p) for p in parts), default=0)
             parts = np.array([[*p, *[-1] * (wide - len(p))] for p in parts], dtype=np.int64).reshape(len(parts), wide)
         # The number -1 of no part reads the row past the last, which adds nothing.
         rows = np.concatenate([self.first, np.zeros((1, self.first.shape[1]), dtype=self.first.dtype)])
         views = [(self.out, np.arange(len(self.first)))]
-        if self.out_across is not None:
+        if self.out_across is not None or (self.upper is not None and len(self.upper) == 2 * self.first.shape[1]):
             views.append((self.out_across, np.asarray(across)))
         added = np.full(len(parts), self.out_bias, dtype=np.float64)
+
+        def seen(some: np.ndarray, numbered: np.ndarray, side: int, start: int) -> np.ndarray:
+            given = np.append(numbered, -1)[some].astype(np.int64)
+            if not self.zoned or zones is None:
+                return given
+            zone = np.asarray(zones[start:start + len(some), side], dtype=np.int64)[:, None]
+            also = np.where((given >= 0) & (given < self.zoned), self.zoned_at + zone * self.zoned + given, -1)
+            return np.concatenate([given, also], axis=1)
+
         for start in range(0, len(parts), 1024):
             some = parts[start:start + 1024]
-            for out, numbered in views:
-                seen = np.append(numbered, -1)[some]
-                added[start:start + 1024] += np.maximum(self.first_bias + rows[seen].sum(axis=1), 0.0) @ out
+            units = [np.maximum(self.first_bias + rows[seen(some, numbered, side, start)].sum(axis=1), 0.0)
+                     for side, (_out, numbered) in enumerate(views)]
+            if self.upper is None:
+                added[start:start + 1024] += sum(each @ out for each, (out, _numbered) in zip(units, views, strict=True))
+            else:
+                above = np.maximum(np.concatenate(units, axis=1) @ self.upper + self.upper_bias, 0.0)
+                added[start:start + 1024] += above @ self.out
         return added
 
 
@@ -160,7 +182,21 @@ def how_it_fits() -> str:
     """Every setting that decides what a fit comes to, in one line: two fits with the same line were made the same way,
     and a fit made with another was made another way."""
     return (f"rate {RATE} batch {BATCH} patience {PATIENCE} smaller {SMALLER} x{MADE_SMALLER} passes {PASSES_AT_MOST} "
-            f"unit {UNIT} pulls {PULLS_MEASURED}")
+            f"unit {UNIT} pulls {PULLS_MEASURED} zones pulled x{ZONES_PULLED} moved every {ZONE_ROWS_MOVE_EVERY}")
+
+
+#: How much harder the rows of each zone (``Zoned``) are pulled back to nothing than the rest, at any count. MEASURED 15
+#: December 2026 on 4.65 million of her positions, a layer 128 wide reading each side's pieces in the zone its royal
+#: piece stood in as well, three starts each, missed 0.008734 of what was held back with the zones pulled three times as
+#: hard as the rest, 0.009208 as hard, and 0.009003 without zones.
+ZONES_PULLED = 3.0
+
+#: How many steps the rows of the zones gather what is asked of them before they move, on the mean of those steps: the
+#: rest move every step. A step reads few zones' rows and moving all of them took most of a pass. MEASURED 15 December
+#: 2026 on a million of her positions, 64 zones, with their rows moved every step the error on positions held back was
+#: 0.013028 in 596 s, and every 16 steps 0.012868 in 381 s (0.013304 with no zones). Only 1 and 16 were tried; with the
+#: rows' step made 4 or 16 times longer, 0.013117 and 0.013106.
+ZONE_ROWS_MOVE_EVERY = 16
 
 
 def pull_for(count: int) -> float:
@@ -172,6 +208,21 @@ def pull_for(count: int) -> float:
         return least
     along = (np.log(count) - np.log(few)) / (np.log(many) - np.log(few))
     return float(np.exp(np.log(most) + along * (np.log(least) - np.log(most))))
+
+
+@dataclass(frozen=True)
+class Zoned:
+    """How a fit reads each side's parts in a zone as well: ``zones`` the zone each side sees each thing from (a row a
+    thing, a column a side), parts numbered below ``zoned`` read in it too, part ``p`` in zone ``z`` through the row
+    numbered ``at + z * zoned + p``; ``count`` how many zones there are, ``image`` each zone's number in a thing's
+    image, and ``pull`` how hard the zones' rows are pulled back to nothing."""
+
+    zones: np.ndarray
+    zoned: int
+    at: int
+    count: int
+    image: np.ndarray | None = None
+    pull: float = 0.0
 
 
 def _compiled_fit() -> Any | None:
@@ -187,8 +238,19 @@ def _compiled_fit() -> Any | None:
 def _fit_compiled(compiled: Any, parts: np.ndarray, glance: np.ndarray, target: np.ndarray, scale: float,
                   fitted_on: np.ndarray, held: np.ndarray, inputs: int, hidden: int, rng: np.random.Generator,
                   across: np.ndarray | None, threads: int, image: np.ndarray | None = None,
-                  glance_of_image: np.ndarray | None = None, pull: float | None = None) -> tuple[float, list[np.ndarray]]:
+                  glance_of_image: np.ndarray | None = None, pull: float | None = None,
+                  second: int = 0, zoned: Zoned | None = None) -> tuple[float, list[np.ndarray]]:
+    """A layer fitted compiled: its held-back error, and its first layer's rows and bias, its output's weights and bias,
+    and, where it has ``second`` units in a second layer, the rows into that layer and its bias. ``zoned``, where given,
+    reads each side's parts in its zone as well."""
     seen_too = {} if across is None else {"across": across.astype(np.int32)}
+    if second:
+        seen_too["second"] = int(second)
+    if zoned is not None:
+        seen_too |= {"zones": np.ascontiguousarray(zoned.zones, dtype=np.uint8).reshape(-1), "zoned": zoned.zoned,
+                     "zoned_at": zoned.at, "zone_pull": zoned.pull, "zone_every": ZONE_ROWS_MOVE_EVERY}
+        if image is not None and glance_of_image is not None:
+            seen_too["zone_image"] = np.asarray(zoned.image, dtype=np.int32)
     if image is not None and glance_of_image is not None:
         fitted_on = np.concatenate([fitted_on, fitted_on + np.int32(len(parts))])
         seen_too |= {"image": image.astype(np.int32), "glance_of_image": glance_of_image.astype(np.float32, copy=False)}
@@ -200,7 +262,12 @@ def _fit_compiled(compiled: Any, parts: np.ndarray, glance: np.ndarray, target: 
         times=MADE_SMALLER, **seen_too)
     w = np.frombuffer(flat, dtype=np.float32)
     rows = inputs * hidden
-    return best, [w[:rows].reshape(inputs, hidden), w[rows:rows + hidden], w[rows + hidden:-1], w[-1:]]
+    if not second:
+        return best, [w[:rows].reshape(inputs, hidden), w[rows:rows + hidden], w[rows + hidden:-1], w[-1:]]
+    into = (1 if across is None else 2) * hidden * second
+    at = rows + hidden + into
+    return best, [w[:rows].reshape(inputs, hidden), w[rows:rows + hidden], w[at + second:at + 2 * second], w[-1:],
+                  w[rows + hidden:at].reshape(-1, second), w[at:at + second]]
 
 
 def _fit(parts: np.ndarray, glance: np.ndarray, target: np.ndarray, scale: float, fitted_on: np.ndarray,
@@ -263,11 +330,12 @@ def _fit(parts: np.ndarray, glance: np.ndarray, target: np.ndarray, scale: float
     return best, best_weights
 
 
-#: Some of the things learned from, as ``learned_from_slow_ones`` names them: parts, glance, slow and occasions, and
-#: where the things have images, what the glance says of each one's.
-Block = tuple[np.ndarray, ...]
-_BLOCK = ("parts", "glance", "slow", "occasions", "glance_of_image")
-_KINDS = (np.int32, np.float32, np.float32, np.int64, np.float32)
+#: Some of the things learned from, as ``learned_from_slow_ones`` names them: parts, glance, slow and occasions; where
+#: the things have images, what the glance says of each one's; and where each side sees a thing from a zone, its zones
+#: (``Zoned``), with None in place of what the glance says of the images where there are none.
+Block = tuple[np.ndarray | None, ...]
+_BLOCK = ("parts", "glance", "slow", "occasions", "glance_of_image", "zones")
+_KINDS = (np.int32, np.float32, np.float32, np.int64, np.float32, np.uint8)
 
 
 def learned_from_slow_ones(parts: np.ndarray, glance: np.ndarray, slow: np.ndarray, occasions: np.ndarray, *,
@@ -288,25 +356,34 @@ def learned_from_slow_ones(parts: np.ndarray, glance: np.ndarray, slow: np.ndarr
 
 def learned_a_block_at_a_time(blocks: Callable[[], Iterable[Block]], *, inputs: int, scale: float, seed: int = 0,
                               widths: tuple[int, ...] = WIDTHS, across: np.ndarray | None = None,
-                              threads: int = 1, image: np.ndarray | None = None) -> LearnedJudgement | None:
+                              threads: int = 1, image: np.ndarray | None = None,
+                              seconds: tuple[int, ...] = (0,), zoned: int = 0, zoned_at: int = 0,
+                              zone_image: np.ndarray | None = None,
+                              zones_tried: tuple[bool, ...] = (False,)) -> LearnedJudgement | None:
     """``learned_from_slow_ones``, of things given some at a time: ``blocks`` goes through them all from the first, as
     often as it is called. The caller holds one block and the child holds them all, so what is learned from may be more
     than the caller has room for. ``image``, where what is judged of a thing holds of its image too, is the number each
-    part has there, a part for each number, and each block then ends with what the glance says of each thing's image."""
+    part has there, a part for each number, and each block then ends with what the glance says of each thing's image.
+    ``seconds`` are the sizes of a second hidden layer tried at each width, nought for none
+    (core/agency/learning_from_a_better_one_at_a_board.SECONDS_TAUGHT). Where ``zoned``, each block ends with the zone each
+    side sees each thing from, and the layer may read parts in them as well (``_learned_here``)."""
     numbered: dict[str, np.ndarray] = {}
-    for name, given in (("across", across), ("image", image)):
+    for name, given in (("across", across), ("image", image), ("zone_image", zone_image)):
         if given is None:
             continue
         numbered[name] = np.asarray(given, dtype=np.int32)
-        if not np.array_equal(np.sort(numbered[name]), np.arange(int(inputs))):
+        if name != "zone_image" and not np.array_equal(np.sort(numbered[name]), np.arange(int(inputs))):
             raise ValueError("a part has no number of its own from the other side or in the image")
     asked = {
         "inputs": np.array(int(inputs)),
         "scale": np.array(float(scale)),
         "seed": np.array(int(seed)),
         "widths": np.asarray(widths, dtype=np.int64),
+        "seconds": np.asarray(seconds, dtype=np.int64),
         "threads": np.array(max(1, int(threads))),
         **numbered,
+        **({"zoned": np.array(int(zoned)), "zoned_at": np.array(int(zoned_at)),
+            "zones_tried": np.asarray(zones_tried, dtype=bool)} if zoned else {}),
     }
     found = _in_a_process_of_its_own(asked, blocks)
     if found is None:
@@ -314,16 +391,18 @@ def learned_a_block_at_a_time(blocks: Callable[[], Iterable[Block]], *, inputs: 
 
         if runtime_profile() is RuntimeProfile.LIVE:
             return None
-        held = [[np.asarray(column) for column in block] for block in blocks()]
-        together = _put_together([block[0].shape for block in held], lambda n, k: held[n][k], int(inputs),
-                                 image is not None)
+        held = [list(block) for block in blocks()]
+        together = _put_together([np.shape(block[0]) for block in held], lambda n, k: held[n][k], int(inputs),
+                                 image is not None, bool(zoned))
         return _learned_here(*together, inputs=inputs, scale=scale, seed=seed, widths=widths, threads=threads,
-                             **numbered)
+                             seconds=seconds, zoned=zoned, zoned_at=zoned_at, zones_tried=zones_tried, **numbered)
     if not bool(found["learned"]):
         return None
     return LearnedJudgement(first=found["first"], first_bias=found["first_bias"], out=found["out"],
                             out_bias=float(found["out_bias"]), held_out_before=float(found["held_out_before"]),
-                            held_out_after=float(found["held_out_after"]), out_across=found.get("out_across"))
+                            held_out_after=float(found["held_out_after"]), out_across=found.get("out_across"),
+                            upper=found.get("upper"), upper_bias=found.get("upper_bias"),
+                            zoned=int(found.get("zoned", 0)), zoned_at=int(found.get("zoned_at", 0)))
 
 
 def _number_of_a_part(inputs: int) -> type[np.signedinteger]:
@@ -331,17 +410,22 @@ def _number_of_a_part(inputs: int) -> type[np.signedinteger]:
 
 
 def _put_together(shapes: Sequence[Sequence[int]], column: Callable[[int, int], np.ndarray], inputs: int,
-                  with_images: bool = False) -> Block:
+                  with_images: bool = False, with_zones: bool = False) -> Block:
     """Every block as one: ``shapes`` the shape of each one's parts, ``column`` of a block's number and which of its
-    arrays is wanted, the last of them only ``with_images``. Room for all of them is made once, and each is read into its place and let go."""
+    arrays is wanted (as ``_BLOCK`` numbers them), what the glance says of the images only ``with_images`` and the zones
+    only ``with_zones``, None in their place otherwise. Room for all of them is made once, and each is read into its
+    place and let go."""
     many, wide = sum(int(shape[0]) for shape in shapes), max((int(shape[1]) for shape in shapes), default=0)
     parts = np.full((many, wide), -1, dtype=_number_of_a_part(inputs))
-    rest = [np.empty(many, dtype=kind) for kind in _KINDS[1:len(_BLOCK) if with_images else len(_BLOCK) - 1]]
+    given = [1, 2, 3, *([4] if with_images else []), *([5] if with_zones else [])]
+    rest: list[np.ndarray | None] = [None] * (len(_BLOCK) - 1)
+    for k in given:
+        rest[k - 1] = np.empty((many, 2) if _BLOCK[k] == "zones" else many, dtype=_KINDS[k])
     at = 0
     for n, (rows, columns) in enumerate(shapes):
         parts[at:at + rows, :columns] = column(n, 0)
-        for k, into in enumerate(rest, start=1):
-            into[at:at + rows] = column(n, k)
+        for k in given:
+            rest[k - 1][at:at + rows] = column(n, k)
         at += int(rows)
     return parts, *rest
 
@@ -356,7 +440,8 @@ def _asked_for(request: IO[bytes], asked: dict[str, np.ndarray], blocks: Iterabl
     with ZipFile(request, "w", ZIP_STORED) as written:
         for n, block in enumerate(blocks):
             for name, column, kind in zip(_BLOCK, block, (number, *_KINDS[1:]), strict=False):
-                add(f"{name}-{n}", np.asarray(column, dtype=kind))
+                if column is not None:
+                    add(f"{name}-{n}", np.asarray(column, dtype=kind))
             shapes.append(np.shape(block[0]))
         for name, array in asked.items():
             add(name, array)
@@ -408,10 +493,15 @@ def _in_a_process_of_its_own(asked: dict[str, np.ndarray],
 
 
 def _learned_here(parts: np.ndarray, glance: np.ndarray, slow: np.ndarray, occasions: np.ndarray,
-                  glance_of_image: np.ndarray | None = None, *, inputs: int, scale: float, seed: int = 0,
-                  widths: tuple[int, ...] = WIDTHS, across: np.ndarray | None = None, threads: int = 1,
-                  image: np.ndarray | None = None) -> LearnedJudgement | None:
-    """``learned_from_slow_ones``, fitted in this process."""
+                  glance_of_image: np.ndarray | None = None, zones: np.ndarray | None = None, *, inputs: int,
+                  scale: float, seed: int = 0, widths: tuple[int, ...] = WIDTHS, across: np.ndarray | None = None,
+                  threads: int = 1, image: np.ndarray | None = None, seconds: tuple[int, ...] = (0,), zoned: int = 0,
+                  zoned_at: int = 0, zone_image: np.ndarray | None = None,
+                  zones_tried: tuple[bool, ...] = (False,)) -> LearnedJudgement | None:
+    """``learned_from_slow_ones``, fitted in this process. ``zones``, where given, is the zone each side sees each
+    thing from, parts numbered below ``zoned`` read in it too through the rows from ``zoned_at`` (``Zoned``); ``inputs``
+    then counts the zones' rows, and ``zones_tried`` says whether a layer is fitted without them, with them, or
+    both. Zones are read by the compiled fit only."""
     if len(parts) < 2:
         return None
     is_held = held_back(occasions, seed)
@@ -420,7 +510,10 @@ def _learned_here(parts: np.ndarray, glance: np.ndarray, slow: np.ndarray, occas
     if not len(held) or not len(fitted_on):
         return None
     rng = np.random.default_rng(seed)
-    parts = np.ascontiguousarray(parts, dtype=np.int16 if int(inputs) <= np.iinfo(np.int16).max else np.int32)
+    # The rows read in zones are numbered inside the fit, from the parts and each side's zone: the parts themselves never
+    # number past them, and two bytes a part held 4.65 million positions and their images in half the room four did.
+    parts = np.ascontiguousarray(parts, dtype=np.int16 if int(inputs if zones is None else zoned_at) <= np.iinfo(
+        np.int16).max else np.int32)
     glance = np.asarray(glance, dtype=np.float32)
     target = np.empty(len(parts), dtype=np.float32)
     for at in range(0, len(parts), 1 << 20):
@@ -435,12 +528,33 @@ def _learned_here(parts: np.ndarray, glance: np.ndarray, slow: np.ndarray, occas
         fitted_on = np.concatenate([fitted_on, fitted_on + len(parts)])
         parts = np.concatenate([parts, np.append(image, -1)[parts].astype(parts.dtype)])
         glance, target = np.concatenate([glance, glance_of_image]), np.concatenate([target, target])
-    for hidden in widths:
+    # A second layer and zones are fitted compiled only; in numpy each width is tried with one layer and none.
+    with_zones = zones is not None and compiled is not None
+    tried_as = [(hidden, second, in_zones) for in_zones in (zones_tried if with_zones else (False,))
+                for second in (seconds if compiled is not None else (0,)) for hidden in widths]
+    zones_read = None if not with_zones else Zoned(zones, int(zoned), int(zoned_at), 0, zone_image,
+                                                   ZONES_PULLED * pull)
+    best_in_zones = False
+    for hidden, second, in_zones in tried_as:
+        # Without zones a layer has none of their rows, and its parts' numbers from the other side and in the image are
+        # those of the parts alone.
+        here = int(inputs) if in_zones or zones is None else int(zoned_at)
         if compiled is not None:
-            tried = _fit_compiled(compiled, parts, glance, target, scale, fitted_on, held, inputs, hidden, rng, across,
-                                  threads, image, glance_of_image, pull)
+            try:
+                tried = _fit_compiled(compiled, parts, glance, target, scale, fitted_on, held, here, hidden, rng,
+                                      None if across is None else across[:here], threads,
+                                      None if image is None else image[:here], glance_of_image, pull, second,
+                                      zones_read if in_zones else None)
+            except TypeError:
+                # A build of her search from before second layers or zones: it fits neither, and so none is kept that
+                # it cannot read.
+                if not (second or in_zones):
+                    raise
+                logger.info("her search as it is built fits no second layer or zones")
+                continue
         else:
-            tried = _fit(parts, glance, target, scale, fitted_on, held, inputs, hidden, rng, across, pull)
+            tried = _fit(parts, glance, target, scale, fitted_on, held, here, hidden, rng,
+                         None if across is None else across[:here], pull)
         if best is not None and tried[0] >= best[0]:
             # A wider layer that foretells no better is not kept. It may be chance, so the compiled fit, seconds a width,
             # goes on to them all: on 325,480 of her positions (12 December 2026) layers 8 to 128 wide missed 0.0230,
@@ -449,15 +563,21 @@ def _learned_here(parts: np.ndarray, glance: np.ndarray, slow: np.ndarray, occas
             if compiled is None:
                 break
             continue
-        best = tried
+        best, best_in_zones = tried, in_zones
     if best is None or not best[0] < before:
         return None
     w = best[1]
     hidden = w[0].shape[1]
-    # Kept in the judgement's units: the first layer and its bias scaled up, so the layer's output needs no scaling.
+    zoned_as = {"zoned": int(zoned), "zoned_at": int(zoned_at)} if best_in_zones else {}
+    # Kept in the judgement's units: the first layer and its bias scaled up, so the layer's output needs no scaling. The
+    # units are cut at nought, so a second layer's bias is scaled up as the first's is, and its weights are not.
+    if len(w) > 4:
+        return LearnedJudgement(first=w[0] * UNIT, first_bias=w[1] * UNIT, out=w[2].copy(), out_bias=float(w[3][0] * UNIT),
+                                held_out_before=before, held_out_after=float(best[0]), upper=w[4].copy(),
+                                upper_bias=w[5] * UNIT, **zoned_as)
     return LearnedJudgement(first=w[0] * UNIT, first_bias=w[1] * UNIT, out=w[2][:hidden].copy(),
                             out_bias=float(w[3][0] * UNIT), held_out_before=before, held_out_after=float(best[0]),
-                            out_across=None if across is None else w[2][hidden:].copy())
+                            out_across=None if across is None else w[2][hidden:].copy(), **zoned_as)
 
 
 def _answer_one() -> int:
@@ -465,13 +585,17 @@ def _answer_one() -> int:
     if hasattr(os, "nice"):
         os.nice(10)
     with np.load(sys.stdin.buffer, allow_pickle=False) as asked:
+        zoned = "zoned" in asked.files
         together = _put_together(asked["shapes"].tolist(), lambda n, k: asked[f"{_BLOCK[k]}-{n}"],
-                                 int(asked["inputs"]), "image" in asked.files)
+                                 int(asked["inputs"]), "image" in asked.files, zoned)
+        zones_as = {"zoned": int(asked["zoned"]), "zoned_at": int(asked["zoned_at"]),
+                    "zones_tried": tuple(bool(z) for z in asked["zones_tried"])} if zoned else {}
         learned = _learned_here(*together,
                                 inputs=int(asked["inputs"]), scale=float(asked["scale"]), seed=int(asked["seed"]),
                                 widths=tuple(int(w) for w in asked["widths"]),
-                                **{name: asked[name] for name in ("across", "image") if name in asked.files},
-                                threads=int(asked["threads"]))
+                                seconds=tuple(int(k) for k in asked["seconds"]) if "seconds" in asked.files else (0,),
+                                **{name: asked[name] for name in ("across", "image", "zone_image") if name in asked.files},
+                                threads=int(asked["threads"]), **zones_as)
     if learned is None:
         np.savez(sys.stdout.buffer, learned=np.array(False))
     else:
@@ -480,6 +604,8 @@ def _answer_one() -> int:
             out=learned.out, out_bias=np.array(learned.out_bias),
             held_out_before=np.array(learned.held_out_before), held_out_after=np.array(learned.held_out_after),
             **({} if learned.out_across is None else {"out_across": learned.out_across}),
+            **({} if learned.upper is None else {"upper": learned.upper, "upper_bias": learned.upper_bias}),
+            **({"zoned": np.array(learned.zoned), "zoned_at": np.array(learned.zoned_at)} if learned.zoned else {}),
         )
     sys.stdout.buffer.flush()
     return 0

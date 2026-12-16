@@ -64,6 +64,7 @@ from core.agency.what_a_kind_is_worth import (
     calibrated_scale,
     learned_together_from,
     side_by_side,
+    zones_where_royal_pieces_stand,
 )
 from core.agency.what_pieces_say_alone import PiecesAlone, the_same_in_a_mirror
 from core.agency.where_her_results_vary import LOWEST, Ladder
@@ -93,6 +94,13 @@ FIT_AT_LEAST = 18_700
 #: number of positions (0.681 +- 0.020 and 0.674 +- 0.022 a game against the judgement she kept); at the same time a
 #: move, where the wider one sees fewer, it gained no more against the examiner (0.113 +- 0.046 and 0.135 +- 0.048).
 WIDTHS_TAUGHT = (8, 16, 32, 64, 128)
+#: The sizes of a second hidden layer tried at each width, nought for none. MEASURED 15 December 2026 on 4.65 million of
+#: her positions, three starts each, a layer 128 wide missed 0.009181 of what was held back alone, 0.008818 with a
+#: second of 16 units (every start lower) and 0.008920 with one of 32. In her matches against the same layer without
+#: it, the second of 16 won 0.533 +- 0.026 a game at the same number of positions, but read 12.5% more slowly, and at
+#: as many fewer positions it won 0.462 +- 0.026 (288 games each). So none is tried.
+SECONDS_TAUGHT = (0,)
+
 #: How many held-back positions of each judge's the layers learned are held against, to say which of them foretells the
 #: judges best: the mean of as many errors is known to about a hundredth of itself.
 HELD_AGAINST_AT_MOST = 40_000
@@ -842,11 +850,15 @@ def _fitted(better: ABetterOne, family: Family, weights: Weights, *, seed: int, 
 
     It is learned over what the pieces say alone, and from each position's image as well where her rules are the same in
     a mirror (core/agency/what_pieces_say_alone.py), with no layer narrower than the one she keeps: what she is taught
-    by only grows, and the more of it, the wider the layer that foretold best (``WIDTHS_TAUGHT``)."""
+    by only grows, and the more of it, the wider the layer that foretold best (``WIDTHS_TAUGHT``). So too a second
+    layer (``SECONDS_TAUGHT``): once she keeps one, none smaller is tried."""
     store, learning = better.taught, better.learning
     alone = PiecesAlone.of(weights, store.kinds, family)
     kept = min(int((weights.learned or {}).get("hidden") or 0), WIDTHS_TAUGHT[-1])
     widths = tuple(width for width in WIDTHS_TAUGHT if width >= kept)
+    kept_above = min(len((weights.learned or {}).get("upper_bias") or ()), SECONDS_TAUGHT[-1])
+    seconds = tuple(second for second in SECONDS_TAUGHT if second >= kept_above)
+    royal = [k for k, letter in enumerate(store.kinds) if family.kind(letter).royal]
     scale = float(np.median(store.scales)) if store.scales else 0.0
     fitted, told, did["fitted"] = {}, {}, {}
     for teacher in learning.teachers:
@@ -855,9 +867,12 @@ def _fitted(better: ABetterOne, family: Family, weights: Weights, *, seed: int, 
         told[teacher] = by, np.concatenate(games) if games else np.zeros(0, dtype=np.int64)
         found = None
         if scale > 0.0 and games:
+            zone_of = zones_where_royal_pieces_stand(by, squares=store.squares, columns=store.columns, royal=royal,
+                                                     mirrored=the_same_in_a_mirror(family))
             found = learned_together_from(by, kinds=store.kinds, squares=store.squares, columns=store.columns,
                                           scale=scale, seed=seed, widths=widths, threads=threads, alone=alone,
-                                          mirrored=the_same_in_a_mirror(family))
+                                          mirrored=the_same_in_a_mirror(family), seconds=seconds,
+                                          royal=[store.kinds[k] for k in royal], zone_of=zone_of, around=False)
         did["fitted"][teacher] = None if found is None else {
             "positions": len(told[teacher][1]), "hidden": int(found.layer.first.shape[1]),
             "held_out": [round(found.layer.held_out_before, 6), round(found.layer.held_out_after, 6)]}

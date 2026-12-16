@@ -154,6 +154,15 @@ class Together:
     across: np.ndarray
     #: Whether the first look it was learned over is the pieces' alone (core/agency/what_pieces_say_alone.py).
     by_pieces_alone: bool = False
+    #: Where each side's pieces are also read in the zone its royal piece stands in: the zone of each square in the
+    #: side's own frame, and one more for a side with no royal piece or more than one (``zones_seen``); and the kinds,
+    #: by their number here, that are royal.
+    zones: np.ndarray | None = None
+    royal: tuple[int, ...] = ()
+    #: Where it also weighs how many of each kind each side has: the first of those rows, and how many numbers each kind
+    #: and side is read by, the last for that number and more (``kinds_counted``). Nought where it does not.
+    kinds_counted_at: int = 0
+    counted_up_to: int = 0
 
     def as_weights(self) -> dict[str, Any]:
         """As her compiled search reads it, and as she keeps it."""
@@ -170,8 +179,28 @@ class Together:
                "held_out": [round(learned.held_out_before, 6), round(learned.held_out_after, 6)]}
         if learned.out_across is not None:
             out["across"] = [round(float(x), 5) for x in learned.out_across]
+        if getattr(learned, "upper", None) is not None:
+            # A second hidden layer: a row into it for each unit of the first as each side sees the position.
+            out["upper"] = np.round(np.asarray(learned.upper, dtype=np.float64), 5).tolist()
+            out["upper_bias"] = [round(float(x), 3) for x in learned.upper_bias]
         if self.by_pieces_alone:
             out["by_pieces_alone"] = True
+        if self.zones is not None and learned.zoned:
+            # Per zone, the rows it adds to each kind's, its own and the other side's: only those that add anything,
+            # kept small (core/agency/rows_read_in_zones.py).
+            from core.agency.rows_read_in_zones import rows_kept
+
+            out["zones"] = [int(z) for z in self.zones]
+            out["zoned"] = rows_kept(rows[learned.zoned_at:].reshape(-1, learned.zoned, rows.shape[1]), self.kinds,
+                                     squares=self.squares)
+        if self.counted_up_to:
+            # Per kind, a row for each number of it the viewing side has, and the same for the other side's.
+            def counted(theirs: int) -> dict[str, list[list[float]]]:
+                at = lambda k: self.kinds_counted_at + (k * 2 + theirs) * self.counted_up_to  # noqa: E731
+                return {letter: _to_three_places(rows[at(k):at(k) + self.counted_up_to])
+                        for k, letter in enumerate(self.kinds)}
+
+            out["counted_own"], out["counted_theirs"] = counted(0), counted(1)
         if self.around:
             # Per kind, its pieces' rows by (theirs, whose royal, steps away): 4 * span rows each.
             at, each = counted_at + self.squares + 1, 4 * self.around
@@ -183,12 +212,118 @@ class Together:
         """What it adds to the first look of each position given by its pieces (``side_by_side``), where the layer
         weighs no more than which pieces stand where and how many."""
         counted = np.minimum((pieces >= 0).sum(axis=1), self.squares) + len(self.kinds) * 2 * self.squares
-        return self.layer.of(np.concatenate([pieces.astype(np.int32), counted[:, None].astype(np.int32)], axis=1),
-                             self.across)
+        zones = None if self.zones is None else zones_seen(pieces, squares=self.squares, columns=self.columns,
+                                                           royal=self.royal, zone_of=self.zones)
+        parts = [pieces.astype(np.int32), counted[:, None].astype(np.int32)]
+        if self.counted_up_to:
+            parts.append(kinds_counted(pieces, len(self.kinds), self.squares, self.kinds_counted_at,
+                                       self.counted_up_to).astype(np.int32))
+        return self.layer.of(np.concatenate(parts, axis=1), self.across, zones)
+
+
+def each_kind_counted(pieces: np.ndarray, kinds: int, squares: int) -> np.ndarray:
+    """How many pieces of each kind each side has in each position given by its pieces (``side_by_side``): a column for
+    each kind as the side to move has it, then as the other side has it, in the order the pieces are numbered."""
+    group = np.where(pieces >= 0, pieces // squares, -1)
+    return np.stack([(group == g).sum(axis=1) for g in range(2 * kinds)], axis=1)
+
+
+def kinds_counted(pieces: np.ndarray, kinds: int, squares: int, at: int, up_to: int) -> np.ndarray:
+    """For each position, the part for how many of each kind each side has: a part from ``at`` for each kind and side,
+    ``up_to`` numbers each, the last for that number and more."""
+    return at + np.arange(2 * kinds) * up_to + np.minimum(each_kind_counted(pieces, kinds, squares), up_to - 1)
+
+
+def zones_seen(pieces: np.ndarray, *, squares: int, columns: int, royal: Sequence[int],
+               zone_of: np.ndarray) -> np.ndarray:
+    """The zone each side sees each position from, given by its pieces as the side to move sees them (``side_by_side``):
+    a row a position, the mover's column first. A side's zone is that of the square, in its own frame, of its one
+    piece of a ``royal`` kind (by number), and ``zone_of[squares]`` where it has none of them or more than one."""
+    pieces = np.asarray(pieces)
+    have = pieces >= 0
+    numbered = np.where(have, pieces, 0).astype(np.int64)
+    kind, theirs, square = numbered // (2 * squares), (numbered // squares) % 2, numbered % squares
+    is_royal = have & np.isin(kind, np.asarray(royal, dtype=np.int64))
+    rows = squares // max(1, columns)
+    zones = np.empty((len(pieces), 2), dtype=np.uint8)
+    for side in (0, 1):
+        mine = is_royal & (theirs == side)
+        at = square[np.arange(len(pieces)), mine.argmax(axis=1)] if pieces.shape[1] else np.zeros(len(pieces), int)
+        if side == 1:
+            # The other side's own frame: its back row is the mover's far row.
+            at = (rows - 1 - at // columns) * columns + at % columns
+        zones[:, side] = np.where(mine.sum(axis=1) == 1, np.asarray(zone_of)[at], zone_of[squares])
+    return zones
+
+
+def zones_where_royal_pieces_stand(some: Callable[[], Iterable[tuple[np.ndarray, ...]]], *, squares: int, columns: int,
+                                   royal: Sequence[int], mirrored: bool = False) -> np.ndarray | None:
+    """Zones for ``zones_seen``, of where each side's royal piece stood in the positions ``some`` gives (``side_by_side``
+    pieces first in each): a zone for each square of a side's own frame a royal piece stood on, and one more for every
+    other square and for a side with no one royal piece. Where ``mirrored``, a square whose image in the mirror was
+    stood on has a zone of its own as well, so that the mirror takes the zones whole onto one another. None where there
+    are no ``royal`` kinds, no columns, or no royal piece stood anywhere, or where there would be more zones than one
+    byte numbers.
+
+    MEASURED 15 December 2026 on 4.65 million of her positions, a layer 128 wide read in a zone for each square missed
+    0.008423 of what was held back, in twelve bands 0.008682, and in none 0.009184. Against the layer read in none, each
+    given as many positions as it searches in the same time (27,714 and 30,000), the one read in a zone for each square
+    won 0.547 +- 0.015 a game (864 games)."""
+    if not royal or not columns:
+        return None
+    stood, every = np.zeros(squares + 1, dtype=np.int64), np.append(np.arange(squares), squares)
+    for pieces, *_rest in some():
+        zones = zones_seen(pieces, squares=squares, columns=columns, royal=royal, zone_of=every)
+        stood += np.bincount(zones.ravel(), minlength=squares + 1)
+    on = stood[:squares] > 0
+    if not on.any():
+        return None
+    if mirrored:
+        row, column = np.divmod(np.arange(squares), columns)
+        on |= on[row * columns + columns - 1 - column]
+    if int(on.sum()) + 1 > np.iinfo(np.uint8).max + 1:
+        return None
+    beyond = int(on.sum())
+    return np.append(np.where(on, np.cumsum(on) - 1, beyond), beyond).astype(np.uint8)
+
+
+def _zones_read(zone_of: np.ndarray | None, royal: Sequence[int], *, squares: int, columns: int,
+                mirrored: bool) -> tuple[np.ndarray, int, np.ndarray | None] | None:
+    """The zones a fit may read each side's pieces in (``zone_of``, as ``zones_seen`` takes it), how many there are, and,
+    ``mirrored``, the zone each one is in the mirror; None where there are no zones to read: no ``royal`` kinds, no
+    columns, or zones that the mirror does not take whole onto one another."""
+    if zone_of is None or not royal or not columns:
+        return None
+    zone_of = np.asarray(zone_of, dtype=np.uint8)
+    if zone_of.shape != (squares + 1,):
+        raise ValueError("a zone for each square and one more is wanted")
+    count = int(zone_of.max()) + 1
+    if not mirrored:
+        return zone_of, count, None
+    row, column = np.divmod(np.arange(squares), columns)
+    seen = zone_of[row * columns + columns - 1 - column]
+    image = np.full(count, -1, dtype=np.int32)
+    image[zone_of[squares]] = zone_of[squares]
+    for zone, there in zip(zone_of[:squares], seen, strict=True):
+        if image[zone] not in (-1, there):
+            logger.info("the zones are not taken whole onto one another in a mirror, so none is read")
+            return None
+        image[zone] = there
+    return zone_of, count, np.where(image < 0, np.arange(count), image).astype(np.int32)
 
 
 def _to_three_places(rows: np.ndarray) -> list[Any]:
     return np.round(np.asarray(rows, dtype=np.float64), 3).tolist()
+
+
+def from_the_other_side_counted(kinds: int, squares: int, columns: int, up_to: int) -> np.ndarray:
+    """``_from_the_other_side`` with no rows around the royal pieces, then the parts for how many of each kind each side
+    has, read ``up_to`` numbers each (``kinds_counted``): how many of a kind the side to move has is, from the other side,
+    how many the side not to move has."""
+    side_kind = np.arange(2 * kinds)
+    return np.concatenate([_from_the_other_side(kinds, squares, columns, None),
+                           (kinds * 2 * squares + squares + 1 + (side_kind ^ 1)[:, None] * up_to
+                            + np.arange(up_to)).reshape(-1)]).astype(np.int32)
 
 
 def _from_the_other_side(kinds: int, squares: int, columns: int, around: int | None) -> np.ndarray:
@@ -224,11 +359,18 @@ def learned_together(pieces: np.ndarray, glance: np.ndarray, slow: np.ndarray, g
 def learned_together_from(some: Callable[[], Iterable[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]], *,
                           kinds: Sequence[str], squares: int, columns: int, scale: float, seed: int = 0,
                           royal: Sequence[str] = (), widths: tuple[int, ...] | None = None, threads: int = 1,
-                          alone: PiecesAlone | None = None, mirrored: bool = False) -> Together | None:
+                          alone: PiecesAlone | None = None, mirrored: bool = False,
+                          seconds: tuple[int, ...] = (0,), zone_of: np.ndarray | None = None,
+                          around: bool = True) -> Together | None:
     """``learned_together``, of positions given some at a time, as ``learned_a_block_at_a_time`` takes them: ``some``
     goes through all of them from the first, as often as it is called. ``alone``, where given, is the first look it is
     learned over in place of each position's own: what the pieces say by themselves. Then, ``mirrored``, each position
-    also teaches as it stands in a mirror (core/agency/what_pieces_say_alone.py)."""
+    also teaches as it stands in a mirror (core/agency/what_pieces_say_alone.py). ``seconds`` are the sizes of a second
+    hidden layer tried at each width, nought for none. ``zone_of``, where her rules hold some kinds ``royal``, is the
+    zone of each square in a side's own frame and one more (``zones_seen``): a layer that also reads each side's pieces
+    in the zone its royal piece stands in is then fitted beside one that does not, and kept where it foretells better.
+    ``around`` says whether one that weighs how far each piece stands from the royal pieces is fitted too
+    (``learned_together``)."""
     from core.agency.standing_to_what_is_kept_safe import span, with_standing_parts
     from core.cognition.a_quick_judgement_from_slow_ones import WIDTHS, learned_a_block_at_a_time
 
@@ -238,30 +380,61 @@ def learned_together_from(some: Callable[[], Iterable[tuple[np.ndarray, np.ndarr
     # leaves of her first look's error on positions held back, 0.700 without it and 0.687 with it.
     counted_at = len(kinds) * 2 * squares
     around_at = counted_at + squares + 1
+    # How many of each kind each side has, read as parts after those: what two of a kind are worth together beside each
+    # alone, which a part for each piece where it stands cannot say. A row for each number up to the most of one kind any
+    # side has in what she learns from. Measured 15 December 2026 on her gathered positions, the program at 1,500
+    # thousand positions a look teaching, a layer 128 wide: what it missed of positions held back, 0.020292 without and
+    # 0.015115 with on 200,000, and 0.013304 and 0.011742 on a million.
+    up_to = 1 + max((int(each_kind_counted(pieces, len(kinds), squares).max(initial=0)) for pieces, *_ in some()),
+                    default=0)
+    zoned_at = around_at + 2 * len(kinds) * up_to
 
     def counted(pieces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         piece_counts = (pieces >= 0).sum(axis=1)
-        parts = np.full((len(pieces), pieces.shape[1] + 1), -1, dtype=np.int16 if around_at < 1 << 15 else np.int32)
+        parts = np.full((len(pieces), pieces.shape[1] + 1), -1, dtype=np.int16 if zoned_at < 1 << 15 else np.int32)
         parts[:, :-1] = pieces
         parts[np.arange(len(pieces)), piece_counts] = counted_at + np.minimum(piece_counts, squares)
         return parts, piece_counts
 
-    image = each_part_in_a_mirror(len(kinds), squares, columns) if alone is not None and mirrored else None
+    def with_kinds_counted(pieces: np.ndarray) -> np.ndarray:
+        parts = counted(pieces)[0]
+        return np.concatenate([parts, kinds_counted(pieces, len(kinds), squares, around_at, up_to).astype(parts.dtype)],
+                              axis=1)
 
-    def blocks() -> Iterator[tuple[np.ndarray, ...]]:
+    image = each_part_in_a_mirror(len(kinds), squares, columns) if alone is not None and mirrored else None
+    slots = [k for k, letter in enumerate(kinds) if letter in set(royal)]
+    zones = _zones_read(zone_of, slots, squares=squares, columns=columns, mirrored=image is not None)
+
+    def blocks() -> Iterator[tuple[np.ndarray | None, ...]]:
         for pieces, glance, slow, games in some():
             if alone is not None:
                 glance = alone.look(pieces)
             # The number -1 of no piece is none in the mirror either.
-            seen = () if image is None else (alone.look(np.append(image, -1)[pieces]),)
-            yield counted(pieces)[0], glance, slow, games, *seen
+            seen: list[np.ndarray | None] = [] if image is None else [alone.look(np.append(image, -1)[pieces])]
+            if zones is not None:
+                seen = (seen or [None]) + [zones_seen(pieces, squares=squares, columns=columns, royal=slots,
+                                                      zone_of=zones[0])]
+            yield with_kinds_counted(pieces), glance, slow, games, *seen
 
-    across = _from_the_other_side(len(kinds), squares, columns, None)
-    learned = learned_a_block_at_a_time(blocks, inputs=around_at, scale=scale, seed=seed, widths=widths, across=across,
-                                        threads=threads, image=image)
-    found = None if learned is None else Together(learned, kinds, squares, columns, None, across, alone is not None)
-    slots = [k for k, letter in enumerate(kinds) if letter in set(royal)]
-    if not slots or not columns:
+    # How many of each kind each side has is the same in the mirror.
+    across = from_the_other_side_counted(len(kinds), squares, columns, up_to)
+    # The zones' rows come after every other, the same from the other side and in the mirror: what moves a part
+    # there is the zone it is read in.
+    inputs = zoned_at + (0 if zones is None else zones[1] * counted_at)
+    rest = np.arange(zoned_at, inputs)
+    learned = learned_a_block_at_a_time(
+        blocks, inputs=inputs, scale=scale, seed=seed, widths=widths, across=np.concatenate([across, rest]),
+        threads=threads, image=None if image is None else np.concatenate([image, np.arange(around_at, inputs)]),
+        seconds=seconds, **({} if zones is None else {"zoned": counted_at, "zoned_at": zoned_at,
+                                                      "zone_image": zones[2], "zones_tried": (False, True)}))
+    found = None if learned is None else Together(
+        learned, kinds, squares, columns, None, across, alone is not None,
+        **({"zones": zones[0], "royal": tuple(slots)} if zones is not None and learned.zoned else {}),
+        kinds_counted_at=around_at, counted_up_to=up_to)
+    if found is not None and zones is not None:
+        logger.info("each side's pieces read in the zone its royal piece stands in as well: %s",
+                    "kept, as it foretells her longer look better" if learned.zoned else "not kept")
+    if not around or not slots or not columns:
         return found
     each = span(squares // columns, columns)
 

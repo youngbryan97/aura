@@ -7,9 +7,17 @@
 //! there is given, its parts go through the same rows of weights a second time under those numbers, into hidden units
 //! of the other side's own, and the output weighs each side's units apart.
 //!
+//! And each side may see a thing from one of a few zones, given for each thing: a position from where the side's royal
+//! piece stands, say. Its parts below a number then go through a row of their own for that zone as well, which starts
+//! at nothing and is pulled back to it apart from the rest, so that it comes to hold only what the zone adds.
+//!
 //! And a thing may have an image, of which what is judged of it holds as well: a position in a mirror, where the rules
 //! are the same in one. Where the number each part has in the image is given, a thing numbered past the last is the
 //! image of the one that many before it, so that fitting on both takes no more room than one.
+//!
+//! And there may be a second hidden layer, between the first's units, both sides' together, and the output: what the
+//! first layer's units say may then count for more or less as other units stand, where with one layer each counts for
+//! the same whatever the rest say.
 //!
 //! The things of one step are shared among threads. Each adds up what its own things ask of the weights; then each
 //! takes a share of the weights, sums what every thread asked of it, and moves it.
@@ -50,6 +58,14 @@ struct Things<'a, P: Number> {
     /// The number each part has as the other side sees it; none where a thing is seen from one side.
     across: &'a [i32],
     sides: usize,
+    /// Per thing, the zone each side sees it from, side after side; none where things are not seen in zones.
+    zones: &'a [u8],
+    /// Parts numbered below ``zoned`` are read in their side's zone as well: part ``p`` in zone ``z`` is the row
+    /// numbered ``zoned_at + z * zoned + p``.
+    zoned: usize,
+    zoned_at: usize,
+    /// Each zone's number in the thing's image; none where things have no image or no zones.
+    zone_image: &'a [i32],
     /// The number each part has in the thing's image, and what the glance says of each image; none where things have
     /// none.
     image: &'a [i32],
@@ -60,22 +76,49 @@ struct Things<'a, P: Number> {
     unit: f32,
     inputs: usize,
     hidden: usize,
+    /// How many units the second hidden layer has; none where there is one layer.
+    second: usize,
 }
 
 impl<P: Number> Things<'_, P> {
     /// How many weights: a row of ``hidden`` for each part there can be, the layer's bias, its output's weights for
-    /// each side, and its output's bias.
+    /// each side, and its output's bias. With a second layer, each side's units' weights into it and its bias stand in
+    /// place of the first's output weights, and the output weighs the second's units.
     fn weights(&self) -> usize {
-        (self.inputs + 1 + self.sides) * self.hidden + 1
+        if self.second == 0 {
+            return (self.inputs + 1 + self.sides) * self.hidden + 1;
+        }
+        (self.inputs + 1) * self.hidden + self.upper() + 2 * self.second + 1
+    }
+
+    /// How many weights lead into the second layer: one from each side's each unit to each of its units.
+    fn upper(&self) -> usize {
+        self.sides * self.hidden * self.second
+    }
+
+    /// Which weights are the rows read in zones: from the first zone's first row to the end of the parts' rows.
+    fn zoned_rows(&self) -> (usize, usize) {
+        if self.zones.is_empty() { (0, 0) } else { (self.zoned_at * self.hidden, self.inputs * self.hidden) }
+    }
+
+    /// Scratch room a thing's reading needs: each side's units, and the second layer's.
+    fn room(&self) -> usize {
+        self.sides * self.hidden + self.second
     }
 
     /// The parts of thing ``n`` as ``side`` sees them.
     fn seen(&self, n: usize, side: usize) -> impl Iterator<Item = usize> + '_ {
         let (n, imaged) = if n < self.glance.len() { (n, false) } else { (n - self.glance.len(), true) };
+        let zone = (!self.zones.is_empty()).then(|| {
+            let z = self.zones[n * self.sides + side] as usize;
+            if imaged { self.zone_image[z] as usize } else { z }
+        });
         let here = self.parts[n * self.width..(n + 1) * self.width].iter().map(|p| p.part()).filter(|&p| p >= 0);
-        here.map(move |p| {
+        here.flat_map(move |p| {
             let p = if imaged { self.image[p as usize] as usize } else { p as usize };
-            if side == 0 { p } else { self.across[p] as usize }
+            let p = if side == 0 { p } else { self.across[p] as usize };
+            let also = zone.filter(|_| p < self.zoned).map(|z| self.zoned_at + z * self.zoned + p);
+            std::iter::once(p).chain(also)
         })
     }
 
@@ -99,9 +142,28 @@ impl<P: Number> Things<'_, P> {
                     *x += r;
                 }
             }
-            let at = (self.inputs + 1 + side) * h;
-            for (x, o) in units.iter().zip(&w[at..at + h]) {
-                added += x.max(0.0) * o;
+            if self.second == 0 {
+                let at = (self.inputs + 1 + side) * h;
+                for (x, o) in units.iter().zip(&w[at..at + h]) {
+                    added += x.max(0.0) * o;
+                }
+            }
+        }
+        if self.second > 0 {
+            let (k2, into) = (self.second, (self.inputs + 1) * h);
+            let (first, upper) = inner.split_at_mut(self.sides * h);
+            let upper = &mut upper[..k2];
+            upper.copy_from_slice(&w[into + self.upper()..into + self.upper() + k2]);
+            for (j, x) in first.iter().enumerate() {
+                if *x > 0.0 {
+                    for (u, r) in upper.iter_mut().zip(&w[into + j * k2..into + (j + 1) * k2]) {
+                        *u += x * r;
+                    }
+                }
+            }
+            let out = into + self.upper() + k2;
+            for (u, o) in upper.iter().zip(&w[out..out + k2]) {
+                added += u.max(0.0) * o;
             }
         }
         1.0 / (1.0 + (-(self.told(n).0 + added * self.unit) / self.scale).exp())
@@ -113,21 +175,53 @@ impl<P: Number> Things<'_, P> {
         let p = self.read(w, n, inner);
         let g = 2.0 * (p - self.told(n).1) * p * (1.0 - p) / self.scale * self.unit / things as f32;
         grad[self.weights() - 1] += g;
+        let k2 = self.second;
+        let into = (self.inputs + 1) * h;
+        if k2 > 0 {
+            // What each of the second layer's units is asked to move by, after its own weights out are.
+            let out = into + self.upper() + k2;
+            let upper = &inner[self.sides * h..self.sides * h + k2];
+            let below = &mut back[h..h + k2];
+            for k in 0..k2 {
+                below[k] = if upper[k] > 0.0 { g * w[out + k] } else { 0.0 };
+                grad[out + k] += upper[k].max(0.0) * g;
+                grad[into + self.upper() + k] += below[k];
+            }
+        }
         for side in 0..self.sides {
             let units = &inner[side * h..(side + 1) * h];
-            let at = (self.inputs + 1 + side) * h;
-            let out = &w[at..at + h];
-            for j in 0..h {
-                back[j] = if units[j] > 0.0 { g * out[j] } else { 0.0 };
+            if k2 == 0 {
+                let at = (self.inputs + 1 + side) * h;
+                let out = &w[at..at + h];
+                for j in 0..h {
+                    back[j] = if units[j] > 0.0 { g * out[j] } else { 0.0 };
+                }
+                for (a, x) in grad[at..at + h].iter_mut().zip(units) {
+                    *a += x.max(0.0) * g;
+                }
+            } else {
+                let (back, below) = back.split_at_mut(h);
+                let below = &below[..k2];
+                for j in 0..h {
+                    let row = into + (side * h + j) * k2;
+                    if units[j] > 0.0 {
+                        let mut asked = 0.0;
+                        for (k, d) in below.iter().enumerate() {
+                            asked += w[row + k] * d;
+                            grad[row + k] += units[j] * d;
+                        }
+                        back[j] = asked;
+                    } else {
+                        back[j] = 0.0;
+                    }
+                }
             }
-            for (a, x) in grad[at..at + h].iter_mut().zip(units) {
-                *a += x.max(0.0) * g;
-            }
-            for (a, b) in grad[self.inputs * h..(self.inputs + 1) * h].iter_mut().zip(back.iter()) {
+            let back = &back[..h];
+            for (a, b) in grad[self.inputs * h..(self.inputs + 1) * h].iter_mut().zip(back) {
                 *a += b;
             }
             for p in self.seen(n, side) {
-                for (a, b) in grad[p * h..(p + 1) * h].iter_mut().zip(back.iter()) {
+                for (a, b) in grad[p * h..(p + 1) * h].iter_mut().zip(back) {
                     *a += b;
                 }
             }
@@ -142,7 +236,7 @@ impl<P: Number> Things<'_, P> {
                 .chunks(each)
                 .map(|share| {
                     scope.spawn(move || {
-                        let mut inner = vec![0f32; self.sides * self.hidden];
+                        let mut inner = vec![0f32; self.room()];
                         let mut sum = 0f64;
                         for &n in share {
                             let e = (self.read(w, n as usize, &mut inner) - self.told(n as usize).1) as f64;
@@ -188,7 +282,17 @@ struct Fit {
 
 impl Fit {
     /// One pass over ``order``, ``batch`` things a step, each step of size ``rate``.
-    fn pass<P: Number>(&mut self, things: &Things<'_, P>, order: &[i32], batch: usize, rate: f32, pull: f32) {
+    ///
+    /// Every weight moves at every step, the rows read in zones too, though a step's things read few of them: what
+    /// keeps a zone's rows small is their pull in the steps nothing reads them. MEASURED 15 December 2026 on a million
+    /// of her positions, 64 zones, the error on positions held back was 0.013304 read in none and 0.013028 so; moving a
+    /// zone's row only in the steps something read it, 0.013269; and so, but first moving it as its momentum would
+    /// have in the steps between, 0.013384. With no pull on the zones' rows, moving every row and moving them as their
+    /// momentum would came to 0.016747 and 0.016899. Moving only the rows read saved a fifth of the time a pass, 8.4
+    /// seconds to 10.1 run side by side.
+    fn pass<P: Number>(&mut self, things: &Things<'_, P>, order: &[i32], batch: usize, rate: f32, pull: f32,
+                       zoned: (usize, usize), (zone_pull, zone_every, zone_rate): (f32, usize, f32)) {
+        let zone_every = zone_every.max(1);
         let threads = self.asked.len();
         let count = self.weights.len();
         let each = count.div_ceil(threads);
@@ -201,7 +305,7 @@ impl Fit {
             for t in 0..threads {
                 let (together, asked) = (&together, &asked);
                 scope.spawn(move || {
-                    let (mut inner, mut back) = (vec![0f32; things.sides * things.hidden], vec![0f32; things.hidden]);
+                    let (mut inner, mut back) = (vec![0f32; things.room()], vec![0f32; things.hidden + things.second]);
                     let (from, to) = ((t * each).min(count), ((t + 1) * each).min(count));
                     for (n, step) in order.chunks(batch).enumerate() {
                         let mine = step.len().div_ceil(threads);
@@ -214,25 +318,42 @@ impl Fit {
                             }
                         }
                         together.wait();
-                        // SAFETY: every thread writes only its own share of the weights, the moments and the sums.
-                        let (w, m, v) = unsafe { (w.share(from, to), m.share(from, to), v.share(from, to)) };
-                        let at = (before + n as i32 + 1).min(1 << 20);
-                        let (a, b) = (1.0 - FIRST_DECAY.powi(at), 1.0 - SECOND_DECAY.powi(at));
-                        let (first, rest) = asked.split_first().expect("at least one thread");
-                        let sum = unsafe { first.share(from, to) };
-                        for other in rest {
-                            let other = unsafe { other.share(from, to) };
-                            for (s, o) in sum.iter_mut().zip(other.iter_mut()) {
-                                *s += *o;
-                                *o = 0.0;
+                        let step_at = before as usize + n + 1;
+                        // This thread's share of the weights, as the run before the zones' rows, the zones' rows, and
+                        // the run after: the zones' rows move only at every ``zone_every``th step, on what was asked of
+                        // them in the steps since, and until then what is asked of them is kept.
+                        let runs = [(from, to.min(zoned.0).max(from), false),
+                                    (from.max(zoned.0), to.min(zoned.1), true),
+                                    (from.max(zoned.1).min(to), to, false)];
+                        for (lo, hi, in_zones) in runs {
+                            if lo >= hi || (in_zones && step_at % zone_every != 0) {
+                                continue;
                             }
-                        }
-                        for k in 0..sum.len() {
-                            let g = sum[k] + pull * w[k];
-                            sum[k] = 0.0;
-                            m[k] = FIRST_DECAY * m[k] + (1.0 - FIRST_DECAY) * g;
-                            v[k] = SECOND_DECAY * v[k] + (1.0 - SECOND_DECAY) * g * g;
-                            w[k] -= rate * (m[k] / a) / ((v[k] / b).sqrt() + SMALLEST);
+                            // SAFETY: every thread writes only its own share of the weights, the moments and the sums.
+                            let (w, m, v) = unsafe { (w.share(lo, hi), m.share(lo, hi), v.share(lo, hi)) };
+                            let (pulled, scaled, stepped, at) = if in_zones {
+                                (zone_pull, 1.0 / zone_every as f32, rate * zone_rate, step_at / zone_every)
+                            } else {
+                                (pull, 1.0, rate, step_at)
+                            };
+                            let at = at.clamp(1, 1 << 20) as i32;
+                            let (a, b) = (1.0 - FIRST_DECAY.powi(at), 1.0 - SECOND_DECAY.powi(at));
+                            let (first, rest) = asked.split_first().expect("at least one thread");
+                            let sum = unsafe { first.share(lo, hi) };
+                            for other in rest {
+                                let other = unsafe { other.share(lo, hi) };
+                                for (s, o) in sum.iter_mut().zip(other.iter_mut()) {
+                                    *s += *o;
+                                    *o = 0.0;
+                                }
+                            }
+                            for k in 0..sum.len() {
+                                let g = sum[k] * scaled + pulled * w[k];
+                                sum[k] = 0.0;
+                                m[k] = FIRST_DECAY * m[k] + (1.0 - FIRST_DECAY) * g;
+                                v[k] = SECOND_DECAY * v[k] + (1.0 - SECOND_DECAY) * g * g;
+                                w[k] -= stepped * (m[k] / a) / ((v[k] / b).sqrt() + SMALLEST);
+                            }
                         }
                         together.wait();
                     }
@@ -289,6 +410,12 @@ struct How {
     times: usize,
     seed: u64,
     threads: usize,
+    /// How hard the rows read in zones are pulled back.
+    zone_pull: f32,
+    /// How many steps the rows read in zones gather what is asked of them before they move, and how much longer than
+    /// the rest's their step then is.
+    zone_every: usize,
+    zone_rate: f32,
 }
 
 /// The held things' loss by the glance alone and with the best layer, that layer's weights, and the loss after each
@@ -298,8 +425,22 @@ fn fitted<P: Number>(seen: &Things<'_, P>, fitted_on: &[i32], held: &[i32], how:
     let mut drawn = Drawn(how.seed);
     let count = seen.weights();
     let mut weights: Vec<f32> = vec![0.0; count];
-    for k in (0..inputs * hidden).chain((inputs + 1) * hidden..(inputs + 1 + seen.sides) * hidden) {
+    let drawn_too = if seen.second == 0 {
+        (inputs + 1) * hidden..(inputs + 1 + seen.sides) * hidden
+    } else {
+        // Into the second layer, and out of it.
+        let into = (inputs + 1) * hidden;
+        into..into + seen.upper() + 2 * seen.second
+    };
+    // The rows read in zones start at nothing, so that they come to hold only what the zone adds.
+    let zoned = seen.zoned_rows();
+    for k in (0..inputs * hidden).filter(|k| !(zoned.0 <= *k && *k < zoned.1)).chain(drawn_too) {
         weights[k] = 0.05 * drawn.normal();
+    }
+    if seen.second > 0 {
+        // The second layer's bias starts at nought, as the first's does.
+        let bias = (inputs + 1) * hidden + seen.upper();
+        weights[bias..bias + seen.second].fill(0.0);
     }
     let glance_alone: f64 = held.iter().map(|&n| {
         let (glance, target) = seen.told(n as usize);
@@ -316,7 +457,7 @@ fn fitted<P: Number>(seen: &Things<'_, P>, fitted_on: &[i32], held: &[i32], how:
         for i in (1..order.len()).rev() {
             order.swap(i, (drawn.next() % (i as u64 + 1)) as usize);
         }
-        fit.pass(seen, &order, how.batch, rate, how.pull);
+        fit.pass(seen, &order, how.batch, rate, how.pull, zoned, (how.zone_pull, how.zone_every, how.zone_rate));
         let now = seen.loss(&fit.weights, held, how.threads);
         came.push(now);
         if now < best {
@@ -348,20 +489,29 @@ fn fitted<P: Number>(seen: &Things<'_, P>, fitted_on: &[i32], held: &[i32], how:
 /// ``glance`` and ``target`` (float32) what the glance said and the chance the slower judgement implies; ``fitted_on``
 /// and ``held`` (int32) which things it is fitted on and judged by. Each pass foretelling the held things no better
 /// than the best so far is one waited; after ``patience`` of them the steps are made ``smaller`` times smaller from the
-/// best weights, ``times`` times, and then the fit stops. The held things' loss before and after, the weights (inputs
-/// rows, the layer's bias, its output's weights for each side, the output's bias), and the loss after each pass.
+/// best weights, ``times`` times, and then the fit stops. ``second``, where more than nought, is how many units a second
+/// hidden layer has. The held things' loss before and after, the weights (inputs rows, the layer's bias, its output's
+/// weights for each side, the output's bias; with a second layer, in place of the first's output weights, each side's
+/// units' weights into it unit by unit, its bias, its output's weights), and the loss after each pass. ``zones``, where
+/// given (uint8), is the zone each side sees each thing from, side after side, and ``zone_image`` each zone's number in
+/// the image: parts numbered below ``zoned`` are read in their side's zone too, part ``p`` in zone ``z`` as the row
+/// ``zoned_at + z * zoned + p``, and those rows start at nothing and are pulled back to it by ``zone_pull``.
 #[pyfunction]
 #[pyo3(signature = (parts, width, glance, target, fitted_on, held, *, inputs, hidden, scale, unit, batch, rate, pull,
                     passes, patience, seed, across=None, threads=1, smaller=1.0, times=0, image=None,
-                    glance_of_image=None))]
+                    glance_of_image=None, second=0, zones=None, zoned=0, zoned_at=0, zone_image=None,
+                    zone_pull=0.0, zone_every=1, zone_rate=1.0))]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn a_layer_fitted<'py>(
     py: Python<'py>, parts: &Bound<'py, PyAny>, width: usize, glance: PyBuffer<f32>, target: PyBuffer<f32>,
     fitted_on: PyBuffer<i32>, held: PyBuffer<i32>, inputs: usize, hidden: usize, scale: f32, unit: f32, batch: usize,
     rate: f32, pull: f32, passes: usize, patience: usize, seed: u64, across: Option<PyBuffer<i32>>, threads: usize,
-    smaller: f32, times: usize, image: Option<PyBuffer<i32>>, glance_of_image: Option<PyBuffer<f32>>,
+    smaller: f32, times: usize, image: Option<PyBuffer<i32>>, glance_of_image: Option<PyBuffer<f32>>, second: usize,
+    zones: Option<PyBuffer<u8>>, zoned: usize, zoned_at: usize, zone_image: Option<PyBuffer<i32>>, zone_pull: f32,
+    zone_every: usize, zone_rate: f32,
 ) -> PyResult<(f64, f64, Bound<'py, PyBytes>, Vec<f64>)> {
-    let how = How { batch, rate, pull, passes, patience, smaller, times, seed, threads: threads.clamp(1, 64) };
+    let how = How { batch, rate, pull, passes, patience, smaller, times, seed, threads: threads.clamp(1, 64), zone_pull,
+                    zone_every, zone_rate };
     let (glance, target) = (numbers(py, &glance, "glance")?, numbers(py, &target, "target")?);
     let (fitted_on, held) = (numbers(py, &fitted_on, "fitted_on")?, numbers(py, &held, "held")?);
     let across: &[i32] = match &across {
@@ -383,7 +533,26 @@ pub fn a_layer_fitted<'py>(
         return Err(PyValueError::new_err("the image's numbers are not one for each part, or its glances one for each thing"));
     }
     let sides = if across.is_empty() { 1 } else { 2 };
-    if sides == 2 && (across.len() != inputs || across.iter().any(|&p| p < 0 || p >= inputs as i32)) {
+    let zones: &[u8] = match &zones {
+        Some(given) => numbers(py, given, "zones")?,
+        None => &[],
+    };
+    let zone_image: &[i32] = match &zone_image {
+        Some(numbered) => numbers(py, numbered, "zone_image")?,
+        None => &[],
+    };
+    if !zones.is_empty() {
+        let count = zones.iter().copied().max().map_or(0, |z| z as usize + 1);
+        if zones.len() != glance.len() * sides || zoned == 0 || zoned > zoned_at
+            || zoned_at + count * zoned > inputs
+            || (!image.is_empty() && (zone_image.len() < count
+                                      || zone_image.iter().any(|&z| z < 0 || z as usize >= zone_image.len())))
+        {
+            return Err(PyValueError::new_err(
+                "the zones are not one for each side of each thing, or their rows are not among the parts'"));
+        }
+    }
+    if !across.is_empty() && (across.len() != inputs || across.iter().any(|&p| p < 0 || p >= inputs as i32)) {
         return Err(PyValueError::new_err("the other side's numbers are not one for each part"));
     }
 
@@ -405,14 +574,14 @@ pub fn a_layer_fitted<'py>(
 
     let (before, best, weights, came) = if let Ok(parts) = parts.extract::<PyBuffer<i16>>() {
         let parts = numbers(py, &parts, "parts")?;
-        checked(py, Things { parts, width, across, sides, image, glance_of_image, glance, target, scale, unit, inputs,
-                             hidden }, fitted_on, held,
+        checked(py, Things { parts, width, across, sides, zones, zoned, zoned_at, zone_image, image, glance_of_image, glance, target, scale, unit, inputs,
+                             hidden, second }, fitted_on, held,
                 &how)?
     } else {
         let parts: PyBuffer<i32> = parts.extract()?;
         let parts = numbers(py, &parts, "parts")?;
-        checked(py, Things { parts, width, across, sides, image, glance_of_image, glance, target, scale, unit, inputs,
-                             hidden }, fitted_on, held,
+        checked(py, Things { parts, width, across, sides, zones, zoned, zoned_at, zone_image, image, glance_of_image, glance, target, scale, unit, inputs,
+                             hidden, second }, fitted_on, held,
                 &how)?
     };
     Ok((before, best, as_bytes(py, &weights), came))

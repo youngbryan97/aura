@@ -489,16 +489,78 @@ struct LearnedD {
     /// stand differently on a board that has emptied. Empty where the judgement was learned without it.
     #[serde(default)]
     count: Vec<Vec<f32>>,
+    /// Per kind, a row of weights into the hidden layer for each number of that kind the viewing side has, and for each
+    /// number the other side has: what two of a kind are worth together beside each alone. The last row of each holds
+    /// for that number and more. Empty where the judgement was learned without them.
+    #[serde(default)]
+    counted_own: HashMap<String, Vec<Vec<f32>>>,
+    #[serde(default)]
+    counted_theirs: HashMap<String, Vec<Vec<f32>>>,
     /// Per kind, a row of weights into the hidden layer for how far each of its pieces stands from each side's royal
     /// pieces (core/agency/standing_to_what_is_kept_safe.py): by (theirs, whose royal, steps away, a step being one
     /// square in any direction), four spans of rows. Empty where the judgement was learned without it.
     #[serde(default)]
     around: HashMap<String, Vec<Vec<f32>>>,
+    /// A second hidden layer between the first and the output, where there is one: for each unit of the first as the
+    /// mover sees the position, and then as the other side does, a row of weights into it; ``out`` then weighs its
+    /// units, and ``across`` is empty.
+    #[serde(default)]
+    upper: Vec<Vec<f32>>,
+    #[serde(default)]
+    upper_bias: Vec<f32>,
     /// Whether it was learned on top of what each piece is worth where it stands, alone: her first look then leaves
     /// out what asks for a walk of each side's reach (mobility, pressure on a royal piece, what is left exposed, what
     /// lies beyond the horizon), which such a layer foretells by itself.
     #[serde(default)]
     by_pieces_alone: bool,
+    /// Where each side's pieces are also read in the zone its royal piece stands in: for each square in the side's own
+    /// frame the zone a royal piece there stands in, and one more for a side with no royal piece or more than one.
+    #[serde(default)]
+    zones: Vec<u8>,
+    /// The rows each zone adds to each kind's pieces as a side in that zone sees them, where the layer reads zones.
+    #[serde(default)]
+    zoned: Option<ZonedD>,
+}
+
+/// The rows the zones add, kept small: only the rows that add anything, each with its number, in thousandths. A layer
+/// 128 wide read in 65 zones has 12.8 million of them, and as lists of numbers it took hundreds of megabytes to hold.
+#[derive(Deserialize, Clone)]
+struct ZonedD {
+    /// The kinds by letter, in the order the rows are numbered by.
+    kinds: Vec<String>,
+    /// How many zones there are.
+    count: usize,
+    /// Each row's number (unsigned, four bytes, least first), in base64: of zone ``z``, kind ``k`` (in ``kinds``), the
+    /// side's own (0) or the other's (1), square ``q``, the row ``((z * kinds + k) * 2 + side) * squares + q``.
+    rows: String,
+    /// Each row's weights in thousandths, ``width`` bytes each (signed, least first), row after row, in base64.
+    thousandths: String,
+    width: usize,
+}
+
+/// Bytes written in base64 (the standard alphabet, padded or not).
+fn from_base64(text: &str) -> Result<Vec<u8>, String> {
+    let mut value = [u8::MAX; 256];
+    for (i, c) in b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".iter().enumerate() {
+        value[*c as usize] = i as u8;
+    }
+    let text = text.trim_end_matches('=').as_bytes();
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let (mut held, mut bits) = (0u32, 0u32);
+    for &c in text {
+        let v = value[c as usize];
+        if v == u8::MAX {
+            return Err("learned: the zones' rows are not written in base64".into());
+        }
+        held = (held << 6) | v as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((held >> bits) as u8);
+            held &= (1 << bits) - 1;
+        }
+    }
+    Ok(out)
 }
 
 /// The learned judgement as the search reads it: weights by (kind, the mover's or not, square) into the hidden layer,
@@ -518,13 +580,56 @@ struct Learned {
     count: Vec<i32>,
     /// Rows by (kind, theirs, whose royal, steps away), one after another; none where there are none.
     around: Vec<i32>,
+    /// How many units a second hidden layer has; none where there is one layer.
+    second: usize,
+    /// Into the second layer, a row for each first-layer unit of each side read, one after another; and its bias, in
+    /// thousandths as the first layer's sums are.
+    upper: Vec<f32>,
+    upper_bias: Vec<f32>,
+    /// How many sides' views of the first layer the output reads: the mover's, or both.
+    sides: usize,
+    /// Each side's zone by where its royal piece stands, as ``LearnedD::zones``; none where there are no zones. ``first``
+    /// then holds a block of rows for each zone, each the rows of every zone with that zone's added.
+    zone_of: Vec<u8>,
+    /// How many rows a block of ``first`` has: one for each kind, side and square.
+    block: usize,
+    /// Rows by (kind, the viewing side's or the other's, how many of that kind the side has), ``counted_up_to`` numbers
+    /// a kind and side, one after another; none where there are none. The last number holds for it and more.
+    kinds_counted: Vec<i32>,
+    counted_up_to: usize,
 }
+
+/// The most zones a learned layer may read pieces in.
+const ZONES_AT_MOST: usize = 256;
+
+/// The most units a second hidden layer may have.
+const SECOND_AT_MOST: usize = 64;
 
 /// The most hidden units a learned judgement may have.
 const HIDDEN_AT_MOST: usize = 1024;
 
 /// The learned layer's weights are kept in whole parts of this many to one.
 const WEIGHT_UNIT: f32 = 1000.0;
+
+/// The row a learned layer weighs ``n`` pieces of code ``c`` by, as side ``p`` sees the position.
+fn counted_row(l: &Learned, c: u8, n: i32, p: usize) -> &[i32] {
+    let theirs = (side_of(c) != p) as usize;
+    let at = ((kind_of(c) * 2 + theirs) * l.counted_up_to + (n.max(0) as usize).min(l.counted_up_to - 1)) * l.hidden;
+    &l.kinds_counted[at..at + l.hidden]
+}
+
+/// The rows for how many pieces of each code stand (``by_code``), as side ``p`` sees the position, added to ``into``.
+fn kinds_counted_added(l: &Learned, by_code: &[u8], p: usize, into: &mut [i32]) {
+    for (c, &n) in by_code.iter().enumerate().skip(1) {
+        for (x, w) in into[..l.hidden].iter_mut().zip(counted_row(l, c as u8, n as i32, p)) {
+            *x += w;
+        }
+    }
+}
+
+/// The most codes of pieces a layer that weighs how many of each kind each side has may be read on: one for each kind
+/// and side, and one for no piece.
+const CODES_COUNTED_AT_MOST: usize = 64;
 
 fn in_weight_units(row: &[f32]) -> Vec<i32> {
     row.iter().map(|x| (x * WEIGHT_UNIT).round() as i32).collect()
@@ -562,9 +667,13 @@ fn layer_read(f: &FamilyD, given: &GivenLayer) -> Result<Arc<Learned>, String> {
     Ok(read)
 }
 
+/// How many of the layers held may read pieces in zones: a layer on test is matched against hers, two at once. A layer
+/// 128 wide read in 65 zones is a block of rows for each zone as a board reads it, 51 megabytes.
+const ZONED_HELD: usize = 2;
+
 /// Holds the learned judgement ``layer`` (as her weights give one) under ``key``, so that weights may give
-/// {"held": key} in its place, and lets go of the first handed over where more than LAYERS_HELD are held. The keys held
-/// now.
+/// {"held": key} in its place, and lets go of the first handed over where more than LAYERS_HELD are held, or more than
+/// ZONED_HELD of them read zones. The keys held now.
 #[pyfunction]
 fn hold_layer(key: &str, layer: &str) -> PyResult<Vec<String>> {
     let given: LearnedD = serde_json::from_str(layer).map_err(|e| PyValueError::new_err(format!("learned: {e}")))?;
@@ -573,31 +682,83 @@ fn hold_layer(key: &str, layer: &str) -> PyResult<Vec<String>> {
     layers.push(HeldLayer { key: key.to_string(), given, read: Vec::new() });
     let over = layers.len().saturating_sub(LAYERS_HELD);
     layers.drain(..over);
+    while layers.iter().filter(|l| l.given.zoned.is_some()).count() > ZONED_HELD {
+        let first = layers.iter().position(|l| l.given.zoned.is_some()).expect("a layer that reads zones");
+        layers.remove(first);
+    }
     Ok(layers.iter().map(|l| l.key.clone()).collect())
 }
 
 impl Learned {
     fn of(f: &FamilyD, l: &LearnedD) -> Result<Learned, String> {
         let squares = (f.rows * f.columns) as usize;
-        if l.hidden == 0 || l.hidden > HIDDEN_AT_MOST || l.first_bias.len() != l.hidden || l.out.len() != l.hidden {
+        let second = l.upper_bias.len();
+        let read = if second == 0 { l.hidden } else { second };
+        if l.hidden == 0 || l.hidden > HIDDEN_AT_MOST || l.first_bias.len() != l.hidden || l.out.len() != read {
             return Err("learned: hidden layer sizes disagree".into());
         }
-        if !l.across.is_empty() && l.across.len() != l.hidden {
+        if !l.across.is_empty() && (l.across.len() != l.hidden || second > 0) {
             return Err("learned: the other side's view is not weighed as the layer is".into());
         }
-        let mut first = vec![0f32; f.kinds.len() * 2 * squares * l.hidden];
-        for (ki, k) in f.kinds.iter().enumerate() {
-            for (rel, rows) in [(0usize, l.own.get(&k.letter)), (1usize, l.theirs.get(&k.letter))] {
-                let Some(rows) = rows else { continue };
-                if rows.len() != squares {
-                    return Err(format!("learned: {} has {} squares, the board {}", k.letter, rows.len(), squares));
-                }
-                for (sq, row) in rows.iter().enumerate() {
-                    if row.len() != l.hidden {
-                        return Err("learned: a square's row is not the hidden layer's size".into());
+        if second > SECOND_AT_MOST || (second > 0 && l.upper.len() != l.hidden && l.upper.len() != 2 * l.hidden)
+            || l.upper.iter().any(|row| row.len() != second) || (second == 0 && !l.upper.is_empty())
+        {
+            return Err("learned: the second layer's sizes disagree".into());
+        }
+        let block = f.kinds.len() * 2 * squares;
+        let zones = l.zoned.as_ref().map_or(0, |z| z.count);
+        if !l.zones.is_empty() || zones > 0 {
+            if l.zones.len() != squares + 1 || zones == 0 || zones > ZONES_AT_MOST
+                || l.zones.iter().any(|&z| z as usize >= zones)
+            {
+                return Err("learned: the zones are not one for each square and one more, each of a zone given".into());
+            }
+        }
+        let mut first = vec![0f32; zones.max(1) * block * l.hidden];
+        for z in 0..zones.max(1) {
+            for (ki, k) in f.kinds.iter().enumerate() {
+                for (rel, rows) in [(0usize, l.own.get(&k.letter)), (1usize, l.theirs.get(&k.letter))] {
+                    let Some(rows) = rows else { continue };
+                    if rows.len() != squares {
+                        return Err(format!("learned: {} has {} squares, the board {}", k.letter, rows.len(), squares));
                     }
-                    let at = ((ki * 2 + rel) * squares + sq) * l.hidden;
-                    first[at..at + l.hidden].copy_from_slice(row);
+                    for (sq, row) in rows.iter().enumerate() {
+                        if row.len() != l.hidden {
+                            return Err("learned: a square's row is not the hidden layer's size".into());
+                        }
+                        let at = (z * block + (ki * 2 + rel) * squares + sq) * l.hidden;
+                        first[at..at + l.hidden].copy_from_slice(row);
+                    }
+                }
+            }
+        }
+        if let Some(zoned) = &l.zoned {
+            let (numbers, values) = (from_base64(&zoned.rows)?, from_base64(&zoned.thousandths)?);
+            let rows = numbers.len() / 4;
+            if numbers.len() % 4 != 0 || !matches!(zoned.width, 2 | 4) || values.len() != rows * l.hidden * zoned.width {
+                return Err("learned: the zones' rows and their weights disagree".into());
+            }
+            // Each kind the rows are numbered by, as this board numbers it; a kind it has not is left out.
+            let here: Vec<Option<usize>> =
+                zoned.kinds.iter().map(|letter| f.kinds.iter().position(|k| k.letter == *letter)).collect();
+            let per_zone = here.len() * 2 * squares;
+            for i in 0..rows {
+                let number = u32::from_le_bytes(numbers[i * 4..i * 4 + 4].try_into().unwrap()) as usize;
+                let (z, rest) = (number / per_zone.max(1), number % per_zone.max(1));
+                if z >= zones {
+                    return Err("learned: a zone's row is numbered past the zones".into());
+                }
+                let Some(ki) = here[rest / (2 * squares)] else { continue };
+                let (rel, sq) = ((rest / squares) % 2, rest % squares);
+                let at = (z * block + (ki * 2 + rel) * squares + sq) * l.hidden;
+                let row = &values[i * l.hidden * zoned.width..(i + 1) * l.hidden * zoned.width];
+                for (j, x) in first[at..at + l.hidden].iter_mut().enumerate() {
+                    let w = if zoned.width == 2 {
+                        i16::from_le_bytes([row[j * 2], row[j * 2 + 1]]) as f32
+                    } else {
+                        i32::from_le_bytes(row[j * 4..j * 4 + 4].try_into().unwrap()) as f32
+                    };
+                    *x += w / WEIGHT_UNIT;
                 }
             }
         }
@@ -605,6 +766,32 @@ impl Learned {
             return Err("learned: a count's row is not the hidden layer's size".into());
         }
         let count: Vec<f32> = l.count.iter().flatten().copied().collect();
+        if second > 0 && (!l.counted_own.is_empty() || !l.counted_theirs.is_empty()) {
+            return Err("learned: a second layer does not read how many of each kind each side has".into());
+        }
+        if 1 + 2 * f.kinds.len() > CODES_COUNTED_AT_MOST && (!l.counted_own.is_empty() || !l.counted_theirs.is_empty()) {
+            return Err("learned: too many kinds to weigh how many of each each side has".into());
+        }
+        // How many of each kind each side has: per kind this board has, its rows by number, the viewing side's then the
+        // other's, each kind given as many numbers as the most any kind is given (a shorter one repeats its last row).
+        let up_to = l.counted_own.values().chain(l.counted_theirs.values()).map(|rows| rows.len()).max().unwrap_or(0);
+        let mut kinds_counted = Vec::new();
+        if up_to > 0 {
+            kinds_counted = vec![0f32; f.kinds.len() * 2 * up_to * l.hidden];
+            for (ki, k) in f.kinds.iter().enumerate() {
+                for (theirs, given) in [&l.counted_own, &l.counted_theirs].into_iter().enumerate() {
+                    let Some(rows) = given.get(&k.letter) else { continue };
+                    if rows.iter().any(|row| row.len() != l.hidden) {
+                        return Err("learned: a row of how many of a kind is not the hidden layer's size".into());
+                    }
+                    for n in 0..up_to {
+                        let Some(row) = rows.get(n.min(rows.len().saturating_sub(1))) else { continue };
+                        let at = ((ki * 2 + theirs) * up_to + n) * l.hidden;
+                        kinds_counted[at..at + l.hidden].copy_from_slice(row);
+                    }
+                }
+            }
+        }
         let span = f.rows.max(f.columns) as usize;
         let mut around = Vec::new();
         if !l.around.is_empty() {
@@ -627,7 +814,11 @@ impl Learned {
         Ok(Learned { hidden: l.hidden, first: in_weight_units(&first), first_bias: in_weight_units(&l.first_bias),
                      out: l.out.clone(), out_bias: l.out_bias, across: l.across.clone(),
                      count: in_weight_units(&count), around: in_weight_units(&around),
-                     by_pieces_alone: l.by_pieces_alone })
+                     by_pieces_alone: l.by_pieces_alone, second, upper: l.upper.iter().flatten().copied().collect(),
+                     upper_bias: l.upper_bias.iter().map(|b| b * WEIGHT_UNIT).collect(),
+                     sides: if second > 0 { l.upper.len() / l.hidden } else if l.across.is_empty() { 1 } else { 2 },
+                     zone_of: l.zones.clone(), block, kinds_counted: in_weight_units(&kinds_counted),
+                     counted_up_to: up_to })
     }
 }
 
@@ -644,6 +835,8 @@ const BROUGHT_FORWARD_AT_MOST: usize = 128;
 struct Changed {
     /// Whether the learned layer of the position this move made has been worked out, from each side's view.
     worked_out: [bool; 2],
+    /// The zone each side sees the position this move made from, where the learned layer reads zones.
+    zone: [u8; 2],
     n: u8,
     squares: [u16; 16],
     pieces: [u8; 16],
@@ -688,7 +881,7 @@ impl Stands {
 
 impl Changed {
     fn none() -> Changed {
-        Changed { worked_out: [false; 2], n: 0, squares: [0; 16], pieces: [0; 16], signs: [0; 16],
+        Changed { worked_out: [false; 2], zone: [0; 2], n: 0, squares: [0; 16], pieces: [0; 16], signs: [0; 16],
                   stands: Stands::nothing() }
     }
 
@@ -736,18 +929,71 @@ fn weighed_with(out: &[f32], h: &[i32], more: &[i32]) -> f32 {
     sum
 }
 
-/// The learned judgement from what its views add.
+/// What the second hidden layer's units come to, weighed by the output: from the first layer's units as each side sees the
+/// position, the mover's first, each with ``more`` added where it is given. In thousandths, as ``weighed``'s sums are.
+/// Its usual sizes are read with a size known when compiled, so that each unit's row is added in a few wide steps.
+fn weighed_above(l: &Learned, sides: [&[i32]; 2], more: Option<&[i32]>) -> f32 {
+    match l.second {
+        8 => weighed_above_by::<8>(l, sides, more),
+        16 => weighed_above_by::<16>(l, sides, more),
+        32 => weighed_above_by::<32>(l, sides, more),
+        64 => weighed_above_by::<64>(l, sides, more),
+        _ => {
+            let k2 = l.second;
+            let mut units = [0f32; SECOND_AT_MOST];
+            let units = &mut units[..k2];
+            units.copy_from_slice(&l.upper_bias);
+            for (side, h) in sides.iter().take(l.sides).enumerate() {
+                for j in 0..l.hidden {
+                    let x = (h[j] + more.map_or(0, |m| m[j])).max(0) as f32;
+                    let at = (side * l.hidden + j) * k2;
+                    for (u, w) in units.iter_mut().zip(&l.upper[at..at + k2]) {
+                        *u += x * w;
+                    }
+                }
+            }
+            units.iter().zip(&l.out).map(|(u, o)| u.max(0.0) * o).sum()
+        }
+    }
+}
+
+/// ``weighed_above`` for a second layer of ``K`` units. Every unit of the first is added, a unit cut at nought adding
+/// nothing: a branch on each, half of them taken, cost more than the adding it saved.
+fn weighed_above_by<const K: usize>(l: &Learned, sides: [&[i32]; 2], more: Option<&[i32]>) -> f32 {
+    let mut units = [0f32; K];
+    units.copy_from_slice(&l.upper_bias[..K]);
+    for (side, h) in sides.iter().take(l.sides).enumerate() {
+        let rows = &l.upper[side * l.hidden * K..(side + 1) * l.hidden * K];
+        let mut add = |j: usize, x: i32| {
+            let x = x.max(0) as f32;
+            let row: &[f32; K] = rows[j * K..(j + 1) * K].try_into().unwrap();
+            for k in 0..K {
+                units[k] += x * row[k];
+            }
+        };
+        match more {
+            Some(m) => (0..l.hidden).for_each(|j| add(j, h[j] + m[j])),
+            None => (0..l.hidden).for_each(|j| add(j, h[j])),
+        }
+    }
+    let mut sum = 0f32;
+    for k in 0..K {
+        sum += units[k].max(0.0) * l.out[k];
+    }
+    sum
+}
+
 fn learned_out(l: &Learned, sum: f32) -> i32 {
     (l.out_bias + sum / WEIGHT_UNIT).round() as i32
 }
 
-/// The row of weights of a piece ``c`` on ``sq`` as side ``p`` sees it.
-fn row_of<'l>(g: &Game, l: &'l Learned, p: usize, sq: usize, c: u8) -> &'l [i32] {
+/// The row of weights of a piece ``c`` on ``sq`` as side ``p`` sees it, from ``zone``.
+fn row_of<'l>(g: &Game, l: &'l Learned, p: usize, sq: usize, c: u8, zone: usize) -> &'l [i32] {
     let squares = (g.rows * g.cols) as usize;
     let (r, col) = g.rc(sq);
     let rel = (side_of(c) != p) as usize;
     let row = if p == 0 { r } else { g.rows - 1 - r };
-    let at = ((kind_of(c) * 2 + rel) * squares + (row * g.cols + col) as usize) * l.hidden;
+    let at = (zone * l.block + (kind_of(c) * 2 + rel) * squares + (row * g.cols + col) as usize) * l.hidden;
     &l.first[at..at + l.hidden]
 }
 
@@ -1563,6 +1809,9 @@ struct Board {
     occ: [u64; 2],
     /// The same per piece's code (``code``): where each kind of each side stands.
     occ_code: Vec<u64>,
+    /// How many pieces of each code stand (``code``), kept move by move in every world: what a learned judgement that
+    /// weighs how many of a kind each side has reads (``Learned::kinds_counted``).
+    by_code: Vec<u8>,
 }
 
 /// How a position stands for having been met before on the way to it.
@@ -1583,7 +1832,8 @@ impl Board {
         self.keeping = true;
         self.commonest = self.commonest_kind(g);
         self.line.clear();
-        self.line.push(Changed { stands: self.stands_afresh(g), ..Changed::none() });
+        let zone = [self.zone(g, 0) as u8, self.zone(g, 1) as u8];
+        self.line.push(Changed { stands: self.stands_afresh(g), zone, ..Changed::none() });
         self.root = self.history.len();
         self.root_turn = self.turn;
     }
@@ -1653,6 +1903,13 @@ impl Board {
     /// ``c`` put on ``sq``, each side's squares and each kind's kept with it.
     #[inline(always)]
     fn set_cell(&mut self, g: &Game, sq: usize, c: u8) {
+        let was = self.cells[sq];
+        if was != EMPTY && was != OFF {
+            self.by_code[was as usize] -= 1;
+        }
+        if c != EMPTY && c != OFF {
+            self.by_code[c as usize] += 1;
+        }
         if g.lines.is_some() {
             let bit = 1u64 << g.place[sq];
             let was = self.cells[sq];
@@ -1688,8 +1945,14 @@ impl Board {
                             expected: p.expected.iter()
                                 .map(|&(a, b, c, d, w)| (g.sq(a, b) as u16, g.sq(c, d) as u16, w)).collect(),
                             standing: 0, line: Vec::new(), kept_layer: Vec::new(), keeping: false, commonest: 0, root: 0,
-                            root_turn: p.turn as usize, occ: [0; 2], occ_code: Vec::new() };
+                            root_turn: p.turn as usize, occ: [0; 2], occ_code: Vec::new(),
+                            by_code: vec![0; 1 + 2 * g.kinds.len()] };
         b.standing = g.on_board.iter().filter(|&&sq| b.cells[sq] != EMPTY).count();
+        for &sq in &g.on_board {
+            if b.cells[sq] != EMPTY {
+                b.by_code[b.cells[sq] as usize] += 1;
+            }
+        }
         b.occ = b.occupied_afresh(g);
         b.occ_code = b.occupied_by_code_afresh(g);
         b.commonest = b.commonest_kind(g);
@@ -2048,6 +2311,23 @@ impl Board {
                     }
                 }
             }
+        }
+    }
+
+    /// The zone ``side`` sees the board from, as its learned layer reads zones: by the square, in its own frame, of its
+    /// one royal piece. 0 where the layer reads none.
+    fn zone(&self, g: &Game, side: usize) -> usize {
+        let Some(l) = g.learned.as_deref() else { return 0 };
+        if l.zone_of.is_empty() {
+            return 0;
+        }
+        match self.royal[side].as_slice() {
+            [sq] => {
+                let (r, col) = g.rc(*sq as usize);
+                let row = if side == 0 { r } else { g.rows - 1 - r };
+                l.zone_of[(row * g.cols + col) as usize] as usize
+            }
+            _ => l.zone_of[(g.rows * g.cols) as usize] as usize,
         }
     }
 
@@ -2522,6 +2802,7 @@ impl Board {
                 changed.add(g, kind, m.partner_to as usize, partner, 1);
             }
             changed.add(g, kind, to, placed, 1);
+            changed.zone = [self.zone(g, 0) as u8, self.zone(g, 1) as u8];
             self.line.push(changed);
         }
         undo
@@ -3476,12 +3757,22 @@ impl<'a> Searcher<'a> {
         }
         for p in 0..2 {
             // The other side's view is brought forward only where it is read.
-            if p == self.b.turn || !l.across.is_empty() {
+            if p == self.b.turn || l.sides == 2 {
                 self.bring_forward(l, top, p);
             }
         }
         let me = self.b.turn;
         let counted = self.b.standing * l.hidden;
+        if l.second > 0 {
+            let at = |side: usize| top * both + side * l.hidden;
+            let (mine, theirs) = (at(me), at(1 - me));
+            let sum = weighed_above(l, [&self.b.kept_layer[mine..mine + l.hidden],
+                                        &self.b.kept_layer[theirs..theirs + l.hidden]],
+                                    l.count.get(counted..counted + l.hidden));
+            let kept = learned_out(l, sum);
+            debug_assert_eq!(kept, self.learned_judgement_afresh(), "a learned layer brought forward and one afresh");
+            return kept;
+        }
         let view = |out: &[f32], side: usize| {
             let at = top * both + side * l.hidden;
             let h = &self.b.kept_layer[at..at + l.hidden];
@@ -3508,18 +3799,26 @@ impl<'a> Searcher<'a> {
         let g = self.g;
         let both = 2 * l.hidden;
         let of = |i: usize| i * both + p * l.hidden..i * both + (p + 1) * l.hidden;
+        // A layer is brought forward only from a position seen from the same zone: every row is another zone's before.
+        let zone = self.b.line[top].zone[p];
         let mut from = top;
-        while !self.b.line[from].worked_out[p] && from > 0 && top - from < BROUGHT_FORWARD_AT_MOST {
+        while !self.b.line[from].worked_out[p] && from > 0 && top - from < BROUGHT_FORWARD_AT_MOST
+            && self.b.line[from - 1].zone[p] == zone
+        {
             from -= 1;
         }
+        let zone = zone as usize;
         if !self.b.line[from].worked_out[p] {
             // Nothing worked out near enough before it: this position's layer afresh, from the pieces standing.
-            let Board { cells, kept_layer, .. } = &mut self.b;
+            let Board { cells, kept_layer, by_code, .. } = &mut self.b;
             let layer = &mut kept_layer[of(top)];
             layer.copy_from_slice(&l.first_bias);
+            if l.counted_up_to > 0 {
+                kinds_counted_added(l, by_code, p, layer);
+            }
             for &sq in &g.on_board {
                 if cells[sq] != EMPTY {
-                    for (h, w) in layer.iter_mut().zip(row_of(g, l, p, sq, cells[sq])) {
+                    for (h, w) in layer.iter_mut().zip(row_of(g, l, p, sq, cells[sq], zone)) {
                         *h += w;
                     }
                 }
@@ -3527,11 +3826,26 @@ impl<'a> Searcher<'a> {
             self.b.line[top].worked_out[p] = true;
             return;
         }
+        // How many of each code stood at ``from``, where the layer weighs it: as many as stand now, less what each move
+        // since changed. A move changes them where it takes a piece or one changes kind, and the rows for what a code
+        // went from and to are then swapped.
+        let mut counts = [0i32; CODES_COUNTED_AT_MOST];
+        if l.counted_up_to > 0 {
+            for (c, &n) in self.b.by_code.iter().enumerate() {
+                counts[c] = n as i32;
+            }
+            for i in from + 1..=top {
+                let changed = &self.b.line[i];
+                for n in 0..changed.n as usize {
+                    counts[changed.pieces[n] as usize] -= changed.signs[n] as i32;
+                }
+            }
+        }
         for i in from + 1..=top {
             let changed = self.b.line[i];
             let (before, after) = self.b.kept_layer.split_at_mut(i * both);
             let (before, layer) = (&before[of(i - 1)], &mut after[p * l.hidden..(p + 1) * l.hidden]);
-            let row = |n: usize| row_of(g, l, p, changed.squares[n] as usize, changed.pieces[n]);
+            let row = |n: usize| row_of(g, l, p, changed.squares[n] as usize, changed.pieces[n], zone);
             // A plain move and a plain take, one pass over the layer each: they are nearly all there are.
             match (changed.n, changed.signs[0], changed.signs[1], changed.signs[2]) {
                 (2, -1, 1, _) => {
@@ -3554,6 +3868,24 @@ impl<'a> Searcher<'a> {
                     }
                 }
             }
+            if l.counted_up_to > 0 {
+                for n in 0..changed.n as usize {
+                    let c = changed.pieces[n];
+                    if changed.pieces[..n].contains(&c) {
+                        continue;
+                    }
+                    let went: i32 = (n..changed.n as usize).filter(|&k| changed.pieces[k] == c)
+                        .map(|k| changed.signs[k] as i32).sum();
+                    let was = counts[c as usize];
+                    counts[c as usize] += went;
+                    if went != 0 {
+                        for ((h, gone), come) in layer.iter_mut().zip(counted_row(l, c, was, p))
+                            .zip(counted_row(l, c, was + went, p)) {
+                            *h += come - gone;
+                        }
+                    }
+                }
+            }
             self.b.line[i].worked_out[p] = true;
         }
     }
@@ -3561,11 +3893,21 @@ impl<'a> Searcher<'a> {
     /// Her learned judgement of the position, every piece added afresh.
     fn learned_judgement_afresh(&self) -> i32 {
         let Some(l) = &self.g.learned else { return 0 };
+        if l.second > 0 {
+            let mine = self.seen_afresh(l, self.b.turn);
+            let theirs = if l.sides == 2 { self.seen_afresh(l, 1 - self.b.turn) } else { [0i32; HIDDEN_AT_MOST] };
+            return learned_out(l, weighed_above(l, [&mine[..l.hidden], &theirs[..l.hidden]], None));
+        }
         let mut sum = weighed(&l.out, &self.seen_afresh(l, self.b.turn));
         if !l.across.is_empty() {
             sum += weighed(&l.across, &self.seen_afresh(l, 1 - self.b.turn));
         }
         learned_out(l, sum)
+    }
+
+    /// The rows for how many of each kind side ``p`` has and the other side has, added to ``into``.
+    fn add_kinds_counted(&self, l: &Learned, p: usize, into: &mut [i32]) {
+        kinds_counted_added(l, &self.b.by_code, p, into);
     }
 
     /// The hidden layer before its rectifier as ``me`` sees the position, every piece added afresh.
@@ -3574,13 +3916,14 @@ impl<'a> Searcher<'a> {
         let mut h = [0i32; HIDDEN_AT_MOST];
         h[..l.hidden].copy_from_slice(&l.first_bias);
         let mut standing = 0usize;
+        let zone = self.b.zone(g, me);
         for &sq in &g.on_board {
             let c = self.b.cells[sq];
             if c == EMPTY {
                 continue;
             }
             standing += 1;
-            for (x, w) in h.iter_mut().zip(row_of(g, l, me, sq, c)) {
+            for (x, w) in h.iter_mut().zip(row_of(g, l, me, sq, c, zone)) {
                 *x += w;
             }
         }
@@ -3590,6 +3933,10 @@ impl<'a> Searcher<'a> {
             for j in 0..l.hidden {
                 h[j] += l.count[at + j];
             }
+        }
+        // How many of each kind each side has.
+        if l.counted_up_to > 0 {
+            self.add_kinds_counted(l, me, &mut h);
         }
         // How far each piece stands from each side's royal pieces, in steps of one square any way.
         if !l.around.is_empty() {

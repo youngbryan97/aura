@@ -105,6 +105,22 @@ class Weights:
             if self.learned.get("around"):
                 # How far each piece stands from the royal pieces, in steps: the same from either side of a board.
                 learned["around"] = {k: [list(r) for r in v] for k, v in by_name(self.learned["around"]).items()}
+            for counted in ("counted_own", "counted_theirs"):
+                if self.learned.get(counted):
+                    # How many of each kind each side has: the same from either side of a board.
+                    learned[counted] = {k: [list(r) for r in v] for k, v in by_name(self.learned[counted]).items()}
+            if self.learned.get("zoned") and self.learned.get("zones"):
+                # The zones a royal piece stands in, by square, and the rows each adds, turned as the rows above are.
+                from core.agency.rows_read_in_zones import rows_renamed
+
+                zones = list(self.learned["zones"])
+                squares = len(zones) - 1
+                if turned_round and columns:
+                    zones = [zones[(q // columns) * columns + (columns - 1 - q % columns)] for q in range(squares)] + [
+                        zones[squares]]
+                learned["zones"] = zones
+                learned["zoned"] = rows_renamed(self.learned["zoned"], names, squares=squares, columns=columns,
+                                                turned_round=turned_round)
         return Weights(worth=by_name(self.worth), mobility=by_name(self.mobility),
                        squares={kind: [list(reversed(row)) if turned_round else list(row) for row in table]
                                 for kind, table in by_name(self.squares).items()},
@@ -370,18 +386,30 @@ def search(family: Family, position: Position, *, seconds: float, weights: Weigh
         known = _endings_held(engine, family, endings)
         timed = {} if nodes else {"hash_mb": room_for_a_look.megabytes_for(float(soft or seconds), int(threads))}
         before = _used_so_far()
-        try:
-            result = engine.search(*asked, nodes=int(nodes), excluded=excluded, **threaded, **timed,
-                                   **({"soft": float(soft)} if soft else {}), **({"endings": known} if known else {}),
-                                   **({"deepest": int(deepest)} if deepest > 0 else {}))
-        # not a failure: a build of the compiled search from before it took a soft time searches for the time it was
-        # meant to take, as a hard one; one from before it could think in threads thinks in one.
-        except TypeError:
-            asked = (*asked[:3], float(soft or seconds))
+
+        def searched(asked: tuple) -> dict:
             try:
-                result = engine.search(*asked, nodes=int(nodes), excluded=excluded, **threaded)
+                return engine.search(*asked, nodes=int(nodes), excluded=excluded, **threaded, **timed,
+                                     **({"soft": float(soft)} if soft else {}), **({"endings": known} if known else {}),
+                                     **({"deepest": int(deepest)} if deepest > 0 else {}))
+            # not a failure: a build of the compiled search from before it took a soft time searches for the time it
+            # was meant to take, as a hard one; one from before it could think in threads thinks in one.
             except TypeError:
-                result = engine.search(*asked, nodes=int(nodes), excluded=excluded)
+                asked = (*asked[:3], float(soft or seconds))
+                try:
+                    return engine.search(*asked, nodes=int(nodes), excluded=excluded, **threaded)
+                except TypeError:
+                    return engine.search(*asked, nodes=int(nodes), excluded=excluded)
+
+        try:
+            result = searched(asked)
+        except ValueError as exc:
+            # The search holds a few layers, and lets go of the first handed over to take another: where another look
+            # handed one over between this one's handing its layer over and asking for it, it is handed over again.
+            held = _HELD_LAYERS.pop(id(weights.learned), None) if weights.learned else None
+            if held is None or f"no layer is held as {held[1]}" not in str(exc):
+                raise
+            result = searched((asked[0], asked[1], weights.as_json(held_by=engine), *asked[3:]))
         thought.noted(result.get("iterations") or [], result.get("margin") or 0)
         if timed:
             room_for_a_look.noted(int(result.get("nodes", 0)), int(result.get("qnodes", 0)), int(result.get("ms", 0)),
