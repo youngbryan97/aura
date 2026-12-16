@@ -3845,3 +3845,9 @@ was 256 MB, compared with 830 MB on a 45-second baseline attempt. These are
 measurements of separate incomplete attempts. The differing budgets do not
 establish a runtime speedup. The receipt retains both estimates and all
 reference file hashes. [Endgame ladder receipt](evidence/F25_ENDGAME_LADDER_2026-12-16.json)
+
+The extended queen-against-rook run completed in 261.828 seconds. It used
+348 MB peak RSS and retained a packed table of 7,980,114 bytes. The
+recorded sample seed selected 100,000 address slots, of which 59,029
+were legal positions. All 59,029 outcome signs matched Syzygy. Full
+independent comparison of this four-piece class remains open.

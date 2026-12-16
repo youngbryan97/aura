@@ -93,6 +93,28 @@
         "wrong": null
       }
     ],
+    "extended_candidate": [
+      {
+        "build_seconds": 261.828,
+        "compared": 59029,
+        "comparison": "sampled_addresses",
+        "complete": true,
+        "counterexamples": [],
+        "material": "KQvKR",
+        "packed_value_bytes": 7980114,
+        "peak_rss_bytes": 347881472,
+        "placement_slots": 33554432,
+        "raw_value_bytes": 67108864,
+        "reference_cursed": 0,
+        "rules": "20083336b554628b",
+        "sample_seed": 163,
+        "samples_requested": 100000,
+        "scope": "board placements with cleared castling and en passant rights, zero clock and empty history",
+        "values_sha256": "8d2b393f2dcae43cde03a6519333efb042d516df75c12ee57c74e147f6ae2e97",
+        "verification_seconds": 7.297,
+        "wrong": 0
+      }
+    ],
     "installed_baseline": [
       {
         "build_seconds": 1.063,
@@ -221,6 +243,9 @@
       45,
       45,
       160
+    ],
+    "extended_candidate": [
+      600
     ],
     "installed_baseline": [
       45,
