@@ -263,6 +263,36 @@ path through existing authority. Development itself supplies no additional
 permission to read, mutate, or promote. Model output can supply linguistic
 candidates. Aura's runtime owns the tests and every promotion decision.
 
+The native [trace investigator](../core/cognition/finite_trace_acquisition.py)
+can use a resettable simulator's public action history as its state
+representation. It distinguishes histories that expose the same controls
+but lead to different outcomes. It can stop after replaying a route that
+reaches the requested terminal state twice, even when cyclic paths leave
+the wider model open. Changing readings retain the discrepancy and stop
+the proof. The adapter still supplies the local controls and reset
+capability.
+
+The [stochastic investigator](../core/cognition/stochastic_choice_acquisition.py)
+uses repeated binary outcomes under a shared budget to separate alternatives.
+Its receipt retains the trials, concurrent confidence bounds and any
+unresolved alternatives. The [motion investigator](../core/cognition/observed_dynamics.py)
+drives the existing local physics simulator to fit a one-step transition
+law, then checks its predictions on new resets. It can use the checked law
+to plan actions toward a newly observed goal and stop when observation
+contradicts a forecast. A position-only instrument forms the motion state
+from successive readings instead of taking the simulator's velocity as an
+input. Tests cover goal arrival and rejection after damping changes.
+
+On 16 December, the signed desktop app at `9548b5a11` served seven checks
+through `/api/chat` with source attestation and proof readiness. They
+covered two exact arithmetic clauses, a three-dimensional plot, state
+acquisition from action histories, route replay, statistical selection,
+transition-law fitting, and reaching a new simulated target. Each reply
+replayed durably under its original idempotency key without model
+generation. The target trial took 0.932 seconds at ingress. The seven native
+checks ran while the language conversation dependencies were warming.
+This run used the simulator's position and velocity observations.
+
 Use the same process for conceptual, procedural, computational, and
 integrative gaps. A separate meta-development trial can test a proposed change
 to acquisition itself. It should measure whether the new process finds valid
