@@ -331,6 +331,86 @@ def _separable_rank_one_image(
     return IntegerPossibilities(domains), MappingProxyType(visible)
 
 
+def _quotient_along_one_direction(
+    worlds: IntegerPossibilities, axes: Sequence[str], reduced: Sequence[Sequence[Fraction]],
+    pivots: Sequence[int], work: AffineWork,
+) -> IntegerPossibilities | None:
+    """Keep one representative per output of a progression box with a one-dimensional kernel."""
+    if len(axes) != len(pivots) + 1:
+        return None
+    envelope, retained = worlds.retained_worlds_key()
+    if retained != {(envelope, 1)}:
+        return None
+    domains = {axis: worlds.unknowns[axis] for axis in axes}
+    if not all(isinstance(domain, range) for domain in domains.values()):
+        return None
+
+    work.charge(len(axes) * 4)
+    free = next(index for index in range(len(axes)) if index not in pivots)
+    direction = [Fraction(int(index == free)) for index in range(len(axes))]
+    for row, pivot in enumerate(pivots):
+        direction[pivot] = -reduced[row][free]
+
+    # The free coordinate is 1. Clear denominators, then use the
+    # smallest further multiple that stays on every axis's lattice.
+    denominator = 1
+    for value in direction:
+        denominator = lcm(denominator, value.denominator)
+        work.check(denominator)
+    integral = [int(value * denominator) for value in direction]
+    alignment = 1
+    for domain, displacement in zip(domains.values(), integral, strict=True):
+        alignment = lcm(alignment, domain.step // gcd(domain.step, displacement))
+        work.check(alignment, displacement)
+
+    projected = worlds.project(axes, max_work=work.remaining)
+    work.charge(projected.work)
+    canonical = projected.worlds
+    if canonical is None:
+        raise AffineProofLimit(projected.reason)
+    overlap = []
+    for (name, domain), displacement in zip(domains.items(), integral, strict=True):
+        if not displacement:
+            continue
+        shift = displacement * alignment
+        first = max(domain[0], domain[0] + shift)
+        last = min(domain[-1], domain[-1] + shift)
+        work.check(shift, first, last)
+        if first > last:
+            return canonical
+        overlap.append((name, range(first, last + 1, domain.step)))
+
+    # Every fiber is an interval of consecutive lattice multiples. All
+    # except its first point have a predecessor in the same product box.
+    cut = canonical.exclude_product_within(
+        tuple(overlap), "the same image has a preceding lattice representative", max_work=work.remaining,
+    )
+    work.charge(cut.work)
+    if cut.reason:
+        raise AffineProofLimit(cut.reason)
+    return canonical
+
+
+def _preserves_visible_coordinates(
+    old: Mapping[str, AffineExpression], axes: Sequence[str], fixed: Mapping[str, int],
+    reduced: Sequence[Sequence[Fraction]], pivots: Sequence[int], work: AffineWork,
+) -> bool:
+    """Prove that equal new coordinates imply equal earlier visible coordinates."""
+    accounted = set(axes) | fixed.keys()
+    for expression in old.values():
+        if any(axis not in accounted for axis, _ in expression.terms):
+            return False
+        coefficients = dict(expression.terms)
+        weights = [coefficients.get(axis, 0) for axis in axes]
+        work.charge(len(axes) * (len(pivots) + 1))
+        for column, expected in enumerate(weights):
+            actual = sum(weights[pivot] * reduced[row][column] for row, pivot in enumerate(pivots))
+            work.check(actual.numerator, actual.denominator)
+            if actual != expected:
+                return False
+    return True
+
+
 @dataclass(frozen=True, slots=True)
 class LinearIntegerFrame:
     """A visible coordinate system over an injective image of a factored support."""
@@ -369,12 +449,17 @@ class LinearIntegerFrame:
         # Their difference lies in both kernels, so a joint full rank proves injectivity.
         matrix.extend(_observed_equalities(self.conditions, work))
         work.charge(len(axes) * len(matrix))
-        _, pivots = _reduced_rows([[row.get(axis, 0) for axis in axes] for row in matrix], len(axes), work)
-        if len(pivots) != len(axes):
+        reduced, pivots = _reduced_rows([[row.get(axis, 0) for axis in axes] for row in matrix], len(axes), work)
+        if len(pivots) != len(axes) and not _preserves_visible_coordinates(
+            self.coordinates, axes, fixed, reduced, pivots, work,
+        ):
             if not self.conditions:
                 image = _separable_rank_one_image(worlds, composed, work)
                 if image is not None:
                     return LinearIntegerFrame(*image)
+                canonical = _quotient_along_one_direction(worlds, axes, reduced, pivots, work)
+                if canonical is not None:
+                    return LinearIntegerFrame(canonical, MappingProxyType(composed))
             raise AffineProofLimit("the coupled image has a kernel and its distinct states have not been counted")
         if not self.conditions and used != worlds.unknowns.keys():
             projection = worlds.project(used, max_work=work.remaining)

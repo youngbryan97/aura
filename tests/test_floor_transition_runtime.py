@@ -296,6 +296,58 @@ def test_rank_one_reduction_leaves_holes_and_does_not_factor_overlapping_sums():
     assert result["status"] == "unresolved" and "kernel" in result["reason"]
 
 
+def test_overlapping_sums_quotient_one_kernel_direction_in_a_large_stepped_box():
+    extent = 10**30
+    raw = {"schema": "aura.floor_problem.v1", "fuel": 15_000, "problem": {
+        "kind": "transition",
+        "state_space": {name: {"start": 0, "stop": extent * step, "step": step}
+                        for name, step in (("a", 2), ("b", 3), ("c", 5))},
+        "changes": {
+            "a": {"coefficients": {"a": 1, "b": 1}},
+            "b": {"coefficients": {"b": 1, "c": 1}},
+            "c": {"scale": 0, "offset": 0},
+        },
+        "following": [
+            {"changes": {"a": {"scale": -1, "offset": 7}}},
+            {"changes": {}, "observations": {"a": 7, "b": 0}},
+        ],
+    }}
+    request = FloorProblemRequest.model_validate(raw)
+    result = solve_floor_problem(request)
+    assert result["status"] == "proved", result
+    assert floor_receipt_matches(result, request)
+    expected = str(extent**3 - (extent - 15) * (extent - 10) * (extent - 6))
+    assert result["completed_steps"][0]["transition_count"] == expected
+    assert result["completed_steps"][1]["transition_count"] == expected
+    assert result["retained_count"] == "1"
+    assert result["work"] < 2_000
+    too_small = solve_floor_problem(FloorProblemRequest.model_validate({**raw, "space": 1}))
+    assert too_small["status"] == "unresolved"
+    assert "representation budget" in too_small["reason"]
+
+
+def test_kernel_quotient_agrees_with_explicit_images_of_small_boxes():
+    from itertools import product
+
+    from core.cognition.integer_affine_frame import AffineExpression, AffineWork, LinearIntegerFrame
+    from core.cognition.integer_possibilities import IntegerPossibilities
+
+    for lengths, stride, coefficients in product(
+        ((3, 4, 5), (4, 1, 9), (2, 2, 2), (6, 6, 6)), ((1, 1, 1), (2, 3, 3), (2, 3, 5)), ((1, 2), (3, -4), (-2, 1)),
+    ):
+        domains = {name: range(-2, -2 + length * step, step)
+                   for name, length, step in zip("abc", lengths, stride, strict=True)}
+        coupling_a, coupling_b = coefficients
+        frame = LinearIntegerFrame.from_worlds(IntegerPossibilities(domains)).advance({
+            "a": AffineExpression((("a", 1), ("b", coupling_a)), 0),
+            "b": AffineExpression((("b", coupling_b), ("c", 1)), 0),
+            "c": AffineExpression((), 0),
+        }, AffineWork(10_000, 256))
+        seen = {(a + coupling_a * b, coupling_b * b + c) for a, b, c in product(*domains.values())}
+        assert frame.count() == len(seen)
+        assert frame.advance({}, AffineWork(10_000, 256)).count() == len(seen)
+
+
 def test_large_coupled_observation_counts_stay_with_following_computations():
     from math import comb
 
