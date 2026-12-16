@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable, Sequence
 
@@ -74,8 +75,10 @@ class GoalPlanner:
 
         try:
             from core.brain.tool_augmented_reasoning import looks_computational
+            from core.conversation.computable_math import complete_arithmetic_term, contains_arithmetic_notation
 
-            if "computational" not in blocked and looks_computational(g):
+            if ("computational" not in blocked and (looks_computational(g)
+                    or (contains_arithmetic_notation(g) and complete_arithmetic_term(g) is not None))):
                 return "computational", None
         except (ImportError, RuntimeError) as exc:
             logger.debug(
@@ -201,6 +204,38 @@ class GoalPlanner:
 
     def _compute_step(self, goal: str) -> Step:
         async def _act() -> StepActionResult:
+            from core.conversation.computable_math import complete_arithmetic_term
+
+            started = time.monotonic()
+            checked = await asyncio.to_thread(complete_arithmetic_term, goal)
+            if checked is not None:
+                from core.capabilities.post_action_verifier import VerificationResult
+                from core.cognition.invoking_herself import Concern, record_closed_invocation
+                from core.runtime.chat_delivery_journal import canonical_request_hash
+
+                expression, value = checked
+                answer = str(value)
+                evidence = {
+                    "schema": "aura.exact_rational_calculation.v1",
+                    "request_sha256": canonical_request_hash({"request": goal}),
+                    "expression": expression,
+                    "answer": answer,
+                    "status": "checked",
+                }
+                evidence["receipt_sha256"] = canonical_request_hash(evidence)
+                way = "working out mathematics exactly"
+                concern = Concern(goal, way, task="goal_pursuit", private=True, no_more_than="pure_compute")
+                try:
+                    await record_closed_invocation(concern, way, evidence, time.monotonic() - started, verified=True)
+                except (OSError, RuntimeError, ValueError) as exc:
+                    record_degradation("goal_planner.exact_arithmetic", exc, enforce_failure_policy=False,
+                                       action="kept the checked calculation after its activity record failed")
+                self._emit(goal, "computational", answer)
+                return StepActionResult(True, assessment=VerificationResult(
+                    "checked_rational_calculation", evidence, True,
+                    evidence=f"{expression} = {answer}. Receipt sha256 {evidence['receipt_sha256']}.",
+                ))
+
             try:
                 from core.brain.tool_augmented_reasoning import solve_exact
 

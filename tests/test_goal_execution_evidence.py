@@ -153,6 +153,39 @@ async def test_real_exact_computation_completes_without_invented_assessment():
 
 
 @pytest.mark.asyncio
+async def test_implicit_pursuit_can_use_and_retain_spoken_exact_rational_arithmetic(monkeypatch):
+    from core.agency.goal_pursuit import GoalPursuitEngine
+    from core.brain import tool_augmented_reasoning
+    from core.cognition import invoking_herself
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    goal = "What is 7 divided by 12?"
+    held = []
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("The exact calculation entered the legacy solver or inquiry.")
+
+    async def record(concern, way, found, elapsed, *, verified):
+        assert concern.what == goal and concern.task == "goal_pursuit"
+        assert concern.private and concern.no_more_than == "pure_compute"
+        assert way == "working out mathematics exactly" and verified and elapsed >= 0
+        held.append(found)
+
+    monkeypatch.setattr(invoking_herself, "record_closed_invocation", record)
+    monkeypatch.setattr(tool_augmented_reasoning, "solve_exact", forbidden)
+    monkeypatch.setattr("core.agency.goal_planner.get_runtime_service", forbidden)
+    outcome = await GoalPursuitEngine(executor=executor()).pursue(goal, think=forbidden)
+
+    assert outcome.completed and outcome.verified
+    proof, = held
+    assert proof["answer"] == "7/12"
+    assert proof["receipt_sha256"] == canonical_request_hash(
+        {name: value for name, value in proof.items() if name != "receipt_sha256"}
+    )
+    assert proof["receipt_sha256"] in outcome.receipts[0].steps[0].detail
+
+
+@pytest.mark.asyncio
 async def test_goal_pursuit_uses_checked_floor_proofs_for_complete_native_problems(monkeypatch):
     from core.agency.goal_pursuit import GoalPursuitEngine
 
