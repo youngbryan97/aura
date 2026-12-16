@@ -22,12 +22,18 @@ def delivered_history_metadata(metadata: object, *, original_answer: bool) -> di
     provenance = metadata.get("answer_provenance")
     work = metadata.get("work_subject_id")
     inquiry = metadata.get("inquiry_binding")
+    refs = metadata.get("attached_source_ids")
     result = {
         "action_episode": dict(action) if isinstance(action, dict) else None,
         "answer_provenance": dict(provenance) if original_answer and isinstance(provenance, dict) else None,
         **({"work_subject_id": work} if isinstance(work, str) and work else {}),
         **({"inquiry_binding": inquiry} if isinstance(inquiry, dict) else {}),
     }
+    if refs:
+        from core.conversation.attachments import attachment_ids
+
+        if checked_refs := attachment_ids(refs):
+            result["attached_source_ids"] = checked_refs
     turn = metadata.get("delivery_turn_id")
     digest = metadata.get("delivered_response_sha256")
     if original_answer and isinstance(turn, str) and turn and isinstance(digest, str) and len(digest) == 64:

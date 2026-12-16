@@ -7037,6 +7037,10 @@ async def api_chat(
             visible_user_message, session_id=conversation_session,
         )
         shared_scope = dataclasses.replace(shared_scope, exchange_id=str(exchange_id or ""))
+        if body.attachments:
+            from core.conversation.attachments import attachment_ids
+
+            _chat_preflight.capture_supplied_attachments(exchange_id, attachment_ids(body.attachments))
         # One turn, spanning generation AND delivery.
         #
         # The ledger used to be opened inside cognitive_engine.think() and
@@ -8056,7 +8060,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         _semantic_user_message, session_id=_turns_session, attachments=list(body.attachments or []),
         skip=is_benchmark, closed_request=calculation is not None or floor_input is not None, typed=_typed_by_them,
     )
-    body.attachments = files_meant(_asked_this_turn, _turns_session, list(body.attachments or []))
+    body.attachments = await files_meant(
+        _asked_this_turn, _turns_session, list(body.attachments or []), typed=_typed_by_them,
+    )
     record_latency("preparation", time.monotonic() - read_started)
     _grounded_recall_context, _preflight = await _api_chat_turn__grounded_recall_context(
         _chat_session_id, _defensive_context, _original_user_message, _profile_user_id, _semantic_user_message,

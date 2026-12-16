@@ -306,13 +306,33 @@ async def keep(name: str, data: bytes, content_type: str = "") -> dict[str, Any]
     return note
 
 
+def attachment_ids(value: object) -> tuple[str, ...]:
+    """Bound and validate identities carried by attachment lists."""
+    if not isinstance(value, (tuple, list)):
+        return ()
+    return tuple(dict.fromkeys(item for item in value[:8] if isinstance(item, str) and _ID.fullmatch(item)))
+
+
+def attachment_note(attachment_id: str) -> dict[str, Any] | None:
+    """Inspect an attachment's identity without reading its body."""
+    if not attachment_ids((attachment_id,)):
+        return None
+    try:
+        note = json.loads((attachments_dir() / attachment_id / "note.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        logger.warning("Kept attachment %s could not be identified: %s", attachment_id, exc)
+        return None
+    return note if isinstance(note, dict) and note.get("id", attachment_id) == attachment_id else None
+
+
 def kept(attachment_id: str) -> tuple[dict[str, Any], str] | None:
     """The note and the text of a kept attachment; None for an id that names none."""
-    if not _ID.match(str(attachment_id or "")):
+    if (note := attachment_note(attachment_id)) is None:
         return None
-    folder = attachments_dir() / str(attachment_id)
+    folder = attachments_dir() / attachment_id
     try:
-        note = json.loads((folder / "note.json").read_text(encoding="utf-8"))
         text = (folder / "text.txt").read_text(encoding="utf-8")
     except FileNotFoundError:
         return None  # not a failure: an id that names no kept attachment

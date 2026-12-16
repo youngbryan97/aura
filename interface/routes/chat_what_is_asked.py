@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
+import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -26,6 +27,7 @@ __all__ = ["OF_HERSELF", "REMEMBERED", "begin_reading_what_is_asked", "begin_wha
 READ_WITHIN_S = 12.0
 #: How many exchanges before the turn it is read beside.
 BESIDE = 1
+_FILENAME_LITERAL = re.compile(r"\.[A-Za-z][A-Za-z0-9]{0,15}(?![\w.])")
 
 
 def her_client() -> Any:
@@ -83,16 +85,55 @@ async def _beside(said: str, session_id: str) -> list[Any]:
     return turns
 
 
-def files_meant(asked: Asked | None, session_id: str, attachments: Sequence[str]) -> list[str]:
-    """The files a turn is about: what came with it, and for a turn read as about a document that brought none, the ones
-    last given in the conversation. LIVE 23 November 2026 a paper was attached to one message and asked about in the
-    next, and the next was answered without it."""
-    given = [str(item) for item in attachments]
-    if given or asked is None or not asked.acts or asked.effect != "document_read":
-        return given
-    from core.understanding.requests_of_her import get_requests_of_her
+async def files_meant(
+    asked: Asked | None, session_id: str, attachments: Sequence[str], *, typed: str = "",
+) -> list[str]:
+    """Resolve a named attachment against the exact authenticated conversation."""
+    from core.conversation.our_shared_past import current_shared_past_scope
 
-    return get_requests_of_her().given(session_id)
+    given = [str(item) for item in attachments]
+    scope = current_shared_past_scope()
+    if given or scope is None or not scope.principal_id or scope.session_id != session_id:
+        return given
+    if typed and _FILENAME_LITERAL.search(typed):
+        matched = await _named_delivered_files(typed, session_id)
+        if matched:
+            return matched if len(matched) == 1 else []
+    if asked is not None and asked.acts and asked.effect == "document_read":
+        from core.understanding.requests_of_her import get_requests_of_her
+
+        return await asyncio.to_thread(get_requests_of_her().given, session_id)
+    return []
+
+
+async def _named_delivered_files(typed: str, session_id: str) -> list[str]:
+    from core.conversation.attachments import attachment_ids, attachment_note
+    from core.language.what_she_is_asked_to_do import the_acts_asked_of_her, the_questions_put_to_her
+    from interface.routes import chat_memory_state
+
+    history = await chat_memory_state._recent_completed_conversation_exchanges(
+        current_user_message=typed, session_id=session_id, limit=8, allow_cross_session=False,
+    )
+    candidates = tuple(dict.fromkeys(
+        identity for entry in history for identity in attachment_ids(entry.get("attached_source_ids"))
+        if entry.get("session_id") == session_id
+    ))
+
+    def named_files() -> list[str]:
+        folded = " ".join(typed.casefold().split())
+        if not (the_questions_put_to_her(typed) or the_acts_asked_of_her(typed)):
+            return []
+        matches = []
+        for identity in candidates:
+            note = attachment_note(identity)
+            if note is None or not isinstance(name := note.get("name"), str):
+                continue
+            label = " ".join(name.casefold().split())
+            if len(label) > 3 and re.search(rf"(?<![\w./]){re.escape(label)}(?![\w/])", folded):
+                matches.append(identity)
+        return matches
+
+    return await asyncio.to_thread(named_files) if candidates else []
 
 
 async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: Sequence[str] = (),

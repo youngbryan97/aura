@@ -124,6 +124,13 @@ def capture_terminal_tool_receipts(exchange_id: str) -> None:
         entry["appraisal"] = custody.exchange_appraisal()
 
 
+def capture_supplied_attachments(exchange_id: str, supplied: tuple[str, ...]) -> None:
+    capture = _TERMINAL_EXCHANGES.get()
+    entry = capture.exchanges.get(exchange_id) if capture is not None else None
+    if entry is not None and supplied:
+        entry["attached_source_ids"] = supplied
+
+
 async def finalize_terminal_exchanges(
     capture: TerminalExchangeCapture, payload: dict[str, Any], *,
     prepare_next: bool = False, opened_at: float | None = None,
@@ -146,6 +153,8 @@ async def finalize_terminal_exchanges(
             session_token = _CHAT_REQUEST_SESSION.set(entry["session"])
             try:
                 metadata = dict(entry.get("metadata") or {})
+                if refs := entry.get("attached_source_ids"):
+                    metadata["attached_source_ids"] = refs
                 metadata.update({
                     "delivery_turn_id": str(payload.get("turn_id") or ""),
                     "delivery_status": str(payload.get("status") or ""),

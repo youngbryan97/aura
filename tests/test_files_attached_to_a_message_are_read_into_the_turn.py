@@ -351,3 +351,46 @@ def test_her_window_shows_the_file_picker_the_attach_button_asks_for():
     assert "isLocalRuntimeOrigin(frame.securityOrigin)" in handler
     assert "NSOpenPanel()" in handler and "parameters.allowsMultipleSelection" in handler
     assert "completionHandler(response == .OK ? panel.urls : nil)" in handler
+
+
+@pytest.mark.asyncio
+async def test_explicit_followup_binds_to_the_attachment_of_a_delivered_exchange(
+    kept_in, service_container, monkeypatch, tmp_path,
+):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.persistence import ConversationPersistence
+    from interface.routes import chat_memory_state, chat_preflight, chat_what_is_asked
+
+    persistence = ConversationPersistence(tmp_path / "with-documents.sqlite3")
+    service_container.register_instance("persistence", persistence)
+    monkeypatch.setattr(chat_preflight, "_keep_what_she_said_of_herself", lambda *args: None)
+    one = await attachments.keep("Cedar inventory.csv", b"bench,count\ncedar,4", "text/csv")
+    other = await attachments.keep("Lake inventory.csv", b"bench,count\nlake,22", "text/csv")
+    own = SharedPastScope("workshop", "alice", "owner")
+    capture, capture_token = chat_preflight.bind_terminal_exchanges(session_id=own.session_id)
+    owner_token = chat_preflight._CHAT_REQUEST_PRINCIPAL.set(own.principal_id)
+    surface_token = chat_preflight._CHAT_REQUEST_SURFACE.set(own.principal_surface)
+    try:
+        with bind_shared_past_scope(own):
+            exchange_id = await chat_preflight._begin_logged_exchange(
+                "Please read this.", session_id=own.session_id,
+            )
+            chat_preflight.capture_supplied_attachments(exchange_id, (one["id"], other["id"]))
+            assert await chat_preflight.finalize_terminal_exchanges(
+                capture, {"response": "I have both worksheets.", "turn_id": "attached-turn", "status": "sealed"},
+            )
+    finally:
+        chat_preflight._CHAT_REQUEST_SURFACE.reset(surface_token)
+        chat_preflight._CHAT_REQUEST_PRINCIPAL.reset(owner_token)
+        chat_preflight.reset_terminal_exchanges(capture_token)
+
+    # Read through the persisted transcript after losing the process-local log.
+    monkeypatch.setattr(chat_memory_state, "_conversation_log", [])
+    query = "What does Cedar inventory.csv say about the benches?"
+    with bind_shared_past_scope(SharedPastScope("workshop", "alice", "owner")):
+        assert await chat_what_is_asked.files_meant(None, "workshop", [], typed=query) == [one["id"]]
+        ambiguous = "What do Cedar inventory.csv and Lake inventory.csv say?"
+        assert not await chat_what_is_asked.files_meant(None, "workshop", [], typed=ambiguous)
+        assert not await chat_what_is_asked.files_meant(None, "workshop", [], typed="I noticed Cedar inventory.csv.")
+    with bind_shared_past_scope(SharedPastScope("workshop", "another", "paired_device")):
+        assert not await chat_what_is_asked.files_meant(None, "workshop", [], typed=query)
