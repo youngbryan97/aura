@@ -66,6 +66,10 @@ def test_floor_seals_the_reachable_prefix_and_reports_budget_exhaustion():
     result = solve_floor_problem(request)
     assert floor_proof_outcome(request, result).complete
     assert result["last_position"] == (3, 6) and result["stopped_at"] == 2
+    from core.cognition.floor_result_text import floor_result_text
+
+    rendered = floor_result_text(request, result, floor_proof_outcome(request, result))
+    assert "```aura-plot" in rendered and '"points":[[2,7],[3,6]]' in rendered
     assert solve_floor_problem(request.model_copy(update={"fuel": 1}))["status"] == "unresolved"
 
 

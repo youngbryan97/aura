@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from itertools import zip_longest
@@ -286,7 +287,7 @@ def _map_paths(
         mapped.append(image)
     return tuple(mapped)
 
-def describe_lattice_reach(result: dict[str, object]) -> str:
+def describe_lattice_reach(result: dict[str, object], *, show_plot: bool = False) -> str:
     last = result["last_step"]
     reason = result["reason"]
     if last == -1:
@@ -313,6 +314,8 @@ def describe_lattice_reach(result: dict[str, object]) -> str:
             witness = origins["blocked_example"]
             summary += (f" There are {count} starts that fit the boundary. A blocker rules out "
                         f"the start {tuple(witness['origin'])} at step {witness['step']}.")
+    if show_plot and (plot := lattice_path_plot(result)) is not None:
+        summary += f"\n\n```aura-plot\n{json.dumps(plot, ensure_ascii=False, separators=(',', ':'))}\n```"
     return summary
 
 

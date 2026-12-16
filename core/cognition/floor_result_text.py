@@ -157,12 +157,19 @@ def floor_result_text(
         if len(population) + len(orbits) <= 320:
             summary = f"The symmetry groups {population} retained positions into {orbits} equivalence classes."
         else:
-            summary = "I proved the number of rotational equivalence classes. The exact counts are in the receipt."
+            summary = "I proved the number of equivalence classes under the checked transformations. The exact counts are in the receipt."
         summary += f" The group has {receipt['group_order']} distinct transformations."
+        fixed_point_count = receipt.get("fixed_counts") or receipt.get("counting_method") in {
+            "weighted_cycle_types", "weighted_cyclic_divisors",
+        }
+        if fixed_point_count:
+            summary += " The orbit count is the average number of retained positions fixed by a group element."
         if receipt["scope"] == "retained_state_and_payoff":
             summary += " Each position in a class has the same payoff."
         if subproofs.get("discover_exchanges") == "unresolved":
             summary += " This count covers the proved group. Some other coordinate exchanges remain unresolved."
+        if fixed_point_count:
+            summary += "\n\n" + r"\[|X/G|=\frac{1}{|G|}\sum_{g\in G}|\operatorname{Fix}(g)|\]"
     elif receipt["kind"] == "symmetry" and status == "refuted":
         summary = "The proposed symmetry does not hold. " + receipt["reason"].capitalize() + "."
     elif receipt["kind"] == "transport" and status == "proved":
@@ -195,7 +202,7 @@ def floor_result_text(
     elif receipt["kind"] == "lattice_path" and status == "proved":
         from core.cognition.lattice_paths import describe_lattice_reach
 
-        summary = describe_lattice_reach(receipt)
+        summary = describe_lattice_reach(receipt, show_plot=True)
     elif status == "proved":
         summary = "I proved a safety invariant and a legal policy over the state space in this receipt."
         if receipt["proof_source"] in {"reverified_prior_policy", "reverified_analogue"}:

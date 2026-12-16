@@ -420,15 +420,13 @@ def bound_supplied_quantity(given: Mapping[str, Any]) -> tuple[str, str, str, di
 
 
 def _lattice_path(given: Mapping[str, Any]) -> _EngineAnswer:
-    from core.cognition.lattice_paths import LatticePathSpec, describe_lattice_reach, lattice_path_plot
+    from core.cognition.lattice_paths import LatticePathSpec, describe_lattice_reach
 
     result = LatticePathSpec.model_validate({key: value for key, value in given.items() if key != "within_s"}).prove(fuel=50_000)
     if result["status"] != "proved":
         return "check the supplied path", "unresolved", str(result["reason"]), result
-    summary = describe_lattice_reach(result)
-    if plot := lattice_path_plot(result):
-        summary += f"\n\n```aura-plot\n{json.dumps(plot, ensure_ascii=False, separators=(',', ':'))}\n```"
-    return "check the supplied lattice path", str(result["samples"]) + " reachable samples", summary, result
+    return ("check the supplied lattice path", str(result["samples"]) + " reachable samples",
+            describe_lattice_reach(result, show_plot=True), result)
 
 
 def _lattice_tiles(given: Mapping[str, Any]) -> _EngineAnswer:
