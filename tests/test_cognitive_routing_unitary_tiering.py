@@ -63,6 +63,27 @@ def test_background_work_never_requests_deep_handoff():
     ) is False
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cycle_count", (1, 100))
+async def test_unresolved_background_route_cannot_become_an_action_at_any_runtime_age(cycle_count):
+    from unittest.mock import AsyncMock
+
+    classify = AsyncMock(return_value="TASK")
+    llm = SimpleNamespace(classify=classify)
+    kernel = SimpleNamespace(
+        orchestrator=SimpleNamespace(cycle_count=cycle_count),
+        organs={"llm": SimpleNamespace(get_instance=lambda: llm)},
+    )
+    state = AuraState.default()
+    state.cognition.current_origin = "background"
+    state.response_modifiers["matched_skills"] = ["previous_skill"]
+    routed = await CognitiveRoutingPhase(kernel).execute(state, objective="Ponder this for a moment.")
+    assert routed.response_modifiers["intent_type"] == "CHAT"
+    assert routed.response_modifiers["model_tier"] == "tertiary"
+    assert "matched_skills" not in routed.response_modifiers
+    classify.assert_not_awaited()
+
+
 def test_complex_coding_debug_turn_enables_deep_handoff():
     analysis = analyze_turn(
         "Debug the failing pytest in core/runtime/conversation_support.py and core/orchestrator/mixins/tool_execution.py."
@@ -415,7 +436,7 @@ Wall-E - Andrew Stanton: A robot learning to care for something small.
 
 
 @pytest.mark.asyncio
-async def test_specific_fact_lookup_forces_grounded_search_even_without_pattern_match(monkeypatch):
+async def test_specific_fact_lookup_needs_evidence_without_inventing_a_source(monkeypatch):
     kernel = SimpleNamespace(orchestrator=SimpleNamespace(cycle_count=100))
     phase = CognitiveRoutingPhase(kernel)
     state = AuraState.default()
@@ -425,15 +446,14 @@ async def test_specific_fact_lookup_forces_grounded_search_even_without_pattern_
         staticmethod(lambda _name, default=None: default),
     )
 
-    new_state = await phase.execute(
-        state,
-        objective='Tell me who the author of "I Worked at a Top Secret Government Research Lab. I Need to Share My Journals" is.',
-        priority=True,
-    )
+    objective = 'Tell me who the author of "I Worked at a Top Secret Government Research Lab. I Need to Share My Journals" is.'
+    new_state = await phase.execute(state, objective=objective, priority=True)
 
-    assert new_state.response_modifiers["intent_type"] == "SKILL"
-    assert new_state.response_modifiers["matched_skills"] == ["web_search"]
-    assert new_state.response_modifiers["response_contract"]["requires_search"] is True
+    assert new_state.response_modifiers["intent_type"] == "CHAT"
+    assert "matched_skills" not in new_state.response_modifiers
+    contract = new_state.response_modifiers["response_contract"]
+    assert contract["requires_search"] is True
+    assert contract["required_skill"] is None
 
 
 @pytest.mark.asyncio

@@ -132,75 +132,6 @@ _FILE_REF_PATTERN = re.compile(
     r"(?<![A-Za-z0-9_])(?:\.{0,2}/|/)?[A-Za-z0-9_.~/-]+\.(?:py|md|json|toml|ya?ml|txt|js|ts|tsx|sh|swift|rs|go|cpp|c|h)"
 )
 
-async def _route_by_heuristic_while_bootstrapping(
-    *,
-    analysis: Any,
-    is_user_facing: Any,
-    new_state: Any,
-    objective: Any,
-    priority: Any,
-    route_meta: Any,
-    self: Any,
-) -> Any:
-    """In the first ten cycles, route by heuristic.
-
-    Moved out of ``_route`` by tools/extract_seam.py, which checks
-    the body against the original token for token before writing. The
-    block returns early, so it sits in a nested function and _SEAM_FELL_THROUGH
-    means it finished instead. It reads 7 name(s) and hands back
-    0.
-    """
-    async def _block() -> Any:
-        try:
-            cycle = getattr(getattr(self.kernel, "orchestrator", None), "cycle_count", 0)
-            if cycle < 10:
-                logger.debug("Routing: Bootstrap mode active (cycle < 10). Using heuristics.")
-                new_state.cognition.current_mode = CognitiveMode.REACTIVE
-                self._stamp_llm_route(
-                    new_state,
-                    objective=objective,
-                    intent_type="CHAT",
-                    is_user_facing=is_user_facing,
-                    analysis=analysis,
-                    route_meta=route_meta,
-                )
-                return new_state
-
-            await self._execute_llm(analysis, is_user_facing, new_state, objective, priority, route_meta)
-
-        except RuntimeError:
-            logger.warning("Routing: LLM Organ not ready, defaulting to CHAT.")
-            new_state.cognition.current_mode = CognitiveMode.REACTIVE
-            self._stamp_llm_route(
-                new_state,
-                objective=objective,
-                intent_type="CHAT",
-                is_user_facing=is_user_facing,
-                analysis=analysis,
-                route_meta=route_meta,
-            )
-        except (ImportError, AttributeError) as e:
-            _record_cognitive_routing_degradation(
-                e,
-                action="fell back to governed reactive chat route after classifier failed",
-                severity="error",
-            )
-            logger.error("Routing: Classification error: %s", e)
-            new_state.cognition.current_mode = CognitiveMode.REACTIVE
-            self._stamp_llm_route(
-                new_state,
-                objective=objective,
-                intent_type="CHAT",
-                is_user_facing=is_user_facing,
-                analysis=analysis,
-                route_meta=route_meta,
-            )
-        return _SEAM_FELL_THROUGH
-
-    _seam_early_response = await _block()
-    return _seam_early_response
-
-
 def _route_a_question_about_her(
     *,
     affective_complexity: Any,
@@ -518,46 +449,6 @@ def _route_a_required_search(
     return _seam_early_response
 
 
-def _route_the_default_chat(
-    *,
-    analysis: Any,
-    is_user_facing: Any,
-    new_state: Any,
-    objective: Any,
-    route_meta: Any,
-    self: Any,
-) -> Any:
-    """A person's turn with nothing more specific takes the governed default chat route.
-
-    Moved out of ``_route`` by tools/extract_seam.py, which checks
-    the body against the original token for token before writing. The
-    block returns early, so it sits in a nested function and _SEAM_FELL_THROUGH
-    means it finished instead. It reads 6 name(s) and hands back
-    0.
-    """
-    def _block() -> Any:
-        if is_user_facing:
-            logger.info("Routing: governed default chat route for user-facing turn.")
-            new_state.cognition.current_mode = (
-                CognitiveMode.DELIBERATE
-                if analysis.suggests_deliberate_mode
-                else CognitiveMode.REACTIVE
-            )
-            self._stamp_llm_route(
-                new_state,
-                objective=objective,
-                intent_type="CHAT",
-                is_user_facing=True,
-                analysis=analysis,
-                route_meta=route_meta,
-            )
-            return new_state
-        return _SEAM_FELL_THROUGH
-
-    _seam_early_response = _block()
-    return _seam_early_response
-
-
 class CognitiveRoutingPhase(Phase):
     """
     Unitary Cognitive Routing Phase.
@@ -841,99 +732,6 @@ class CognitiveRoutingPhase(Phase):
             deep_handoff,
             bool(metadata.get("coding_request")),
             float(metadata.get("coding_complexity_score", 0.0) or 0.0),
-        )
-
-    async def _execute_llm(self, analysis, is_user_facing, new_state, objective, priority, route_meta):
-        llm = self.kernel.organs["llm"].get_instance()
-
-        skill_hint = ""
-        try:
-            from core.container import ServiceContainer
-
-            cap = ServiceContainer.get("capability_engine", default=None)
-            if cap and hasattr(cap, "skills"):
-                names = sorted(cap.skills.keys())[:30]
-                skill_hint = "Available skills: " + ", ".join(names) + "\n"
-        except (ImportError, AttributeError, RuntimeError) as _exc:
-            _record_cognitive_routing_degradation(
-                _exc,
-                action="continued LLM classification without capability skill hint",
-            )
-            logger.debug("Suppressed Exception: %s", _exc)
-
-        prompt = (
-            f"{skill_hint}"
-            "Classify the following user input as exactly ONE of: CHAT, SKILL, TASK, or SYSTEM.\n"
-            "- CHAT: conversation, opinion, explanation, question, creative writing\n"
-            "- SKILL: single-step tool use — web search, file read, browser, memory lookup\n"
-            "- TASK: multi-step goal requiring planning — create X, build Y, research and write, automate, organize\n"
-            "- SYSTEM: reboot, shutdown, sleep, restart\n\n"
-            f"Input: {objective}\n"
-            "Classification (one word):"
-        )
-
-        res = ""
-        if hasattr(llm, "classify"):
-            res = await llm.classify(prompt)
-        else:
-            res = await llm.think(
-                prompt,
-                system_prompt="You are a routing classifier. Output ONLY one word: CHAT, SKILL, or SYSTEM.",
-                priority=priority,
-            )
-
-        res = str(res).strip().upper()
-        if "TASK" in res:
-            new_state.cognition.current_mode = CognitiveMode.DELIBERATE
-            self._stamp_llm_route(
-                new_state,
-                objective=objective,
-                intent_type="TASK",
-                is_user_facing=is_user_facing,
-                analysis=analysis,
-                route_meta=route_meta,
-            )
-        elif "SKILL" in res:
-            new_state.cognition.current_mode = CognitiveMode.REACTIVE
-            self._stamp_llm_route(
-                new_state,
-                objective=objective,
-                intent_type="SKILL",
-                is_user_facing=is_user_facing,
-                analysis=analysis,
-                route_meta=route_meta,
-            )
-        elif "SYSTEM" in res:
-            new_state.cognition.current_mode = CognitiveMode.REACTIVE
-            self._stamp_llm_route(
-                new_state,
-                objective=objective,
-                intent_type="SYSTEM",
-                is_user_facing=is_user_facing,
-                analysis=analysis,
-                route_meta=route_meta,
-            )
-        else:
-            new_state.cognition.current_mode = CognitiveMode.REACTIVE
-            self._stamp_llm_route(
-                new_state,
-                objective=objective,
-                intent_type="CHAT",
-                is_user_facing=is_user_facing,
-                analysis=analysis,
-                route_meta=route_meta,
-            )
-
-        new_state.world.recent_percepts.append(
-            {
-                "type": "goal_achieved",
-                "content": f"Routed intent: {new_state.response_modifiers['intent_type']}",
-                "intensity": 0.4,
-                "timestamp": time.time(),
-            }
-        )
-        logger.info(
-            "Routing: LLM classified → %s", new_state.response_modifiers["intent_type"]
         )
 
     async def execute(self, state: AuraState, objective: str | None = None, **kwargs) -> AuraState:
@@ -1343,27 +1141,16 @@ class CognitiveRoutingPhase(Phase):
             )
             return new_state
 
-        _seam_early_response = _route_the_default_chat(
-            analysis=analysis,
-            is_user_facing=is_user_facing,
-            new_state=new_state,
-            objective=objective,
-            route_meta=route_meta,
-            self=self,
+        # An unresolved route cannot create an action or grant a capability.
+        new_state.cognition.current_mode = (
+            CognitiveMode.DELIBERATE if analysis.suggests_deliberate_mode else CognitiveMode.REACTIVE
         )
-        if _seam_early_response is not _SEAM_FELL_THROUGH:
-            return _seam_early_response
-
-        _seam_early_response = await _route_by_heuristic_while_bootstrapping(
-            analysis=analysis,
-            is_user_facing=is_user_facing,
-            new_state=new_state,
+        self._stamp_llm_route(
+            new_state,
             objective=objective,
-            priority=priority,
+            intent_type="CHAT",
+            is_user_facing=is_user_facing,
+            analysis=analysis,
             route_meta=route_meta,
-            self=self,
         )
-        if _seam_early_response is not _SEAM_FELL_THROUGH:
-            return _seam_early_response
-
         return new_state
