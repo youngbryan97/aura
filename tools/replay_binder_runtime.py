@@ -103,7 +103,7 @@ async def replay(root: Path) -> list[CaseResult]:
             collections: tuple[str, ...] = ()
             result = {"ok": False, "input_dispatched": False, "status": "replay_observed_arguments"}
             if name == LocalReferenceSearchSkill.name:
-                result = await LocalReferenceSearchSkill().execute(arguments, {})
+                result = await LocalReferenceSearchSkill().safe_execute(arguments, {})
                 if not result.get("success"):
                     raise AssertionError("the isolated reference query failed")
                 collections = tuple(sorted({item["source"] for item in result["results"]}))

@@ -464,7 +464,7 @@ async def replay(
                     args = capability.input_model.model_validate(params, strict=True, extra="forbid")
                     return await capability.execute(args, context or {})
             if name == LocalReferenceSearchSkill.name:
-                return await LocalReferenceSearchSkill().execute(params, {})
+                return await LocalReferenceSearchSkill().safe_execute(params, {})
             return {"ok": False, "input_dispatched": False, "status": "replay_effect_intercepted"}
 
     engine = ObservedEngine()

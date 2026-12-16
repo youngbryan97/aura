@@ -189,7 +189,7 @@ class SovereignTerminalSkill(BaseSkill):
 
         if not target:
             return {"ok": False, "error": "The terminal view needs a file path."}
-        result = await FileOperationSkill().execute({"action": "read", "path": target}, context)
+        result = await FileOperationSkill().safe_execute({"action": "read", "path": target}, context)
         if result.get("ok") is not True or not isinstance(result.get("content"), str):
             return result
         return {
