@@ -98,6 +98,47 @@ async def _work_observed_native_problem(
                            computation_evidence=(digest, answer.receipt["receipt_sha256"]) if answer.complete else ())
 
 
+async def _work_observed_problem(
+    message: str, *, medium: str, digest: str, budget_s: float, show_receipt: bool,
+) -> OperationOutput | None:
+    """Run the solver whose complete input is established by this reading."""
+    from core.runtime.the_turn_clock import time_for_supporting_read
+    from core.runtime.turn_outcome import current_turn
+    from interface.routes.chat_http_shapes import OperationOutput
+
+    try:
+        async with asyncio.timeout(time_for_supporting_read(budget_s)):
+            native = await _work_observed_native_problem(message, medium=medium, digest=digest, budget_s=budget_s)
+            if native is not None:
+                return native
+            admitted = await read_floor_input(message)
+            if admitted is None:
+                return None
+            answer = await work_out_floor_problem(
+                message, admitted, task="conversation", origin=f"operator-floor-{medium}",
+                source_roots=frozenset({f"{medium}-reading:{digest}"}),
+            )
+    except FloorInputDeferred as exc:
+        return OperationOutput(str(exc), status=FLOOR_INPUT_DEFERRED, computation_deferred=True)
+    except TimeoutError:
+        return OperationOutput("The computation exceeded this turn's time budget.",
+                               status="timeout", computation_deferred=True)
+    if answer is None:
+        return OperationOutput("The proof worker did not return a checked result.", status="floor_unresolved")
+    if (turn := current_turn()) is not None:
+        turn.record_receipt(f"{medium}_floor_proof", {
+            f"{medium}_observation_sha256": digest, "problem_sha256": admitted.source_sha256,
+            "proof_sha256": answer.receipt["receipt_sha256"] if answer.receipt else None,
+            "complete": answer.complete,
+        }, once=True)
+    return OperationOutput(
+        _render_floor_answer(answer, admitted) if show_receipt else answer.text,
+        answer.complete, status=answer.status,
+        computation_deferred=(answer.receipt or {}).get("resource_admission") is not None,
+        computation_evidence=(digest, answer.receipt["receipt_sha256"]) if answer.complete and answer.receipt else (),
+    )
+
+
 async def run_explicit_native_problem(said: str) -> JSONResponse | None:
     """Deliver a whole typed problem through the same checked path as a source read."""
     from core.conversation.our_shared_past import current_shared_past_scope
@@ -150,9 +191,10 @@ async def run_attached_native_problem(said: str, supplied: list[str]) -> JSONRes
             content = data.decode("utf-8")
         except (OSError, UnicodeError):
             return None
-        digest = canonical_request_hash({
-            "attachment": identity, "name": name, "content_sha256": sha256(data).hexdigest(),
-        })
+        content_sha256 = sha256(data).hexdigest()
+        if "content_sha256" in note and content_sha256 != note["content_sha256"]:
+            return None
+        digest = canonical_request_hash({"attachment": identity, "name": name, "content_sha256": content_sha256})
         return content, digest
 
     try:
@@ -174,10 +216,12 @@ async def run_attached_native_problem(said: str, supplied: list[str]) -> JSONRes
     if reading is None:
         return None
     content, digest = reading
-    result = await _work_observed_native_problem(content, medium="attachment", digest=digest, budget_s=6.0)
+    producer, question_at = requested
+    result = await _work_observed_problem(
+        content, medium="attachment", digest=digest, budget_s=6.0, show_receipt=question_at is None,
+    )
     if result is None:
         return None
-    producer, question_at = requested
     if question_at is not None:
         _record_source_computation_for_question(said, producer, "attachment", question_at, result)
         return None
@@ -280,28 +324,12 @@ async def run_bound_source_computation(
             }, once=True)
             return OperationOutput(result["summary"], True, status="procedure_checked",
                                    computation_evidence=(digest, artifact["receipt_sha256"]))
-        if (checked := await _work_observed_native_problem(message, medium=medium, digest=digest, budget_s=budget_s)) is not None:
-            return checked
-        admitted = await read_floor_input(message)
-        if admitted is None:
-            return OperationOutput("The text was read. It did not supply a complete problem the solvers could use.",
-                                   status=f"{medium}_proof_problem_open")
-        answer = await work_out_floor_problem(
-            message, admitted, task="conversation", origin=f"operator-floor-{medium}",
-            source_roots=frozenset({f"{medium}-reading:{digest}"}),
+        checked = await _work_observed_problem(
+            message, medium=medium, digest=digest, budget_s=budget_s, show_receipt=question_at is None,
         )
-        if answer is None:
-            return OperationOutput("The proof worker did not return a checked result.", status="floor_unresolved")
-        turn.record_receipt(f"{medium}_floor_proof", {
-            f"{medium}_observation_sha256": digest, "problem_sha256": admitted.source_sha256,
-            "proof_sha256": answer.receipt["receipt_sha256"] if answer.receipt else None,
-            "complete": answer.complete,
-        }, once=True)
-        return OperationOutput(
-            answer.text if question_at is not None else _render_floor_answer(answer, admitted),
-            answer.complete, status=answer.status,
-            computation_deferred=(answer.receipt or {}).get("resource_admission") is not None,
-            computation_evidence=(digest, answer.receipt["receipt_sha256"]) if answer.complete and answer.receipt else (),
+        return checked or OperationOutput(
+            "The text was read. It did not supply a complete problem the solvers could use.",
+            status=f"{medium}_proof_problem_open",
         )
 
     try:

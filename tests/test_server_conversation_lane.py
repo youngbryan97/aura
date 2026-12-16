@@ -18663,7 +18663,12 @@ async def test_owner_receives_multiple_closed_calculations_without_generation(mo
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("practical", [False, True])
-async def test_owner_can_solve_a_native_problem_from_an_attached_file(tmp_path, monkeypatch, practical):
+@pytest.mark.parametrize(("contents", "answer", "status"), [
+    ('{"schema":"aura.native_problem.v1","backend":"quantity",'
+     '"inputs":{"value":3.6,"unit":"km/h","to":"m/s"}}', "yielded 1 m/s", "native_problem_checked"),
+    ("max x in [0, 19]: x*(19-x)", "exact maximum is 90", "floor_proved"),
+])
+async def test_owner_can_solve_a_native_problem_from_an_attached_file(tmp_path, monkeypatch, practical, contents, answer, status):
     from core.conversation import attachments
     from core.conversation.supporting_evidence import supporting_reply_evidence
     from interface import server as server_module
@@ -18692,12 +18697,7 @@ async def test_owner_can_solve_a_native_problem_from_an_attached_file(tmp_path, 
     })
     _force_full_mind_runtime(monkeypatch, chat_routes)
     monkeypatch.setattr(attachments, "attachments_dir", lambda: tmp_path / "attachments")
-    note = await attachments.keep(
-        "measurements.json",
-        json.dumps({"schema": "aura.native_problem.v1", "backend": "quantity",
-                    "inputs": {"value": 3.6, "unit": "km/h", "to": "m/s"}}).encode(),
-        "application/json",
-    )
+    note = await attachments.keep("measurements.txt", contents.encode(), "text/plain")
     response = await server_module.api_chat(
         server_module.ChatRequest(
             message=request, attachments=[note["id"]], session_id="compute-attachment",
@@ -18712,16 +18712,38 @@ async def test_owner_can_solve_a_native_problem_from_an_attached_file(tmp_path, 
 
     assert response.status_code == 200
     payload = json.loads(response.body)
-    assert "yielded 1 m/s" in payload["response"]
+    assert answer in payload["response"]
     contract = payload["live_turn_contract"]
     if practical:
-        assert seen and all("yielded 1 m/s" in finding for finding in seen)
+        assert seen and all(answer in finding for finding in seen)
         assert payload["status"] == "supporting_evidence_delivered"
         assert not contract["semantic_completion_satisfied"]
     else:
-        assert payload["status"] == "native_problem_checked"
+        assert payload["status"] == status
         assert contract["semantic_completion_satisfied"]
     assert not contract["model_generation_used"]
+
+    if not practical and status == "floor_proved":
+        # The substituted bytes have the same length and still form a valid
+        # problem. They cannot supply the user's original observation.
+        (attachments.attachments_dir() / note["id"] / "original.txt").write_text(contents.replace("19", "17"))
+
+        async def no_composition(*_args, **_kwargs):
+            assert not supporting_reply_evidence(request)
+            return None
+
+        patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", no_composition)
+        patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", no_composition)
+        after = await server_module.api_chat(
+            server_module.ChatRequest(message=request, attachments=[note["id"]], session_id="changed-attachment"),
+            SimpleNamespace(
+                headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
+                client=SimpleNamespace(host="test"),
+            ),
+            None,
+            None,
+        )
+        assert json.loads(after.body)["status"] != "floor_proved"
 
 
 def _supporting_native_problem(backend: str, inputs: dict) -> str:

@@ -27,6 +27,7 @@ import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -278,9 +279,11 @@ async def keep(name: str, data: bytes, content_type: str = "") -> dict[str, Any]
         kind, text = "unreadable", ""
     if kind == "picture":
         text = await _picture_text(data)
+    digest = await asyncio.to_thread(lambda: sha256(data).hexdigest())
     attachment_id = secrets.token_hex(8)
     note = {"id": attachment_id, "name": name, "size": len(data), "content_type": str(content_type or "")[:120],
-            "kind": kind, "chars": len(text), "readable": bool(text.strip()), "kept_at": time.time()}
+            "kind": kind, "chars": len(text), "readable": bool(text.strip()), "kept_at": time.time(),
+            "content_sha256": digest}
     folder = attachments_dir() / attachment_id
     from core.governance_context import local_internal_governed_scope
     from core.runtime.file_write_gateway import get_file_write_gateway
