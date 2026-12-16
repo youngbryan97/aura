@@ -183,6 +183,8 @@ def test_evidence_anchor_batch_cardinality_failure_never_misbinds_vectors(monkey
 
 
 def test_server_prewarm_waits_for_cortex_readiness(monkeypatch) -> None:
+    from threading import Event
+
     import core.cognition.evidence_relevance as evidence_relevance_module
     import core.consciousness.unified_self as unified_self_module
     import core.language.english_grammar as grammar_module
@@ -204,6 +206,7 @@ def test_server_prewarm_waits_for_cortex_readiness(monkeypatch) -> None:
     gate = _Gate()
 
     calls: list[str] = []
+    grammar_started = Event()
     monkeypatch.setattr(
         server.ServiceContainer,
         "get",
@@ -214,12 +217,21 @@ def test_server_prewarm_waits_for_cortex_readiness(monkeypatch) -> None:
         ),
     )
     monkeypatch.setattr(server, "is_shutdown_requested", lambda: False)
-    monkeypatch.setattr(grammar_module, "prewarm_binding_grammars", lambda: calls.append("grammar") or (grammar_module.PARSER,))
+    def _grammar():
+        calls.append("grammar")
+        grammar_started.set()
+        return (grammar_module.PARSER,)
+
+    def _embedding():
+        assert grammar_started.wait(3), "independent grammar initialization waited for embeddings"
+        calls.append("prewarmed")
+        return {"vector_dimensions": 1024, "lease_count": 1}
+
+    monkeypatch.setattr(grammar_module, "prewarm_binding_grammars", _grammar)
     monkeypatch.setattr(
         embedding_runtime,
         "prewarm_shared_embedding_runtime",
-        lambda: calls.append("prewarmed")
-        or {"vector_dimensions": 1024, "lease_count": 1},
+        _embedding,
     )
     monkeypatch.setattr(
         evidence_relevance_module,

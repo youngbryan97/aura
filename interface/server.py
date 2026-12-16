@@ -232,7 +232,18 @@ async def _prewarm_chat_dependencies_after_cortex_ready(
         awaitables: tuple[Any, ...],
         names: tuple[str, ...],
     ) -> tuple[Any, ...]:
-        results = await asyncio.gather(*awaitables, return_exceptions=True)
+        async def measured(name: str, awaitable: Any) -> Any:
+            started = time.perf_counter()
+            try:
+                return await awaitable
+            finally:
+                logger.info("Foreground dependency %s/%s finished in %.2fs.",
+                            stage, name, time.perf_counter() - started)
+
+        results = await asyncio.gather(
+            *(measured(name, awaitable) for name, awaitable in zip(names, awaitables, strict=True)),
+            return_exceptions=True,
+        )
         failures = [
             (name, result)
             for name, result in zip(names, results, strict=True)
@@ -256,26 +267,29 @@ async def _prewarm_chat_dependencies_after_cortex_ready(
         # itself, so wrapping them in create_task first added a raw task
         # creation for something that is awaited in the same expression — the
         # shape the ownership rule exists to catch is a task nobody awaits.
-        _, _, snapshot, foreground_services = await _complete_named_stage(
+        _, _, snapshot, foreground_services, grammars = await _complete_named_stage(
             "readers",
             (
                 ProfileManager.get_instance(),
                 get_unified_self(),
                 asyncio.to_thread(prewarm_shared_embedding_runtime),
                 asyncio.to_thread(materialize_foreground_chat_dependencies),
+                # Grammar does not use the embedding model. Start it with
+                # the other readers instead of after their slowest member.
+                asyncio.to_thread(prewarm_binding_grammars),
             ),
-            ("profile", "unified_self", "embedding", "foreground_services"),
+            ("profile", "unified_self", "embedding", "foreground_services", "grammar"),
         )
-        projection, evidence_routing, _capability_meanings, _about_whom, _finds_out, grammars = await _complete_named_stage(
+        projection, evidence_routing, _capability_meanings, _about_whom, _finds_out = await _complete_named_stage(
             "semantic_projection",
             (
                 asyncio.to_thread(build_self_condition_projection),
                 asyncio.to_thread(prewarm_evidence_relevance),
                 # After the embedding model (the stage above), or the first turn read by meaning pays for each of these.
                 asyncio.to_thread(prewarm_capability_meanings), asyncio.to_thread(prewarm_what_questions_are_about),
-                asyncio.to_thread(prewarm_search_requests), asyncio.to_thread(prewarm_binding_grammars),
+                asyncio.to_thread(prewarm_search_requests),
             ),
-            ("self_condition", "evidence_relevance", "capability_meanings", "about_whom", "finds_out", "grammar"),
+            ("self_condition", "evidence_relevance", "capability_meanings", "about_whom", "finds_out"),
         )
         if not getattr(projection, "evidence_id", ""):
             raise RuntimeError("self-condition warmup produced no evidence identity")
@@ -322,6 +336,8 @@ async def _prewarm_chat_dependencies_after_cortex_ready(
     else:  # pragma: no cover - loop exits through success or terminal return
         raise RuntimeError("chat dependency warmup exhausted without a verdict") from last_error
 
+    if is_shutdown_requested():
+        return
     if callable(set_ready):
         set_ready(True)
     begin_reading_what_is_asked()
