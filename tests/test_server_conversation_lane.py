@@ -18678,7 +18678,7 @@ def _supporting_native_problem(backend: str, inputs: dict) -> str:
     }), "the result is >= 15 count is refuted because 8 count is attainable"),
     ("I've got four lengths of cable, each between 2 and 3 metres long. "
      "After removing two lengths, will I have at least 5 metres left? How would you label them for storage?",
-     "refuted because 4 metre is attainable"),
+     "the total would be 4 to 6 metres"),
     (_supporting_native_problem("python syntax", {"source": "answer = 2 + 3"}),
      "0 explicit call expression(s). This check observed source structure. It recorded no execution"),
     (_supporting_native_problem("python syntax", {"source": "answer = sample(); report(answer)"}),
@@ -19066,24 +19066,24 @@ def test_mixed_computations_keep_only_the_directed_arithmetic(message, expected)
     assert all(source in message for source, _ in parts.arithmetic)
 
 
-@pytest.mark.parametrize(("message", "range_text", "counterexample"), (
+@pytest.mark.parametrize(("message", "range_text", "limit"), (
     (
         "I have three ribbon rolls, each between 5 and 7 metres long. "
         "If I use two rolls, can I guarantee at least six metres left? How should I pack the rolls?",
-        "[5, 7] metre", "5 metre",
+        "5 to 7 metres", "at least 6 metres",
     ),
     (
         "There are 4 boards, each from 4 to 6 feet long. "
         "After removing 1 board, will we have at least 13 feet left? How should we stack them?",
-        "[12, 18] foot", "12 foot",
+        "12 to 18 feet", "at least 13 feet",
     ),
     (
         "Three hoses are each 5 to 7 metres long. I removed one hose. Is there at least 11 metres left?",
-        "[10, 14] metre", "10 metre",
+        "10 to 14 metres", "at least 11 metres",
     ),
 ))
 @pytest.mark.asyncio
-async def test_chat_retains_a_checked_remainder_from_ordinary_quantity_language(message, range_text, counterexample):
+async def test_chat_retains_a_checked_remainder_from_ordinary_quantity_language(message, range_text, limit):
     from core.conversation.supporting_evidence import remaining_composition_budget, supporting_reply_evidence
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
@@ -19094,7 +19094,7 @@ async def test_chat_retains_a_checked_remainder_from_ordinary_quantity_language(
         await record_computational_support(message)
         observed = supporting_reply_evidence(message)
         assert range_text in observed
-        assert f"refuted because {counterexample} is attainable" in observed
+        assert f"isn't guaranteed to be {limit}" in observed
         findings = [entry["payload"] for entry in turn.receipts() if entry["kind"] == "supporting_reply_evidence"]
         assert len(findings) == 1 and findings[0]["evidence_roots"]
         assert not findings[0].get("input_consumed_by_specialist")
@@ -19553,7 +19553,7 @@ async def test_speculative_inventory_stays_conditional_alongside_practical_quest
     with bind_turn(turn), bind_turn_evidence_custody(session_id="ropes", turn_id=turn.turn_id):
         await record_computational_support(message)
         findings = supporting_reply_evidence(message)
-        assert "[12, 20]" in findings and "12 metre is attainable" in findings
+        assert "12 to 20 metres" in findings and "isn't guaranteed to be at least 15 metres" in findings
         assert "In that scenario" in findings and "conditional on the assumed inventory" in findings
         assert remaining_composition_budget(message) is not None
         receipt, = checked_specialist_observations()

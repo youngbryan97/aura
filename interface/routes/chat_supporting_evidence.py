@@ -270,21 +270,40 @@ async def record_computational_support(request: str) -> None:
 
 
 def _inventory_support(plain: str) -> tuple[str, str, str, str] | None:
+    from fractions import Fraction
+
     from core.cognition.quantity_remainders import read_inventory_remainder
     from core.cognition.worked_apart import bound_supplied_quantity
+    from core.engineering.units import rational_unit_scale
     from core.runtime.chat_delivery_journal import canonical_request_hash
 
     model = read_inventory_remainder(plain)
     if model is None:
         return None
     given = model.inputs()
-    _, answer, method, evidence = bound_supplied_quantity(given)
-    finding = f"After using or removing {model.removed} out of {model.total}, the remaining amount is {answer}. {method}."
+    _, _, _, evidence = bound_supplied_quantity(given)
+    result = evidence["computation"]["result"]
+    scale, _ = rational_unit_scale(model.unit)
+    lower, upper = Fraction(result["lower"]) / scale, Fraction(result["upper"]) / scale
+    amount = f"{lower}" if lower == upper else f"{lower} to {upper}"
+    finding = (
+        f"With {model.total - model.removed} of the original {model.total} left, "
+        f"the total would be {amount} {model.unit_words}."
+    )
+    guarantee = evidence["guarantee"]
+    relation = "at least" if model.relation == ">=" else "at most"
+    limit = f"{relation} {model.threshold} {model.threshold_unit_words}"
+    if guarantee["status"] == "proved":
+        finding += f" That guarantees {limit}."
+    elif guarantee["status"] == "refuted":
+        finding += f" The total isn't guaranteed to be {limit}."
+    else:
+        finding += f" The bounds leave it open whether the total will always be {limit}."
     if model.hypothetical:
         finding = f"In that scenario, {finding[0].lower()}{finding[1:]}"
         scope = "This is conditional on the assumed inventory and per-item range."
     else:
-        scope = "The result uses the stated per-item range and assumes all other items stay available."
+        scope = "This assumes the remaining items stay available within their stated ranges."
     digest = canonical_request_hash({"input": given, "evidence": evidence, "finding": finding, "scope": scope})
     return model.question.rstrip(" .!?"), finding, scope, digest
 

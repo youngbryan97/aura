@@ -14,9 +14,11 @@ class InventoryRemainder:
     lower: Fraction
     upper: Fraction
     unit: str
+    unit_words: str
     relation: str
     threshold: Fraction
     threshold_unit: str
+    threshold_unit_words: str
     question: str
     hypothetical: bool = False
 
@@ -62,7 +64,7 @@ def _count(noun: Any) -> int | None:
     return None
 
 
-def _range(sentence: Any) -> tuple[Fraction, Fraction, Any, str, Any] | None:
+def _range(sentence: Any) -> tuple[Fraction, Fraction, Any, str, Any, str] | None:
     """Bind the two numbers and the single unit in a complete interval expression."""
     tokens = tuple(sentence)
     bounds = []
@@ -73,7 +75,7 @@ def _range(sentence: Any) -> tuple[Fraction, Fraction, Any, str, Any] | None:
         if (lower := _number(first)) is None or (upper := _number(last)) is None or not 0 <= lower <= upper:
             continue
         if (unit := _unit(measure)) is not None:
-            bounds.append((lower, upper, opening if left in {"between", "from"} else first, *unit))
+            bounds.append((lower, upper, opening if left in {"between", "from"} else first, *unit, measure.text))
     return bounds[0] if len(bounds) == 1 else None
 
 
@@ -131,15 +133,15 @@ def read_inventory_remainder(text: str) -> InventoryRemainder | None:
             measured = _range(sentence)
             if not total or measured is None:
                 continue
-            lower, upper, start, unit, dimension = measured
+            lower, upper, start, unit, dimension, unit_words = measured
             if not any(token.lemma_ == "each" for token in sentence if noun.i < token.i < start.i):
                 continue
             if not any(parent in (noun, root) for parent in start.ancestors):
                 continue
-            found.append((index, noun, total, lower, upper, unit, dimension, hypothetical))
+            found.append((index, noun, total, lower, upper, unit, dimension, unit_words, hypothetical))
     if len(found) != 1:
         return None
-    index, noun, total, lower, upper, unit, dimension, hypothetical = found[0]
+    index, noun, total, lower, upper, unit, dimension, unit_words, hypothetical = found[0]
     differences = []
     for sentence in sentences[index + 1:index + 3]:
         if _is_negated(sentence.root):
@@ -171,8 +173,8 @@ def read_inventory_remainder(text: str) -> InventoryRemainder | None:
                 continue
             threshold, target_unit = _number(numeral), _unit(measure)
             if threshold is not None and target_unit is not None and target_unit[1] == dimension:
-                limits.append((">=" if extreme.lower_ == "least" else "<=", threshold, target_unit[0]))
+                limits.append((">=" if extreme.lower_ == "least" else "<=", threshold, target_unit[0], measure.text))
         if len(limits) != 1 or len(differences) != 1 or differences[0] > total:
             continue
-        return InventoryRemainder(total, differences[0], lower, upper, unit, *limits[0], sentence.text, hypothetical)
+        return InventoryRemainder(total, differences[0], lower, upper, unit, unit_words, *limits[0], sentence.text, hypothetical)
     return None
