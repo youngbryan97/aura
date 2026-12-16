@@ -1,5 +1,6 @@
 """Connect calculation, candidate selection, knowledge gaps, and recipe retention."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from core.reasoning.computation_sandbox import (
@@ -26,7 +27,9 @@ class SemanticComputationOutcome:
         return dict(self.portfolio.executions)[self.portfolio.decision.selected]["result"]
 
 
-async def _observe_missing_premises(outcome: Any, providers: Any) -> tuple[Any, dict[str, Any]]:
+async def _observe_missing_premises(
+    outcome: Any, providers: Any, *, observation_clock: Callable[[], float] | None = None,
+) -> tuple[Any, dict[str, Any]]:
     """Caller-bound observation ports can supply data; text retrieval cannot."""
     import inspect
 
@@ -39,7 +42,7 @@ async def _observe_missing_premises(outcome: Any, providers: Any) -> tuple[Any, 
     required = tuple(sorted({identity for gap in outcome.gaps
         for identity in gap["required_premises"] if identity not in cells}
         - {premise.identity for premise in context.premises}))
-    candidates, attempts = {}, []
+    candidates, attempts, batches = {}, {}, {}
     if required:
         for name, provider in sorted(providers.items()):
             try:
@@ -51,17 +54,31 @@ async def _observe_missing_premises(outcome: Any, providers: Any) -> tuple[Any, 
                         or len({item.identity for item in observations}) != len(observations)
                         or any(item.identity not in required or item.dependencies for item in observations)):
                     raise ValueError("observation port returned unrequested, derived, or untyped evidence")
-                checked = KnowledgeContext(context.scope, context.now, observations)
-                for observation in observations:
-                    checked.premise(observation.identity)
-                for observation in observations:
-                    candidates.setdefault(observation.identity, []).append((name, observation))
-                attempts.append({"provider": name, "returned": len(observations), "failed": False})
+                batches[name] = observations
             except Exception as exc:
                 record_degradation("semantic_computation_loop", exc,
                     action="keep unresolved computation evidence")
-                attempts.append({"provider": name, "failed": True,
-                                 "reason": f"{type(exc).__name__}:{exc}"})
+                attempts[name] = {"provider": name, "failed": True, "reason": f"{type(exc).__name__}:{exc}"}
+
+    # A live caller can advance the horizon with its own clock after the
+    # tools return. A source's own timestamp may never advance that horizon.
+    observed_at = context.now
+    if observation_clock is not None and batches:
+        observed_at = observation_clock()
+        if observed_at < context.now:
+            raise ValueError("the observation clock moved backwards")
+    current = replace(context, now=observed_at)
+    for name, observations in batches.items():
+        try:
+            checked = KnowledgeContext(context.scope, current.now, observations)
+            for observation in observations:
+                checked.premise(observation.identity)
+            for observation in observations:
+                candidates.setdefault(observation.identity, []).append((name, observation))
+            attempts[name] = {"provider": name, "returned": len(observations), "failed": False}
+        except (TypeError, ValueError) as exc:
+            record_degradation("semantic_computation_loop", exc, action="kept the computation open at the observation time")
+            attempts[name] = {"provider": name, "failed": True, "reason": f"{type(exc).__name__}:{exc}"}
     admitted, conflicts = [], []
     for identity, rows in sorted(candidates.items()):
         first = rows[0][1]
@@ -74,9 +91,10 @@ async def _observe_missing_premises(outcome: Any, providers: Any) -> tuple[Any, 
         admitted.append(first)
     if len(context.premises) + len(admitted) + len(cells) > 256:
         raise ValueError("observed formulation would exceed the context bound")
-    updated = replace(context, premises=(*context.premises, *admitted))
+    updated = replace(current, premises=(*current.premises, *admitted))
     body = {"schema": "aura.computation_observation_round.v1", "scope": context.scope,
-            "requested": required, "attempts": attempts, "conflicts": conflicts,
+            "requested": required, "attempts": [attempts[name] for name in sorted(attempts)], "conflicts": conflicts,
+            "as_of_before": context.now, "as_of_after": current.now,
             "admitted": [item.identity for item in admitted],
             "observations": {identity: [{"provider": name, "premise": item.to_dict()}
                 for name, item in rows] for identity, rows in sorted(candidates.items())},
@@ -97,15 +115,17 @@ async def run_semantic_computation_loop(
     result_unit: str='count',
     selection_output: Any=None,
     observation_providers: Any=None,
+    observation_clock: Callable[[], float] | None = None,
     memory_retriever: Any=None,
 ) -> Any:
     """One checked graph supplies evidence to the retained executable candidates.
 
     Source-to-equation mappings are caller proposals. Retrieval supplies cited
     material for those proposals; this function cannot admit passages as facts.
-    Explicit observation ports may supply fresh, scoped input data. Recompute
-    after progress; every pass adds a previously absent declared input, so the
-    loop terminates without a timer. An incomplete graph preserves selection.
+    Explicit observation ports may supply fresh, scoped input data. A caller
+    supplying its live clock rechecks the whole graph at the acquisition
+    horizon. An as-of calculation keeps its original horizon. Only a newly
+    admitted input earns another observation round.
     """
     if context.scope != portfolio.source_sha256:
         raise ValueError("computation loop and semantic portfolio describe different problems")
@@ -119,12 +139,17 @@ async def run_semantic_computation_loop(
     calculated = await run_formulation_async(formulation, context)
     observation_rounds = []
     while calculated.gaps and observation_providers:
-        updated_context, observation = await _observe_missing_premises(calculated, observation_providers)
+        updated_context, observation = await _observe_missing_premises(
+            calculated, observation_providers, observation_clock=observation_clock,
+        )
         observation_rounds.append(observation)
         if updated_context == context:
             break
+        new_evidence = updated_context.premises != context.premises
         context = updated_context
         calculated = await run_formulation_async(formulation, context)
+        if not new_evidence:
+            break
     completed = {item.request.identity: item for item in calculated.completed}
     selection = None
     updated = portfolio
@@ -179,6 +204,7 @@ async def run_grounded_semantic_computation_loop(
     result_unit: str='count',
     selection_output: Any=None,
     observation_providers: Any=None,
+    observation_clock: Callable[[], float] | None = None,
     memory_retriever: Any=None,
 ) -> Any:
     """Connect the mixed candidate union to the same scoped computation loop.
@@ -198,7 +224,8 @@ async def run_grounded_semantic_computation_loop(
     outcome = await run_semantic_computation_loop(portfolio=portfolio,
         formulation=formulation, context=context, providers=providers, gateway=gateway,
         result_unit=result_unit, selection_output=selection_output,
-        observation_providers=observation_providers, memory_retriever=memory_retriever)
+        observation_providers=observation_providers, observation_clock=observation_clock,
+        memory_retriever=memory_retriever)
     body = {key: value for key, value in outcome.receipt.items() if key != "receipt_sha256"}
     body.update(schema="aura.semantic_computation_loop.v3",
         candidate_union_receipt_sha256=candidates.receipt["receipt_sha256"],

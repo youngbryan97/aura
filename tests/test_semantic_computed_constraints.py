@@ -131,6 +131,50 @@ def test_structured_observation_fills_a_gap_and_recomputes_the_actual_choice():
     assert outcome.receipt["source_interpretation_proven"] is False
 
 
+@pytest.mark.parametrize("expires", [None, 1.5])
+def test_live_observation_advances_the_horizon_and_rechecks_earlier_evidence(expires):
+    portfolio, consequence = fixture()
+    recipe = Formulation("inventory", "Balance after a new observation.",
+                         (consequence.request,), (consequence.request.identity,))
+    before, incoming = consequence.context.premises
+    context = replace(consequence.context, now=1., premises=(replace(before, valid_until=expires),))
+    clock = [1.]
+
+    async def observe(required, request_context):
+        assert required == ("removed",) and request_context.now == 1.
+        clock[0] = 2.
+        return (replace(incoming, kind="measurement", valid_from=1.9, valid_until=3.),)
+
+    outcome = asyncio.run(run_semantic_computation_loop(
+        portfolio=portfolio, formulation=recipe, context=context, observation_providers={"instrument": observe},
+        observation_clock=lambda: clock[0],
+    ))
+    first = outcome.receipt["observation_rounds"][0]
+    assert first["admitted"] == ["removed"] and (first["as_of_before"], first["as_of_after"]) == (1., 2.)
+    if expires is None:
+        assert outcome.result == 28 and outcome.receipt["unresolved_gaps"] == 0
+    else:
+        assert outcome.selection is None and outcome.receipt["unresolved_gaps"] == 1
+        assert not outcome.receipt["observation_rounds"][1]["requested"]
+
+
+def test_live_observation_does_not_advance_to_the_instruments_claimed_time():
+    portfolio, consequence = fixture()
+    recipe = Formulation("inventory", "Balance after a new observation.",
+                         (consequence.request,), (consequence.request.identity,))
+    before, incoming = consequence.context.premises
+    context = replace(consequence.context, now=1., premises=(before,))
+    future = replace(incoming, kind="measurement", valid_from=100.)
+    outcome = asyncio.run(run_semantic_computation_loop(
+        portfolio=portfolio, formulation=recipe, context=context,
+        observation_providers={"instrument": lambda _required, _context: (future,)},
+        observation_clock=lambda: 2.,
+    ))
+    round_, = outcome.receipt["observation_rounds"]
+    assert round_["as_of_after"] == 2. and not round_["admitted"]
+    assert round_["attempts"][0]["failed"] and outcome.selection is None
+
+
 def test_observation_loop_continues_only_when_a_new_declared_input_arrives():
     portfolio, consequence = fixture()
     recipe = Formulation("inventory", "Balance needs two independently available observations.",
