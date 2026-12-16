@@ -516,6 +516,20 @@ def _record_unreconciled_authority(auth: Any, *, reason: str) -> None:
         )
 
 
+async def _settle_semantic_trial(preparation: asyncio.Task, observed: bool | None) -> None:
+    """Retain a terminal observation or close its pending predictions as unobserved."""
+    try:
+        from core.cognition.semantic_runtime import complete_skill_trial
+
+        trial = await preparation
+        await asyncio.to_thread(complete_skill_trial, trial, observed)
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        _record_capability_degradation(
+            exc, action="could not settle the skill's semantic evidence",
+            severity="warning", enforce_failure_policy=False,
+        )
+
+
 def _record_capability_degradation(
     exc: BaseException,
     *,
@@ -6059,6 +6073,7 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                 timeout_budget = max(1.0, min(timeout_budget, constrained_timeout))
 
             semantic_trial = None
+            semantic_preparation = None
             try:
                 # [DEV MODE INTEGRATION] Log tool execution dispatch for transparency
                 try:
@@ -6102,10 +6117,12 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                     try:
                         from core.cognition.semantic_runtime import prepare_skill_trial
 
-                        semantic_trial = await asyncio.to_thread(
-                            prepare_skill_trial, skill_name, exec_params,
-                            {**ctx, "effect_scope": effect_scope},
+                        semantic_preparation = get_task_tracker().create_task(
+                            asyncio.to_thread(prepare_skill_trial, skill_name, exec_params,
+                                              {**ctx, "effect_scope": effect_scope}),
+                            name="SkillSemanticPreparation",
                         )
+                        semantic_trial = await asyncio.shield(semantic_preparation)
                     except (ImportError, AttributeError, OSError, RuntimeError, TypeError,
                             ValueError) as exc:
                         _record_capability_degradation(
@@ -6165,6 +6182,14 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                     except (ImportError, AttributeError, RuntimeError) as _exc:
                         logger.debug("Suppressed %s in core.capability_engine: %s", type(_exc).__name__, _exc)
 
+            except asyncio.CancelledError:
+                if semantic_preparation is not None:
+                    observed = adapter_return if completed_call is not None and result is completed_call else None
+                    get_task_tracker().create_task(
+                        _settle_semantic_trial(semantic_preparation, observed),
+                        name="SkillSemanticSettlement",
+                    )
+                raise
             except (ImportError, AttributeError, RuntimeError) as e:
                 _record_capability_degradation(
                     e,
@@ -6194,19 +6219,11 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
             # This prevents "nmap not installed" from permanently bricking sovereign_network.
             was_exception = result.pop("_exception", False) if isinstance(result, dict) else False
             if semantic_trial is not None:
-                try:
-                    from core.cognition.semantic_runtime import complete_skill_trial
-
-                    await asyncio.to_thread(
-                        complete_skill_trial, semantic_trial,
-                        adapter_return if result is completed_call else None,
-                    )
-                except (ImportError, AttributeError, OSError, RuntimeError, TypeError,
-                        ValueError) as exc:
-                    _record_capability_degradation(
-                        exc, action="returned skill result after semantic outcome intake failed",
-                        severity="warning", enforce_failure_policy=False,
-                    )
+                settlement = get_task_tracker().create_task(
+                    _settle_semantic_trial(semantic_preparation, adapter_return if result is completed_call else None),
+                    name="SkillSemanticSettlement",
+                )
+                await asyncio.shield(settlement)
             final_state = "ERROR" if was_exception else "READY"
             self._emit_skill_status(
                 skill_name,

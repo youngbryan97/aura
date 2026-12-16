@@ -365,18 +365,51 @@ async def test_web_search_skill_initializes_and_accepts_input():
     ("bypassed", {"ok": True}, None),
     ("deferred", {"ok": True}, None),
     ("timeout", {"ok": True}, None),
+    ("cancel_prepare", {"ok": True}, None),
+    ("cancel_execute", {"ok": True}, None),
+    ("cancel_settle", {"ok": True}, True),
     ("resolved", {"status": "completed"}, None),
     ("resolved", {"ok": False, "retryable": False, "error": "fixture failed"}, False),
 ])
 async def test_capability_engine_uses_skill_timeout_budget_for_cognitive_governor(
     monkeypatch, tmp_path, governor_outcome, adapter_output, expected
 ):
-    captured = {}
-    from core.cognition import semantic_runtime
-    from core.cognition.semantic_development import SemanticDevelopment
+    from threading import Event
 
+    from core.cognition import semantic_runtime
+    from core.cognition.semantic_development import CandidateLaw, Predicate, SemanticDevelopment
+
+    captured = {}
     semantic = SemanticDevelopment(state_path=tmp_path / "semantic.json", min_support=4)
     monkeypatch.setattr(semantic_runtime, "_SERVICE", semantic)
+    cancellation = governor_outcome.startswith("cancel_")
+    if cancellation:
+        semantic.theorize(CandidateLaw((Predicate("skill", "==", "slow_skill"),),
+                                       "skill_terminal_adapter_return"),
+                          channel="memory", reference="test:expected return")
+        loop = asyncio.get_running_loop()
+        interrupted = asyncio.Event()
+        settled = asyncio.Event()
+        release = Event()
+        prepare = semantic_runtime.prepare_skill_trial
+        complete = semantic_runtime.complete_skill_trial
+
+        def prepare_trial(*args, **kwargs):
+            trial = prepare(*args, **kwargs)
+            if governor_outcome == "cancel_prepare":
+                loop.call_soon_threadsafe(interrupted.set)
+                assert release.wait(timeout=10)
+            return trial
+
+        def retain_outcome(trial, observed):
+            if governor_outcome == "cancel_settle":
+                loop.call_soon_threadsafe(interrupted.set)
+                assert release.wait(timeout=10)
+            complete(trial, observed)
+            loop.call_soon_threadsafe(settled.set)
+
+        monkeypatch.setattr(semantic_runtime, "prepare_skill_trial", prepare_trial)
+        monkeypatch.setattr(semantic_runtime, "complete_skill_trial", retain_outcome)
 
     # A real BaseSkill subclass. The engine refuses an implementation that is
     # not one — correctly: an unverified callable on the tool path cannot be
@@ -394,6 +427,9 @@ async def test_capability_engine_uses_skill_timeout_budget_for_cognitive_governo
                 return {"status": "bypassed", "reason": "circuit_open"}
             if governor_outcome == "deferred":
                 return {"ok": False, "deferred": True, "status": "deferred", "retry_after_s": 10.0}
+            if governor_outcome == "cancel_execute":
+                interrupted.set()
+                await asyncio.Future()
             result = await coroutine(*args, **kwargs)
             if governor_outcome == "timeout":
                 return {"status": "timeout", "error": "Operation took too long"}
@@ -434,6 +470,27 @@ async def test_capability_engine_uses_skill_timeout_budget_for_cognitive_governo
     )
     monkeypatch.setattr("core.capability_engine.resolve_metabolic_monitor", lambda default=None: None)
     monkeypatch.setattr("core.capability_engine.resolve_edi", lambda default=None: None)
+
+    if cancellation:
+        executing = asyncio.create_task(engine.execute("slow_skill", {}, {"origin": "desktop"}))
+        try:
+            await asyncio.wait_for(interrupted.wait(), timeout=10)
+            executing.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await executing
+        finally:
+            release.set()
+            if not executing.done():
+                executing.cancel()
+        await asyncio.wait_for(settled.wait(), timeout=10)
+        reopened = SemanticDevelopment(state_path=tmp_path / "semantic.json", min_support=4)
+        (prediction,) = reopened.predictions.values()
+        assert prediction.status == ("unobserved" if expected is None else "matched")
+        assert prediction.observed_outcome is expected
+        assert reopened.observation_count == int(expected is not None)
+        if governor_outcome == "cancel_prepare":
+            assert not captured
+        return
 
     result = await engine.execute("slow_skill", {}, {"origin": "desktop"})
 
