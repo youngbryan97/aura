@@ -348,6 +348,50 @@ def test_kernel_quotient_agrees_with_explicit_images_of_small_boxes():
         assert frame.advance({}, AffineWork(10_000, 256)).count() == len(seen)
 
 
+def test_overlapping_sums_quotient_independent_kernel_directions():
+    n, m = 10**20, 10**19
+    raw = {"schema": "aura.floor_problem.v1", "fuel": 15_000, "problem": {
+        "kind": "transition",
+        "state_space": {
+            **{axis: {"start": 0, "stop": n} for axis in "abc"},
+            **{axis: {"start": 0, "stop": m} for axis in "def"},
+        },
+        "changes": {
+            "a": {"coefficients": {"a": 1, "b": 1}},
+            "b": {"coefficients": {"b": 1, "c": 1}},
+            "c": {"scale": 0, "offset": 0},
+            "d": {"coefficients": {"d": 1, "e": 1}},
+            "e": {"coefficients": {"e": 1, "f": 1}},
+            "f": {"scale": 0, "offset": 0},
+        },
+        "following": [{"changes": {"a": {"scale": -1, "offset": 7}}}],
+    }}
+    request = FloorProblemRequest.model_validate(raw)
+    result = solve_floor_problem(request)
+    expected = str((n**3 - (n - 1)**3) * (m**3 - (m - 1)**3))
+    assert result["status"] == "proved", result
+    assert floor_receipt_matches(result, request)
+    assert result["source_count"] == str(n**3 * m**3)
+    assert result["completed_steps"][0]["transition_count"] == expected
+    assert result["retained_count"] == expected
+    assert result["work"] < 4_000
+
+
+def test_kernel_directions_sharing_input_axes_stay_unresolved():
+    request = FloorProblemRequest.model_validate({"schema": "aura.floor_problem.v1", "problem": {
+        "kind": "transition",
+        "state_space": {axis: {"start": 0, "stop": 10**20} for axis in "abcd"},
+        "changes": {
+            "a": {"coefficients": {"a": 1, "c": 1, "d": 1}},
+            "b": {"coefficients": {"b": 1, "c": 1, "d": -1}},
+            "c": {"scale": 0, "offset": 0},
+            "d": {"scale": 0, "offset": 0},
+        },
+    }})
+    result = solve_floor_problem(request)
+    assert result["status"] == "unresolved" and "kernel" in result["reason"]
+
+
 def test_large_coupled_observation_counts_stay_with_following_computations():
     from math import comb
 

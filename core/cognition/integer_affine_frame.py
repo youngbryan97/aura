@@ -331,63 +331,79 @@ def _separable_rank_one_image(
     return IntegerPossibilities(domains), MappingProxyType(visible)
 
 
-def _quotient_along_one_direction(
+def _preceding_lattice_cell(
+    direction: Mapping[str, Fraction], domains: Mapping[str, range], work: AffineWork,
+) -> tuple[tuple[str, range], ...] | None:
+    """Find the product cell whose points have a predecessor along a kernel direction."""
+    # One free coordinate is 1. Clear denominators, then use the smallest
+    # further multiple that stays on every participating axis's lattice.
+    work.charge(len(direction) * 4)
+    denominator = 1
+    for value in direction.values():
+        denominator = lcm(denominator, value.denominator)
+        work.check(denominator)
+    integral = {name: int(value * denominator) for name, value in direction.items()}
+    alignment = 1
+    for name, displacement in integral.items():
+        step = domains[name].step
+        alignment = lcm(alignment, step // gcd(step, displacement))
+        work.check(alignment, displacement)
+
+    overlap = []
+    for name, displacement in integral.items():
+        domain = domains[name]
+        shift = displacement * alignment
+        first = max(domain[0], domain[0] + shift)
+        last = min(domain[-1], domain[-1] + shift)
+        work.check(shift, first, last)
+        if first > last:
+            return None
+        overlap.append((name, range(first, last + 1, domain.step)))
+    return tuple(overlap)
+
+
+def _quotient_independent_directions(
     worlds: IntegerPossibilities, axes: Sequence[str], reduced: Sequence[Sequence[Fraction]],
     pivots: Sequence[int], work: AffineWork,
 ) -> IntegerPossibilities | None:
-    """Keep one representative per output of a progression box with a one-dimensional kernel."""
-    if len(axes) != len(pivots) + 1:
-        return None
+    """Keep one representative where the kernel splits into disjoint lattice directions."""
     envelope, retained = worlds.retained_worlds_key()
     if retained != {(envelope, 1)}:
         return None
-    domains = {axis: worlds.unknowns[axis] for axis in axes}
-    if not all(isinstance(domain, range) for domain in domains.values()):
+    domains = {name: domain for name in axes if isinstance(domain := worlds.unknowns[name], range)}
+    if len(domains) != len(axes):
         return None
 
-    work.charge(len(axes) * 4)
-    free = next(index for index in range(len(axes)) if index not in pivots)
-    direction = [Fraction(int(index == free)) for index in range(len(axes))]
-    for row, pivot in enumerate(pivots):
-        direction[pivot] = -reduced[row][free]
-
-    # The free coordinate is 1. Clear denominators, then use the
-    # smallest further multiple that stays on every axis's lattice.
-    denominator = 1
-    for value in direction:
-        denominator = lcm(denominator, value.denominator)
-        work.check(denominator)
-    integral = [int(value * denominator) for value in direction]
-    alignment = 1
-    for domain, displacement in zip(domains.values(), integral, strict=True):
-        alignment = lcm(alignment, domain.step // gcd(domain.step, displacement))
-        work.check(alignment, displacement)
+    directions = []
+    taken: set[str] = set()
+    for free in (index for index in range(len(axes)) if index not in pivots):
+        work.charge(1 + len(pivots))
+        direction = {axes[free]: Fraction(1)}
+        for row, pivot in enumerate(pivots):
+            if reduced[row][free]:
+                direction[axes[pivot]] = -reduced[row][free]
+        if taken.intersection(direction):
+            return None
+        taken.update(direction)
+        directions.append(direction)
 
     projected = worlds.project(axes, max_work=work.remaining)
     work.charge(projected.work)
     canonical = projected.worlds
     if canonical is None:
         raise AffineProofLimit(projected.reason)
-    overlap = []
-    for (name, domain), displacement in zip(domains.items(), integral, strict=True):
-        if not displacement:
-            continue
-        shift = displacement * alignment
-        first = max(domain[0], domain[0] + shift)
-        last = min(domain[-1], domain[-1] + shift)
-        work.check(shift, first, last)
-        if first > last:
-            return canonical
-        overlap.append((name, range(first, last + 1, domain.step)))
-
-    # Every fiber is an interval of consecutive lattice multiples. All
-    # except its first point have a predecessor in the same product box.
-    cut = canonical.exclude_product_within(
-        tuple(overlap), "the same image has a preceding lattice representative", max_work=work.remaining,
-    )
-    work.charge(cut.work)
-    if cut.reason:
-        raise AffineProofLimit(cut.reason)
+    # Each fiber splits into independent intervals of lattice multiples.
+    # Keep the minimum along each. A cut along one direction leaves the
+    # other directions unchanged because their coordinate supports are disjoint.
+    for direction in directions:
+        overlap = _preceding_lattice_cell(direction, domains, work)
+        if overlap is not None:
+            cut = canonical.exclude_product_within(
+                overlap, "the same image has a preceding lattice representative", max_work=work.remaining,
+            )
+            work.charge(cut.work)
+            if cut.reason:
+                raise AffineProofLimit(cut.reason)
     return canonical
 
 
@@ -457,7 +473,7 @@ class LinearIntegerFrame:
                 image = _separable_rank_one_image(worlds, composed, work)
                 if image is not None:
                     return LinearIntegerFrame(*image)
-                canonical = _quotient_along_one_direction(worlds, axes, reduced, pivots, work)
+                canonical = _quotient_independent_directions(worlds, axes, reduced, pivots, work)
                 if canonical is not None:
                     return LinearIntegerFrame(canonical, MappingProxyType(composed))
             raise AffineProofLimit("the coupled image has a kernel and its distinct states have not been counted")
