@@ -1482,18 +1482,18 @@ class PerceptualPump:
                 Modality.TEXT, "screen.text_digest", text_acquisition,
             )
             # Scalar consumers also need retractions when corroboration expires.
-            for field, value, current in (
+            for attribute, value, current in (
                 ("active_foreground_app", frame.screen.active_app, app_current),
                 ("active_window_title", frame.screen.window_title, title_current),
                 ("screen_content_hash", frame.screen.content_hash, hash_current),
             ):
-                if current and hasattr(ws, field):
-                    setattr(ws, field, value)
-                    self._published_screen_fields[field] = value
-                elif fusion is not None and field in self._published_screen_fields:
-                    previous = self._published_screen_fields.pop(field)
-                    if getattr(ws, field, None) == previous:
-                        setattr(ws, field, "")
+                if current and hasattr(ws, attribute):
+                    setattr(ws, attribute, value)
+                    self._published_screen_fields[attribute] = value
+                elif fusion is not None and attribute in self._published_screen_fields:
+                    previous = self._published_screen_fields.pop(attribute)
+                    if getattr(ws, attribute, None) == previous:
+                        setattr(ws, attribute, "")
             if (audio_available and supported(Modality.AUDIO, "audio.rms_energy", audio_acquisition)
                     and hasattr(ws, "ambient_audio_level")):
                 ws.ambient_audio_level = frame.audio.rms_energy
