@@ -161,122 +161,15 @@ def note_the_size_of_her_mind(mind: str) -> None:
     _LAST_MIND_CHARS = len(mind or "")
 
 
-def _thinking_for_one_answer(
-    skill: Any,
-    goal: str,
-    theme: list[dict[str, Any]],
-    mind: str,
-    item: dict[str, Any],
-    resolved: dict[str, Any],
-    decision: dict[str, Any],
-    *,
-    on_progress: Callable[[str], None] | None = None,
-) -> Callable[[], Any]:
-    """Her thinking about one answer, made when that answer is about to be given.
-
-    Returns a coroutine function. Awaited, it asks her about this item with
-    its theme in view, writes what she said into ``resolved`` and into the
-    decision's record, and returns the line to say before the click.
-    """
-
-    async def _think() -> str:
-        if resolved.get("said"):
-            return str(resolved["said"])
-        try:
-            said = await skill._her_thinking_about(goal, theme, mind, about=item)
-        except (RuntimeError, ValueError, TypeError, KeyError, OSError, TimeoutError) as exc:
-            # The placement stands without its sentence: the answer falls
-            # back to what in her decided it.
-            record_degradation(
-                "sovereign_browser.theme",
-                exc,
-                severity="warning",
-                action=f"placed question {item['group']} without her words for it",
-            )
-            said = {}
-        hers = str(said.get(item["group"]) or "")
-        options = item["options"]
-        index = item["index"]
-        lean = item["lean"]
-        # Where her own sentence puts her, read by entailment, where it can be.
-        # See `core.self.how_her_words_stand`: her considered words are the
-        # better evidence, and the record's place is kept where they say
-        # nothing that can be read.
-        placed = (
-            await asyncio.to_thread(_where_her_words_place_her, skill, item, hers)
-            if hers
-            else None
-        )
-        if placed is not None and placed != index and options[placed].get("selector"):
-            index = placed
-            resolved["selector"] = str(options[index]["selector"])
-        leaning = item["second"] if lean.toward > 0 else item["first"]
-        # An answer is never said bare.
-        #
-        # Her sentence first; the thing in her that decided it where she
-        # said nothing; and where even that is empty — a pass that failed
-        # outright — the placement itself, in words. LIVE 2026-09-29:
-        # "works best in groups … works best alone — 3 of 5, between
-        # "works best in groups" and "works best alone"." and nothing
-        # after it, which reads as an answer with no reason behind it.
-        why = (
-            hers
-            or next(iter(lean.because), "")
-            or f'this sits nearer "{leaning}" for me than the other side'
-        )
-        # Her own words held against the place her record gave. The place
-        # stands, because it is the measurement; a sentence that leans the
-        # other way is noticed and reported beside it. LIVE 2026-09-28:
-        # "3 of 5 ... I genuinely hold a strong preference for
-        # externalized structure", and nothing noticed.
-        disagrees = (
-            skill._the_choice_disagrees_with_its_reason(options, index, hers)
-            if hers
-            else ""
-        )
-        words = skill._an_answer_in_words(options, index, why)
-        asks, picked = _the_question_and_the_answer(skill, options, index)
-        resolved["said"] = words
-        resolved["why"] = why
-        resolved["because"] = list(lean.because)
-        decision["answered"].append(words)
-        if disagrees:
-            decision["noticed"].append(disagrees)
-        decision["why"] = "; ".join(
-            dict.fromkeys(
-                str(done.get("why") or "")
-                for done in decision["resolved_actions"]
-                if done.get("why")
-            )
-        )[:400]
-        if on_progress is not None:
-            on_progress("a question thought about")
-        return (
-            words,
-            {"asks": asks, "chose": picked, "said": " ".join(why.split())},
-            str(resolved.get("selector") or ""),
-        )
-
-    return _think
-
-
-def _where_her_words_place_her(skill: Any, item: Mapping[str, Any], hers: str) -> int | None:
-    """The position her own sentence puts her at on this question, or None."""
-    from core.self import how_her_words_stand as reading
-    from core.self.where_i_stand import Lean
-
+def words_for_measured_answer(skill: Any, item: Mapping[str, Any]) -> tuple[str, dict[str, str]]:
+    """Describe the placement and cite the evidence that produced it."""
     options = item["options"]
+    index = item["index"]
     lean = item["lean"]
-    if getattr(lean, "facing", 0.0):
-        shape = skill._a_statement_on_a_named_scale(options)
-        borne = None if shape is None else reading.whether_her_words_bear_it_out(hers, shape[0])
-        toward = None if borne is None else borne * lean.facing
-    else:
-        sides = skill._the_two_sides(options)
-        toward = None if sides is None else reading.where_her_words_put_her(hers, *sides)
-    if toward is None:
-        return None
-    return Lean(toward=toward, first=0.0, second=0.0, measured=True).position_in(len(options))
+    why = next(iter(lean.because), "")
+    words = skill._an_answer_in_words(options, index, why)
+    asks, picked = _the_question_and_the_answer(skill, options, index)
+    return words, {"asks": asks, "chose": picked, "said": why}
 
 
 def _the_question_and_the_answer(

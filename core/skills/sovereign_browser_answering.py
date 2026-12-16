@@ -6,7 +6,6 @@ patches a name on it has to reach the code that reads it.
 """
 from __future__ import annotations
 
-import asyncio
 import re
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -335,107 +334,37 @@ class _AnswersWhatThePageAsks:
         *,
         on_progress: Callable[[str], None] | None = None,
     ) -> dict[str, Any] | None:
-        """Decide every open question on the screen, one decision each.
-
-        Six questions on a screen are six independent judgements, and asking
-        for all of them in one generation makes them compete: the small model
-        answered five at a time and shallowly, and her own reasoning answered
-        one at a time and well. Neither is the shape of the problem.
-
-        So each question gets its own decision, and they run together. What
-        comes back is merged into the same action list the loop already
-        executes, which is why this needs no special handling downstream.
-
-        Returns None when the page is not that shape, and the ordinary
-        whole-page decision runs instead.
-        """
-        from .sovereign_browser_understanding import (
-            _thinking_for_one_answer,
-            measure_the_screen,
-            record_degradation,
-        )
-
+        """Bind each answered position to the control measured for that question."""
+        from .sovereign_browser_one_question import measure_the_screen, words_for_measured_answer
 
         open_questions = self._unanswered_questions(observation)
-        if len(open_questions) < 2:
+        if not open_questions:
             return None
 
-        # Every item on the screen measured first, with no model in it at all.
-        # Then one pass of her reasoning over the whole screen, with the
-        # measurements and their evidence in front of it. Splitting them this
-        # way is what stops eight questions competing for a cortex that serves
-        # one at a time, and it is also the honest order: the position comes
-        # from her record, and the thinking is about what the position means.
         measured = await measure_the_screen(
             self,
             open_questions[: self.PURSUE_PARALLEL_ITEMS],
             among=self._questions_on_the_screen(observation),
             on_progress=on_progress,
         )
-        if measured:
-            # Her whole mind, the same assembly a conversation uses, because
-            # the shallow answers came from taking it away.
-            mind = await self._assembled_mind()
-            # Grouped by what they are about, so she thinks about a region of
-            # herself rather than giving thirty-two disconnected verdicts.
-            try:
-                from core.self.where_i_stand import themes_among
-
-                themes = await asyncio.to_thread(
-                    themes_among,
-                    [f'{item["first"]} / {item["second"]}' for item in measured],
-                )
-            except ImportError as exc:
-                record_degradation("sovereign_browser.themes", exc, severity="debug")
-                themes = [[place] for place in range(len(measured))]
-            theme_of: dict[int, list[dict[str, Any]]] = {}
-            for group in themes:
-                theme = [measured[place] for place in group]
-                for place in group:
-                    theme_of[place] = theme
-            decision: dict[str, Any] = {
-                "resolved_actions": [],
-                "answered": [],
-                "why": "",
-                "expect": "",
-                "noticed": [],
-            }
-            # One question at a time, in the page's order: she thinks about
-            # it, says why, the answer is made, and the next one is not
-            # started until then.
-            #
-            # Every item used to be thought about first and every click made
-            # afterwards, so a watcher saw thirty-two reasons go by and then
-            # thirty-two dots fill in at once — a reason arriving long before
-            # the answer it was for, and an answer arriving with no reason in
-            # front of it. The thinking is carried with its move, as `think`,
-            # and the loop that makes the move asks for it at the moment the
-            # move is made. The theme is still what she thinks ABOUT; the item
-            # is what she answers.
-            for place, item in enumerate(measured):
-                options = item["options"]
-                index = item["index"]
-                selector = str(options[index].get("selector") or "")
-                if not selector:
-                    continue
-                resolved: dict[str, Any] = {
-                    "selector": selector,
-                    "name": str(options[index].get("name") or ""),
-                    "said": "",
-                }
-                resolved["think"] = _thinking_for_one_answer(
-                    self,
-                    goal,
-                    theme_of.get(place) or [item],
-                    mind,
-                    item,
-                    resolved,
-                    decision,
-                    on_progress=on_progress,
-                )
-                decision["resolved_actions"].append(resolved)
-            if decision["resolved_actions"]:
-                return decision
-
-        return None
-
+        resolved = []
+        for item in measured:
+            at = item["options"][item["index"]]
+            selector = str(at.get("selector") or "")
+            if not selector:
+                continue
+            words, parts = words_for_measured_answer(self, item)
+            resolved.append({
+                "selector": selector, "name": parts["chose"],
+                "said": words, "why": parts["said"], "parts": parts,
+                "because": list(item["lean"].because),
+            })
+        if not resolved:
+            return {"error": "browser_question_placement_unmeasured"}
+        return {
+            "resolved_actions": resolved,
+            "answered": [row["said"] for row in resolved],
+            "why": "; ".join(dict.fromkeys(row["why"] for row in resolved if row["why"]))[:400],
+            "expect": "",
+            "noticed": [],
+        }

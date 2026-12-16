@@ -256,4 +256,4 @@ def test_the_live_path_places_them_together():
     assert "against_the_rest" in inspect.getsource(one._every_question_measured)
     assert "_every_question_measured" in inspect.getsource(one.measure_the_screen)
     # The calls, not the names: lifted into its mixin, the method opens with the names it imports at call time.
-    assert body.index("measure_the_screen(") < body.index("_thinking_for_one_answer(")
+    assert body.index("measure_the_screen(") < body.index("words_for_measured_answer(")

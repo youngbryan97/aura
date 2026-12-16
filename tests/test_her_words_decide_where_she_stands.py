@@ -1,27 +1,14 @@
-"""Where her own sentence puts her, read by entailment, is the answer that is clicked.
-
-LIVE 2026-10-02: "I constantly overextend myself" answered Disagree under a sentence
-saying she does; "procrastinates" at 5 of 5 under "I don't procrastinate". The
-record measures relatedness, and her words were written to a place given in
-advance. With an entailment reader present, she thinks first with no place in
-front of her, and the place is read from what she said. Without one, nothing
-changes. No model is loaded here; the reader is replaced.
-"""
+"""Language reading can describe a choice without changing its control."""
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
-from typing import Any
 
 import pytest
 
 from core.self import how_her_words_stand as reading
 from core.self.where_i_stand import Lean
 from core.skills.sovereign_browser import SovereignBrowserSkill as S
-from core.skills.sovereign_browser_one_question import (
-    _thinking_for_one_answer,
-    _where_her_words_place_her,
-)
+from core.skills.sovereign_browser_one_question import words_for_measured_answer
 
 pytestmark = pytest.mark.unit
 
@@ -51,7 +38,6 @@ def test_without_a_reader_nothing_is_read(monkeypatch):
     monkeypatch.setattr(reading, "_reader", lambda: None)
     assert not reading.can_read_her_words()
     assert reading.where_her_words_put_her("I do it at once.", "now", "later") is None
-    assert _where_her_words_place_her(S, _item(_row()), "I do it at once.") is None
 
 
 def test_a_sentence_that_denies_one_side_is_placed_on_the_other(monkeypatch):
@@ -59,51 +45,15 @@ def test_a_sentence_that_denies_one_side_is_placed_on_the_other(monkeypatch):
     monkeypatch.setattr(reading, "_how_far_it_bears_out", lambda words, hyps: [0.9, -0.85])
     toward = reading.where_her_words_put_her("I don't procrastinate.", "gets work done", "procrastinates")
     assert toward == pytest.approx(-0.875)
-    assert _where_her_words_place_her(S, _item(_row()), "I don't procrastinate.") == 0
 
 
-def test_a_hedged_sentence_lands_near_the_middle(monkeypatch):
-    monkeypatch.setattr(reading, "_how_far_it_bears_out", lambda words, hyps: [0.2, 0.1])
-    assert _where_her_words_place_her(S, _item(_row()), "Some of both.") == 2
+def test_narration_names_the_measured_choice():
+    words, parts = words_for_measured_answer(S, _item(_row(), index=4))
+    assert "5 of 5" in words
+    assert "5 of 5" in parts["chose"]
 
 
-def test_a_statement_she_affirms_goes_to_the_end_that_means_yes(monkeypatch):
-    # The statement borne out, its denial contradicted.
-    monkeypatch.setattr(reading, "_how_far_it_bears_out", lambda words, hyps: [0.8, -0.8])
-    monkeypatch.setattr(
-        S, "_a_statement_on_a_named_scale", staticmethod(lambda options: ("I overextend myself.", "Disagree", "Agree"))
-    )
-    options = _row()
-    assert _where_her_words_place_her(S, _item(options, index=0, facing=1.0), "I do.") == 4
-    # A run printed from yes to no puts the same answer at the other end.
-    assert _where_her_words_place_her(S, _item(options, index=4, facing=-1.0), "I do.") == 0
-
-
-def test_the_click_follows_her_words(monkeypatch):
-    monkeypatch.setattr(reading, "_how_far_it_bears_out", lambda words, hyps: [0.9, -0.85])
-    options = _row()
-    item = _item(options, index=4)
-    resolved: dict[str, Any] = {"selector": "#Q21V5"}
-    decision: dict[str, Any] = {"answered": [], "noticed": [], "resolved_actions": [resolved], "why": ""}
-
-    async def thinking(goal, theme, mind, **_k):
-        return {"Q21": "I don't procrastinate; when something matters I take it at once."}
-
-    skill = SimpleNamespace(
-        _her_thinking_about=thinking,
-        _the_two_sides=S._the_two_sides,
-        _a_statement_on_a_named_scale=S._a_statement_on_a_named_scale,
-        _the_choice_disagrees_with_its_reason=S._the_choice_disagrees_with_its_reason,
-        _an_answer_in_words=S._an_answer_in_words,
-    )
-    think = _thinking_for_one_answer(skill, "take it", [item], "", item, resolved, decision)
-    words, parts, selector = asyncio.run(think())
-    assert selector == "#Q21V1"
-    assert resolved["selector"] == "#Q21V1"
-    assert "1 of 5" in parts["chose"]
-
-
-def test_the_move_clicks_where_her_words_put_her(monkeypatch):
+def test_narration_cannot_retarget_the_measured_control(monkeypatch):
     clicked: list[str] = []
     skill = S()
 
@@ -123,7 +73,7 @@ def test_the_move_clicks_where_her_words_put_her(monkeypatch):
     from core.skills.sovereign_browser import BrowserAction
 
     asyncio.run(skill._make_each_move(None, [(BrowserAction(type="click", selector="#Q21V5"), _said)]))
-    assert clicked == ["#Q21V1"]
+    assert clicked == ["#Q21V5"]
 
 
 def test_she_is_not_told_the_record_s_place_when_her_words_decide(monkeypatch):

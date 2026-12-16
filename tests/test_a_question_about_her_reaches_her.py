@@ -129,7 +129,7 @@ class TestEachQuestionIsItsOwnDecision:
         """Indexes must never travel between lists."""
         body = inspect.getsource(SovereignBrowserSkill._answer_each_question)
         assert "resolved_actions" in body
-        assert "options[index].get(\"selector\")" in body, (
+        assert "at.get(\"selector\")" in body, (
             "each answer resolves inside its own decision, or index 3 names one "
             "control to the model and another to the click"
         )

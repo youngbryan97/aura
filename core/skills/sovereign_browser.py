@@ -315,10 +315,11 @@ def _moves_from_the_decision(
     # thinking itself, and the loop asks for it when that move comes up.
     for item in decision.get("resolved_actions") or []:
         if isinstance(item, dict) and item.get("selector"):
-            think = item.get("think")
+            parts = item.get("parts")
+            words = str(item.get("said") or "")
             moves.append((
                 BrowserAction(type="click", selector=str(item["selector"])),
-                think if callable(think) else str(item.get("said") or ""),
+                (words, parts) if isinstance(parts, Mapping) else words,
             ))
     for item in decision.get("actions") or []:
         if not isinstance(item, dict):
@@ -471,9 +472,7 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
             if callable(said):
                 said = await said()
             if isinstance(said, tuple):
-                said, parts, *where = said
-                if where and where[0]:  # her words, read, chose a different place
-                    action = action.model_copy(update={"selector": where[0]})
+                said, parts, *_ = said
             said = str(said or "")
             if said:
                 self._say_out_loud(said, parts)

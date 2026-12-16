@@ -183,21 +183,13 @@ def test_each_answer_about_her_is_said_out_loud_as_it_lands(monkeypatch):
 
     from core.self import where_i_stand
 
-    # Where she stands comes from her record, and what she says about it from
-    # her thinking; both are given here so the test hears what is said.
-    lean = where_i_stand.Lean(toward=-0.5, first=0.7, second=0.3, because=("x",), measured=True)
-
     def measure(options):
         ends = options[0]["asks"].split(" [")[0], options[0]["asks"].split("] ")[-1]
+        lean = where_i_stand.Lean(
+            toward=-0.5, first=0.7, second=0.3, because=(f"my measured reason for {options[0]['group']}",), measured=True,
+        )
         return 1, lean, ends[0], ends[1]
 
-    async def thinking(goal, theme, mind, *, about=None):
-        return {
-            item["group"]: f"my reason for {item['group']}"
-            for item in ([about] if about else theme)
-        }
-
-    monkeypatch.setattr(where_i_stand, "themes_among", lambda names: [list(range(len(names)))])
     monkeypatch.setattr(where_i_stand, "against_the_rest", lambda leans: [one.toward for one in leans])
 
     async def understand(goal, observation, prior, mind, recalled="", acts_from=""):
@@ -210,7 +202,6 @@ def test_each_answer_about_her_is_said_out_loud_as_it_lands(monkeypatch):
         return {"ok": True}
 
     skill._measure_where_she_stands = measure
-    skill._her_thinking_about = thinking
     skill._understand_page = understand
     skill._assembled_mind = mind
     skill._handle_interact = interact
@@ -226,8 +217,8 @@ def test_each_answer_about_her_is_said_out_loud_as_it_lands(monkeypatch):
             return page
 
     asyncio.run(skill._handle_pursue(Browser(), None, "take the test", 2))
-    assert 'plans ahead … improvises — 2 of 5, nearer "plans ahead" than "improvises". my reason for A0' in said
-    assert 'quiet … talkative — 2 of 5, nearer "quiet" than "talkative". my reason for A1' in said
+    assert 'plans ahead … improvises — 2 of 5, nearer "plans ahead" than "improvises". my measured reason for A0' in said
+    assert 'quiet … talkative — 2 of 5, nearer "quiet" than "talkative". my measured reason for A1' in said
 
 
 @pytest.mark.parametrize(

@@ -30,7 +30,6 @@ from .sovereign_browser_one_question import (  # noqa: F401  (re-exported: the p
     SCREENS_MEASURED,
     _room_for_page_text,
     _the_question_and_the_answer,
-    _thinking_for_one_answer,
     measure_the_screen,
     note_the_size_of_her_mind,
     the_finished_fields,
