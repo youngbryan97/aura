@@ -67,3 +67,28 @@ def test_different_dimension_or_threshold_does_not_answer_the_guarantee(comparis
         question_segments=("Can we guarantee at least 6 metres?", "Give the range"),
     )
     assert unanswered_question_parts(f"The range is bounded. The guarantee is {comparison}.", shape)
+
+
+@pytest.mark.parametrize("answer", [
+    "The range is [5, 7] m. We cannot guarantee reaching 6 m because 5 m is attainable.",
+    "The range is [500, 700] cm. Since it can be as low as 500 cm, reaching 0.006 km is uncertain.",
+    "The range is [5, 7] m, so we cannot promise at least six metres because 5 m is attainable.",
+])
+def test_an_interval_and_the_same_threshold_cover_a_measured_question(answer):
+    from core.runtime.structured_input import analyze_prompt_shape
+
+    shape = analyze_prompt_shape("Can we promise at least 6 metres? Give the range.")
+    assert unanswered_question_parts(answer, shape) == []
+
+
+@pytest.mark.parametrize("answer", [
+    "The range is [5, 7] s. We cannot guarantee reaching 6 m.",
+    "The range is [5, 7] m. The other batch spans [8, 12] m and the cutoff is 6 m.",
+    "The range is [5, 7] m. The cutoff mentioned in the notes is 7 m.",
+    "The range is [5, 7] m. The rate never reaches 6 m/s.",
+])
+def test_without_a_unique_compatible_interval_the_threshold_stays_open(answer):
+    from core.runtime.structured_input import analyze_prompt_shape
+
+    shape = analyze_prompt_shape("Can we promise at least 6 metres? Give the range.")
+    assert "Can we promise at least 6 metres?" in unanswered_question_parts(answer, shape)

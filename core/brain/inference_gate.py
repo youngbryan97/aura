@@ -9463,17 +9463,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             messages, system_prompt = self._generate_with_metadata_sink_messages(context, deep_probe_context, foreground_profile, is_background, messages, visible_user_prompt)
         messages, system_prompt = self._generate_with_metadata_sink_volatile_grounding_rides(ambient_grounding_blocks, context, contract_grounding_blocks, messages, morpho_kwargs, system_prompt, task_grounding_blocks, isolated_generation_contract)
 
-        # Last word on size, in the unit the window is actually measured in.
-        # Every budget above this line is in characters; this one is in tokens
-        # and it applies to every route, including prebuilt message payloads
-        # that skip the per-message compactor entirely.
-        system_prompt, messages = self._fit_prompt_to_window(
-            system_prompt,
-            list(messages or []),
-            answer_tokens=int(max_tokens or 0),
-            origin=origin,
-        )
-        if visible_user_prompt and not context.get("her_own_turn") and not isolated_generation_contract:
+        if messages and visible_user_prompt and not context.get("her_own_turn") and not isolated_generation_contract:
             from core.conversation.supporting_evidence import the_question_after_specialist_inputs
 
             final_user = next((index for index in reversed(range(len(messages)))
@@ -9485,6 +9475,14 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                 projected = the_question_after_specialist_inputs(visible_user_prompt, content, evidence)
                 if projected != content:
                     messages[final_user] = {**messages[final_user], "content": projected}
+        # Fit the final input, including any findings attached to its clauses.
+        # Every budget above this line is in characters; this one is in tokens.
+        system_prompt, messages = self._fit_prompt_to_window(
+            system_prompt,
+            list(messages or []),
+            answer_tokens=int(max_tokens or 0),
+            origin=origin,
+        )
         prompt_chars = sum(
             len(str(msg.get("content", ""))) for msg in (messages or ())
         )

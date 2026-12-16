@@ -110,23 +110,30 @@ def fenced_specialist_findings(request: str) -> str:
 
 
 def the_question_after_specialist_inputs(request: str, message: str, delivered_evidence: str) -> str:
-    """Set aside a consumed formal input only when its result or gap travels with the draft."""
+    """Put the result of a consumed formal input in the place that referred to it."""
     from core.conversation.request_coverage import markdown_fences
+    from core.security.prompt_fencing import fence
 
     request_digest = sha256(request.encode()).hexdigest()
-    consumed = {
-        item["source_sha256"]
-        for kind in (_RECEIPT_KIND, _DISPOSITION_KIND)
-        for item in _supporting_observations(kind)
-        if item["request_sha256"] == request_digest and item.get("input_consumed_by_specialist") is True
-        and item["observation"] in delivered_evidence
-    }
+    consumed: dict[str, list[str]] = {}
+    for kind in (_RECEIPT_KIND, _DISPOSITION_KIND):
+        for item in _supporting_observations(kind):
+            if (item["request_sha256"] != request_digest or item.get("input_consumed_by_specialist") is not True
+                    or item["observation"] not in delivered_evidence):
+                continue
+            # Keep the actual observation beside the clause that depends on
+            # it. A reference to a distant grounding block was mistaken for a
+            # missing measurement and the writer improvised a different model.
+            result = "\n".join(filter(None, (item["observation"], item["scope"])))
+            consumed.setdefault(item["source_sha256"], []).append(result)
     if not consumed:
         return message
     for block in markdown_fences(request):
         source = request[block.start:block.end]
-        if block.closed and sha256(source.encode()).hexdigest() in consumed and message.count(source) == 1:
-            message = message.replace(source, "[Formal input handled by the specialist above.]\n", 1).strip()
+        findings = consumed.get(sha256(source.encode()).hexdigest())
+        if block.closed and findings and message.count(source) == 1:
+            projection = fence("\n\n".join(dict.fromkeys(findings)), label="runtime result for this formal input")
+            message = message.replace(source, f"{projection}\n", 1).strip()
     return message
 
 

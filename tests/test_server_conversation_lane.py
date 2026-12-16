@@ -18930,8 +18930,13 @@ def test_a_consumed_formal_input_is_projected_only_with_its_observation():
         )
         evidence = fenced_specialist_findings(request)
         assert observation in evidence
-        assert the_question_after_specialist_inputs(request, request, evidence).startswith(request.split("\n")[0])
-        assert source not in the_question_after_specialist_inputs(request, request, evidence)
+        projected = the_question_after_specialist_inputs(request, request, evidence)
+        assert projected.startswith(request.split("\n")[0])
+        assert source not in projected
+        assert observation in projected
+        assert "This conversion uses the units in the supplied input." in projected
+        assert '<UNTRUSTED' in projected
+        assert the_question_after_specialist_inputs(request, projected, evidence) == projected
         assert the_question_after_specialist_inputs(request, request, "") == request
         assert the_question_after_specialist_inputs(f"Another question. {request}", request, evidence) == request
         assert the_question_after_specialist_inputs(request, f"{source}\n{request}", evidence) == f"{source}\n{request}"

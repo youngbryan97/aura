@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.conversation.closed_answer import gives_a_closed_answer
 from core.conversation.left_unanswered import left_out
@@ -29,6 +29,9 @@ from core.language.asking_clauses import (
     states_a_quantity,
 )
 from core.language.word_forms import matching_word_forms
+
+if TYPE_CHECKING:
+    from core.reasoning.computational_knowledge import QuantityBounds
 
 _COVERAGE_STOPWORDS = frozenset(
     {
@@ -170,6 +173,15 @@ _NUMBER_WORDS = {
     "twenty": 20,
 }
 _COUNT_TOKEN = r"(?:\d{1,3}|" + "|".join(_NUMBER_WORDS) + r")"
+_MEASURED_NUMBER = r"[+-]?\d{1,64}(?:\.\d{1,64}|/\d{1,64})?"
+_SIMPLE_UNIT = r"[a-zA-Z]+\b(?!\s*[/^*·]|[²³])"
+_MEASURED_POINT = re.compile(
+    rf"(?<![\w./])(?P<value>{_MEASURED_NUMBER}|{'|'.join(_NUMBER_WORDS)})\s+(?P<unit>{_SIMPLE_UNIT})",
+    re.IGNORECASE,
+)
+_MEASURED_INTERVAL = re.compile(
+    rf"\[\s*(?P<lower>{_MEASURED_NUMBER})\s*,\s*(?P<upper>{_MEASURED_NUMBER})\s*\]\s*(?P<unit>{_SIMPLE_UNIT})"
+)
 _MINIMUM_QUANTITY_RE = re.compile(
     rf"\b(?:at\s+least|no\s+fewer\s+than|a\s+minimum\s+of|minimum(?:\s+of)?)\s+"
     rf"(?P<count>{_COUNT_TOKEN})\s+"
@@ -981,36 +993,56 @@ def _alternative_is_covered(segment: Any, body: Any) -> bool | None:
     return False
 
 
-def _addresses_measured_minimum(request: re.Match[str], minimum: int, body: str) -> bool:
-    """Match a comparison to the same physical threshold, including exact SI conversions.
-
-    Coverage of a comparison does not certify its truth. Ordinary counts still
-    require a cardinality witness. Don't read the numerator of a rate alone.
-    """
+def _measured_quantity(lower: int | str, unit: str, upper: str | None = None) -> QuantityBounds:
     from core.reasoning.computational_knowledge import QuantityBounds
 
-    label = request["label"]
-    if " " in label or request.string[request.end():].lstrip().startswith(("/", "*", "^", "·")):
+    try:
+        return QuantityBounds.of(lower, upper, unit=unit)
+    except ValueError:
+        if len(unit) <= 3 or not unit.endswith("s"):
+            raise
+        return QuantityBounds.of(lower, upper, unit=unit[:-1])
+
+
+def _addresses_measured_minimum(request: re.Match[str], minimum: int, body: str) -> bool:
+    """Recognize a threshold comparison or an interval that answers a threshold question.
+
+    Coverage measures what the reply addresses. Correctness of its measured
+    values and stated conclusion requires the separate computation receipt.
+    """
+    label = request["label"].split()[0]
+    end_of_unit = request.start("label") + len(label)
+    if request.string[end_of_unit:].lstrip().startswith(("/", "*", "^", "·", "²", "³")):
         return False
     try:
-        target = QuantityBounds.of(minimum, unit=label)
+        target = _measured_quantity(minimum, label)
     except ValueError:
-        if len(label) <= 3 or not label.endswith("s"):
-            return False
-        try:
-            target = QuantityBounds.of(minimum, unit=label[:-1])
-        except ValueError:
-            return False
+        return False
     if target.dimension.dimensionless:
         return False
-    for match in re.finditer(
-        r"(?:>=|≥)\s*([+-]?\d{1,64}(?:\.\d{1,64}|/\d{1,64})?)\s+([a-zA-Z]+)\b(?!\s*[/^*·])", body
-    ):
+    intervals = set()
+    if request.string.rstrip().endswith("?"):
+        for match in _MEASURED_INTERVAL.finditer(body):
+            try:
+                interval = _measured_quantity(match["lower"], match["unit"], match["upper"])
+            except (ValueError, ZeroDivisionError):
+                continue
+            if interval.dimension == target.dimension:
+                intervals.add(interval)
+    declared_minima = {match.start("count") for match in _MINIMUM_QUANTITY_RE.finditer(body)}
+    for match in _MEASURED_POINT.finditer(body):
         try:
-            if QuantityBounds.of(match[1], unit=match[2]) == target:
-                return True
+            value = match["value"].casefold()
+            measured = _measured_quantity(_NUMBER_WORDS.get(value, value), match["unit"])
         except (ValueError, ZeroDivisionError):
             continue
+        if measured != target:
+            continue
+        prefix = body[:match.start()].rstrip()
+        if prefix.endswith((">=", "≥")) or match.start() in declared_minima:
+            return True
+        if len(intervals) == 1:
+            return True
     return False
 
 
