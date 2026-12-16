@@ -18,7 +18,7 @@ from core.making.code_parts import BEFORE, each_test_in, halves, literals_in, pa
 from core.making.design import Design, that_can_be_read_on, tokens_of
 from core.making.pieces import bundle, with_needs
 from core.runtime.matched_progress import CheckRun
-from core.runtime.page_gateway import get_page_gateway, page_script
+from core.runtime.page_gateway import await_browser_call, get_page_gateway, page_script
 
 logger = logging.getLogger("Making.Trying")
 
@@ -415,31 +415,42 @@ async def try_page(html: str, where: Path, browser: Any) -> Trial:
 
     await asyncio.to_thread(governed, "write_text", where, html)
     problems: list[str] = []
-    context = await browser.new_context(viewport={"width": 1180, "height": 760})
-    try:
-        page = await context.new_page()
-        page.on("pageerror", lambda error: problems.append(str(error)))
-        watch = await _watched(context, page) if "window.__played" in html else None
-        from core.making.experiment_browser import open_trial
+    from core.making.experiment_browser import TRIAL_BROWSER_IO_S, open_trial, trial_context
 
-        await open_trial(browser, page, where, source="making.trying", timeout_ms=20000)
-        try:
-            # What a page raises before it is tried is the program's: a name used before it is given a value raises
-            # wherever it is read. LIVE 24 November 2026 it raised here, and a game at 24 of 25 was given up for it.
-            there = not problems or await get_page_gateway().read(page, _THERE, source="making.trying")
-        except Exception as exc:  # noqa: BLE001 - what a page raises as it is read is what reading it shows
-            problems.append(str(exc))
-            there = False
-        if not there:
-            return Trial(generic=[Result("it can be read", False, "; ".join(problems)[:400])])
-        try:
-            got = await asyncio.wait_for(_gone_through(page, watch, played="window.__played" in html and watch is not None), timeout=TRIAL_S)
-        except TimeoutError:
-            return Trial(generic=[Result("it comes to an end", False, f"trying it took longer than {TRIAL_S:.0f} seconds: something in it goes round without end, or a list in its state grows without end")])
-        except Exception as exc:  # noqa: BLE001 - what a page raises while it is tried is what trying it shows
-            return Trial(generic=[Result("it can be tried", False, str(exc)[:400])])
-    finally:
-        await context.close()
+    try:
+        async with trial_context(browser, viewport={"width": 1180, "height": 760}) as context:
+            page = await await_browser_call(context.new_page(), timeout=TRIAL_BROWSER_IO_S)
+            page.on("pageerror", lambda error: problems.append(str(error)))
+            watch = (await await_browser_call(_watched(context, page), timeout=TRIAL_BROWSER_IO_S)
+                     if "window.__played" in html else None)
+            await open_trial(browser, page, where, source="making.trying", timeout_ms=20000)
+            try:
+                there = not problems or await await_browser_call(
+                    get_page_gateway().read(page, _THERE, source="making.trying"),
+                    timeout=TRIAL_BROWSER_IO_S,
+                )
+            except TimeoutError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - a page can fail while its fixtures are read
+                problems.append(str(exc))
+                there = False
+            if not there:
+                return Trial(generic=[Result("it can be read", False, "; ".join(problems)[:400])])
+            try:
+                got = await await_browser_call(
+                    _gone_through(page, watch, played="window.__played" in html and watch is not None),
+                    timeout=TRIAL_S,
+                )
+            except TimeoutError:
+                return Trial(generic=[Result(
+                    "it comes to an end", False, f"The browser returned no trial result within {TRIAL_S:.0f} seconds.",
+                    measured=False,
+                )])
+            except Exception as exc:  # noqa: BLE001 - a page can fail while its fixtures are tried
+                return Trial(generic=[Result("it can be tried", False, str(exc)[:400])])
+    except TimeoutError:
+        return Trial(generic=[Result("it can be tried", False, "The trial browser did not respond in time.",
+                                     measured=False)])
     generic = [_result(r) for r in got.get("generic") or []]
     if got.get("missing"):
         generic.insert(0, Result("it has its functions", False, f"these are missing: {', '.join(got['missing'])}"))

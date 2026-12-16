@@ -342,42 +342,36 @@ def _this(request: Request) -> Work:
 async def _a_browser(*, experiment: Path | None = None) -> AsyncIterator[Any]:
     from playwright.async_api import async_playwright
 
-    from core.making.experiment_browser import ExperimentBrowser
+    from core.making.experiment_browser import ExperimentBrowser, TRIAL_BROWSER_IO_S, close_trial_resource
+    from core.runtime.page_gateway import await_browser_call
 
-    started = await async_playwright().start()
+    driver = async_playwright()
+    try:
+        started = await await_browser_call(driver.start(), timeout=TRIAL_BROWSER_IO_S)
+    except (TimeoutError, asyncio.CancelledError):
+        await close_trial_resource(lambda: driver.__aexit__(None, None, None), "browser driver")
+        raise
     try:
         flags = [
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
             "--host-resolver-rules=MAP * ~NOTFOUND",
         ] if experiment else []
-        browser = await started.chromium.launch(headless=True, args=flags, chromium_sandbox=experiment is not None)
+        browser = await await_browser_call(
+            started.chromium.launch(headless=True, args=flags, chromium_sandbox=experiment is not None),
+            timeout=TRIAL_BROWSER_IO_S,
+        )
         try:
             yield ExperimentBrowser(browser, experiment) if experiment is not None else browser
         finally:
             await _closed(browser)
     finally:
-        await _close_browser_resource(started.stop, "browser driver")
+        await close_trial_resource(started.stop, "browser driver")
 
 
 async def _closed(browser: Any) -> None:
-    await _close_browser_resource(browser.close, "browser")
+    from core.making.experiment_browser import close_trial_resource
 
-
-async def _close_browser_resource(close: Callable[[], Any], resource: str) -> None:
-    """Bound cleanup without replacing a trial failure or an owner's cancellation."""
-    from playwright.async_api import Error as PlaywrightError
-
-    from core.runtime.errors import record_degradation
-    from core.runtime.page_gateway import await_browser_call
-
-    try:
-        await await_browser_call(close(), timeout=5.0)
-    except TimeoutError as exc:
-        record_degradation("making", exc, action=f"timed out while closing the {resource}",
-                           enforce_failure_policy=False)
-    except PlaywrightError as exc:
-        record_degradation("making", exc, action=f"could not close the {resource} after a Playwright error",
-                           enforce_failure_policy=False)
+    await close_trial_resource(browser.close, "browser")
 
 
 def _made_here(folder: Path) -> bool:

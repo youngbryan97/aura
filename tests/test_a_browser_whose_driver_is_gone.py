@@ -65,3 +65,69 @@ async def test_trial_failure_survives_browser_and_driver_disconnection(monkeypat
         async with _a_browser():
             pytest.fail("a failed launch issued a trial browser")
     assert stop.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_a_trial_retains_its_result_when_its_context_will_not_close(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from core.making import experiment_browser, trying
+
+    stopped = asyncio.Event()
+
+    async def wait_for_the_driver():
+        try:
+            await asyncio.Future()
+        finally:
+            stopped.set()
+
+    monkeypatch.setattr(experiment_browser, "TRIAL_BROWSER_CLOSE_S", 0.01)
+    monkeypatch.setattr(experiment_browser, "open_trial", AsyncMock())
+    monkeypatch.setattr(trying, "_gone_through", AsyncMock(return_value={
+        "generic": [{"name": "observed test", "ok": True}],
+    }))
+    context = SimpleNamespace(new_page=AsyncMock(return_value=SimpleNamespace(on=lambda *_: None)),
+                              close=wait_for_the_driver)
+    browser = SimpleNamespace(new_context=AsyncMock(return_value=context))
+
+    result = await asyncio.wait_for(trying.try_page("<html></html>", tmp_path / "trial.html", browser), timeout=3)
+    assert stopped.is_set()
+    assert [check.verdict for check in result.generic] == [True]
+
+
+@pytest.mark.asyncio
+async def test_a_browser_that_cannot_open_a_context_leaves_the_trial_unmeasured(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from core.making import experiment_browser, trying
+
+    async def never_responds(**_):
+        await asyncio.Future()
+
+    monkeypatch.setattr(experiment_browser, "TRIAL_BROWSER_IO_S", 0.01)
+    browser = SimpleNamespace(new_context=never_responds)
+    result = await asyncio.wait_for(trying.try_page("<html></html>", tmp_path / "trial.html", browser), timeout=3)
+    assert len(result.generic) == 1
+    assert result.generic[0].verdict is None
+    assert result.breaks()
+
+
+@pytest.mark.asyncio
+async def test_unresponsive_driver_startup_closes_its_connection(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from core.making import experiment_browser
+    from core.understanding.carriers.building import _a_browser
+
+    async def never_responds():
+        await asyncio.Future()
+
+    monkeypatch.setattr(experiment_browser, "TRIAL_BROWSER_IO_S", 0.01)
+    manager = SimpleNamespace(start=never_responds, __aexit__=AsyncMock())
+    monkeypatch.setattr(playwright, "async_playwright", lambda: manager)
+    with pytest.raises(TimeoutError):
+        async with _a_browser():
+            pytest.fail("a browser started without its driver")
+    manager.__aexit__.assert_awaited_once_with(None, None, None)

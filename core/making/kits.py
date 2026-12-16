@@ -1143,16 +1143,22 @@ def proof_said(kit: Kit, got: dict[str, Any]) -> str:
 
 async def _read_in_its_page(design: Any, code: str, browser: Any, script: PageScript) -> dict[str, Any] | None:
     """What ``script``, a function run in the program's page, gives; None where it gives no object or the page could not run it."""
+    from core.making.experiment_browser import TRIAL_BROWSER_IO_S, close_trial_resource
     from core.making.trying import page_of
-    from core.runtime.page_gateway import get_page_gateway
+    from core.runtime.page_gateway import await_browser_call, get_page_gateway
 
-    page = await get_page_gateway().new_page(browser, source="making.kits")
+    page = None
     try:
-        await page.set_content(page_of(design, code, tests=""), wait_until="load")
-        got = await get_page_gateway().read(page, script, source="making.kits")
+        page = await await_browser_call(get_page_gateway().new_page(browser, source="making.kits"),
+                                        timeout=TRIAL_BROWSER_IO_S)
+        await await_browser_call(page.set_content(page_of(design, code, tests=""), wait_until="load"),
+                                 timeout=TRIAL_BROWSER_IO_S)
+        got = await await_browser_call(get_page_gateway().read(page, script, source="making.kits"),
+                                       timeout=TRIAL_BROWSER_IO_S)
         return got if isinstance(got, dict) else None
-    except Exception as why:  # noqa: BLE001 - a course the kit cannot begin is no state, and the game is made without the kit
+    except Exception as why:  # noqa: BLE001 - an unreadable kit cannot supply its initial state
         logger.info("%s could not be read on its kit: %s", getattr(design, "name", "it"), why)
         return None
     finally:
-        await page.close()
+        if page is not None:
+            await close_trial_resource(page.close, "trial page")

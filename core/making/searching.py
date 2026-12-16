@@ -227,25 +227,26 @@ async def _in_page(design: Design, program: str, tests: str, blocks: int, browse
         return []
     html = page_of(design, "", tests=tests, program=program, before=_BEFORE % (max(1, blocks), ROUNDS), after=_AFTER)
     await asyncio.to_thread(governed, "write_text", where, html)
-    context = await browser.new_context(viewport={"width": 1180, "height": 760})
-    out: list[Any] = []
-    try:
-        page = await context.new_page()
-        problems: list[str] = []
-        page.on("pageerror", lambda error: problems.append(str(error)))
-        from core.making.experiment_browser import open_trial
+    from core.making.experiment_browser import TRIAL_BROWSER_IO_S, open_trial, trial_context
 
-        await open_trial(browser, page, where, source="making.searching", timeout_ms=30000)
-        for script, given in asks:
-            out.append(await await_browser_call(get_page_gateway().read(page, script, given, source="making.searching"), timeout=BATCH_S))
-        if act is not None:
-            await act(page)
+    out: list[Any] = []
+    problems: list[str] = []
+    try:
+        async with trial_context(browser, viewport={"width": 1180, "height": 760}) as context:
+            page = await await_browser_call(context.new_page(), timeout=TRIAL_BROWSER_IO_S)
+            page.on("pageerror", lambda error: problems.append(str(error)))
+            await open_trial(browser, page, where, source="making.searching", timeout_ms=30000)
+            for script, given in asks:
+                out.append(await await_browser_call(
+                    get_page_gateway().read(page, script, given, source="making.searching"), timeout=BATCH_S,
+                ))
+            if act is not None:
+                await act(page)
     except TimeoutError:
         logger.info("%s: a batch of ways did not end.", design.name)
-    except Exception as exc:  # noqa: BLE001 - what a page raises with a way let through is no fault of the search's
-        logger.info("%s: the search broke off: %s %s", design.name, str(exc)[:200], "; ".join(problems)[:200] if "problems" in locals() else "")
+    except Exception as exc:  # noqa: BLE001 - the page can break while trial variants are searched
+        logger.info("%s: the search broke off: %s %s", design.name, str(exc)[:200], "; ".join(problems)[:200])
     finally:
-        await context.close()
         await asyncio.to_thread(governed, "delete_file", where)
     return out
 
