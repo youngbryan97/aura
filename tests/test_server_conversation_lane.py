@@ -18632,6 +18632,35 @@ async def test_whole_arithmetic_delivers_the_exact_expression_without_a_draft(mo
     assert contract["final_text_authorship"] == "exact_computation_serialization"
 
 
+@pytest.mark.asyncio
+async def test_owner_receives_multiple_closed_calculations_without_generation(monkeypatch):
+    from interface import server as server_module
+
+    async def forbidden(*args, **kwargs):
+        pytest.fail("A fully checked request reached the conversation model.")
+
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", forbidden)
+    patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", forbidden)
+    response = await server_module.api_chat(
+        server_module.ChatRequest(
+            message="What is 2400 * 37? What is 84 divided by 16?",
+            session_id="checked-composite-calculation",
+        ),
+        SimpleNamespace(
+            headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
+            client=SimpleNamespace(host="test"),
+        ),
+        None,
+        None,
+    )
+    assert response.status_code == 200
+    payload = json.loads(response.body)
+    assert payload["status"] == "checked_composite_calculation"
+    assert payload["response"].startswith("2400 * 37 = 88800.\n\n84 / 16 = 21/4.")
+    contract = payload["live_turn_contract"]
+    assert contract["semantic_completion_satisfied"] and not contract["model_generation_used"]
+
+
 def _supporting_native_problem(backend: str, inputs: dict) -> str:
     problem = json.dumps({"schema": "aura.native_problem.v1", "backend": backend, "inputs": inputs})
     return f"How should I explain this result to a new teammate?\n\n```aura-problem\n{problem}\n```"

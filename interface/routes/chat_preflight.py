@@ -2574,6 +2574,25 @@ async def _run_chat_preflight(
             # text is loaded into the composition below.
             await record_computational_support(_original_user_message)
             _finish_timing("specialist_support")
+            if not (body.attachments or body.pasted):
+                from core.conversation.supporting_evidence import complete_supported_reply
+                from interface.routes.chat_inquiry_clarification import _active_owner
+
+                if _active_owner(_original_user_message) and (answer := complete_supported_reply(_original_user_message)):
+                    from core.conversation.answer_provenance import answer_provenance_from_turn
+                    from core.verify.turn_receipt import record_response_path
+                    from interface.routes.chat_http_shapes import observed_capability_response
+
+                    status = "checked_composite_calculation"
+                    provenance = answer_provenance_from_turn(answer, response_path=status, model_native_inference=False)
+                    await _log_exchange(
+                        _wire_user_message, answer, session_id=_chat_session_id, record_experience=False,
+                        exchange_metadata={"answer_provenance": provenance.to_dict()},
+                    )
+                    record_response_path(status, model_generation=False)
+                    return _ChatPreflight(
+                        early_response=observed_capability_response(_original_user_message, answer, status=status, complete=True),
+                    )
 
         if not is_benchmark and not _state_native_owner:
             from interface.routes.chat_what_is_asked import begin_what_talk_needs

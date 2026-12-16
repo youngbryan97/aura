@@ -312,7 +312,7 @@ async def _keep_written_subproblems(request: str, subproblems: _WrittenSubproble
     for source, observed in subproblems.arithmetic:
         record_supporting_reply_evidence(
             request, producer="rational_arithmetic", source=source, observed=observed,
-            scope="This calculation uses the numbers supplied in the question. Other parts need their own evidence.",
+            scope="This calculation uses the numbers supplied in the question.",
             evidence_roots=(sha256(f"{source}\n{observed}".encode()).hexdigest(),), completes_clause=True,
         )
     for problem in subproblems.formal:

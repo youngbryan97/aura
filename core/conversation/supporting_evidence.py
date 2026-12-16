@@ -114,6 +114,38 @@ def remaining_composition_budget(request: str) -> int | None:
     return None
 
 
+def complete_supported_reply(request: str) -> str:
+    """Render a whole response only when checked findings answer every written clause."""
+    from core.runtime.structured_input import analyze_prompt_shape
+
+    findings = checked_specialist_observations()
+    if len(findings) < 2:
+        return ""
+    segments = analyze_prompt_shape(request).question_segments
+    if len(segments) < 2 or " ".join(" ".join(segments).split()) != " ".join(request.split()):
+        return ""
+    digest = sha256(request.encode()).hexdigest()
+    if any(item["request_sha256"] == digest for item in _supporting_observations(_DISPOSITION_KIND)):
+        return ""
+
+    answered: dict[str, set[tuple[str, str]]] = {}
+    for item in findings:
+        if item["request_sha256"] == digest and item.get("clause_completed_by_specialist") is True:
+            answered.setdefault(item["source_sha256"], set()).add((item["observation"], item["scope"]))
+    ordered = []
+    for segment in segments:
+        matches = answered.get(sha256(segment.rstrip(" .!?").encode()).hexdigest())
+        if matches is None or len(matches) != 1:
+            return ""
+        ordered.append(next(iter(matches)))
+    ordered = list(dict.fromkeys(ordered))
+    scopes = {scope for _, scope in ordered}
+    if len(scopes) == 1:
+        scope, = scopes
+        return "\n\n".join([*(answer for answer, _ in ordered), scope])
+    return "\n\n".join(f"{answer} {scope}" for answer, scope in ordered)
+
+
 def supporting_reply_evidence(request: str, *, producer: str | None = None) -> str:
     """Render kept observations for a reply that could only be partly established."""
     return _render_support(_RECEIPT_KIND, request, producer)
