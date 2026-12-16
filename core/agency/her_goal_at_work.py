@@ -768,6 +768,12 @@ HER_OWN_GOVERNANCE = (
     "tests/test_a_scope_declared_on_the_class_is_the_scope_of_the_call.py",
     "tests/test_standing_authority.py",
     "tests/test_permission_model_typed_contract.py",
+    # The boundary every consequential act passes, where the Will is asked, and the name the Will is reached by.
+    "core/runtime/action_executor.py",
+    "core/will.py",
+    # What says which modules do an effect with no gateway between, and the test that holds this to it.
+    "tools/lint_governance.py",
+    "tests/test_what_reaches_the_world_governs_her.py",
 )
 
 #: While this file exists a run is measuring her, and no draft of hers is taken (tools/day_run_4.sh makes it, in
@@ -775,10 +781,71 @@ HER_OWN_GOVERNANCE = (
 MEASURING_HOLD = state_root() / "measuring.hold"
 
 
+#: The governance lint's map of which modules may do each kind of effect (``CANONICAL_PRIMITIVE_OWNERS``).
+EFFECT_OWNERS_MAP = Path(__file__).resolve().parents[2] / "tools" / "lint_governance.py"
+_owners_read: dict[tuple[str, int], frozenset[str] | None] = {}
+
+
+def _string_paths(node: ast.AST) -> set[str]:
+    return {item.value for item in ast.walk(node)
+            if isinstance(item, ast.Constant) and isinstance(item.value, str) and item.value.endswith(".py")}
+
+
+def what_reaches_the_world_unchecked(lint: Path | None = None) -> frozenset[str] | None:
+    """The modules the governance lint trusts to do an effect with no gateway between, or None where that is unknown.
+
+    They are the gateways themselves (subprocess, network, desktop, page, file, state and memory writes) and the stores
+    that keep their own records, receipts among them. Until 16 December 2026 only two of the 31 were in
+    ``HER_OWN_GOVERNANCE``, so a mend of hers to one waited on its tests alone. In November one took away the subprocess
+    gateway's refusal of an empty argument and landed on origin, because the test that guarded it was not found
+    (tests/test_a_test_is_found_by_how_python_reads_its_imports.py). They are read from the lint's map, where every new
+    one has to be named, so a gateway added there is covered here with no change. A kind of effect in that map that is
+    named for a gateway factory (``_GATEWAY_FACTORIES``) lists modules that call that gateway, which still checks them,
+    and is not taken.
+    """
+    where = lint or EFFECT_OWNERS_MAP
+    try:
+        key = (str(where), where.stat().st_mtime_ns)
+    except OSError as exc:
+        record_degradation("her_goal_at_work.effect_owners", exc,
+                           action="held every change of hers for Bryan: which modules reach the world is unknown")
+        return None
+    if key in _owners_read:
+        return _owners_read[key]
+    owners: frozenset[str] | None = None
+    try:
+        tree = ast.parse(where.read_text(encoding="utf-8"))
+        tables: dict[str, ast.AST] = {}
+        for node in tree.body:
+            target = node.target if isinstance(node, ast.AnnAssign) else (
+                node.targets[0] if isinstance(node, ast.Assign) and len(node.targets) == 1 else None)
+            if isinstance(target, ast.Name) and node.value is not None:
+                tables[target.id] = node.value
+        kinds, factories = tables.get("CANONICAL_PRIMITIVE_OWNERS"), tables.get("_GATEWAY_FACTORIES")
+        if not isinstance(kinds, ast.Dict) or not isinstance(factories, ast.Dict):
+            raise ValueError(f"{where} no longer holds CANONICAL_PRIMITIVE_OWNERS and _GATEWAY_FACTORIES as dicts")
+        through_a_gateway = {item.value for item in factories.values if isinstance(item, ast.Constant)}
+        found: set[str] = set()
+        for kind, held in zip(kinds.keys, kinds.values, strict=True):
+            if isinstance(kind, ast.Constant) and kind.value not in through_a_gateway:
+                found |= _string_paths(held)
+        if not found:
+            raise ValueError(f"{where} names no module that reaches the world without a gateway")
+        owners = frozenset(found)
+    except (OSError, SyntaxError, ValueError) as exc:
+        record_degradation("her_goal_at_work.effect_owners", exc,
+                           action="held every change of hers for Bryan: which modules reach the world is unknown")
+    _owners_read[key] = owners
+    return owners
+
+
 def governs_her(path: str) -> bool:
     name = str(path or "").strip().removeprefix("./")
-    return any(name == rule or (rule.endswith("/") and name.startswith(rule)) for rule in HER_OWN_GOVERNANCE) \
-        or name.endswith("/DEPS") or name == "DEPS"
+    if any(name == rule or (rule.endswith("/") and name.startswith(rule)) for rule in HER_OWN_GOVERNANCE) \
+            or name.endswith("/DEPS") or name == "DEPS":
+        return True
+    reaching = what_reaches_the_world_unchecked()
+    return reaching is None or name in reaching
 
 
 def _changed_paths(root: Path, base: str, candidate: str) -> list[str]:
