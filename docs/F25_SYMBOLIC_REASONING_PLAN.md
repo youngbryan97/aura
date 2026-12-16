@@ -3448,10 +3448,18 @@ requires observations from the domain that uses the map.
 [Harnad on symbol grounding](https://arxiv.org/abs/cs/9906002).
 
 The standalone Structural Rosetta Stone passed all 11 of its tests in a
-local replay. The alignment code computes its first assignment from distance
+local replay. A separate run in a temporary copy reproduced the saved
+alignment measurements and relayed the same calibration, grammar, and
+acoustic results. The visual lab's scripts passed a syntax check.
+The alignment code computes its first assignment from distance
 matrices and uses canonical IDs to score it. The multilingual adapter chooses
 the same authored 16-concept inventory in each language and uses small
-corpora built around that inventory. The acoustic experiment constructs
+corpora built around that inventory. In the English and Japanese distance
+matrices, exchanging `fire` and `red` changes any entry by at most
+`2.22 × 10⁻¹⁶`. The swapped and reference assignments give the same
+objective to machine precision across three seeds. The Japanese grammar
+experiment composes already paired lexical entries, with a transform
+that can use anchor correspondences. The acoustic experiment constructs
 its shapes from measured sharpness, so the sound-to-shape correlation
 measures that construction. Human judgments and independent recordings
 would provide a separate test. The full-rank anchor experiment establishes
