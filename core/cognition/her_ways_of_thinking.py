@@ -51,7 +51,7 @@ from core.cognition.plot_integer_function import IntegerFunctionPlot
 from core.cognition.stochastic_choice_acquisition import StochasticChoiceWorld
 from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
 
-__all__ = ["Advised", "Form"]
+__all__ = ["Advised", "Form", "the_calculation_asked"]
 
 class Form(BaseModel):
     """What an exact engine takes."""
@@ -257,6 +257,26 @@ def _written_as_mathematics(text: str) -> dict[str, Any] | None:
     if not equals and not unknowns and any(mark in text for mark in "+-*/^%("):
         return {"do": "value", "expression": text}
     return None
+
+
+def the_calculation_asked(text: str) -> dict[str, Any] | None:
+    """The calculation one sentence of ``text`` asks her for, in the form her mathematics engine takes, read in its own
+    notation and with no model: where exactly one of the sentences that put something to her is a calculation written
+    out ("Compute 317 * 220.", "What is 12 + 5?"). None where none is, or two are: which of two is asked is not read here.
+
+    The other sentences are not read. One may say only how the answer is to be given ("Answer with just the integer."),
+    and one may change what is wanted ("Then add 5."), so what it comes to answers its own sentence, not the whole of
+    ``text``. Whoever asked judges whether that answers them. Until 15 December 2026 the curriculum she sets herself
+    put "Compute 317 * 220. Answer with just the integer." to her model: no way of hers read it whole, and her
+    arithmetic reader read neither sentence with the other beside it."""
+    from core.conversation.computable_math import complete_arithmetic_term
+    from core.language.what_she_is_asked_to_do import the_sentences_that_ask_her
+
+    found = [term for sentence in the_sentences_that_ask_her(text) or ()
+             if (term := complete_arithmetic_term(sentence)) is not None]
+    if len(found) != 1:
+        return None
+    return {"do": "value", "expression": found[0][0]}
 
 
 def _problem(engine: str, form: type[BaseModel], concern: Concern) -> dict[str, Any] | None:

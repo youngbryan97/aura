@@ -77,6 +77,25 @@ def _record_initiative_degradation(
     )
 
 
+async def _worked_out_by_her(task: str) -> str:
+    """A task she set herself, put to her whole mind as any concern of hers is, and what the way of hers it turns to
+    worked out; "" where none of her ways takes it. Her model is asked nothing.
+
+    Until 15 December 2026 each task went to her model, the first of them "Compute 317 * 220. Answer with just the
+    integer.", and from 05:02 to 09:31 UTC that day it answered 8 of 38 in the 30 s each had. What no way of hers takes
+    is a gap of hers, counted unanswered in the cycle's report, and stays one until a way of hers takes it (F06)."""
+    from core.cognition.her_ways_of_thinking import the_calculation_asked
+    from core.cognition.invoking_herself import Concern, invoked
+    from core.cognition.worked_apart import Worked
+
+    calculation = await asyncio.to_thread(the_calculation_asked, task)
+    concern = Concern(task, "a task she set herself", task="curriculum_practice", private=True, has_s=30.0,
+                      no_more_than="pure_compute", problems={"mathematics": calculation} if calculation else {})
+    came = await invoked(concern)
+    found = getattr(came, "found", None)
+    return found.answer if isinstance(found, Worked) and found.established else ""
+
+
 def _background_initiative_allowed(orchestrator=None) -> bool:
     return background_activity_allowed(
         orchestrator,
@@ -659,30 +678,19 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
 
     async def _curriculum_practice_step(self) -> None:
         """One bounded curriculum practice cycle per self-development pass
-        (frontier-general P4): propose edge-of-competence tasks, solve with
-        the live inference surface, verify with the truth engines, compound
-        verified wins through the gated pipes. Skips quietly when the
-        curriculum service or inference gate is absent."""
+        (frontier-general P4): propose edge-of-competence tasks, put each to
+        her whole mind, and verify what it comes to with the truth engines.
+        Skips quietly when the curriculum service is absent."""
         try:
             loop_svc = optional_service("verifier_curriculum", default=None)
-            gate = optional_service("inference_gate", default=None)
-            if loop_svc is None or gate is None or not hasattr(gate, "generate"):
+            if loop_svc is None:
                 return
 
             async def _solve(prompt: str, task_type: str) -> str:
-                out = await gate.generate(
-                    prompt,
-                    context={
-                        "purpose": "curriculum_practice",
-                        "origin": "curriculum_loop",
-                        "is_background": True,
-                        "background_prompt_profile": "curriculum",
-                    },
-                    timeout=30.0,
-                )
-                return str(getattr(out, "text", out) or "")
+                return await _worked_out_by_her(prompt)
 
-            report = await loop_svc.run_cycle(_solve, k=2)
+            # Nothing is compounded: what her engines work out is no win of her model's to be trained on.
+            report = await loop_svc.run_cycle(_solve, k=2, capture=False)
             # What came of each cycle, so a change to how its tasks are put can be measured beside the cycles before it.
             logger.info("curriculum cycle: %d proposed, %d answered, %d verified, %d kept, %d refused",
                         report.proposed, report.solved, report.verified, report.captured, report.refused)
