@@ -23,7 +23,7 @@ CORRECTED = "Recomputing: 17 x 23 = 391. <answer>391</answer>"
 
 def _strategies(asked: list[str], critique: str = CORRECTED) -> ReasoningStrategies:
     async def generate(prompt, **_kwargs):
-        asked.append(prompt)
+        asked.append((prompt, _kwargs))
         return critique
 
     strategies = ReasoningStrategies(generate)
@@ -47,15 +47,22 @@ def test_a_correction_a_truth_engine_bears_out_replaces_an_answer_it_refutes(mon
         ANSWER: VerificationResult(domain="math", ok=False, checked=True, score=0.1, engine="math"),
         "391": VerificationResult(domain="math", ok=True, checked=True, score=0.95, engine="math", reaches_the_answer=True)})
     assert asyncio.run(_strategies(asked)._self_critique(QUESTION, ANSWER)) == "391"
-    # Her model's prompt names no trick question's answer.
-    assert asked and "haystack" not in asked[0].lower() and "electric train" not in asked[0].lower()
+    (prompt, kwargs), = asked
+    assert prompt == QUESTION
+    assert kwargs["allow_tools"] is False
+    assert kwargs["clean_user_surface_contract"] is False
+    assert kwargs["user_surface_validation_prompt"] == ""
+    assert kwargs["internal_reasoning_stage"] == "critique"
+    assert kwargs["bypass_critique"] is True
 
 
 def test_a_correction_nothing_checks_does_not_replace_the_answer(monkeypatch):
     _registry(monkeypatch, engines=["math", "logic"], verdicts={
         ANSWER: VerificationResult(domain="math", ok=True, checked=True, score=0.9, engine="math"),
         "391": VerificationResult(domain="math", ok=True, checked=False, engine="math")})
-    assert asyncio.run(_strategies([])._self_critique(QUESTION, ANSWER)) == ANSWER
+    asked = []
+    assert asyncio.run(_strategies(asked)._self_critique(QUESTION, ANSWER)) == ANSWER
+    assert asked == []
 
 
 def test_where_only_the_logic_engine_applies_her_model_is_not_asked_and_the_answer_stands(monkeypatch):

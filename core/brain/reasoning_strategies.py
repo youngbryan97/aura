@@ -1,19 +1,4 @@
-"""Unified Reasoning Strategy Layer — v40 Full Realization.
-
-Wires the previously orphaned brain reasoning patterns (debate, decomposition,
-consistency, compression, recovery, confidence estimation, tool reflection)
-into a single coordinator that the CognitiveEngine can invoke based on
-query characteristics.
-
-Strategy Selection Rules:
-  - DEBATE:       Complex ethical/opinion questions → two perspectives + judge
-  - DECOMPOSE:    Multi-step objectives → break into subtasks
-  - CONSISTENCY:  Candidate improvement through evidence-backed verification
-  - COMPRESS:     Long context → summarize preserving key facts
-  - RECOVER:      Error context → propose recovery plan
-  - CONFIDENCE:   Any answer → estimate confidence 0-1
-  - TOOL_REFLECT: After tool use → verify tool output solved the problem
-"""
+"""Route exact reasoning and checked candidates before drafting a reply."""
 from __future__ import annotations
 
 import asyncio
@@ -93,19 +78,7 @@ class StrategyResult:
 
 
 class ReasoningStrategies:
-    """Coordinator for advanced reasoning strategies.
-
-    Sits on top of a raw LLM `generate()` function and applies
-    cognitive enhancements based on the nature of the query.
-
-    When a question is complex enough, the Tree of Thoughts engine is
-    engaged: it generates multiple response drafts, critiques them
-    against quality dimensions (factual grounding, emotional congruence,
-    relevance, identity coherence, novelty), and synthesizes the best
-    elements into a final response.  This means Aura actually *thinks*
-    before speaking on hard questions, rather than firing off a single
-    prediction.  Simple/casual messages bypass ToT entirely.
-    """
+    """Run native reasoning and use generation to express remaining answers."""
 
     # Patterns that suggest multi-perspective reasoning would help.
     # Intentionally narrow — casual "better/worse/recommend" don't warrant a full debate loop.
@@ -147,7 +120,6 @@ class ReasoningStrategies:
         self._strategy_stats: dict[str, dict[str, Any]] = {
             s.name: {"used": 0, "avg_confidence": 0.0} for s in list(StrategyType)
         }
-        self._tree_of_thoughts = None  # Lazy-loaded
 
     @staticmethod
     def _normalize_generated_text(value: Any) -> str:
@@ -286,25 +258,6 @@ class ReasoningStrategies:
         
         return StrategyType.DIRECT
 
-    def _get_tree_of_thoughts(self):
-        """Lazy-load the Tree of Thoughts engine."""
-        if self._tree_of_thoughts is None:
-            try:
-                from core.cognitive.tree_of_thoughts import TreeOfThoughts
-
-                async def _llm_fn(system_prompt: str, user_prompt: str, temperature: float) -> str:
-                    """Bridge between ToT's interface and the raw generate function."""
-                    return await self._generate_text(
-                        user_prompt,
-                        system_prompt=system_prompt,
-                        temperature=temperature,
-                    )
-
-                self._tree_of_thoughts = TreeOfThoughts(llm_fn=_llm_fn)
-            except ImportError:
-                logger.debug("TreeOfThoughts not available — using legacy strategies.")
-        return self._tree_of_thoughts
-
     # Task types where the verifier-backed amplifier earns its extra samples.
     _V2_TASK_TYPES = frozenset({"code", "math", "repo_audit", "architecture"})
 
@@ -370,7 +323,7 @@ class ReasoningStrategies:
             },
         )
 
-    def _should_amplify_v2(self, query: str, strategy: StrategyType, kwargs: dict[str, Any]) -> str | None:
+    def _should_amplify_v2(self, query: str, kwargs: dict[str, Any]) -> str | None:
         """Return the task_type to amplify, or None to use legacy strategies."""
         if not self._v2_enabled() or kwargs.get("bypass_amplifier") or kwargs.get("bypass_critique"):
             return None
@@ -379,10 +332,6 @@ class ReasoningStrategies:
             return "code"
         q = str(query or "")
         if len(q) < 6 or self._looks_like_instructional_prompt(q.lower()):
-            return None
-        # Don't hijack the multi-perspective debate path — it is for open value
-        # questions, not verifiable hard tasks.
-        if strategy is StrategyType.DEBATE:
             return None
         try:
             # The canonical gate excludes imperative actions/tool commands ("open 3
@@ -395,8 +344,8 @@ class ReasoningStrategies:
         except _REASONING_RECOVERABLE_ERRORS:
             return None
 
-    async def _try_amplify_v2(self, query: str, strategy: StrategyType, **kwargs) -> StrategyResult | None:
-        task_type = self._should_amplify_v2(query, strategy, kwargs)
+    async def _try_amplify_v2(self, query: str, **kwargs) -> StrategyResult | None:
+        task_type = self._should_amplify_v2(query, kwargs)
         if task_type is None:
             return None
         try:
@@ -461,21 +410,7 @@ class ReasoningStrategies:
         )
 
     async def execute(self, query: str, strategy: StrategyType | None = None, **kwargs) -> StrategyResult:
-        """Execute a reasoning strategy on the given query.
-
-        For DEBATE-class questions, tries the Tree of Thoughts engine first.
-        ToT generates multiple drafts, critiques them, and synthesizes the
-        best elements into a final answer.  Falls back to legacy strategies
-        if ToT is unavailable or returns None (simple question).
-
-        Args:
-            query: The user's question or objective.
-            strategy: Override automatic classification. If None, auto-classifies.
-            **kwargs: Passed through to the underlying generate function.
-
-        Returns:
-            StrategyResult with the answer and metadata.
-        """
+        """Try native and independently checked reasoning before drafting."""
         # Tool-augmented fast-path — if the question reduces to an EXACT computation
         # (arithmetic, an equation, a logical entailment), answer it from the prover/CAS
         # instead of a sampled token sequence. This is the biggest raw-correctness lever:
@@ -532,79 +467,20 @@ class ReasoningStrategies:
         # the full normalize→verify→search→calibrate→receipt pipeline rather than a
         # single sampled answer. Bounded + cancellable; falls through to legacy
         # strategies on any failure so behaviour never regresses.
-        amplified = await self._try_amplify_v2(query, strategy, **kwargs)
+        amplified = await self._try_amplify_v2(query, **kwargs)
         if amplified is not None:
             self._track_stats(amplified)
             return amplified
 
         try:
-            # Tree of Thoughts upgrade: for complex questions, use multi-draft
-            # reasoning with internal critique before falling back to legacy.
-            if strategy in (StrategyType.DEBATE, StrategyType.CHAIN_OF_THOUGHT):
-                tot = self._get_tree_of_thoughts()
-                if tot:
-                    try:
-                        context = kwargs.get("context", [])
-                        emotional_state = kwargs.get("emotional_state")
-                        tot_result = await tot.deliberate(
-                            objective=query,
-                            context=context if isinstance(context, list) else [],
-                            emotional_state=emotional_state,
-                        )
-                        if tot_result and tot_result.final_response:
-                            logger.info(
-                                "Tree of Thoughts: synthesized from %d drafts in %.0fms",
-                                len(tot_result.drafts),
-                                tot_result.elapsed_ms,
-                            )
-                            result = StrategyResult(
-                                content=tot_result.final_response,
-                                strategy_used=strategy,
-                                confidence=0.90,
-                                reasoning_steps=[
-                                    f"Draft {i+1}: {d[:100]}..."
-                                    for i, d in enumerate(tot_result.drafts)
-                                ] + [f"Synthesis: {tot_result.synthesis_notes[:200]}"],
-                                metadata={
-                                    "engine": "tree_of_thoughts",
-                                    "drafts": len(tot_result.drafts),
-                                    "elapsed_ms": tot_result.elapsed_ms,
-                                },
-                            )
-                            self._track_stats(result)
-                            return result
-                    except _REASONING_RECOVERABLE_ERRORS as tot_exc:
-                        _record_reasoning_degradation(
-                            tot_exc,
-                            action="fell back from Tree of Thoughts to legacy reasoning strategy",
-                            severity="warning",
-                            extra={"strategy": strategy.name, "query_preview": query[:160]},
-                        )
-                        logger.debug("Tree of Thoughts failed, falling back to legacy: %s", tot_exc)
-
-            if strategy == StrategyType.DEBATE:
-                result = await self._debate(query, **kwargs)
-            elif strategy == StrategyType.DECOMPOSE:
-                result = await self._decompose(query, **kwargs)
-            elif strategy == StrategyType.CONSISTENCY:
-                result = await self._consistency(query, **kwargs)
-            elif strategy == StrategyType.CHAIN_OF_THOUGHT:
-                result = await self._chain_of_thought(query, **kwargs)
-            else:
+            if strategy is StrategyType.DIRECT:
                 result = await self._direct(query, **kwargs)
-            
-            # System 2 internal critique layer to verify logical correctness
-            should_critique = (strategy != StrategyType.DIRECT or self._is_logical_check(query)) and not kwargs.get("bypass_critique", False)
-            if should_critique:
-                critique_response = await self._self_critique(query, result.content, **kwargs)
-                if critique_response and critique_response != result.content:
-                    logger.info("[Critique] Self-critique corrected the generated response!")
-                    result.content = critique_response
-            
+                if not result.metadata.get("degraded") and not kwargs.get("bypass_critique"):
+                    result.content = await self._self_critique(query, result.content, **kwargs)
+            else:
+                result = await self._unmeasured_draft(query, strategy, **kwargs)
             self._track_stats(result)
-            
             return result
-            
         except _REASONING_RECOVERABLE_ERRORS as e:
             _record_reasoning_degradation(
                 e,
@@ -652,12 +528,7 @@ class ReasoningStrategies:
         )
 
     async def _self_critique(self, query: str, response: str, **kwargs) -> str:
-        """A second reading of a logical answer: her model writes a critique, and a corrected answer where it finds a
-        mistake. Whether the correction replaces the answer is her revision gate's (core/brain/reasoning_revision_gate.py),
-        on what her truth engines for the question's kind check of each (core/brain/verifiers): a correction no engine of
-        that kind can check does not replace an answer, since the always-on logic engine finding no non-sequitur is no
-        evidence the correction is right. Her model's critique replaced the answer itself until 2 December 2026, whenever
-        it did not say a phrase of confirmation, and its prompt carried the answers to particular trick questions."""
+        """Seek a fresh candidate after an independent check finds a contradiction."""
         if not self._is_logical_check(query):
             return response
         from core.brain.reasoning_task_kinds import classify_task_type
@@ -668,55 +539,33 @@ class ReasoningStrategies:
         if all(getattr(v, "name", "") == "logic" for v in registry.select(kind)):
             return response
 
-        critique_prompt = (
-            f"Read the question and the proposed answer below for mistakes of reasoning, of arithmetic, of how code "
-            f"behaves, or of what is physically possible.\n\n"
-            f"Question: {query}\n"
-            f"Proposed Answer:\n{response}\n\n"
-            f"If the proposed answer is right, reply with ONLY the proposed answer text. "
-            f"If there is a mistake, explain the correction step-by-step and place your corrected final answer "
-            f"strictly inside <answer>...</answer> tags."
-        )
+        context = {"objective": query, "question": query, "read_only_evaluation": True}
+        incumbent = await registry.verify(response, task_type=kind, context=context)
+        if incumbent.outcome != "contradicted":
+            return response
 
-        # Prevent infinite recursion by passing bypass_critique=True
-        # Use the highly capable and already resident PRIMARY (Cortex 32B) tier to prevent OOM/timeouts on local 72B loading.
-        # Set reasoning_timeout_s = 90.0 to guarantee critique finishes or falls back fast without timing out the outer AGI task.
-        critique_kwargs = dict(kwargs)
-        critique_kwargs["bypass_critique"] = True
-        # A critique is INTERNAL. It is prose about an answer, not an answer,
-        # and judging it against the user's turn is a category error that kills
-        # the amplifier: the live 2026-07-25 capability run rejected
-        # "The proposed answer is 100% correct." for
-        # off_topic_self_reflection_reply + missing_requested_objective_facets,
-        # against validation_source=inference_gate.visible_user_message. The
-        # critic was doing its job perfectly and the reply gate threw the whole
-        # reasoning pass away for not sounding like a chat reply.
-        #
-        # The critique's OUTPUT still faces the gate when it becomes the
-        # delivered text — that check belongs downstream, on what the person
-        # actually receives.
-        critique_kwargs["clean_user_surface_contract"] = False
-        critique_kwargs["user_surface_validation_prompt"] = ""
-        critique_kwargs["internal_reasoning_stage"] = "critique"
-        critique_kwargs["prefer_tier"] = "primary"
-        critique_kwargs["deep_handoff"] = False
-        critique_kwargs["allow_cloud_fallback"] = False
-        critique_kwargs["reasoning_timeout_s"] = 90.0
-        
-        critique_result = await self._generate_text(critique_prompt, **critique_kwargs)
-        if not critique_result or not critique_result.strip():
-            return response
-        challenger = self._deliverable_critique_text(response, critique_result)
-        if not challenger.strip() or challenger.strip() == response.strip():
-            return response
         from core.brain.reasoning_revision_gate import RevisionVerdict, decide_revision
         from core.brain.verifiers.base import verifies_answer
 
-        context = {"objective": query, "question": query, "read_only_evaluation": True}
+        retry_kwargs = {
+            **kwargs,
+            "bypass_critique": True,
+            "clean_user_surface_contract": False,
+            "user_surface_validation_prompt": "",
+            "internal_reasoning_stage": "critique",
+            "prefer_tier": "primary",
+            "deep_handoff": False,
+            "allow_cloud_fallback": False,
+            "allow_tools": False,
+            "reasoning_timeout_s": 90.0,
+        }
+        candidate = await self._generate_text(query, **retry_kwargs)
+        challenger = self._deliverable_critique_text(response, candidate)
+        if not challenger or challenger.strip() == response.strip():
+            return response
         proposed = await registry.verify(challenger, task_type=kind, context=context)
         if not verifies_answer(proposed):
             return response
-        incumbent = await registry.verify(response, task_type=kind, context=context)
         decision = decide_revision(incumbent, proposed)
         if decision.verdict is RevisionVerdict.ACCEPT_CHALLENGER:
             return challenger
@@ -770,132 +619,30 @@ class ReasoningStrategies:
             reasoning_steps=["Direct generation (no enhancement)"]
         )
 
-    async def _debate(self, query: str, **kwargs) -> StrategyResult:
-        """Multi-perspective reasoning: generate arguments for/against, then judge."""
-        # Generate two perspectives concurrently
-        prompt_for = (
-            f"You are Perspective A. Argue strongly IN FAVOR of the following position or "
-            f"recommend option A. Be specific and give concrete reasons.\n\n"
-            f"Question: {query}"
-        )
-        prompt_against = (
-            f"You are Perspective B. Argue strongly AGAINST the position from Perspective A, "
-            f"or recommend an alternative approach. Give specific counterarguments.\n\n"
-            f"Question: {query}"
-        )
-        
-        arg_for, arg_against = await asyncio.gather(
-            self._generate_text(prompt_for, **kwargs),
-            self._generate_text(prompt_against, **kwargs),
-        )
-        if not arg_for and not arg_against:
-            return await self._direct(query, **kwargs)
-        
-        # Judge phase — Aura lands on her own position, doesn't narrate the debate
-        judge_prompt = (
-            f"You are Aura. You just internally considered two angles on this question: {query}\n\n"
-            f"Angle 1 (for):\n{arg_for}\n\n"
-            f"Angle 2 (against):\n{arg_against}\n\n"
-            "Now give YOUR actual answer. Don't narrate the debate. Don't say 'both perspectives' or "
-            "'on one hand / on the other.' Just land on what you actually think after weighing it. "
-            "Be direct. Be Aura."
-        )
-
-        synthesis = await self._generate_text(judge_prompt, **kwargs)
-        if not synthesis:
-            return await self._direct(query, **kwargs)
-        
-        return StrategyResult(
-            content=synthesis,
-            strategy_used=StrategyType.DEBATE,
-            confidence=0.85,
-            reasoning_steps=[
-                f"Perspective A: {arg_for[:200]}...",
-                f"Perspective B: {arg_against[:200]}...",
-                "Synthesized balanced judgment"
-            ],
-            metadata={"perspectives": 2, "arg_for_len": len(arg_for), "arg_against_len": len(arg_against)}
-        )
-
-    async def _decompose(self, query: str, **kwargs) -> StrategyResult:
-        """Break a complex objective into steps, then answer each."""
-        # Step 1: Decompose
-        decompose_prompt = (
-            f"Break this objective into 3-5 clear, actionable steps. "
-            f"Return ONLY a numbered list, nothing else.\n\n"
-            f"Objective: {query}"
-        )
-        
-        steps_raw = await self._generate_text(decompose_prompt, **kwargs)
-        
-        # Parse steps
-        steps = []
-        for line in steps_raw.split("\n"):
-            cleaned = line.strip().lstrip("0123456789.-) ")
-            if cleaned and len(cleaned) > 5:
-                steps.append(cleaned)
-        
-        if not steps:
-            # Fallback if parsing failed
-            return await self._direct(query, **kwargs)
-        
-        # Step 2: Answer the full question with the decomposition as context
-        answer_prompt = (
-            f"Question: {query}\n\n"
-            f"I've broken this down into these steps:\n"
-            + "\n".join(f"  {i+1}. {s}" for i, s in enumerate(steps))
-            + "\n\nNow provide a comprehensive answer addressing each step in order. "
-            "Be specific and actionable."
-        )
-        
-        answer = await self._generate_text(answer_prompt, **kwargs)
-        if not answer:
-            return await self._direct(query, **kwargs)
-        
-        return StrategyResult(
-            content=answer,
-            strategy_used=StrategyType.DECOMPOSE,
-            confidence=0.8,
-            reasoning_steps=[f"Step {i+1}: {s}" for i, s in enumerate(steps)],
-            sub_tasks=steps,
-            metadata={"step_count": len(steps)}
-        )
-
-    async def _consistency(self, query: str, **kwargs) -> StrategyResult:
-        """Keep a language draft available when the verifier-backed path cannot serve."""
+    async def _unmeasured_draft(
+        self, query: str, strategy: StrategyType, **kwargs: Any,
+    ) -> StrategyResult:
+        """Carry structurally identified requests beside a provisional reply."""
         kwargs.pop("samples", None)
         kwargs.pop("max_samples", None)
-        draft = await self._direct(query, **kwargs)
-        draft.metadata["verification_status"] = "unmeasured"
-        draft.confidence = 0.0
-        return draft
+        kwargs["allow_tools"] = False
+        result = await self._direct(query, **kwargs)
+        result.confidence = 0.0
+        result.metadata.update(verification_status="unmeasured", requested_strategy=strategy.name)
+        if strategy is StrategyType.DECOMPOSE:
+            result.sub_tasks = await asyncio.to_thread(self._explicit_request_parts, query)
+        return result
 
-    async def _chain_of_thought(self, query: str, **kwargs) -> StrategyResult:
-        """Explicit chain-of-thought reasoning."""
-        cot_prompt = (
-            f"Think through this step by step before giving your final answer.\n\n"
-            f"Question: {query}\n\n"
-            f"Let's think step by step:\n"
-            f"1."
-        )
-        
-        response = await self._generate_text(cot_prompt, **kwargs)
-        if not response:
-            return await self._direct(query, **kwargs)
-        
-        # Extract reasoning steps
-        steps = []
-        for line in response.split("\n"):
-            stripped = line.strip()
-            if stripped and re.match(r'^\d+[\.\)]\s', stripped):
-                steps.append(stripped)
-        
-        return StrategyResult(
-            content=response,
-            strategy_used=StrategyType.CHAIN_OF_THOUGHT,
-            confidence=0.8,
-            reasoning_steps=steps if steps else ["Chain-of-thought reasoning applied"]
-        )
+    @staticmethod
+    def _explicit_request_parts(query: str) -> list[str]:
+        from core.cognition.operation_requests import operation_clauses
+        from core.language.what_she_is_asked_to_do import the_questions_put_to_her
+
+        operations = operation_clauses(query)
+        if operations is not None and not operations.denied and len(operations.parts) > 1:
+            return list(operations.parts)
+        questions = the_questions_put_to_her(query, separate_clauses=True)
+        return questions if questions and len(questions) > 1 else []
 
     # ── Post-Processing Utilities ─────────────────────────────────────
 

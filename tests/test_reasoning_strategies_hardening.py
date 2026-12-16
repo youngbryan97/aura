@@ -29,52 +29,46 @@ async def test_direct_generation_failure_returns_honest_degraded_result():
 
 
 @pytest.mark.asyncio
-async def test_debate_continues_when_one_perspective_fails():
-    async def generate(prompt, **_kwargs):
-        if prompt.startswith("You are Perspective A"):
-            raise RuntimeError("left branch failed")
-        if prompt.startswith("You are Perspective B"):
-            return "The safer alternative is to validate the runtime first."
-        if "You are Aura" in prompt:
-            return "Validate the runtime first, then proceed with the smallest safe action."
-        return "direct answer"
+@pytest.mark.parametrize("strategy", [
+    StrategyType.DEBATE, StrategyType.DECOMPOSE, StrategyType.CHAIN_OF_THOUGHT,
+])
+async def test_an_open_question_uses_wording_without_model_deliberation(strategy):
+    asked = []
 
-    strategies = ReasoningStrategies(generate)
-    strategies._get_tree_of_thoughts = lambda: None
+    async def generate(prompt, **kwargs):
+        asked.append((prompt, kwargs["allow_tools"]))
+        return "Validate before deployment when rollback would be costly."
 
-    result = await strategies.execute(
-        "Compare quick deployment versus validating the runtime first.",
-        strategy=StrategyType.DEBATE,
+    objective = "Compare quick deployment versus validating the runtime first."
+    result = await ReasoningStrategies(generate).execute(
+        objective, strategy=strategy, bypass_amplifier=True, allow_tools=True,
     )
 
-    assert result.strategy_used is StrategyType.DEBATE
-    assert "Validate the runtime first" in result.content
-    assert result.metadata["perspectives"] == 2
+    assert asked == [(objective, False)]
+    assert result.strategy_used is StrategyType.DIRECT
+    assert "Validate before deployment" in result.content
+    assert result.metadata["verification_status"] == "unmeasured"
+    assert result.metadata["requested_strategy"] == strategy.name
+    assert result.confidence == 0
+    assert result.sub_tasks == []
 
 
 @pytest.mark.asyncio
-async def test_tree_of_thought_failure_falls_back_to_legacy_strategy():
-    class FailingTree:
-        async def deliberate(self, **_kwargs):
-            if _kwargs is not None:
-                raise RuntimeError("deliberation failed")
-            return None
+async def test_decomposition_keeps_only_parts_from_the_request():
+    async def generate(_prompt, **_kwargs):
+        return "1. Invent a deadline. 2. Close the project."
 
-    async def generate(prompt, **_kwargs):
-        if "You are Aura" in prompt:
-            return "Use the legacy strategy after the failed deliberation."
-        return "legacy branch"
-
-    strategies = ReasoningStrategies(generate)
-    strategies._tree_of_thoughts = FailingTree()
-
-    result = await strategies.execute(
-        "Weigh the trade-off between speed and resilience.",
-        strategy=StrategyType.DEBATE,
+    result = await ReasoningStrategies(generate).execute(
+        'Read "/tmp/brief.txt" and copy "/tmp/report.txt" to "/tmp/archive.txt".',
+        strategy=StrategyType.DECOMPOSE, bypass_amplifier=True,
     )
 
-    assert result.strategy_used is StrategyType.DEBATE
-    assert result.content == "Use the legacy strategy after the failed deliberation."
+    assert result.sub_tasks == [
+        'Read "/tmp/brief.txt"',
+        'copy "/tmp/report.txt" to "/tmp/archive.txt".',
+    ]
+    assert "Invent a deadline" in result.content
+    assert result.metadata["verification_status"] == "unmeasured"
 
 
 @pytest.mark.asyncio

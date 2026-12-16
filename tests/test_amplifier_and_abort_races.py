@@ -24,29 +24,6 @@ pytestmark = pytest.mark.unit
 
 
 class TestTheCriticIsInternal:
-    def test_critique_generation_drops_the_user_surface_contract(self):
-        from core.brain import reasoning_strategies
-
-        src = inspect.getsource(reasoning_strategies)
-        block = src[src.index("critique_kwargs = dict(kwargs)") :][:1600]
-        assert 'critique_kwargs["clean_user_surface_contract"] = False' in block, (
-            "an internal critique judged as a chat reply kills the amplifier"
-        )
-        assert 'critique_kwargs["user_surface_validation_prompt"] = ""' in block
-
-    def test_the_critique_is_still_marked_as_an_internal_stage(self):
-        from core.brain import reasoning_strategies
-
-        src = inspect.getsource(reasoning_strategies)
-        assert 'critique_kwargs["internal_reasoning_stage"] = "critique"' in src
-
-    def test_recursion_is_still_prevented(self):
-        """The existing guard must survive the change."""
-        from core.brain import reasoning_strategies
-
-        src = inspect.getsource(reasoning_strategies)
-        assert 'critique_kwargs["bypass_critique"] = True' in src
-
     def test_a_confirming_critique_still_returns_the_original(self, monkeypatch):
         """The live text, the critic confirming, keeps the draft: a confirmation is no correction her truth engines can
         check, so her revision gate keeps the answer in hand (core/brain/reasoning_revision_gate.py). A list of phrases
