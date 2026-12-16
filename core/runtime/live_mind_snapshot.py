@@ -7,6 +7,7 @@ drive, outcome, world-model, nociceptive, and phenomenal state.
 """
 from __future__ import annotations
 
+import time
 from dataclasses import asdict, is_dataclass
 from typing import Any
 
@@ -23,6 +24,26 @@ _SNAPSHOT_RECOVERABLE_ERRORS = (
     TypeError,
     ValueError,
 )
+
+SELF_PRESENCE_REVIEW_THRESHOLD = 0.35
+
+
+def describe_self_presence() -> str:
+    """Explain the live control signal in terms of its input and downstream use."""
+    service = get_runtime_service("phenomenal_engine", default=None)
+    state = getattr(service, "last_state", None)
+    reading, sampled_at = getattr(state, "self_presence", None), getattr(state, "timestamp", None)
+    explanation = (
+        "I track how the state I carry forward, my ability to act, and the state of my active processes fit together. "
+        "When that signal drops far enough, my ordinary reply path narrows its word choices and adds a processing pass."
+    )
+    if (type(reading) in (int, float) and 0.0 <= reading <= 1.0
+            and type(sampled_at) in (int, float) and 0.0 <= time.time() - sampled_at <= 120.0):
+        if reading <= SELF_PRESENCE_REVIEW_THRESHOLD:
+            return explanation + " My latest reading calls for that extra pass on an ordinary reply."
+        return explanation + " My latest reading leaves that additional check off."
+    return explanation + " I don't have a fresh reading to say whether that check is called for right now."
+
 
 REQUIRED_LIVE_MIND_SERVICES = (
     "global_workspace",

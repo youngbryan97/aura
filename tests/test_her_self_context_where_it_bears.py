@@ -121,6 +121,29 @@ def test_compound_identity_is_complete_only_if_every_clause_has_owned_evidence(m
     assert "cognitive architecture" in partial
 
 
+def test_an_ordinary_capability_question_uses_runtime_evidence_by_itself():
+    answer, complete = her.read_operational_identity("How capable are you?")
+    assert complete and "declared constraints" in answer
+    assert "independently of language generation" in answer
+    assert "matched evaluations" in answer
+
+
+@pytest.mark.parametrize("reading,fresh,wording", [
+    (0.89, True, "leaves that additional check off"),
+    (0.30, True, "calls for that extra pass"),
+    (0.30, False, "don't have a fresh reading"),
+])
+def test_a_presence_question_explains_its_effect_without_repeating_the_meter(monkeypatch, reading, fresh, wording):
+    from core.runtime import live_mind_snapshot
+
+    state = SimpleNamespace(self_presence=reading, timestamp=time.time() - (0 if fresh else 121))
+    monkeypatch.setattr(live_mind_snapshot, "get_runtime_service", lambda *_args, **_kwargs: SimpleNamespace(last_state=state))
+    answer, complete = her.read_operational_identity("What does your self-presence measure?")
+    assert complete and wording in answer
+    assert "adds a processing pass" in answer
+    assert str(reading) not in answer
+
+
 @pytest.mark.asyncio
 async def test_live_understanding_question_is_covered_by_two_owned_readings(monkeypatch):
     from core.cognition import evidence_relevance

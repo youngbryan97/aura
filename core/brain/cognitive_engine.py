@@ -932,7 +932,9 @@ def _live_mind_generation_controls(
         recurrent_loops = 2
     if workspace_ignited or integration >= 0.60:
         top_p -= 0.03
-    if self_presence <= 0.35:
+    from core.runtime.live_mind_snapshot import SELF_PRESENCE_REVIEW_THRESHOLD
+
+    if self_presence <= SELF_PRESENCE_REVIEW_THRESHOLD:
         temperature -= 0.05
         recurrent_loops = 2
     if curiosity >= 0.65 and distress < 0.20:

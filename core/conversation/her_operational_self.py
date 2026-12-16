@@ -71,6 +71,8 @@ class SelfQuestion(StrEnum):
     UNDERSTANDING_OUTPUT = "understanding_output"
     TURN_PROCEDURE = "turn_procedure"
     BELIEF_HISTORY = "belief_history"
+    CAPABILITY = "capability"
+    SELF_PRESENCE = "self_presence"
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,6 +220,30 @@ def _self_question_clauses(objective: str) -> tuple[tuple[tuple[SelfQuestion, st
         if asks_for_belief_history(sentence.text):
             readings.append((SelfQuestion.BELIEF_HISTORY, sentence.text))
             continue
+        if root.lemma_ in {"mean", "measure", "track"} and sentence.text.rstrip().endswith("?"):
+            # The metric is a named operand. Read the request carrier with
+            # that operand replaced, so its noun phrase cannot turn the
+            # predicate into another compound noun.
+            for auxiliary in root.children:
+                if auxiliary.dep_ != "aux" or auxiliary.i >= root.i:
+                    continue
+                start, end = auxiliary.idx + len(auxiliary.text), root.idx
+                label = " ".join(objective[start:end].casefold().replace("-", " ").split())
+                if label not in {"self presence", "your self presence"}:
+                    continue
+                carrier = objective[sentence.start_char:start] + " it " + objective[end:sentence.end_char]
+                parsed = parse(carrier)
+                if parsed is None:
+                    continue
+                words = tuple(word for word in parsed if not word.is_space and not word.is_punct)
+                if len(words) == 4 and [(word.lemma_, word.dep_) for word in words[:3]] in (
+                    [("what", "dobj"), ("do", "aux"), ("it", "nsubj")],
+                    [("what", "obj"), ("do", "aux"), ("it", "nsubj")],
+                ) and words[-1].lemma_ == root.lemma_ and words[-1].dep_ == "ROOT":
+                    readings.append((SelfQuestion.SELF_PRESENCE, sentence.text))
+                    break
+            if readings and readings[-1] == (SelfQuestion.SELF_PRESENCE, sentence.text):
+                continue
         if _understanding_before_reply(root):
             readings.append((SelfQuestion.TURN_PROCEDURE, sentence.text))
             continue
@@ -253,6 +279,13 @@ def _self_question_clauses(objective: str) -> tuple[tuple[tuple[SelfQuestion, st
                 for adjective in root.children if adjective.dep_ == "acomp" for adjunct in adjective.children
             )
             if outside_complement:
+                continue
+            capability = (owned and subject.lemma_ in {"capability", "ability", "limit", "limitation"}) or (
+                addressed and any(word.dep_ == "acomp" and word.lemma_ in {"intelligent", "capable", "smart"}
+                                    for word in root.children)
+            )
+            if capability:
+                readings.append((SelfQuestion.CAPABILITY, sentence.text))
                 continue
             readings.append((SelfQuestion.IDENTITY if addressed and nominal else SelfQuestion.STATE, sentence.text))
             continue
@@ -326,12 +359,19 @@ def _read_operational_self(objective: str) -> OperationalSelfEvidence:
     parts = _communication_evidence(questions)
     if SelfQuestion.BELIEF_HISTORY in questions:
         parts.append(describe_belief_changes() or "I do not have enough dated observations to establish a change in my beliefs.")
+    if SelfQuestion.SELF_PRESENCE in questions:
+        from core.runtime.live_mind_snapshot import describe_self_presence
+
+        parts.append(describe_self_presence())
     remaining = [clause for kind, clause in clauses if kind is SelfQuestion.STATE]
-    if SelfQuestion.IDENTITY not in questions:
+    architecture = questions & {SelfQuestion.IDENTITY, SelfQuestion.CAPABILITY}
+    if not architecture:
         return OperationalSelfEvidence("\n\n".join(parts), bool(parts) and complete and not remaining, clauses)
 
+    assess_capability = SelfQuestion.CAPABILITY in questions
     if not complete or not remaining:
-        return OperationalSelfEvidence("\n\n".join((operational_identity(), *parts)), complete, clauses)
+        return OperationalSelfEvidence("\n\n".join((operational_identity(assess_capability=assess_capability), *parts)),
+                                       complete and not remaining, clauses)
     purposes = (
         _CAPABILITY_RECORD,
         _HER_STATE + " How ready I am in this session, and which parts of me can be reached right now.",
@@ -344,7 +384,8 @@ def _read_operational_self(objective: str) -> OperationalSelfEvidence:
         and row[0].relevant and all(row[0].score > other.score for other in row[1:])
         for row in readings
     )
-    return OperationalSelfEvidence("\n\n".join((operational_identity(assess_capability=covers), *parts)), covers, clauses)
+    return OperationalSelfEvidence("\n\n".join((operational_identity(assess_capability=assess_capability or covers), *parts)),
+                                   covers, clauses)
 
 
 async def read_turn_operational_identity(objective: str) -> OperationalSelfEvidence:
@@ -393,9 +434,12 @@ def operational_identity(*, assess_capability: bool = False) -> str:
         record_degradation("chat.operational_identity", exc, action="reported the architecture with the catalogue unread")
         records = ["I could not read my current capability catalogue."]
     assessment = (
-        "My capabilities span several kinds of work, including exact reasoning, planning, perception, and software "
-        "tasks. I have evidence about how particular capabilities have performed. A single overall intelligence "
-        "score would require a common test across those kinds of work, which my current records do not contain."
+        "My exact reasoning works over declared constraints and can represent whole families of possibilities at once. "
+        "A plan can carry proof or observation from one step into the next, and stop at an unresolved requirement. "
+        "Those mechanisms run independently of language generation and matter more for those tasks than the model's "
+        "parameter count. On open-ended work my limits depend on what I can observe, what my procedures cover, "
+        "and what I can independently check. A single overall intelligence score or a comparison with another system "
+        "would require matched evaluations across those kinds of work."
     )
     parts = [assessment if assess_capability else "", *architecture, " ".join(records)]
     if faculties:
@@ -951,10 +995,10 @@ async def inject_operational_self_context(objective: str = "") -> str:
             finally:
                 timings["unified_state"] = round((time.monotonic() - start) * 1000, 1)
         if wanted("state") and self_state is not None:
+            from core.runtime.live_mind_snapshot import describe_self_presence
+
             lines += [f"Name: {self_state.name}", f"Runtime state: {self_state.current_state.value}",
-                      f"Mood: {self_state.current_mood}", f"Functional agency signal: {self_state.sense_of_agency:.0%}",
-                      f"Functional presence signal: {self_state.sense_of_presence:.0%}",
-                      f"Continuity: {self_state.continuity:.0%}",
+                      f"Mood: {self_state.current_mood}", describe_self_presence(),
                       "Evidence boundary: this is live runtime telemetry, "
                       "not proof of private qualia, literal personhood, or proven consciousness."]
         if wanted("forecasts"):
