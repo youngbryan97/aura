@@ -56,11 +56,11 @@ def parse_integer_divisibility(text: str) -> tuple[str, int, str, str] | None:
 
 
 def read_integer_divisibility(text: str) -> dict[str, Any] | None:
-    parsed = parse_integer_divisibility(text)
-    if parsed is None:
+    question = integer_divisibility_question(text)
+    if question is None:
         return None
-    expression, divisor, _, _ = parsed
-    program = compile_open_integer_expression(expression.replace("^", "**"), scope=("n",))
+    expression, divisor, scope = question
+    program = compile_open_integer_expression(expression.replace("^", "**"), scope=scope)
     if program is None:
         return None
     return {"schema": "aura.floor_problem.v1", "problem": {
@@ -81,6 +81,49 @@ _AXIS_SEPARATOR = r"\s*,\s*(?:and\s+)?|\s+and\s+"
 _INTEGER_AXES = re.compile(rf"[^\W\d]\w*(?:(?:{_AXIS_SEPARATOR})[^\W\d]\w*)*", re.IGNORECASE)
 
 
+_EXPRESSION = r"[-+*/^()%\w \t]+?"
+_SCOPED_DIVISIBILITY_FORMS = (
+    re.compile(rf"(?P<expression>{_EXPRESSION})\s+(?:is\s+)?divisible\s+by\s+(?P<divisor>[0-9]+)", re.I),
+    re.compile(rf"(?P<divisor>[0-9]+)\s+divides\s+(?P<expression>{_EXPRESSION})", re.I),
+)
+_DECLARED_INTEGER_DOMAIN = re.compile(
+    r"(?P<claim>.+?)\s+for\s+(?:all|every)\s+integers?\s+(?P<axes>.+)", re.I,
+)
+
+
+def _named_integer_axes(axes: str) -> tuple[str, ...] | None:
+    if not _INTEGER_AXES.fullmatch(axes):
+        return None
+    scope = tuple(re.split(_AXIS_SEPARATOR, axes, flags=re.IGNORECASE))
+    if len(scope) > 48 or len(scope) != len(set(scope)) or any(len(name) > 80 for name in scope):
+        return None
+    return scope
+
+
+def integer_divisibility_question(text: str) -> tuple[str, int, tuple[str, ...]] | None:
+    """Read a complete claim with either named integer axes or the legacy n domain."""
+    if len(text) > 4096:
+        return None
+    body = text.strip().removesuffix("?").removesuffix(".").rstrip()
+    body = re.sub(r"^is\s+", "", body, flags=re.IGNORECASE)
+    domain = _DECLARED_INTEGER_DOMAIN.fullmatch(body)
+    if domain is not None:
+        scope = _named_integer_axes(domain["axes"].strip())
+        if scope is None:
+            return None
+        for form in _SCOPED_DIVISIBILITY_FORMS:
+            match = form.fullmatch(domain["claim"].strip())
+            if match is not None:
+                divisor = int(match["divisor"])
+                return (match["expression"].strip(), divisor, scope) if divisor > 0 else None
+
+    legacy = parse_integer_divisibility(text)
+    if legacy is None:
+        return None
+    expression, divisor, _, _ = legacy
+    return expression, divisor, ("n",)
+
+
 def fixed_divisor_question(text: str) -> tuple[str, tuple[str, ...]] | None:
     """Bind a complete greatest-divisor question to a named integer product domain."""
     if len(text) > 4096 or not (match := _FIXED_DIVISOR_FORM.fullmatch(text.strip())):
@@ -88,13 +131,8 @@ def fixed_divisor_question(text: str) -> tuple[str, tuple[str, ...]] | None:
     expression = match["expression"].strip()
     if expression.startswith("`") and expression.endswith("`"):
         expression = expression[1:-1].strip()
-    axes = match["axes"].strip()
-    if not _INTEGER_AXES.fullmatch(axes):
-        return None
-    scope = tuple(re.split(_AXIS_SEPARATOR, axes, flags=re.IGNORECASE))
-    if len(scope) > 48 or len(scope) != len(set(scope)):
-        return None
-    return expression, scope
+    scope = _named_integer_axes(match["axes"].strip())
+    return (expression, scope) if scope is not None else None
 
 
 def read_fixed_divisor_question(text: str) -> dict[str, Any] | None:

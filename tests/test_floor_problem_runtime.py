@@ -677,6 +677,38 @@ def test_mixed_factorials_remove_coupled_points_from_the_required_grid():
     assert (x * (x - 1) * y * (y - 1) + 4*x*y) % 8 == refuted["remainder"] == 4
 
 
+
+async def test_written_divisibility_proves_named_integer_axes_and_retains_a_counterexample():
+    from core.verify.turn_receipt import recording_turn
+    from interface.routes.chat_preflight import _read_native_chat_answer
+
+    polynomial = "(bay^2 - bay) * (rack^2 - rack)"
+    question = f"Is {polynomial} divisible by 4 for all integers bay and rack?"
+    with recording_turn("two-axes-proof", phases_available=()) as turn:
+        proved = await _read_native_chat_answer(question, None, floor_only=True)
+    assert proved is not None and proved.status == "floor_proved"
+    assert "divisible by 4 for every integer assignment" in proved.text
+    observed, = turn.as_dict()["floor_problem_outcomes"]
+    assert observed["kind"] == "divisibility" and not turn.model_generation
+
+    with recording_turn("two-axes-counterexample", phases_available=()) as turn:
+        refuted = await _read_native_chat_answer(
+            f"8 divides {polynomial} for every integer bay and rack.", None, floor_only=True,
+        )
+    assert refuted is not None and refuted.status == "floor_refuted"
+    assert "At bay = 2, rack = 2, it leaves a remainder of 4" in refuted.text
+    assert not turn.model_generation
+
+    for changed in (
+        question.replace("bay and rack", "bay and bay"),
+        question.replace("bay and rack", "bay"),
+        question.replace("all integers", "positive integers"),
+        question.replace("bay and rack", "bay and rack where rack > bay"),
+        question + " Also describe the packing procedure.",
+    ):
+        assert floor_problem_from_message(changed) is None
+
+
 async def test_native_chat_receives_the_divisibility_worker_receipt():
     from core.verify.turn_receipt import recording_turn
     from interface.routes.chat_preflight import _read_native_chat_answer

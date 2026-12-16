@@ -63,6 +63,7 @@ async def _pulse(agency, now=1000.0):
     ("2 + 3 = 5", "The equality holds.", "arithmetic"),
     ("What is 20 divided by 17?", "20 / 17 = 20/17.", "calculation"),
     ("Is n^5 - n divisible by 30 for every integer n?", "divisible by 30", "divisibility"),
+    ("Is (a^2 - a) * (b^2 - b) divisible by 4 for all integers a and b?", "divisible by 4", "divisibility"),
 ])
 async def test_a_pending_goal_can_broadcast_checked_work_without_a_language_model(monkeypatch, question, expected, kind):
     from dataclasses import replace
