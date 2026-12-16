@@ -3849,5 +3849,25 @@ reference file hashes. [Endgame ladder receipt](evidence/F25_ENDGAME_LADDER_2026
 The extended queen-against-rook run completed in 261.828 seconds. It used
 348 MB peak RSS and retained a packed table of 7,980,114 bytes. The
 recorded sample seed selected 100,000 address slots, of which 59,029
-were legal positions. All 59,029 outcome signs matched Syzygy. Full
-independent comparison of this four-piece class remains open.
+were legal positions. All 59,029 outcome signs matched Syzygy.
+
+A second build reproduced the full table's SHA-256 in 162.833 seconds.
+The [independent validation](evidence/F25_ENDGAME_LADDER_2026-12-16_FATHOM)
+then checked all 19,733,336 legal placements and sides to move in this
+four-piece scope using Fathom's Syzygy probe. It found zero differences
+and zero missing probes. Fathom's separate legal-move implementation also
+checked the distance-to-mate recurrence on every one of 325,866,148
+legal transitions in that class, plus 9,360,880 transitions in the
+queen and rook capture subsidiaries. It found zero violations. Strictly
+decreasing mate distances rule out unsupported cyclic wins in this
+position model. [Fathom reference revision](https://github.com/jdart1/Fathom/tree/c9c6fef0dddc05d2e242c183acf5833149ab676d)
+
+The reference programs are separate from the solver. Build each with
+`clang -O3 -pthread -I Fathom/src <source.c> -o <program>`. The outcome
+program takes the Syzygy data directory and the little-endian signed
+16-bit value array for queen against rook. The distance program takes
+the same data directory followed by the arrays for king against black
+rook and king, white queen and king against king, then queen against rook.
+The receipt records each array hash. Exactness here covers the specified
+endgame material and move-rights scope. Full initial-position chess,
+five-piece scaling and general history-aware play remain open.

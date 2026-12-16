@@ -1,6 +1,53 @@
 {
   "candidate_wheel_sha256": "538fdbcd9ed182e7642f56a98180d916215412ca2ec95e4a2292d0579f8ead98",
   "date": "2026-12-16",
+  "exhaustive_reference": {
+    "distance_review": [
+      {
+        "class": 0,
+        "edges": 4469208,
+        "material": "KvKR",
+        "positions": 399112,
+        "wrong": 0
+      },
+      {
+        "class": 1,
+        "edges": 4891672,
+        "material": "KQvK",
+        "positions": 368452,
+        "wrong": 0
+      },
+      {
+        "class": 2,
+        "edges": 325866148,
+        "material": "KQvKR",
+        "positions": 19733336,
+        "wrong": 0
+      }
+    ],
+    "distance_review_seconds": 7.41,
+    "outcome_review": {
+      "compared": 19733336,
+      "cursed": 0,
+      "legal": 19733336,
+      "missing": 0,
+      "slots": 33554432,
+      "wrong": 0
+    },
+    "outcome_review_seconds": 5.13,
+    "probe": "Fathom",
+    "rebuilt_four_piece_seconds": 162.833,
+    "reference_release": "https://github.com/jdart1/Fathom/tree/c9c6fef0dddc05d2e242c183acf5833149ab676d",
+    "source_sha256": {
+      "check_distances.c": "abb9b72e5c43e98bcbc825c2db6b3eb646abe96ec746e1024f7a472453d4c9b9",
+      "compare_four.c": "9c1fd116b1bac8a516ff58d956dcd69a73f112d7a053fe293d95db82dd2c688c"
+    },
+    "verified_value_arrays": {
+      "KQvK": "48d20a050bb8dede5f1a4c4d360c21bd9110969f8b9ae225e604416e464fea46",
+      "KQvKR": "8d2b393f2dcae43cde03a6519333efb042d516df75c12ee57c74e147f6ae2e97",
+      "KvKR": "1203dc4dababc269a0f1afde8abeacb519f547388d61b6e558bd6c0a78590175"
+    }
+  },
   "independent_reference": {
     "files_sha256": {
       "KBvK.rtbw": "bc0d8ab3560de9038460f0e8f61e3b7efd3e3d0327d19ae0387c0da7ddeb244d",
