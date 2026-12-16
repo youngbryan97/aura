@@ -17,7 +17,7 @@ from .unity_state import (
 _CAUSE_EXPLANATIONS = {
     "temporal_discontinuity": "recent contents are not holding together across the rolling present",
     "phase_lag": "some subsystem snapshots are older than the active present",
-    "draft_conflict": "multiple interpretations remain active and unresolved",
+    "draft_conflict": "drafts give competing interpretations of the same situation",
     "workspace_conflict": "co-present contents are pulling in incompatible directions",
     "affect_mismatch": "felt state and embodied strain are not lining up cleanly",
     "ownership_ambiguity": "self/world authorship is not sharply bounded",

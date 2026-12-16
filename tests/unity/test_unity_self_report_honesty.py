@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from core.consciousness import self_report as self_report_module
 from core.consciousness.self_report import SelfReportEngine
-from core.unity.unity_state import FragmentationReport
+from core.unity.unity_state import FragmentationReport, UnityState
 
 
 class _FreeEnergyState:
@@ -17,11 +17,21 @@ class _FreeEnergyState:
 
 
 def test_fragmented_unity_reports_measurable_cause(monkeypatch):
+    recorded = FragmentationReport(
+        unity_id="latest",
+        safe_to_self_report=True,
+        top_causes=[
+            ("draft_conflict", 0.62, "drafts give competing interpretations of the same situation"),
+            ("goal_conflict", 0.50, "several active goals need the same declared resource"),
+        ],
+    )
     mapping = {
-        "unity_state": SimpleNamespace(level="fragmented"),
+        "unity_state": UnityState(
+            unity_id=recorded.unity_id, level="fragmented",
+            metadata={"fragmentation_report": recorded.to_dict()},
+        ),
         "unity_fragmentation_report": FragmentationReport(
-            safe_to_self_report=True,
-            top_causes=[("draft_conflict", 0.62, "conflicting drafts remain active")],
+            unity_id="unrelated", top_causes=[("draft_conflict", 0.8, "a stale description")],
         ),
     }
     fe = SimpleNamespace(current=_FreeEnergyState(free_energy=0.1), get_trend=lambda: "stable")
@@ -34,7 +44,9 @@ def test_fragmented_unity_reports_measurable_cause(monkeypatch):
     monkeypatch.setattr(self_report_module, "get_free_energy_engine", lambda: fe)
     report = SelfReportEngine().generate_state_report()
 
-    assert "conflicting drafts remain active" in report.lower()
+    assert "Drafts give competing interpretations of the same situation." in report
+    assert "Several active goals need the same declared resource." in report
+    assert "stale description" not in report
     assert "0.62" not in report and "draft conflict" not in report.lower()
 
 

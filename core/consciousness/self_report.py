@@ -26,7 +26,7 @@ class SelfReportEngine:
 
     @staticmethod
     def _unity_cause_text(report: Any) -> str:
-        if report is not None and (reading := report.signal_reading(limit=1)):
+        if report is not None and (reading := report.signal_reading(limit=3)):
             return reading
         return "I can't establish what is putting my current state under strain."
 
@@ -36,7 +36,7 @@ class SelfReportEngine:
         """
         try:
             unity_state = get_runtime_service("unity_state", default=None)
-            unity_report = get_runtime_service("unity_fragmentation_report", default=None)
+            unity_report = unity_state.fragmentation_report() if unity_state is not None else None
         except (ImportError, AttributeError, RuntimeError) as exc:
             # She reports on her state without the unity reading in it.
             logger.debug(
