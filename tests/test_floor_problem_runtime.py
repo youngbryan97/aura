@@ -497,6 +497,60 @@ async def test_fixed_divisor_proves_all_compatible_moduli_in_one_worker_turn():
 
 
 @pytest.mark.asyncio
+async def test_independent_product_proof_does_not_materialize_the_tensor_grid():
+    from math import gcd
+
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.floor_polynomial_congruence import fixed_polynomial_divisor
+    from core.cognition.the_floor_she_stands_on import _Meter, run
+
+    # Two measurements per axis are both zero. The third gives the factor's GCD.
+    # The direct grid would make 3**16 readings and expand 2**16 monomials.
+    axes = tuple(f"axis_{index}" for index in range(16))
+    factors = [TIMES(V(axis), MINUS(V(axis), N(1))) for axis in axes]
+    product = factors[0]
+    for factor in factors[1:]:
+        product = TIMES(product, factor)
+    program = OpenFloorProgram(build(product, axes), axes)
+    proof = fixed_polynomial_divisor(program, meter=_Meter(100_000, integer_bits=4096), space=48)
+    assert proof is not None and proof.checked == 48 and proof.divisor == 2 ** 16
+    modulus = 3 * 2 ** 10
+    point = proof.counterexample(modulus)
+    assert point is not None and run(program.code, point) % modulus != 0
+    assert proof.counterexample(2 ** 16) is None
+    assert fixed_polynomial_divisor(program, meter=_Meter(100_000), space=47) is None
+    clipped = fixed_polynomial_divisor(program, meter=_Meter(100_000), space=48,
+                                       axis_counts=(2,) + (10,) * 15)
+    assert clipped is not None and clipped.divisor == 0
+
+    data = {"schema": "aura.floor_problem.v1", "space": 48, "problem": {
+        "kind": "fixed_divisor", "variables": list(axes),
+        "polynomial": written_down(program.code),
+    }}
+    request = FloorProblemRequest.model_validate(data)
+    receipt = solve_floor_problem(request)
+    assert floor_receipt_matches(receipt, request)
+    assert receipt["fixed_divisor"] == "65536"
+    assert receipt["proof_method"] == "independent_product" and receipt["checked"] == 48
+    reply, status = await read_explicit_floor_problem(json.dumps(data))
+    assert status == "floor_proved" and "needed 48 evaluations" in reply
+
+    # A product of two different factors needs a combined counterexample
+    # even where each factor has several possible residues.
+    names = ("x", "y")
+    code = build(TIMES(PLUS(TIMES(N(2), V("x")), N(4)),
+                       PLUS(TIMES(N(3), V("y")), N(9))), names)
+    small = fixed_polynomial_divisor(OpenFloorProgram(code, names), meter=_Meter(4000))
+    assert small is not None
+    assert small.divisor == gcd(*((2*x + 4) * (3*y + 9) for x in range(-2, 4) for y in range(-2, 4)))
+    for modulus in range(1, 31):
+        witness = small.counterexample(modulus)
+        assert (witness is None) == (small.divisor % modulus == 0)
+        if witness is not None:
+            assert run(code, witness) % modulus != 0
+
+
+@pytest.mark.asyncio
 async def test_fixed_divisor_follows_an_affine_lattice_with_shared_parameters():
     x, y = V("x"), V("y")
     data = {"schema": "aura.floor_problem.v1", "problem": {

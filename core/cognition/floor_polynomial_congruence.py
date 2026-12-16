@@ -10,7 +10,7 @@ from typing import Literal
 
 from core.cognition.floor_classes import OpenFloorProgram
 from core.cognition.floor_polynomial import Monomial, polynomial_floor_form
-from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, _Meter, run
+from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck, _Meter, run
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,14 +26,58 @@ class FixedPolynomialDivisor:
     divisor: int
     checked: int
     values: tuple[tuple[Monomial, int], ...] = field(repr=False)
+    product: tuple[FixedPolynomialDivisor, FixedPolynomialDivisor, frozenset[int]] | None = field(
+        default=None, repr=False,
+    )
 
     def counterexample(self, modulus: int) -> Monomial | None:
-        """Return a measured point that rules out an incompatible divisor."""
+        """Return an integer point that rules out an incompatible divisor."""
         if type(modulus) is not int or modulus <= 0:
             raise ValueError("integer divisibility requires a positive divisor")
-        if self.divisor % modulus == 0:
-            return None
-        return next(point for point, value in self.values if value % modulus)
+        return self._counterexample(modulus)[0] if self.divisor % modulus else None
+
+    def _counterexample(self, modulus: int) -> tuple[Monomial, int]:
+        if self.product is None:
+            return next((point, value) for point, value in self.values if value % modulus)
+        left, right, right_axes = self.product
+        # Preserve a residue that the other factor cannot erase at all of
+        # its points. This gives a witness without factoring the modulus.
+        left_point, left_value = left._counterexample(modulus // gcd(modulus, right.divisor))
+        right_point, right_value = right._counterexample(modulus // gcd(modulus, left_value))
+        point = tuple(b if axis in right_axes else a
+                      for axis, (a, b) in enumerate(zip(left_point, right_point, strict=True)))
+        return point, left_value * right_value
+
+
+def _independent_product_divisor(
+    program: OpenFloorProgram, *, meter: _Meter, space: int | None,
+    axis_counts: tuple[int | None, ...],
+) -> FixedPolynomialDivisor | None:
+    if program.code.head != "times" or len(program.code.parts) != 2 or len(program.scope) < 2:
+        return None
+    from core.cognition.factored_floor_game import _dependencies
+
+    left_code, right_code = program.code.parts
+    left_axes = _dependencies(left_code, program.scope, meter)
+    right_axes = _dependencies(right_code, program.scope, meter)
+    if not left_axes or not right_axes or left_axes & right_axes:
+        return None
+    left = fixed_polynomial_divisor(OpenFloorProgram(left_code, program.scope),
+                                    meter=meter, space=space, axis_counts=axis_counts)
+    if left is None:
+        return None
+    remaining = None if space is None else space - left.checked
+    right = fixed_polynomial_divisor(OpenFloorProgram(right_code, program.scope),
+                                     meter=meter, space=remaining, axis_counts=axis_counts)
+    if right is None:
+        return None
+    # Every product is a multiple of the product of the two GCDs. Multiplying
+    # the factors' integer Bézout combinations expresses that multiple using
+    # actual points of the product domain, including for clipped axes.
+    meter.step(1 + (left.divisor.bit_length() + right.divisor.bit_length()) // 64)
+    divisor = meter.check_value(left.divisor * right.divisor)
+    indices = frozenset(index for index, name in enumerate(reversed(program.scope)) if name in right_axes)
+    return FixedPolynomialDivisor(divisor, left.checked + right.checked, (), (left, right, indices))
 
 
 def fixed_polynomial_divisor(
@@ -54,6 +98,9 @@ def fixed_polynomial_divisor(
     ):
         raise ValueError("the polynomial grid needs a positive count for each bounded axis")
     try:
+        product_proof = _independent_product_divisor(program, meter=meter, space=space, axis_counts=counts)
+        if product_proof is not None:
+            return product_proof
         form = polynomial_floor_form(program.code, (None,) * len(program.scope), meter=meter)
         if form is None:
             return None
@@ -80,7 +127,7 @@ def fixed_polynomial_divisor(
                 values[point] = observed
                 if divisor == 1:
                     return FixedPolynomialDivisor(divisor, len(values), tuple(values.items()))
-    except (FloorResourceLimit, OutOfFuel):
+    except (FloorResourceLimit, OutOfFuel, Stuck):
         return None
     return FixedPolynomialDivisor(divisor, len(values), tuple(values.items()))
 

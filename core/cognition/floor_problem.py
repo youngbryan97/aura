@@ -1626,7 +1626,8 @@ def _fixed_divisor(
     if proof is None:
         return {"status": "unresolved", "reason": "No complete fixed-divisor proof within the supplied form and budget.",
                 "work": spent}
-    return {"status": "proved", "fixed_divisor": str(proof.divisor), "checked": proof.checked, "work": spent}
+    return {"status": "proved", "fixed_divisor": str(proof.divisor), "checked": proof.checked, "work": spent,
+            "proof_method": "independent_product" if proof.product is not None else "newton_grid"}
 
 
 def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemory | None = None) -> dict[str, Any]:

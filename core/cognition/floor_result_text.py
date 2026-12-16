@@ -92,6 +92,9 @@ def floor_result_text(
                 f"The greatest common divisor of all values on {lattice} is {value}. "
                 "Its positive factors are exactly the integers that divide the polynomial at every point there."
             )
+            if receipt.get("proof_method") == "independent_product":
+                summary += (" I computed the factors on their own axes and multiplied their greatest common divisors. "
+                            f"The proof needed {receipt['checked']} evaluations.")
     elif receipt["kind"] == "position_index" and status == "proved":
         address = receipt["address"]
         assignment = ", ".join(f"{name} = {value}" for name, value in sorted(receipt["position"].items()))
