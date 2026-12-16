@@ -366,6 +366,9 @@ async def test_explicit_followup_binds_to_the_attachment_of_a_delivered_exchange
     monkeypatch.setattr(chat_preflight, "_keep_what_she_said_of_herself", lambda *args: None)
     one = await attachments.keep("Cedar inventory.csv", b"bench,count\ncedar,4", "text/csv")
     other = await attachments.keep("Lake inventory.csv", b"bench,count\nlake,22", "text/csv")
+    shorter = await attachments.keep("inventory.csv", b"bench,count\nother,1", "text/csv")
+    first = await attachments.keep("Maple inventory.csv", b"bench,count\nmaple,5", "text/csv")
+    second = await attachments.keep("Maple inventory.csv", b"bench,count\nmaple,8", "text/csv")
     own = SharedPastScope("workshop", "alice", "owner")
     capture, capture_token = chat_preflight.bind_terminal_exchanges(session_id=own.session_id)
     owner_token = chat_preflight._CHAT_REQUEST_PRINCIPAL.set(own.principal_id)
@@ -375,7 +378,9 @@ async def test_explicit_followup_binds_to_the_attachment_of_a_delivered_exchange
             exchange_id = await chat_preflight._begin_logged_exchange(
                 "Please read this.", session_id=own.session_id,
             )
-            chat_preflight.capture_supplied_attachments(exchange_id, (one["id"], other["id"]))
+            chat_preflight.capture_supplied_attachments(
+                exchange_id, tuple(file["id"] for file in (one, other, shorter, first, second)),
+            )
             assert await chat_preflight.finalize_terminal_exchanges(
                 capture, {"response": "I have both worksheets.", "turn_id": "attached-turn", "status": "sealed"},
             )
@@ -401,7 +406,9 @@ async def test_explicit_followup_binds_to_the_attachment_of_a_delivered_exchange
         assert await chat_what_is_asked.files_meant(None, "workshop", [], typed=query) == [one["id"]]
         renamed = "What does Cedar inventory.csv.bak say about the benches?"
         assert not await chat_what_is_asked.files_meant(asked, "workshop", [], typed=renamed)
-        ambiguous = "What do Cedar inventory.csv and Lake inventory.csv say?"
+        comparison = "What do Lake inventory.csv and Cedar inventory.csv say?"
+        assert await chat_what_is_asked.files_meant(None, "workshop", [], typed=comparison) == [other["id"], one["id"]]
+        ambiguous = "What does Maple inventory.csv say?"
         assert not await chat_what_is_asked.files_meant(None, "workshop", [], typed=ambiguous)
         assert not await chat_what_is_asked.files_meant(None, "workshop", [], typed="I noticed Cedar inventory.csv.")
     with bind_shared_past_scope(SharedPastScope("workshop", "another", "paired_device")):

@@ -96,8 +96,7 @@ async def files_meant(
     if given or scope is None or not scope.principal_id or scope.session_id != session_id:
         return given
     if typed and _FILENAME_LITERAL.search(typed):
-        matched = await _named_delivered_files(typed, session_id)
-        return matched if len(matched) == 1 else []
+        return await _named_delivered_files(typed, session_id)
     if asked is not None and asked.acts and asked.effect == "document_read":
         from core.understanding.requests_of_her import get_requests_of_her
 
@@ -122,15 +121,27 @@ async def _named_delivered_files(typed: str, session_id: str) -> list[str]:
         folded = " ".join(typed.casefold().split())
         if not (the_questions_put_to_her(typed) or the_acts_asked_of_her(typed)):
             return []
-        matches = []
+        matches: dict[tuple[int, int], set[str]] = {}
         for identity in candidates:
             note = attachment_note(identity)
             if note is None or not isinstance(name := note.get("name"), str):
                 continue
             label = " ".join(name.casefold().split())
-            if len(label) > 3 and re.search(rf"(?<![\w./]){re.escape(label)}(?![\w/]|\.\w)", folded):
-                matches.append(identity)
-        return matches
+            if len(label) > 3:
+                for mention in re.finditer(rf"(?<![\w./]){re.escape(label)}(?![\w/]|\.\w)", folded):
+                    matches.setdefault(mention.span(), set()).add(identity)
+        # A shorter filename inside a longer one does not name a second
+        # document. Multiple identities for the same literal stay ambiguous.
+        selected: list[str] = []
+        covered = 0
+        for (start, end), identities in sorted(matches.items(), key=lambda item: (item[0][0], -item[0][1])):
+            if end <= covered:
+                continue
+            if start < covered or len(identities) != 1:
+                return []
+            selected.extend(identities)
+            covered = end
+        return list(attachment_ids(selected))
 
     return await asyncio.to_thread(named_files) if candidates else []
 
