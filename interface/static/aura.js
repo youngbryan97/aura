@@ -2016,9 +2016,12 @@ function hydrateRecentConversation(entries) {
             const id = item.metadata.historyTurnId;
             const parentId = item.metadata.historyParentId || (item.role === 'aura' ? id : '');
             if (!parentId || !id) continue;
-            if (item.role === 'aura' && id === parentId) dismissSupersededChatNotice(messages, parentId);
+            const isReply = item.role === 'aura' && id === parentId;
             const children = Array.from(messages.children);
-            if (children.some(node => isHistoryMessage(node, item))) continue;
+            if (children.some(node => isHistoryMessage(node, item))) {
+                if (isReply) dismissSupersededChatNotice(messages, parentId);
+                continue;
+            }
             if (item.metadata.transcript_remark_id || id.startsWith(`${parentId}:after:`)) {
                 const successor = successorOfExchange(messages, parentId);
                 if (successor !== undefined) appendMsg(item.role, item.text, false, item.metadata, successor);
@@ -2035,6 +2038,9 @@ function hydrateRecentConversation(entries) {
             if (successor && !successor.dataset.historyTurnId
                 && successor.dataset.transcriptEvent !== 'true') continue;
             appendMsg(item.role, item.text, false, item.metadata, successor);
+            if (isReply && Array.from(messages.children).some(node => isHistoryMessage(node, item))) {
+                dismissSupersededChatNotice(messages, parentId);
+            }
         }
         // A passive pane can lag behind a turn opened by another window.
         // Extend only from an exact shared exchange, never from matching text.
@@ -3457,13 +3463,13 @@ async function renderChatDeliveryAnswer(item, data) {
     const role = notice ? 'system' : 'aura';
     const historyId = exchangeId && (notice ? `${exchangeId}:notice` : exchangeId);
     let user = chatUserBubble(item, messages);
-    if (exchangeId && user) {
+    if (exchangeId) {
         const restoredUser = Array.from(messages.children).find(node =>
             node !== user && node.dataset.historyRole === 'user' && node.dataset.historyTurnId === exchangeId);
         if (restoredUser) {
-            user.remove();
+            user?.remove();
             user = restoredUser;
-        } else {
+        } else if (user) {
             user.dataset.historyTurnId = exchangeId;
             user.dataset.historyRole = 'user';
         }
@@ -3474,11 +3480,13 @@ async function renderChatDeliveryAnswer(item, data) {
         discardChatDraft(item);
         return;
     }
-    if (!notice) dismissSupersededChatNotice(messages, exchangeId, identity);
     const existing = Array.from(messages.children).find(node => node.dataset.historyRole === role
         && (node.dataset.deliveryTurnId === identity || (historyId && node.dataset.historyTurnId === historyId)));
     if (existing) {
-        if (!notice) markReplyConfidence(existing, data.response_confidence);
+        if (!notice) {
+            dismissSupersededChatNotice(messages, exchangeId, identity);
+            markReplyConfidence(existing, data.response_confidence);
+        }
         if (notice) {
             renderBindingChoices(existing, data.binding_choices);
             renderBindingReply(existing, bindingReplyTo);
@@ -3493,6 +3501,7 @@ async function renderChatDeliveryAnswer(item, data) {
     // A file the turn wrote out of her reply is shown beneath her words.
     if (data.saved_file) metadata.savedFile = String(data.saved_file);
     await appendMsg(role, notice ? String(data.notice) : data.response, false, metadata, user?.nextSibling || formed || null);
+    if (!notice) dismissSupersededChatNotice(messages, exchangeId, identity);
     discardChatDraft(item);
     if (data.terminal_view) showTerminalFile(data.terminal_view);
 }

@@ -136,8 +136,7 @@ def test_recovered_history_and_delivery_share_the_same_reply_identity():
     const discardChatDraft = () => {};
     const oldId = 'a'.repeat(32);
     const nextId = 'b'.repeat(32);
-    const chatUserBubble = () => messages.children.find(node =>
-        node.dataset.historyTurnId === oldId && node.dataset.historyRole === 'user');
+    const chatUserBubble = () => null; // The transient send bubble was lost during reload.
     function appendMsg(role, text, isHtml, metadata = {}, before = null) {
         const node = {
             text,
@@ -174,6 +173,17 @@ def test_recovered_history_and_delivery_share_the_same_reply_identity():
         hydrateRecentConversation([answered, following]);
         assert.deepEqual(entries().slice(3), [['user', nextId, following.user], ['aura', nextId, following.aura]]);
         assert.equal(conversationEntriesToMessages([{role: 'aura', content: 'Retained'}])[0].role, 'aura');
+        messages.children.length = 0;
+        hydrateRecentConversation([failed, following]);
+        const lostUser = messages.children[0];
+        lostUser.remove();
+        hydrateRecentConversation([answered, following]);
+        assert.equal(messages.children[0].text, failed.notice);
+        messages.children.unshift(lostUser);
+        hydrateRecentConversation([answered, following]);
+        assert.deepEqual(entries().slice(0, 2),
+            [['user', oldId, answered.user], ['aura', oldId, answered.aura]]);
+
     })().catch(error => {
         console.error(error);
         process.exitCode = 1;
