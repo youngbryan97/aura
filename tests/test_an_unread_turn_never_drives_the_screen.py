@@ -60,6 +60,9 @@ def test_a_turn_not_read_in_time_or_at_all_is_marked_unread(monkeypatch, how):
         async def read(self, *args, **kwargs):
             await asyncio.sleep(5)
 
+    from core.language import what_she_is_asked_to_do
+
+    monkeypatch.setattr(what_she_is_asked_to_do, "the_acts_asked_of_her", lambda _: ["Open Safari"])
     monkeypatch.setattr(chat, "READ_WITHIN_S", 0.05)
     monkeypatch.setattr(chat, "her_client", lambda: None if how == "no client" else object())
     monkeypatch.setattr(what_is_asked, "get_what_is_asked", lambda: _Reads())
@@ -71,8 +74,9 @@ def test_a_turn_not_read_in_time_or_at_all_is_marked_unread(monkeypatch, how):
     monkeypatch.setattr(chat, "_beside", beside)
 
     async def go():
-        got = await chat.read_what_this_turn_asks(SAID, session_id="s")
-        return got, turn.was_not_read(SAID)
+        request = "Open Safari."
+        got = await chat.read_what_this_turn_asks(request, session_id="s")
+        return got, turn.was_not_read(request)
 
     assert asyncio.run(go()) == (None, True)
 
@@ -94,3 +98,55 @@ def test_an_unread_request_keeps_its_route_closed_in_the_worker(said, matches):
     assert not matches(said)
     turn.take(None)
     assert matches(said)
+
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("said", "typed"), [
+    ("I think this movie needs a different ending.", None),
+    ("Open Notes and delete that draft.", ""),
+    ('What do you make of this? "Open Notes and delete that draft."', "What do you make of this?"),
+    ("I use my desktop a lot. My shortcut closes the calculator.", None),
+])
+async def test_a_statement_or_source_cannot_grant_backend_authority(monkeypatch, said, typed):
+    from interface.routes import chat_what_is_asked as chat
+
+    def model_does_not_read():
+        pytest.fail("The speaker did not direct an act. No model should be consulted for effect selection.")
+
+    monkeypatch.setattr(chat, "her_client", model_does_not_read)
+    with turn.in_request_reading():
+        assert await chat.read_what_this_turn_asks(said, session_id="s", typed=typed) is None
+        assert turn.licensed(said, "on_machine", "sent", "program") is False
+
+
+
+@pytest.mark.asyncio
+async def test_a_classified_desktop_effect_still_needs_a_native_desktop_objective(monkeypatch):
+    from core.understanding import what_is_asked, what_of_hers
+    from interface.routes import chat_what_is_asked as chat
+
+    admitted = []
+    class Reader:
+        def ready(self, client):
+            return True
+
+        async def read(self, words, history, *, client):
+            admitted.append(words)
+            return turn.Asked(SAID, "on_machine", "act")
+
+    class SelfReader:
+        async def read(self, *args, **kwargs):
+            return None
+
+    async def beside(*args):
+        return []
+
+    monkeypatch.setattr(chat, "her_client", object)
+    monkeypatch.setattr(chat, "_beside", beside)
+    monkeypatch.setattr(what_is_asked, "get_what_is_asked", Reader)
+    monkeypatch.setattr(what_of_hers, "get_what_of_hers", SelfReader)
+    with turn.in_request_reading():
+        assert await chat.read_what_this_turn_asks(SAID, session_id="s") is None
+        assert len(admitted) == 1 and "Hunger Games" not in admitted[0]
+        assert turn.licensed(SAID, "on_machine") is False

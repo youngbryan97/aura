@@ -96,8 +96,9 @@ def files_meant(asked: Asked | None, session_id: str, attachments: Sequence[str]
 
 
 async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: Sequence[str] = (),
-                                   skip: bool = False, closed_request: bool = False) -> Asked | None:
-    """What this turn asks for, held for every door; None where it was not read."""
+                                   skip: bool = False, closed_request: bool = False,
+                                   typed: str | None = None) -> Asked | None:
+    """Read request proposals only after the speaker's own clauses establish a directed act."""
     from core.self.how_she_does_it import hold_ways
 
     clear()
@@ -119,12 +120,18 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
         return reading
     asked: Asked | None = None
     try:
+        from core.language.what_she_is_asked_to_do import the_acts_asked_of_her
         from core.understanding.examples import attached
         from core.understanding.fitted_on_her_model import share_transcript_observations
         from core.understanding.what_is_asked import get_what_is_asked
 
         with share_transcript_observations():
             async with asyncio.timeout(READ_WITHIN_S):
+                own_words = said if typed is None else typed
+                acts = await asyncio.to_thread(the_acts_asked_of_her, own_words)
+                if not acts:
+                    not_read(said)
+                    return None
                 client = her_client()
                 if client is None:
                     not_read(said)
@@ -136,7 +143,10 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
                     return None
                 names = await asyncio.to_thread(names_of, attachments) if attachments else []
                 beside = await _beside(said, session_id)
-                words = attached(said, names)
+                # Keep this reader's current request limited to its directed
+                # clauses. User-authored remarks and quoted sources still
+                # reach the conversational reply through the original text.
+                words = attached("\n".join(acts), names)
                 asked = await reads.read(words, beside, client=client)
                 if asked is not None:
                     hold_ways(await get_what_of_hers().read(words, beside, client=client, observed_only=True))
@@ -151,6 +161,15 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
     if asked is None:
         not_read(said)
         return None
+    if asked.effect == "on_machine":
+        # A linguistic label is insufficient for opening the desktop door.
+        # The existing local surface reader must find an objective in the
+        # same directed clauses that the classifier was allowed to read.
+        from core.runtime.desktop_objective_intent import looks_like_desktop_objective
+
+        if not await asyncio.to_thread(looks_like_desktop_objective, "\n".join(acts)):
+            not_read(said)
+            return None
     # Held by the person's own words, which is what the doors ask by.
     asked = dataclasses.replace(asked, said=said)
     hold(asked)

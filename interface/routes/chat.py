@@ -8054,7 +8054,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
     _turns_session = _chat_preflight.the_turns_session(body, request, conversation_only_surface=conversation_only_surface)
     _asked_this_turn = await read_what_this_turn_asks(
         _semantic_user_message, session_id=_turns_session, attachments=list(body.attachments or []),
-        skip=is_benchmark, closed_request=calculation is not None or floor_input is not None,
+        skip=is_benchmark, closed_request=calculation is not None or floor_input is not None, typed=_typed_by_them,
     )
     body.attachments = files_meant(_asked_this_turn, _turns_session, list(body.attachments or []))
     record_latency("preparation", time.monotonic() - read_started)

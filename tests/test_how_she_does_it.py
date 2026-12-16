@@ -158,7 +158,7 @@ async def test_optional_self_context_leaves_the_completed_request_reading_intact
     from core.understanding import what_is_asked, what_of_hers
     from interface.routes import chat_reply_as_it_forms, chat_what_is_asked, her_own_time
 
-    said = "How is the program coming along?"
+    said = "Tell me how the program is coming along."
     expected = Asked(said, "status", "act")
     client = object()
 
