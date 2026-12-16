@@ -30,6 +30,7 @@ include_rules = [
     "+core.conversation_reflection",
     "+core.dialogue",
     "+core.dual_memory",
+    "+core.engineering.units",
     "+core.epistemics",
     "+core.event_bus",
     "+core.governance_context",

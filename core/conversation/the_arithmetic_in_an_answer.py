@@ -26,10 +26,9 @@ the error it is guessing about.
 
 from __future__ import annotations
 
-import ast
-import operator
 import re
-from typing import Any, NamedTuple
+from fractions import Fraction
+from typing import NamedTuple
 
 #: `926 - 720 = 206`, `15.43 x 60 = 926`, `2 x 115.7 / 15 = 15.43`.
 #:
@@ -63,6 +62,42 @@ _THE_EXPRESSION_BEGAN_EARLIER = re.compile(
 #: Nothing else is admitted, so nothing else can be executed.
 _ONLY_ARITHMETIC = re.compile(r"\A[\d\s.+*/x×÷−–()-]+\Z")
 
+
+_EMPHASIZED_NUMBER = re.compile(
+    rf"(?<![\w*])(?P<mark>\*\*|__){_AN_OPERAND}(?:[ \t]+[^\W\d_]+){{0,3}}(?P=mark)",
+)
+_TRAILING_ASIDE = re.compile(
+    r"(?<=\d)[ \t]+\((?P<label>[^\W\d_]{2,}(?:[ \t]+[^\W\d_]+){0,5})\)(?=[ \t]*=)",
+)
+
+
+def _arithmetic_surface(body: str) -> str:
+    """Read numeric emphasis and parenthetical labels without altering the reply."""
+    from core.conversation.request_coverage import markdown_fences
+
+    # Keep line positions and keep separate pieces of text from fusing into a sum.
+    lines = list(body)
+    for block in markdown_fences(body):
+        lines[block.start:block.end] = ["\n" if char == "\n" else " " for char in body[block.start:block.end]]
+    body = "".join(lines)
+    body = _EMPHASIZED_NUMBER.sub(lambda match: "  " + match[0][2:-2] + "  ", body)
+
+    if "(" in body:
+        from core.engineering.units import DimensionError, rational_unit_scale
+
+        def aside(match: re.Match[str]) -> str:
+            # A parenthesis that may specify units is part of the measurement.
+            for name in match["label"].split():
+                try:
+                    rational_unit_scale(name)
+                except (DimensionError, KeyError):
+                    continue
+                return match[0]
+            return " " * len(match[0])
+
+        body = _TRAILING_ASIDE.sub(aside, body)
+    return body
+
 #: `15 h 10 m`, `15 hours 10 minutes`, `12h 0m`, `3h 8m`.
 _A_DURATION = re.compile(
     r"(?<![\w.])(\d{1,3})\s*(?:h|hr|hrs|hour|hours)\s*"
@@ -87,8 +122,8 @@ _AS_PYTHON_WRITES_IT = {"x": "*", "×": "*", "÷": "/", "−": "-", "–": "-"}
 #: How far a stated result may sit from the computed one before it is wrong.
 #: A reply that says "roughly" has said it is rounding; one that does not has
 #: still rounded its own intermediate values, so the floor is not zero.
-_CLOSE_ENOUGH = 0.005
-_CLOSE_ENOUGH_WHEN_HEDGED = 0.05
+_CLOSE_ENOUGH = Fraction(1, 200)
+_CLOSE_ENOUGH_WHEN_HEDGED = Fraction(1, 20)
 _A_HEDGE = re.compile(
     r"\b(?:roughly|approximately|about|around|circa|order of|ballpark)\b|~|≈",
     re.IGNORECASE,
@@ -123,88 +158,31 @@ def _as_minutes(text: str) -> float | None:
     return hours * 60.0 + (minutes or 0.0)
 
 
-def _value_of(expression: str) -> float | None:
-    """What the reply's own expression comes to, with ordinary precedence.
+def _value_of(expression: str) -> Fraction | None:
+    """Work out a bounded expression using the shared exact arithmetic reader."""
+    from core.reasoning.mechanisms import evaluate_numeric_term
 
-    Parsed as an arithmetic literal and nothing else: the admitted characters
-    are digits, spaces, brackets and the four operations, checked before the
-    string is compiled, and the compiled tree is walked to confirm it holds
-    only numbers and arithmetic operators. A reply is untrusted text.
-    """
-
-
-    plain = str(expression or "").replace(",", "")
-    for written, python in _AS_PYTHON_WRITES_IT.items():
-        plain = plain.replace(written, python)
-    plain = plain.strip()
-    if not plain or not _ONLY_ARITHMETIC.match(plain):
+    plain = expression.replace(",", "").translate(str.maketrans(_AS_PYTHON_WRITES_IT)).strip()
+    if not _ONLY_ARITHMETIC.fullmatch(plain):
         return None
     try:
-        tree = ast.parse(plain, mode="eval")
-    # not a failure: text that does not parse is not the shape this was reading for.
-    except (SyntaxError, ValueError, MemoryError, RecursionError):
+        return evaluate_numeric_term(plain)
+    except (ArithmeticError, SyntaxError, ValueError, RecursionError):
         return None
-    allowed = (
-        ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant,
-        ast.Add, ast.Sub, ast.Mult, ast.Div, ast.USub, ast.UAdd,
-    )
-    for node in ast.walk(tree):
-        if not isinstance(node, allowed):
-            return None
-        if isinstance(node, ast.Constant) and not isinstance(node.value, (int, float)):
-            return None
-    try:
-        value = _work_it_out(tree.body)
-    # not a failure: an expression that refuses has no value to check against.
-    except (ArithmeticError, ValueError, TypeError, OverflowError):
-        return None
-    return float(value) if isinstance(value, (int, float)) else None
 
 
-#: What each operator does, so the sum can be worked out rather than executed.
-_ARITHMETIC: dict[type, Any] = {
-    ast.Add: operator.add,
-    ast.Sub: operator.sub,
-    ast.Mult: operator.mul,
-    ast.Div: operator.truediv,
-    ast.USub: operator.neg,
-    ast.UAdd: operator.pos,
-}
-
-
-def _work_it_out(node: ast.AST) -> float | int:
-    """Evaluate an arithmetic tree by walking it.
-
-    The tree above is already restricted to five operators and numeric
-    constants, so handing it to `eval` was safe — and it was still an `eval`,
-    which is a thing this repository does not have and should not acquire for
-    four lines of arithmetic. Walking it is the same result with nothing
-    compiled and nothing executed.
-    """
-    if isinstance(node, ast.Constant):
-        if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
-            raise TypeError("only numbers")
-        return node.value
-    if isinstance(node, ast.UnaryOp):
-        apply = _ARITHMETIC.get(type(node.op))
-        if apply is None:
-            raise TypeError("operator not allowed here")
-        return apply(_work_it_out(node.operand))
-    if isinstance(node, ast.BinOp):
-        apply = _ARITHMETIC.get(type(node.op))
-        if apply is None:
-            raise TypeError("operator not allowed here")
-        return apply(_work_it_out(node.left), _work_it_out(node.right))
-    raise TypeError("not an arithmetic tree")
-
-
-def _is_wrong(expected: float, said: float, *, hedged: bool) -> bool:
-    scale = max(abs(expected), abs(said), 1.0)
+def _is_wrong(expected: float | Fraction, said: float | Fraction, *, hedged: bool) -> bool:
+    if (not hedged and isinstance(expected, Fraction) and isinstance(said, Fraction)
+            and expected.denominator == said.denominator == 1):
+        return expected != said
+    scale = max(abs(expected), abs(said), 1)
     tolerance = (_CLOSE_ENOUGH_WHEN_HEDGED if hedged else _CLOSE_ENOUGH) * scale
     return abs(expected - said) > tolerance
 
 
-def _pretty(value: float) -> str:
+def _pretty(value: float | Fraction) -> str:
+    if isinstance(value, Fraction) and value.denominator == 1:
+        return f"{value.numerator:,}"
     if abs(value - round(value)) < 1e-9:
         return f"{int(round(value)):,}"
     return f"{value:,.4g}"
@@ -216,21 +194,26 @@ def sums_that_do_not_hold(text: object) -> tuple[ASumThatDoesNotHold, ...]:
     body = str(text or "")
     if not body.strip():
         return ()
-    hedged = bool(_A_HEDGE.search(body))
+    body = _arithmetic_surface(body)
     wrong: list[ASumThatDoesNotHold] = []
 
     for match in _A_STATED_SUM.finditer(body):
         expression, said_text = match.groups()
-        if _THE_EXPRESSION_BEGAN_EARLIER.search(body, body.rfind("\n", 0, match.start()) + 1, match.start()):
+        line_start = body.rfind("\n", 0, match.start()) + 1
+        if _THE_EXPRESSION_BEGAN_EARLIER.search(body, line_start, match.start()):
             continue
         expected = _value_of(expression)
-        said = _as_number(said_text)
-        if expected is None or said is None:
+        if expected is None:
             continue
+        try:
+            said = Fraction(said_text.replace(",", ""))
+        except ValueError:
+            continue
+        hedged = bool(_A_HEDGE.search(body, line_start, match.end()))
         if _is_wrong(expected, said, hedged=hedged):
             wrong.append(
                 ASumThatDoesNotHold(
-                    stated=match.group(0).strip(),
+                    stated=" ".join(match.group(0).split()),
                     expected=_pretty(expected),
                     said=_pretty(said),
                 )
@@ -242,6 +225,7 @@ def sums_that_do_not_hold(text: object) -> tuple[ASumThatDoesNotHold, ...]:
         if a is None or b is None or said is None:
             continue
         expected = a - b
+        hedged = bool(_A_HEDGE.search(body, body.rfind("\n", 0, match.start()) + 1, match.end()))
         if _is_wrong(expected, said, hedged=hedged):
             wrong.append(
                 ASumThatDoesNotHold(

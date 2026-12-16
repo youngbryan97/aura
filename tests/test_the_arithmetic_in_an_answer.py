@@ -145,3 +145,19 @@ def test_a_wrong_sum_is_still_caught_where_it_stands_whole():
     for wrong in ("926 - 720 = 105", "- 926 - 720 = 105", "* 926 - 720 = 105", "Working: 926 - 720 = 105",
                   "(926 - 720 = 105)", "first line 2^3\n926 - 720 = 105"):
         assert [item.expected for item in sums_that_do_not_hold(wrong)] == ["206"], wrong
+
+
+
+def test_bold_measurement_with_a_nonunit_annotation_is_checked():
+    reply = "The span is 16+36+56+76+96 + 4×5 (dividers) = **280 mm**.\nAbout 300 mm including walls."
+    wrong, = sums_that_do_not_hold(reply)
+    assert wrong.expected == "300" and wrong.said == "280"
+    assert not sums_that_do_not_hold(reply.replace("280 mm", "300 mm"))
+    assert not sums_that_do_not_hold("3 + 1 (feet) = **48 inches**.")
+    assert not sums_that_do_not_hold("A test contains the wrong equation.\n```text\n3 + 1 = **48**\n```")
+
+
+def test_an_exact_integer_equality_does_not_inherit_another_lines_approximation():
+    assert not sums_that_do_not_hold("Roughly 1000 + 1 = 1000")
+    wrong, = sums_that_do_not_hold("1000 + 1 = 1000\nAbout two loads.")
+    assert wrong.expected == "1,001"
