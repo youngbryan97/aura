@@ -3417,6 +3417,11 @@ A worker test uses independently named labels and actions and rejects a
 swapped or merged reading. Audio, text, and perception still need to supply
 their observations and the evidence for the shared labels.
 
+The owner chat regression sends two observed models with different names
+for every state, action, and observation. It receives the derived action
+correspondence and the rechecked best first action with zero model
+generations. Replaying its delivery key returns the same turn and reply.
+
 ### Compositional correspondence between meanings and computations
 
 For concentric circles of positive radii `r` and `R`, the map

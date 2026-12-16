@@ -4507,6 +4507,49 @@ async def test_owner_chat_delivers_a_complete_native_problem_directly(monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_owner_chat_transfers_a_verified_policy_to_new_names(monkeypatch):
+    from uuid import uuid4
+
+    from core.cognition.finite_state_abstraction import FiniteObservationWorld, abstract_finite_world
+    from core.ethics.conscience import Verdict
+    from core.security.defensive_runtime import IngressDecision
+    from interface.routes import chat
+
+    source = {"start": "ready", "states": {
+        "ready": {"observation": "ready", "transitions": {"transfer": "stored", "discard": "lost"}},
+        "stored": {"observation": "retained", "terminal": 1},
+        "lost": {"observation": "removed", "terminal": -1},
+    }}
+    target = {"start": "fork", "states": {
+        "fork": {"observation": "firmware standby", "transitions": {"route_a": "latch", "route_b": "stop"}},
+        "latch": {"observation": "lock status: on", "terminal": 1},
+        "stop": {"observation": "cart empty", "terminal": -1},
+    }}
+    observations = {"firmware standby": "ready", "lock status: on": "retained", "cart empty": "removed"}
+    proof = abstract_finite_world(FiniteObservationWorld.model_validate(source))
+    message = json.dumps({
+        "schema": "aura.native_problem.v1", "backend": "finite abstraction transfer",
+        "inputs": {"source": source, "receipt": proof, "target": target, "observations": observations,
+                   "discover_actions": True},
+    })
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_kwargs: SimpleNamespace(verdict=Verdict.APPROVE)))
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("proof reached inference")))
+    request = SimpleNamespace(headers={"X-Idempotency-Key": f"transfer-{uuid4().hex}"}, client=SimpleNamespace(host="test"))
+    body = chat.ChatRequest(message=message)
+    first = json.loads((await chat.api_chat(body, request, None, None)).body)
+    assert first["status"] == "native_problem_checked", first
+    assert '"route_a" ↔ "transfer"' in first["response"]
+    assert '"route_b" ↔ "discard"' in first["response"]
+    assert 'An optimal first action is "route_a".' in first["response"]
+    assert first["live_turn_contract"]["model_generation_used"] is False
+    second = json.loads((await chat.api_chat(body, request, None, None)).body)
+    assert second["response"] == first["response"] and second["turn_id"] == first["turn_id"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("action", "contents", "expected"), [
     ("solve", "max x in [0, 19]: x*(19-x)\n", "floor_proved"),
     ("solve", _OBSERVED_NATIVE_QUANTITY, "native_problem_checked"),
