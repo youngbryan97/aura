@@ -223,6 +223,9 @@ def test_a_round_whose_turn_was_cut_off_keeps_another_from_beginning_until_it_en
     began, ends, ran = threading.Event(), threading.Event(), []
 
     def a_long_round(name, written):
+        from core.runtime.lockdep import assert_no_locks_held
+
+        assert not assert_no_locks_held("persisting a round", strict=True)
         ran.append(name)
         began.set()
         ends.wait(timeout=30)
@@ -241,11 +244,14 @@ def test_a_round_whose_turn_was_cut_off_keeps_another_from_beginning_until_it_en
         loop.run_until_complete(cut_off())
     finally:
         loop.close()
-    assert began.wait(timeout=10)
-    assert "still going" in practice._why_not_now()
-    assert practice.practice_she_could_do() == [] and not _practise()
-    ends.set()
-    threads.shutdown(wait=True)
+    try:
+        assert began.wait(timeout=10)
+        assert "still going" in practice._why_not_now()
+        assert practice._one_round(*practice._the_board_she_last_played()) is None
+        assert practice.practice_she_could_do() == [] and not _practise()
+    finally:
+        ends.set()
+        threads.shutdown(wait=True)
     assert practice._why_not_now() == "" and practice.practice_she_could_do()
     assert len(ran) == 1
 

@@ -50,10 +50,9 @@ _A_BOARD = "-board-of-pieces"
 
 #: How many of her games are being played now: none, and she may practise.
 _PLAYING = 0
-#: Held while a round of practice goes in its thread. A round goes on to its end when the turn that began it is cut
-#: off, for a thread is not stopped. LIVE 16 December 2026 her own time cut a turn off at 30 minutes while its round
-#: fitted her judgement, and the round went on 15 minutes more: a turn begun then would have fitted it again.
-_A_ROUND_GOES = checked_lock("practising_between_games.a_round_goes")
+#: The worker keeps this claim after its awaiting turn is cancelled.
+_ROUND_CLAIMED = False
+_ROUND_ADMISSION = checked_lock("practising_between_games.round_admission")
 #: The rehearsal practice carries on, with which record it is of and when that was written.
 _HELD: dict[str, Any] = {}
 #: Why she last did not practise, said once each time it changes.
@@ -375,8 +374,17 @@ def _one_round(name: str, written: tuple[int, int]) -> dict[str, Any] | None:
     A round that gathers for a test still to come is paid what that test comes to. Blocks; run it in a thread."""
     from core.runtime.interpreter_turns import short_turns
 
-    with _A_ROUND_GOES, short_turns():
-        return _one_round_of(name, written)
+    global _ROUND_CLAIMED
+    with _ROUND_ADMISSION:
+        if _ROUND_CLAIMED:
+            return None
+        _ROUND_CLAIMED = True
+    try:
+        with short_turns():
+            return _one_round_of(name, written)
+    finally:
+        with _ROUND_ADMISSION:
+            _ROUND_CLAIMED = False
 
 
 def _one_round_of(name: str, written: tuple[int, int]) -> dict[str, Any] | None:
@@ -1172,7 +1180,7 @@ def _why_not_now() -> str:
     was protecting her memory."""
     if _called_away():
         return "a game of hers is being played, or she is stopping"
-    if _A_ROUND_GOES.locked():
+    if _ROUND_CLAIMED:
         return "a round of practice begun before is still going"
     if not _on_mains():
         return "the machine is on its battery"
