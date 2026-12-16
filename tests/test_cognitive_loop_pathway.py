@@ -61,9 +61,12 @@ async def _pulse(agency, now=1000.0):
 
 @pytest.mark.parametrize("question,expected,kind", [
     ("2 + 3 = 5", "The equality holds.", "arithmetic"),
+    ("What is 20 divided by 17?", "20 / 17 = 20/17.", "calculation"),
     ("Is n^5 - n divisible by 30 for every integer n?", "divisible by 30", "divisibility"),
 ])
 async def test_a_pending_goal_can_broadcast_checked_work_without_a_language_model(monkeypatch, question, expected, kind):
+    from dataclasses import replace
+
     from core.epistemics.checked_answer import AnswerEvidence
 
     workspace = _Workspace()
@@ -87,7 +90,14 @@ async def test_a_pending_goal_can_broadcast_checked_work_without_a_language_mode
     assert expected in found["content"]
     evidence = AnswerEvidence.of(found["receipt"]["evidence"])
     assert evidence.matches(question)
-    assert evidence.readings[0].artifact["kind"] == kind if kind != "arithmetic" else evidence.claim_value == "holds"
+    if kind == "calculation":
+        assert evidence.candidate == "20/17"
+        assert not replace(evidence, answer="20 / 17 = 1.").matches(question)
+        assert not replace(evidence, question="What is 20 divided by 18?").matches("What is 20 divided by 18?")
+    elif kind == "arithmetic":
+        assert evidence.claim_value == "holds"
+    else:
+        assert evidence.readings[0].artifact["kind"] == kind
     published = [call for call in workspace.calls if call.get("source") == "cognitive_loop_pathway"]
     assert len(published) == 1
     assert published[0]["payload"]["loop_receipt"]["evidence"] == found["receipt"]["evidence"]

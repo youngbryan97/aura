@@ -204,25 +204,17 @@ class GoalPlanner:
 
     def _compute_step(self, goal: str) -> Step:
         async def _act() -> StepActionResult:
-            from core.conversation.computable_math import complete_arithmetic_term
+            from core.epistemics.checked_answer import answer_from_calculation
 
             started = time.monotonic()
-            checked = await asyncio.to_thread(complete_arithmetic_term, goal)
+            checked = await asyncio.to_thread(answer_from_calculation, goal)
             if checked is not None:
                 from core.capabilities.post_action_verifier import VerificationResult
                 from core.cognition.invoking_herself import Concern, record_closed_invocation
-                from core.runtime.chat_delivery_journal import canonical_request_hash
 
-                expression, value = checked
-                answer = str(value)
-                evidence = {
-                    "schema": "aura.exact_rational_calculation.v1",
-                    "request_sha256": canonical_request_hash({"request": goal}),
-                    "expression": expression,
-                    "answer": answer,
-                    "status": "checked",
-                }
-                evidence["receipt_sha256"] = canonical_request_hash(evidence)
+                reading, = checked.readings
+                evidence = reading.artifact
+                assert evidence is not None
                 way = "working out mathematics exactly"
                 concern = Concern(goal, way, task="goal_pursuit", private=True, no_more_than="pure_compute")
                 try:
@@ -230,10 +222,10 @@ class GoalPlanner:
                 except (OSError, RuntimeError, ValueError) as exc:
                     record_degradation("goal_planner.exact_arithmetic", exc, enforce_failure_policy=False,
                                        action="kept the checked calculation after its activity record failed")
-                self._emit(goal, "computational", answer)
+                self._emit(goal, "computational", checked.candidate)
                 return StepActionResult(True, assessment=VerificationResult(
                     "checked_rational_calculation", evidence, True,
-                    evidence=f"{expression} = {answer}. Receipt sha256 {evidence['receipt_sha256']}.",
+                    evidence=f"{checked.answer} Receipt sha256 {reading.digest}.",
                 ))
 
             try:

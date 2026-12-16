@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from core.epistemics.what_she_has_verified import SourceReading
 
 _FLOOR_ADDRESS = "program:floor/"
+_CALCULATION_ADDRESS = "program:exact-rational-calculation"
 _PASSAGE_LIMIT = 9_000
 
 
@@ -111,6 +112,8 @@ class AnswerEvidence:
             return False
         if any(reading.address.startswith(_FLOOR_ADDRESS) for reading in self.readings):
             return self == self._project_floor_answer()
+        if any(reading.address == _CALCULATION_ADDRESS for reading in self.readings):
+            return self == answer_from_calculation(question)
         if any(reading.address == _ARITHMETIC_SOURCE for reading in self.readings):
             from core.epistemics.what_she_has_verified import SUPPORTED, _arithmetic_attestation
 
@@ -152,6 +155,29 @@ def _arithmetic_answer(question: str, excerpt: str, *, supported: bool) -> Answe
     return AnswerEvidence(question, f"{result} {excerpt}", (reading,), claim_value="holds" if supported else "refuted")
 
 
+def answer_from_calculation(question: str) -> AnswerEvidence | None:
+    """Use the same whole-question rational calculation in inquiry and goal pursuit."""
+    from core.conversation.computable_math import complete_arithmetic_term
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    if (computed := complete_arithmetic_term(question)) is None:
+        return None
+    expression, value = computed
+    exact = str(value)
+    statement = f"{expression} = {exact}."
+    proof = {
+        "schema": "aura.exact_rational_calculation.v1",
+        "request_sha256": canonical_request_hash({"request": question}),
+        "expression": expression,
+        "answer": exact,
+        "status": "checked",
+    }
+    digest = canonical_request_hash(proof)
+    proof["receipt_sha256"] = digest
+    reading = Reading(_CALCULATION_ADDRESS, digest, statement, artifact=proof)
+    return AnswerEvidence(question, statement, (reading,), candidate=exact)
+
+
 def checked_answer(question: str) -> AnswerEvidence | None:
     """Read an exact computation or the deciding readings for the same retained claim."""
     from core.epistemics.epistemic_reach import check_arithmetic_claim
@@ -162,6 +188,8 @@ def checked_answer(question: str) -> AnswerEvidence | None:
         her_verified_facts,
     )
 
+    if (calculated := answer_from_calculation(question)) is not None:
+        return calculated
     computation = check_arithmetic_claim(question)
     if computation is not None:
         return _arithmetic_answer(question, computation.evidence_excerpt, supported=computation.verdict == SUPPORTED)
