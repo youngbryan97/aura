@@ -390,13 +390,19 @@ def _discover_renaming(
             or len(set(anchors.values())) != len(anchors)):
         raise ValueError("each action anchor needs distinct observed actions from both worlds")
     reserved = set(anchors.values())
-    candidates = {
-        action: tuple(
-            original for original, observed in sorted(source_profiles.items())
-            if profile <= observed and (original == anchors[action] if action in anchors else original not in reserved)
-        )
-        for action, profile in target_profiles.items()
-    }
+    # One observed edge suffices to rule out a name that never exhibited it.
+    # Verify the rest of each profile after this inexpensive lookup.
+    required = {name: next(iter(profile)) for name, profile in target_profiles.items() if name not in anchors}
+    by_fact: dict[tuple, set[str]] = {fact: set() for fact in required.values()}
+    indexed = set(by_fact)
+    for action, profile in source_profiles.items():
+        for fact in indexed.intersection(profile):
+            by_fact[fact].add(action)
+    candidates = {}
+    for action, profile in target_profiles.items():
+        anchor = anchors.get(action)
+        pool = {anchor} if anchor is not None else by_fact[required[action]] - reserved
+        candidates[action] = tuple(original for original in sorted(pool) if profile <= source_profiles[original])
     remaining_branches = 1024
     remaining_checks = 32
     verified: dict[str, str] | None = None
