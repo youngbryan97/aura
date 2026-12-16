@@ -43,6 +43,7 @@ from core.cognition.floor_procedure import FLOOR_PROBLEM, FLOOR_WAY, ObservedFlo
 from core.cognition.invoking_herself import Concern, a_way_she_can
 from core.cognition.lattice_paths import LatticePathSpec
 from core.cognition.lattice_tiles import LatticeTilesSpec
+from core.cognition.observed_dynamics import MotionInvestigation
 from core.cognition.plot_integer_function import IntegerFunctionPlot
 from core.cognition.stochastic_choice_acquisition import StochasticChoiceWorld
 from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
@@ -408,6 +409,12 @@ async def finite_trace_model(concern: Concern) -> Worked | DeferredWork | None:
             "chooses and collects missing observations through a simulator, then checks reachable behavior and policy")
 async def finite_trace_acquisition(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite trace acquisition", FiniteTraceAcquisitionSpec, concern)
+
+
+@_exact_way("motion investigation", MotionInvestigation, "investigating how motion responds to a control",
+            "experiments in the local simulator, then checks its fitted transition law on new measurements")
+async def motion_investigation(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("motion investigation", MotionInvestigation, concern)
 
 
 @_exact_way("stochastic choice acquisition", StochasticChoiceWorld, "testing choices whose results vary",

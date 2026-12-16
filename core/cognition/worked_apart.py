@@ -748,6 +748,29 @@ def _finite_trace_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
     return asked, answer, f"Collected {result['visits']} visits{source}. {method}", result
 
 
+def _motion_investigation(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.observed_dynamics import MotionInvestigation, investigate_dynamics
+    from core.embodiment.simulator_bridge import LocalPhysics2DSimulator
+
+    spec = MotionInvestigation.model_validate({key: value for key, value in given.items() if key != "within_s"})
+    simulator = LocalPhysics2DSimulator()
+    result = investigate_dynamics(
+        lambda seed: simulator.reset(seed).to_vector()[:4],
+        lambda action: simulator.step(action).to_vector()[:4],
+        controls=2, seed=spec.seed, tolerance=1e-5,
+    )
+    asked = "investigate how the local simulator's motion responds to its controls"
+    if result["status"] != "proved":
+        return asked, "the transition law is unresolved", "The fitted law failed its identification or prediction check.", result
+    count, checks = len(result["fit"]), len(result["checks"])
+    method = (
+        f"I fitted position and velocity from {count} observed interventions, then predicted {checks} new steps."
+        f" The largest held-out error was {result['maximum_error']:.3g} in simulator coordinates."
+        " The result covers the region probed in these trials."
+    )
+    return asked, "a checked local transition law", method, result
+
+
 def _stochastic_choice_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.stochastic_choice_acquisition import StochasticChoiceWorld, explore_stochastic_snapshot
 
@@ -898,6 +921,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "finite state abstraction": _finite_state_abstraction,
     "finite trace model": _finite_trace_model, "finite trace acquisition": _finite_trace_acquisition,
     "stochastic choice acquisition": _stochastic_choice_acquisition,
+    "motion investigation": _motion_investigation,
     "finite abstraction transfer": _finite_abstraction_transfer,
     "quantity bounds": bound_supplied_quantity, "python syntax": _python_syntax,
     "integer function plot": _integer_function_plot,

@@ -23,6 +23,8 @@ include_rules = [
     "+core.consciousness",
     "+core.container",
     "+core.conversation",
+    # The motion investigation reads only reset and step from the local simulator.
+    "+core.embodiment.simulator_bridge",
     "+core.engineering",
     "+core.epistemics",
     "+core.event_bus",
