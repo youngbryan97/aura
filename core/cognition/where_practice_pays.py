@@ -85,13 +85,21 @@ class WherePracticePays:
         rounds = {kind: self._rounds(kind) for kind in self.seconds}
         # A round is counted as taking a second at least: shorter, how long it took says nothing of what it costs.
         a_round = max(LEAST_SECONDS, sum(self.seconds.values()) / max(1e-9, sum(rounds.values())))
+        # Only the time of rounds whose worth is known says what a kind pays.
+        known = {kind: self.seconds[kind] * self.tried.get(kind, 0.0) / rounds[kind]
+                 for kind in self.seconds if rounds[kind] >= 1e-9}
+        # What a kind is taken to pay before its worth is known: what her rounds of every kind have paid a second
+        # together, once more in a round's time, held as firmly as one round of its own. Taken as once in a round's
+        # time, a kind whose test had not yet decided was drawn before one that had paid. LIVE 16 December 2026 her
+        # record had paid 5.8 for 11,600 known seconds, all of it to the rounds that learn from a judge better than
+        # her; those were drawn first one time in a hundred, and a kind with 39 rounds waiting on a test, 5,500
+        # seconds, more than one time in two.
+        a_second = (1.0 + sum(self.paid.values())) / (a_round + sum(known.values()))
 
         def promise(kind: str) -> float:
             if rounds.get(kind, 0.0) < 1e-9:
                 return math.inf
-            # Only the time of rounds whose worth is known says what the kind pays.
-            known = self.seconds[kind] * self.tried.get(kind, 0.0) / rounds[kind]
-            return drawn.gammavariate(1.0 + self.paid.get(kind, 0.0), 1.0 / (a_round + known))
+            return drawn.gammavariate(a_second * a_round + self.paid.get(kind, 0.0), 1.0 / (a_round + known[kind]))
 
         promised = {kind: promise(kind) for kind in kinds}
         order = {kind: i for i, kind in enumerate(kinds)}

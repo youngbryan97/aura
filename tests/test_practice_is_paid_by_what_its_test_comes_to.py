@@ -129,6 +129,24 @@ def test_a_long_round_not_yet_known_to_pay_is_not_passed_over_for_a_short_one() 
     assert all(first.count(kind) > 50 for kind in kinds)
 
 
+def test_a_kind_that_has_paid_is_not_passed_over_for_ones_whose_worth_is_not_known() -> None:
+    """Her own record of 16 December 2026: lessons had paid 5.8 in 28 rounds whose worth was known, nothing else had
+    paid, and trying how she looks had 40 rounds waiting on a test. Lessons were drawn first once in a hundred."""
+    record = {"tried": {"rehearses": 4.53, "looks again": 1.49, "learns": 27.83, "prepares": 2.41,
+                        "investigates": 5.79, "looks back": 9.25, "plays unseen": 3.39},
+              "paid": {"learns": 5.81, "prepares": 0.01, "investigates": 0.02},
+              "waiting": {"looks again": 3.9, "tries how she looks": 39.53, "looks back": 0.95},
+              "seconds": {"rehearses": 579.0, "looks again": 690.0, "learns": 7454.0, "prepares": 418.0,
+                          "tries how she looks": 5543.0, "investigates": 174.0, "looks back": 420.0,
+                          "plays unseen": 2367.0}}
+    kinds, first = tuple(record["seconds"]), []
+    for moment in range(1000):
+        record["seconds"]["learns"] = 7454.0 + moment / 1000
+        first.append(WherePracticePays.from_memory(record).ranked(kinds)[0])
+    assert first.count("learns") > max(first.count(kind) for kind in kinds if kind != "learns")
+    assert sum(first.count(kind) for kind in kinds if kind != "learns") > 250
+
+
 def test_a_kind_waiting_on_a_test_another_kind_decides_does_not_run_for_ever() -> None:
     """Looking again waits on a rehearsal, so it may not hold the turn until the rehearsal comes."""
     pays, ran = WherePracticePays(), []
