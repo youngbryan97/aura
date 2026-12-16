@@ -316,6 +316,38 @@ def describe_lattice_reach(result: dict[str, object]) -> str:
     return summary
 
 
+def lattice_path_plot(result: dict[str, object]) -> dict[str, object] | None:
+    """Sample a proved prefix for display, with no interpolation or proof reuse."""
+    last = result.get("last_step")
+    paths = result.get("phase_coordinates")
+    if (result.get("status") != "proved" or type(last) is not int or last < 0
+            or not paths or len(paths[0]) not in {2, 3}):
+        return None
+    # Avoid sending numbers that lose integer precision in the browser.
+    if last.bit_length() > 53:
+        return None
+    steps = range(last + 1) if last < 96 else (last * slot // 95 for slot in range(96))
+    points, labels = [], []
+    work = AffineWork(3000, 4096)
+    try:
+        for step in steps:
+            cycle, phase = divmod(step, len(paths))
+            point = tuple(_evaluate(axis, cycle, work) for axis in paths[phase])
+            if any(abs(value).bit_length() > 53 for value in point):
+                return None
+            points.append(point)
+            labels.append(f"Step {step} · ({', '.join(map(str, point))})")
+    except AffineProofLimit:
+        return None
+    excerpt = "Selected samples from the proved prefix." if last >= 96 else "All samples in the proved prefix."
+    return {
+        "title": "Reachable positions",
+        "caption": f"{excerpt} Each dot is one lattice position.",
+        "basis": "computed", "axes": list("xyz"[:len(paths[0])]), "interactive": True,
+        "series": [{"label": "Reachable samples", "mode": "points", "points": points, "labels": labels}],
+    }
+
+
 class FrameCorrespondence(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     before: list[int] = Field(min_length=1, max_length=32)

@@ -79,6 +79,9 @@ async def test_native_problem_uses_the_registered_path_solver():
     )
     assert result is not None and result.complete
     assert "Step 2 meets a blocked region" in result.text
+    display = json.loads(result.text.split("```aura-plot\n", 1)[1].removesuffix("\n```"))
+    assert display["basis"] == "computed" and display["axes"] == ["x", "y"]
+    assert display["series"][0]["points"] == [[2, 7], [3, 6]]
 
 
 def test_floor_transports_a_large_grid_by_sparse_tile_cycles():

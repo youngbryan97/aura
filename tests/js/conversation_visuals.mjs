@@ -37,3 +37,21 @@ for (let i = 0; i < 30; i++) {
 assert.equal(removed, 1);
 assert.equal(cancelled, 1);
 console.log('browser events stay out of the conversation');
+
+const { readPlot } = context.window.AuraConversationVisuals;
+const geometry = {
+    title: 'Reflecting a three-dimensional path',
+    caption: 'Coordinates come from the supplied example.',
+    basis: 'illustrative',
+    axes: ['Distance', 'Height', 'Depth'],
+    interactive: true,
+    series: [{ label: 'Before', mode: 'points', points: [[1, 2, 3], [2, 3, 4]] }],
+};
+assert.equal(readPlot(JSON.stringify(geometry)).series[0].points[1][2], 4);
+for (const malformed of [
+    { ...geometry, onrender: 'alert(1)' },
+    { ...geometry, basis: 'verified benchmark' },
+    { ...geometry, axes: ['X'] },
+    { ...geometry, series: [{ label: 'Bad', mode: 'line', points: [[1, 2]] }] },
+    { ...geometry, series: [{ label: 'Bad', mode: 'line', points: [[9007199254740992, 2, 3]] }] },
+]) assert.equal(readPlot(JSON.stringify(malformed)), null);

@@ -196,10 +196,150 @@
         }
     }
 
+    function readPlot(text) {
+        if (text.length > 32000) return null;
+        let plot;
+        try { plot = JSON.parse(text); } catch (_) { return null; }
+        const hasOnly = (value, keys) => value && typeof value === 'object' && !Array.isArray(value)
+            && Object.keys(value).every(key => keys.includes(key));
+        const label = (value, limit = 100) => typeof value === 'string' && value.trim() && value.length <= limit;
+        if (!hasOnly(plot, ['title', 'caption', 'axes', 'series', 'interactive', 'basis'])
+            || !label(plot.title) || !label(plot.caption, 400)
+            || !['computed', 'observed', 'illustrative'].includes(plot.basis)
+            || !Array.isArray(plot.axes) || ![2, 3].includes(plot.axes.length)
+            || !plot.axes.every(axis => label(axis, 40))
+            || typeof plot.interactive !== 'boolean'
+            || !Array.isArray(plot.series) || !plot.series.length || plot.series.length > 6) return null;
+        for (const series of plot.series) {
+            if (!hasOnly(series, ['label', 'points', 'mode', 'labels']) || !label(series.label)
+                || !['line', 'points'].includes(series.mode)
+                || !Array.isArray(series.points) || !series.points.length || series.points.length > 128
+                || series.points.some(point => !Array.isArray(point) || point.length !== plot.axes.length
+                    || point.some(value => !Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER))
+                || (series.labels !== undefined && (!Array.isArray(series.labels)
+                    || series.labels.length !== series.points.length || !series.labels.every(value => label(value))))) return null;
+        }
+        return plot;
+    }
+
+    function makePlot(code) {
+        const source = code.closest('.code-block-wrap');
+        if (!source || source.closest('.conversation-visual-source')
+            || source.querySelector('.code-lang-label')?.textContent !== 'aura-plot') return;
+        const plot = readPlot(code.textContent);
+        if (!plot) return;
+        const spatial = plot.axes.length === 3;
+        const figure = element('figure', 'conversation-visual conversation-plot');
+        figure.append(element('h4', 'conversation-plot-title', plot.title));
+        const picture = svg('svg', { viewBox: '0 0 540 300', role: 'img' });
+        picture.setAttribute('aria-label', plot.title + '. ' + plot.caption);
+        figure.append(picture);
+        const points = plot.series.flatMap(series => series.points);
+        const bounds = plot.axes.map((_, axis) => [
+            Math.min(...points.map(point => point[axis])), Math.max(...points.map(point => point[axis])),
+        ]);
+        const center = bounds.map(([low, high]) => (low + high) / 2);
+        const radius = Math.hypot(...bounds.map(([low, high]) => (high - low) / 2)) || 1;
+        const xFormat = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 6 });
+        const format = value => xFormat.format(value);
+        let angle = Math.PI / 4;
+        let sample = 0;
+
+        function draw() {
+            picture.replaceChildren();
+            const project = point => {
+                if (spatial) {
+                    const [x, y, z] = point.map((value, index) => (value - center[index]) / radius);
+                    const c = Math.cos(angle), s = Math.sin(angle);
+                    return [270 + 106 * (x * c - y * s), 152 - 106 * (z * .9 + (x * s + y * c) * .435)];
+                }
+                const normalized = point.map((value, axis) => {
+                    const [lo, hi] = bounds[axis];
+                    return lo === hi ? .5 : (value - lo) / (hi - lo);
+                });
+                return [71 + 450 * normalized[0], 234 - 211 * normalized[1]];
+            };
+            if (spatial) {
+                const origin = bounds.map(pair => pair[0]);
+                const [x, y] = project(origin);
+                plot.axes.forEach((label, axis) => {
+                    const end = [...origin];
+                    end[axis] = bounds[axis][1];
+                    if (end[axis] === origin[axis]) return;
+                    const [tx, ty] = project(end);
+                    picture.append(svg('line', { x1: x, y1: y, x2: tx, y2: ty, class: 'conversation-plot-axis' }));
+                    picture.append(svg('text', { x: tx + 5, y: ty - 5 }, label));
+                });
+            } else {
+                for (let i = 0; i <= 4; i++) {
+                    const fraction = i / 4, x = 71 + 450 * fraction, y = 234 - 211 * fraction;
+                    picture.append(svg('path', { d: `M${x} 23 V234 M71 ${y} H521`, class: 'conversation-plot-axis' }));
+                    const [a, b] = bounds;
+                    if (a[0] !== a[1] || i === 2) picture.append(svg('text',
+                        { x, y: 253, 'text-anchor': 'middle' }, format(a[0] + (a[1] - a[0]) * fraction)));
+                    if (b[0] !== b[1] || i === 2) picture.append(svg('text',
+                        { x: 61, y: y + 4, 'text-anchor': 'end' }, format(b[0] + (b[1] - b[0]) * fraction)));
+                }
+                picture.append(svg('text', { x: 296, y: 284, 'text-anchor': 'middle' }, plot.axes[0]));
+                picture.append(svg('text', { transform: 'translate(13 128) rotate(-90)', 'text-anchor': 'middle' }, plot.axes[1]));
+            }
+            for (const [index, series] of plot.series.entries()) {
+                const group = svg('g', { class: 'conversation-plot-series', 'data-series': index });
+                const projected = series.points.map(project);
+                if (series.mode === 'line') group.append(svg('polyline', { points: projected.map(pair => pair.join(',')).join(' ') }));
+                projected.forEach(([cx, cy], pointIndex) => {
+                    const selected = plot.interactive && index === 0 && pointIndex === sample;
+                    const point = svg('circle', { cx, cy, r: selected ? 6 : 3 });
+                    point.append(svg('title', {}, series.labels?.[pointIndex] || series.points[pointIndex].join(', ')));
+                    group.append(point);
+                });
+                picture.append(group);
+            }
+        }
+        draw();
+
+        const key = element('ul', 'conversation-plot-key');
+        plot.series.forEach((series, index) => {
+            const item = element('li', '', series.label);
+            item.dataset.series = index;
+            key.append(item);
+        });
+        figure.append(key);
+
+        const addSlider = (name, min, max, value, update) => {
+            const label = element('label', 'conversation-plot-control');
+            const input = element('input');
+            Object.assign(input, { type: 'range', min, max, value });
+            label.append(element('span', '', name), input);
+            input.addEventListener('input', () => { update(Number(input.value)); draw(); });
+            figure.append(label);
+        };
+        if (plot.interactive && spatial) addSlider('Rotate view', 0, 360, 45, value => { angle = value * Math.PI / 180; });
+        if (plot.interactive && plot.series[0].points.length > 1) {
+            const first = plot.series[0];
+            const reading = element('output', 'conversation-plot-reading');
+            const read = index => first.labels?.[index] || first.points[index].map((value, axis) => `${plot.axes[axis]} ${value}`).join(' · ');
+            reading.textContent = read(0);
+            addSlider('Inspect point', 0, first.points.length - 1, 0, value => {
+                sample = value;
+                reading.textContent = read(value);
+            });
+            figure.append(reading);
+        }
+        const evidence = {computed: 'Computed from the supplied inputs', observed: 'Data as reported', illustrative: 'Conceptual illustration'};
+        figure.append(element('figcaption', 'conversation-plot-caption', `${evidence[plot.basis]}. ${plot.caption}`));
+        const details = sourceView(source, 'View exact plot data');
+        details.before(figure);
+        figure.append(details);
+    }
+
     function enhance(root) {
         if (!root) return;
         for (const table of root.querySelectorAll('table')) chartTable(table);
-        for (const code of root.querySelectorAll('.code-block-wrap code')) diagram(code);
+        for (const code of root.querySelectorAll('.code-block-wrap code')) {
+            makePlot(code);
+            diagram(code);
+        }
     }
 
     // Older shells can still call this entry point while their assets update.
@@ -212,5 +352,5 @@
     }
     activity();
 
-    window.AuraConversationVisuals = Object.freeze({ enhance, activity, numberOf, flowOf });
+    window.AuraConversationVisuals = Object.freeze({ enhance, activity, numberOf, flowOf, readPlot });
 })();

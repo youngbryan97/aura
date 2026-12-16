@@ -63,3 +63,26 @@
     padding: 0.2em 0;
 }
 .msg-content .katex { font-size: 1.08em; }
+
+.conversation-plot {
+    --plot-color: var(--aura-accent, #b1a4ff);
+}
+.conversation-visual .conversation-plot-title { margin: 0 0 16px; font-size: 1.1em; font-weight: 600; letter-spacing: -.02em; }
+.conversation-plot svg { display: block; width: 100%; height: auto; }
+.conversation-plot svg text { fill: var(--aura-fg-dim, #c1baca); font: 12px system-ui, sans-serif; }
+.conversation-plot-axis { fill: none; stroke: currentColor; stroke-opacity: .2; }
+.conversation-plot-series polyline { fill: none; stroke: var(--plot-color); stroke-width: 2.25; }
+.conversation-plot-series circle { fill: var(--plot-color); stroke: var(--aura-raised, #211b2b); stroke-width: 1.1; }
+.conversation-plot [data-series="1"] { --plot-color: #68d5ca; }
+.conversation-plot [data-series="2"] { --plot-color: #ffbb86; }
+.conversation-plot [data-series="3"] { --plot-color: #ec97c7; }
+.conversation-plot [data-series="4"] { --plot-color: #b9d975; }
+.conversation-plot [data-series="5"] { --plot-color: #81b7ff; }
+.conversation-plot-key { display: flex; flex-wrap: wrap; gap: 6px 18px; list-style: none; margin: 0 0 14px; padding: 0; font-size: .85em; }
+.conversation-plot-key li::before { content: ''; display: inline-block; margin-right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--plot-color); }
+.conversation-plot-control { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; font-size: .85em; }
+.conversation-plot-control span { min-width: 7em; }
+.conversation-plot-control input { flex: 1; min-width: 90px; accent-color: var(--aura-accent, #b1a4ff); }
+.conversation-plot-reading { display: block; margin: 12px 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.conversation-visual .conversation-plot-caption { display: block; margin: 14px 0 0; font: inherit; font-size: .82em; letter-spacing: normal; text-transform: none; }
+.conversation-plot-caption::before { display: none; }
