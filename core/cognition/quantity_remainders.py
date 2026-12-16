@@ -103,6 +103,21 @@ def _removed_count(action: Any, noun: Any) -> int | None:
     return None
 
 
+def _range_in_next_sentence(sentence: Any) -> tuple[Fraction, Fraction, Any, str, Any, str] | None:
+    """A standalone distributive subject takes the preceding counted group."""
+    root = sentence.root
+    if (root.lemma_ != "be" or _is_negated(root)
+            or any(child.dep_ in {"conj", "advcl", "parataxis"} or child.tag_ == "MD" for child in root.children)):
+        return None
+    subjects = tuple(child for child in root.children if child.dep_ == "nsubj")
+    if len(subjects) != 1 or subjects[0].lemma_ != "each" or subjects[0].pos_ != "PRON":
+        return None
+    reading = _range(sentence)
+    if reading is None or root not in tuple(reading[2].ancestors):
+        return None
+    return reading
+
+
 def read_inventory_remainder(text: str) -> InventoryRemainder | None:
     """Require a unique per-item range, removal, and compatible remainder question."""
     from core.language.english_grammar import parse
@@ -131,7 +146,14 @@ def read_inventory_remainder(text: str) -> InventoryRemainder | None:
                 continue
             total = _count(noun)
             measured = _range(sentence)
-            if not total or measured is None:
+            if not total:
+                continue
+            if measured is None:
+                counted = tuple(token for token in sentence if token.pos_ == "NOUN" and _count(token) is not None)
+                if (counted == (noun,) and index + 1 < len(sentences)
+                        and (following := _range_in_next_sentence(sentences[index + 1])) is not None):
+                    lower, upper, _start, unit, dimension, unit_words = following
+                    found.append((index + 1, noun, total, lower, upper, unit, dimension, unit_words, hypothetical))
                 continue
             lower, upper, start, unit, dimension, unit_words = measured
             distributives = tuple(token for token in sentence if noun.i < token.i < start.i and token.lemma_ == "each")
