@@ -450,9 +450,10 @@ class RecursiveSelfImprovementLoop:
             logger.debug("no developmental policy to ask: %s", exc)
             return None
         try:
-            if not the_actions_she_has():
+            actions = the_actions_she_has(with_a_case=False)
+            if not actions:
                 return None
-            decided = what_to_do_next("recursive_self_improvement", costs_now=1)
+            decided = what_to_do_next("recursive_self_improvement", costs_now=1, among=actions)
         except Exception as exc:  # noqa: BLE001 — a planner must not die deciding
             logger.debug("the developmental policy declined to answer: %s", exc)
             return None
@@ -481,6 +482,7 @@ class RecursiveSelfImprovementLoop:
             return {"ok": False, "reason": "the plan carried no developmental choice"}
         try:
             from core.cognition.she_decides_to_develop import she_develops_herself
+            from core.cognition.what_a_change_measured_about_itself import ChangesNothing
             from core.cognition.what_she_could_do_next import DevelopmentalProposal
         except (ImportError, RuntimeError) as exc:
             return {"ok": False, "reason": f"no developmental policy: {exc}"}
@@ -513,6 +515,8 @@ class RecursiveSelfImprovementLoop:
                 "target_family": came_of_it.action.target_family,
                 "declined": False,
             }
+        if isinstance(came_of_it, ChangesNothing):
+            return {"ok": False, "status": "observation_needed", "reason": str(came_of_it), "declined": True}
         return {
             "ok": bool(came_of_it),
             "action": getattr(decided.action, "name", ""),

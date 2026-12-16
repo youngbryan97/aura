@@ -135,3 +135,48 @@ def test_both_entry_points_run_the_same_episode():
     for name in ("she_decides_to_develop", "she_develops_herself"):
         source = inspect.getsource(getattr(S, name))
         assert "_carry_it_out(" in source, f"{name} runs its own copy again"
+
+
+def test_development_retains_the_diagnosed_family_and_refuses_an_overlapping_trial(
+    a_choice_worth_making, monkeypatch,
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from core.cognition import sequence_induction
+
+    entered, release = Event(), Event()
+    executed = []
+
+    def carry(decided, *, family, costs_now, **kwargs):
+        executed.append((decided.action.name, family, costs_now))
+        entered.set()
+        assert release.wait(5)
+
+    monkeypatch.setattr(S, "_carry_it_out", carry)
+    announced = S.what_is_worth_doing_now()
+    assert announced.action is not None
+    for _ in range(30):
+        note_an_episode("an_unrelated_family", route=None, walked=19_000, admitted=None)
+    S.what_is_worth_doing_now()
+
+    def unexpected_probe(_pairs):
+        pytest.fail("a foreground induction trial entered an active developmental episode")
+
+    monkeypatch.setattr(sequence_induction, "_try_to_develop_a_word", unexpected_probe)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(S.she_develops_herself, announced)
+        assert entered.wait(5)
+        try:
+            competing, _ = S.she_decides_to_develop("another", costs_now=10)
+            assert competing.action is None and competing.because == "refused"
+            assert sequence_induction._a_word_the_language_was_missing([]) is None
+        finally:
+            release.set()
+        assert pending.result(timeout=5)[0] is announced
+    assert executed == [(announced.action.name, "a_costly_family", 9_000)]
+
+
+def test_unavailable_requested_development_does_not_pick_another_action(a_choice_worth_making):
+    decision, outcome = S.she_decides_to_develop("family", costs_now=9_000, asked_for="absent")
+    assert decision.started_by == "asked" and decision.action is None and outcome is None

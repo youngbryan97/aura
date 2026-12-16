@@ -22,10 +22,9 @@ alongside what it did:
 * **why_it_counts** — a sentence, because a number with no claim attached
   cannot be disagreed with.
 
-Where the evidence is there, the gate records `judged itself` and the record
-carries the numbers. Where it is not, the change is recorded as `unmeasured`
-like any other unprobed keep, and :func:`claiming_without_showing` names the
-action. The opt-out stops being a way to be believed.
+The gate records a usable built-in measurement and its numbers. Claims that
+lack usable evidence are reported by :func:`claiming_without_showing` and
+must pass the general held-out gate before keeping a change.
 
 One of the four installs nothing at all — asking for an example produces a
 question and changes nothing about her, so there is no installed change for
@@ -37,6 +36,7 @@ honest one.
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from dataclasses import dataclass, field
 from typing import Any
@@ -74,7 +74,9 @@ class WhatItMeasured:
     @property
     def enough_to_be_believed(self) -> bool:
         """Whether this is evidence at all, before asking what it says."""
-        return bool(self.on) and bool(self.why_it_counts.strip())
+        return (bool(self.on) and all(name.strip() for name in self.on)
+                and math.isfinite(self.before) and math.isfinite(self.after)
+                and bool(self.why_it_counts.strip()))
 
     def __str__(self) -> str:
         return self.said
@@ -127,7 +129,7 @@ def the_evidence_in(said: Any) -> WhatItMeasured | None:
     return said if isinstance(said, WhatItMeasured) else None
 
 
-def note_a_claim(name: str, said: Any) -> str:
+def note_a_claim(name: str, said: Any, *, excluded: frozenset[str] = frozenset()) -> str:
     """Record what a self-judging action showed, and say how it was judged.
 
     Returns the verdict the gate should count: ``judged itself`` where the
@@ -137,7 +139,8 @@ def note_a_claim(name: str, said: Any) -> str:
     measured = the_evidence_in(said)
     if measured is not None:
         verdict = (
-            "judged itself" if measured.enough_to_be_believed else "unmeasured"
+            "judged itself" if measured.enough_to_be_believed and not excluded.intersection(measured.on)
+            else "unmeasured"
         )
         row: dict[str, Any] = {"verdict": verdict, **measured.to_dict()}
     elif isinstance(said, ChangesNothing):
@@ -154,7 +157,7 @@ def note_a_claim(name: str, said: Any) -> str:
         _CLAIMS[str(name)] = row
     if verdict == "unmeasured":
         logger.info(
-            "%s claims to judge itself and showed no measurement; counted as "
+            "%s claims to judge itself and supplied no admissible measurement; counted as "
             "unmeasured", name
         )
     return verdict

@@ -257,6 +257,16 @@ competencies faster or more reliably under equal budgets across held-out
 domains. Keep the scoring rule, held-out evaluator, and existing authority
 outside the process under test.
 
+The native developmental entry points now share one episode owner. A
+selection carries its diagnosed family and baseline cost through execution.
+A competing trial cannot replace its diagnosis or enter its rollback
+transaction. The diagnosed family and any declared fitting family stay out
+of the retained promotion probe. A staged proposal can enter the candidate
+registry. An applied change needs a usable measurement to stay installed.
+Generated operators and changes to the learning policy require the
+independent gate. A requested action that has become unavailable leaves
+the episode open.
+
 Freeze the language model and seal unfamiliar tasks before the first run.
 Compare the current runtime, development enabled, and development enabled
 with the acquired competency withheld. Record whether Aura independently

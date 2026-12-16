@@ -32,6 +32,9 @@ doing when the number says so.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -137,9 +140,24 @@ WHERE_A_TERM_CAN_GO: tuple[str, ...] = (
     "the proposer",
     "what a change is worth",
 )
+_DEVELOPMENT_POLICY_TARGETS = frozenset({"the order she tries them in", "the proposer", "what a change is worth"})
 
 
 WHAT_SHE_COULD_DO: dict[str, ADevelopmentalAction] = {}
+_EVALUATION_EXCLUSIONS: ContextVar[frozenset[str]] = ContextVar("developmental_fit_families", default=frozenset())
+
+
+def developmental_fit_families() -> frozenset[str]:
+    return _EVALUATION_EXCLUSIONS.get()
+
+
+@contextmanager
+def fitting_development_to(family: str) -> Iterator[None]:
+    token = _EVALUATION_EXCLUSIONS.set(developmental_fit_families() | {family})
+    try:
+        yield
+    finally:
+        _EVALUATION_EXCLUSIONS.reset(token)
 
 
 #: How each kept change was judged, counted since the process started.
@@ -173,9 +191,8 @@ def how_changes_were_judged() -> dict[str, Any]:
     should require E[capability | candidate] > E[capability | incumbent] under
     an evaluation the candidate was not optimised against. The generic layer
     did not require that — it kept anything that returned a sentence. It
-    requires it now wherever a probe can be built, and where one cannot it
-    says so instead of pretending, because a number that counts unmeasured
-    keeps is what closing the gap is measured against.
+    requires a measured result before retaining a change. Attempts without a
+    usable check are counted here as awaiting evidence.
     """
     kept = sum(
         HOW_CHANGES_WERE_JUDGED[one]
@@ -205,10 +222,7 @@ def how_changes_were_judged() -> dict[str, Any]:
 def _held_out_says_it_paid(name: str, before: Any, probe: Any) -> bool | None:
     """Did this change pay on families it was not chosen for?
 
-    None where no probe could be built, which is a different answer from no
-    and has to stay different: refusing every change nobody can measure would
-    stop development on any faculty without a probe, and calling it evidence
-    would be a lie.
+    None means there is no usable measurement of the change.
     """
     if not probe:
         return None
@@ -242,10 +256,9 @@ def _and_takes_itself_back(
     Now a held-out probe is taken before and after, and a change that does not
     pay on families it was not chosen for is put back exactly.
 
-    Where no probe can be built the change is kept and counted as unmeasured.
-    That is not a gate, and it is not pretending to be one — refusing every
-    change nobody can measure would stop development on any faculty without a
-    probe, so what happens instead is that the number is visible.
+    A proposal can be staged with no changes beyond the candidate registry.
+    An applied change without a usable measurement is rolled back and
+    recorded as awaiting evidence.
 
     And the wrapper says which of the three happened. It returned None for a
     change that never ran AND for one that ran, changed something and was
@@ -262,6 +275,9 @@ def _and_takes_itself_back(
         acted.last_outcome = "declined"
         from core.cognition.what_she_can_take_back import only_if_it_pays
 
+        excluded = developmental_fit_families()
+        if target_family:
+            excluded = excluded | {target_family}
         before, probe = _how_things_stand(exclude_family=target_family) if target_family else _how_things_stand()
         with only_if_it_pays(name) as trial:
             said = do_it(*args, **kwargs)
@@ -303,7 +319,7 @@ def _and_takes_itself_back(
                     the_evidence_in,
                 )
 
-                verdict = note_a_claim(name, said)
+                verdict = note_a_claim(name, said, excluded=excluded)
                 measured = the_evidence_in(said)
                 if measured is not None and not measured.paid:
                     HOW_CHANGES_WERE_JUDGED["did not pay"] += 1
@@ -314,12 +330,17 @@ def _and_takes_itself_back(
                         name, ", ".join(measured.on), measured.before, measured.after,
                     )
                     return None
-                HOW_CHANGES_WERE_JUDGED[verdict] += 1
-                acted.last_outcome = str(verdict)
-                trial.keep(str(said))
-                return said
+                if verdict != "unmeasured":
+                    if verdict == "changes nothing" and trial.before.what_changed():
+                        HOW_CHANGES_WERE_JUDGED["awaiting evidence"] += 1
+                        acted.last_outcome = "awaiting evidence"
+                        return None
+                    HOW_CHANGES_WERE_JUDGED[verdict] += 1
+                    acted.last_outcome = verdict
+                    trial.keep(str(said))
+                    return said
             paid = _held_out_says_it_paid(name, before, probe)
-            if paid is None and target_family is not None:
+            if paid is None:
                 HOW_CHANGES_WERE_JUDGED["awaiting evidence"] += 1
                 acted.last_outcome = "awaiting evidence"
                 return None
@@ -331,7 +352,7 @@ def _and_takes_itself_back(
                     "putting it back", name
                 )
                 return None
-            outcome = "held out" if paid else "unmeasured"
+            outcome = "held out"
             HOW_CHANGES_WERE_JUDGED[outcome] += 1
             acted.last_outcome = outcome
             trial.keep(str(said))
@@ -384,6 +405,8 @@ def what_she_could_do(
     """Put an action in the registry. The one call, for hers and for ours."""
     if over not in WHERE_A_TERM_CAN_GO:
         raise ValueError(f"a term cannot go to {over!r}")
+    if judges_itself and (hers or over in _DEVELOPMENT_POLICY_TARGETS):
+        raise ValueError("a generated operator or a change to the learning policy needs the independent gate")
     made = ADevelopmentalAction(
         name=str(name),
         over=over,
@@ -418,7 +441,7 @@ def the_actions_she_has(
     return tuple(
         one
         for one in WHAT_SHE_COULD_DO.values()
-        if with_a_case or not one.needs_a_case
+        if one.status != "retired" and (with_a_case or not one.needs_a_case)
     )
 
 

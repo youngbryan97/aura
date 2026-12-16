@@ -899,6 +899,8 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
                 what_is_worth_doing_now,
             )
             from core.cognition.the_record_of_her_own_work import the_record
+            from core.cognition.what_a_change_measured_about_itself import ChangesNothing
+            from core.cognition.what_she_could_do_next import DevelopmentalProposal
         except ImportError:
             # not a failure: with no record of her own work there is no
             # development to decide on, and the caller does without.
@@ -965,7 +967,7 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
                 severity="info",
             )
             return True
-        if came_of_it:
+        if came_of_it and not isinstance(came_of_it, (DevelopmentalProposal, ChangesNothing)):
             self._queue_visible_update(
                 f"I changed how I think: {came_of_it}. Nobody asked me to; the "
                 "record of what my own work has been costing did."

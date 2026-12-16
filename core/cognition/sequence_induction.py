@@ -158,6 +158,20 @@ def _she_may_improve_a_working_answer(
     family: str,
     walked: int,
 ) -> str | None:
+    """Let a working case request a measured improvement under the shared owner."""
+    from core.cognition.she_decides_to_develop import own_developmental_episode
+    from core.cognition.what_she_could_do_next import fitting_development_to
+
+    with own_developmental_episode() as admitted:
+        if not admitted:
+            return None
+        with fitting_development_to(family):
+            return _try_improving_a_working_answer(pairs, family, walked)
+
+
+def _try_improving_a_working_answer(
+    pairs: Sequence[tuple[Sequence[Any], Sequence[Any]]], family: str, walked: int,
+) -> str | None:
     """Develop something that already works, because it costs too much.
 
     The whole point of the experiment this serves. A ladder driven by failure
@@ -819,6 +833,16 @@ def _what_family_this_is(
 def _a_word_the_language_was_missing(
     pairs: Sequence[tuple[Sequence[Any], Sequence[Any]]],
 ) -> str | None:
+    """Try development for this case under the shared episode owner."""
+    from core.cognition.she_decides_to_develop import own_developmental_episode
+
+    with own_developmental_episode() as admitted:
+        return _try_to_develop_a_word(pairs) if admitted else None
+
+
+def _try_to_develop_a_word(
+    pairs: Sequence[tuple[Sequence[Any], Sequence[Any]]],
+) -> str | None:
     """Decide what to do about a language that could not say this, and do it.
 
     This used to be a ladder: eight rungs, each running because the one above
@@ -844,7 +868,9 @@ def _a_word_the_language_was_missing(
     )
     from core.cognition.she_decides_to_develop import what_to_do_next
     from core.cognition.the_record_of_her_own_work import note_an_episode
-    from core.cognition.what_she_could_do_next import DevelopmentalProposal, the_actions_she_has
+    from core.cognition.what_she_could_do_next import (
+        DevelopmentalProposal, fitting_development_to, the_actions_she_has,
+    )
 
     _register_what_she_could_do()
     def sayable() -> bool:
@@ -872,18 +898,12 @@ def _a_word_the_language_was_missing(
             logger.info("she is not developing: %s", decided.grounds)
             note_an_episode(family, route=None, walked=costs_now, about=pairs)
             return None
-        from core.cognition.she_decides_to_develop import (
-            _ALREADY_DECIDING,  # noqa: PLC2701
-        )
-
-        _ALREADY_DECIDING[0] = True
         try:
-            said = decided.action.do_it(situation)
+            with fitting_development_to(family):
+                said = decided.action.do_it(situation)
         except Exception:  # noqa: BLE001 - a failed action is a result
             logger.info("%s raised", decided.action.name, exc_info=True)
             said = None
-        finally:
-            _ALREADY_DECIDING[0] = False
         if isinstance(said, DevelopmentalProposal):
             left = [one for one in left if one.name != decided.action.name]
             if said.action.target_family == family:

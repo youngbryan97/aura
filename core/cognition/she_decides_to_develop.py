@@ -42,6 +42,8 @@ from __future__ import annotations
 import logging
 import statistics
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Callable, Sequence
 
@@ -74,10 +76,13 @@ from core.cognition.what_she_expects_of_herself import (
 )
 from core.cognition.what_she_could_do_next import (
     ADevelopmentalAction,
+    WHAT_SHE_COULD_DO,
+    fitting_development_to,
     note_what_it_did,
     the_actions_she_has,
     what_it_has_done,
 )
+from core.runtime.lockdep import checked_lock
 
 __all__ = [
     "Decision",
@@ -91,6 +96,7 @@ __all__ = [
     "what_to_do_next",
     "who_started_it",
     "why_each_one",
+    "own_developmental_episode",
 ]
 
 logger = logging.getLogger("Aura.SheDecidesToDevelop")
@@ -125,6 +131,8 @@ class Decision:
     started_by: str = "she"
     #: Every action she considered, priced, worst last.
     considered: tuple[tuple[str, WhatItIsWorth], ...] = ()
+    family: str = "herself"
+    costs_now: int | None = None
 
     def describes(self) -> str:
         named = self.action.name if self.action else "nothing"
@@ -146,7 +154,28 @@ _TRACE: list[Stage] = []
 #: One episode at a time. What is refused here is a re-entry and not an
 #: opportunity: the outer episode is still running and will record what came of
 #: it, so nothing is lost by declining to start a second inside it.
-_ALREADY_DECIDING = [False]
+_DEVELOPMENT_ACTIVE = False
+_DEVELOPMENT_ADMISSION = checked_lock("cognition.development_admission")
+
+
+@contextmanager
+def own_developmental_episode() -> Iterator[bool]:
+    """Claim one episode without holding a lock during evaluation or installation."""
+    global _DEVELOPMENT_ACTIVE
+    with _DEVELOPMENT_ADMISSION:
+        admitted = not _DEVELOPMENT_ACTIVE
+        if admitted:
+            _DEVELOPMENT_ACTIVE = True
+    try:
+        yield admitted
+    finally:
+        if admitted:
+            with _DEVELOPMENT_ADMISSION:
+                _DEVELOPMENT_ACTIVE = False
+
+
+def _occupied() -> Decision:
+    return Decision(None, None, "refused", "a developmental episode is already running")
 
 
 def the_trace() -> tuple[Stage, ...]:
@@ -155,7 +184,6 @@ def the_trace() -> tuple[Stage, ...]:
 
 def forget_the_trace() -> None:
     _TRACE.clear()
-    _ALREADY_DECIDING[0] = False
 
 
 def _note(what: str, started_by: str, about: str = "") -> Stage:
@@ -263,7 +291,11 @@ def what_to_do_next(
                 because="chosen",
                 grounds=f"a caller named {asked_for}",
                 started_by="asked",
+                family=family, costs_now=costs_now,
             )
+        _note("refusal", "asked", "the requested developmental action is unavailable")
+        return Decision(None, None, "refused", "the requested developmental action is unavailable",
+                        started_by="asked", family=family, costs_now=costs_now)
     if not actions:
         _note("refusal", "she", "there is nothing she could do")
         return Decision(
@@ -322,6 +354,7 @@ def what_to_do_next(
             because="chosen",
             grounds=f"worth {best[1].describes()} against a ceiling of {ceiling:,}",
             considered=considered,
+            family=family, costs_now=costs_now,
         )
 
     # What an action with no history is worth is not knowable, so what is
@@ -374,6 +407,7 @@ def what_to_do_next(
                     )
                 ),
                 considered=considered,
+                family=family, costs_now=costs_now,
             )
 
     _note("refusal", "she", f"nothing clears {ceiling:,}")
@@ -405,6 +439,7 @@ def _carry_it_out(
     The action applies its success check inside its transaction. Record the
     disposition after the state it describes has settled.
     """
+    from core.cognition.what_a_change_measured_about_itself import ChangesNothing
     from core.cognition.what_she_can_take_back import as_it_stands
     from core.cognition.what_she_could_do_next import DevelopmentalProposal
 
@@ -414,14 +449,12 @@ def _carry_it_out(
     # was empty, put_it_back returned None every time, and the promotion
     # module's claim that anything can go back was false of everything.
     stood = as_it_stands()
-    _ALREADY_DECIDING[0] = True
     try:
-        came_of_it = decided.action.do_it(situation)
+        with fitting_development_to(family):
+            came_of_it = decided.action.do_it(situation)
     except Exception as exc:  # noqa: BLE001 - a failed action is a result
         logger.info("%s raised: %s", decided.action.name, exc)
         came_of_it = None
-    finally:
-        _ALREADY_DECIDING[0] = False
     _note(
         "evaluation",
         started_by,
@@ -429,6 +462,9 @@ def _carry_it_out(
     )
     if isinstance(came_of_it, DevelopmentalProposal):
         _note("proposal", started_by, str(came_of_it))
+        return came_of_it
+    if isinstance(came_of_it, ChangesNothing):
+        _note("observation needed", started_by, str(came_of_it))
         return came_of_it
     if came_of_it:
         _note("installation", started_by, decided.action.kind)
@@ -472,21 +508,18 @@ def she_decides_to_develop(
     asked_for: str | None = None,
 ) -> tuple[Decision, Any]:
     """Choose, do it, and write down what happened. The whole episode."""
-    decided = what_to_do_next(
-        family, costs_now=costs_now, asked_for=asked_for
-    )
-    if decided.action is None:
-        note_an_episode(family, route=None, walked=0, admitted=None)
-        return decided, None
-    came_of_it = _carry_it_out(
-        decided,
-        family=family,
-        costs_now=costs_now,
-        situation=situation,
-        started_by=decided.started_by,
-        asked_for=asked_for,
-    )
-    return decided, came_of_it
+    with own_developmental_episode() as admitted:
+        if not admitted:
+            return _occupied(), None
+        decided = what_to_do_next(family, costs_now=costs_now, asked_for=asked_for)
+        if decided.action is None:
+            note_an_episode(family, route=None, walked=0, admitted=None)
+            return decided, None
+        came_of_it = _carry_it_out(
+            decided, family=family, costs_now=costs_now, situation=situation,
+            started_by=decided.started_by, asked_for=asked_for,
+        )
+        return decided, came_of_it
 
 
 def why_each_one(decided: Decision) -> list[str]:
@@ -567,32 +600,20 @@ def she_develops_herself(
     development. A failure here is evidence, and the next choice is made with
     it.
     """
-    if _ALREADY_DECIDING[0]:
-        return (
-            Decision(
-                action=None,
-                worth=None,
-                because="refused",
-                grounds="an episode is already running; one at a time",
-            ),
-            None,
-        )
-    # A caller that already asked what was worth doing passes it in. The idle
-    # loop asked, told the user "I decided to X", and then called this, which
-    # asked again — and the draw is a draw, so the second answer differed from
-    # the announced one in about four episodes out of five. She said one thing
-    # and did another, and the first decision was thrown away into `_again`.
-    if decided is None:
-        decided = what_is_worth_doing_now()
-    if decided.action is None:
-        return decided, None
-    family = next(
-        (one.about.split(" costs")[0] for one in reversed(_TRACE)
-         if one.what == "diagnosis" and " costs" in one.about),
-        "herself",
-    )
-    each_costs = decided.worth.cost if decided.worth else 0
-    came_of_it = _carry_it_out(
-        decided, family=family, costs_now=each_costs, started_by="she"
-    )
-    return decided, came_of_it
+    with own_developmental_episode() as admitted:
+        if not admitted:
+            return _occupied(), None
+        if decided is None:
+            decided = what_is_worth_doing_now()
+        if decided.action is None:
+            return decided, None
+        if (WHAT_SHE_COULD_DO.get(decided.action.name) is not decided.action or decided.action.status == "retired"
+                or decided.action.needs_a_case):
+            refused = Decision(None, None, "refused", "the selected action is no longer available for this episode",
+                               started_by=decided.started_by, family=decided.family, costs_now=decided.costs_now)
+            _note("refusal", refused.started_by, refused.grounds)
+            return refused, None
+        costs_now = decided.costs_now if decided.costs_now is not None else (decided.worth.cost if decided.worth else 0)
+        came_of_it = _carry_it_out(decided, family=decided.family, costs_now=costs_now,
+                                   started_by=decided.started_by)
+        return decided, came_of_it

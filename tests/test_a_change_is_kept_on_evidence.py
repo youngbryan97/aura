@@ -84,27 +84,40 @@ def test_a_change_that_pays_is_kept():
     assert "a_word_from_one that pays" in WHERE_FROM
 
 
-def test_a_change_nobody_can_measure_is_kept_and_counted():
-    """Not a gate, and not pretending to be one. The number is the point."""
-    before = HOW_CHANGES_WERE_JUDGED["unmeasured"]
+def test_a_change_awaiting_measurement_is_rolled_back_and_counted():
+    before = HOW_CHANGES_WERE_JUDGED["awaiting evidence"]
     action = _an_action("one nobody can measure")
     with _probe_says(None):
         said = action.do_it(None)
-    assert said is not None
-    assert HOW_CHANGES_WERE_JUDGED["unmeasured"] == before + 1
+    assert said is None
+    assert "a_word_from_one nobody can measure" not in WHERE_FROM
+    assert HOW_CHANGES_WERE_JUDGED["awaiting evidence"] == before + 1
 
 
-def test_an_action_that_judges_itself_is_not_judged_twice():
-    """Its own held-out test already returned None where it did not pay."""
-    action = _an_action("one that judges itself", judges_itself=True)
+def test_an_action_without_a_measurement_still_needs_the_held_out_gate():
+    action = _an_action("one that claims to judge itself", judges_itself=True)
     calls: list[int] = []
     with patch(
         "core.cognition.what_she_could_do_next._held_out_says_it_paid",
         lambda *a: calls.append(1) or False,
     ):
         said = action.do_it(None)
-    assert said is not None, "a self-judging action was overruled by the gate"
-    assert not calls, "the generic gate ran a probe the action had already run"
+    assert said is None
+    assert calls == [1]
+    assert "a_word_from_one that claims to judge itself" not in WHERE_FROM
+
+
+def test_an_action_cannot_keep_a_mutation_by_calling_it_a_question():
+    from core.cognition.what_a_change_measured_about_itself import changes_nothing
+
+    def make_change(*_args):
+        WHERE_FROM["a_word_from_uncaught_change"] = lambda a, b: a
+        return changes_nothing("asked for a sample")
+
+    action = what_she_could_do("a false no-op", over="the words", kind="a test",
+                              do_it=make_change, judges_itself=True)
+    assert action.do_it(None) is None
+    assert "a_word_from_uncaught_change" not in WHERE_FROM
 
 
 def test_declining_is_counted_apart_from_failing_the_gate():

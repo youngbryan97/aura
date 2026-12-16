@@ -63,6 +63,13 @@ def test_evidence_with_no_families_is_not_evidence() -> None:
     assert note_a_claim("c", empty) == "unmeasured"
 
 
+def test_fitted_families_and_nonfinite_scores_are_excluded_from_change_evidence() -> None:
+    fitted = WhatItMeasured(said="did it", on=("fitted case",), before=0, after=1, why_it_counts="trial")
+    assert note_a_claim("fitted", fitted, excluded=frozenset({"fitted case"})) == "unmeasured"
+    unbounded = WhatItMeasured(said="did it", on=("new case",), before=0, after=float("inf"), why_it_counts="trial")
+    assert note_a_claim("nonfinite", unbounded) == "unmeasured"
+
+
 def test_an_action_that_installs_nothing_says_so_rather_than_judging_itself() -> None:
     """Three real claims hide behind one honest one once they share a flag."""
     assert note_a_claim("d", changes_nothing("asked a question")) == "changes nothing"
@@ -86,7 +93,8 @@ def test_a_self_judged_change_that_did_not_pay_is_put_back() -> None:
     assert HOW_CHANGES_WERE_JUDGED["did not pay"] == 1
 
 
-def test_the_gate_counts_each_of_the_four_endings_apart() -> None:
+def test_the_gate_counts_each_of_the_four_endings_apart(monkeypatch) -> None:
+    monkeypatch.setattr("core.cognition.what_she_could_do_next._held_out_says_it_paid", lambda *_: None)
     _an_action("shows working", WhatItMeasured(
         said="w", on=("f1",), before=0.1, after=0.9, why_it_counts="held out")
     ).do_it(None)
@@ -96,16 +104,18 @@ def test_the_gate_counts_each_of_the_four_endings_apart() -> None:
 
     counted = how_changes_were_judged()["counts"]
     assert counted["judged itself"] == 1
-    assert counted["unmeasured"] == 1
+    assert counted["awaiting evidence"] == 1
+    assert counted["unmeasured"] == 0
     assert counted["changes nothing"] == 1
     assert counted["declined"] == 1
 
 
-def test_the_report_names_who_is_claiming_without_showing() -> None:
+def test_the_report_names_who_is_claiming_without_showing(monkeypatch) -> None:
+    monkeypatch.setattr("core.cognition.what_she_could_do_next._held_out_says_it_paid", lambda *_: None)
     _an_action("shows nothing", "a sentence").do_it(None)
     said = how_changes_were_judged()
     assert said["claiming_without_showing"] == ["shows nothing"]
-    assert said["kept_without_evidence"] == 1
+    assert said["kept_without_evidence"] == 0
 
 
 def test_the_evidence_reader_only_reads_evidence() -> None:

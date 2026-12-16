@@ -291,7 +291,7 @@ def test_every_destination_is_something_that_holds_a_term():
     assert "what a change is worth" in WHERE_A_TERM_CAN_GO
 
 
-def test_an_action_she_wrote_needs_no_edit_to_be_admitted():
+def test_an_action_she_wrote_needs_no_edit_to_be_admitted(monkeypatch):
     from core.cognition.the_floor_she_stands_on import L, N, QUOTE, build
     from core.cognition.the_order_she_tries_them_in import (
         THE_ORDER,
@@ -309,6 +309,7 @@ def test_an_action_she_wrote_needs_no_edit_to_be_admitted():
     )
     assert made.hers
     assert made.name in WHAT_SHE_COULD_DO
+    monkeypatch.setattr("core.cognition.what_she_could_do_next._held_out_says_it_paid", lambda *_: True)
     try:
         made.do_it(None)
         assert the_order_she_uses() is not THE_ORDER
@@ -369,8 +370,9 @@ def test_the_budget_comes_from_the_family_not_from_a_constant():
     assert what_it_may_spend("never seen", costs_now=100) == 100
 
 
-def test_a_named_action_is_recorded_as_asked_for_not_as_hers():
+def test_a_named_action_is_recorded_as_asked_for_not_as_hers(monkeypatch):
     a_cheap_one()
+    monkeypatch.setattr("core.cognition.what_she_could_do_next._held_out_says_it_paid", lambda *_: True)
     decided, came = she_decides_to_develop(
         "f", costs_now=1000, asked_for="a new word"
     )
@@ -379,8 +381,9 @@ def test_a_named_action_is_recorded_as_asked_for_not_as_hers():
     assert who_started_it("trigger") == {"asked": 1}
 
 
-def test_a_choice_she_made_is_recorded_as_hers():
+def test_a_choice_she_made_is_recorded_as_hers(monkeypatch):
     a_cheap_one()
+    monkeypatch.setattr("core.cognition.what_she_could_do_next._held_out_says_it_paid", lambda *_: True)
     decided, came = she_decides_to_develop("f", costs_now=1000)
     assert decided.started_by == "she"
     assert who_started_it("trigger") == {"she": 1}

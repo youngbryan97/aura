@@ -53,8 +53,10 @@ logger = logging.getLogger("Aura.WhatSheDoesAboutHerself")
 
 def _probe(than: str = "") -> list[tuple[str, tuple]]:
     from core.cognition.the_record_of_her_own_work import other_families
+    from core.cognition.what_she_could_do_next import developmental_fit_families
 
-    return other_families(than=than)
+    excluded = developmental_fit_families()
+    return [row for row in other_families(than=than) if row[0] not in excluded]
 
 
 def _costs(cases: Sequence[Any]) -> int:
