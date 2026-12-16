@@ -387,8 +387,20 @@ async def test_explicit_followup_binds_to_the_attachment_of_a_delivered_exchange
     # Read through the persisted transcript after losing the process-local log.
     monkeypatch.setattr(chat_memory_state, "_conversation_log", [])
     query = "What does Cedar inventory.csv say about the benches?"
+    from core.runtime.what_this_turn_asks import Asked
+    from core.understanding import requests_of_her
+
+    class LegacyFiles:
+        def given(self, _session_id):
+            pytest.fail("An unresolved named document must not substitute the last file.")
+
+    monkeypatch.setattr(requests_of_her, "get_requests_of_her", LegacyFiles)
     with bind_shared_past_scope(SharedPastScope("workshop", "alice", "owner")):
+        asked = Asked("Read the missing document.", "document_read", "act")
+        assert not await chat_what_is_asked.files_meant(asked, "workshop", [], typed="Read Missing Notes.pdf.")
         assert await chat_what_is_asked.files_meant(None, "workshop", [], typed=query) == [one["id"]]
+        renamed = "What does Cedar inventory.csv.bak say about the benches?"
+        assert not await chat_what_is_asked.files_meant(asked, "workshop", [], typed=renamed)
         ambiguous = "What do Cedar inventory.csv and Lake inventory.csv say?"
         assert not await chat_what_is_asked.files_meant(None, "workshop", [], typed=ambiguous)
         assert not await chat_what_is_asked.files_meant(None, "workshop", [], typed="I noticed Cedar inventory.csv.")

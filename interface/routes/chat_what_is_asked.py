@@ -27,7 +27,7 @@ __all__ = ["OF_HERSELF", "REMEMBERED", "begin_reading_what_is_asked", "begin_wha
 READ_WITHIN_S = 12.0
 #: How many exchanges before the turn it is read beside.
 BESIDE = 1
-_FILENAME_LITERAL = re.compile(r"\.[A-Za-z][A-Za-z0-9]{0,15}(?![\w.])")
+_FILENAME_LITERAL = re.compile(r"\.[A-Za-z][A-Za-z0-9]{0,15}(?!\w|\.\w)")
 
 
 def her_client() -> Any:
@@ -97,8 +97,7 @@ async def files_meant(
         return given
     if typed and _FILENAME_LITERAL.search(typed):
         matched = await _named_delivered_files(typed, session_id)
-        if matched:
-            return matched if len(matched) == 1 else []
+        return matched if len(matched) == 1 else []
     if asked is not None and asked.acts and asked.effect == "document_read":
         from core.understanding.requests_of_her import get_requests_of_her
 
@@ -129,7 +128,7 @@ async def _named_delivered_files(typed: str, session_id: str) -> list[str]:
             if note is None or not isinstance(name := note.get("name"), str):
                 continue
             label = " ".join(name.casefold().split())
-            if len(label) > 3 and re.search(rf"(?<![\w./]){re.escape(label)}(?![\w/])", folded):
+            if len(label) > 3 and re.search(rf"(?<![\w./]){re.escape(label)}(?![\w/]|\.\w)", folded):
                 matches.append(identity)
         return matches
 

@@ -101,9 +101,6 @@ async def _work_observed_native_problem(
 async def run_explicit_native_problem(said: str) -> JSONResponse | None:
     """Deliver a whole typed problem through the same checked path as a source read."""
     from core.conversation.our_shared_past import current_shared_past_scope
-    from core.verify.turn_receipt import record_response_path
-    from interface.routes import chat_preflight
-    from interface.routes.chat_http_shapes import observed_capability_response
     from interface.routes.chat_inquiry_clarification import _active_owner
 
     if not said.lstrip().startswith("{") or not _active_owner(said):
@@ -116,9 +113,7 @@ async def run_explicit_native_problem(said: str) -> JSONResponse | None:
     )
     if result is None:
         return None
-    record_response_path(result.status, model_generation=False)
-    await chat_preflight._log_exchange(said, result.text, session_id=scope.session_id, record_experience=False)
-    return observed_capability_response(said, result.text, status=result.status, complete=result.complete)
+    return await _deliver_source_computation(said, result, "the supplied problem", scope.session_id)
 
 
 async def run_attached_native_problem(said: str, supplied: list[str]) -> JSONResponse | None:
@@ -131,9 +126,6 @@ async def run_attached_native_problem(said: str, supplied: list[str]) -> JSONRes
     from core.runtime.chat_delivery_journal import canonical_request_hash
     from core.runtime.executors import run_blocking_io, run_interactive_cpu
     from core.runtime.turn_outcome import current_turn
-    from core.verify.turn_receipt import record_response_path
-    from interface.routes import chat_preflight
-    from interface.routes.chat_http_shapes import observed_capability_response
     from interface.routes.chat_inquiry_clarification import _active_owner
 
     if len(supplied) != 1 or not (identities := attachment_ids(supplied)) or not _active_owner(said):
@@ -189,9 +181,7 @@ async def run_attached_native_problem(said: str, supplied: list[str]) -> JSONRes
     if question_at is not None:
         _record_source_computation_for_question(said, producer, "attachment", question_at, result)
         return None
-    record_response_path(result.status, model_generation=False)
-    await chat_preflight._log_exchange(said, result.text, session_id=scope.session_id, record_experience=False)
-    return observed_capability_response(said, result.text, status=result.status, complete=result.complete)
+    return await _deliver_source_computation(said, result, "the attached file", scope.session_id)
 
 
 def question_after_source_computation(said: str) -> str:
@@ -222,12 +212,10 @@ async def run_bound_source_computation(
     from core.runtime.the_turn_clock import time_for_supporting_read
     from core.runtime.turn_outcome import current_turn
     from core.skills.http_request import HttpRequestSkill
-    from core.verify.turn_receipt import record_response_path
-    from interface.routes import chat_preflight
     from interface.routes.chat_bound_operation import execute_bound_operation
     from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
     from interface.routes.chat_file_binding import execute_bound_file_operation
-    from interface.routes.chat_http_shapes import OperationOutput, observed_capability_response
+    from interface.routes.chat_http_shapes import OperationOutput
     from interface.routes.chat_inquiry_clarification import _active_owner
 
     scope, custody, turn = current_shared_past_scope(), current_turn_evidence_custody(), current_turn()
@@ -331,9 +319,33 @@ async def run_bound_source_computation(
     if question_at is not None:
         _record_source_computation_for_question(said, said[:question_at].strip(), medium, question_at, output)
         return None
+    source = "the observed HTTP response" if is_http else "the file that was read"
+    return await _deliver_source_computation(said, output, source, scope.session_id)
+
+
+async def _deliver_source_computation(
+    said: str, output: OperationOutput, source: str, session_id: str,
+) -> JSONResponse:
+    """Keep the observed input and checked result with the exact delivered answer."""
+    from core.conversation.answer_provenance import answer_provenance_from_turn
+    from core.conversation.supporting_evidence import record_supporting_reply_evidence
+    from core.verify.turn_receipt import record_response_path
+    from interface.routes import chat_preflight
+    from interface.routes.chat_http_shapes import observed_capability_response
+
+    if output.complete and output.computation_evidence:
+        record_supporting_reply_evidence(
+            said, producer="native computation", source=said, observed=output.text,
+            scope=f"The calculation uses {source} as its input.", evidence_roots=output.computation_evidence,
+        )
+    provenance = answer_provenance_from_turn(output.text, response_path=output.status, model_native_inference=False)
+    await chat_preflight._log_exchange(
+        said, output.text, session_id=session_id, record_experience=False,
+        exchange_metadata={"answer_provenance": provenance.to_dict()},
+    )
     record_response_path(output.status, model_generation=False)
-    await chat_preflight._log_exchange(said, output.text, session_id=scope.session_id, record_experience=False)
-    return observed_capability_response(said, output.text, status=output.status, complete=output.complete, approval=output.approval)
+    return observed_capability_response(said, output.text, status=output.status,
+                                        complete=output.complete, approval=output.approval)
 
 
 def _record_source_computation_for_question(
