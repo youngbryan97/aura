@@ -720,6 +720,35 @@ def test_a_request_carries_her_senses_and_a_telling_carries_nothing(record, monk
     assert taking.of_this_turn(told) == ""
 
 
+def test_a_shared_activity_only_grounds_the_chat_that_opened_it(record, monkeypatch):
+    import asyncio
+
+    from core.conversation.session_scope import conversation_session_scope
+    from core.together import taking_it_up
+
+    taking = TakingItUp(record=record, together=Together())
+    _senses_and_screen(monkeypatch, taking_it_up)
+    question = "The herons were beautiful."
+
+    async def converse():
+        with conversation_session_scope("film"):
+            held = taking._withs().begin(INES, FILM)
+            await taking.take_what_it_needs(taking.read(question, who=INES))
+            assert taking_it_up.SCREEN_HEADER in taking.of_this_turn(question)
+        original_turns = len(held.turns)
+        with conversation_session_scope("unrelated"):
+            await taking.take_what_it_needs(taking.read(question, who=INES))
+            assert taking.of_this_turn(question) == ""
+            taking.she_said("It was lovely", who=INES)
+        assert len(held.turns) == original_turns
+        with conversation_session_scope("film"):
+            followup = "The birds stayed still."
+            await taking.take_what_it_needs(taking.read(followup, who=INES))
+            assert taking_it_up.SCREEN_HEADER in taking.of_this_turn(followup)
+
+    asyncio.run(converse())
+
+
 def test_what_the_screen_shows_moves_the_withs_field_by_how_much_it_changed(record, monkeypatch):
     from core.together.taking_it_up import _how_much_changed
 
@@ -790,9 +819,9 @@ def _watching_with_ines(monkeypatch, *, said_since=True, interest_of=0.9):
     event_loop_thread = threading.get_ident()
 
     class Store:
-        def get_session_history(self, session, *, limit, principal_id, principal_surface, include_work_notices):
+        def get_session_history(self, session, *, limit, principal_id, principal_surface, include_work_notices, for_recall):
             assert session == "watching-session" and principal_id == "ines"
-            assert principal_surface == "owner" and include_work_notices is False
+            assert principal_surface == "owner" and include_work_notices is False and for_recall is True
             assert threading.get_ident() != event_loop_thread
             return stored[:limit]
 
@@ -833,6 +862,17 @@ def test_in_a_lull_she_says_something_about_what_they_are_watching(monkeypatch):
     # The field moved, and her remark is a turn of the with that waits to be taken up.
     assert held.in_view(later).what == "A heron stands in the shallows"
     assert held.turns[-1].by == HER and held.remarks == 7
+
+
+def test_a_remark_from_a_different_activity_does_not_read_the_current_desk_chat(monkeypatch):
+    import asyncio
+
+    from core.together import remarks
+
+    held, asked = _watching_with_ines(monkeypatch)
+    held.session_id = "other-session"
+    assert asyncio.run(remarks._her_remark(held, "A bird is on the screen.", "Safari")) == ""
+    assert asked == []
 
 
 

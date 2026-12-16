@@ -1481,6 +1481,13 @@ the chat moves on or after a restart. The transcript checks the owner,
 session, exchange, and Work identity before appending it. The same saved
 attempt restores the same notice once, with no effect on subsequent dialogue.
 
+The shared-activity handler uses the conversation that opened the activity
+when it reads or updates the shared screen. Two conversations with the same
+person keep their readings separate. When the desk moves to another
+conversation, a remark for the old activity cannot read the new one.
+Tests exercise the screen handoff, speech history, and the return to the
+conversation that opened the activity.
+
 ### Loom owner-ingress assessment, 11 December 2026
 
 The [fixture](../tests/fixtures/binder_ingress_loom_seal_20261211.json) was

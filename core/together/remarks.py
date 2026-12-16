@@ -108,6 +108,14 @@ def _what_was_said_since(began: float) -> list[dict[str, str]]:
 async def _her_remark(held: With, capture: str, source: str) -> str:
     from core.utils.injected_blocks import RUNTIME_EVIDENCE_ROLE, stamp_grounding
 
+    if held.session_id:
+        from core.conversation.sitting import desk_context
+
+        scope = desk_context()
+        conversation = scope.conversation if scope is not None else None
+        if (conversation is None or conversation.session_id != held.session_id
+                or f"person:{conversation.principal}" != held.who):
+            return ""
     messages = await asyncio.to_thread(_what_was_said_since, held.began)
     screen = "\n".join(part for part in (source, capture[:SCREEN_CHARS]) if part)
     if any(message["role"] == "user" for message in messages):

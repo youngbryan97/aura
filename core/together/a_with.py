@@ -136,6 +136,7 @@ class With:
     _waiting: Turn | None = None
     #: The words of the last screen reading the with saw, to measure change by.
     _screen_words: set[str] | None = None
+    session_id: str = ""
 
     @property
     def open(self) -> bool:
@@ -357,17 +358,22 @@ class Together:
 
     def begin(self, who: str, what: str, *, proposed_by: str = THEM, at: float | None = None) -> With:
         """She and `who` are doing `what` together from now. One with per party."""
+        from core.conversation.session_scope import current_conversation_session
+
         at = time.time() if at is None else at
+        session_id = current_conversation_session()
         left = None
         with self._lock:
             held = self._withs.get(who)
             if held is not None and held.open:
-                if held.what == what:
+                if held.what == what and held.session_id == session_id:
                     return held
                 held.leave(HER, at)
                 self._past.append(held)
                 left = held
-            new = self._withs[who] = With(who=who, what=what, proposed_by=proposed_by, began=at)
+            new = self._withs[who] = With(
+                who=who, what=what, proposed_by=proposed_by, began=at, session_id=session_id,
+            )
         if left is not None:
             # A with she left for another goes on her record as one ended does; it went nowhere before.
             _on_her_record(left)

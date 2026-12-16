@@ -12,7 +12,7 @@ from contextvars import ContextVar
 from typing import Any
 
 from core.runtime.errors import record_degradation
-from core.together.a_with import HER, THEM, Together, get_together
+from core.together.a_with import HER, THEM, Together, With, get_together
 from core.together.her_answer import her_answer
 
 logger = logging.getLogger("Aura.Together")
@@ -46,6 +46,12 @@ class TakingItUp:
             self._together = get_together()
         return self._together
 
+    def _activity_for_turn(self, who: str) -> With | None:
+        from core.conversation.session_scope import current_conversation_session
+
+        held = self._withs().current(who) if who else None
+        return held if held is not None and held.session_id == current_conversation_session() else None
+
     def read(self, said: str, *, who: str, at: float | None = None) -> dict[str, Any]:
         """Read the utterance and record speaking in any activity already under way."""
         from core.language.what_she_is_asked_to_do import (
@@ -68,7 +74,7 @@ class TakingItUp:
         kind = "join" if participation else "do" if acts else "ask" if questions else ""
         record = self._her_record()
         about = [f"topic:{subject.title}" for subject in record.about.read_already(said) or []]
-        held = self._withs().current(who) if who else None
+        held = self._activity_for_turn(who)
         if held is not None:
             held.said(THEM, at, about=about, until=at)
         answer = her_answer(record, who, about) if participation and who else None
@@ -126,7 +132,7 @@ class TakingItUp:
 
     def she_said(self, said: str, *, who: str, at: float | None = None, unprompted: bool = False) -> None:
         """Her turn in the with she is in with `who`, if she is in one."""
-        held = self._withs().current(who)
+        held = self._activity_for_turn(who)
         if held is None:
             return
         at = time.time() if at is None else at
@@ -204,7 +210,7 @@ def _turn_scope() -> tuple[str, str, str] | None:
     from core.runtime.principal_context import current_relational_principal
 
     session, turn = current_conversation_session(), current_conversation_turn()
-    return (session, turn, current_relational_principal()) if turn else None
+    return (session, turn, current_relational_principal()) if session or turn else None
 
 
 def _speaker_for_turn(record: Any) -> str:
@@ -306,7 +312,7 @@ def begin_hearing(said: str) -> None:
         record = taking._her_record()
         begin(SUBJECTS, said, lambda: asyncio.to_thread(record.about.read, said))
         who = _speaker_for_turn(record)
-        if who and taking._withs().current(who) is not None:
+        if taking._activity_for_turn(who) is not None:
             begin(SENSES, "", _her_senses_now)
     except (ImportError, LookupError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("together", exc, severity="warning", action="what was said is read where it is used instead")
