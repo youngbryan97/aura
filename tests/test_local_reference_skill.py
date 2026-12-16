@@ -1,17 +1,14 @@
 """Search never dead-ends: the local-reference lane and its fallbacks.
 
-Pins the three layers built after a live autonomous-goal failure
-(web_search FAILED during the self-repair goal):
-1. the planner only advertises web_search when the skill exists, and
-   always offers local_reference_search;
-2. the search-intent shortcut falls back to the local corpus lane;
-3. EnhancedWebSearchSkill degrades to the local corpus at runtime with
-   explicit provenance when the web fails.
+Pins what was built after a live autonomous-goal failure (web_search FAILED
+during the self-repair goal): EnhancedWebSearchSkill degrades to the local
+corpus at runtime with explicit provenance when the web fails. Two other
+layers were the planner's tool menu and its search shortcut, which went with
+the planner on 15 December 2026; nothing built it.
 """
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -85,38 +82,6 @@ class TestLocalReferenceSkill:
         unsuccessful = asyncio.run(skill.execute({"query": "clock calibration"}, {}))
         assert unsuccessful["success"] is False
         assert unsuccessful["status"] == status and unsuccessful["results"] == []
-
-
-class TestPlannerToolMenuHonesty:
-    def _planner(self, registry):
-        from core.planning.planner import Planner
-
-        return Planner(cognitive_engine=object(), registry=registry)
-
-    def test_web_search_not_advertised_without_the_skill(self):
-        planner = self._planner(registry=None)
-        schemas = planner._load_tool_schemas()
-        assert "web_search" not in schemas
-        assert "local_reference_search" in schemas
-
-    def test_web_search_advertised_when_skill_exists(self):
-        registry = SimpleNamespace(skills={"web_search": object()})
-        schemas = self._planner(registry)._load_tool_schemas()
-        assert "web_search" in schemas
-        assert "local_reference_search" in schemas
-
-    def test_search_shortcut_falls_back_to_local_lane(self):
-        planner = self._planner(registry=None)
-        shortcut = planner._detect_intent("search for the speed of sound")
-        assert shortcut is not None
-        assert shortcut["tool_calls"][0].tool == "local_reference_search"
-
-    def test_search_shortcut_prefers_web_when_available(self):
-        registry = SimpleNamespace(skills={"web_search": object()})
-        planner = self._planner(registry)
-        shortcut = planner._detect_intent("search for the speed of sound")
-        assert shortcut is not None
-        assert shortcut["tool_calls"][0].tool == "web_search"
 
 
 class TestWebSearchOfflineFallback:

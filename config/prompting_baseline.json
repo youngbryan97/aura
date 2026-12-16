@@ -684,10 +684,6 @@
    "characters": 300,
    "strings": 1
   },
-  "core/planning/planner.py": {
-   "characters": 1432,
-   "strings": 3
-  },
   "core/planning/strategic_planner.py": {
    "characters": 800,
    "strings": 2

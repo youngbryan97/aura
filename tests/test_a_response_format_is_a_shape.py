@@ -121,6 +121,9 @@ def test_the_decoder_can_actually_hold_each_shape() -> None:
 
 
 def test_the_planner_no_longer_begs_for_json() -> None:
+    """It asked for its plan's shape by schema rather than by pleading. Nothing
+    built the planner, and on 15 December 2026 it went: no plan is asked of her
+    model there at all."""
     body = (ROOT / "core/planning/planner.py").read_text(encoding="utf-8")
     assert "Return ONLY the JSON object" not in body
-    assert "response_format=PlanSchema" in body
+    assert "class Planner" not in body and ".think(" not in body

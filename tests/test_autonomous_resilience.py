@@ -454,12 +454,26 @@ async def test_load_asked_of_the_whole_of_her_is_shed_by_her_metabolism(monkeypa
 @pytest.mark.asyncio
 async def test_a_declared_planner_repair_measures_the_actual_work_and_rejects_two_owners(monkeypatch):
     from core.cognitive.autopoiesis import AutopoiesisEngine
-    from core.planning.planner import PlanCache, Planner
+    from core.planning.planner import PlanCache
+
+    class _HoldsPlans:
+        """A service that declares a repair of the plans it caches, as the planner did until 15 December 2026."""
+
+        def __init__(self):
+            self.plan_cache = PlanCache()
+
+        def recovery_actions(self):
+            return (RecoveryAction(RepairStrategy.CLEAR_CACHE, self._recover_plan_cache),)
+
+        async def _recover_plan_cache(self):
+            before = len(self.plan_cache.cache)
+            self.plan_cache.clear()
+            return RecoveryEffect("planner cache", "entries", before - len(self.plan_cache.cache),
+                                  "counted cache entries before and after clearing")
 
     engine = AutopoiesisEngine()
     monkeypatch.setattr(engine, "_request_governance_approval", lambda *_: True)
-    planner = Planner.__new__(Planner)
-    planner.plan_cache = PlanCache()
+    planner = _HoldsPlans()
     planner.plan_cache.put("one", object())
     planner.plan_cache.put("two", object())
     services = {"autopoiesis": engine, "planner": planner}

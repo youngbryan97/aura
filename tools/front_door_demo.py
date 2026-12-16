@@ -20,7 +20,8 @@ tests that gate the suite, the fifth drives a real model.
                             instead of delivering it.
   4. governed + receipted action
                             actions demand expectations, verdicts land as
-                            receipts, failures feed back into planning.
+                            receipts, and a goal's recent failures are read
+                            back from them.
   5. unsafe improvement refused
                             generated solver candidates with side effects
                             or unknown handlers are demoted/rejected;
@@ -315,7 +316,7 @@ def build_proofs() -> list[Proof]:
             4,
             "governed + receipted action",
             "actions carry expectations, verdicts persist as receipts, "
-            "expectation failures feed back into planning",
+            "and a goal's recent failed expectations are read back from them",
         ),
         Proof(
             5,
