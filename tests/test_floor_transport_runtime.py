@@ -86,6 +86,34 @@ async def test_floor_derives_a_coordinate_map_from_independent_anchors_then_chec
     problem["anchors"] = problem["anchors"][:2]
     incomplete = solve_floor_problem(FloorProblemRequest.model_validate(raw))
     assert incomplete["status"] == "unresolved" and "do not span" in incomplete["reason"]
+    assert incomplete["calibration_rank"] == 2 and incomplete["required_rank"] == 3
+    probe = incomplete["next_observation"]
+    assert probe["kind"] == "calibrate_coordinates" and probe["needed_target_axes"] == ("x", "y")
+    assert probe["source"]["b"] != 0
+
+
+def test_calibration_asks_for_an_informative_retained_position_then_uses_the_pair():
+    raw = _request(5)
+    problem = raw["problem"]
+    del problem["coordinates"]
+    problem["anchors"] = [
+        {"source": {"a": a, "b": 0}, "target": {"x": a + 1, "y": -1}} for a in (0, 1)
+    ]
+    # All informative corners are excluded. The remaining source positions
+    # include an interior row, so no corner sample could resolve the gap.
+    problem["refutations"] = [{"where": {"b": [1, 3, 4]}, "because": "blocked rows"}]
+    gap = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert gap["status"] == "unresolved", gap
+    point = gap["next_observation"]["source"]
+    assert point["b"] == 2
+    problem["anchors"].append({"source": point, "target": {"x": point["a"] + 1, "y": 1}})
+    result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert result["status"] == "proved" and result["population"] == "10"
+
+    problem["anchors"].pop()
+    problem["refutations"][0]["where"]["b"].append(2)
+    no_probe = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert no_probe["status"] == "unresolved" and "next_observation" not in no_probe
 
 
 def test_target_obstacles_and_supplied_corrections_get_concrete_refutations():

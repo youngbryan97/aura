@@ -36,6 +36,35 @@ def affine_arguments(
     return tuple(arguments)
 
 
+def next_calibration_position(
+    worlds: IntegerPossibilities, inputs: tuple[str, ...], directions: tuple[AffineExpression, ...], *,
+    work: AffineWork, space: int,
+) -> dict[str, int] | None:
+    """Find a retained source position that increases calibration rank."""
+    for index, direction in enumerate(directions):
+        (expression,) = affine_arguments({"direction": direction}, ("direction",), inputs, work)
+        equality = Code("same as", (expression, Code("a number", value=0)))
+        share = work.remaining // (len(directions) - index)
+        witness, steps = payoff_counterexample(equality, inputs, worlds, fuel=share // 4, integer_bits=work.max_bits)
+        work.charge(steps)
+        if witness is not None:
+            return witness
+        if share <= steps:
+            continue
+        checked = classify_floor_program(
+            OpenFloorProgram(equality, inputs), worlds, fuel=share - steps, max_cells=space,
+            integer_bits=work.max_bits,
+        )
+        work.charge(checked.steps)
+        for cell in checked.classes:
+            if cell.outcome == 0 and cell.size:
+                witness, steps = worlds.witness_product_within(cell.domain, max_work=work.remaining)
+                work.charge(steps)
+                if witness is not None:
+                    return witness
+    return None
+
+
 def prove_floor_transport(
     source: OpenFloorProgram, target: OpenFloorProgram, worlds: IntegerPossibilities,
     coordinates: Mapping[str, AffineExpression], target_space: Mapping[str, IntegerChoices],

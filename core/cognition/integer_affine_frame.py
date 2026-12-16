@@ -18,6 +18,15 @@ class AffineProofLimit(RuntimeError):
     """The image or its conditioning could not be established within the proof fragment."""
 
 
+class AffineCalibrationGap(AffineProofLimit):
+    """The unmeasured directions of a consistent incomplete calibration."""
+
+    def __init__(self, rank: int, directions: tuple[AffineExpression, ...]) -> None:
+        super().__init__("the calibration pairs do not span every source direction")
+        self.rank = rank
+        self.directions = directions
+
+
 class AffineSymmetryRefutation(RuntimeError):
     """A retained point whose image lies outside the visible affine frame."""
 
@@ -129,7 +138,22 @@ def infer_integer_affine_coordinates(
     if any(any(row[width:]) for row in reduced[len(pivots):]):
         raise AffineProofLimit("the calibration pairs disagree with an affine coordinate map")
     if len(pivots) != width:
-        raise AffineProofLimit("the calibration pairs do not span every source direction")
+        directions = []
+        for free in sorted(set(range(width)) - set(pivots)):
+            # An affine expression in the null space vanishes at every
+            # measured source position, regardless of the target readings.
+            work.charge(width)
+            vector = [Fraction(int(column == free)) for column in range(width)]
+            for row, pivot in enumerate(pivots):
+                vector[pivot] = -reduced[row][free]
+            unit = lcm(*(value.denominator for value in vector))
+            work.check(unit)
+            weights = [int(value * unit) for value in vector]
+            work.check(*weights)
+            directions.append(AffineExpression(tuple(
+                (axis, weight) for axis, weight in zip(inputs, weights[:-1], strict=True) if weight
+            ), weights[-1]))
+        raise AffineCalibrationGap(len(pivots), tuple(directions))
     coordinates = {}
     for column, name in enumerate(outputs, width):
         coefficients = [row[column] for row in reduced[:width]]

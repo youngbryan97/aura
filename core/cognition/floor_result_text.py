@@ -172,6 +172,11 @@ def floor_result_text(
             summary = "No retained source position maps inside the target space."
         else:
             summary = "The retained source positions include a case where " + receipt["reason"] + "."
+    elif receipt["kind"] == "transport" and (probe := receipt.get("next_observation")):
+        location = ", ".join(f"{name} = {value}" for name, value in probe["source"].items())
+        axes = ", ".join(probe["needed_target_axes"])
+        summary = (f"The supplied pairs leave the coordinate map open. Measuring {axes} at "
+                   f"the source position {location} would resolve one more direction.")
     elif receipt["kind"] == "lattice_tiles" and status == "proved":
         from core.cognition.lattice_tiles import describe_tile_permutation
 

@@ -21,12 +21,12 @@ from core.cognition.floor_domain_discovery import (
 )
 from core.cognition.floor_policy_memory import FloorPolicyMemory
 from core.cognition.floor_polynomial_congruence import fixed_polynomial_divisor, prove_polynomial_divisibility
-from core.cognition.floor_transport import affine_arguments, prove_floor_transport
+from core.cognition.floor_transport import affine_arguments, next_calibration_position, prove_floor_transport
 from core.cognition.floor_regime import (
     FloorRegimeReading, FloorTransitionModel, _FloorRegimeVerifier, _if, _membership, synthesize_floor_regime,
 )
 from core.cognition.integer_affine_frame import (
-    AffineExpression, AffineProofLimit, AffineSymmetryRefutation, AffineWork, LinearIntegerFrame,
+    AffineCalibrationGap, AffineExpression, AffineProofLimit, AffineSymmetryRefutation, AffineWork, LinearIntegerFrame,
     infer_integer_affine_coordinates, lift_integer_symmetry, repeat_affine_map,
 )
 from core.cognition.integer_possibilities import (
@@ -881,6 +881,17 @@ def _transport(request: FloorProblemRequest, problem: FloorTransportProblem, com
             coordinates = infer_integer_affine_coordinates(
                 inputs, outputs, [(pair.source, pair.target) for pair in problem.anchors], budget,
             )
+        except AffineCalibrationGap as exc:
+            result = {"status": "unresolved", "reason": str(exc), "calibration_rank": exc.rank,
+                      "required_rank": len(inputs) + 1}
+            try:
+                position = next_calibration_position(worlds, inputs, exc.directions, work=budget, space=request.space)
+            except AffineProofLimit:
+                position = None
+            if position is not None:
+                result["next_observation"] = {"kind": "calibrate_coordinates", "source": position,
+                                              "needed_target_axes": outputs}
+            return {**result, "work": spent + budget.spent}
         except AffineProofLimit as exc:
             return {"status": "unresolved", "reason": str(exc), "work": spent + budget.spent}
         spent += budget.spent

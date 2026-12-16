@@ -3737,3 +3737,18 @@ binds both programs to the checked transition models and records the
 scope and counterexample. This checks final behavior under the supplied
 observations. Comparing intermediate traces or obtaining the observations
 from a live environment requires additional evidence.
+
+The signed desktop runtime at `7b9e7d10b` checked both composition cases
+through owner chat. The long repetition was equivalent on all four starts
+in 1.89 seconds. Reordering the operations produced a counterexample in
+0.39 seconds. The same runtime checked affine calibration over `10^64`
+retained positions and recovered the point at ordinal 2 of 5. Each reply
+replayed from the same delivery, with zero foreground model generations.
+
+When a calibration is consistent but incomplete, the Floor now searches for
+a retained source position outside the affine span of the known pairs. Its
+receipt can name a source position and the target coordinates still needed.
+One test excludes every informative corner and finds an interior position.
+Adding the observation at that position completes calibration and proves the
+transport over its ten retained positions. When the remaining support gives
+no useful witness within the proof budget, the result stays open.
