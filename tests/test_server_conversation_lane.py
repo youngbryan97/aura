@@ -18661,6 +18661,69 @@ async def test_owner_receives_multiple_closed_calculations_without_generation(mo
     assert contract["semantic_completion_satisfied"] and not contract["model_generation_used"]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("practical", [False, True])
+async def test_owner_can_solve_a_native_problem_from_an_attached_file(tmp_path, monkeypatch, practical):
+    from core.conversation import attachments
+    from core.conversation.supporting_evidence import supporting_reply_evidence
+    from interface import server as server_module
+    from interface.routes import chat as chat_routes
+
+    request = "Could you solve it?"
+    if practical:
+        request += " How should we explain the result to a technician?"
+    seen = []
+
+    async def composition(*args, **kwargs):
+        if not practical:
+            pytest.fail("The current attachment and checked solver supply the complete answer.")
+        seen.append(supporting_reply_evidence(request))
+        return None
+
+    async def no_recovery(*args, **kwargs):
+        return ""
+
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", composition)
+    patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", composition)
+    patch_chat_lane(monkeypatch, "_anything_better_than_giving_up", no_recovery)
+    patch_chat_lane(monkeypatch, "_collect_conversation_lane_status", lambda: {
+        "conversation_ready": True, "state": "ready", "desired_model": "Cortex",
+        "desired_endpoint": "Cortex", "foreground_endpoint": "Cortex",
+    })
+    _force_full_mind_runtime(monkeypatch, chat_routes)
+    monkeypatch.setattr(attachments, "attachments_dir", lambda: tmp_path / "attachments")
+    note = await attachments.keep(
+        "measurements.json",
+        json.dumps({"schema": "aura.native_problem.v1", "backend": "quantity",
+                    "inputs": {"value": 3.6, "unit": "km/h", "to": "m/s"}}).encode(),
+        "application/json",
+    )
+    response = await server_module.api_chat(
+        server_module.ChatRequest(
+            message=request, attachments=[note["id"]], session_id="compute-attachment",
+        ),
+        SimpleNamespace(
+            headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
+            client=SimpleNamespace(host="test"),
+        ),
+        None,
+        None,
+    )
+
+    assert response.status_code == 200
+    payload = json.loads(response.body)
+    assert "yielded 1 m/s" in payload["response"]
+    contract = payload["live_turn_contract"]
+    if practical:
+        assert seen and all("yielded 1 m/s" in finding for finding in seen)
+        assert payload["status"] == "supporting_evidence_delivered"
+        assert not contract["semantic_completion_satisfied"]
+    else:
+        assert payload["status"] == "native_problem_checked"
+        assert contract["semantic_completion_satisfied"]
+    assert not contract["model_generation_used"]
+
+
 def _supporting_native_problem(backend: str, inputs: dict) -> str:
     problem = json.dumps({"schema": "aura.native_problem.v1", "backend": backend, "inputs": inputs})
     return f"How should I explain this result to a new teammate?\n\n```aura-problem\n{problem}\n```"

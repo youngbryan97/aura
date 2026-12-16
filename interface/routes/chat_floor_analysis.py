@@ -121,6 +121,79 @@ async def run_explicit_native_problem(said: str) -> JSONResponse | None:
     return observed_capability_response(said, result.text, status=result.status, complete=result.complete)
 
 
+async def run_attached_native_problem(said: str, supplied: list[str]) -> JSONResponse | None:
+    """Bind a directed request to the whole text of its sole supplied attachment."""
+    from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS
+    from core.cognition.operation_requests import question_boundary_after_operation, result_consumer
+    from core.conversation.attachments import attachment_ids, attachment_note, attachments_dir
+    from core.conversation.our_shared_past import current_shared_past_scope
+    from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+    from core.runtime.executors import run_blocking_io, run_interactive_cpu
+    from core.runtime.turn_outcome import current_turn
+    from core.verify.turn_receipt import record_response_path
+    from interface.routes import chat_preflight
+    from interface.routes.chat_http_shapes import observed_capability_response
+    from interface.routes.chat_inquiry_clarification import _active_owner
+
+    if len(supplied) != 1 or not (identities := attachment_ids(supplied)) or not _active_owner(said):
+        return None
+    identity, = identities
+    scope, custody, turn = current_shared_past_scope(), current_turn_evidence_custody(), current_turn()
+    if scope is None or custody is None or turn is None:
+        return None
+
+    def read_attached_text() -> tuple[str, str] | None:
+        from pathlib import Path
+
+        note = attachment_note(identity)
+        if (note is None or note.get("kind") != "text" or not isinstance(name := note.get("name"), str)
+                or type(size := note.get("size")) is not int or not 0 < size <= OBSERVED_PROBLEM_CHARS):
+            return None
+        try:
+            with (attachments_dir() / identity / f"original{Path(name).suffix.lower()}").open("rb") as file:
+                data = file.read(size + 1)
+            if len(data) != size:
+                return None
+            content = data.decode("utf-8")
+        except (OSError, UnicodeError):
+            return None
+        digest = canonical_request_hash({
+            "attachment": identity, "name": name, "content_sha256": sha256(data).hexdigest(),
+        })
+        return content, digest
+
+    try:
+        # The file is evidence for the calculation. Its prose cannot select
+        # the operation or supply authority to perform other actions.
+        def requested_source() -> tuple[str, int | None] | None:
+            if result_consumer(said, predicate="solve") is not None:
+                return said, None
+            boundary = question_boundary_after_operation(said)
+            if boundary is not None and result_consumer(producer := said[:boundary].strip(), predicate="solve") is not None:
+                return producer, boundary
+            return None
+
+        if (requested := await run_interactive_cpu(requested_source, timeout_s=1.5)) is None:
+            return None
+        reading = await run_blocking_io(read_attached_text, timeout_s=1.5, label="attached_native_problem")
+    except TimeoutError:
+        return None
+    if reading is None:
+        return None
+    content, digest = reading
+    result = await _work_observed_native_problem(content, medium="attachment", digest=digest, budget_s=6.0)
+    if result is None:
+        return None
+    producer, question_at = requested
+    if question_at is not None:
+        _record_source_computation_for_question(said, producer, "attachment", question_at, result)
+        return None
+    record_response_path(result.status, model_generation=False)
+    await chat_preflight._log_exchange(said, result.text, session_id=scope.session_id, record_experience=False)
+    return observed_capability_response(said, result.text, status=result.status, complete=result.complete)
+
+
 def question_after_source_computation(said: str) -> str:
     """Project the independently parsed question from its original turn."""
     from core.runtime.turn_outcome import current_turn
@@ -256,33 +329,43 @@ async def run_bound_source_computation(
         output = OperationOutput("The read or computation did not return checked evidence.",
                                  status="floor_unresolved" if procedure is None else "procedure_open")
     if question_at is not None:
-        from core.conversation.supporting_evidence import (
-            record_supporting_computation_disposition,
-            record_supporting_reply_evidence,
-        )
-
-        roots = output.computation_evidence
-        supporting_source = said[:question_at].strip()
-        complete = output.complete and bool(roots)
-        record = {
-            "request_sha256": sha256(said.encode()).hexdigest(),
-            "source_sha256": sha256(supporting_source.encode()).hexdigest(), "question_at": question_at,
-            "status": output.status, "complete": complete, "evidence_roots": roots,
-        }
-        turn.record_receipt("source_computation_for_question", record, once=True)
-        if complete:
-            record_supporting_reply_evidence(
-                said, producer="source_computation", source=supporting_source, observed=output.text,
-                scope="Any application to the remaining question needs its own evidence.",
-                evidence_roots=roots,
-            )
-        else:
-            record_supporting_computation_disposition(
-                said, producer=f"{medium} source", source=supporting_source,
-                status="deferred" if output.computation_deferred else "unresolved",
-                evidence_roots=(canonical_request_hash(record),),
-            )
+        _record_source_computation_for_question(said, said[:question_at].strip(), medium, question_at, output)
         return None
     record_response_path(output.status, model_generation=False)
     await chat_preflight._log_exchange(said, output.text, session_id=scope.session_id, record_experience=False)
     return observed_capability_response(said, output.text, status=output.status, complete=output.complete, approval=output.approval)
+
+
+def _record_source_computation_for_question(
+    said: str, supporting_source: str, medium: str, question_at: int, output: OperationOutput,
+) -> None:
+    """Leave the following conversational question open with its actual source result."""
+    from core.conversation.supporting_evidence import (
+        record_supporting_computation_disposition,
+        record_supporting_reply_evidence,
+    )
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+    from core.runtime.turn_outcome import current_turn
+
+    if (turn := current_turn()) is None:
+        return
+    roots = output.computation_evidence
+    complete = output.complete and bool(roots)
+    record = {
+        "request_sha256": sha256(said.encode()).hexdigest(),
+        "source_sha256": sha256(supporting_source.encode()).hexdigest(), "question_at": question_at,
+        "status": output.status, "complete": complete, "evidence_roots": roots,
+    }
+    turn.record_receipt("source_computation_for_question", record, once=True)
+    if complete:
+        record_supporting_reply_evidence(
+            said, producer="source_computation", source=supporting_source, observed=output.text,
+            scope="Any application to the remaining question needs its own evidence.",
+            evidence_roots=roots,
+        )
+    else:
+        record_supporting_computation_disposition(
+            said, producer=f"{medium} source", source=supporting_source,
+            status="deferred" if output.computation_deferred else "unresolved",
+            evidence_roots=(canonical_request_hash(record),),
+        )
