@@ -40,9 +40,13 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-# Isolate persistence so the harness never pollutes live Aura state.
-_HARNESS_HOME = Path(tempfile.mkdtemp(prefix="aura_personhood_harness_"))
-os.environ.setdefault("AURA_HOME_OVERRIDE", str(_HARNESS_HOME))
+# Run as a script, the harness sets up its own process: its own home, so it never touches live Aura state, and no
+# governance checks (below). Imported, it changes nothing about the process that imported it. Until 16 December 2026
+# an import turned governance off for every later test in that worker, and those that needed it failed.
+_HARNESS_HOME: Path | None = None
+if __name__ == "__main__":
+    _HARNESS_HOME = Path(tempfile.mkdtemp(prefix="aura_personhood_harness_"))
+    os.environ.setdefault("AURA_HOME_OVERRIDE", str(_HARNESS_HOME))
 
 from core.capability_engine import CapabilityEngine  # noqa: E402
 from core.container import ServiceContainer  # noqa: E402
@@ -56,8 +60,9 @@ from core.world_model.belief_graph import BeliefGraph  # noqa: E402
 # skills exercise their real code paths without the ungoverned-execution guard.
 import core.governance_context as _governance_context  # noqa: E402
 
-_governance_context.require_governance = lambda *a, **k: None
-_governance_context.governance_runtime_active = lambda: False
+if __name__ == "__main__":
+    _governance_context.require_governance = lambda *a, **k: None
+    _governance_context.governance_runtime_active = lambda: False
 
 
 class _AffectStub:

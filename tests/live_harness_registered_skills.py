@@ -39,8 +39,11 @@ from core.collective.probe_manager import ProbeManager
 from core.container import ServiceContainer
 from core.evolution.evolution_orchestrator import get_evolution_orchestrator
 
-_governance_context.require_governance = lambda *a, **k: None
-_governance_context.governance_runtime_active = lambda: False
+# Run as a script, the harness turns governance checks off in its own process. Imported (the capability battery takes
+# `_judge_constrained` from here), it changes nothing about the process that imported it (16 December 2026).
+if __name__ == "__main__":
+    _governance_context.require_governance = lambda *a, **k: None
+    _governance_context.governance_runtime_active = lambda: False
 
 
 class _TestStorageGateway:

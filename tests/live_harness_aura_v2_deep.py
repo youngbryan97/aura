@@ -30,9 +30,12 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-os.environ.setdefault("AURA_SKIP_LLM", "1")
-os.environ.setdefault("AURA_TEST_HARNESS", "1")
-os.environ.setdefault("AURA_DISABLE_REDIS", "1")
+# Run as a script, the harness sets up its own process. Imported, it changes nothing about the process that imported
+# it (16 December 2026).
+if __name__ == "__main__":
+    os.environ.setdefault("AURA_SKIP_LLM", "1")
+    os.environ.setdefault("AURA_TEST_HARNESS", "1")
+    os.environ.setdefault("AURA_DISABLE_REDIS", "1")
 
 
 _HARNESS_RECOVERABLE_ERRORS = (
