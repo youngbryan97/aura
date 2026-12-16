@@ -1415,7 +1415,11 @@ const world = {
       all.push({ y: s.seen === "above" ? o.y : 0, draw: () => {
         if (s.seen === "above") light.shadow(g, o.x, o.y + size * 0.42, size * 0.8, size * 0.22, 0.22); else if (onGround) g.ellipse(o.x, world.floor(s, o.x) + 2, size * 0.4, size * 0.08, "#000", { alpha: 0.2 });
         g.ctx.save(); g.ctx.shadowColor = k.harms ? "rgba(30,12,0,0.85)" : "rgba(255,236,160,0.95)"; g.ctx.shadowBlur = k.harms ? 10 : 16;
-        g.lit(o.x, o.y + bob, size, (d) => d.picture(k.picture || o.name, 0, 0, { size, turn: how === "rolls" ? o.spin : 0, flip: (o.face || -1) < 0 && how !== "stays" && how !== "falls", t: (o.stride || 0) / (2 * Math.PI), otherwise: k.harms ? (how === "falls" ? "rock" : how !== "stays" ? (s.seen === "above" ? "dog" : "bird") : "rock") : "gem" }), lit); g.ctx.restore();
+        g.litPicture(k.picture || o.name, o.x, o.y + bob, {
+          size, turn: how === "rolls" ? o.spin : 0, flip: (o.face || -1) < 0 && how !== "stays" && how !== "falls",
+          t: (o.stride || 0) / (2 * Math.PI),
+          otherwise: k.harms ? (how === "falls" ? "rock" : how !== "stays" ? (s.seen === "above" ? "dog" : "bird") : "rock") : "gem",
+        }, lit); g.ctx.restore();
         const glint = (s.t * 0.6 + o.id * 0.37) % 1; if (!k.harms && glint < 0.14) { const r = size * 0.28 * Math.sin((glint / 0.14) * Math.PI), gx = o.x + size * 0.22, gy = o.y + bob - size * 0.22; g.line(gx - r, gy, gx + r, gy, "#ffffff", 2, { alpha: 0.9 }); g.line(gx, gy - r, gx, gy + r, "#ffffff", 2, { alpha: 0.9 }); }
         if (o.alert > 0) g.text("!", o.x, o.y - size * 0.75, { size: 26, weight: 900, color: "#ffdf5a", align: "center", glow: 6, glowColor: "#000", alpha: Math.min(1, o.alert * 3) });
       } });

@@ -100,6 +100,34 @@ def test_every_check_of_every_piece_holds():
     assert [c for c, ok in zip(checks, held, strict=True) if ok is not True] == []
 
 
+def test_reused_lit_figure_preserves_fresh_pixels_after_moving():
+    same = _values([f"""() => {{
+      {_CHANCE_JS}
+      {_PAINTED_JS}
+      {pieces.bundle(["figures", "light"])}
+      const canvas = document.createElement("canvas");
+      canvas.width = 180;
+      canvas.height = 160;
+      const ctx = canvas.getContext("2d", {{ willReadFrequently: true }});
+      const g = pen_(ctx, 0);
+      for (const lightName of ["day", "night"]) {{
+        const lighting = light.of(lightName);
+        for (const options of [{{ size: 38, t: 0 }}, {{ size: 42, t: 0 }}, {{ size: 38, t: 0.25 }}]) {{
+          g.litPicture("bird", 45, 40, options, lighting);
+          ctx.clearRect(0, 0, 180, 160);
+          g.litPicture("bird", 80.25, 60.5, options, lighting);
+          const reused = ctx.getImageData(0, 0, 180, 160).data;
+          ctx.clearRect(0, 0, 180, 160);
+          g.lit(80.25, 60.5, options.size, d => d.picture("bird", 0, 0, options), lighting);
+          const fresh = ctx.getImageData(0, 0, 180, 160).data;
+          if (!reused.some(value => value !== 0) || reused.some((value, at) => value !== fresh[at])) return false;
+        }}
+      }}
+      return true;
+    }}"""])
+    assert same == [True]
+
+
 def test_the_pieces_for_tools_hold():
     held = pieces.pieces("python")
     assert len(held) >= 14

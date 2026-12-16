@@ -129,8 +129,19 @@ const Frame = (() => {
       // -Math.PI / 2 is straight above), shaded away from it in o.shade, its edge on the lit side caught in o.color, o.k how strongly,
       // and set down at (x, y), whatever it is: a figure or a picture she painted. Where nothing can be drawn apart it is drawn as it is.
       // What is drawn the same each time is named by o.key, lit once at a size a step larger than it is drawn, and the lit picture kept.
+      // A static sprite can reuse exactly the same lighting raster at another position.
+      litPicture(name, x, y, o, light) {
+        if (askedFor) askedFor.add(String(name));
+        const isStaticFigure = o.t === 0 && !o.turn && !(P && P.pictures && P.pictures[name]);
+        const exactKey = isStaticFigure ? [name, o.otherwise, !!o.flip, o.alpha ?? 1] : null;
+        g.lit(x, y, o.size, (d) => d.picture(name, 0, 0, o), { ...light, exactKey });
+      },
       lit(x, y, size, draw, o) { o = o || {}; const m = ctx.getTransform(), seen = Math.max(0.5, Math.hypot(m.a, m.b)), wide = Math.ceil(size * 2.4 * seen), n = Math.min(1400, o.key == null ? wide : Math.ceil(2 ** (Math.ceil(Math.log2(Math.max(8, wide)) * 6) / 6))), k = seen * n / Math.max(1, wide), h = n / 2;
-        const from = o.from == null ? -2.2 : o.from, strength = o.k == null ? 0.35 : o.k, name = o.key == null ? null : `${o.key}|${n}|${Math.round(from * 32)}|${near(o.color)}|${near(o.shade)}|${Math.round(strength * 50)}`, kept = name && litKept.get(name);
+        const from = o.from == null ? -2.2 : o.from, strength = o.k == null ? 0.35 : o.k;
+        const name = o.exactKey != null
+          ? JSON.stringify([o.exactKey, size, n, k, from, strength, o.color, o.shade])
+          : o.key == null ? null : `${o.key}|${n}|${Math.round(from * 32)}|${near(o.color)}|${near(o.shade)}|${Math.round(strength * 50)}`;
+        const kept = name && litKept.get(name);
         if (kept) { litKept.delete(name); litKept.set(name, kept); ctx.save(); ctx.translate(x, y); ctx.drawImage(kept, 0, 0, n, n, -h / k, -h / k, n / k, n / k); ctx.restore(); return; }
         const [a, b] = apart(n);
         if (!a || n < 8) { ctx.save(); ctx.translate(x, y); draw(drawn); ctx.restore(); return; }
