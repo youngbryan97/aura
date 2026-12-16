@@ -19047,6 +19047,22 @@ async def test_registered_specialist_runs_independently_of_prose_parsing(monkeyp
         assert "is refuted because 5 m is attainable" in supporting_reply_evidence(request)
 
 
+@pytest.mark.parametrize(("message", "expected"), [
+    ("Calculate 17 times 23 and then explain what that means.", ["17 * 23 = 391."]),
+    ("Calculate 17 times 23. Why would you use that in practice?", ["17 * 23 = 391."]),
+    ("Don't calculate 17 times 23. Explain the method.", []),
+    ('The form says "Calculate 17 times 23". Explain the method.', []),
+    ("If 17 times 23 comes up later, calculate what remains today.", []),
+])
+def test_mixed_computations_keep_only_the_directed_arithmetic(message, expected):
+    from interface.routes.chat_supporting_evidence import _marked_inputs, _written_subproblems
+
+    _, excluded = _marked_inputs(message)
+    parts = _written_subproblems(message, excluded)
+    assert [result for _, result in parts.arithmetic] == expected
+    assert all(source in message for source, _ in parts.arithmetic)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("background", ["", "A supplied operating record. " * 160])
 async def test_marked_mathematics_survives_unavailable_or_overbudget_prose_parser(monkeypatch, background):

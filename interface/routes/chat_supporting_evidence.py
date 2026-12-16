@@ -79,6 +79,7 @@ def _marked_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _W
 
 
 def _written_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _WrittenSubproblems:
+    from core.cognition.operation_requests import operation_clauses
     from core.language.what_she_is_asked_to_do import the_questions_put_to_her
 
     observations = []
@@ -91,9 +92,11 @@ def _written_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _
     plain = "".join(prose)
     if not any(mark in plain for mark in "+-*/%×÷−^=") and not contains_arithmetic_notation(plain):
         return _WrittenSubproblems(tuple(observations), tuple(formal))
-    parts = the_questions_put_to_her(plain, separate_clauses=True) or []
-    for clause in dict.fromkeys(parts):
-        source = clause.rstrip(" ?")
+    questions = the_questions_put_to_her(plain, separate_clauses=True) or ()
+    split = operation_clauses(plain)
+    requested = split.parts if split is not None and not split.denied and len(split.parts) > 1 else ()
+    for clause in dict.fromkeys((*questions, *requested)):
+        source = clause.rstrip(" .!?")
         start = request.find(source)
         if (start < 0 or request.find(source, start + 1) >= 0
                 or any(start < right and left < start + len(source) for left, right in quoted)):
