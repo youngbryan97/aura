@@ -694,17 +694,46 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
 
 
 def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
-    from core.cognition.finite_state_abstraction import FiniteObservationWorld, transfer_finite_abstraction
+    from core.cognition.finite_state_abstraction import (
+        AmbiguousActionCorrespondence, FiniteObservationWorld, discover_finite_action_correspondence,
+        transfer_finite_abstraction,
+    )
+    from core.runtime.chat_delivery_journal import canonical_request_hash
 
     asked = "check reuse of the retained behavior classes"
+    discover = given.get("discover_actions") is True
     try:
-        receipt = transfer_finite_abstraction(
-            FiniteObservationWorld.model_validate(given["source"]), given["receipt"],
-            FiniteObservationWorld.model_validate(given["target"]), given.get("states"), given.get("actions", {}),
-        )
+        source = FiniteObservationWorld.model_validate(given["source"])
+        target = FiniteObservationWorld.model_validate(given["target"])
+        states, actions = given.get("states"), given.get("actions", {})
+        if discover:
+            if states is not None:
+                raise ValueError("action discovery derives the state correspondence from the two observed worlds")
+            actions = discover_finite_action_correspondence(source, target, actions)
+        receipt = transfer_finite_abstraction(source, given["receipt"], target, states, actions)
+    except AmbiguousActionCorrespondence as exc:
+        alternatives = " or ".join(json.dumps(name) for name in exc.source_candidates)
+        method = (f"{exc}. {json.dumps(exc.target_action)} could correspond to {alternatives}. "
+                  "An observation that distinguishes those choices would let me check the correspondence.")
+        return asked, "transfer unresolved", method, {
+            "status": "unresolved",
+            "next_observation": {"kind": "distinguish_action", "action": exc.target_action,
+                                 "alternatives": exc.source_candidates},
+        }
     except ValueError as exc:
         return asked, "transfer unresolved", str(exc), {"status": "unresolved"}
-    return _finite_abstraction_result(receipt, asked, show_certificate=given.get("show_certificate") is True)
+    result = _finite_abstraction_result(receipt, asked, show_certificate=given.get("show_certificate") is True)
+    if not discover:
+        return result
+    question, answer, method, certificate = result
+    evidence = {"actions": actions, "certificate_sha256": receipt["receipt_sha256"]}
+    observed = {**evidence, "correspondence_sha256": canonical_request_hash(evidence)}
+    correspondence = ", ".join(f"{json.dumps(name)} ↔ {json.dumps(actions[name])}" for name in sorted(actions))
+    description = (f"The observed action correspondence is {correspondence}." if correspondence
+                   else "The target exposes no actions in the supplied observations.")
+    return question, answer, f"{description} {method}", {
+        "status": "proved", "certificate": certificate, "observed_correspondence": observed,
+    }
 
 
 def _finite_abstraction_result(receipt: dict[str, Any], asked: str, *, show_certificate: bool) -> _EngineAnswer:

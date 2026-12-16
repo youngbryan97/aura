@@ -291,3 +291,79 @@ def _derive_correspondence(
             raise ValueError(f"no equivalent source state was established for {name!r}")
         correspondence[name] = original
     return correspondence
+
+
+def _action_profiles(states: Mapping[str, FiniteStateObservation]) -> dict[str, set[tuple]]:
+    """Record the observed precondition and successor kinds for each action."""
+    facts = {name: (_facts(row), len(row.transitions)) for name, row in states.items()}
+    profiles: dict[str, set[tuple]] = defaultdict(set)
+    for name, row in states.items():
+        for action, following in row.transitions.items():
+            profiles[action].add((facts[name], facts[following]))
+    return profiles
+
+
+class AmbiguousActionCorrespondence(ValueError):
+    """Two verified renamings disagree on the identity of an action."""
+
+    def __init__(self, first: Mapping[str, str], second: Mapping[str, str]) -> None:
+        super().__init__("more than one action correspondence fits the observed behavior")
+        self.target_action = min(name for name in first if first[name] != second[name])
+        self.source_candidates = tuple(sorted((first[self.target_action], second[self.target_action])))
+
+
+def discover_finite_action_correspondence(
+    source: FiniteObservationWorld, target: FiniteObservationWorld, anchors: Mapping[str, str],
+) -> dict[str, str]:
+    """Bind action identities only when one renaming preserves observed transitions."""
+    source_states, target_states = source.checked(), target.checked()
+    source_profiles, target_profiles = _action_profiles(source_states), _action_profiles(target_states)
+    if len(source_profiles) > 128 or len(target_profiles) > 128:
+        raise ValueError("action correspondence exceeded the symbol budget")
+    if (anchors.keys() - target_profiles.keys() or set(anchors.values()) - source_profiles.keys()
+            or len(set(anchors.values())) != len(anchors)):
+        raise ValueError("each action anchor needs distinct observed actions from both worlds")
+    reserved = set(anchors.values())
+    candidates = {
+        action: tuple(
+            original for original, observed in sorted(source_profiles.items())
+            if profile <= observed and (original == anchors[action] if action in anchors else original not in reserved)
+        )
+        for action, profile in target_profiles.items()
+    }
+    remaining_branches = 1024
+    remaining_checks = 32
+    verified: dict[str, str] | None = None
+    assigned: dict[str, str] = {}
+
+    def search(used: set[str]) -> None:
+        nonlocal remaining_branches, remaining_checks, verified
+        if len(assigned) == len(candidates):
+            if remaining_checks <= 0:
+                raise ValueError("action correspondence exceeded the verification budget")
+            remaining_checks -= 1
+            try:
+                _derive_correspondence(source_states, target_states, assigned)
+            except ValueError:
+                return
+            if verified is not None:
+                raise AmbiguousActionCorrespondence(verified, assigned)
+            verified = dict(assigned)
+            return
+        action, options = min(
+            ((name, tuple(candidate for candidate in options if candidate not in used))
+             for name, options in candidates.items() if name not in assigned),
+            key=lambda item: (len(item[1]), item[0]),
+        )
+        for original in options:
+            if remaining_branches <= 0:
+                raise ValueError("action correspondence exceeded the search budget")
+            remaining_branches -= 1
+            assigned[action] = original
+            search(used | {original})
+            del assigned[action]
+
+    search(set())
+    if verified is None:
+        raise ValueError("no action correspondence fits the observed behavior")
+    return verified

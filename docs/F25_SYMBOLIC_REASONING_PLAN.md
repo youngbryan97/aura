@@ -3396,6 +3396,17 @@ unresolved.
 The source and target retain separate content hashes, and the derived
 certificate records the earlier certificate it used.
 
+The transfer worker can also discover action names from observed behavior.
+It first compares the observations and outcomes on each side of a
+transition. It then checks each surviving renaming by refining both models
+together. This verifies that the map preserves the effects of composing
+actions inside the observed models. A second valid renaming leaves the
+meaning open and identifies an action whose alternatives need new evidence.
+The receipt links the unique map to the independently rechecked policy.
+The check uses shared observation labels and a bounded search. Audio,
+text, and perception must supply their observations before the worker
+can compare them.
+
 In a 128-state chain with 20 repetitions, solving the renamed model took a
 median of 11.62 ms. Checking and transporting its certificate took 1.54 ms.
 Both proved the same 127-move result. A fresh native worker accepted a
@@ -3447,6 +3458,12 @@ Reply checks still marked the draft degraded because the word “each” in a
 supplied quantity was treated as an instruction to enumerate. The recorded
 reply passes the corrected check. The new check still recognizes explicit
 requests to list items.
+
+A separate owner-ingress check on signed revision `ed3fe5f78` asked for
+`86 × 13` and one additional sentence explaining why the result was an
+upper bound on seedlings shipped. The 73.24-second reply gave 1,118, named
+three practical constraints, satisfied the response contract, and recorded
+completed delivery. This check used the older signed app.
 
 On the same signed runtime, PhiCore received 61 consecutive residual
 transitions and selected the activation-geometry estimate for the observed

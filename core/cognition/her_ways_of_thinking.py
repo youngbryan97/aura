@@ -220,6 +220,7 @@ class _FiniteAbstractionTransfer(Form):
     target: FiniteObservationWorld
     states: dict[str, str] | None = Field(default=None, min_length=1, max_length=FINITE_STATE_LIMIT)
     actions: dict[str, str] = Field(default_factory=dict, max_length=128)
+    discover_actions: bool = False
     show_certificate: bool = False
 
 
@@ -398,7 +399,7 @@ async def finite_trace_model(concern: Concern) -> Worked | DeferredWork | None:
 
 
 @_exact_way("finite abstraction transfer", _FiniteAbstractionTransfer, "checking a transferred state abstraction",
-            "checks a retained finite policy against observed state and action correspondences")
+            "checks a retained finite policy and can derive state and action correspondences from observed behavior")
 async def finite_abstraction_transfer(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite abstraction transfer", _FiniteAbstractionTransfer, concern)
 

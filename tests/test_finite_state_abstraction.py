@@ -6,8 +6,10 @@ import random
 import pytest
 
 from core.cognition.finite_state_abstraction import (
+    AmbiguousActionCorrespondence,
     FiniteObservationWorld,
     abstract_finite_world,
+    discover_finite_action_correspondence,
     recheck_finite_abstraction,
     transfer_finite_abstraction,
 )
@@ -241,6 +243,59 @@ def test_state_correspondence_follows_actions_and_outcomes_instead_of_labels():
     target["states"]["moved_east"]["transitions"]["advance"] = "moved_blocked"
     with pytest.raises(ValueError, match="merges distinct legal choices"):
         transfer_finite_abstraction(source, artifact, FiniteObservationWorld.model_validate(target), None, actions)
+
+
+@pytest.mark.asyncio
+async def test_finite_transfer_discovers_action_meaning_from_outcomes_in_both_directions():
+    from core.cognition.native_problem import work_out_native_problem
+
+    source, target, _, expected = _transfer()
+    source["states"]["south"]["observation"] = "at secondary gate"
+    target["states"]["moved_south"]["observation"] = "at secondary gate"
+    original = FiniteObservationWorld.model_validate(source)
+    moved = FiniteObservationWorld.model_validate(target)
+    assert discover_finite_action_correspondence(original, moved, {}) == expected
+    assert discover_finite_action_correspondence(moved, original, {}) == {right: left for left, right in expected.items()}
+    proof = abstract_finite_world(original)
+
+    async def transfer():
+        native = await work_out_native_problem(json.dumps({
+            "schema": "aura.native_problem.v1", "backend": "finite abstraction transfer",
+            "inputs": {"source": source, "receipt": proof, "target": target, "discover_actions": True},
+        }), within_s=5)
+        assert native is not None
+        return native
+
+    native = await transfer()
+    assert native.complete and '"new_advance" ↔ "advance"' in native.text
+    evidence = native.receipt["worker_evidence"]
+    assert evidence["observed_correspondence"]["actions"] == expected
+    assert evidence["observed_correspondence"]["certificate_sha256"] == evidence["certificate"]["receipt_sha256"]
+    assert recheck_finite_abstraction(moved, evidence["certificate"])
+
+    target["states"]["moved_right"]["transitions"]["new_land"] = "moved_failure"
+    # Each action still has the same local profile. Its composition no longer
+    # preserves the complete model's behavior at every checkpoint.
+    native = await transfer()
+    assert not native.complete and "no action correspondence fits the observed behavior" in native.text
+
+
+def test_action_correspondence_surfaces_symmetry_and_accepts_an_observed_anchor():
+    def world(actions):
+        return FiniteObservationWorld.model_validate({"start": "start", "states": {
+            "start": {"observation": "ready", "transitions": dict.fromkeys(actions, "end")},
+            "end": {"observation": "settled", "terminal": 1},
+        }})
+
+    source = world(("inspect", "read"))
+    target = world(("uno", "dos"))
+    with pytest.raises(AmbiguousActionCorrespondence, match="more than one action correspondence") as disputed:
+        discover_finite_action_correspondence(source, target, {})
+    assert disputed.value.target_action == "dos"
+    assert disputed.value.source_candidates == ("inspect", "read")
+    assert discover_finite_action_correspondence(source, target, {"uno": "read"}) == {
+        "uno": "read", "dos": "inspect",
+    }
 
 
 def test_draw_strategy_avoids_a_forced_loss_and_transfers_from_legacy_proofs():
