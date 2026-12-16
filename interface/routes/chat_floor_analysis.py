@@ -94,7 +94,8 @@ async def _work_observed_native_problem(
                            action="kept the checked result after its activity record failed")
     status = f"native_problem_{answer.receipt['status']}"
     return OperationOutput(answer.text, answer.complete, status=status,
-                           computation_deferred=answer.receipt["status"] == "deferred")
+                           computation_deferred=answer.receipt["status"] == "deferred",
+                           computation_evidence=(digest, answer.receipt["receipt_sha256"]) if answer.complete else ())
 
 
 async def run_explicit_native_problem(said: str) -> JSONResponse | None:
@@ -216,7 +217,8 @@ async def run_bound_source_computation(
                 "file_observation_sha256": digest, "computation": compute,
                 "procedure_receipt_sha256": artifact["receipt_sha256"],
             }, once=True)
-            return OperationOutput(result["summary"], True, status="procedure_checked")
+            return OperationOutput(result["summary"], True, status="procedure_checked",
+                                   computation_evidence=(digest, artifact["receipt_sha256"]))
         if (checked := await _work_observed_native_problem(message, medium=medium, digest=digest, budget_s=budget_s)) is not None:
             return checked
         admitted = await read_floor_input(message)
@@ -238,6 +240,7 @@ async def run_bound_source_computation(
             answer.text if question_at is not None else _render_floor_answer(answer, admitted),
             answer.complete, status=answer.status,
             computation_deferred=(answer.receipt or {}).get("resource_admission") is not None,
+            computation_evidence=(digest, answer.receipt["receipt_sha256"]) if answer.complete and answer.receipt else (),
         )
 
     try:
@@ -258,15 +261,7 @@ async def run_bound_source_computation(
             record_supporting_reply_evidence,
         )
 
-        roots = tuple(
-            row["payload"].get(key, "") for row in turn.receipts()
-            for kind, key in (
-                ("observed_native_problem", "receipt_sha256"),
-                ("file_procedure_computation", "procedure_receipt_sha256"),
-                (f"{medium}_floor_proof", "proof_sha256"),
-            )
-            if row["kind"] == kind and row["payload"].get(key)
-        )
+        roots = output.computation_evidence
         supporting_source = said[:question_at].strip()
         complete = output.complete and bool(roots)
         record = {

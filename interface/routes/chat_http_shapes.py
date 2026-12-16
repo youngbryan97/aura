@@ -42,6 +42,7 @@ class OperationOutput:
     file_text: ObservedFileText | None = None
     http_text: ObservedHttpText | None = None
     computation_deferred: bool = False
+    computation_evidence: tuple[str, ...] = ()
 
 
 def record_observed_response(said: str, text: str, *, status: str, complete: bool) -> None:

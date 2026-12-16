@@ -19237,6 +19237,7 @@ async def test_owner_conversation_uses_a_checked_source_computation_in_a_broader
     from core.cognition import invoking_herself
     from core.conversation.supporting_evidence import supporting_reply_dispositions, supporting_reply_evidence
     from core.ethics.conscience import Verdict
+    from core.runtime.turn_outcome import current_turn
     from core.runtime.what_this_turn_asks import this_turn
     from core.security.defensive_runtime import IngressDecision
     from core.skills import http_request
@@ -19263,6 +19264,9 @@ async def test_owner_conversation_uses_a_checked_source_computation_in_a_broader
     async def execute(name, arguments, *, objective, extra_context):
         assert name == skill.name
         assert extra_context["authorised_effect_scope"] == "read_only"
+        current_turn().record_receipt("http_floor_proof", {
+            "http_observation_sha256": "b" * 64, "proof_sha256": "c" * 64, "complete": True,
+        })
         return await skill().execute(arguments)
 
     async def no_cognitive_reply(*_args, **_kwargs):
@@ -19272,6 +19276,14 @@ async def test_owner_conversation_uses_a_checked_source_computation_in_a_broader
         pending = supporting_reply_dispositions(message)
         assert bool(finding) is complete and bool(pending) is not complete
         assert expected in (finding if complete else pending)
+        receipts = current_turn().receipts()
+        source, = (row["payload"] for row in receipts if row["kind"] == "source_computation_for_question")
+        if complete:
+            proof, = (row["payload"] for row in receipts if row["kind"] == "http_floor_proof"
+                      and row["payload"]["proof_sha256"] != "c" * 64)
+            assert tuple(source["evidence_roots"]) == (proof["http_observation_sha256"], proof["proof_sha256"])
+        else:
+            assert not source["evidence_roots"]
         return None
 
     monkeypatch.setattr(http_request, "request_public_http", transport)

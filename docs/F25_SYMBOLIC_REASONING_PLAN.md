@@ -3770,3 +3770,11 @@ observed choices in scope are settled. A test supplies a frontier identity
 in a trial, then provides its terminal reading and verifies the resulting
 policy. Automatic access to the instrument that can take that reading
 remains outside this proof.
+
+The signed desktop runtime at `fa762504d` delivered that open observation
+and its checked continuation through owner chat in 0.23 and 0.30 seconds.
+Both deliveries replayed from their original turn IDs with zero foreground
+model generations. The same runtime served the preview, source and icon
+of a saved Work entry. An unknown Work ID returned HTTP 404. The signed
+launcher verified the loaded source revision and reported its older bundle
+manifest separately.
