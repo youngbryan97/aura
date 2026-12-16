@@ -143,30 +143,47 @@ def fenced_specialist_findings(request: str) -> str:
 
 
 def the_question_after_specialist_inputs(request: str, message: str, delivered_evidence: str) -> str:
-    """Put the result of a consumed formal input in the place that referred to it."""
+    """Present checked work where the remaining reply refers to it."""
     from core.conversation.request_coverage import markdown_fences
+    from core.language.typography import quotation_spans
+    from core.runtime.structured_input import analyze_prompt_shape
     from core.security.prompt_fencing import fence
 
     request_digest = sha256(request.encode()).hexdigest()
     consumed: dict[str, list[str]] = {}
+    answered: dict[str, list[str]] = {}
     for kind in (_RECEIPT_KIND, _DISPOSITION_KIND):
         for item in _supporting_observations(kind):
-            if (item["request_sha256"] != request_digest or item.get("input_consumed_by_specialist") is not True
-                    or item["observation"] not in delivered_evidence):
+            if item["request_sha256"] != request_digest or item["observation"] not in delivered_evidence:
                 continue
-            # Keep the actual observation beside the clause that depends on
-            # it. A reference to a distant grounding block was mistaken for a
-            # missing measurement and the writer improvised a different model.
             result = "\n".join(filter(None, (item["observation"], item["scope"])))
-            consumed.setdefault(item["source_sha256"], []).append(result)
-    if not consumed:
+            if item.get("input_consumed_by_specialist") is True:
+                consumed.setdefault(item["source_sha256"], []).append(result)
+            if kind == _RECEIPT_KIND and item.get("clause_completed_by_specialist") is True:
+                answered.setdefault(item["source_sha256"], []).append(result)
+    if not consumed and not answered:
         return message
-    for block in markdown_fences(request):
+
+    blocks = markdown_fences(request)
+    for block in blocks:
         source = request[block.start:block.end]
         findings = consumed.get(sha256(source.encode()).hexdigest())
         if block.closed and findings and message.count(source) == 1:
             projection = fence("\n\n".join(dict.fromkeys(findings)), label="runtime result for this formal input")
             message = message.replace(source, f"{projection}\n", 1).strip()
+
+    if not answered:
+        return message
+    excluded = (*quotation_spans(request, include_unclosed=True), *((block.start, block.end) for block in blocks))
+    for ask in dict.fromkeys(analyze_prompt_shape(request).question_segments):
+        findings = answered.get(sha256(ask.rstrip(" .!?").encode()).hexdigest())
+        start = request.find(ask)
+        if (not findings or start < 0 or request.find(ask, start + len(ask)) >= 0
+                or any(start < right and left < start + len(ask) for left, right in excluded)
+                or message.count(ask) != 1):
+            continue
+        projection = fence("\n\n".join(dict.fromkeys(findings)), label="checked answer to this part of the request")
+        message = message.replace(ask, f"\n{projection}\n", 1).strip()
     return message
 
 

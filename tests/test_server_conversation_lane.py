@@ -19542,7 +19542,8 @@ async def test_mixed_support_reads_spelled_operators_as_exact_independent_questi
 @pytest.mark.asyncio
 async def test_speculative_inventory_stays_conditional_alongside_practical_questions():
     from core.conversation.supporting_evidence import (
-        checked_specialist_observations, remaining_composition_budget, supporting_reply_evidence,
+        checked_specialist_observations, fenced_specialist_findings, remaining_composition_budget,
+        supporting_reply_evidence, the_question_after_specialist_inputs,
     )
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
@@ -19563,6 +19564,16 @@ async def test_speculative_inventory_stays_conditional_alongside_practical_quest
         receipt, = checked_specialist_observations()
         assert receipt["clause_completed_by_specialist"] is True
         assert "pack" not in receipt["observation"].casefold()
+        evidence = fenced_specialist_findings(message)
+        projected = the_question_after_specialist_inputs(message, message, evidence)
+        assert projected.startswith("Suppose I have four ropes")
+        assert "can I be sure" not in projected
+        assert projected.endswith("How should we pack the leftovers?")
+        assert "conditional on the assumed inventory" in projected
+        assert the_question_after_specialist_inputs(message, projected, evidence) == projected
+        assert the_question_after_specialist_inputs(message, message, "") == message
+        repeated = f"{message} {message}"
+        assert the_question_after_specialist_inputs(message, repeated, evidence) == repeated
 
 
 @pytest.mark.parametrize("following", [
