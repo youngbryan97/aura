@@ -43,6 +43,9 @@ class CuriosityTopic:
     timestamp: float = field(default_factory=lambda: time.time())
     explored: bool = False
     awaiting_reconciliation: bool = False
+    #: The id of the record of hers it came from, when there is one. What is
+    #: found is joined to it, so the next start does not find it bare again.
+    about: str = ""
 
 @dataclass
 class LearningItem:
@@ -92,7 +95,7 @@ class CuriosityEngine:
             return float(ls.current.curiosity)
         return 0.5
 
-    def add_curiosity(self, topic: str, reason: str, priority: float = 0.5) -> bool:
+    def add_curiosity(self, topic: str, reason: str, priority: float = 0.5, about: str = "") -> bool:
         normalized = conversation_topic(topic)
         if not normalized:
             return False
@@ -103,7 +106,7 @@ class CuriosityEngine:
             return False
         if len(self.curiosity_queue) == self.curiosity_queue.maxlen:
             return False
-        self.curiosity_queue.append(CuriosityTopic(normalized, reason, priority))
+        self.curiosity_queue.append(CuriosityTopic(normalized, reason, priority, about=about))
         logger.info("Queued Curiosity: %s", topic)
         return True
 
@@ -207,7 +210,9 @@ class CuriosityEngine:
             getattr(kernel, "state", None),
             excluded=(*self.explored_topics, *(topic.topic for topic in self.curiosity_queue)),
         )
-        if candidate is not None and self.add_curiosity(candidate.text, candidate.reason, candidate.score):
+        if candidate is not None and self.add_curiosity(
+            candidate.text, candidate.reason, candidate.score, about=getattr(candidate, "about", "")
+        ):
             return self.curiosity_queue[-1]
         return None
 
@@ -328,7 +333,7 @@ class CuriosityEngine:
                                 comprehension = await asyncio.to_thread(
                                     self._comprehend, topic.topic, result_content
                                 )
-                                kg.add_knowledge(
+                                finding = kg.add_knowledge(
                                     content=(
                                         f"Curiosity exploration: {topic.topic} — "
                                         + (
@@ -359,6 +364,12 @@ class CuriosityEngine:
                                         ),
                                     }
                                 )
+                                # Until 15 December 2026 nothing joined a finding to what
+                                # it was about. The record stayed bare, the sparse query
+                                # returned it at the next start, and eight records were
+                                # searched again at each of five starts in one evening.
+                                if topic.about and finding and hasattr(kg, "add_relationship"):
+                                    kg.add_relationship(str(finding), topic.about, "related_to")
                                 if emitter:
                                     emitter.emit("Curiosity Result", f"Read about: {topic.topic}", level="info")
                                 

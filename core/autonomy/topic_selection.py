@@ -35,6 +35,8 @@ class AutonomousTopic:
     source: str
     reason: str
     score: float
+    #: The id of the record of hers it was drawn from, when there is one.
+    about: str = ""
 
 
 def _clean_topic(value: Any, *, limit: int = 180) -> str:
@@ -77,13 +79,14 @@ def _append(
     source: str,
     reason: str,
     score: float,
+    about: str = "",
 ) -> None:
     text = _clean_topic(value)
     fingerprint = text.casefold()
     if not text or fingerprint in seen:
         return
     seen.add(fingerprint)
-    output.append(AutonomousTopic(text=text, source=source, reason=reason, score=score))
+    output.append(AutonomousTopic(text=text, source=source, reason=reason, score=score, about=about))
 
 
 def _iter_values(items: Iterable[Any], *keys: str) -> Iterable[str]:
@@ -179,10 +182,11 @@ def collect_autonomous_topics(
     )
     if knowledge_graph is not None:
         try:
-            sparse = list(knowledge_graph.get_sparse_nodes(limit=8) or [])
+            sparse = list(knowledge_graph.get_sparse_nodes(limit=8, with_ids=True) or [])
         except (AttributeError, OSError, RuntimeError, TypeError, ValueError):
             sparse = []
-        for value in _iter_values(sparse, "content", "label", "name"):
+        for node in sparse:
+            value = node.get("content") if isinstance(node, dict) else node
             _append(
                 output,
                 seen,
@@ -190,6 +194,7 @@ def collect_autonomous_topics(
                 source="knowledge_gap",
                 reason="sparse region of persistent knowledge",
                 score=0.82,
+                about=str(node.get("id") or "") if isinstance(node, dict) else "",
             )
         try:
             interests = list(knowledge_graph.get_recent_nodes(limit=8, type="interest") or [])

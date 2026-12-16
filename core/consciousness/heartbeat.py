@@ -505,7 +505,7 @@ class CognitiveHeartbeat:
         # can be a model of her in a situation rather than an average of her
         # past. Everything here is already computed for this tick.
         body_pressure = 1.0 - max(0.0, min(1.0, float(state.get("body_energy", 100.0)) / 100.0))
-        observed_prediction_error = await self.predictor.tick(
+        await self.predictor.tick(
             actual_valence=actual_valence,
             actual_drive=actual_drive,
             actual_focus_source=actual_focus,
@@ -645,9 +645,14 @@ class CognitiveHeartbeat:
         # ── 7b. EMIT Telemetry to HUD ──────────────────────────────────
         await self._emit_telemetry(winner, state, tick, surprise)
 
-        # ── 8. PROACTIVE CURIOSITY SEEDING ─────────────────────────────
-        if observed_prediction_error is not None and observed_prediction_error.was_surprising:
-            await self._seed_curiosity_from_surprise(observed_prediction_error.composite_error)
+        # ── 8. A SURPRISE ABOUT HERSELF ────────────────────────────────
+        # Until 15 December 2026 a surprising error here queued "Why is my
+        # affect_valence hard to predict?" for her curiosity, whose one
+        # instrument is a web search: 50 such searches went out from 13 to 16
+        # December and none was answered, since the world does not know her.
+        # Her surprise still moves her chemistry (consciousness_bridge). Nothing
+        # of hers yet reads her predictor's errors to answer why one part of her
+        # is hard to predict; that is left open.
 
         # ── 8b. Φ → WORKSPACE FEED ────────────────────────────────────
         try:
@@ -1238,25 +1243,6 @@ class CognitiveHeartbeat:
                 severity="warning",
             )
             logger.debug("Telemetry emission failed: %s", e)
-
-    async def _seed_curiosity_from_surprise(self, surprise: float):
-        """When prediction error is high, seed curiosity with the surprising dimension."""
-        try:
-            curiosity_engine = getattr(self.orch, "curiosity", None)
-            if curiosity_engine and hasattr(curiosity_engine, "add_curiosity"):
-                dim = self.predictor.get_most_unpredictable_dimension()
-                curiosity_engine.add_curiosity(
-                    topic=f"Why is my {dim} hard to predict?",
-                    reason=f"High prediction error ({surprise:.2f}) in self-model",
-                    priority=min(0.9, surprise),
-                )
-        except (RuntimeError, AttributeError, TypeError) as e:
-            _record_heartbeat_degradation(
-                e,
-                action="skipped curiosity seeding from surprise for this tick",
-                severity="warning",
-            )
-            capture_and_log(e, {"module": __name__})
 
     async def _inject_narrative(self):
         """Inject autobiographical narrative into the orchestrator's context.

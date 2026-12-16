@@ -850,20 +850,40 @@ class PersistentKnowledgeGraph:
             row = c.fetchone()
             return row[0] if row else None
 
-    def get_sparse_nodes(self, limit: int = 5) -> list[str]:
-        """Identify nodes with the few relationships (novelty targets)."""
+    #: What a person told her of themselves: their likes and dislikes, and what
+    #: they said (core/learning/continuous_learning.py). These are theirs. The
+    #: sparse nodes become web searches, and a stranger's search engine was being
+    #: sent "bryan said: I'm super impressed :)" nine times a day.
+    TOLD_BY_A_PERSON = ("preference", "user_message")
+    #: The source of a record kept in a person's own words. In her graph on 15
+    #: December 2026 it held 95 "User asked about: ..." records, 14 messages and
+    #: 7 preferences, and nothing else.
+    KEPT_AS_SAID = "conversation"
+
+    def get_sparse_nodes(self, limit: int = 5, *, with_ids: bool = False) -> list[Any]:
+        """Identify nodes with the few relationships (novelty targets).
+
+        What a person told her of themselves is never one: the world does not
+        hold it, and asking the world would hand it over. With ``with_ids``
+        each comes as ``{"id", "content"}``, so what is learned of it can be
+        joined to it.
+        """
         query = """
-        SELECT k.content, COUNT(r.from_id) as rel_count
+        SELECT k.id, k.content, COUNT(r.from_id) as rel_count
         FROM knowledge k
         LEFT JOIN relationships r ON k.id = r.from_id OR k.id = r.to_id
+        WHERE k.type NOT IN (?, ?) AND k.source != ?
         GROUP BY k.id
         ORDER BY rel_count ASC
         LIMIT ?
         """
         with self._get_conn() as conn:
             c = conn.cursor()
-            c.execute(query, (limit,))
-            return [row[0] for row in c.fetchall() if row[0]]
+            c.execute(query, (*self.TOLD_BY_A_PERSON, self.KEPT_AS_SAID, limit))
+            rows = [(row[0], row[1]) for row in c.fetchall() if row[1]]
+        if with_ids:
+            return [{"id": node_id, "content": content} for node_id, content in rows]
+        return [content for _, content in rows]
 
     def get_recent_nodes(self, limit: int = 5, type: str | None = None) -> list[dict]:
         """Fetch the most recently created or accessed knowledge nodes.
