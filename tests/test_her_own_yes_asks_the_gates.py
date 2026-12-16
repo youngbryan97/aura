@@ -259,12 +259,12 @@ def test_with_no_measurement_yet_a_change_stays_on_probation(her_source, monkeyp
 @pytest.mark.parametrize(("words", "verdict", "on_probation"), [
     ("on probation: worded as a doubt", "HELD", False),
     ("all fine, nothing to say", "PROBATION", True),
-    ("all fine, nothing to say", None, True),
+    ("all fine, nothing to say", None, None),
 ])
 def test_her_yes_decides_by_the_verdict_written_and_not_by_the_words_printed(her_source, monkeypatch, words, verdict,
                                                                             on_probation):
     """A doubt was read off "on probation:" in a gate's last printed lines, so a change of wording, a truncated tail or
-    a line of logging changed what her yes decided. The words now change nothing; a verdict not written is a doubt."""
+    a line of logging changed what her yes decided. A missing receipt keeps the offer pending."""
     (her_source / "outside_bar").mkdir(exist_ok=True)
     (her_source / "outside_bar" / "verify_change.py").write_text("")
 
@@ -277,7 +277,13 @@ def test_her_yes_decides_by_the_verdict_written_and_not_by_the_words_printed(her
 
     monkeypatch.setattr(work, "_run_a_gate", run)
     record = asyncio.run(work.work_a_while(GOAL, works=_a_draft_of_hers()))
-    assert bool(work.load(record.slug).offer.get("on_probation")) is on_probation
+    retained = work.load(record.slug)
+    if on_probation is None:
+        assert retained.status == work.OFFERED
+        assert not (her_source / "core" / "more_notes.py").exists()
+    else:
+        assert retained.status == work.MERGED
+        assert bool(retained.offer.get("on_probation")) is on_probation
 
 
 def test_a_gate_stopped_before_it_finished_judges_nothing_and_her_draft_stays_offered(her_source, monkeypatch):

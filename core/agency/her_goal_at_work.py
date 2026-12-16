@@ -1230,6 +1230,8 @@ def _ask_gates_in_checkout(record: GoalRecord, workspace: Path) -> dict[str, dic
                 outcome, tail = True, (f"{tail}\n\nEach test that failed fails on her source without the draft too, so none "
                                        f"is the draft's: {', '.join(before[:10])}")
             said = _the_verdict_written(shown / f"{name}.json") if name in JUDGING_GATES else {}
+            if name in JUDGING_GATES and outcome is True and not said:
+                outcome, tail = None, "the judging process returned without a verdict for this revision"
             if said:
                 expected = str(record.offer.get("commit") or "")
                 if said.get("commit") != expected:
@@ -1259,7 +1261,7 @@ JUDGING_GATES = ("outside-check", "her-real-calls")
 
 
 def _the_verdict_written(path: Path) -> dict[str, Any]:
-    """What a judging gate wrote as its verdict; {} when it wrote none, which her yes counts as a doubt."""
+    """Read a gate's structured verdict, leaving absent evidence empty."""
     try:
         said = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1268,9 +1270,7 @@ def _the_verdict_written(path: Path) -> dict[str, Any]:
 
 
 def doubted_by(gates: dict[str, dict[str, Any]]) -> list[str]:
-    """The judging gates that passed without a verdict that the change holds: PROBATION, or no verdict written at all.
-    Decided from what each wrote as data; LIVE until 19 November it was read off the words "on probation:" in the
-    last lines a gate printed."""
+    """Find probation verdicts and uncertainty in older retained gate records."""
     return [name for name in JUDGING_GATES if name in gates and gates[name].get("passed")
             and gates[name].get("verdict") not in ("HELD", "NOT_APPLICABLE")]
 

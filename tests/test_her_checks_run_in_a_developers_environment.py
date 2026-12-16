@@ -68,3 +68,37 @@ def test_the_test_that_refused_her_change_passes_in_it(her_runtimes_variables):
     as_a_developer = subprocess.run(argv, cwd=ROOT, env=a_checks_environment(), capture_output=True, text=True,
                                     timeout=300, check=False)
     assert as_a_developer.returncode == 0, as_a_developer.stdout[-1500:]
+
+
+@pytest.mark.parametrize("verdict", [None, {"commit": "another", "verdict": "HELD"},
+                                     {"commit": "proposal", "verdict": "HELD"}])
+def test_judging_gate_must_publish_a_verdict_for_the_commit(tmp_path, monkeypatch, verdict):
+    import json
+
+    from core.agency import her_goal_at_work as work
+
+    outside = tmp_path / "outside_bar"
+    outside.mkdir()
+    (outside / "verify_change.py").write_text("")
+    monkeypatch.setattr(work, "source_root", lambda: tmp_path)
+    monkeypatch.setattr(work, "tests_that_touch", lambda *_: [])
+    ran = []
+
+    def gate(argv, **_kwargs):
+        if "--result" in argv:
+            result = Path(argv[argv.index("--result") + 1])
+            ran.append(result.stem)
+            if verdict is not None:
+                result.write_text(json.dumps(verdict))
+        return True, ""
+
+    monkeypatch.setattr(work, "_run_a_gate", gate)
+    gates = work._ask_gates_in_checkout(
+        work.GoalRecord(goal="g", slug="g", offer={"files": [], "commit": "proposal"}), tmp_path,
+    )
+    measured = verdict is not None and verdict["commit"] == "proposal"
+    assert gates["outside-check"]["finished"] is measured
+    assert gates["outside-check"]["passed"] is measured
+    assert ran == (["outside-check", "her-real-calls"] if measured else ["outside-check"])
+    if measured:
+        assert gates["her-real-calls"]["verdict"] == "HELD"
