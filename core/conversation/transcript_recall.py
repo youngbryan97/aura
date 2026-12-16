@@ -5,7 +5,12 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from core.runtime.sqlite_search import fts_disjunction, literal_fts_terms, sqlite_read_budget
+from core.runtime.sqlite_search import (
+    SQLiteReadBudgetExceeded,
+    fts_disjunction,
+    literal_fts_terms,
+    sqlite_read_budget,
+)
 from core.runtime.what_is_not_to_be_read import in_a_time_not_to_be_read
 
 # Keep postings on disk and read passages from the canonical turn, with no
@@ -195,9 +200,10 @@ def read_statements(
             with sqlite_read_budget(con, EXACT_QUERY_FIRST_BUDGET_S):
                 rows = con.execute(query, (expression, *args)).fetchall()
             return [PriorStatement(*row[:4]) for row in rows]
-        except sqlite3.OperationalError as exc:
-            if exc.sqlite_errorcode != sqlite3.SQLITE_INTERRUPT:
-                raise
+        except SQLiteReadBudgetExceeded:
+            # The first pass is exploratory. There is a separate budget
+            # below for proving a prefix from the less common terms.
+            pass
         with sqlite_read_budget(con, QUERY_BUDGET_S - EXACT_QUERY_FIRST_BUDGET_S):
             plan = _separate_common_terms(con, terms)
             if plan is not None:

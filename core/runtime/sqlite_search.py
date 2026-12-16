@@ -26,12 +26,30 @@ def fts_disjunction(terms: tuple[str, ...]) -> str:
     return " OR ".join('"' + word.replace('"', '""') + '"' for word in terms)
 
 
+class SQLiteReadBudgetExceeded(sqlite3.OperationalError):
+    """This reader's own deadline interrupted its query."""
+
+
 @contextmanager
 def sqlite_read_budget(con: sqlite3.Connection, seconds: float) -> Iterator[None]:
     """Bound work on a reader-owned connection with a monotonic deadline."""
     deadline = time.monotonic() + seconds
-    con.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
+    exhausted = False
+
+    def progress() -> int:
+        nonlocal exhausted
+        exhausted = time.monotonic() >= deadline
+        return int(exhausted)
+
+    con.set_progress_handler(progress, 1000)
     try:
         yield
+    except sqlite3.OperationalError as exc:
+        if exhausted and getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT:
+            error = SQLiteReadBudgetExceeded("SQLite reader exhausted its allotted time")
+            error.sqlite_errorcode = exc.sqlite_errorcode
+            error.sqlite_errorname = exc.sqlite_errorname
+            raise error from exc
+        raise
     finally:
         con.set_progress_handler(None, 0)

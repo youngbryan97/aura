@@ -99,6 +99,50 @@ def test_common_words_cannot_displace_certified_older_passages(monkeypatch, tmp_
     assert {row.turn_id for row in rows} == {older, other}
 
 
+def test_empty_scoped_transcript_does_not_start_a_full_text_scan(monkeypatch):
+    from core.conversation import our_shared_past as past
+    from core.conversation import persistence
+
+    calls = []
+
+    def read(*_args, **kwargs):
+        calls.append(kwargs.get("cue"))
+        return []
+
+    monkeypatch.setattr(persistence, "get_persistence", lambda: SimpleNamespace(prior_statements=read))
+    scope = past.SharedPastScope("new-session", "owner", "owner")
+    assert past.our_shared_past(scope, cue="older work") == []
+    assert calls == [None]
+
+
+def test_transcript_deadline_keeps_recent_speech_and_reports_the_unread_passages(monkeypatch):
+    from core.conversation import our_shared_past as past
+    from core.conversation import persistence
+    from core.conversation.transcript_recall import PriorStatement
+    from core.runtime.sqlite_search import SQLiteReadBudgetExceeded, sqlite_read_budget
+
+    def read(*_args, **kwargs):
+        if kwargs.get("cue"):
+            with sqlite3.connect(":memory:") as con, sqlite_read_budget(con, 0):
+                con.execute("""
+                    WITH RECURSIVE numbers(value) AS (
+                        VALUES(1) UNION ALL SELECT value + 1 FROM numbers WHERE value < 10000
+                    ) SELECT sum(value) FROM numbers
+                """).fetchone()
+        return [PriorStatement("recent", "sitting", time.time() - 5, "I kept the repair notes.")]
+
+    monkeypatch.setattr(persistence, "get_persistence", lambda: SimpleNamespace(prior_statements=read))
+    monkeypatch.setattr(past, "record_degradation", lambda *_args, **_kwargs: pytest.fail("expected read deadline"))
+    scope = past.SharedPastScope("sitting", "owner", "owner")
+    evidence = past.read_our_shared_past(scope, cue="notes")
+    assert "budget for this turn expired" in evidence.transcript_evidence
+    assert "I kept the repair notes" in " ".join(evidence.grounding)
+    with sqlite3.connect(":memory:") as con, pytest.raises(sqlite3.OperationalError) as missing:
+        with sqlite_read_budget(con, 5):
+            con.execute("SELECT * FROM nonexistent_table")
+    assert not isinstance(missing.value, SQLiteReadBudgetExceeded)
+
+
 def test_transcript_projection_survives_database_vacuum(tmp_path):
     from core.conversation import persistence
 

@@ -31,6 +31,7 @@ from core.conversation.transcript_recall import PriorStatement
 from core.conversation.transcript_scope import desktop_transcript_host
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
+from core.runtime.sqlite_search import SQLiteReadBudgetExceeded
 
 logger = logging.getLogger("Aura.Conversation.OurSharedPast")
 
@@ -112,23 +113,32 @@ def _what_they_said(scope: SharedPastScope, now: float, cue: str) -> tuple[list[
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError, sqlite3.Error) as exc:
         logger.debug("what the person said could not be read: %s", exc)
         return [], [], ""
+    # The uncued read uses the same scope and time cutoff. If that index
+    # returned nothing, a corpus-wide full-text scan cannot find admissible speech.
+    if not recent:
+        return [], [], ""
     related = []
+    earlier_passages_pending = False
     if cue:
         try:
             related = store.prior_statements(scope.session_id, before=now, limit=2 * ITEMS, cue=cue, **reader_options)
+        except SQLiteReadBudgetExceeded:
+            earlier_passages_pending = True
+            logger.info("Related transcript passages exceeded this turn's read budget.")
         except (sqlite3.Error, OSError, RuntimeError) as exc:
             record_degradation("our_shared_past", exc, action="used recent speech without historical passages")
     coverage = ""
-    if recent:
-        try:
-            earliest = store.prior_statements(scope.session_id, before=now, limit=1, earliest=True, **reader_options)
-            if earliest and earliest[0].created_at <= recent[0].created_at:
-                start = datetime.fromtimestamp(earliest[0].created_at, UTC).date()
-                stop = datetime.fromtimestamp(recent[0].created_at, UTC).date()
-                coverage = (f"Readable user statements in this transcript begin on {start.isoformat()} "
-                            f"and reach {stop.isoformat()} (UTC). These dates describe the available records.")
-        except (sqlite3.Error, OSError, RuntimeError, ValueError, OverflowError) as exc:
-            record_degradation("our_shared_past", exc, action="returned prior speech without its date bounds")
+    try:
+        earliest = store.prior_statements(scope.session_id, before=now, limit=1, earliest=True, **reader_options)
+        if earliest and earliest[0].created_at <= recent[0].created_at:
+            start = datetime.fromtimestamp(earliest[0].created_at, UTC).date()
+            stop = datetime.fromtimestamp(recent[0].created_at, UTC).date()
+            coverage = (f"Readable user statements in this transcript begin on {start.isoformat()} "
+                        f"and reach {stop.isoformat()} (UTC). These dates describe the available records.")
+    except (sqlite3.Error, OSError, RuntimeError, ValueError, OverflowError) as exc:
+        record_degradation("our_shared_past", exc, action="returned prior speech without its date bounds")
+    if earlier_passages_pending:
+        coverage += (" " if coverage else "") + "The budget for this turn expired while searching for related passages."
     related_ids = {turn.turn_id for turn in related}
     dated = [turn for turn in recent if now - SAID_WITHIN_S <= turn.created_at and turn.turn_id not in related_ids]
 
