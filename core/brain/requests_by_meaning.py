@@ -38,10 +38,16 @@ def _the_meanings() -> Meanings | None:
         engine = acquire_shared_embedding_engine("capability_by_meaning")
 
         def embed(texts: list[str]) -> np.ndarray:
-            return np.asarray(engine.embed_batch(texts), dtype=np.float32)
+            vectors = engine.embed_batch_by_meaning(texts)
+            if vectors is None:
+                raise RuntimeError("capability catalogue encoder is unavailable")
+            return np.asarray(vectors, dtype=np.float32)
 
         def embed_query(text: str) -> np.ndarray:
-            return np.asarray(engine.embed_query(text, task=TASK), dtype=np.float32)
+            vector = engine.embed_query_by_meaning(text, task=TASK)
+            if vector is None:
+                raise RuntimeError("capability request encoder is unavailable")
+            return np.asarray(vector, dtype=np.float32)
 
         _SHARED["it"] = Meanings(embed, state_root() / "capability_meanings.json", embed_query)
     except Exception as why:  # noqa: BLE001 - no embedding model here: no reading by meaning, the words still route

@@ -26,6 +26,7 @@ import json
 import logging
 import re
 from collections.abc import Callable, Mapping
+from itertools import batched
 from pathlib import Path
 from typing import Any
 
@@ -94,8 +95,8 @@ class Meanings:
     def warm(self, skills: Mapping[str, Any]) -> int:
         """Embed every meaning of ``skills`` now, so the first request read by meaning does not wait on it; how many."""
         texts = [text for said in self.meanings_of(skills).values() for text in said]
-        if texts:
-            self._vector(texts)
+        for group in batched(dict.fromkeys(texts), 12):
+            self._vector(list(group))
         return len(texts)
 
     def nearest(self, text: str, skills: Mapping[str, Any]) -> list[tuple[str, float]]:

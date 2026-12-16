@@ -48,3 +48,49 @@ def test_boot_warms_the_meanings_after_the_embedding_model():
     stage = source[source.index('"semantic_projection"'):]
     stage = stage[: stage.index(")\n", stage.index('("self_condition"'))]
     assert "prewarm_capability_meanings" in stage
+
+
+def test_capability_warmup_releases_the_encoder_between_bounded_cohorts():
+    submissions = []
+
+    def embed(texts):
+        submissions.append(texts)
+        return np.ones((len(texts), 8), dtype=np.float32)
+
+    meanings = Meanings(embed, embed_query=lambda _text: np.ones(8, dtype=np.float32))
+    skills = {str(index): _Skill(f"Capability number {index} has its own description.") for index in range(29)}
+    assert meanings.warm(skills) == 29
+    assert list(map(len, submissions)) == [12, 12, 5]
+    assert meanings.nearest("anything", skills)
+    assert len(submissions) == 3
+
+
+def test_capability_ranking_cannot_use_hashed_fallback_vectors(monkeypatch, tmp_path):
+    from core.brain import requests_by_meaning
+    from core.memory import embedding_runtime
+    from core.runtime import state_ownership
+
+    class Encoder:
+        ready = False
+
+        def embed_batch_by_meaning(self, texts):
+            return np.ones((len(texts), 8), dtype=np.float32) if self.ready else None
+
+        def embed_query_by_meaning(self, _text, *, task):
+            return np.ones(8, dtype=np.float32) if self.ready else None
+
+        def embed_batch(self, _texts):
+            raise AssertionError("hashed catalogue vector")
+
+        def embed_query(self, _text, *, task):
+            raise AssertionError("hashed request vector")
+
+    encoder = Encoder()
+    monkeypatch.setattr(requests_by_meaning, "_SHARED", {})
+    monkeypatch.setattr(embedding_runtime, "shared_embedding_runtime_snapshot", lambda: {"engine_live": True})
+    monkeypatch.setattr(embedding_runtime, "acquire_shared_embedding_engine", lambda _owner: encoder)
+    monkeypatch.setattr(state_ownership, "state_root", lambda: tmp_path)
+    described = {"a": "a valid description of this capability"}
+    assert requests_by_meaning.nearest_by_meaning("locate it", described) == []
+    encoder.ready = True
+    assert requests_by_meaning.nearest_by_meaning("locate it", described) == ["a"]
