@@ -286,11 +286,24 @@ def _self_question_clauses(objective: str) -> tuple[tuple[tuple[SelfQuestion, st
             )
             if outside_complement:
                 continue
-            capability = (owned and subject.lemma_ in {"capability", "ability", "limit", "limitation"}) or (
-                addressed and any(word.dep_ == "acomp" and word.lemma_ in {"intelligent", "capable", "smart"}
-                                    for word in root.children)
+            ability_adjectives = {"intelligent", "capable", "smart"}
+            descriptions = tuple(word for word in root.children if word.dep_ == "acomp")
+            ability = (owned and subject.lemma_ in {"capability", "ability", "limit", "limitation"}) or (
+                addressed and any(word.lemma_ in ability_adjectives for word in descriptions)
             )
-            if capability:
+            if ability:
+                # A whole-system account cannot settle a question restricted
+                # to a task or joined to a distinct property of her state.
+                if any(other.lemma_ not in ability_adjectives
+                       for adjective in descriptions for other in adjective.conjuncts):
+                    continue
+                frames = (
+                    word for head in (root, subject, *descriptions)
+                    for word in head.children if word.dep_ == "prep"
+                )
+                if any(" ".join(word.lemma_ for word in frame.subtree) not in {"in totality", "in general", "as a whole"}
+                       for frame in frames):
+                    continue
                 readings.append((SelfQuestion.CAPABILITY, sentence.text))
                 continue
             readings.append((SelfQuestion.IDENTITY if addressed and nominal else SelfQuestion.STATE, sentence.text))
@@ -357,7 +370,6 @@ def read_operational_identity(objective: str) -> tuple[str, bool]:
 
 def _read_operational_self(objective: str) -> OperationalSelfEvidence:
     """Return owned self-evidence with the clauses that requested it."""
-    from core.cognition.evidence_relevance import assess_evidence_cohort
     from core.self.belief_history import describe_belief_changes
 
     clauses, complete = _self_question_clauses(objective)
@@ -378,24 +390,8 @@ def _read_operational_self(objective: str) -> OperationalSelfEvidence:
     if not architecture:
         return OperationalSelfEvidence("\n\n".join(parts), bool(parts) and complete and not remaining, clauses)
 
-    assess_capability = SelfQuestion.CAPABILITY in questions
-    if not complete or not remaining:
-        return OperationalSelfEvidence("\n\n".join((operational_identity(assess_capability=assess_capability), *parts)),
-                                       complete and not remaining, clauses)
-    purposes = (
-        _CAPABILITY_RECORD,
-        _HER_STATE + " How ready I am in this session, and which parts of me can be reached right now.",
-        "Whether I have subjective experience or consciousness and what would establish that.",
-        "How certain I am of a particular conclusion and what evidence it is based on.",
-    )
-    readings = assess_evidence_cohort(remaining, purposes)
-    covers = len(readings) == len(remaining) and all(
-        len(row) == len(purposes) and all(match.measured and match.score is not None for match in row)
-        and row[0].relevant and all(row[0].score > other.score for other in row[1:])
-        for row in readings
-    )
-    return OperationalSelfEvidence("\n\n".join((operational_identity(assess_capability=assess_capability or covers), *parts)),
-                                   covers, clauses)
+    parts.insert(0, operational_identity(assess_capability=SelfQuestion.CAPABILITY in questions))
+    return OperationalSelfEvidence("\n\n".join(parts), complete and not remaining, clauses)
 
 
 async def read_turn_operational_identity(objective: str) -> OperationalSelfEvidence:

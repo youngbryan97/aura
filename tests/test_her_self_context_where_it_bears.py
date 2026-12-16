@@ -122,18 +122,29 @@ async def test_a_compound_turn_retains_its_architectural_evidence(monkeypatch, o
 def test_compound_identity_is_complete_only_if_every_clause_has_owned_evidence(monkeypatch):
     from core.cognition import evidence_relevance
 
-    def evidence(requests, purposes):
-        assert len(requests) == 1 and len(purposes) == 4
-        scores = (0.67, 0.54, 0.49, 0.59) if requests[0].startswith("How intelligent") else (0.51, 0.58, 0.45, 0.50)
-        return [[SimpleNamespace(score=score, measured=True, relevant=score >= 0.5) for score in scores]]
+    def no_model_read(*_):
+        pytest.fail("relevance alone cannot settle a self-description")
 
-    monkeypatch.setattr(evidence_relevance, "assess_evidence_cohort", evidence)
+    monkeypatch.setattr(evidence_relevance, "assess_evidence_cohort", no_model_read)
     question = "How intelligent and capable are you in totality? How would you define yourself as software?"
     answer, complete = her.read_operational_identity(question)
     assert complete and "single overall intelligence score" in answer and "cognitive architecture" in answer
     partial, complete = her.read_operational_identity("How tired are you? How would you define yourself as software?")
     assert not complete and "single overall intelligence score" not in partial
     assert "cognitive architecture" in partial
+
+
+@pytest.mark.parametrize("scoped", [
+    "How capable are you at piano?",
+    "How intelligent are you in a courtroom?",
+    "What are your limits in Blender?",
+    "How smart and tired are you?",
+])
+def test_an_architecture_account_leaves_a_distinct_capability_or_state_question_open(scoped):
+    text, complete = her.read_operational_identity(scoped)
+    assert not complete and not text
+    text, complete = her.read_operational_identity(scoped + " How would you define yourself as software?")
+    assert not complete and "persistent cognitive architecture" in text
 
 
 def test_an_ordinary_capability_question_uses_runtime_evidence_by_itself():
