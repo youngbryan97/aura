@@ -181,11 +181,29 @@ class _RationalCoordinate:
         return affine_congruence(factor, target, unit)
 
 
+def _observed_equalities(
+    conditions: Sequence[tuple[AffineExpression, int]], work: AffineWork,
+) -> tuple[dict[str, int], ...]:
+    """Recover coefficients of equalities proved by opposite inclusive bounds."""
+    bounds = set(conditions)
+    equations = []
+    for expression, upper in conditions:
+        work.charge(1 + len(expression.terms))
+        if not expression.terms or expression.terms[0][1] < 0:
+            continue
+        opposite = AffineExpression(tuple((axis, -weight) for axis, weight in expression.terms), -expression.offset)
+        if (opposite, -upper) in bounds:
+            equations.append(dict(expression.terms))
+    return tuple(equations)
+
+
 def lift_integer_symmetry(
     worlds: IntegerPossibilities,
     coordinates: Mapping[str, AffineExpression],
     motion: Mapping[str, IntegerAffineCoordinate],
     work: AffineWork,
+    *,
+    conditions: Sequence[tuple[AffineExpression, int]] = (),
 ) -> dict[str, IntegerAffineCoordinate]:
     """Solve the visible motion in the free coordinates of an injective frame."""
     fixed = {name: next(iter(axis)) for name, axis in worlds.unknowns.items() if choices_size(axis) == 1}
@@ -208,6 +226,11 @@ def lift_integer_symmetry(
         work.check(translation)
         work.charge(2 * len(axes) + 1)
         rows.append([*coefficients, *(change.scale * weight for weight in source), translation])
+    # A lift between two retained points also preserves their measured equalities.
+    for equation in _observed_equalities(conditions, work):
+        work.charge(2 * len(axes) + 1)
+        coefficients = [equation.get(axis, 0) for axis in axes]
+        rows.append([*coefficients, *coefficients, 0])
     reduced, pivots = _reduced_rows(rows, len(axes), work)
     if len(pivots) != len(axes):
         raise AffineProofLimit("the retained affine frame has no checked inverse")
@@ -271,15 +294,16 @@ class LinearIntegerFrame:
             used.update(key for key, _ in expression.terms)
             composed[name] = expression
 
-        axes = sorted(used)
+        worlds = self.worlds
+        axes = sorted(worlds.unknowns.keys() - fixed.keys() if self.conditions else used)
         matrix = [dict(expression.terms) for expression in composed.values()]
+        # Two points with the same new coordinates have the same earlier readings.
+        # Their difference lies in both kernels, so a joint full rank proves injectivity.
+        matrix.extend(_observed_equalities(self.conditions, work))
         work.charge(len(axes) * len(matrix))
         _, pivots = _reduced_rows([[row.get(axis, 0) for axis in axes] for row in matrix], len(axes), work)
         if len(pivots) != len(axes):
             raise AffineProofLimit("the coupled image has a kernel and its distinct states have not been counted")
-        worlds = self.worlds
-        if self.conditions and worlds.unknowns.keys() - fixed.keys() - used:
-            raise AffineProofLimit("projection of a coupled observation region has not been counted")
         if not self.conditions and used != worlds.unknowns.keys():
             projection = worlds.project(used, max_work=work.remaining)
             work.charge(projection.work)

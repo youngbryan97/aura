@@ -812,7 +812,10 @@ def _transition_symmetry(
         for transform in transforms:
             validate_integer_symmetry(visible.keys(), transform)
         try:
-            transforms = tuple(lift_integer_symmetry(worlds, visible, transform, budget) for transform in transforms)
+            transforms = tuple(
+                lift_integer_symmetry(worlds, visible, transform, budget, conditions=conditions)
+                for transform in transforms
+            )
         except AffineSymmetryRefutation as exc:
             if conditions:
                 return {"status": "unresolved", "reason": "the frame witness was not checked against the measured slice",

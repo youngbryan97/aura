@@ -282,6 +282,52 @@ def test_large_coupled_observation_counts_stay_with_following_computations():
     assert receipt["work"] < raw["fuel"]
 
 
+
+@pytest.mark.parametrize("extent", [5, 10**24])
+def test_measured_equality_preserves_distinct_states_after_a_coordinate_is_discarded(extent):
+    population = (extent + 1) * (extent + 2) // 2
+    fixed = extent // 2 + 1
+    following = {"changes": {"z": {"scale": 0, "offset": 7}, "total": {"scale": 0, "offset": -1}}}
+    raw = {"schema": "aura.floor_problem.v1", "fuel": 30_000, "problem": {
+        "kind": "transition",
+        "state_space": {
+            **{name: {"start": 0, "stop": extent + 1} for name in "xyz"},
+            "total": [0],
+        },
+        "changes": {"total": {"coefficients": dict.fromkeys("xyz", 1)}},
+        "observations": {"total": extent},
+        "following": [following],
+        "result_symmetry": {"generator": {
+            "x": {"source": "y", "scale": 1, "offset": 0},
+            "y": {"source": "x", "scale": 1, "offset": 0},
+        }},
+    }}
+    request = FloorProblemRequest.model_validate(raw)
+    result = solve_floor_problem(request)
+    assert result["status"] == "proved", result
+    assert floor_receipt_matches(result, request)
+    assert result["retained_count"] == str(population)
+    assert result["completed_steps"][-1]["transition_count"] == str(population)
+    assert result["support"]["coordinates"]["z"] == {"coefficients": {}, "offset": 7}
+    assert result["support"]["schema"] == "aura.floor_affine_support.v3"
+    assert result["symmetry"]["status"] == "proved", result["symmetry"]
+    assert result["symmetry"]["orbits"] == str((population + fixed) // 2)
+    assert result["work"] < raw["fuel"]
+
+    following["observations"] = {"x": extent - 1, "y": 1}
+    observed = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert observed["status"] == "proved" and observed["retained_count"] == "1"
+    following["observations"]["y"] = 2
+    rejected = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert rejected["status"] == "refuted" and rejected["conflict_step"] == 2
+
+    following.pop("observations")
+    following["changes"]["y"] = {"scale": 0, "offset": 0}
+    unresolved = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert unresolved["status"] == "unresolved" and "kernel" in unresolved["reason"]
+    assert "support" not in unresolved
+
+
 def test_partial_observations_retain_an_exact_lattice_and_later_exclude_its_holes():
     extent = 10**32
     total = 6 * extent + 1
