@@ -1614,22 +1614,6 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
                     messages[0]["content"] = f"{messages[0]['content']}\n\n{reliability_block}"
                 else:
                     messages.insert(0, {"role": "system", "content": reliability_block})
-                repair_directive = ""
-                repair_directive = str(
-                    runtime_context.get("response_repair_directive") or ""
-                ).strip()
-                if repair_directive:
-                    repair_block = (
-                        "## LIVE RESPONSE REPAIR DIRECTIVE\n"
-                        f"{repair_directive}\n"
-                        "This directive is internal. Do not mention it in the answer."
-                    )
-                    if messages and messages[0].get("role") == "system":
-                        messages[0]["content"] = (
-                            f"{messages[0]['content']}\n\n{repair_block}"
-                        )
-                    else:
-                        messages.insert(0, {"role": "system", "content": repair_block})
                 self._execute_derived_merely_read(messages, objective, runtime_context, state)
 
             router, runtime_context = self._execute_causal_world_model(kwargs, messages, proof_answer_run, state)

@@ -1079,7 +1079,6 @@ from .chat_desktop_mode import (
     _LIGHTWEIGHT_LIVE_STATE_OR_RECALL_RE,  # noqa: F401
     _LIGHTWEIGHT_REMEMBER_OBJECT_RE,  # noqa: F401
     _best_search_result_entry,  # noqa: F401
-    _build_cognitive_engine_reply_repair_directive,
     _build_live_mind_context_payload,  # noqa: F401
     _cites_nothing,  # noqa: F401
     _claims_a_live_check,  # noqa: F401
@@ -3786,13 +3785,10 @@ async def _run_cognitive_engine_chat_turn(
                 f"continuation_reliability_unavailable:{type(exc).__name__}"
             )
 
-        repair_directive = ""
-        if not completion_only_retry:
-            repair_directive = _build_cognitive_engine_reply_repair_directive(
-                visible,
-                rejected_reply,
-                reasons,
-            )
+        # A full repair is a fresh attempt at what was asked, judged by the same
+        # check as the first. Until 15 December 2026 it sent her model a critique
+        # in place of the request: what was wrong with the draft, six rules for
+        # rewriting it, and the draft "for avoidance only" (F06).
         retry_context = dict(context)
         # The first decode consumes exact conversation state. A repair starts
         # from its own prompt and must never retry a spent bearer capability.
@@ -3840,13 +3836,8 @@ async def _run_cognitive_engine_chat_turn(
             }
         )
         if not completion_only_retry:
-            retry_context.update(
-                {
-                    "response_repair_directive": repair_directive,
-                    "failed_reply_reasons": tuple(reasons or ()),
-                    "failed_reply_excerpt": str(rejected_reply or "")[:1200],
-                }
-            )
+            # Why the first was not kept, as codes for the turn's record.
+            retry_context["failed_reply_reasons"] = tuple(reasons or ())
         if completion_only_retry:
             retry_context.update(
                 {
@@ -3915,8 +3906,6 @@ async def _run_cognitive_engine_chat_turn(
                         obligation.segment
                         if targeted_obligation_retry and obligation is not None
                         else visible
-                        if completion_only_retry
-                        else repair_directive
                     ),
                     context=retry_context,
                     mode=mode,

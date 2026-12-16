@@ -98,7 +98,6 @@ from .chat_lane_bookkeeping import (  # noqa: E402
     _assess_live_mind_snapshot,
     _env_float,
     _host_condition,
-    _reply_needs_continuation,
     _still_contradicts_the_runtime,
 )
 from .chat_own_source import (
@@ -112,7 +111,6 @@ from .chat_own_source import (
     _SELF_PROCESS_HYPOTHETICAL_RE,  # noqa: F401
     _attempt_generated_social_grounding_repair,  # noqa: F401
     _explains_the_finding,  # noqa: F401
-    _self_process_requested_dimensions,
     _turn_asks_where_that_came_from,  # noqa: F401
 )
 from .chat_reply_shaping import (  # noqa: E402
@@ -1179,69 +1177,6 @@ async def _collect_live_mind_context_payload(
             "bounded_repairs_are_degraded": True,
         },
     }
-
-
-def _build_cognitive_engine_reply_repair_directive(
-    original_user_message: str,
-    rejected_reply: str,
-    reasons: tuple[str, ...] | list[str],
-) -> str:
-    """Build hidden system guidance for failed live CognitiveEngine replies."""
-    reason_text = (
-        ", ".join(str(reason) for reason in reasons if reason) or "reliability_gate_failed"
-    )
-    draft = " ".join(str(rejected_reply or "").split())
-    if len(draft) > 900:
-        draft = draft[:900].rsplit(" ", 1)[0].strip() + "..."
-    coverage_clause = ""
-    try:
-        requested = _self_process_requested_dimensions(original_user_message)
-    except _CHAT_RECOVERABLE_ERRORS:
-        requested = []
-    if (
-        "missing_requested_self_process_coverage" in set(str(reason) for reason in reasons)
-        or requested
-    ):
-        obligations: list[str] = []
-        if "attention" in requested:
-            obligations.append("what she is attending to in the current turn")
-        if "planning" in requested:
-            obligations.append("how planning changes the next action")
-        if "memory" in requested:
-            obligations.append("how memory or continuity should be used")
-        if "tools" in requested:
-            obligations.append("how tool use must be verified with receipts/effects")
-        if "affect" in requested:
-            obligations.append(
-                "how affect/curiosity should bias behavior without becoming a mood-card greeting"
-            )
-        if "confusion" in requested:
-            obligations.append("how confusion changes metacognition, checking, and pacing")
-        if obligations:
-            coverage_clause = "\nSelf-process coverage required: " + "; ".join(obligations) + "."
-    completion_only = _reply_needs_continuation(draft, reasons)
-    completion_clause = (
-        "- Continue the valid partial answer from its exact cutoff; return only the missing continuation, cover every remaining requested part, and end naturally.\n"
-        if completion_only
-        else ""
-    )
-    rejected_draft_block = (
-        "" if completion_only else f"\n\nRejected draft for avoidance only:\n{draft}"
-    )
-    return (
-        "The prior draft for this same user turn did not satisfy the user-facing response contract.\n"
-        f"Observed problems: {reason_text}.\n"
-        f"{coverage_clause}\n"
-        "Rewrite from scratch for the original user request below.\n"
-        "Rules:\n"
-        "- Obey every explicit count, numbering, paragraph, and follow-up instruction in the original request.\n"
-        "- Return only the final user-visible answer.\n"
-        f"{completion_clause}"
-        "- Do not mention repair, response contracts, runtime status, retries, prior drafts, or inability unless the original request asks for that.\n"
-        "- Do not ask for more details when the original request is already answerable.\n\n"
-        f"Original user request:\n{str(original_user_message or '').strip()}"
-        f"{rejected_draft_block}"
-    ).strip()
 
 
 def _route_desktop_cognitive_failure_to_resilience(

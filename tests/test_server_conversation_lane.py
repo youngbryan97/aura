@@ -10040,15 +10040,14 @@ async def test_desktop_cognitive_engine_retries_failed_reply_on_same_lane(monkey
     assert "\n2. It also gives" in reply
     assert len(calls) == 2
     assert calls[0]["objective"] == user_message
-    # The retry objective is now repair-framed (it tells the engine the prior
-    # draft failed and to rewrite), with the raw user message carried in
-    # context. This is a stronger contract than replaying the bare turn.
-    assert calls[1]["objective"] != user_message
-    assert user_message in calls[1]["objective"]
-    assert "did not satisfy the user-facing response contract" in calls[1]["objective"]
+    # The retry is a fresh attempt at what was asked, judged by the same check.
+    # Until 15 December 2026 its objective was a critique of the draft with
+    # rules for rewriting it (F06).
+    assert calls[1]["objective"] == user_message
     assert calls[1]["context"]["suppress_user_memory_append"] is True
     assert calls[1]["context"]["original_visible_user_message"] == user_message
-    assert "response_repair_directive" in calls[1]["context"]
+    assert "response_repair_directive" not in calls[1]["context"]
+    assert "failed_reply_excerpt" not in calls[1]["context"]
 
 
 
@@ -17492,20 +17491,6 @@ def test_completion_retry_still_blocks_at_critical_pressure(monkeypatch):
 
     assert allowed is False
     assert reason == "memory_pressure:critical"
-
-
-def test_completion_retry_prompt_continues_the_valid_draft():
-    from interface.routes import chat as chat_routes
-
-    prompt = chat_routes._build_cognitive_engine_reply_repair_directive(
-        "Explain the code and give the final result.",
-        "It initializes the map and deletes entries from the",
-        ("truncated_tail",),
-    )
-
-    assert "Continue the valid partial answer from its exact cutoff" in prompt
-    assert "Rejected draft for avoidance only" not in prompt
-    assert "deletes entries from the" not in prompt
 
 
 def test_reply_continuation_merge_handles_exact_overlap_and_full_regeneration():

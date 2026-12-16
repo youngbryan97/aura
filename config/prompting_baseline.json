@@ -661,8 +661,8 @@
    "strings": 7
   },
   "core/phases/response_generation.py": {
-   "characters": 478,
-   "strings": 3
+   "characters": 383,
+   "strings": 2
   },
   "core/phases/response_generation_steps.py": {
    "characters": 1283,
@@ -889,16 +889,16 @@
    "strings": 1
   },
   "interface/routes/chat.py": {
-   "characters": 2197,
-   "strings": 7
+   "characters": 1817,
+   "strings": 6
   },
   "interface/routes/chat_capability_inventory.py": {
    "characters": 660,
    "strings": 2
   },
   "interface/routes/chat_desktop_mode.py": {
-   "characters": 755,
-   "strings": 2
+   "characters": 187,
+   "strings": 1
   },
   "interface/routes/chat_own_source.py": {
    "characters": 384,
