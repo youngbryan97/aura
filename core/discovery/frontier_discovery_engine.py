@@ -92,7 +92,7 @@ class FalsificationOutcome:
     status: EpistemicStatus
     trials: int
     exhaustive: bool
-    counterexample: Optional[int] = None
+    counterexample: int | dict[str, int] | None = None
     detail: str = ""
 
 
@@ -148,7 +148,7 @@ class Conjecture:
     confidence: float
     trials: int = 0
     exhaustive: bool = False
-    counterexample: Optional[int] = None
+    counterexample: int | dict[str, int] | None = None
     novelty: float = 1.0
     provenance: str = "structured"
     falsification_plan: str = ""
@@ -641,7 +641,8 @@ class FrontierDiscoveryEngine:
             if c.status is EpistemicStatus.REFUTED and c.counterexample is not None:
                 report.refuted += 1
                 refuted.add(key)
-                newly_refuted.append((*key, _RESIDUE_CHECK_REVISION, c.counterexample, c.trials))
+                if type(c.counterexample) is int:
+                    newly_refuted.append((*key, _RESIDUE_CHECK_REVISION, c.counterexample, c.trials))
             elif c.status in (EpistemicStatus.PROVEN, EpistemicStatus.SUPPORTED):
                 self._record_discovery(c, report)
                 retained[key] = c.committed
@@ -821,10 +822,11 @@ class FrontierDiscoveryEngine:
         Its polynomial proof checks only points that determine the congruence.
         """
         text = str(claim or "").strip()
-        from core.reasoning.integer_divisibility import parse_integer_divisibility
+        from core.reasoning.integer_divisibility import integer_divisibility_question, parse_integer_divisibility
 
-        parsed = parse_integer_divisibility(text)
-        if parsed is None:
+        legacy = parse_integer_divisibility(text)
+        declared = None if legacy is not None else integer_divisibility_question(text)
+        if legacy is None and declared is None:
             c = Conjecture(
                 statement=text or "(empty claim)",
                 domain="user_claim",
@@ -844,18 +846,29 @@ class FrontierDiscoveryEngine:
         from core.cognition.the_floor_she_stands_on import _Meter
         from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
 
-        expr, m, formal, statement = parsed
-        program = compile_open_integer_expression(expr.replace("^", "**"), scope=("n",))
+        if legacy is not None:
+            expr, m, formal, statement = legacy
+            scope = ("n",)
+        else:
+            expr, m, scope = declared
+            names = ", ".join(scope)
+            formal = f"({expr}) % {m} == 0  ∀ {names}"
+            statement = f"For every integer assignment to {names}, {m} divides {expr}."
+        program = compile_open_integer_expression(expr.replace("^", "**"), scope=scope)
         check = (prove_polynomial_divisibility(program, m, meter=_Meter(50_000, integer_bits=12_000))
                  if program is not None else PolynomialCongruence("unresolved", 0))
         status = {"proved": EpistemicStatus.PROVEN, "refuted": EpistemicStatus.REFUTED,
                   "unresolved": EpistemicStatus.CONJECTURE}[check.status]
-        outcome = FalsificationOutcome(status, check.checked, check.status == "proved",
-                                       dict(check.counterexample).get("n"))
+        assignment = dict(check.counterexample)
+        witness = assignment.get("n") if scope == ("n",) else assignment or None
+        outcome = FalsificationOutcome(status, check.checked, check.status == "proved", witness)
+        method = "a complete polynomial divisibility proof"
+        if check.status == "proved":
+            method = ("the exact divisors of the independent factors" if check.proof_method == "independent_product"
+                      else "the Floor's exact Newton basis for integer polynomial divisibility")
         c = self._from_falsification(
             outcome, statement=statement, formal_form=formal, domain="user_claim", provenance="user",
-            falsification_plan=("the Floor's exact Newton basis for integer polynomial divisibility"
-                                if check.status == "proved" else "a complete polynomial divisibility proof"),
+            falsification_plan=method,
         )
         if c.status is EpistemicStatus.PROVEN and self._commit_enabled:
             with self._lock:
@@ -877,7 +890,9 @@ class FrontierDiscoveryEngine:
                 f"{c.trials} tested cases; a single counterexample would refute it."
             )
         if c.status is EpistemicStatus.REFUTED:
-            return f"✗ Refuted: {c.statement} Counterexample at n={c.counterexample}."
+            witness = c.counterexample
+            position = ", ".join(f"{axis}={value}" for axis, value in witness.items()) if isinstance(witness, dict) else f"n={witness}"
+            return f"✗ Refuted: {c.statement} Counterexample at {position}."
         return (
             f"Conjecture — unverified, I am not asserting this: {c.statement} "
             f"It would be settled by {c.falsification_plan or 'an exact check I could not construct here'}."

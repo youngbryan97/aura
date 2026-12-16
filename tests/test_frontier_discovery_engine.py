@@ -47,6 +47,20 @@ def test_false_law_is_refuted_with_counterexample(engine):
     assert "Refuted" in r["rendered"]
 
 
+def test_claim_assessment_retains_all_coordinates_of_a_named_lattice_counterexample(engine):
+    expression = "(stock^2 - stock) * (boxes^2 - boxes)"
+    claim = f"Is {expression} divisible by 4 for all integers stock and boxes?"
+    verdict = engine.assess_claim(claim)["verdict"]
+    assert verdict["status"] == "proven" and verdict["exhaustive"] is True
+    assert "independent factors" in verdict["falsification_plan"]
+
+    result = engine.assess_claim(claim.replace("divisible by 4", "divisible by 8"))
+    verdict = result["verdict"]
+    assert verdict["status"] == "refuted" and verdict["counterexample"] == {"stock": 2, "boxes": 2}
+    assert "stock=2, boxes=2" in result["rendered"]
+    assert engine.assess_claim(claim.replace(" and boxes", ""))["verdict"]["status"] == "conjecture"
+
+
 def test_congruence_phrasing_is_parsed_and_proven(engine):
     r = engine.assess_claim("n^3 ≡ n (mod 6)")
     assert r["verdict"]["status"] == EpistemicStatus.PROVEN.value
