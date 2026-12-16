@@ -101,6 +101,14 @@ WIDTHS_TAUGHT = (8, 16, 32, 64, 128)
 #: as many fewer positions it won 0.462 +- 0.026 (288 games each). So none is tried.
 SECONDS_TAUGHT = (0,)
 
+#: Whether what she is taught is read in the zone each side's royal piece stands in as well. A fit keeps the zones where
+#: they foretell her teachers better on positions held back, and they did; but with how many of each kind each side has
+#: weighed too, they did not play better. MEASURED 16 December 2026 on 4.65 million of her positions, 384 games each,
+#: the layer with zones against the same fit without them: 182/384 at equal positions searched (-18 Elo, -50 to +14),
+#: 179/384 at equal time (-24 Elo, -55 to +7), though its error on positions held back was 0.008470 against 0.008603.
+#: They are not read until a measure by play shows them better.
+ZONES_TAUGHT = False
+
 #: How many held-back positions of each judge's the layers learned are held against, to say which of them foretells the
 #: judges best: the mean of as many errors is known to about a hundredth of itself.
 HELD_AGAINST_AT_MOST = 40_000
@@ -868,7 +876,7 @@ def _fitted(better: ABetterOne, family: Family, weights: Weights, *, seed: int, 
         found = None
         if scale > 0.0 and games:
             zone_of = zones_where_royal_pieces_stand(by, squares=store.squares, columns=store.columns, royal=royal,
-                                                     mirrored=the_same_in_a_mirror(family))
+                                                     mirrored=the_same_in_a_mirror(family)) if ZONES_TAUGHT else None
             found = learned_together_from(by, kinds=store.kinds, squares=store.squares, columns=store.columns,
                                           scale=scale, seed=seed, widths=widths, threads=threads, alone=alone,
                                           mirrored=the_same_in_a_mirror(family), seconds=seconds,
