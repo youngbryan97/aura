@@ -28,6 +28,7 @@ def _event(
     claims: tuple[PerceptualClaim, ...] = (),
     missing_reason: MissingReason | None = None,
     privacy: PrivacyPolicy | None = None,
+    acquisition_id: str | None = None,
 ) -> PerceptualEvent:
     return PerceptualEvent(
         event_id=event_id,
@@ -43,6 +44,7 @@ def _event(
         provenance=("unit-test",),
         privacy=privacy or PrivacyPolicy(),
         missing_reason=missing_reason,
+        acquisition_id=acquisition_id,
     )
 
 
@@ -196,6 +198,34 @@ def test_stronger_independent_evidence_can_resolve_but_retains_contradiction() -
     assert frame.contradictions[0].resolved is True
     assert frame.contradictions[0].selected_value is True
     assert "scene.person_present" in frame.directives.memory_candidates
+
+
+@pytest.mark.parametrize("shared_acquisition", (True, False))
+def test_two_projections_only_corroborate_when_their_acquisitions_differ(shared_acquisition):
+    now_ns = 40 * SECOND_NS
+    sync = MultimodalSynchronizer(monotonic_clock=lambda: now_ns)
+    key = "panel.ready"
+    first = _event("frame", Modality.VISION, now_ns=now_ns, confidence=.55,
+                   claims=(PerceptualClaim(key, True, 1.0),), acquisition_id="screen-1")
+    projection = _event("text", Modality.TEXT, now_ns=now_ns, confidence=.55,
+                        claims=(PerceptualClaim(key, True, 1.0),),
+                        acquisition_id="screen-1" if shared_acquisition else "text-2")
+    contrary = _event("audio", Modality.AUDIO, now_ns=now_ns, confidence=.55,
+                      claims=(PerceptualClaim(key, False, 1.0),), acquisition_id="audio-3")
+    for event in (first, projection, contrary):
+        assert sync.ingest(event).accepted
+    frame = sync.fuse("combined", anchor_monotonic_ns=now_ns)
+    belief = frame.belief(key)
+    assert belief is not None
+    if shared_acquisition:
+        assert belief.status == "contested" and belief.value is None
+        assert f"verify-before-action:{key}" in frame.directives.planning_constraints
+        assert key not in frame.directives.memory_candidates
+    else:
+        assert belief.status == "resolved" and belief.value is True
+        assert belief.confidence == pytest.approx(.7975)
+        assert belief.supporting_event_ids == ("frame", "text")
+        assert key in frame.directives.memory_candidates
 
 
 def test_queue_is_bounded_and_duplicate_future_and_expired_events_are_rejected() -> None:

@@ -23,7 +23,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
+import math
 import os
 import subprocess
 import sys
@@ -32,6 +34,7 @@ import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from core.container import ServiceContainer
@@ -94,6 +97,29 @@ _SCREEN_PROBE_TIMEOUT_S = _env_float(
     maximum=2.0,
 )
 _LAST_SCREEN_PROBE_TIMEOUT_AT: float = 0.0
+_SENSORY_SIDECARS = Path(__file__).resolve().parents[2]
+
+
+def _read_sensor_snapshot(
+    name: str, *, max_age_s: float, read_at_ns: int, mono_at_ns: int,
+) -> tuple[dict[str, Any], int, int] | None:
+    """Keep the acquisition time when an existing sensor snapshot is reread."""
+    try:
+        with (_SENSORY_SIDECARS / name).open(encoding="utf-8") as snapshot:
+            written_ns = os.fstat(snapshot.fileno()).st_mtime_ns
+            if not 0 <= read_at_ns - written_ns < max_age_s * 1_000_000_000:
+                return None
+            data = json.load(snapshot)
+    except FileNotFoundError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    observed_ns = data.get("observed_unix_ns", written_ns)
+    if (type(observed_ns) is not int or not 0 < observed_ns <= written_ns
+            or read_at_ns - observed_ns >= max_age_s * 1_000_000_000):
+        return None
+    observed_mono_ns = mono_at_ns - (read_at_ns - observed_ns)
+    return (data, observed_ns, observed_mono_ns) if observed_mono_ns > 0 else None
 
 
 def _collect_native_screen_state() -> ScreenState | None:
@@ -166,6 +192,8 @@ class ScreenState:
     source: str = "screen_unavailable"
     confidence: float = 0.0
     missing_reason: MissingReason | None = MissingReason.UNAVAILABLE
+    text_observed_at: float | None = None
+    text_monotonic_ns: int | None = None
 
 
 @dataclass
@@ -182,6 +210,7 @@ class AudioState:
     source: str = "audio_unavailable"
     confidence: float = 0.0
     missing_reason: MissingReason | None = MissingReason.UNAVAILABLE
+    acquisition_id: str | None = None
 
 
 @dataclass
@@ -291,7 +320,8 @@ def _collect_screen_state(prev_hash: str) -> ScreenState:
     Tries (in order): ScreenObserver JSON, AppleScript, fallback.
     """
     state = _collect_native_screen_state() or ScreenState()
-    now = time.time()
+    read_at_ns = time.time_ns()
+    now = read_at_ns / 1_000_000_000
     state.timestamp = now
     state.monotonic_ns = time.monotonic_ns()
     if (state.active_app or state.window_title) and not state.available:
@@ -359,23 +389,17 @@ def _collect_screen_state(prev_hash: str) -> ScreenState:
 
     # 2. Screen content from ScreenObserver JSON (if vision service is running)
     try:
-        import json
-        from pathlib import Path
-        vision_path = Path(__file__).resolve().parent.parent.parent / "sensory_vision.json"
-        if vision_path.exists() and (now - vision_path.stat().st_mtime) < 15:
-            data = json.loads(vision_path.read_text(encoding="utf-8"))
+        snapshot = _read_sensor_snapshot(
+            "sensory_vision.json", max_age_s=15, read_at_ns=read_at_ns, mono_at_ns=state.monotonic_ns,
+        )
+        if snapshot is not None:
+            data, observed_ns, monotonic_ns = snapshot
             text = str(data.get("text") or data.get("ocr_text") or "")
             if text:
                 state.content_snippet = text[:200]
                 state.content_hash = hashlib.sha256(text.encode("utf-8", errors="ignore")).hexdigest()[:16]
-                state.available = True
-                state.source = (
-                    f"{state.source}+screen_observer_ocr"
-                    if state.source != "screen_unavailable"
-                    else "screen_observer_ocr"
-                )
-                state.confidence = max(state.confidence, 0.75)
-                state.missing_reason = None
+                state.text_observed_at = observed_ns / 1_000_000_000
+                state.text_monotonic_ns = monotonic_ns
     except (OSError, ValueError, TypeError) as e:
         record_degradation("perceptual_pump.screen_ocr", e)
 
@@ -394,23 +418,38 @@ def _collect_screen_state(prev_hash: str) -> ScreenState:
 def _collect_audio_state() -> AudioState:
     """Collect audio state from available sources."""
     state = AudioState()
-    state.timestamp = time.time()
+    read_at_ns = time.time_ns()
+    state.timestamp = read_at_ns / 1_000_000_000
     state.monotonic_ns = time.monotonic_ns()
 
     # Read from audio service JSON (if running)
     try:
-        import json
-        from pathlib import Path
-        audio_path = Path(__file__).resolve().parent.parent.parent / "sensory_audio.json"
-        if audio_path.exists() and (time.time() - audio_path.stat().st_mtime) < 10:
-            data = json.loads(audio_path.read_text(encoding="utf-8"))
+        snapshot = _read_sensor_snapshot(
+            "sensory_audio.json", max_age_s=8, read_at_ns=read_at_ns, mono_at_ns=state.monotonic_ns,
+        )
+        if snapshot is not None:
+            data, observed_ns, monotonic_ns = snapshot
+            status = data.get("status")
+            if status not in (None, "listening", "active", "audio_detected_transcription_unavailable",
+                              "audio_detected_empty_transcript"):
+                return state
+            energy = data.get("rms", data.get("energy"))
+            voice = data.get("vad", data.get("speech_detected"))
+            transcript = data.get("transcript") or data.get("text") or ""
+            if (energy is not None and (type(energy) not in (float, int) or not math.isfinite(energy))
+                    or voice is not None and type(voice) is not bool or not isinstance(transcript, str)):
+                return state
+            if energy is None and voice is None and not transcript.strip():
+                return state
             state.available = True
             state.source = "sensory_audio_sidecar"
             state.confidence = 0.78
             state.missing_reason = None
-            state.rms_energy = min(1.0, max(0.0, float(data.get("rms", data.get("energy", 0.0)) or 0.0)))
-            state.voice_activity = bool(data.get("vad") or data.get("speech_detected") or state.rms_energy > 0.15)
-            transcript = str(data.get("transcript") or data.get("text") or "")
+            state.timestamp = observed_ns / 1_000_000_000
+            state.monotonic_ns = monotonic_ns
+            state.acquisition_id = f"perceptual_pump.audio:{observed_ns}"
+            state.rms_energy = min(1.0, max(0.0, energy or 0.0))
+            state.voice_activity = voice if voice is not None else state.rms_energy > 0.15
             if transcript.strip():
                 state.transcript_snippet = transcript.strip()[-200:]
                 # Command fidelity: the wake-word lane consumes the full
@@ -418,7 +457,7 @@ def _collect_audio_state() -> AudioState:
                 # spoken commands when it overwrote last_voice_transcript.
                 state.transcript_full = transcript.strip()[:4000]
                 state.transcript_changed = True
-    except (OSError, ValueError, TypeError) as e:
+    except (OSError, ValueError, TypeError, OverflowError) as e:
         record_degradation("perceptual_pump.audio", e)
 
     return state
@@ -658,7 +697,9 @@ class PerceptualPump:
         self._frame_history: deque[PerceptualFrame] = deque(maxlen=100)
         self._synchronizer = MultimodalSynchronizer()
         self._sensor_sequences: dict[str, int] = {}
+        self._last_sensor_acquisitions: dict[Modality, str] = {}
         self._last_world_event_ids: dict[Modality, str] = {}
+        self._published_voice_activity_at = 0.0
         self._last_device_injection = 0
         self._regular_device_sample_ns = 0
         self._device_confirmation_pending = 0
@@ -885,7 +926,10 @@ class PerceptualPump:
         privacy: PrivacyPolicy | None = None,
         provenance: tuple[str, ...] = (),
         quality_flags: tuple[str, ...] = (),
+        acquisition_id: str | None = None,
     ) -> None:
+        if acquisition_id is not None and self._last_sensor_acquisitions.get(modality) == acquisition_id:
+            return
         sequence_source = f"{source}:{modality.value}"
         sequence = self._next_sensor_sequence(sequence_source)
         calibration_state = (
@@ -916,11 +960,14 @@ class PerceptualPump:
             privacy=privacy or PrivacyPolicy(),
             missing_reason=missing_reason,
             quality_flags=quality_flags[:16],
+            acquisition_id=acquisition_id,
         )
-        self._synchronizer.ingest(event)
+        if self._synchronizer.ingest(event).accepted and acquisition_id is not None:
+            self._last_sensor_acquisitions[modality] = acquisition_id
 
     def _ingest_screen_state(self, state: ScreenState) -> None:
         missing = state.missing_reason if not state.available else None
+        acquisition = f"perceptual_pump.screen:{state.monotonic_ns}"
         screen_claims = (
             PerceptualClaim("screen.active_app", state.active_app, state.confidence),
             PerceptualClaim("screen.window_title", state.window_title, state.confidence * 0.9),
@@ -942,6 +989,7 @@ class PerceptualPump:
                 redacted=True,
             ),
             provenance=("perceptual_pump.screen", state.source),
+            acquisition_id=acquisition,
         )
         spatial_claims = (
             PerceptualClaim("spatial.foreground_app", state.active_app, state.confidence),
@@ -963,15 +1011,17 @@ class PerceptualPump:
                 redacted=True,
             ),
             provenance=("perceptual_pump.spatial", state.source),
+            acquisition_id=acquisition,
         )
-        if state.available and state.content_hash:
+        if state.content_hash and (state.text_observed_at is not None or state.available):
+            sidecar_text = state.text_observed_at is not None
             self._ingest_event(
                 modality=Modality.TEXT,
-                source=f"{state.source}:ocr",
-                observed_at=state.timestamp,
-                observed_monotonic_ns=state.monotonic_ns,
+                source="screen_observer_ocr" if sidecar_text else f"{state.source}:ocr",
+                observed_at=state.text_observed_at if sidecar_text else state.timestamp,
+                observed_monotonic_ns=state.text_monotonic_ns or state.monotonic_ns,
                 summary="redacted screen text digest observed",
-                confidence=min(state.confidence, 0.75),
+                confidence=0.75 if sidecar_text else min(state.confidence, 0.75),
                 claims=(
                     PerceptualClaim("screen.text_digest", state.content_hash, 0.75),
                     PerceptualClaim("screen.text_changed", state.screen_changed, 0.90),
@@ -983,10 +1033,12 @@ class PerceptualPump:
                     redacted=True,
                 ),
                 provenance=("perceptual_pump.screen_ocr_digest",),
+                acquisition_id=f"perceptual_pump.ocr:{state.text_observed_at}" if sidecar_text else acquisition,
             )
 
     def _ingest_audio_state(self, state: AudioState) -> None:
         missing = state.missing_reason if not state.available else None
+        acquisition = state.acquisition_id or f"perceptual_pump.audio:{state.monotonic_ns}"
         self._ingest_event(
             modality=Modality.AUDIO,
             source=state.source,
@@ -1006,6 +1058,7 @@ class PerceptualPump:
                 redacted=True,
             ),
             provenance=("perceptual_pump.audio", state.source),
+            acquisition_id=acquisition,
         )
         transcript = state.transcript_full or state.transcript_snippet
         if state.available and transcript:
@@ -1031,10 +1084,12 @@ class PerceptualPump:
                 ),
                 provenance=("perceptual_pump.speech_digest", state.source),
                 quality_flags=("audio_transcript_not_visual_speech",),
+                acquisition_id=acquisition,
             )
 
     def _ingest_system_state(self, state: SystemState) -> None:
         missing = state.missing_reason if not state.available else None
+        acquisition = f"perceptual_pump.system:{state.monotonic_ns}"
         device_claims = []
         if state.cpu_observed:
             device_claims.append(PerceptualClaim("device.cpu_percent", round(state.cpu_percent, 4), 0.98))
@@ -1062,6 +1117,7 @@ class PerceptualPump:
                 redacted=True,
             ),
             provenance=("perceptual_pump.device", state.source),
+            acquisition_id=acquisition,
         )
         body_claims = []
         if state.cpu_observed:
@@ -1087,6 +1143,7 @@ class PerceptualPump:
                 redacted=True,
             ),
             provenance=("perceptual_pump.body", state.source),
+            acquisition_id=acquisition,
         )
 
     async def _tick(self) -> None:
@@ -1403,14 +1460,23 @@ class PerceptualPump:
             if not ws:
                 return
             fusion = frame.fusion
-            vision_current = (self._collect_ambient or frame.screen.available) and (
-                fusion is None or fusion.has_usable(Modality.VISION)
+
+            def retained(modality: Modality, acquisition: str) -> bool:
+                if fusion is None:
+                    return True
+                event = fusion.observations.get(modality)
+                return (event is not None and modality not in fusion.missing
+                        and event.acquisition_id == acquisition)
+
+            screen_acquisition = f"perceptual_pump.screen:{frame.screen.monotonic_ns}"
+            audio_acquisition = frame.audio.acquisition_id or f"perceptual_pump.audio:{frame.audio.monotonic_ns}"
+            vision_current = (self._collect_ambient or frame.screen.available) and retained(Modality.VISION, screen_acquisition)
+            audio_available = self._collect_ambient or frame.audio.available
+            audio_current = audio_available and retained(Modality.AUDIO, audio_acquisition)
+            speech_current = audio_available and retained(Modality.SPEECH, audio_acquisition)
+            device_current = frame.system.available and retained(
+                Modality.DEVICE, f"perceptual_pump.system:{frame.system.monotonic_ns}",
             )
-            audio_current = (self._collect_ambient or frame.audio.available) and (
-                fusion is None or fusion.has_usable(Modality.AUDIO)
-            )
-            speech_current = audio_current and (fusion is None or fusion.has_usable(Modality.SPEECH))
-            device_current = frame.system.available and (fusion is None or fusion.has_usable(Modality.DEVICE))
 
             # Freshness gates prevent a cached sensor value from being rewritten
             # as if it were a new observation after the source has gone stale.
@@ -1418,22 +1484,32 @@ class PerceptualPump:
                 ws.active_foreground_app = frame.screen.active_app
             if vision_current and hasattr(ws, "active_window_title"):
                 ws.active_window_title = frame.screen.window_title
-            if vision_current and hasattr(ws, "screen_content_hash"):
+            text_acquisition = (f"perceptual_pump.ocr:{frame.screen.text_observed_at}"
+                                if frame.screen.text_observed_at is not None else screen_acquisition)
+            if (frame.screen.content_hash and retained(Modality.TEXT, text_acquisition)
+                    and hasattr(ws, "screen_content_hash")):
                 ws.screen_content_hash = frame.screen.content_hash
             if audio_current and hasattr(ws, "ambient_audio_level"):
                 ws.ambient_audio_level = frame.audio.rms_energy
-            if audio_current and hasattr(ws, "voice_activity_detected"):
-                ws.voice_activity_detected = frame.audio.voice_activity
-            elif not audio_current and hasattr(ws, "voice_activity_detected"):
-                ws.voice_activity_detected = False
-            if audio_current and frame.audio.voice_activity and hasattr(ws, "last_voice_activity_at"):
-                ws.last_voice_activity_at = frame.audio.timestamp or frame.timestamp
+            latest_voice_at = float(getattr(ws, "last_voice_activity_at", 0.0))
+            if hasattr(ws, "voice_activity_detected"):
+                if audio_current and frame.audio.timestamp >= latest_voice_at:
+                    ws.voice_activity_detected = frame.audio.voice_activity
+                    if frame.audio.voice_activity and hasattr(ws, "last_voice_activity_at"):
+                        ws.last_voice_activity_at = frame.audio.timestamp
+                        self._published_voice_activity_at = frame.audio.timestamp
+                elif (not audio_current and self._published_voice_activity_at
+                      and latest_voice_at == self._published_voice_activity_at):
+                    ws.voice_activity_detected = False
+                    self._published_voice_activity_at = 0.0
             transcript = frame.audio.transcript_full or frame.audio.transcript_snippet
             transcript_changed = bool(
                 transcript
                 and transcript != str(getattr(ws, "last_voice_transcript", "") or "")
             )
-            if speech_current and hasattr(ws, "last_voice_transcript") and transcript:
+            new_transcript = (speech_current and hasattr(ws, "last_voice_transcript") and transcript
+                              and frame.audio.timestamp > float(getattr(ws, "last_voice_transcript_at", 0.0)))
+            if new_transcript:
                 # Full fidelity here: the wake-word command lane reads this
                 # field, and the 200-char display snippet used to truncate
                 # long spoken commands mid-utterance.
@@ -1528,7 +1604,7 @@ class PerceptualPump:
                 )
                 self._last_world_event_ids[Modality.VISION] = vision_event_id
 
-            if audio_current and frame.audio.voice_activity and transcript_changed:
+            if new_transcript and frame.audio.voice_activity and transcript_changed:
                 ws.record_event(
                     f"Voice detected: {frame.audio.transcript_snippet[:80]}",
                     source="perception",

@@ -307,6 +307,59 @@ def test_resident_pump_delivers_new_device_readings_without_sampling_the_desk(mo
     assert "thermal" not in prediction["channels"]
 
 
+def test_reopening_sensor_sidecars_cannot_refresh_recorded_speech_or_ocr(tmp_path, monkeypatch):
+    import json
+    import os
+
+    from core.perception import perceptual_pump as module
+    from core.perception.multimodal_sync import MissingReason, Modality, MultimodalSynchronizer
+
+    wall = 1_700_000_000_000_000_000
+    second = 1_000_000_000
+    clocks = [wall + second, 101 * second]
+    monkeypatch.setattr(module, "_SENSORY_SIDECARS", tmp_path)
+    monkeypatch.setattr(module.time, "time_ns", lambda: clocks[0])
+    monkeypatch.setattr(module.time, "monotonic_ns", lambda: clocks[1])
+    for name, reading in (
+        ("sensory_audio.json", {"rms": .4, "vad": True, "transcript": "a previous observation"}),
+        ("sensory_vision.json", {"ocr_text": "earlier window"}),
+    ):
+        path = tmp_path / name
+        path.write_text(json.dumps({**reading, "observed_unix_ns": wall}), encoding="utf-8")
+        os.utime(path, ns=(wall + second // 2, wall + second // 2))
+
+    pump = PerceptualPump()
+    pump._synchronizer = MultimodalSynchronizer(
+        monotonic_clock=lambda: clocks[1], wall_clock=lambda: clocks[0] / second,
+    )
+    for offset in (1, 3, 7, 9):
+        clocks[:] = [wall + offset * second, (100 + offset) * second]
+        audio = module._collect_audio_state()
+        assert audio.available == (offset < 8)
+        if audio.available:
+            assert audio.timestamp == wall / second
+            assert audio.acquisition_id == f"perceptual_pump.audio:{wall}"
+        pump._ingest_audio_state(audio)
+        frame = pump._synchronizer.fuse(f"frame-{offset}")
+        assert frame.has_usable(Modality.AUDIO) == (offset == 1)
+        assert frame.has_usable(Modality.SPEECH) == (offset < 8)
+        if offset in (3, 7):
+            assert frame.missing[Modality.AUDIO] == MissingReason.STALE
+
+    monkeypatch.setattr(module, "_collect_native_screen_state", lambda: ScreenState(
+        active_app="Current window", available=True, confidence=.9,
+    ))
+    screen = module._collect_screen_state("")
+    assert screen.timestamp == clocks[0] / second
+    assert screen.text_observed_at == wall / second
+    assert screen.source != "screen_observer_ocr"
+    pump._ingest_screen_state(screen)
+    frame = pump._synchronizer.fuse("fresh-window-with-older-text")
+    assert frame.has_usable(Modality.VISION) and frame.has_usable(Modality.TEXT)
+    assert frame.observations[Modality.TEXT].observed_at < frame.observations[Modality.VISION].observed_at
+    assert frame.observations[Modality.TEXT].acquisition_id != frame.observations[Modality.VISION].acquisition_id
+
+
 def test_device_prediction_learns_on_later_acquisitions_and_keeps_missing_open():
     from math import isclose
 

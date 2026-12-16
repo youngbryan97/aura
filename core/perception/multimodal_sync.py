@@ -158,6 +158,7 @@ class PerceptualEvent:
     privacy: PrivacyPolicy = field(default_factory=PrivacyPolicy)
     missing_reason: MissingReason | None = None
     quality_flags: tuple[str, ...] = ()
+    acquisition_id: str | None = None
 
     def __post_init__(self) -> None:
         if not self.event_id or len(self.event_id) > 192:
@@ -184,6 +185,8 @@ class PerceptualEvent:
             raise ValueError("provenance identifiers must be present and bounded")
         if any(not item or len(item) > 120 for item in self.quality_flags):
             raise ValueError("quality flags must be present and bounded")
+        if self.acquisition_id is not None and (not self.acquisition_id or len(self.acquisition_id) > 200):
+            raise ValueError("acquisition identity must be present and bounded")
 
     def effective_confidence(self, wall_time: float) -> float:
         return _clamp01(self.confidence * self.calibration.reliability_at(wall_time))
@@ -592,13 +595,17 @@ class MultimodalSynchronizer:
 
             scored: list[tuple[ClaimValue, float, tuple[str, ...]]] = []
             for value_key, items in by_value.items():
-                non_support = 1.0
-                event_ids: list[str] = []
+                # Text and spatial projections can be two outputs from one
+                # capture. Another projection is not another measurement.
+                strength: dict[tuple[str, str], float] = {}
                 for event, claim in items:
+                    origin = (("acquisition", event.acquisition_id) if event.acquisition_id is not None
+                              else ("source", event.source))
                     support = _clamp01(event.effective_confidence(wall_time) * claim.confidence)
-                    non_support *= 1.0 - support
-                    event_ids.append(event.event_id)
-                scored.append((values[value_key], _clamp01(1.0 - non_support), tuple(event_ids)))
+                    strength[origin] = max(strength.get(origin, 0.0), support)
+                non_support = math.prod(1.0 - weight for weight in strength.values())
+                event_ids = tuple(dict.fromkeys(event.event_id for event, _ in items))
+                scored.append((values[value_key], _clamp01(1.0 - non_support), event_ids))
             scored.sort(key=lambda item: (-item[1], type(item[0]).__name__, repr(item[0])))
             winner_value, winner_score, winner_ids = scored[0]
             alternatives = tuple((value, round(score, 6)) for value, score, _ in scored[:8])
@@ -631,9 +638,9 @@ class MultimodalSynchronizer:
                     value=winner_value if resolved else None,
                     confidence=winner_score if resolved else _clamp01(margin),
                     status="resolved" if resolved else "contested",
-                    supporting_event_ids=winner_ids if resolved else tuple(
+                    supporting_event_ids=winner_ids if resolved else tuple(dict.fromkeys(
                         item.event_id for item, _claim in evidence
-                    ),
+                    )),
                     alternatives=alternatives,
                 )
             )

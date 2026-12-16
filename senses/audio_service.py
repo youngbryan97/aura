@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import tempfile
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -122,8 +123,9 @@ def _openai_transcriber_from_env() -> Transcriber | None:
     return _transcribe
 
 
-def _audio_snapshot(status: str, *, transcript: str = "", rms: float = 0.0, detail: str = "") -> dict[str, Any]:
-    return {
+def _audio_snapshot(status: str, *, transcript: str = "", rms: float = 0.0, detail: str = "",
+                    observed_unix_ns: int | None = None) -> dict[str, Any]:
+    snapshot = {
         "timestamp": datetime.now(UTC).isoformat(),
         "type": "audio",
         "status": status,
@@ -131,6 +133,9 @@ def _audio_snapshot(status: str, *, transcript: str = "", rms: float = 0.0, deta
         "rms": float(rms),
         "detail": detail,
     }
+    if observed_unix_ns is not None:
+        snapshot["observed_unix_ns"] = observed_unix_ns
+    return snapshot
 
 
 def _save_snapshot(path: Path, snapshot: dict[str, Any]) -> None:
@@ -198,9 +203,10 @@ async def run_audio_loop(
 
         try:
             recording = await asyncio.to_thread(recorder, frame_count, cfg.sample_rate)
+            observed_unix_ns = time.time_ns()
             rms = float(np.sqrt(np.mean(np.asarray(recording, dtype=np.float32) ** 2)))
             if rms <= cfg.voice_threshold:
-                _save_snapshot(cfg.output_path, _audio_snapshot("listening", rms=rms))
+                _save_snapshot(cfg.output_path, _audio_snapshot("listening", rms=rms, observed_unix_ns=observed_unix_ns))
                 consecutive_errors = 0
                 continue
 
@@ -222,7 +228,9 @@ async def run_audio_loop(
                     record_degradation("audio_service", exc)
                     logger.debug("Temporary audio cleanup failed for %s: %s", audio_path, exc)
 
-            _save_snapshot(cfg.output_path, _audio_snapshot(status, transcript=transcript, rms=rms))
+            _save_snapshot(cfg.output_path, _audio_snapshot(
+                status, transcript=transcript, rms=rms, observed_unix_ns=observed_unix_ns,
+            ))
             consecutive_errors = 0
         except _AUDIO_RECOVERABLE_ERRORS as exc:
             consecutive_errors += 1
