@@ -433,6 +433,44 @@ async def test_focusing_an_exact_instrument_obtains_its_fresh_reading(monkeypatc
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("fresh", [True, False])
+async def test_focused_read_joins_continuous_acquisition_only_if_it_supplies_fresh_data(fresh):
+    started, release = asyncio.Event(), asyncio.Event()
+
+    class GatedInstrument(AsyncAdapter):
+        async def refresh_readback(self):
+            started.set()
+            await release.wait()
+            return await super().refresh_readback() if fresh else self.current
+
+    service = RealityReachService()
+    router = RealityObservationRouter(service)
+    instrument = GatedInstrument("test.concurrent", _declaration("test.focused"), value=55)
+    service.register_adapter(instrument)
+    router.register_sampler(instrument)
+    polling = asyncio.create_task(router.poll_once())
+    await started.wait()
+    first = asyncio.create_task(router.sample_focused_channel(router.focus("test.focused")))
+    second = asyncio.create_task(router.sample_focused_channel(router.focus("test.focused")))
+    await asyncio.sleep(0)
+    second.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await second
+    release.set()
+
+    sample = await first
+    await polling
+    if fresh:
+        assert sample["status"] == "observed"
+        assert sample["reading"]["value"] == 55
+        assert sample["reading_sha256"] == service.reading("test.focused").sha256
+        assert instrument.refreshes == 1
+    else:
+        assert sample["status"] == "observation_unavailable"
+        assert service.reading("test.focused") is not None
+
+
+@pytest.mark.asyncio
 async def test_historian_records_unattended_reading_without_forcing_attention(
     tmp_path,
 ) -> None:
