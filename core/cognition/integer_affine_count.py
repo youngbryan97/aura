@@ -8,7 +8,7 @@ from fractions import Fraction
 from itertools import product
 from math import comb, gcd, prod
 
-from core.cognition.integer_affine_frame import AffineExpression, AffineProofLimit, AffineWork
+from core.cognition.integer_affine_frame import AffineExpression, AffineProofLimit, AffineWork, _bounds
 from core.cognition.integer_possibilities import (
     IntegerChoices,
     IntegerPossibilities,
@@ -155,6 +155,38 @@ def count_affine_region(
     except AffineProofLimit:
         return None
     return total
+
+
+def witness_affine_region(
+    inequalities: Sequence[tuple[AffineExpression, int]], worlds: IntegerPossibilities, *, work: AffineWork,
+) -> dict[str, int] | None:
+    """Extract one retained lattice point by bisecting exact positive slice counts."""
+    conditions = tuple(inequalities)
+
+    def count(bounds: tuple[tuple[AffineExpression, int], ...]) -> int:
+        size = count_affine_region(bounds, worlds, work=work)
+        if size is None:
+            raise AffineProofLimit("the witness region could not be counted")
+        return size
+
+    if not count(conditions):
+        return None
+    witness = {}
+    for axis, choices in worlds.unknowns.items():
+        work.charge(choices_size(choices) if isinstance(choices, frozenset) else 1)
+        first, last = _bounds(choices)
+        upper = AffineExpression(((axis, 1),), 0)
+        lower = AffineExpression(((axis, -1),), 0)
+        while first < last:
+            work.charge(1)
+            middle = (first + last) // 2
+            if count((*conditions, (upper, middle))):
+                last = middle
+            else:
+                first = middle + 1
+        witness[axis] = first
+        conditions += ((upper, first), (lower, -first))
+    return witness
 
 
 def _bounded_sum_upto(lengths: tuple[int, ...], high: int, work: AffineWork) -> int:

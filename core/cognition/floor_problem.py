@@ -842,9 +842,6 @@ def _transition_symmetry(
                 for transform in transforms
             )
         except AffineSymmetryRefutation as exc:
-            if conditions:
-                return {"status": "unresolved", "reason": "the frame witness was not checked against the measured slice",
-                        "orbits": None}, budget.spent
             return {"status": "refuted", "reason": str(exc), "orbits": None,
                     "counterexample": exc.point}, budget.spent
         except AffineProofLimit as exc:

@@ -289,18 +289,29 @@ def lift_integer_symmetry(
         raise AffineProofLimit("the retained affine frame has no checked inverse")
     surviving_conditions = [row[len(axes):] for row in reduced[len(pivots):] if any(row[len(axes):])]
     if surviving_conditions:
-        witness, spent = worlds.witness_product_within((), max_work=work.remaining)
-        work.charge(spent)
-        if witness is not None:
-            for condition in surviving_conditions:
-                work.charge(len(axes) + 1)
-                if sum(condition[index] * witness[axis] for index, axis in enumerate(axes)) + condition[-1]:
-                    point = {}
-                    for name, (weights, offset) in visible.items():
-                        work.charge(len(axes) + 1)
-                        point[name] = offset + sum(weight * witness[axis] for weight, axis in zip(weights, axes, strict=True))
-                        work.check(point[name])
-                    raise AffineSymmetryRefutation(point)
+        from core.cognition.integer_affine_count import witness_affine_region
+
+        for condition in surviving_conditions:
+            work.charge(len(axes) + 1)
+            denominator = lcm(*(weight.denominator for weight in condition))
+            weights = tuple(int(value * denominator) for value in condition)
+            work.check(denominator, *weights)
+            # An inconsistent lifting equation can refute the motion only
+            # at a point which also satisfies every retained reading.
+            for direction in (1, -1):
+                failure = AffineExpression(
+                    tuple((axis, direction * weight) for axis, weight in zip(axes, weights[:-1], strict=True) if weight),
+                    direction * weights[-1],
+                )
+                witness = witness_affine_region((*conditions, (failure, -1)), worlds, work=work)
+                if witness is None:
+                    continue
+                point = {}
+                for name, (coefficients, offset) in visible.items():
+                    work.charge(len(axes) + 1)
+                    point[name] = offset + sum(weight * witness[axis] for weight, axis in zip(coefficients, axes, strict=True))
+                    work.check(point[name])
+                raise AffineSymmetryRefutation(point)
         raise AffineProofLimit("the motion could not be transported through the retained affine frame")
 
     lifted = {}
@@ -518,6 +529,82 @@ def _preserves_visible_coordinates(
     return True
 
 
+def _eliminate_integer_axis(
+    rows: dict[AffineExpression, int], axis: str, domain: IntegerChoices, work: AffineWork,
+) -> dict[AffineExpression, int] | None:
+    """Existentially eliminate a contiguous integer axis with integral unit bounds."""
+    first, last = _bounds(domain)
+    work.charge(choices_size(domain) if isinstance(domain, frozenset) else 1)
+    if choices_size(domain) != last - first + 1:
+        return None
+
+    lower = [({}, -first)]
+    upper = [({}, last)]
+    projected = {}
+    for expression, limit in rows.items():
+        work.charge(1 + len(expression.terms))
+        weights = dict(expression.terms)
+        coefficient = weights.pop(axis, 0)
+        if coefficient == 1:
+            upper.append((weights, limit))
+        elif coefficient == -1:
+            lower.append((weights, limit))
+        elif coefficient:
+            return None
+        else:
+            projected[expression] = limit
+
+    # Each lower bound must meet each upper bound. Unit coefficients
+    # make all these bounds integers at every retained lattice point.
+    work.charge(len(lower) * len(upper))
+    for negative, lower_limit in lower:
+        for positive, upper_limit in upper:
+            work.charge(1 + len(negative) + len(positive))
+            weights = {name: negative.get(name, 0) + positive.get(name, 0)
+                       for name in sorted(negative.keys() | positive.keys())}
+            expression = AffineExpression(tuple((name, weight) for name, weight in weights.items() if weight), 0)
+            limit = lower_limit + upper_limit
+            work.check(limit, *weights.values())
+            if expression.terms:
+                projected[expression] = min(limit, projected.get(expression, limit))
+            elif limit < 0:
+                raise AffineProofLimit("the projected bounds contradict a previously retained observation")
+    return projected
+
+
+def _project_observed_box(
+    worlds: IntegerPossibilities, conditions: tuple[tuple[AffineExpression, int], ...],
+    fixed: Mapping[str, int], used: set[str], work: AffineWork,
+) -> tuple[IntegerPossibilities, tuple[tuple[AffineExpression, int], ...], int] | None:
+    """Count distinct retained coordinates when existential elimination is exact."""
+    domain, components = worlds.retained_worlds_key()
+    if components != {(domain, 1)}:
+        return None
+    rows: dict[AffineExpression, int] = {}
+    for expression, bound in conditions:
+        work.charge(1 + len(expression.terms))
+        limit = bound - expression.offset - sum(fixed.get(name, 0) * weight for name, weight in expression.terms)
+        remaining = AffineExpression(tuple((name, weight) for name, weight in expression.terms if name not in fixed), 0)
+        work.check(limit)
+        rows[remaining] = min(limit, rows.get(remaining, limit))
+    for name in sorted(worlds.unknowns.keys() - fixed.keys() - used):
+        work.charge(sum(1 + len(expression.terms) for expression in rows))
+        if any(name == term for expression in rows for term, _ in expression.terms):
+            updated = _eliminate_integer_axis(rows, name, worlds.unknowns[name], work)
+            if updated is None:
+                return None
+            rows = updated
+
+    from core.cognition.integer_affine_count import count_affine_region
+
+    visible = IntegerPossibilities({name: choices for name, choices in domain if name in used})
+    projected = tuple(rows.items())
+    count = count_affine_region(projected, visible, work=work)
+    if count is None or count == 0:
+        return None
+    return visible, projected, count
+
+
 @dataclass(frozen=True, slots=True)
 class LinearIntegerFrame:
     """A visible coordinate system over an injective image of a factored support."""
@@ -560,6 +647,18 @@ class LinearIntegerFrame:
         if len(pivots) != len(axes) and not _preserves_visible_coordinates(
             self.coordinates, axes, fixed, reduced, pivots, work,
         ):
+            if self.conditions and used < set(axes):
+                columns = sorted(used)
+                work.charge(len(columns) * len(composed))
+                visible_matrix = [dict(expression.terms) for expression in composed.values()]
+                _, visible_pivots = _reduced_rows(
+                    [[row.get(axis, 0) for axis in columns] for row in visible_matrix], len(columns), work,
+                )
+                if len(visible_pivots) == len(columns):
+                    projected = _project_observed_box(worlds, self.conditions, fixed, used, work)
+                    if projected is not None:
+                        visible, conditions, count = projected
+                        return LinearIntegerFrame(visible, MappingProxyType(composed), conditions, count)
             if not self.conditions:
                 image = _separable_rank_one_image(worlds, composed, work)
                 if image is not None:

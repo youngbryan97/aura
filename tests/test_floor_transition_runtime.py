@@ -562,9 +562,13 @@ def test_measured_equality_preserves_distinct_states_after_a_coordinate_is_disca
 
     following.pop("observations")
     following["changes"]["y"] = {"scale": 0, "offset": 0}
-    unresolved = solve_floor_problem(FloorProblemRequest.model_validate(raw))
-    assert unresolved["status"] == "unresolved" and "kernel" in unresolved["reason"]
-    assert "support" not in unresolved
+    request = FloorProblemRequest.model_validate(raw)
+    projected = solve_floor_problem(request)
+    assert projected["status"] == "proved", projected
+    assert floor_receipt_matches(projected, request)
+    assert projected["retained_count"] == str(extent + 1)
+    assert set(projected["support"]["envelope"]) == {"x"}
+    assert projected["symmetry"]["status"] == "refuted", projected["symmetry"]
 
 
 def test_partial_observations_retain_an_exact_lattice_and_later_exclude_its_holes():
@@ -945,3 +949,64 @@ def test_symmetry_uses_measured_support_after_representational_changes():
     result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
     assert result["status"] == "proved" and result["retained_count"] == "6"
     assert result["symmetry"]["status"] == "refuted" and result["symmetry"]["orbits"] is None
+
+
+@pytest.mark.parametrize("extent", [6, 10**32])
+def test_projection_counts_distinct_positions_over_a_measured_family(extent):
+    from itertools import product
+
+    limit = extent + 1
+    raw = {"schema": "aura.floor_problem.v1", "fuel": 30_000, "problem": {
+        "kind": "transition",
+        "state_space": {
+            "x": {"start": 0, "stop": limit}, "y": {"start": 0, "stop": limit},
+            "u": {"start": 1, "stop": extent}, "v": {"start": -1, "stop": 2}, "total": [0],
+        },
+        "changes": {"total": {"coefficients": dict.fromkeys(("x", "y", "u", "v"), 1)}},
+        "observations": {"total": extent},
+        "following": [{"changes": {name: {"scale": 0, "offset": 0} for name in ("u", "v", "total")}}],
+    }}
+    request = FloorProblemRequest.model_validate(raw)
+    result = solve_floor_problem(request)
+    expected = limit * (limit + 1) // 2
+    if extent == 6:
+        images = {(x, y) for x, y, u, v in product(range(limit), range(limit), range(1, extent), range(-1, 2))
+                  if x + y + u + v == extent}
+        assert len(images) == expected
+    assert result["status"] == "proved", result
+    assert floor_receipt_matches(result, request)
+    assert result["retained_count"] == str(expected)
+    assert set(result["support"]["envelope"]) == {"x", "y"}
+    assert all(set(row["coefficients"]) <= {"x", "y"} for row in result["support"]["affine_constraints"])
+    assert result["work"] < 2_000
+
+    raw["problem"]["following"].append({"changes": {}, "observations": {"x": extent, "y": 1}})
+    contradicted = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert contradicted["status"] == "refuted" and contradicted["conflict_step"] == 3
+
+
+def test_projection_cannot_replace_an_eliminated_integer_domain_with_its_hull():
+    from types import MappingProxyType
+
+    from core.cognition.integer_affine_frame import (
+        AffineExpression, AffineProofLimit, AffineWork, LinearIntegerFrame,
+    )
+    from core.cognition.integer_possibilities import IntegerPossibilities
+
+    # The missing value 1 in z changes the image. The unit-coefficient
+    # projection is exact only when the entire eliminated interval exists.
+    worlds = IntegerPossibilities({"x": range(4), "y": range(3), "z": range(0, 3, 2)})
+    terms = (("x", 1), ("y", 1), ("z", 1))
+    conditions = (
+        (AffineExpression(terms, 0), 3),
+        (AffineExpression(tuple((name, -weight) for name, weight in terms), 0), -3),
+    )
+    coordinates = MappingProxyType({
+        name: AffineExpression(((name, 1),), 0) for name in worlds.unknowns
+    })
+    measured = LinearIntegerFrame(worlds, coordinates, conditions, conditioned_count=6)
+    with pytest.raises(AffineProofLimit, match="distinct states"):
+        measured.advance(
+            {"y": AffineExpression((), 0), "z": AffineExpression((), 0)},
+            AffineWork(10_000, 1024),
+        )
