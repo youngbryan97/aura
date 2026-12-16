@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -53,12 +53,12 @@ class ActionRejectionObservation(BaseModel):
 
 
 class FiniteTraceSpec(BaseModel):
-    """The states, independently observed legal choices, and individual trials."""
+    """State readings, independently observed legal choices, and individual trials."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     start: str = Field(min_length=1, max_length=128)
-    states: dict[str, StateObservation] = Field(min_length=1, max_length=FINITE_STATE_LIMIT)
+    states: dict[str, StateObservation] = Field(max_length=FINITE_STATE_LIMIT)
     observations: list[TransitionObservation] = Field(max_length=4096)
     action_inventories: list[ActionInventoryObservation] = Field(default_factory=list, max_length=4096)
     action_candidates: list[str] | None = Field(default=None, max_length=32)
@@ -76,7 +76,7 @@ def _reachable_states(
     pending = deque([start])
     while pending:
         state = pending.popleft()
-        for action in choices[state]:
+        for action in choices.get(state, ()):
             for following in successors.get((state, action), ()):
                 if following not in reached:
                     reached.add(following)
@@ -129,14 +129,12 @@ def _action_set(actions: list[str]) -> frozenset[str]:
 
 
 def _action_evidence(
-    spec: FiniteTraceSpec, states: Mapping[str, StateObservation],
+    spec: FiniteTraceSpec, states: Collection[str],
     inventories: dict[str, set[frozenset[str]]], tried: Mapping[str, set[str]],
 ) -> tuple[dict[str, str], dict[str, dict[str, Any]], dict[str, frozenset[str]]]:
     candidates = _action_set(spec.action_candidates) if spec.action_candidates is not None else None
     unavailable: dict[str, set[str]] = {}
     for row in spec.unavailable_actions:
-        if row.state not in spec.states:
-            raise ValueError("each unavailable action needs an observed state")
         unavailable.setdefault(row.state, set()).add(row.action)
 
     gaps, disagreements, untested = {}, {}, {}
@@ -182,9 +180,13 @@ def learn_finite_trace(spec: FiniteTraceSpec) -> dict[str, Any]:
         hidden_fields.add("coverage")
     body = spec.model_dump(mode="json", exclude=hidden_fields)
     spec = FiniteTraceSpec.model_validate(body)
-    if spec.start not in spec.states:
-        raise ValueError("the starting state is absent from the observation inventory")
-    inventories: dict[str, set[frozenset[str]]] = {name: set() for name in spec.states}
+    state_ids = {spec.start, *spec.states, *(reading.state for reading in spec.action_inventories),
+                 *(reading.state for reading in spec.unavailable_actions)}
+    for trial in spec.observations:
+        state_ids.update((trial.before, trial.after))
+    if len(state_ids) > FINITE_STATE_LIMIT:
+        raise ValueError("the identified states exceed the finite model limit")
+    inventories: dict[str, set[frozenset[str]]] = {name: set() for name in sorted(state_ids)}
     for name, row in spec.states.items():
         if not name or len(name) > 128:
             raise ValueError("the observation inventory contains an invalid state name")
@@ -195,26 +197,23 @@ def learn_finite_trace(spec: FiniteTraceSpec) -> dict[str, Any]:
                 raise ValueError("a terminal state cannot declare legal actions")
             inventories[name].add(_action_set(row.legal_actions))
     for inventory in spec.action_inventories:
-        if inventory.state not in inventories:
-            raise ValueError("each action inventory needs an observed state")
         inventories[inventory.state].add(_action_set(inventory.actions))
 
     seen: dict[tuple[str, str], set[str]] = {}
-    tried: dict[str, set[str]] = {name: set() for name in spec.states}
+    tried: dict[str, set[str]] = {name: set() for name in inventories}
     for reading in spec.observations:
         key = reading.before, reading.action
-        if reading.before not in spec.states or reading.after not in spec.states:
-            raise ValueError("each trial needs observed starting and resulting states")
         tried[reading.before].add(reading.action)
         seen.setdefault(key, set()).add(reading.after)
     choices = {name: tried[name].union(*readings) for name, readings in inventories.items()}
-    scoped_states = spec.states
+    scoped_ids = state_ids
     if spec.coverage == "reachable":
-        reached = _reachable_states(spec.start, choices, seen)
-        scoped_states = {name: row for name, row in spec.states.items() if name in reached}
-        seen = {key: value for key, value in seen.items() if key[0] in reached}
-    inventory_gaps, disagreements, untested = _action_evidence(spec, scoped_states, inventories, tried)
-    declared = {(name, action) for name in scoped_states for reading in inventories[name] for action in reading}
+        scoped_ids = _reachable_states(spec.start, choices, seen)
+        seen = {key: value for key, value in seen.items() if key[0] in scoped_ids}
+    undescribed = scoped_ids - spec.states.keys()
+    described = sorted(scoped_ids - undescribed)
+    inventory_gaps, disagreements, untested = _action_evidence(spec, described, inventories, tried)
+    declared = {(name, action) for name in scoped_ids for reading in inventories[name] for action in reading}
     missing = sorted(declared - seen.keys())
     conflicts = [
         {"state": state, "action": action, "successors": sorted(successors)}
@@ -225,7 +224,7 @@ def learn_finite_trace(spec: FiniteTraceSpec) -> dict[str, Any]:
         "trace_sha256": canonical_request_hash(body),
         "observed_state_actions": len(seen),
         "declared_state_actions": len(declared),
-        "status": "unresolved" if missing or conflicts or inventory_gaps else "proved",
+        "status": "unresolved" if missing or conflicts or inventory_gaps or undescribed else "proved",
         "missing": missing,
         "conflicts": conflicts,
     }
@@ -235,13 +234,16 @@ def learn_finite_trace(spec: FiniteTraceSpec) -> dict[str, Any]:
             conflicting_action_inventories=disagreements,
         )
     if spec.coverage == "reachable":
-        result.update(coverage=spec.coverage, states_in_scope=len(scoped_states), states_in_inventory=len(spec.states))
+        result.update(coverage=spec.coverage, states_in_scope=len(scoped_ids), states_in_inventory=len(state_ids))
     if result["status"] == "unresolved":
-        if (next_observation := _next_observation(spec.start, choices, seen, inventory_gaps, untested)) is not None:
+        if undescribed:
+            result["missing_state_observations"] = sorted(undescribed)
+        gaps = {**inventory_gaps, **dict.fromkeys(undescribed, "observe_state")}
+        if (next_observation := _next_observation(spec.start, choices, seen, gaps, untested)) is not None:
             result["next_observation"] = next_observation
     else:
-        graph = {name: {**row.model_dump(exclude={"legal_actions"}), "transitions": {}}
-                 for name, row in scoped_states.items()}
+        graph = {name: {**spec.states[name].model_dump(exclude={"legal_actions"}), "transitions": {}}
+                 for name in described}
         for (state, action), successors in seen.items():
             graph[state]["transitions"][action] = next(iter(successors))
         world = FiniteObservationWorld.model_validate({"start": spec.start, "states": graph})

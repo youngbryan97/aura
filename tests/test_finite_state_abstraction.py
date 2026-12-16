@@ -105,6 +105,38 @@ def test_composition_preserves_applicability_and_rejects_vacuous_proofs():
         compare(["unobserved"], [])
 
 
+@pytest.mark.asyncio
+async def test_trace_discovers_a_successor_identity_before_its_state_is_described():
+    from core.cognition.native_problem import work_out_native_problem
+
+    spec = {
+        "start": "gate", "coverage": "reachable",
+        "states": {"gate": {"observation": "waiting", "legal_actions": ["survey"]}},
+        "observations": [{"before": "gate", "action": "survey", "after": "alcove"}],
+    }
+
+    async def run():
+        answer = await work_out_native_problem(json.dumps({
+            "schema": "aura.native_problem.v1", "backend": "finite trace model", "inputs": spec,
+        }), within_s=5)
+        assert answer is not None
+        return answer, answer.receipt["worker_evidence"]
+
+    outcome, gap = await run()
+    assert not outcome.complete and "Observe the state 'alcove'" in outcome.text
+    assert gap["missing_state_observations"] == ["alcove"]
+    assert gap["next_observation"] == {
+        "kind": "observe_state", "state": "alcove", "path": spec["observations"],
+    }
+    assert "world" not in gap
+
+    spec["states"]["alcove"] = {"observation": "there is a stable platform", "terminal": 1}
+    outcome, proved = await run()
+    assert outcome.complete and proved["states_in_scope"] == 2
+    assert "terminal value 1 in 1 action." in outcome.text
+    assert proved["world"]["states"]["gate"]["transitions"] == {"survey": "alcove"}
+
+
 def test_a_transition_difference_separates_identical_local_observations():
     raw = _model()
     model = FiniteObservationWorld.model_validate(raw)

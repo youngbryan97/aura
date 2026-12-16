@@ -3752,3 +3752,12 @@ One test excludes every informative corner and finds an interior position.
 Adding the observation at that position completes calibration and proves the
 transport over its ten retained positions. When the remaining support gives
 no useful witness within the proof budget, the result stays open.
+
+An observed transition can now identify a state that was absent from the
+initial inventory. The finite trace worker carries the known path to that
+state and requests its description before issuing a certificate. A second
+worker call completes the model when the state has been observed and all
+observed choices in scope are settled. A test supplies a frontier identity
+in a trial, then provides its terminal reading and verifies the resulting
+policy. Automatic access to the instrument that can take that reading
+remains outside this proof.

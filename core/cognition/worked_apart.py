@@ -644,6 +644,7 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
             method += " The prior certificate did not cover this model. The worker proved the result from the current trials."
     else:
         answer = "model unresolved"
+        missing_states = receipt.get("missing_state_observations", ())
         missing_inventories = receipt.get("missing_action_inventories", ())
         conflicting_inventories = receipt.get("conflicting_action_inventories", {})
         if missing_inventories or conflicting_inventories:
@@ -661,6 +662,8 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
         if receipt["conflicts"]:
             conflict = receipt["conflicts"][0]
             method += f" Trials of {conflict['action']!r} at {conflict['state']!r} disagree on the successor."
+        if missing_states:
+            method += f" The trace identifies {len(missing_states)} states that still need descriptions."
         if observation := receipt.get("next_observation"):
             kind, state = observation["kind"], observation["state"]
             path = observation["path"]
@@ -671,7 +674,9 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
                 steps = "action" if distance == 1 else "actions"
                 location = f"{distance} {steps} from the start"
             method += f" The nearest gap is {location}."
-            if kind == "observe_actions":
+            if kind == "observe_state":
+                method += f" Observe the state {state!r} and whether it is terminal."
+            elif kind == "observe_actions":
                 method += f" Observe the full list of legal actions at {state!r}."
             elif kind == "probe_action":
                 method += f" Check whether {observation['action']!r} is available at {state!r} and observe its result if available."
