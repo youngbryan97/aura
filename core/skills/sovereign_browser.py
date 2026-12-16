@@ -83,29 +83,7 @@ def _read_comprehension(*, url: str, title: str, text: str) -> dict[str, Any]:
 
 
 
-#: How many times "done" is handed back while what the goal asks to watch is not yet playing with them.
-WATCH_DONE_HANDED_BACK_AT_MOST = 2
 
-
-def _a_watching_still_owed(goal: Any, steps: list[dict[str, Any]]) -> bool:
-    """Whether "done" is handed back to her: the goal asks for something to be watched (or run, or played) with whoever
-    asked, nothing has been handed over to be watched beside them yet, and it has been handed back fewer than
-    ``WATCH_DONE_HANDED_BACK_AT_MOST`` times. Noted in ``steps``, which her next look reads.
-
-    LIVE 7 November 2026, asked "Let's find a funny stand-up comedy clip on YouTube ... and watch it together", she
-    declared it done on the results page, a clip found and none opened; the page's text went back as her reply and
-    nothing was watched."""
-    from core.skills.whether_a_page_serves import what_the_task_needs
-
-    if what_the_task_needs(str(goal or "")) != "run" or any(step.get("beside") or step.get("moved") and step.get("where")
-                                                            for step in steps):
-        return False
-    handed_back = sum(1 for step in steps if step.get("note") == "a_watching_is_still_owed")
-    if handed_back >= WATCH_DONE_HANDED_BACK_AT_MOST:
-        return False
-    steps.append({"note": "a_watching_is_still_owed",
-                  "why": "asked to watch it with them, and nothing is playing with them yet: open what was found"})
-    return True
 
 class BrowserAction(BaseModel):
     type: Literal["click", "type", "scroll", "wait", "get_html", "screenshot", "go"] = Field(
@@ -1702,6 +1680,12 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                             noticed=noticed, settled=understanding != understood_before,
                         )
                     )
+                # Completion belongs to the checked effect in this pursuit.
+                # A declaration by a language path cannot finish a goal.
+                if decision.get("done") is True:
+                    decision = {**decision, "done": False}
+                    if not (decision.get("actions") or decision.get("resolved_actions") or decision.get("error")):
+                        decision = {"error": "pursuit_completion_unverified"}
                 # Every decision said out loud, the moment it is made — the
                 # ones that act and the ones that do not — and left up long
                 # enough to be read before anything happens because of it.
@@ -1730,38 +1714,6 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                         break
                     surprised = True
                     continue
-                # "Done" before anything has been done is not done.
-                #
-                # Live 2026-08-18: asked to work through a sixty-item
-                # questionnaire, she declared the task complete on the first look,
-                # having answered nothing — one round, zero actions, reported as a
-                # success. A goal that requires acting on a page cannot be finished
-                # before a single action has landed, and accepting the claim makes
-                # the loop a very expensive way to open a URL.
-                #
-                # Once something HAS landed she is trusted: she can see the result
-                # page and knows what finished looks like better than any rule
-                # here.
-                if decision.get("done") is True and not decision.get("actions"):
-                    if not any(step.get("landed") for step in steps):
-                        # Look again rather than stop. Being told the task is not
-                        # started is more useful than an early exit, and the stall
-                        # detector still ends it if nothing changes.
-                        steps.append(
-                            {
-                                "why": str(decision.get("why") or ""),
-                                "note": "claimed_done_before_acting",
-                            }
-                        )
-                        surprised = True
-                        continue
-                    if _a_watching_still_owed(goal, steps):
-                        surprised = True
-                        continue
-                    completed = True
-                    steps.append({"why": str(decision.get("why") or ""), "done": True})
-                    break
-
                 # The same list she was shown, in the same order. Rendering a ranked subset and resolving against the
                 # raw list would mean index 3 named one control on screen and a different one in the click — the
                 # precise way these loops end up pressing whatever moved into slot four.
@@ -1798,8 +1750,14 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                     continue
                 if chose_the_drawing(moves) or on_the_page.handed_over(moves):  # played by sight, talked on or watched, on her own page
                     steps.append(await (played_on_the_drawing if chose_the_drawing(moves) else on_the_page.handed_over(moves))(browser, goal, observation))
-                    if steps[-1].get("beside"):  # watched with them beside the conversation: this turn's part is done
+                    handoff = steps[-1]
+                    if handoff.get("ok") is True and (
+                        handoff.get("completed") is True or handoff.get("beside") is True
+                    ):
                         completed = True
+                        break
+                    if handoff.get("stopped_because"):
+                        steps.append({"error": "pursuit_stopped_before_verified_completion"})
                         break
                     # What the play or the talk came to is her last move: moves made are progress though the page's text did not change.
                     before_move, last_done, last_moves = observation, [str(steps[-1].get("did") or "")], []
@@ -1874,9 +1832,6 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                 if expected and not moved:
                     surprised = True
                     self._learn_from_surprise(shape, expected, observation)
-                if decision.get("done") is True and not _a_watching_still_owed(goal, steps):
-                    completed = True
-                    break
         except Exception as exc:
             record_degradation(
                 "sovereign_browser",

@@ -50,6 +50,11 @@ def _skill(monkeypatch, decision: dict[str, Any], said: list[str]):
     monkeypatch.setattr(skill, "_remember_the_place", lambda *_a, **_k: None)
     monkeypatch.setattr(skill, "_recall_about", lambda *_a, **_k: "")
     monkeypatch.setattr(skill, "_retain_stated_positions", lambda *_a, **_k: None)
+
+    async def skip_reading(_line):
+        pass
+
+    monkeypatch.setattr(skill, "_hold_for_reading", skip_reading)
     return skill
 
 
@@ -78,8 +83,8 @@ def test_a_claim_of_done_before_acting_is_said(monkeypatch):
         monkeypatch, {"done": True, "actions": [], "why": "nothing left here"}, said
     )
     asyncio.run(skill._handle_pursue(_Page(), None, "take the survey", 8))
-    assert any("finished" in line for line in said)
-    assert any("nothing left here" in line for line in said)
+    assert any("pursuit_completion_unverified" in line for line in said)
+    assert not any("nothing left here" in line for line in said)
 
 
 def test_an_acting_decision_names_what_it_will_press(monkeypatch):

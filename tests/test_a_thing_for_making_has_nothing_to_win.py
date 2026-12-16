@@ -14,11 +14,7 @@ import pytest
 from core.language.how_a_game_ended import what_it_asks_of_a_player
 from core.skills.screen_pursuit_as_it_happens import TRYING_OUT_S, PlayingAsItHappens
 from core.skills.sovereign_browser_drawing import (
-    _PLAY_OVER,
-    NOTHING_TO_WIN,
-    _address,
     _what_it_is_for,
-    played_first,
 )
 
 pytestmark = pytest.mark.unit
@@ -56,12 +52,8 @@ def test_a_thing_for_making_is_over_once_she_has_tried_it_out_and_made_something
     assert stuck.over_because == MAKING_STALLED
 
 
-def test_she_says_what_it_is_for_in_its_own_words_and_ends_it_as_played():
+def test_she_reads_what_it_is_for_in_its_own_words():
     assert _what_it_is_for(["KND NUMBUH GENERATOR", MAKER]).startswith("Create your own KND")
-    url = "https://archive.org/details/a-maker"
-    _PLAY_OVER[_address(url)] = NOTHING_TO_WIN
-    done = played_first({"url": url}, "play it and win it")
-    assert done["done"] and done["why"] == f"Played; {NOTHING_TO_WIN}."
 
 
 def test_an_invitation_to_imagine_and_make_is_read_as_made():

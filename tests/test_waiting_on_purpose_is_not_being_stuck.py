@@ -40,13 +40,9 @@ def test_a_game_she_has_been_playing_and_not_finished_is_played_on_without_askin
             on = drawing.played_first({"url": url}, goal)
             assert on["resolved_actions"][0]["selector"] == drawing.DRAWING and not on["done"]
         assert drawing.played_first({"url": url}, goal) is None         # gone back to as often as it is
-        drawing._PLAYED_ON.clear()
-        drawing._PLAY_OVER[drawing._address(url)] = "won"
-        assert drawing.played_first({"url": url}, goal)["done"] is True  # finished: said so, not played on
     finally:
         drawing._PLAYED_HERE.discard(drawing._address(url))
         drawing._PLAYED_ON.pop(drawing._address(url), None)
-        drawing._PLAY_OVER.pop(drawing._address(url), None)
 
 
 def test_left_alone_on_one_moving_screen_she_is_not_left_alone_on_the_next():

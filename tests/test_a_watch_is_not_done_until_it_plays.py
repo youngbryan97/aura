@@ -1,30 +1,51 @@
-"""Asked to find something and watch it together, she is not done until it plays with them.
-
-LIVE 7 November 2026: asked "Let's find a funny stand-up comedy clip on YouTube ... and watch it together", she declared
-it done on the results page, a clip found and none opened, and nothing was watched.
-"""
-
+"""Browser completion requires an effect checked during this pursuit."""
 from __future__ import annotations
 
 import pytest
 
-from core.skills.sovereign_browser import WATCH_DONE_HANDED_BACK_AT_MOST, _a_watching_still_owed
-
-pytestmark = pytest.mark.unit
-
-GOAL = "Let's find a funny stand-up comedy clip on YouTube, something under ten minutes, and watch it together."
+from test_every_decision_is_said_out_loud import _Page, _skill
 
 
-def test_done_on_the_results_page_is_handed_back_a_few_times():
-    steps: list[dict] = [{"landed": True}]
-    owed = [_a_watching_still_owed(GOAL, steps) for _ in range(WATCH_DONE_HANDED_BACK_AT_MOST + 1)]
-    assert owed == [True] * WATCH_DONE_HANDED_BACK_AT_MOST + [False]
-    assert steps[1]["note"] == "a_watching_is_still_owed" and "open what was found" in steps[1]["why"]
+@pytest.mark.asyncio
+async def test_a_landed_navigation_and_model_done_leave_the_task_open(monkeypatch):
+    skill = _skill(monkeypatch, {"actions": [{"type": "click", "index": 0}], "done": True}, [])
+
+    async def interact(*_args, **_kwargs):
+        return {"ok": True, "action_report": [{"ok": True}]}
+
+    async def no_conclusion(*_args, **_kwargs):
+        return ""
+
+    monkeypatch.setattr(skill, "_make_each_move", interact)
+    monkeypatch.setattr(skill, "_hold_the_outcome_against_what_she_said", no_conclusion)
+    result = await skill._handle_pursue(_Page(), None, "find a video and watch it with me", 1)
+    assert result["landed_total"] == 1
+    assert result["completed"] is False
 
 
-def test_done_once_it_plays_with_them_is_done():
-    assert not _a_watching_still_owed(GOAL, [{"landed": True}, {"beside": True, "moved": True}])
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("handoff", "complete"), [
+    ({"ok": True, "landed": 1, "beside": True}, True),
+    ({"ok": False, "landed": 1, "beside": True}, False),
+    ({"ok": True, "landed": 4, "completed": True}, True),
+    ({"ok": True, "landed": 4, "completed": False, "stopped_because": "budget exhausted"}, False),
+])
+async def test_completion_tracks_the_current_handoff(monkeypatch, handoff, complete):
+    from core.skills import sovereign_browser as module
 
+    skill = _skill(monkeypatch, {}, [])
+    monkeypatch.setattr(module.on_the_page, "watched_first", lambda *_args, **_kwargs: {
+        "resolved_actions": [{"selector": "#next"}], "done": False,
+    })
 
-def test_a_goal_that_is_not_a_watch_is_done_when_she_says():
-    assert not _a_watching_still_owed("Find the opening hours of the library and tell me.", [{"landed": True}])
+    async def perform(*_args, **_kwargs):
+        return dict(handoff)
+
+    async def no_conclusion(*_args, **_kwargs):
+        return ""
+
+    monkeypatch.setattr(module.on_the_page, "handed_over", lambda _moves: perform)
+    monkeypatch.setattr(skill, "_hold_the_outcome_against_what_she_said", no_conclusion)
+    result = await skill._handle_pursue(_Page(), None, "watch it with me", 1)
+    assert result["completed"] is complete
+    assert result["landed_total"] == handoff["landed"]

@@ -249,8 +249,6 @@ async def _start_what_is_covered(page: Any, band: tuple[float, float, float, flo
     return band
 
 
-#: Pages whose game was played to an end she said (won, its share of time up, not getting better), and that end.
-_PLAY_OVER: dict[str, str] = {}
 #: When play at each address began for the asking in hand: its share runs from then, however often it is handed back.
 _SHARE_BEGAN: dict[str, float] = {}
 #: Pages whose drawing she has played in this sitting, how often she has gone back to playing each without asking her
@@ -275,12 +273,6 @@ def played_first(observation: Mapping[str, Any], goal: str, *, take: bool = True
     from core.skills.whether_a_page_serves import seen_running, what_the_task_needs
 
     url = str(observation.get("url") or "")
-    # Its game played to an end she said: that is the end of what she was doing here, not a page to read afresh.
-    # LIVE 2026-10-07 after "I've given this one its share of the time" her model read the page again and played on.
-    ended = _PLAY_OVER.pop(_address(url), "") if take else _PLAY_OVER.get(_address(url), "")
-    if ended:
-        why = "Played, and won." if ended == "won" else f"Played; {ended}." if ended == NOTHING_TO_WIN else f"Played, and not won; {ended}."
-        return {"done": True, "actions": [], "why": why}
     # Her play here came back without a win or an end she said: a person goes on playing, and does not stop to think
     # what else to do. LIVE 2026-10-10 her play paused for a game's instructions, her model was asked what next while
     # busy reading the game's code, the answer was refused, and she closed the game.
@@ -381,9 +373,7 @@ async def _on_the_drawing(browser: Any, goal: str, observation: Mapping[str, Any
     try:
         _PLAYED_HERE.add(_address(url))
         played = await _played(page, band, goal, url, {**step, "runtime_contract": observation.get("runtime_contract") or {}})
-        # Play that ended for a reason she said, or won, ends what she was doing on this page too.
-        if played.get("won") or played.get("stopped_because"):
-            _PLAY_OVER[_address(url)] = "won" if played.get("won") else str(played["stopped_because"])
+        if played.get("completed") or played.get("stopped_because"):
             _SHARE_BEGAN.pop(_address(url), None)
         return played
     finally:
