@@ -156,12 +156,12 @@ class FragmentationReport:
     safe_to_self_report: bool = True
 
     def signal_reading(self, *, limit: int) -> str:
-        """The report's ranked input signals, with their measured scope."""
-        readings = ", ".join(
-            f"{name.replace('_', ' ')} {strength:.2f}"
-            for name, strength, _explanation in self.top_causes[:limit]
-        )
-        return f"Fragmentation signals: {readings}" if readings else ""
+        """Explain what the observed pressures describe in practical terms."""
+        explanations = [explanation for _name, _strength, explanation in self.top_causes[:limit] if explanation]
+        if not explanations:
+            return ""
+        reading = ". ".join(text[:1].upper() + text[1:].rstrip(".") for text in explanations)
+        return reading + "."
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

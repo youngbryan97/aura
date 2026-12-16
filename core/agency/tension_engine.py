@@ -25,6 +25,7 @@ from core.autonomy.research_goal_filter import is_stale_or_prompt_scaffold_goal
 from core.container import ServiceContainer
 from core.epistemics.what_she_has_verified import her_verified_facts
 from core.runtime.executors import off_the_loop
+from core.runtime.goal_contention import declared_goal_contention
 from core.runtime.state_ownership import state_root
 
 logger = logging.getLogger("Aura.Agency")
@@ -299,41 +300,27 @@ class TensionEngine:
         self._fact_tensions = active
 
     def _scan_goal_conflicts(self, state) -> None:
-        """Detect goals that declare the same resource, and let a conflict go once its goals are not all held."""
-        goals = getattr(state.cognition, "active_goals", [])
-        held = {_goal_text(g) for g in goals}
-        for t in self._tensions.values():
-            if t.category is TensionCategory.GOAL_CONFLICT and not t.resolved and not set(t.related_goals) <= held:
-                t.resolved = True
-                t.resolution = "its goals are no longer all held"
-                t.last_checked_at = time.time()
-        if len(goals) < 2:
-            return
-
-        # Goals contend when they declare the same resource. A goal that declares none was filed under
-        # "general", and two such goals were a conflict: a new one each second the scan ran, about any two
-        # goals at all.
-        seen_resources: Dict[str, list] = {}
-        for g in goals:
-            resource = g.get("resource") or g.get("type")
-            if resource and resource != "general":
-                seen_resources.setdefault(resource, []).append(g)
-
-        for resource, group in seen_resources.items():
-            if len(group) < 2:
-                continue
-            related = sorted(_goal_text(g) for g in group[:3])
-            digest = hashlib.blake2b("\n".join(related).encode("utf-8"), digest_size=6).hexdigest()
+        """Retain the same declared contention the unity monitor reads."""
+        goals = getattr(state.cognition, "active_goals", []) or []
+        present = set()
+        for resource, group in declared_goal_contention(goals).items():
+            digest = hashlib.blake2b("\n".join(group).encode("utf-8"), digest_size=6).hexdigest()
             tid = f"goal_conflict_{resource}_{digest}"
+            present.add(tid)
             if tid not in self._tensions or self._tensions[tid].resolved:
                 self.register_tension(Tension(
                     id=tid,
                     category=TensionCategory.GOAL_CONFLICT,
-                    description=f"Multiple goals competing for '{resource}': {', '.join(r[:40] for r in related)}",
+                    description=f"These goals need {resource}: {', '.join(goal[:60] for goal in group[:3])}",
                     severity=0.5,
                     source_subsystem="cognitive_context",
-                    related_goals=related,
+                    related_goals=list(group),
                 ))
+        for tension in self._tensions.values():
+            if tension.category is TensionCategory.GOAL_CONFLICT and not tension.resolved and tension.id not in present:
+                tension.resolved = True
+                tension.resolution = "the recorded goals no longer share that resource"
+                tension.last_checked_at = time.time()
 
     def _scan_curiosity_gaps(self, now: float) -> None:
         """Promote stale curiosity queue items to tensions."""
@@ -426,10 +413,6 @@ class TensionEngine:
             if hours_since_check > 0:
                 t.severity = min(_MAX_SEVERITY, t.severity + _AGE_RATE_PER_HOUR * hours_since_check)
                 t.last_checked_at = now
-
-
-def _goal_text(goal: dict) -> str:
-    return str(goal.get("goal") or goal.get("description") or "")[:60]
 
 
 # -- Singleton ----------------------------------------------------------------

@@ -42,5 +42,5 @@ def test_integrated_frame_warns_against_false_clarity(monkeypatch):
     frame = phase._build_integrated_coherence_frame(state)
 
     assert "Do not claim clarity" in frame
-    assert "Fragmentation signals: draft conflict 0.61" in frame
-    assert "goal conflict" not in frame
+    assert "Conflicting drafts remain active." in frame
+    assert "0.61" not in frame and "conflicting goals remain active" not in frame

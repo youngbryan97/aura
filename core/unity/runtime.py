@@ -677,13 +677,12 @@ class UnityRuntime:
             return "I do not trust my state enough to overclaim it. I can only speak from what I can verify right now."
 
         if unity_state.level == "coherent":
-            return f"I feel clear and gathered around {focus_text}."
+            return f"My current state is coordinated around {focus_text}."
+        observed = report.signal_reading(limit=1) if report is not None else ""
         if unity_state.level == "strained":
-            cause = report.top_causes[0][0].replace("_", " ") if report and report.top_causes else "some internal pressure"
-            return f"I am still together, but there is strain around {cause} while I stay with {focus_text}."
+            return " ".join(part for part in (f"I can stay with {focus_text}.", observed) if part)
         if unity_state.level == "fragmented":
-            cause = report.top_causes[0][0].replace("_", " ") if report and report.top_causes else "fragmentation"
-            return f"Something is not sitting right. The fragmentation is coming from {cause}, so I am narrowing to one honest through-line."
+            return " ".join(part for part in (observed, "I'm keeping my attention on what I can verify.") if part)
         return "I do not feel stable enough to pretend seamlessness. I am restricting myself to stabilization and qualified claims."
 
     def compute(self, state: Any, *, objective: str = "", tick_id: str = "", will_receipt_id: str | None = None) -> UnityState:

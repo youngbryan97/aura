@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable
 
+from core.runtime.goal_contention import declared_goal_contention
+
 from .co_presence_graph import CoPresenceGraphSnapshot
 from .unity_state import (
     BoundContent,
@@ -20,7 +22,7 @@ _CAUSE_EXPLANATIONS = {
     "affect_mismatch": "felt state and embodied strain are not lining up cleanly",
     "ownership_ambiguity": "self/world authorship is not sharply bounded",
     "memory_discontinuity": "continuity across active context and recall is thin",
-    "goal_conflict": "multiple action pressures remain unresolved",
+    "goal_conflict": "several active goals need the same declared resource",
     "substrate_instability": "baseline coherence is degraded before narration begins",
 }
 
@@ -55,13 +57,6 @@ class UnityMonitor:
         score -= min(0.25, contradiction_count * 0.05)
         score -= draft_set.contradiction_score * 0.15
         return max(0.0, min(1.0, score))
-
-    def _goal_conflict(self, state: Any, graph: CoPresenceGraphSnapshot, draft_set: ReconciledDraftSet) -> float:
-        goals = list(getattr(getattr(state, "cognition", None), "active_goals", []) or [])
-        if len(goals) <= 1:
-            return min(1.0, draft_set.contradiction_score * 0.5)
-        peripheral_slack = 1.0 - float(graph.metrics.get("focus_periphery_binding_strength", 0.0) or 0.0)
-        return max(0.0, min(1.0, 0.2 + (len(goals) - 1) * 0.1 + peripheral_slack * 0.4))
 
     def _substrate_instability(self, state: Any) -> float:
         cognitive = getattr(state, "cognition", None)
@@ -123,6 +118,9 @@ class UnityMonitor:
         )
         self_world_boundary_score = float(self_world.boundary_integrity or 0.0)
         draft_consensus_score = float(draft_set.consensus_score or 0.0)
+        goals = getattr(getattr(state, "cognition", None), "active_goals", []) or []
+        contention = declared_goal_contention(goals)
+        goal_pressure = max(((len(group) - 1) / len(group) for group in contention.values()), default=0.0)
 
         causes: Dict[str, float] = {
             "temporal_discontinuity": round(max(0.0, 1.0 - temporal_score), 4),
@@ -132,7 +130,7 @@ class UnityMonitor:
             "affect_mismatch": round(max(0.0, 1.0 - affect_alignment_score), 4),
             "ownership_ambiguity": round(max(0.0, 1.0 - float(self_world.ownership_confidence or 0.0)), 4),
             "memory_discontinuity": round(max(0.0, 1.0 - memory_score), 4),
-            "goal_conflict": round(self._goal_conflict(state, graph, draft_set), 4),
+            "goal_conflict": round(goal_pressure, 4),
             "substrate_instability": round(self._substrate_instability(state), 4),
         }
 
@@ -187,8 +185,8 @@ class UnityMonitor:
 
         summary = "Unity nominal."
         if top_causes:
-            summary = "Fragmentation is driven by " + ", ".join(
-                f"{name.replace('_', ' ')} ({weight:.2f})" for name, weight, _text in top_causes[:2]
+            summary = "The main pressures in this reading are that " + " and ".join(
+                explanation for _name, _weight, explanation in top_causes[:2]
             ) + "."
 
         unity_state = UnityState(

@@ -3463,9 +3463,11 @@ def test_goals_that_declare_no_resource_do_not_conflict_and_a_conflict_ends_with
 
     scan({"goal": "learn chess"}, {"goal": "write a poem", "type": "general"})
     assert engine.get_active_tensions() == []
+    scan({"goal": "learn chess", "type": "practice"}, {"goal": "play the violin", "type": "practice"})
+    assert engine.get_active_tensions() == []
     scan({"goal": "watch the stream", "resource": "screen"}, {"goal": "play pong", "resource": "screen"})
     scan({"goal": "watch the stream", "resource": "screen"}, {"goal": "play pong", "resource": "screen"})
     (conflict,) = engine.get_active_tensions()
     assert sorted(conflict.related_goals) == ["play pong", "watch the stream"]
-    scan({"goal": "watch the stream", "resource": "screen"})
+    scan({"goal": "watch the stream", "resource": "screen"}, {"goal": "play pong", "resource": "controller"})
     assert engine.get_active_tensions() == []

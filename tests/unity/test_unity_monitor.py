@@ -60,7 +60,24 @@ def test_monitor_detects_fragmentation_causes():
     assert any(name in cause_names for name in {"draft_conflict", "ownership_ambiguity", "workspace_conflict"})
     held = replace(unity_state, metadata={"fragmentation_report": report.to_dict()})
     signals = held.fragmentation_report().signal_reading(limit=1)
-    assert signals == f"Fragmentation signals: {cause_names[0].replace('_', ' ')} {report.top_causes[0][1]:.2f}"
+    assert signals == report.top_causes[0][2].capitalize() + "."
     assert replace(held, unity_id="another observation").fragmentation_report() is None
     if unity_state.level in {"fragmented", "dissociated"}:
         assert report.safe_to_act is False
+
+
+def test_several_goals_only_raise_goal_pressure_when_they_share_a_resource():
+    from core.unity.unity_state import ReconciledDraftSet, SelfWorldBinding, TemporalWindow
+
+    state = AuraState()
+    monitor = UnityMonitor()
+    args = (TemporalWindow(continuity_from_previous=1.0), CoPresenceGraphBuilder().build([]),
+            ReconciledDraftSet(), SelfWorldBinding())
+    state.cognition.active_goals = [{"goal": "Find a candidate proof"}, {"goal": "Review a dataset"}]
+    _, independent = monitor.compute(state, *args)
+    assert "goal_conflict" not in {row[0] for row in independent.top_causes}
+    for goal in state.cognition.active_goals:
+        goal["resource"] = "isolated computation worker"
+    _, contention = monitor.compute(state, *args)
+    assert contention.fragmentation_score > independent.fragmentation_score
+    assert "goal_conflict" in {row[0] for row in contention.top_causes}

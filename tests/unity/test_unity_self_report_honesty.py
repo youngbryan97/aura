@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from core.consciousness import self_report as self_report_module
 from core.consciousness.self_report import SelfReportEngine
+from core.unity.unity_state import FragmentationReport
 
 
 class _FreeEnergyState:
@@ -18,7 +19,7 @@ class _FreeEnergyState:
 def test_fragmented_unity_reports_measurable_cause(monkeypatch):
     mapping = {
         "unity_state": SimpleNamespace(level="fragmented"),
-        "unity_fragmentation_report": SimpleNamespace(
+        "unity_fragmentation_report": FragmentationReport(
             safe_to_self_report=True,
             top_causes=[("draft_conflict", 0.62, "conflicting drafts remain active")],
         ),
@@ -33,7 +34,8 @@ def test_fragmented_unity_reports_measurable_cause(monkeypatch):
     monkeypatch.setattr(self_report_module, "get_free_energy_engine", lambda: fe)
     report = SelfReportEngine().generate_state_report()
 
-    assert "draft conflict" in report.lower()
+    assert "conflicting drafts remain active" in report.lower()
+    assert "0.62" not in report and "draft conflict" not in report.lower()
 
 
 def test_nominal_state_does_not_force_fragmentation_language(monkeypatch):

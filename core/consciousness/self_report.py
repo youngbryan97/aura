@@ -26,11 +26,9 @@ class SelfReportEngine:
 
     @staticmethod
     def _unity_cause_text(report: Any) -> str:
-        causes = list(getattr(report, "top_causes", []) or [])
-        if not causes:
-            return "something measurable but still unresolved"
-        name = str(causes[0][0] or "").replace("_", " ")
-        return name or "something measurable but still unresolved"
+        if report is not None and (reading := report.signal_reading(limit=1)):
+            return reading
+        return "I can't establish what is putting my current state under strain."
 
     def generate_state_report(self) -> Optional[str]:
         """
@@ -55,10 +53,9 @@ class SelfReportEngine:
                 return "I do not feel stable enough to pretend clarity. I need to stay with stabilization."
             if level == "fragmented":
                 cause = self._unity_cause_text(unity_report)
-                return f"Something isn't sitting right. The fragmentation is coming from {cause}."
+                return f"{cause} I'm keeping my attention on what I can verify."
             if level == "strained":
-                cause = self._unity_cause_text(unity_report)
-                return f"I'm still together, but there's strain around {cause}."
+                return self._unity_cause_text(unity_report)
 
         fe = get_free_energy_engine()
         if not fe.current:

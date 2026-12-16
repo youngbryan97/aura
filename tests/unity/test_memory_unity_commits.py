@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from core.memory.memory_facade import MemoryFacade
 
 
@@ -12,7 +14,7 @@ class _GatewayRecorder:
 
     async def write(self, request):
         self.calls.append((request.content, dict(request.metadata or {})))
-        return True
+        return SimpleNamespace(record_id="memory_123", receipt_id="write_123", bytes_written=24, schema_version=1)
 
 
 def test_memory_metadata_carries_unity_fields(monkeypatch):

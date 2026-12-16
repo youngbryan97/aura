@@ -1118,12 +1118,7 @@ class _BuildsTheLivingContext:
             unity_repair = ServiceContainer.get("unity_repair_plan", default=None)
             if unity_state:
                 unity_report = unity_state.fragmentation_report()
-                lines = [
-                    "## UNITY",
-                    f"- Level: {getattr(unity_state, 'level', 'unknown')}",
-                    f"- Unity score: {float(getattr(unity_state, 'unity_score', 0.0) or 0.0):.3f}",
-                    f"- Fragmentation: {float(getattr(unity_state, 'fragmentation_score', 0.0) or 0.0):.3f}",
-                ]
+                lines = ["## UNITY"]
                 if unity_report is not None:
                     # The verdict used to be read only when top_causes was
                     # non-empty, so an unsafe report that listed no causes left
@@ -1132,7 +1127,7 @@ class _BuildsTheLivingContext:
                         getattr(unity_report, "safe_to_self_report", True)
                     )
                     lines.append(f"- Safe to self-report: {safe_to_self_report}")
-                if unity_report and (signals := unity_report.signal_reading(limit=3)):
+                if unity_report and safe_to_self_report and (signals := unity_report.signal_reading(limit=3)):
                     lines.append(f"- {signals}")
                 if unity_repair and getattr(unity_repair, "steps", None):
                     lines.append(f"- Repair bias: {str(unity_repair.steps[0])[:180]}")
