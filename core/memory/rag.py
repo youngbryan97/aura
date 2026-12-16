@@ -33,7 +33,7 @@ _EMBED_ENGINE_FAILED = False
 _WARM_INFLIGHT = False
 #: Set while the dense engine is being built off-loop, so concurrent callers
 #: start exactly one warm thread instead of one each.
-_ENGINE_WARM_INFLIGHT = False
+_ENGINE_WARM_INFLIGHT: object | bool = False
 
 
 _SEMANTIC_RAG_FLAG = None
@@ -68,87 +68,72 @@ def _on_event_loop() -> bool:
 
 
 def _build_embed_engine() -> Any:
-    """Construct and probe the dense embedder. Blocking; never raises."""
-    global _EMBED_ENGINE, _EMBED_ENGINE_FAILED, _ENGINE_WARM_INFLIGHT
-    with _SEMANTIC_LOCK:
-        if _EMBED_ENGINE is not None or _EMBED_ENGINE_FAILED:
-            _ENGINE_WARM_INFLIGHT = False
-            return _EMBED_ENGINE
-    try:
-        from core.memory.embedding_runtime import acquire_shared_embedding_engine
+    """Acquire one measured semantic vector before retaining the RAG lease."""
+    from core.memory.embedding_runtime import acquire_shared_embedding_engine
+    from core.memory.vector_memory_engine import encoding_until
 
-        engine = acquire_shared_embedding_engine("rag")
-        # This is the expensive call: it loads SentenceTransformer (~5s) and
-        # is why the construction must never happen on the event loop.
-        probe = engine.embed("semantic backend probe")
-        ok = getattr(engine, "_model", None) is not None and probe is not None
+    engine = acquire_shared_embedding_engine("rag")
+    retained = False
+    try:
+        with encoding_until(time.monotonic() + 3.0):
+            # A hash while the encoder loads is useful for some recall, but
+            # it does not establish that a semantic vector can be read.
+            probe = engine.embed_batch_by_meaning(["semantic backend probe"])
+        retained = probe is not None
+        return engine if retained else None
+    finally:
+        if not retained:
+            engine.close()
+
+
+def _complete_embed_engine_warm(attempt: object) -> Any:
+    global _EMBED_ENGINE, _EMBED_ENGINE_FAILED, _ENGINE_WARM_INFLIGHT
+    engine = None
+    permanently_unavailable = False
+    try:
+        engine = _build_embed_engine()
     except (ImportError, AttributeError, RuntimeError, OSError, ValueError, TypeError) as exc:
-        if "engine" in locals():
-            engine.close()
-        with _SEMANTIC_LOCK:
-            _EMBED_ENGINE_FAILED = True
-            _ENGINE_WARM_INFLIGHT = False
-        logger.info("Semantic RAG backend failed to initialize (%s); TF-IDF only.", exc)
-        return None
+        permanently_unavailable = isinstance(exc, (ImportError, AttributeError))
+        logger.debug("Semantic RAG probe unavailable; using lexical retrieval for now: %s", exc)
     with _SEMANTIC_LOCK:
-        _ENGINE_WARM_INFLIGHT = False
-        if not ok:
-            _EMBED_ENGINE_FAILED = True
-            logger.info("Semantic RAG backend unavailable; TF-IDF only.")
-            engine.close()
-            return None
-        if _EMBED_ENGINE is None:
+        if _ENGINE_WARM_INFLIGHT is attempt:
             _EMBED_ENGINE = engine
+            _EMBED_ENGINE_FAILED |= permanently_unavailable
+            _ENGINE_WARM_INFLIGHT = False
             return engine
-        winner = _EMBED_ENGINE
-    # Two non-loop callers may race through the expensive probe. They still
-    # share one underlying model, but only the cached RAG lease remains owned.
-    engine.close()
-    return winner
+    # A reset superseded this attempt while the shared model was busy.
+    if engine is not None:
+        engine.close()
+    return None
 
 
 def _get_embed_engine() -> Any:
-    """The real dense embedder, or None. Never raises; one failure latches.
-
-    Building the engine loads a SentenceTransformer model, which takes about
-    five seconds. That used to happen inline on whatever thread asked first —
-    including the event loop, where it froze the runtime for the whole load.
-    Lockdep saw it once the vector engine's lifecycle lock became visible:
-
-        loop_blocking_hold: 'vector_memory_engine.lifecycle_lock' held 5368ms
-        on the event loop thread (limit 50ms)
-
-    and mind_tick was declared stalled 33s later, which is what a user
-    experiences as the app hanging on launch.
-
-    The lock was never the defect — a five-second synchronous model load on
-    the loop is. So on the loop we decline to build, start the build in a
-    background thread, and answer with TF-IDF for this query. The next query
-    gets the dense engine. Crucially this does NOT latch _EMBED_ENGINE_FAILED:
-    declining is not failing, and treating it as failure would disable
-    semantic retrieval permanently for the lifetime of the process.
-    """
+    """Share one probe across loop and worker callers; allow lexical fallback during it."""
     global _ENGINE_WARM_INFLIGHT
-    if _EMBED_ENGINE_FAILED or not _semantic_enabled():
+    if not _semantic_enabled():
         return None
-    if _EMBED_ENGINE is not None:
-        return _EMBED_ENGINE
+    with _SEMANTIC_LOCK:
+        if _EMBED_ENGINE is not None or _EMBED_ENGINE_FAILED or _ENGINE_WARM_INFLIGHT:
+            return _EMBED_ENGINE
+        attempt = object()
+        _ENGINE_WARM_INFLIGHT = attempt
 
     if not _on_event_loop():
-        return _build_embed_engine()
+        return _complete_embed_engine_warm(attempt)
 
-    with _SEMANTIC_LOCK:
-        if _EMBED_ENGINE is not None or _EMBED_ENGINE_FAILED:
-            return _EMBED_ENGINE
-        already_warming = _ENGINE_WARM_INFLIGHT
-        _ENGINE_WARM_INFLIGHT = True
-    if not already_warming:
-        logger.info("Semantic RAG engine warming off-loop; this query uses TF-IDF.")
+    logger.info("Semantic RAG engine warming off-loop; this query uses TF-IDF.")
+    try:
         threading.Thread(
-            target=_build_embed_engine,
+            target=_complete_embed_engine_warm,
+            args=(attempt,),
             name="rag-embed-engine-warm",
             daemon=True,
         ).start()
+    except RuntimeError as exc:
+        with _SEMANTIC_LOCK:
+            if _ENGINE_WARM_INFLIGHT is attempt:
+                _ENGINE_WARM_INFLIGHT = False
+        logger.debug("Semantic RAG warm thread unavailable: %s", exc)
     return None
 
 

@@ -66,3 +66,50 @@ def test_a_real_failure_still_latches(monkeypatch):
         return None
     monkeypatch.setattr(rag, "_build_embed_engine", _boom)
     assert rag._get_embed_engine() is None
+
+
+def test_worker_and_loop_share_one_attempt_while_the_encoder_loads(monkeypatch):
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def build():
+        calls.append("start")
+        if len(calls) == 1:
+            started.set()
+            assert release.wait(timeout=2)
+            return None
+        return "ready"
+
+    monkeypatch.setattr(rag, "_build_embed_engine", build)
+    worker = threading.Thread(target=rag._get_embed_engine)
+    worker.start()
+    try:
+        assert started.wait(timeout=2)
+        assert asyncio.run(_call()) is None
+        assert rag._get_embed_engine() is None
+        assert calls == ["start"]
+    finally:
+        release.set()
+        worker.join(timeout=2)
+    assert rag._EMBED_ENGINE_FAILED is False
+    assert rag._get_embed_engine() == "ready"
+    assert calls == ["start", "start"]
+
+
+def test_rag_releases_an_encoder_lease_when_the_semantic_probe_is_not_ready(monkeypatch):
+    from core.memory import embedding_runtime
+
+    class Pending:
+        closed = False
+
+        def embed_batch_by_meaning(self, texts):
+            assert texts == ["semantic backend probe"]
+            return None
+
+        def close(self):
+            self.closed = True
+
+    engine = Pending()
+    monkeypatch.setattr(embedding_runtime, "acquire_shared_embedding_engine", lambda _: engine)
+    assert rag._get_embed_engine() is None
+    assert engine.closed and not rag._EMBED_ENGINE_FAILED
