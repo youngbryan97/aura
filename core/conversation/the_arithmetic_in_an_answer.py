@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 from fractions import Fraction
+from itertools import pairwise
 from typing import NamedTuple
 
 #: `926 - 720 = 206`, `15.43 x 60 = 926`, `2 x 115.7 / 15 = 15.43`.
@@ -188,6 +189,32 @@ def _pretty(value: float | Fraction) -> str:
     return f"{value:,.4g}"
 
 
+def _check_displayed_math(body: str) -> tuple[str, list[ASumThatDoesNotHold]]:
+    from core.reasoning.mathematics_as_written import displayed_equations, typed
+
+    plain = list(body)
+    wrong = []
+    for start, end, rows in displayed_equations(body):
+        plain[start:end] = ["\n" if char == "\n" else " " for char in body[start:end]]
+        line_start = body.rfind("\n", 0, start) + 1
+        hedged = bool(_A_HEDGE.search(body, line_start, end))
+        for row in rows:
+            if len(row) > 2048 or re.search(r"[<>!]=|==|\\[pm]m\b|±|∓", row):
+                continue
+            sides = row.split("=")
+            values = []
+            for term in sides:
+                try:
+                    values.append(_value_of(typed(term).replace("^", "**")))
+                except (ValueError, IndexError, RecursionError):
+                    values.append(None)
+            for (left, expected), (right, said) in pairwise(zip(sides, values, strict=True)):
+                if expected is not None and said is not None and _is_wrong(expected, said, hedged=hedged):
+                    statement = f"{left.strip()} = {right.strip()}"
+                    wrong.append(ASumThatDoesNotHold(statement, _pretty(expected), _pretty(said)))
+    return "".join(plain), wrong
+
+
 def sums_that_do_not_hold(text: object) -> tuple[ASumThatDoesNotHold, ...]:
     """Every arithmetic step this reply states that its own numbers refute."""
 
@@ -195,7 +222,7 @@ def sums_that_do_not_hold(text: object) -> tuple[ASumThatDoesNotHold, ...]:
     if not body.strip():
         return ()
     body = _arithmetic_surface(body)
-    wrong: list[ASumThatDoesNotHold] = []
+    body, wrong = _check_displayed_math(body)
 
     for match in _A_STATED_SUM.finditer(body):
         expression, said_text = match.groups()

@@ -161,3 +161,14 @@ def test_an_exact_integer_equality_does_not_inherit_another_lines_approximation(
     assert not sums_that_do_not_hold("Roughly 1000 + 1 = 1000")
     wrong, = sums_that_do_not_hold("1000 + 1 = 1000\nAbout two loads.")
     assert wrong.expected == "1,001"
+
+
+def test_displayed_math_checks_the_whole_expression():
+    assert not sums_that_do_not_hold(r"The span is \(2 \times 20 + 5 = 45\).")
+    wrong, = sums_that_do_not_hold(r"The span is \(2 \times 20 + 5 = 46\).")
+    assert (wrong.expected, wrong.said) == ("45", "46")
+    assert not sums_that_do_not_hold(r"\[\frac{84}{16} = \frac{21}{4}\]")
+    wrong, = sums_that_do_not_hold(r"\[\frac{84}{16} = \frac{22}{4}\]")
+    assert (wrong.expected, wrong.said) == ("5.25", "5.5")
+    assert not sums_that_do_not_hold(r"\[100\pm 2 = 102\]")
+    assert not sums_that_do_not_hold(r"\[r + 1 = 4\]")

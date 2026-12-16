@@ -11,10 +11,10 @@ either. Which reading is right is for what reads it to settle, by a worked examp
 from __future__ import annotations
 
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
 from typing import Any
 
-__all__ = ["LETTERS", "PHRASES", "TEX", "chains_read", "equations_in", "read_written", "restored", "typed", "ways_of_reading"]
+__all__ = ["LETTERS", "PHRASES", "TEX", "chains_read", "displayed_equations", "equations_in", "read_written", "restored", "typed", "ways_of_reading"]
 
 #: TeX commands that only space or size what follows.
 _SPACING = {",", ";", ":", "!", " ", "quad", "qquad", "left", "right", "big", "Big", "bigg", "Bigg", "bigl", "bigr",
@@ -372,17 +372,24 @@ _DISPLAYED = re.compile(r"\\\[(.+?)\\\]|\\\((.+?)\\\)|\$\$(.+?)\$\$|^\s*:+\s*(.+
                         r"|\\begin\{[A-Za-z]+\*?\}(.+?)\\end\{[A-Za-z]+\*?\}", re.S | re.M)
 
 
-def equations_in(text: str) -> list[str]:
-    """The equations a page writes, each as it is written: those it sets apart as mathematics, and each line of plain
-    type that reads whole as one."""
-    found: list[str] = []
+def displayed_equations(text: str) -> Iterator[tuple[int, int, tuple[str, ...]]]:
+    """Yield each displayed math span and its equality rows."""
     for m in _DISPLAYED.finditer(text or ""):
         shown = next(g for g in m.groups() if g is not None)
         # Lines set out together (TeX's aligned and its kin) are each an equation; "&" only lines them up.
+        rows = []
         for row in re.split(r"\\\\", re.sub(r"\\(?:begin|end)\{[A-Za-z]+\*?\}", " ", shown)):
             written = row.replace("&", " ").strip().rstrip(",.;\\ ")
-            if "=" in written and written not in found:
-                found.append(written)
+            if "=" in written:
+                rows.append(written)
+        yield m.start(), m.end(), tuple(rows)
+
+
+def equations_in(text: str) -> list[str]:
+    """Read both displayed equations and lines that stand on their own as equations."""
+    found: list[str] = []
+    for _, _, rows in displayed_equations(text):
+        found.extend(row for row in rows if row not in found)
     for line in (text or "").splitlines():
         line = line.strip().rstrip(",.;")
         # What a line says before a colon is a label of what follows it: "Example: A = ...".
