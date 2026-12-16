@@ -513,9 +513,9 @@ def _p(**p: float) -> dict[str, float]:
     return p
 
 
-def test_status_with_nothing_asked_for_is_the_next_likeliest_kind(tmp_path):
+def test_status_needs_a_work_record_even_when_the_other_labels_would_act(tmp_path):
     ledger = RequestsOfHer(tmp_path / "r.json")
-    asked = Asked(said="How are the games going?", effect="status", decision="act", by_effect=_p(status=0.5, talk=0.48, found=0.02))
+    asked = Asked(said="How are the games going?", effect="status", decision="act", by_effect=_p(status=0.55, talk=0.01, found=0.44))
     settled = settle(asked, ledger, conversation="c")
     assert settled.asked.decision == "talk" and settled.request is None
 
@@ -607,7 +607,7 @@ def test_a_turn_about_work_is_about_the_work_it_names_or_the_one_the_conversatio
 
 def test_a_turn_that_names_no_work_does_not_go_on_with_work_the_conversation_has_left(tmp_path):
     ledger, hedgehog, films, _computer = _three_works(tmp_path)
-    going_on = Asked(said="continue", effect="resume", decision="act", by_effect=_p(resume=0.8, talk=0.2))
+    going_on = Asked(said="continue", effect="resume", decision="act", by_effect=_p(resume=0.8, program=0.19, talk=0.01))
     settled = settle(going_on, ledger, conversation="c", left=frozenset({hedgehog.id, films.id}))
     assert settled.request is None and not settled.asked.acts, "left for something else, no work is what goes on"
     assert settle(going_on, ledger, conversation="c", left=frozenset({hedgehog.id})).request is films

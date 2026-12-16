@@ -2,7 +2,7 @@
 
 "Where is it?" and "try again" are about something already asked for, and which is in what she was asked and not in the
 words. So a kind about earlier work is settled against the requests of the conversation: where there is one, the turn
-belongs to it, and where there is none, the turn cannot mean that and the next likeliest kind is taken instead.
+belongs to it. When its referent is missing, the turn stays in conversation.
 """
 from __future__ import annotations
 
@@ -33,19 +33,6 @@ class Settled:
     #: ``new``, ``on_with`` (taken up again), ``told_more`` (under way, and given more), ``how_it_stands``, ``hers_goes_on``
     #: (work of her own she stopped for them, and nothing they asked for), ``ambiguous``, or ``nothing``.
     what: str = "nothing"
-
-
-def _without(asked: Asked, *kinds: str) -> Asked:
-    """The reading where the turn cannot mean these kinds."""
-    if asked.effect not in kinds and not any(asked.by_effect.get(kind, 0.0) > 0.0 for kind in kinds):
-        return asked
-    left = {name: p for name, p in asked.by_effect.items() if name not in kinds}
-    total = sum(left.values())
-    if not left or total <= 0.0:
-        return replace(asked, effect="talk", decision="talk", asking=0.0)
-    p = {name: value / total for name, value in left.items()}
-    effect, decision, asking = decide(p)
-    return replace(asked, effect=effect, decision=decision, asking=asking, sure=p.get(effect, 0.0), by_effect=p)
 
 
 def settle(asked: Asked, ledger: RequestsOfHer, *, conversation: str, before: Sequence[str] = (),
@@ -81,8 +68,10 @@ def settle(asked: Asked, ledger: RequestsOfHer, *, conversation: str, before: Se
         return Settled(replace(asked, effect=TALK, decision="talk", request_id=""), what="ambiguous")
     may_go_on = named or [request for request in held if request.id not in left]
     unfinished = next((request for request in reversed(may_go_on) if request.stands in UNFINISHED), None)
-    if not may_be and not hers_stopped_at:
-        asked = _without(asked, "resume", "status")
+    if (asked.effect == "status" and latest is None
+            or asked.effect == "resume" and not may_go_on and not hers_stopped_at):
+        # An unresolved reference provides no evidence for an unrelated effect.
+        return Settled(replace(asked, effect=TALK, decision="talk", request_id="", resume_interrupted_work=False))
     if (asked.decision == "ask_first" and asked.effect == "resume" and unfinished is not None
             and asked.by_effect.get(TALK, 0.0) < 0.5):
         # Going on with what was asked for and is not done is not something nobody asked for, where something likelier
@@ -96,9 +85,6 @@ def settle(asked: Asked, ledger: RequestsOfHer, *, conversation: str, before: Se
         return Settled(asked, latest, "how_it_stands")
     if asked.effect == "resume":
         request = unfinished or (may_go_on[-1] if may_go_on else None)
-        if request is None and may_be and not hers_stopped_at:
-            # The conversation has left every work there is for something else since: going on is no going on with one.
-            return settle(_without(asked, "resume"), ledger, conversation=conversation, before=before, about=about, left=left)
         if request is None or (not named and hers_stopped_at > _touched(request)):
             # Her own work stopped for them after anything they asked for was last touched: it is what goes on.
             return Settled(replace(asked, resume_interrupted_work=bool(hers_stopped_at)), None, "hers_goes_on")
