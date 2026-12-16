@@ -116,6 +116,46 @@ async def test_follow_through_replans_after_stall():
 
 
 @pytest.mark.asyncio
+async def test_repair_keeps_the_proved_prefix_without_dispatching_it_again():
+    effects = []
+
+    async def send():
+        effects.append("sent")
+
+    first = Step("send the receipt", send, verify="sent")
+    stalled = Step("read the status", _noop, verify="unreadable", max_retries=0)
+    fixed = Step("read the status another way", _noop, verify="found")
+    engine = _engine(_Verifier({"sent": [True], "unreadable": [False], "found": [True]}), max_replans=1)
+
+    outcome = await engine.pursue("send and track", [first, stalled], replan=lambda _: [first, fixed])
+
+    assert effects == ["sent"]
+    assert outcome.completed and outcome.verified and outcome.attempts == 2
+    assert [step.name for step in outcome.receipts[-1].steps] == [first.name, fixed.name]
+    assert outcome.receipts[-1].verified_progress == 2
+
+
+@pytest.mark.asyncio
+async def test_repair_cannot_replay_an_effect_under_a_new_step_with_the_same_name():
+    effects = []
+
+    async def send():
+        effects.append("sent")
+
+    first = Step("send the receipt", send, verify="sent")
+    copy = Step(first.name, send, verify="sent")
+    stalled = Step("read the status", _noop, verify="unreadable", max_retries=0)
+    engine = _engine(_Verifier({"sent": [True], "unreadable": [False]}), max_replans=1)
+
+    outcome = await engine.pursue("send and track", [first, stalled], replan=lambda _: [copy])
+
+    assert effects == ["sent"]
+    assert outcome.deferred and not outcome.completed and not outcome.verified
+    assert outcome.attempts == 1
+    assert "completed actions" in outcome.reason
+
+
+@pytest.mark.asyncio
 async def test_no_replan_returns_not_completed():
     # No replan means max_replans=0. The engine defaults to 1 and builds its
     # own repairer, so this ran a second attempt with a repaired plan — which

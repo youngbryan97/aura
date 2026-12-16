@@ -25,7 +25,7 @@ from typing import Any, Awaitable, Callable
 
 from core.agency.parallel_executor import ParallelExecutor, ParallelTask, SwarmReceipt
 from core.runtime.errors import record_degradation
-from core.skills.fluid_executor import STOPPED_BY_THEM, WAITING_FOR_ADMISSION, ExecutionReceipt, FluidExecutor, Step
+from core.skills.fluid_executor import STOPPED_BY_THEM, WAITING_FOR_ADMISSION, ExecutionReceipt, FluidExecutor, Step, StepResult
 
 logger = logging.getLogger("Aura.GoalPursuit")
 
@@ -56,6 +56,22 @@ class PursuitOutcome:
             "reason": self.reason,
             "receipts": [r.to_dict() for r in self.receipts if hasattr(r, "to_dict")],
         }
+
+
+def _verified_prefix(
+    previous: list[Step], replacement: list[Step], results: list[StepResult],
+) -> list[StepResult] | None:
+    """Carry completed steps only when the revised plan preserves their identity."""
+    last_effect = max((index for index, result in enumerate(results)
+                       if result.ok and result.action_completed), default=-1)
+    prefix = results[:last_effect + 1]
+    if prefix and (len(replacement) <= len(prefix) or len(previous) < len(prefix)):
+        return None
+    for index, result in enumerate(prefix):
+        if not (result.ok and result.verified and result.action_completed
+                and result.name == previous[index].name and previous[index] is replacement[index]):
+            return None
+    return prefix
 
 
 class GoalPursuitEngine:
@@ -111,7 +127,8 @@ class GoalPursuitEngine:
             replan = self._repairer(goal, plan, think=think)
 
         outcome = PursuitOutcome(goal=goal, completed=False)
-        current_plan = plan
+        current_plan = list(plan)
+        preserved: list[StepResult] = []
         for attempt in range(1, self.max_replans + 2):
             outcome.attempts = attempt
             try:
@@ -119,7 +136,10 @@ class GoalPursuitEngine:
                     receipt: Any = await self._parallel.run(current_plan)  # type: ignore[arg-type]
                     completed = isinstance(receipt, SwarmReceipt) and receipt.all_completed
                 else:
-                    receipt = await self._executor.run(goal, current_plan)  # type: ignore[arg-type]
+                    receipt = await self._executor.run(goal, current_plan[len(preserved):])  # type: ignore[arg-type]
+                    if preserved:
+                        receipt.steps[:0] = preserved
+                        receipt.verified_progress += len(preserved)
                     completed = isinstance(receipt, ExecutionReceipt) and receipt.completed
             except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
                 record_degradation("goal_pursuit", exc)
@@ -134,7 +154,7 @@ class GoalPursuitEngine:
 
                     from core.agency.replanning import learn_from_the_run
 
-                    await asyncio.to_thread(learn_from_the_run, receipt)
+                    await asyncio.to_thread(learn_from_the_run, receipt, retained_prefix=len(preserved))
                 except (RuntimeError, OSError, ValueError, TypeError) as exc:
                     record_degradation("goal_pursuit", exc)
             if completed:
@@ -174,8 +194,20 @@ class GoalPursuitEngine:
                     record_degradation("goal_pursuit", exc)
                     new_plan = None
                 if new_plan:
+                    if parallel:
+                        if any(step.ok and step.action_completed for item in pending for step in item.steps):
+                            outcome.deferred = True
+                            outcome.reason = "the revised parallel plan needs to account for completed actions"
+                            return outcome
+                    else:
+                        prefix = _verified_prefix(current_plan, new_plan, receipt.steps)
+                        if prefix is None:
+                            outcome.deferred = True
+                            outcome.reason = "the revised plan needs to account for completed actions"
+                            return outcome
+                        preserved = prefix
                     logger.info("[Pursuit] '%s' stalled; re-planning (attempt %d).", goal, attempt + 1)
-                    current_plan = new_plan
+                    current_plan = list(new_plan)
                     continue
             break
 

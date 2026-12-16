@@ -70,12 +70,12 @@ def done_before(receipt: Any, stuck: str) -> list[str]:
     return done
 
 
-def learn_from_the_run(receipt: Any) -> None:
+def learn_from_the_run(receipt: Any, *, retained_prefix: int = 0) -> None:
     """Each step of a run, what had been done before it, and whether it worked: kept, for the next plan that stalls.
     Blocking (it writes what she learned); called off the event loop."""
     done: list[str] = []
     observations: list[tuple[str, tuple[str, ...], bool]] = []
-    for result in getattr(receipt, "steps", ()) or ():
+    for index, result in enumerate(getattr(receipt, "steps", ()) or ()):
         name = str(getattr(result, "name", "") or "")
         if not name or getattr(result, "blocked", False):
             continue
@@ -86,7 +86,8 @@ def learn_from_the_run(receipt: Any) -> None:
         )
         if not worked and not rejected:
             continue
-        observations.append((name, tuple(done), worked))
+        if index >= retained_prefix:
+            observations.append((name, tuple(done), worked))
         if worked:
             done.append(name)
     if not observations:
