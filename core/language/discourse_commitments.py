@@ -116,8 +116,25 @@ def discourse_commitments(text: object) -> tuple[DiscourseCommitment, ...]:
     """
 
     body = str(text or "")
+    if _COMMITMENT_RE.search(body) is None:
+        return ()
+    from core.conversation.request_coverage import markdown_fences
+    from core.language.typography import quotation_spans
+
+    spoken = list(body)
+
+    def cover(start: int, end: int) -> None:
+        spoken[start:end] = [character if character in "\r\n" else " " for character in spoken[start:end]]
+
+    for block in markdown_fences(body):
+        cover(block.start, block.end)
+    for start, end in quotation_spans("".join(spoken)):
+        # The quoted text does not declare an answer structure. Keep its
+        # delimiters so it can still supply the content of an authored item.
+        cover(start + 1, end - 1)
+    prose = "".join(spoken)
     commitments: list[DiscourseCommitment] = []
-    matches = list(_COMMITMENT_RE.finditer(body))
+    matches = list(_COMMITMENT_RE.finditer(prose))
     for position, match in enumerate(matches):
         count_text = next(
             (
@@ -137,7 +154,7 @@ def discourse_commitments(text: object) -> tuple[DiscourseCommitment, ...]:
         )
         expected = _count(count_text)
         tail_end = matches[position + 1].start() if position + 1 < len(matches) else len(body)
-        tail = body[match.end() : tail_end]
+        tail = prose[match.end() : tail_end]
         observed = _observed_item_count(tail)
         if expected <= 1 or observed <= 0:
             continue
@@ -146,7 +163,7 @@ def discourse_commitments(text: object) -> tuple[DiscourseCommitment, ...]:
                 expected_count=expected,
                 observed_count=observed,
                 kind=kind.casefold(),
-                declaration=match.group(0).strip(),
+                declaration=body[match.start():match.end()].strip(),
                 start=match.start(),
             )
         )

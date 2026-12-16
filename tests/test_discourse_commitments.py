@@ -59,3 +59,21 @@ def test_duplicate_or_skipped_numbers_do_not_invent_missing_items() -> None:
 )
 def test_ordinary_cardinality_mentions_do_not_create_structure(reply: str) -> None:
     assert discourse_commitments(reply) == ()
+
+
+@pytest.mark.parametrize("sample", [
+    'The previous draft said, “There are two causes:\n1. Warmup.”',
+    "Here is the sample.\n~~~text\nThere are two causes:\n1. Warmup.\n~~~",
+])
+def test_quoted_and_fenced_examples_do_not_open_reply_obligations(sample):
+    assert discourse_commitments(sample) == ()
+
+
+def test_embedded_list_does_not_complete_the_replys_own_list():
+    reply = (
+        'There are two causes:\n1. "Cold startup."\n'
+        '~~~text\n2. This is a line from a log.\n~~~\n'
+        '“3. This is another quotation.”'
+    )
+    assert unfulfilled_commitments(reply)[0].observed_count == 1
+    assert unfulfilled_commitments(reply + '\n2. "Reader contention."') == ()
