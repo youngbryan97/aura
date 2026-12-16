@@ -30,7 +30,9 @@ _REQUEST_FACETS = {
     ),
     "verify": re.compile(r"\b(?:verify|test|prove|validate|certif(?:y|ication))\b", re.I),
     "explain": re.compile(r"\b(?:explain|why|caus(?:e|al|ality))\b", re.I),
-    "enumerate": re.compile(r"\b(?:list|enumerate|steps|each)\b", re.I),
+    # A distributive quantifier can describe the supplied facts ("23 in each
+    # pack"). It does not ask the answer to enumerate anything.
+    "enumerate": re.compile(r"\b(?:list|enumerate|steps)\b", re.I),
 }
 _HOW_RE = re.compile(r"\bhow\b", re.I)
 _HOW_COMPARISON_RE = re.compile(

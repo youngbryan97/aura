@@ -25,6 +25,19 @@ def test_compound_subjects_do_not_create_answer_obligations():
         assert request_facets(f"Explain how {subject} works.") == ["explain"]
 
 
+def test_distributed_input_quantity_does_not_make_a_new_request_facet():
+    from core.conversation.response_reliability import assess_user_facing_reply
+
+    prompt = ("Our workshop has 47 packs with 23 blank labels in each. What is 47 times 23? "
+              "Explain why the total could differ from the number of packages we can actually ship.")
+    reply = ("47 × 23 gives 1,081 blank labels. The number of packages we can ship depends on "
+             "usable labels per package, orders and available cartons. A parcel may require two "
+             "labels, and some labels may be damaged.")
+    assert request_facets(prompt) == ["explain"]
+    assert assess_user_facing_reply(prompt, reply).ok
+    assert request_facets("List each constraint and explain why it matters.") == ["explain", "enumerate"]
+
+
 def test_explicit_command_after_compound_subject_is_preserved():
     assert request_facets("Explain compare-and-swap and compare it with locks.") == [
         "compare", "explain"

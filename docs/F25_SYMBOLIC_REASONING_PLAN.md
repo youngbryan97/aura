@@ -3433,6 +3433,19 @@ calling for 128 visible tokens. The worker now budgets the private channel
 after reserving the declared visible capacity within the same combined
 ceiling. The budget change has isolated tests and awaits a signed replay.
 
+A signed workshop question combined an exact multiplication with practical
+shipping constraints. Aura returned 1,081 labels and explained the effect
+of damaged labels, multiple labels per package, orders and usable cartons.
+Reply checks still marked the draft degraded because the word “each” in a
+supplied quantity was treated as an instruction to enumerate. The recorded
+reply passes the corrected check. The new check still recognizes explicit
+requests to list items.
+
+On the same signed runtime, PhiCore received 61 consecutive residual
+transitions and selected the activation-geometry estimate for the observed
+complex. The fallback remained visible until the stream crossed its required
+history of 50 transitions.
+
 Partition refinement now follows incoming actions into each split class and
 revisits the smaller piece of a class after a split. It assigns the same
 classes as full signature refinement in 40 simulated sparse cyclic worlds.
