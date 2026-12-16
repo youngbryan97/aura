@@ -363,7 +363,12 @@ def test_reopening_sensor_sidecars_cannot_refresh_recorded_speech_or_ocr(tmp_pat
 def test_a_contested_projection_withdraws_its_own_world_belief(monkeypatch):
     from time import monotonic_ns, time
 
-    from core.perception.multimodal_sync import Calibration, PerceptualClaim, PerceptualEvent
+    from core.perception.multimodal_sync import (
+        Calibration,
+        MultimodalSynchronizer,
+        PerceptualClaim,
+        PerceptualEvent,
+    )
 
     world = WorldState()
     monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: world if name == "world_state" else default)
@@ -397,6 +402,24 @@ def test_a_contested_projection_withdraws_its_own_world_belief(monkeypatch):
     assert world.active_foreground_app == "Another active reader's result"
     assert world.get_belief(f"perception.{key}") is None
     assert world.get_belief("perception.screen.domain") == "another source's result"
+
+    # If this pump is still the owner, stale observations must disappear
+    # from the simpler fields that voice and planning read directly.
+    screen = ScreenState(
+        active_app="Drawing", window_title="First sketch", content_hash="sketch-digest",
+        available=True, timestamp=observed_at, monotonic_ns=clock,
+        source="unit_screen", confidence=0.98, missing_reason=None,
+    )
+    fresh_pump = PerceptualPump()
+    fresh_pump._ingest_screen_state(screen)
+    fusion = fresh_pump._synchronizer.fuse("supported-window")
+    fresh_pump._update_world_state(PerceptualFrame(screen=screen, fusion=fusion))
+    assert (world.active_foreground_app, world.active_window_title, world.screen_content_hash) == (
+        "Drawing", "First sketch", "sketch-digest",
+    )
+    missing = MultimodalSynchronizer().fuse("no-current-window")
+    fresh_pump._update_world_state(PerceptualFrame(screen=screen, fusion=missing))
+    assert (world.active_foreground_app, world.active_window_title, world.screen_content_hash) == ("", "", "")
 
 
 def test_device_prediction_learns_on_later_acquisitions_and_keeps_missing_open():

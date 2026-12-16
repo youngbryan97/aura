@@ -700,6 +700,7 @@ class PerceptualPump:
         self._last_sensor_acquisitions: dict[Modality, str] = {}
         self._last_world_event_ids: dict[Modality, str] = {}
         self._published_fused_beliefs: set[str] = set()
+        self._published_screen_fields: dict[str, str] = {}
         self._published_voice_activity_at = 0.0
         self._last_device_injection = 0
         self._regular_device_sample_ns = 0
@@ -1475,17 +1476,24 @@ class PerceptualPump:
             speech_current = audio_available and supported(Modality.SPEECH, "speech.transcript_digest", audio_acquisition)
             system_acquisition = f"perceptual_pump.system:{frame.system.monotonic_ns}"
 
-            # Freshness gates prevent a cached sensor value from being rewritten
-            # as if it were a new observation after the source has gone stale.
-            if app_current and hasattr(ws, "active_foreground_app"):
-                ws.active_foreground_app = frame.screen.active_app
-            if title_current and hasattr(ws, "active_window_title"):
-                ws.active_window_title = frame.screen.window_title
             text_acquisition = (f"perceptual_pump.ocr:{frame.screen.text_observed_at}"
                                 if frame.screen.text_observed_at is not None else screen_acquisition)
-            if (frame.screen.content_hash and supported(Modality.TEXT, "screen.text_digest", text_acquisition)
-                    and hasattr(ws, "screen_content_hash")):
-                ws.screen_content_hash = frame.screen.content_hash
+            hash_current = bool(frame.screen.content_hash) and supported(
+                Modality.TEXT, "screen.text_digest", text_acquisition,
+            )
+            # Scalar consumers also need retractions when corroboration expires.
+            for field, value, current in (
+                ("active_foreground_app", frame.screen.active_app, app_current),
+                ("active_window_title", frame.screen.window_title, title_current),
+                ("screen_content_hash", frame.screen.content_hash, hash_current),
+            ):
+                if current and hasattr(ws, field):
+                    setattr(ws, field, value)
+                    self._published_screen_fields[field] = value
+                elif fusion is not None and field in self._published_screen_fields:
+                    previous = self._published_screen_fields.pop(field)
+                    if getattr(ws, field, None) == previous:
+                        setattr(ws, field, "")
             if (audio_available and supported(Modality.AUDIO, "audio.rms_energy", audio_acquisition)
                     and hasattr(ws, "ambient_audio_level")):
                 ws.ambient_audio_level = frame.audio.rms_energy
