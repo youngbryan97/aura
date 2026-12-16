@@ -818,6 +818,65 @@ async def test_native_acquisition_recovers_local_choices_without_observed_action
     assert recheck_finite_abstraction(expected, result["model"]["abstraction"])
 
 
+@pytest.mark.asyncio
+async def test_native_acquisition_builds_classes_from_histories_of_indistinguishable_readings():
+    from core.cognition.finite_state_abstraction import recheck_finite_abstraction
+    from core.cognition.native_problem import work_out_native_problem
+
+    world = {"start": "initial-private-id", "states": {
+        "initial-private-id": {"observation": "cabinet", "transitions": {
+            "amber": "opaque-1", "indigo": "opaque-2", "silver": "opaque-3",
+        }},
+        "opaque-1": {"observation": "locked", "transitions": {"turn dial": "lit"}},
+        "opaque-2": {"observation": "locked", "transitions": {"turn dial": "dark"}},
+        "opaque-3": {"observation": "locked", "transitions": {"turn dial": "lit"}},
+        "lit": {"observation": "output", "terminal": 1},
+        "dark": {"observation": "output", "terminal": -1},
+    }}
+
+    async def learn(depth):
+        request = {"schema": "aura.native_problem.v1", "backend": "finite trace acquisition",
+                   "inputs": {"world": world, "history_depth": depth}}
+        answer = await work_out_native_problem(json.dumps(request), within_s=8)
+        assert answer is not None
+        return answer.complete, answer.receipt["worker_evidence"]
+
+    complete, partial = await learn(1)
+    assert not complete and partial["termination"] == "history_depth"
+    assert partial["model"]["next_observation"]["action"] == "turn dial"
+
+    complete, result = await learn(2)
+    assert complete and result["state_representation"] == "public_action_history"
+    assert result["trace"]["action_candidates"] is None
+    assert set(result["trace"]["states"]).isdisjoint(world["states"])
+    certificate = result["model"]["abstraction"]
+    classes = certificate["class_by_state"]
+    by_path = {tuple(path): classes[identity] for identity, path in result["histories"].items()}
+    assert by_path["amber",] == by_path["silver",] != by_path["indigo",]
+    assert certificate["optimal_actions"][certificate["start_class"]] == ["amber", "silver"]
+    assert recheck_finite_abstraction(FiniteObservationWorld.model_validate(result["model"]["world"]), certificate)
+
+
+def test_public_acquisition_retains_the_readings_that_break_a_history_model():
+    from core.cognition.finite_trace_acquisition import acquire_public_history
+    from core.cognition.finite_trace_model import StateObservation
+
+    initial = StateObservation(observation="waiting", legal_actions=["advance"])
+    changed = StateObservation(observation="door bolted", legal_actions=["advance"])
+
+    def read(steps):
+        if not steps:
+            return (initial,)
+        return changed, StateObservation(observation="end", terminal=1)
+
+    result = acquire_public_history(read, observation_budget=4, transition_budget=4, history_depth=3)
+    assert result["status"] == "unresolved" and result["termination"] == "public_reading_changed"
+    assert result["stopped_read"]["actions"] == ()
+    assert result["stopped_read"]["earlier"]["observation"] == "waiting"
+    assert result["stopped_read"]["later"]["observation"] == "door bolted"
+    assert "abstraction" not in result["model"]
+
+
 def test_exploration_does_not_follow_a_changed_path_into_a_proved_policy():
     from core.cognition.finite_trace_acquisition import TraceVisit, acquire_finite_trace
     from core.cognition.finite_trace_model import StateObservation, TransitionObservation

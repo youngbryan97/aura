@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.cognition.finite_state_abstraction import FiniteObservationWorld
+from core.cognition.finite_state_abstraction import FiniteObservationWorld, FiniteStateObservation
 from core.cognition.finite_trace_model import (
     ActionRejectionObservation,
     FiniteTraceSpec,
@@ -26,6 +26,7 @@ class FiniteTraceAcquisitionSpec(BaseModel):
 
     world: FiniteObservationWorld
     reveal_action_inventories: bool = True
+    history_depth: int | None = Field(default=None, ge=0, le=32)
     observation_budget: int = Field(default=32, ge=1, le=128)
     transition_budget: int = Field(default=256, ge=0, le=4096)
 
@@ -38,6 +39,14 @@ class TraceVisit:
     rejection: ActionRejectionObservation | None = None
 
 
+class TraceReadStopped(ValueError):
+    """The instrument could not obtain the expected reading."""
+
+    def __init__(self, reason: str, evidence: dict[str, Any]) -> None:
+        super().__init__(reason)
+        self.evidence = evidence
+
+
 def acquire_finite_trace(
     start: str,
     visit: Callable[[tuple[str, ...]], TraceVisit],
@@ -45,6 +54,7 @@ def acquire_finite_trace(
     observation_budget: int,
     transition_budget: int,
     action_candidates: list[str] | None = None,
+    history_depth: int | None = None,
 ) -> dict[str, Any]:
     """Follow evidenced routes to acquire a missing reading, then verify the model.
 
@@ -58,6 +68,7 @@ def acquire_finite_trace(
     cost = 0
     count = 0
     reason = "observation_budget"
+    stopped_read = None
     for _ in range(observation_budget):
         model = learn_finite_trace(spec)
         if model["status"] == "proved":
@@ -70,12 +81,19 @@ def acquire_finite_trace(
         route = tuple(edge["action"] for edge in gap["path"])
         action = gap.get("action") if gap["kind"] in {"observe", "probe_action"} else None
         steps = route + ((action,) if action is not None else ())
+        if history_depth is not None and len(steps) > history_depth:
+            reason = "history_depth"
+            break
         if len(steps) > transition_budget - cost:
             reason = "transition_budget"
             break
         count += 1
         cost += len(steps)
-        reading = visit(steps)
+        try:
+            reading = visit(steps)
+        except TraceReadStopped as stop:
+            reason, stopped_read = str(stop), stop.evidence
+            break
         current = start
         rejection = reading.rejection
         traversed = len(reading.transitions)
@@ -126,12 +144,23 @@ def acquire_finite_trace(
         "observation_budget": observation_budget, "transition_budget": transition_budget,
         "trace": spec.model_dump(mode="json"), "model": model,
     }
+    if stopped_read is not None:
+        body["stopped_read"] = stopped_read
     return {**body, "receipt_sha256": canonical_request_hash(body)}
 
 
 def explore_finite_snapshot(spec: FiniteTraceAcquisitionSpec) -> dict[str, Any]:
     """Expose a static simulator through observations rather than its transition table."""
     states = spec.world.checked()
+    if spec.history_depth is not None:
+        if not spec.reveal_action_inventories:
+            raise ValueError("public history needs a reading of the offered controls at each visit")
+        result = _explore_public_snapshot(spec, states)
+        body = {key: value for key, value in result.items() if key != "receipt_sha256"}
+        body.update(observation_source="supplied_simulator_snapshot",
+                    snapshot_sha256=canonical_request_hash(spec.world.model_dump(mode="json")))
+        return {**body, "receipt_sha256": canonical_request_hash(body)}
+
     actions = None if spec.reveal_action_inventories else sorted({
         action for state in states.values() for action in state.transitions
     })
@@ -158,3 +187,61 @@ def explore_finite_snapshot(spec: FiniteTraceAcquisitionSpec) -> dict[str, Any]:
     body.update(observation_source="supplied_simulator_snapshot",
                 snapshot_sha256=canonical_request_hash(spec.world.model_dump(mode="json")))
     return {**body, "receipt_sha256": canonical_request_hash(body)}
+
+
+def acquire_public_history(
+    read: Callable[[tuple[str, ...]], tuple[StateObservation, ...]],
+    *, observation_budget: int, transition_budget: int, history_depth: int,
+) -> dict[str, Any]:
+    """Construct states from observable action histories within a reset episode."""
+    histories: dict[tuple[str, ...], StateObservation] = {}
+
+    def name(path: tuple[str, ...]) -> str:
+        return canonical_request_hash(path)
+
+    def visit(steps: tuple[str, ...]) -> TraceVisit:
+        readings = read(steps)
+        if len(readings) != len(steps) + 1:
+            raise TraceReadStopped("incomplete_public_history", {"actions": steps, "readings": len(readings)})
+        for depth, reading in enumerate(readings):
+            path = steps[:depth]
+            if reading.legal_actions is None and reading.terminal is None:
+                raise TraceReadStopped("control_inventory_needed", {"actions": path})
+            if reading.legal_actions is not None:
+                reading = reading.model_copy(update={"legal_actions": sorted(reading.legal_actions)})
+            previous = histories.setdefault(path, reading)
+            if previous != reading:
+                raise TraceReadStopped("public_reading_changed", {
+                    "actions": path, "earlier": previous.model_dump(mode="json"), "later": reading.model_dump(mode="json"),
+                })
+        return TraceVisit(name(steps), histories[steps], tuple(
+            TransitionObservation(before=name(steps[:i]), action=action, after=name(steps[:i + 1]))
+            for i, action in enumerate(steps)
+        ))
+
+    result = acquire_finite_trace(name(()), visit, observation_budget=observation_budget,
+                                  transition_budget=transition_budget, history_depth=history_depth)
+    body = {key: value for key, value in result.items() if key != "receipt_sha256"}
+    body.update(state_representation="public_action_history", history_depth=history_depth,
+                histories={name(path): list(path) for path in histories})
+    return {**body, "receipt_sha256": canonical_request_hash(body)}
+
+
+def _explore_public_snapshot(
+    spec: FiniteTraceAcquisitionSpec, states: dict[str, FiniteStateObservation],
+) -> dict[str, Any]:
+    def read(steps: tuple[str, ...]) -> tuple[StateObservation, ...]:
+        state = spec.world.start
+        seen = []
+        for step in (*steps, None):
+            row = states[state]
+            seen.append(StateObservation(observation=row.observation, owner=row.owner, terminal=row.terminal,
+                                         legal_actions=sorted(row.transitions)))
+            if step is None or (following := row.transitions.get(step)) is None:
+                break
+            state = following
+        return tuple(seen)
+
+    assert spec.history_depth is not None
+    return acquire_public_history(read, observation_budget=spec.observation_budget,
+                                  transition_budget=spec.transition_budget, history_depth=spec.history_depth)

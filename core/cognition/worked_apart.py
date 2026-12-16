@@ -732,7 +732,11 @@ def _finite_trace_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
     else:
         answer = "model unresolved"
         method = f"Acquisition stopped with {result['termination'].replace('_', ' ')}."
-    return asked, answer, f"Collected {result['visits']} visits. {method}", result
+    source = (
+        " using action histories and the controls each visit exposed"
+        if result.get("state_representation") == "public_action_history" else ""
+    )
+    return asked, answer, f"Collected {result['visits']} visits{source}. {method}", result
 
 
 def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
