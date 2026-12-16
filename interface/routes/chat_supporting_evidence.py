@@ -183,7 +183,7 @@ async def _prove_written_subproblem(request: str, problem: _FormalSubproblem) ->
             record_supporting_reply_evidence(
                 request, producer="floor", source=problem.source, observed=answer.text,
                 scope="The proof is over the stated model and its constraints.",
-                evidence_roots=(answer.receipt["receipt_sha256"],),
+                evidence_roots=(answer.receipt["receipt_sha256"],), completes_clause=not problem.marked,
             )
         else:
             receipt = answer.receipt if answer is not None and answer.receipt is not None else {}

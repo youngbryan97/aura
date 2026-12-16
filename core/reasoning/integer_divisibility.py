@@ -67,3 +67,44 @@ def read_integer_divisibility(text: str) -> dict[str, Any] | None:
         "kind": "divisibility", "variables": list(program.scope),
         "polynomial": written_down(program.code), "divisor": divisor,
     }}
+
+
+# A fixed-divisor question must name both the formula and its integer axes.
+# The whole utterance belongs to this form, including the scope at the end.
+_FIXED_DIVISOR_FORM = re.compile(
+    r"(?:what(?: is|'s)|find|compute|calculate)\s+(?:the\s+)?"
+    r"(?:greatest common divisor|gcd)\s+of\s+all\s+values\s+of\s+"
+    r"(?P<expression>.+?)\s+for\s+(?:all\s+)?integers?\s+(?P<axes>.+?)\s*[?.]?$",
+    re.IGNORECASE,
+)
+_AXIS_SEPARATOR = r"\s*,\s*(?:and\s+)?|\s+and\s+"
+_INTEGER_AXES = re.compile(rf"[^\W\d]\w*(?:(?:{_AXIS_SEPARATOR})[^\W\d]\w*)*", re.IGNORECASE)
+
+
+def fixed_divisor_question(text: str) -> tuple[str, tuple[str, ...]] | None:
+    """Bind a complete greatest-divisor question to a named integer product domain."""
+    if len(text) > 4096 or not (match := _FIXED_DIVISOR_FORM.fullmatch(text.strip())):
+        return None
+    expression = match["expression"].strip()
+    if expression.startswith("`") and expression.endswith("`"):
+        expression = expression[1:-1].strip()
+    axes = match["axes"].strip()
+    if not _INTEGER_AXES.fullmatch(axes):
+        return None
+    scope = tuple(re.split(_AXIS_SEPARATOR, axes, flags=re.IGNORECASE))
+    if len(scope) > 48 or len(scope) != len(set(scope)):
+        return None
+    return expression, scope
+
+
+def read_fixed_divisor_question(text: str) -> dict[str, Any] | None:
+    reading = fixed_divisor_question(text)
+    if reading is None:
+        return None
+    expression, scope = reading
+    program = compile_open_integer_expression(expression.replace("^", "**"), scope=scope)
+    if program is None:
+        return None
+    return {"schema": "aura.floor_problem.v1", "problem": {
+        "kind": "fixed_divisor", "variables": list(scope), "polynomial": written_down(program.code),
+    }}

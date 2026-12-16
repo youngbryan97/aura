@@ -18743,6 +18743,9 @@ def _supporting_native_problem(backend: str, inputs: dict) -> str:
     (r"If the upper bound is \(2.4e3 * 37\), how should we plan for spare capacity?", "2.4e3 * 37 = 88800"),
     (r"If the constraint is \(3*x + 5 = 17\), how should we plan for spare capacity?", "yielded [4]"),
     (r"Our sizing problem is \(max x in [0, 22]: x*(22-x)\). How should we plan for spare capacity?", "exact maximum is 121"),
+    ("What is the greatest common divisor of all values of bay * rack * (bay - 1) * (rack - 1) "
+     "for all integers bay and rack? How should we explain that result to a technician?",
+     "all values on the integer lattice is 4"),
     (_supporting_native_problem("logic", {
         "letters": [{"letter": "p", "says": "the component runs"}, {"letter": "q", "says": "the check succeeds"}],
         "premises": ["p -> q", "p"], "goal": "q",

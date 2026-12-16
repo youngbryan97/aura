@@ -1185,3 +1185,23 @@ def test_deep_shared_policy_is_replayed_and_returned_without_expanding_its_tree(
     independently_solved = solve_floor_problem(request, memory=FloorPolicyMemory(invalid_path))
     assert independently_solved["status"] == "proved"
     assert independently_solved["proof_source"] == "synthesis"
+
+
+@pytest.mark.asyncio
+async def test_natural_fixed_divisor_question_binds_all_axes_and_keeps_its_proof():
+    from core.verify.turn_receipt import recording_turn
+    from interface.routes.chat_preflight import _read_native_chat_answer
+
+    question = ("What is the greatest common divisor of all values of "
+                "bay * rack * (bay - 1) * (rack - 1) for all integers bay and rack?")
+    with recording_turn("independent-products", phases_available=()) as turn:
+        reply = await _read_native_chat_answer(question, None, floor_only=True)
+    assert reply is not None and reply.status == "floor_proved"
+    assert "all values on the integer lattice is 4" in reply.text
+    assert "needed 3 evaluations" in reply.text
+    observed, = turn.as_dict()["floor_problem_outcomes"]
+    assert observed["kind"] == "fixed_divisor" and not turn.model_generation
+    assert floor_problem_from_message(question.replace("all integers", "positive integers")) is None
+    assert floor_problem_from_message(question.replace("bay and rack?", "bay?")) is None
+    assert floor_problem_from_message(question + " Also summarize a file.") is None
+    assert floor_problem_from_message(question.replace("bay and rack?", "bay AND rack?")) is not None

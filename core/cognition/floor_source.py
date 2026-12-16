@@ -19,13 +19,13 @@ class FloorTurnInput:
 
 def has_floor_problem_syntax(message: str) -> bool:
     """Check for a typed document or a formal binder before scheduling a read."""
-    from core.reasoning.integer_divisibility import parse_integer_divisibility
+    from core.reasoning.integer_divisibility import fixed_divisor_question, parse_integer_divisibility
     from core.reasoning.quantified_integer_problem import quantified_integer_problem_start
 
     text = message.strip()
     return len(text) <= 96_000 and (
         text.startswith("{") or quantified_integer_problem_start(text) is not None
-        or parse_integer_divisibility(text) is not None
+        or parse_integer_divisibility(text) is not None or fixed_divisor_question(text) is not None
     )
 
 
@@ -111,9 +111,9 @@ def floor_problem_from_message(message: str) -> FloorTurnInput | None:
 
         start = quantified_integer_problem_start(text)
         if start is None:
-            from core.reasoning.integer_divisibility import read_integer_divisibility
+            from core.reasoning.integer_divisibility import read_fixed_divisor_question, read_integer_divisibility
 
-            row = read_integer_divisibility(text)
+            row = read_integer_divisibility(text) or read_fixed_divisor_question(text)
         else:
             row = read_quantified_integer_problem(text[start:])
             if row is not None and start:

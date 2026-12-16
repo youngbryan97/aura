@@ -474,7 +474,7 @@ def record_floor_problem_outcome(*, kind: str, status: str, work: int | None = N
     receipt = _CURRENT.get()
     if receipt is None or kind not in (
         "minimax", "regime", "transition", "observation", "symmetry", "transport", "divisibility",
-        "lattice_path", "lattice_tiles",
+        "fixed_divisor", "lattice_path", "lattice_tiles",
     ) or status not in ("proved", "refuted", "unresolved", "invalid", "unavailable"):
         return
     with _RECENT_LOCK:
