@@ -167,10 +167,17 @@ def _constraint_match_is_actionable(text: str, match: re.Match[str]) -> bool:
 
 
 def _requested_count(pattern: re.Pattern[str], user_message: Any) -> int | None:
-    match = pattern.search(str(user_message or ""))
-    if not match:
-        return None
-    return _count_token_to_int(match.groupdict().get("count"))
+    from .request_coverage import markdown_fences
+
+    text = str(user_message or "")
+    fences = markdown_fences(text) if "```" in text or "~~~" in text else ()
+    for match in pattern.finditer(text):
+        if (any(match.start() < fence.end and fence.start < match.end() for fence in fences)
+                or not _constraint_match_is_actionable(text, match)):
+            continue
+        if (count := _count_token_to_int(match.groupdict().get("count"))) is not None:
+            return count
+    return None
 
 
 def _requested_word_count_range(user_message: Any) -> tuple[int, int] | None:

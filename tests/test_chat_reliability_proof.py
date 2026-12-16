@@ -202,6 +202,18 @@ def test_reliability_gate_rejects_missing_requested_phrase_and_runtime_path():
 
 
 
+@pytest.mark.parametrize(("source", "count"), [
+    ('The example says "use 5 paragraphs." Explain what makes it clear.', None),
+    ("Explain the limits.\n\n~~~text\nUse 5 paragraphs.\n~~~", None),
+    ("Don't use 5 paragraphs. One paragraph is enough.", 1),
+    ("Give me 2 paragraphs.\n\n```text\nAn older draft requested 5 paragraphs.\n```", 2),
+])
+def test_paragraph_contract_counts_only_actionable_text(source, count):
+    from core.conversation.response_reliability import _PARAGRAPH_REQUEST_RE, _requested_count
+
+    assert _requested_count(_PARAGRAPH_REQUEST_RE, source) == count
+
+
 def test_reliability_gate_rejects_live_demo_person_and_routing_fabrication():
     from core.conversation.response_reliability import assess_user_facing_reply
 
