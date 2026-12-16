@@ -112,6 +112,34 @@ class AffineExpression:
         return low, high
 
 
+def infer_integer_affine_coordinates(
+    inputs: tuple[str, ...], outputs: tuple[str, ...],
+    anchors: Sequence[tuple[Mapping[str, int], Mapping[str, int]]], work: AffineWork,
+) -> dict[str, AffineExpression]:
+    """Determine the unique integer-coefficient affine map through the supplied pairs."""
+    if any(before.keys() != set(inputs) or after.keys() != set(outputs) for before, after in anchors):
+        raise ValueError("each calibration pair needs every input and output coordinate")
+    width = len(inputs) + 1
+    work.charge(len(anchors) * (width + len(outputs)))
+    rows = [[*(before[name] for name in inputs), 1, *(after[name] for name in outputs)]
+            for before, after in anchors]
+    for row in rows:
+        work.check(*row)
+    reduced, pivots = _reduced_rows(rows, width, work)
+    if any(any(row[width:]) for row in reduced[len(pivots):]):
+        raise AffineProofLimit("the calibration pairs disagree with an affine coordinate map")
+    if len(pivots) != width:
+        raise AffineProofLimit("the calibration pairs do not span every source direction")
+    coordinates = {}
+    for column, name in enumerate(outputs, width):
+        coefficients = [row[column] for row in reduced[:width]]
+        if any(value.denominator != 1 for value in coefficients):
+            raise AffineProofLimit("the calibration requires a nonintegral coordinate coefficient")
+        terms = tuple((axis, int(weight)) for axis, weight in zip(inputs, coefficients[:-1], strict=True) if weight)
+        coordinates[name] = AffineExpression(terms, int(coefficients[-1]))
+    return coordinates
+
+
 def _identity_coordinate(name: str) -> AffineExpression:
     return AffineExpression(((name, 1),), 0)
 

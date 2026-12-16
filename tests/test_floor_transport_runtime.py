@@ -47,6 +47,47 @@ async def test_one_relative_formula_covers_huge_independently_shifted_coordinate
     assert turn.as_dict()["floor_problem_outcomes"][-1]["kind"] == "transport" and not turn.model_generation
 
 
+@pytest.mark.asyncio
+async def test_floor_derives_a_coordinate_map_from_independent_anchors_then_checks_the_whole_region():
+    from core.verify.turn_receipt import recording_turn
+    from interface.routes.chat_floor_analysis import read_explicit_floor_problem
+
+    limit = 10**35
+    raw = _request(limit)
+    problem = raw["problem"]
+    del problem["coordinates"]
+    problem["anchors"] = [
+        {"source": {"a": 0, "b": 0}, "target": {"x": 4, "y": 1}},
+        {"source": {"a": 1, "b": 0}, "target": {"x": 4, "y": 0}},
+        {"source": {"a": 0, "b": 1}, "target": {"x": 5, "y": 1}},
+        {"source": {"a": 17, "b": 56}, "target": {"x": 60, "y": -16}},
+    ]
+    problem["target_space"] = {"x": {"start": 4, "stop": limit + 4}, "y": {"start": 2 - limit, "stop": 2}}
+    problem["source_scale"] = -1
+    request = FloorProblemRequest.model_validate(raw)
+    receipt = solve_floor_problem(request)
+    assert receipt["status"] == "proved" and floor_receipt_matches(receipt, request), receipt
+    assert receipt["population"] == str(limit**2)
+    assert receipt["calibration"]["coordinates"] == {
+        "x": {"coefficients": {"b": 1}, "offset": 4}, "y": {"coefficients": {"a": -1}, "offset": 1},
+    }
+    assert receipt["correction"] == "4"
+    assert {(tuple(term["powers"]), term["coefficient"]) for term in receipt["correction_terms"]} == {
+        (("a",), "-4"), (("b",), "1"),
+    }
+    with recording_turn("calibrated-transport", phases_available=()) as turn:
+        text, status = await read_explicit_floor_problem(request.model_dump_json(by_alias=True))
+    assert status == "floor_proved" and "unique affine map through the 4 supplied pairs" in text
+    assert not turn.model_generation
+
+    problem["anchors"][-1]["target"]["x"] += 1
+    inconsistent = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert inconsistent["status"] == "unresolved" and "disagree" in inconsistent["reason"]
+    problem["anchors"] = problem["anchors"][:2]
+    incomplete = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert incomplete["status"] == "unresolved" and "do not span" in incomplete["reason"]
+
+
 def test_target_obstacles_and_supplied_corrections_get_concrete_refutations():
     limit = 10**20
     request = FloorProblemRequest.model_validate(_request(limit, shifted_limit=limit))

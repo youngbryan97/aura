@@ -3573,6 +3573,17 @@ the same distinction between representing state sets and proving their
 behavior over a transition relation.
 [Burch et al., Symbolic Model Checking](https://doi.org/10.1016/0890-5401(92)90017-A).
 
+The Floor can infer a coordinate map from exact paired observations. It
+checks whether the source observations span the coordinate space, whether
+every pair agrees, and whether the resulting map has integer coefficients.
+It then checks target bounds and transports the requested computation over
+the retained region. In one regression, four paired observations gave a
+reflection, axis exchange and translation. The worker proved the payoff
+correction for `10**70` positions and returned it through owner chat.
+Inconsistent or insufficient observations leave calibration unresolved.
+This result establishes the formula's scope under the fitted coordinate
+model. It leaves physical predictions outside that model open.
+
 A finite trace can request a model limited to states reachable from its
 starting observation. The worker follows every observed successor and still
 requires a consistent trial for every legal choice it reaches. It reports the

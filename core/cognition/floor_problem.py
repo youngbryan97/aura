@@ -26,8 +26,8 @@ from core.cognition.floor_regime import (
     FloorRegimeReading, FloorTransitionModel, _FloorRegimeVerifier, _if, _membership, synthesize_floor_regime,
 )
 from core.cognition.integer_affine_frame import (
-    AffineExpression, AffineProofLimit, AffineSymmetryRefutation, AffineWork, LinearIntegerFrame, lift_integer_symmetry,
-    repeat_affine_map,
+    AffineExpression, AffineProofLimit, AffineSymmetryRefutation, AffineWork, LinearIntegerFrame,
+    infer_integer_affine_coordinates, lift_integer_symmetry, repeat_affine_map,
 )
 from core.cognition.integer_possibilities import (
     IntegerAffineCoordinate, IntegerAffineFrame, IntegerChoices, IntegerPossibilities, IntegerProgressions,
@@ -193,9 +193,15 @@ class FloorTransitionProblem(FloorTransitionStep, _FloorState):
     result_observation: FloorObservationPlan | None = None
 
 
+class FloorCoordinateAnchor(_Request):
+    source: dict[_Name, int] = Field(min_length=1, max_length=16)
+    target: dict[_Name, int] = Field(min_length=1, max_length=16)
+
+
 class FloorTransportProblem(_FloorState):
     kind: Literal["transport"]
-    coordinates: dict[_Name, FloorAffineCombination] = Field(min_length=1, max_length=16)
+    coordinates: dict[_Name, FloorAffineCombination] = Field(default_factory=dict, max_length=16)
+    anchors: list[FloorCoordinateAnchor] = Field(default_factory=list, max_length=64)
     target_space: dict[_Name, _Choices] = Field(default_factory=dict, max_length=16)
     admit_within_target: bool = False
     source: FloorTerm
@@ -854,9 +860,11 @@ def _transition_symmetry(
 
 def _transport(request: FloorProblemRequest, problem: FloorTransportProblem, compiler: _Compiler) -> dict[str, Any]:
     """Prove that one checked formula supplies the other after changing coordinates."""
+    if bool(problem.coordinates) == bool(problem.anchors):
+        raise ValueError("supply one coordinate map or a set of calibration pairs")
     inputs = tuple(sorted(problem.state_space))
-    outputs = tuple(sorted(problem.coordinates))
-    if problem.target_space.keys() - problem.coordinates.keys():
+    outputs = tuple(sorted(problem.coordinates or problem.anchors[0].target))
+    if problem.target_space.keys() - set(outputs):
         raise ValueError("target domains must name mapped coordinates")
     if any(change.coefficients.keys() - problem.state_space.keys() for change in problem.coordinates.values()):
         raise ValueError("coordinate maps must read source fields")
@@ -866,9 +874,25 @@ def _transport(request: FloorProblemRequest, problem: FloorTransportProblem, com
     worlds, spent, reason = _source_worlds(problem, fuel=request.fuel, space=request.space)
     if worlds is None:
         return {"status": "unresolved", "reason": reason, "work": spent}
-    coordinates = {name: AffineExpression(tuple(sorted((axis, weight) for axis, weight in change.coefficients.items()
-                                                     if weight)), change.offset)
-                   for name, change in problem.coordinates.items()}
+    calibration: dict[str, Any] = {}
+    if problem.anchors:
+        budget = AffineWork(request.fuel - spent, _MAX_BITS)
+        try:
+            coordinates = infer_integer_affine_coordinates(
+                inputs, outputs, [(pair.source, pair.target) for pair in problem.anchors], budget,
+            )
+        except AffineProofLimit as exc:
+            return {"status": "unresolved", "reason": str(exc), "work": spent + budget.spent}
+        spent += budget.spent
+        calibration = {
+            "anchor_pairs": len(problem.anchors),
+            "coordinates": {name: {"coefficients": dict(expression.terms), "offset": expression.offset}
+                            for name, expression in coordinates.items()},
+        }
+    else:
+        coordinates = {name: AffineExpression(tuple(sorted((axis, weight) for axis, weight in change.coefficients.items()
+                                                           if weight)), change.offset)
+                       for name, change in problem.coordinates.items()}
     checked = prove_floor_transport(
         source, target, worlds, coordinates, {name: _choices(axis) for name, axis in problem.target_space.items()},
         source_scale=problem.source_scale, expected=expected, admit_within_target=problem.admit_within_target,
@@ -878,7 +902,7 @@ def _transport(request: FloorProblemRequest, problem: FloorTransportProblem, com
     for name in ("population", "source_population", "excluded_by_target"):
         if (population := checked.get(name)) is not None:
             checked[name] = _population(population) or hex(population)
-    return {**checked, "work": spent + checked["work"]}
+    return {**checked, **({"calibration": calibration} if calibration else {}), "work": spent + checked["work"]}
 
 
 def _read_position_number(value: int | str) -> int:
@@ -1463,8 +1487,11 @@ def _request_digest(request: FloorProblemRequest) -> str:
             # Positional Floor operands follow the supplied state axis order.
             # JSON key sorting must not identify requests with different operands.
             body["problem"]["payoff_scope"] = tuple(request.problem.state_space)
-    if isinstance(request.problem, FloorTransportProblem) and not request.problem.admit_within_target:
-        body["problem"].pop("admit_within_target")
+    if isinstance(request.problem, FloorTransportProblem):
+        if not request.problem.admit_within_target:
+            body["problem"].pop("admit_within_target")
+        if not request.problem.anchors:
+            body["problem"].pop("anchors")
     if isinstance(request.problem, FloorFixedDivisorProblem) and request.problem.lattice is None:
         body["problem"].pop("lattice")
     if isinstance(request.problem, FloorTransitionProblem):

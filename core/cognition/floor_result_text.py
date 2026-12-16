@@ -165,6 +165,8 @@ def floor_result_text(
             summary += " The receipt gives the polynomial correction in the original coordinates."
         elif len(correction) <= 80:
             summary += f" Multiply the original result by {receipt['source_scale']} and add {correction}."
+        if calibration := receipt.get("calibration"):
+            summary += f" The coordinate map is the unique affine map through the {calibration['anchor_pairs']} supplied pairs."
     elif receipt["kind"] == "transport" and status == "refuted":
         if receipt["population"] == "0":
             summary = "No retained source position maps inside the target space."
