@@ -87,7 +87,18 @@ class _ObservedInquiry:
             read_floor_input,
             work_out_floor_problem,
         )
-        from core.epistemics.checked_answer import answer_from_floor, checked_answer
+        from core.cognition.native_problem import work_out_native_problem
+        from core.epistemics.checked_answer import (
+            answer_from_floor,
+            answer_from_specialist,
+            checked_answer,
+        )
+
+        if query.lstrip().startswith("{"):
+            worked_native = await work_out_native_problem(query, within_s=6.0, activity_task="cognitive_loop")
+            if worked_native is not None:
+                evidence = answer_from_specialist(query, worked_native.receipt) if worked_native.complete else None
+                return evidence, worked_native.receipt["status"]
 
         try:
             admitted = await read_floor_input(query)

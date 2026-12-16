@@ -121,6 +121,29 @@ async def test_an_open_question_records_its_gap_without_drafting_or_publishing(m
 
 
 @pytest.mark.asyncio
+async def test_active_thinking_can_use_a_registered_specialist_with_no_language_generation(monkeypatch):
+    from dataclasses import replace
+
+    from core.epistemics.checked_answer import AnswerEvidence
+
+    question = ('{"schema":"aura.native_problem.v1","backend":"quantity bounds",'
+                '"inputs":{"expression":"rate * elapsed","to":"count","inputs":'
+                '{"rate":{"lower":9,"upper":11,"unit":"1/s"},"elapsed":{"lower":2,"upper":3,"unit":"s"}}}}')
+    workspace = _Workspace()
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: workspace if name == "global_workspace" else default)
+    agency = _Agency({"text": question}, monologue="I cannot do uncertainty calculations.")
+    assert await _pulse(agency) is None
+    await agency._cognitive_loop_task
+    reflection = await _pulse(agency)
+    assert reflection["verified"] and reflection["workspace_admitted"]
+    evidence = AnswerEvidence.of(reflection["receipt"]["evidence"])
+    assert evidence.matches(question) and evidence.candidate == "[18, 33] count"
+    modified = question.replace('"upper":11', '"upper":12')
+    assert not replace(evidence, question=modified).matches(modified)
+    assert not replace(evidence, answer="An unverified calculation.").matches(question)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("other,closed", [
     ("Is n * (n - 1) divisible by 2 for every integer n?", True),
     ("How should we use that result in a spare-capacity plan?", False),

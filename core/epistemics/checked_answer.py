@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 _FLOOR_ADDRESS = "program:floor/"
 _CALCULATION_ADDRESS = "program:exact-rational-calculation"
+_SPECIALIST_ADDRESS = "program:registered-specialist/"
 _PASSAGE_LIMIT = 9_000
 
 
@@ -114,6 +115,8 @@ class AnswerEvidence:
             return self == self._project_floor_answer()
         if any(reading.address == _CALCULATION_ADDRESS for reading in self.readings):
             return self == answer_from_calculation(question)
+        if any(reading.address.startswith(_SPECIALIST_ADDRESS) for reading in self.readings):
+            return len(self.readings) == 1 and self == answer_from_specialist(question, self.readings[0].artifact)
         if any(reading.address == _ARITHMETIC_SOURCE for reading in self.readings):
             from core.epistemics.what_she_has_verified import SUPPORTED, _arithmetic_attestation
 
@@ -145,6 +148,35 @@ def answer_from_floor(question: str, result: FloorAnswer) -> AnswerEvidence | No
     digest = receipt["receipt_sha256"]
     reading = Reading(f"{_FLOOR_ADDRESS}{digest}", digest, result.text, artifact=receipt)
     return AnswerEvidence(question, result.text, (reading,))
+
+
+def answer_from_specialist(question: str, receipt: dict[str, Any] | None) -> AnswerEvidence | None:
+    """Project a checked worker receipt only for the same input and registered specialist."""
+    from hashlib import sha256
+
+    from core.cognition.native_problem import read_native_problem
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    if not isinstance(receipt, dict) or receipt.get("schema") != "aura.native_problem_result.v1":
+        return None
+    if (receipt.get("status") != "checked" or receipt.get("complete") is not True
+            or receipt.get("source_sha256") != sha256(question.encode()).hexdigest()):
+        return None
+    admitted = read_native_problem(question)
+    if admitted is None or admitted != (receipt.get("backend"), receipt.get("way"), receipt.get("inputs")):
+        return None
+    asked, value, method = (receipt.get(field) for field in ("asked", "answer", "method"))
+    if not all(isinstance(item, str) and item for item in (asked, value, method)):
+        return None
+    try:
+        digest = canonical_request_hash({name: item for name, item in receipt.items() if name != "receipt_sha256"})
+    except (TypeError, ValueError, RecursionError):
+        return None
+    if receipt.get("receipt_sha256") != digest:
+        return None
+    text = f"{asked[0].upper()}{asked[1:]} yielded {value}. {method}"
+    reading = Reading(_SPECIALIST_ADDRESS + digest, digest, text, artifact=receipt)
+    return AnswerEvidence(question, text, (reading,), candidate=value)
 
 
 def _arithmetic_answer(question: str, excerpt: str, *, supported: bool) -> AnswerEvidence:
