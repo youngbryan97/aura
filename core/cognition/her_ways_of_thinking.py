@@ -392,7 +392,7 @@ async def finite_state_abstraction(concern: Concern) -> Worked | DeferredWork | 
 
 
 @_exact_way("finite trace model", FiniteTraceSpec, "learning a finite transition model",
-            "checks observed trials against known legal choices and derives behavior classes and a policy")
+            "derives legal choices, behavior classes and a policy from observed action trials and a bounded inventory")
 async def finite_trace_model(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite trace model", FiniteTraceSpec, concern)
 

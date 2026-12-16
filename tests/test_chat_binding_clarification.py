@@ -4471,6 +4471,16 @@ _OBSERVED_NATIVE_WORLD = json.dumps({
             "after": {"observation": "satisfied", "terminal": 1, "legal_actions": []},
         }, "observations": [{"before": "before", "action": "finish", "after": "after"}]},
     }), "2 exact classes covering 2 states"),
+    (json.dumps({
+        "schema": "aura.native_problem.v1",
+        "backend": "finite trace model",
+        "inputs": {"start": "gate", "states": {
+            "gate": {"observation": "waiting for a valid control"},
+            "open": {"observation": "access received", "terminal": 1},
+        }, "observations": [{"before": "gate", "action": "open", "after": "open"}],
+            "action_candidates": ["open", "reset"],
+            "unavailable_actions": [{"state": "gate", "action": "reset"}]},
+    }), 'An optimal first action is "open".'),
 ])
 async def test_owner_chat_delivers_a_complete_native_problem_directly(monkeypatch, message, expected):
     from uuid import uuid4

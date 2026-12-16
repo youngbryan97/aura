@@ -455,3 +455,56 @@ async def test_trace_worker_can_learn_action_inventories_after_the_first_trial()
     assert result.complete
     assert 'An optimal first action is "sort".' in result.text
     assert receipt["world"]["states"]["intake"]["transitions"] == {"sort": "sorted", "discard": "discarded"}
+
+
+@pytest.mark.asyncio
+async def test_trace_worker_derives_legal_choices_from_a_bounded_action_interface():
+    from core.cognition.native_problem import work_out_native_problem
+
+    initial = {"before": "front", "action": "advance", "after": "upper"}
+    finish = {"before": "upper", "action": "inspect", "after": "done"}
+    denied = [{"state": "front", "action": "inspect"}, {"state": "upper", "action": "advance"}]
+    trace = {
+        "start": "front",
+        "states": {
+            "front": {"observation": "at entry"},
+            "upper": {"observation": "near the marker"},
+            "done": {"observation": "marker checked", "terminal": 1},
+        },
+        "observations": [initial],
+        "action_candidates": ["advance", "inspect"],
+        "unavailable_actions": denied[:1],
+    }
+
+    async def solve(**additions):
+        result = await work_out_native_problem(json.dumps({
+            "schema": "aura.native_problem.v1", "backend": "finite trace model",
+            "inputs": {**trace, **additions},
+        }), within_s=5)
+        assert result is not None
+        return result, result.receipt["worker_evidence"]
+
+    result, receipt = await solve()
+    assert not result.complete
+    assert receipt["next_observation"] == {
+        "state": "upper", "kind": "probe_action", "action": "advance", "path": [initial],
+    }
+    assert "Check whether 'advance' is available at 'upper'" in result.text
+
+    result, receipt = await solve(unavailable_actions=denied, observations=[initial, finish])
+    assert result.complete
+    assert receipt["world"]["states"]["upper"]["transitions"] == {"inspect": "done"}
+    certificate = receipt["abstraction"]
+    assert certificate["outcomes"][certificate["start_class"]] == [1, 2]
+
+    result, receipt = await solve(action_candidates=None, unavailable_actions=denied, observations=[initial, finish])
+    assert not result.complete and receipt["next_observation"]["kind"] == "observe_actions"
+
+    result, receipt = await solve(action_candidates=["inspect"])
+    assert not result.complete
+    assert receipt["conflicting_action_inventories"]["front"]["outside_candidate_set"] == ["advance"]
+
+    result, receipt = await solve(unavailable_actions=[{"state": "front", "action": "advance"}])
+    assert not result.complete
+    assert receipt["conflicting_action_inventories"]["front"]["also_reported_unavailable"] == ["advance"]
+    assert receipt["next_observation"]["kind"] == "reconcile_actions"

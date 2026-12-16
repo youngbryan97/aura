@@ -673,6 +673,8 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
             method += f" The nearest gap is {location}."
             if kind == "observe_actions":
                 method += f" Observe the full list of legal actions at {state!r}."
+            elif kind == "probe_action":
+                method += f" Check whether {observation['action']!r} is available at {state!r} and observe its result if available."
             elif kind == "reconcile_actions":
                 method += f" Reconcile the observations of legal actions at {state!r}."
             else:

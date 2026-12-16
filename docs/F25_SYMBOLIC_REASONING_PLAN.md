@@ -3413,6 +3413,13 @@ consistent inventories and successors, the worker produces a checked
 abstraction and policy. A fresh worker can reuse the policy from a different
 starting state after verifying the compiled model.
 
+An exhaustive action interface can supply candidate choices without
+declaring which choices are legal in each state. The worker closes a state's
+inventory after each candidate has an observed transition or an explicit
+unavailability report. A missing result leaves that choice open. It reports
+the next candidate to check and how to reach its state. A trial that succeeds
+after the same choice was reported unavailable leaves the model unresolved.
+
 The same native specialist registry feeds implicit goal pursuit. A complete
 trace can finish that goal with a checked result and a shared workspace
 receipt. An incomplete trace remains open with its observed gap. A task

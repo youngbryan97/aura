@@ -43,6 +43,15 @@ class TransitionObservation(BaseModel):
     after: str = Field(min_length=1, max_length=128)
 
 
+class ActionRejectionObservation(BaseModel):
+    """An environment explicitly reported that a choice was unavailable."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    state: str = Field(min_length=1, max_length=128)
+    action: str = Field(min_length=1, max_length=128)
+
+
 class FiniteTraceSpec(BaseModel):
     """The states, independently observed legal choices, and individual trials."""
 
@@ -52,6 +61,8 @@ class FiniteTraceSpec(BaseModel):
     states: dict[str, StateObservation] = Field(min_length=1, max_length=FINITE_STATE_LIMIT)
     observations: list[TransitionObservation] = Field(max_length=4096)
     action_inventories: list[ActionInventoryObservation] = Field(default_factory=list, max_length=4096)
+    action_candidates: list[str] | None = Field(default=None, max_length=32)
+    unavailable_actions: list[ActionRejectionObservation] = Field(default_factory=list, max_length=4096)
     coverage: Literal["inventory", "reachable"] = "inventory"
     prior_certificate: dict[str, Any] | None = None
     show_certificate: bool = False
@@ -75,7 +86,7 @@ def _reachable_states(
 
 def _next_observation(
     start: str, choices: Mapping[str, set[str]], successors: Mapping[tuple[str, str], set[str]],
-    inventory_gaps: Mapping[str, str],
+    inventory_gaps: Mapping[str, str], untested: Mapping[str, frozenset[str]],
 ) -> dict[str, Any] | None:
     """Find the nearest open choice along transitions with a single observed successor."""
     route: dict[str, tuple[str, str] | None] = {start: None}
@@ -84,7 +95,9 @@ def _next_observation(
         state = pending.popleft()
         action = None
         kind = inventory_gaps.get(state)
-        if kind is None:
+        if kind == "observe_actions" and state in untested:
+            action, kind = min(untested[state]), "probe_action"
+        elif kind is None:
             for option in sorted(choices[state]):
                 outcomes = successors.get((state, option), set())
                 if len(outcomes) != 1:
@@ -115,12 +128,56 @@ def _action_set(actions: list[str]) -> frozenset[str]:
     return members
 
 
+def _action_evidence(
+    spec: FiniteTraceSpec, states: Mapping[str, StateObservation],
+    inventories: dict[str, set[frozenset[str]]], tried: Mapping[str, set[str]],
+) -> tuple[dict[str, str], dict[str, dict[str, Any]], dict[str, frozenset[str]]]:
+    candidates = _action_set(spec.action_candidates) if spec.action_candidates is not None else None
+    unavailable: dict[str, set[str]] = {}
+    for row in spec.unavailable_actions:
+        if row.state not in spec.states:
+            raise ValueError("each unavailable action needs an observed state")
+        unavailable.setdefault(row.state, set()).add(row.action)
+
+    gaps, disagreements, untested = {}, {}, {}
+    for name in states:
+        readings, accepted = inventories[name], tried[name]
+        rejected = unavailable.get(name, set())
+        declared_legal = accepted.union(*readings)
+        outside = declared_legal - candidates if candidates is not None else set()
+        overlap = declared_legal & rejected
+        if (outside or overlap or len(readings) > 1
+                or (readings and not accepted <= next(iter(readings)))):
+            gaps[name] = "reconcile_actions"
+            disagreements[name] = {
+                "inventories": sorted(sorted(reading) for reading in readings),
+                "tried_actions": sorted(accepted),
+            }
+            if outside:
+                disagreements[name]["outside_candidate_set"] = sorted(outside)
+            if overlap:
+                disagreements[name]["also_reported_unavailable"] = sorted(overlap)
+        elif not readings:
+            remaining = candidates.difference(accepted, rejected) if candidates is not None else None
+            if remaining is not None and not remaining:
+                readings.add(frozenset(accepted))
+            else:
+                gaps[name] = "observe_actions"
+                if remaining:
+                    untested[name] = remaining
+    return gaps, disagreements, untested
+
+
 def learn_finite_trace(spec: FiniteTraceSpec) -> dict[str, Any]:
     """Compile a model when every choice in the requested scope has one observed successor."""
     retained = spec.prior_certificate
     hidden_fields = {"show_certificate", "prior_certificate"}
     if not spec.action_inventories:
         hidden_fields.add("action_inventories")
+    if spec.action_candidates is None:
+        hidden_fields.add("action_candidates")
+    if not spec.unavailable_actions:
+        hidden_fields.add("unavailable_actions")
     if spec.coverage == "inventory":
         hidden_fields.add("coverage")
     body = spec.model_dump(mode="json", exclude=hidden_fields)
@@ -156,18 +213,7 @@ def learn_finite_trace(spec: FiniteTraceSpec) -> dict[str, Any]:
         reached = _reachable_states(spec.start, choices, seen)
         scoped_states = {name: row for name, row in spec.states.items() if name in reached}
         seen = {key: value for key, value in seen.items() if key[0] in reached}
-    inventory_gaps = {}
-    disagreements = {}
-    for name in scoped_states:
-        readings = inventories[name]
-        if not readings:
-            inventory_gaps[name] = "observe_actions"
-        elif len(readings) != 1 or not tried[name] <= next(iter(readings)):
-            inventory_gaps[name] = "reconcile_actions"
-            disagreements[name] = {
-                "inventories": sorted(sorted(reading) for reading in readings),
-                "tried_actions": sorted(tried[name]),
-            }
+    inventory_gaps, disagreements, untested = _action_evidence(spec, scoped_states, inventories, tried)
     declared = {(name, action) for name in scoped_states for reading in inventories[name] for action in reading}
     missing = sorted(declared - seen.keys())
     conflicts = [
@@ -191,7 +237,7 @@ def learn_finite_trace(spec: FiniteTraceSpec) -> dict[str, Any]:
     if spec.coverage == "reachable":
         result.update(coverage=spec.coverage, states_in_scope=len(scoped_states), states_in_inventory=len(spec.states))
     if result["status"] == "unresolved":
-        if (next_observation := _next_observation(spec.start, choices, seen, inventory_gaps)) is not None:
+        if (next_observation := _next_observation(spec.start, choices, seen, inventory_gaps, untested)) is not None:
             result["next_observation"] = next_observation
     else:
         graph = {name: {**row.model_dump(exclude={"legal_actions"}), "transitions": {}}
