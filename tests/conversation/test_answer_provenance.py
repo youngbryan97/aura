@@ -598,3 +598,31 @@ def test_verified_provenance_serialization_proves_delivery_without_model_authors
     assert contract["answer_delivery_proven"] is True
     assert contract["semantic_completion_mode"] == authority_kind
     assert contract["final_text_authorship"] == authority_kind
+
+
+def test_answer_provenance_preserves_checked_reasoning_as_conditional_after_reload():
+    from core.conversation.supporting_evidence import record_supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    asked = "Suppose there are twelve seats. Would two groups of six fit?"
+    answer = "In that scenario they fit. I would confirm the available seats first."
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="seating", turn_id=turn.turn_id):
+        assert record_supporting_reply_evidence(
+            asked, producer="rational arithmetic", source="two groups of six",
+            observed="The groups need 12 seats.", scope="This holds under the assumed capacity.",
+            evidence_roots=(_digest("proof"),),
+        )
+        assert record_supporting_reply_evidence(
+            asked, producer="unproved", source="absence of information",
+            observed="There are definitely 12 seats in the room.", scope="A real capacity claim.",
+        )
+        record = answer_provenance_from_turn(answer).to_dict()
+    assert not answer_provenance_from_turn(answer).specialist_findings
+    restored = AnswerProvenance.from_value(record)
+    assert restored is not None
+    result = answer_provenance_reply(restored)
+    assert "The groups need 12 seats." in result
+    assert "This holds under the assumed capacity." in result
+    assert "definitely 12 seats in the room" not in result

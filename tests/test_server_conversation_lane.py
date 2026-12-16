@@ -19528,3 +19528,29 @@ async def test_mixed_support_reads_spelled_operators_as_exact_independent_questi
         else:
             assert not evidence
         assert not custody.generations()
+
+
+@pytest.mark.asyncio
+async def test_speculative_inventory_stays_conditional_alongside_practical_questions():
+    from core.conversation.supporting_evidence import (
+        checked_specialist_observations, remaining_composition_budget, supporting_reply_evidence,
+    )
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_supporting_evidence import record_computational_support
+
+    message = (
+        "Suppose I have four ropes, each between 6 and 10 metres. "
+        "If I use two of them, can I be sure at least 15 metres will remain? "
+        "How should we pack the leftovers?"
+    )
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="ropes", turn_id=turn.turn_id):
+        await record_computational_support(message)
+        findings = supporting_reply_evidence(message)
+        assert "[12, 20]" in findings and "12 metre is attainable" in findings
+        assert "In that scenario" in findings and "conditional on the assumed inventory" in findings
+        assert remaining_composition_budget(message) is not None
+        receipt, = checked_specialist_observations()
+        assert receipt["clause_completed_by_specialist"] is True
+        assert "pack" not in receipt["observation"].casefold()

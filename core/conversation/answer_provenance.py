@@ -49,6 +49,7 @@ _MAX_GROUNDING = 12
 _MAX_SENSES = 3
 _MAX_APPRAISAL_CONTRIBUTIONS = 4
 _MAX_WORLD_READINGS = 4
+_MAX_SPECIALIST_FINDINGS = 4
 _EPISTEMIC_OBJECTS = frozenset(
     {
         "basis",
@@ -233,6 +234,29 @@ def _bounded_world_readings(rows: Any) -> tuple[dict[str, str], ...]:
     )
 
 
+def _bounded_specialist_findings(rows: Any) -> tuple[dict[str, Any], ...]:
+    if not isinstance(rows, (list, tuple)):
+        return ()
+    findings = []
+    for row in rows[:_MAX_SPECIALIST_FINDINGS]:
+        if not isinstance(row, Mapping):
+            continue
+        producer = _text(row.get("producer"), limit=100)
+        source = row.get("source_sha256")
+        observation = row.get("observation_sha256")
+        if (not producer or not all(isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
+                                    for digest in (source, observation))):
+            continue
+        findings.append({
+            "producer": producer,
+            "source_sha256": source,
+            "observation_sha256": observation,
+            "finding": _text(row.get("observation") or row.get("finding"), limit=480),
+            "scope": _text(row.get("scope"), limit=240),
+        })
+    return tuple(findings)
+
+
 @dataclass(frozen=True, slots=True)
 class AnswerProvenance:
     """Bounded evidence contract for one delivered answer."""
@@ -251,6 +275,7 @@ class AnswerProvenance:
     affect_change: dict[str, tuple[float, float]] = field(default_factory=dict)
     appraisal: tuple[AppraisalContribution, ...] = ()
     world_readings: tuple[dict[str, str], ...] = ()
+    specialist_findings: tuple[dict[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -320,6 +345,7 @@ class AnswerProvenance:
             affect_change=affect_change,
             appraisal=appraisal,
             world_readings=_bounded_world_readings(value.get("world_readings")),
+            specialist_findings=_bounded_specialist_findings(value.get("specialist_findings")),
         )
 
 
@@ -331,6 +357,7 @@ def answer_provenance_from_turn(
 ) -> AnswerProvenance:
     """Snapshot the exact-turn evidence still under active custody."""
 
+    from core.conversation.supporting_evidence import checked_specialist_observations
     from core.conversation.surface_disposition import turn_tool_receipts
     from core.conversation.turn_evidence_custody import (
         current_turn_evidence_custody,
@@ -370,6 +397,7 @@ def answer_provenance_from_turn(
         affect_change=dict(affect.changes) if affect is not None else {},
         appraisal=affect.appraisal[:_MAX_APPRAISAL_CONTRIBUTIONS] if affect is not None else (),
         world_readings=_bounded_world_readings(turn_world_sources()),
+        specialist_findings=_bounded_specialist_findings(checked_specialist_observations()),
     )
 
 
@@ -574,7 +602,13 @@ def answer_provenance_reply(provenance: AnswerProvenance) -> str:
         parts.append("It had authenticated grounding attached to the same turn.")
     if provenance.world_readings:
         parts.append("It had source passages attached to the same turn.")
-    if not successful_tools and not live_senses and not provenance.grounding_digests and not provenance.world_readings:
+    for finding in provenance.specialist_findings:
+        if finding["finding"]:
+            parts.append(f"The {finding['producer']} specialist established this during the turn. {finding['finding']}")
+            if finding["scope"]:
+                parts.append(finding["scope"])
+    if not (successful_tools or live_senses or provenance.grounding_digests or provenance.world_readings
+            or provenance.specialist_findings):
         if provenance.model_native_inference:
             parts.append(
                 "That answer came from the cortex's learned parameters and inference over the conversation; "

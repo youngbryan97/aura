@@ -249,10 +249,10 @@ async def record_computational_support(request: str) -> None:
                     )
                     proof = None
                 if proof is not None:
-                    source, finding, digest = proof
+                    source, finding, scope, digest = proof
                     record_supporting_reply_evidence(
                         request, producer="quantity bounds", source=source, observed=finding,
-                        scope="The result uses the stated per-item range and assumes all other items stay available.",
+                        scope=scope,
                         evidence_roots=(digest,), completes_clause=True,
                     )
             if _MARKED_MATH.search(request):
@@ -269,7 +269,7 @@ async def record_computational_support(request: str) -> None:
         record_degradation("chat.computational_support", exc, severity="info", enforce_failure_policy=False)
 
 
-def _inventory_support(plain: str) -> tuple[str, str, str] | None:
+def _inventory_support(plain: str) -> tuple[str, str, str, str] | None:
     from core.cognition.quantity_remainders import read_inventory_remainder
     from core.cognition.worked_apart import bound_supplied_quantity
     from core.runtime.chat_delivery_journal import canonical_request_hash
@@ -280,8 +280,13 @@ def _inventory_support(plain: str) -> tuple[str, str, str] | None:
     given = model.inputs()
     _, answer, method, evidence = bound_supplied_quantity(given)
     finding = f"After using or removing {model.removed} out of {model.total}, the remaining amount is {answer}. {method}."
-    digest = canonical_request_hash({"input": given, "evidence": evidence, "observed": finding})
-    return model.question.rstrip(" .!?"), finding, digest
+    if model.hypothetical:
+        finding = f"In that scenario, {finding[0].lower()}{finding[1:]}"
+        scope = "This is conditional on the assumed inventory and per-item range."
+    else:
+        scope = "The result uses the stated per-item range and assumes all other items stay available."
+    digest = canonical_request_hash({"input": given, "evidence": evidence, "finding": finding, "scope": scope})
+    return model.question.rstrip(" .!?"), finding, scope, digest
 
 
 async def _keep_written_subproblems(request: str, subproblems: _WrittenSubproblems) -> None:

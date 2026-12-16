@@ -18,6 +18,7 @@ class InventoryRemainder:
     threshold: Fraction
     threshold_unit: str
     question: str
+    hypothetical: bool = False
 
     def inputs(self) -> dict[str, Any]:
         return {
@@ -103,6 +104,7 @@ def _removed_count(action: Any, noun: Any) -> int | None:
 def read_inventory_remainder(text: str) -> InventoryRemainder | None:
     """Require a unique per-item range, removal, and compatible remainder question."""
     from core.language.english_grammar import parse
+    from core.language.what_she_is_asked_to_do import directed_predicates
 
     if len(text) > 4096 or not (document := parse(text)):
         return None
@@ -110,6 +112,13 @@ def read_inventory_remainder(text: str) -> InventoryRemainder | None:
     found = []
     for index, sentence in enumerate(sentences):
         root = sentence.root
+        hypothetical = False
+        if root.lemma_ in {"assume", "imagine", "posit", "suppose"} and not _is_negated(root):
+            propositions = tuple(child for child in root.children if child.dep_ == "ccomp")
+            if len(propositions) != 1 or root.i not in directed_predicates(document):
+                continue
+            root, = propositions
+            hypothetical = True
         if (root.lemma_ not in {"be", "have", "get"} or _is_negated(root)
                 or any(child.dep_ in {"conj", "advcl", "parataxis"} and child.pos_ == "VERB" for child in root.children)):
             continue
@@ -127,10 +136,10 @@ def read_inventory_remainder(text: str) -> InventoryRemainder | None:
                 continue
             if not any(parent in (noun, root) for parent in start.ancestors):
                 continue
-            found.append((index, noun, total, lower, upper, unit, dimension))
+            found.append((index, noun, total, lower, upper, unit, dimension, hypothetical))
     if len(found) != 1:
         return None
-    index, noun, total, lower, upper, unit, dimension = found[0]
+    index, noun, total, lower, upper, unit, dimension, hypothetical = found[0]
     differences = []
     for sentence in sentences[index + 1:index + 3]:
         if _is_negated(sentence.root):
@@ -165,5 +174,5 @@ def read_inventory_remainder(text: str) -> InventoryRemainder | None:
                 limits.append((">=" if extreme.lower_ == "least" else "<=", threshold, target_unit[0]))
         if len(limits) != 1 or len(differences) != 1 or differences[0] > total:
             continue
-        return InventoryRemainder(total, differences[0], lower, upper, unit, *limits[0], sentence.text)
+        return InventoryRemainder(total, differences[0], lower, upper, unit, *limits[0], sentence.text, hypothetical)
     return None

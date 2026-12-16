@@ -79,6 +79,14 @@ def _supporting_observations(kind: str = _RECEIPT_KIND) -> tuple[dict, ...]:
     return tuple(row["payload"] for row in turn.receipts() if row["kind"] == kind)
 
 
+def checked_specialist_observations() -> tuple[dict, ...]:
+    """Expose exact observations with a recorded proof root to the owning answer."""
+    return tuple(
+        item for item in _supporting_observations()
+        if item.get("evidence_roots") and item.get("observation_sha256")
+    )
+
+
 def has_supporting_reply_evidence() -> bool:
     """Whether this turn already has checked observations for its narrative reply."""
     return bool(_supporting_observations())

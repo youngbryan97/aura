@@ -4748,6 +4748,11 @@ async def test_owner_chat_solves_only_a_complete_http_body(monkeypatch, status, 
         assert finding["backend"] == "quantity" and finding["medium"] == "http"
         assert finding["complete"] is True
         assert "yielded 1 m/s" in first["response"]
+    elif expected == "native_problem_unresolved":
+        attempt, = native
+        assert attempt["observation_sha256"] == observed["observation_sha256"]
+        assert attempt["backend"] == "quantity" and attempt["medium"] == "http"
+        assert attempt["complete"] is False
     else:
         assert not native
 
