@@ -50,11 +50,10 @@ _A_BOARD = "-board-of-pieces"
 
 #: How many of her games are being played now: none, and she may practise.
 _PLAYING = 0
-#: How many rounds of practice are going in their threads now. A round goes on to its end when the turn that began it
-#: is cut off, for a thread is not stopped. LIVE 16 December 2026 her own time cut a turn off at 30 minutes while its
-#: round fitted her judgement, and the round went on 15 minutes more: a turn begun then would have fitted it again.
-_ROUNDS_GOING = 0
-_ROUNDS_GOING_LOCK = checked_lock("practising_between_games.rounds_going")
+#: Held while a round of practice goes in its thread. A round goes on to its end when the turn that began it is cut
+#: off, for a thread is not stopped. LIVE 16 December 2026 her own time cut a turn off at 30 minutes while its round
+#: fitted her judgement, and the round went on 15 minutes more: a turn begun then would have fitted it again.
+_A_ROUND_GOES = checked_lock("practising_between_games.a_round_goes")
 #: The rehearsal practice carries on, with which record it is of and when that was written.
 _HELD: dict[str, Any] = {}
 #: Why she last did not practise, said once each time it changes.
@@ -376,15 +375,8 @@ def _one_round(name: str, written: tuple[int, int]) -> dict[str, Any] | None:
     A round that gathers for a test still to come is paid what that test comes to. Blocks; run it in a thread."""
     from core.runtime.interpreter_turns import short_turns
 
-    global _ROUNDS_GOING
-    with _ROUNDS_GOING_LOCK:
-        _ROUNDS_GOING += 1
-    try:
-        with short_turns():
-            return _one_round_of(name, written)
-    finally:
-        with _ROUNDS_GOING_LOCK:
-            _ROUNDS_GOING -= 1
+    with _A_ROUND_GOES, short_turns():
+        return _one_round_of(name, written)
 
 
 def _one_round_of(name: str, written: tuple[int, int]) -> dict[str, Any] | None:
@@ -881,8 +873,7 @@ def _the_examiner_her_record_shows(name: str, kept: dict[str, Any], family: Any,
 
     players, close = players_her_world_keeps(kept.get("app") or name, dict(kept["rules"].start),
                                              first=family.the_start().turn if first is None else first,
-                                             royal=royal_kinds(family),
-                                             named_at=JUDGES_LOOK_AT,
+                                             royal=royal_kinds(family), named_at=JUDGES_LOOK_AT,
                                              copies=_cores_to_practise_with() if copies is None else copies)
     examiner = _the_examiner(better.learning.record, players)
     if examiner is None:
@@ -1181,7 +1172,7 @@ def _why_not_now() -> str:
     was protecting her memory."""
     if _called_away():
         return "a game of hers is being played, or she is stopping"
-    if _ROUNDS_GOING:
+    if _A_ROUND_GOES.locked():
         return "a round of practice begun before is still going"
     if not _on_mains():
         return "the machine is on its battery"
