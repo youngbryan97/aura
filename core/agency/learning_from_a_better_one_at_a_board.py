@@ -106,7 +106,8 @@ SECONDS_TAUGHT = (0,)
 #: weighed too, they did not play better. MEASURED 16 December 2026 on 4.65 million of her positions, 384 games each,
 #: the layer with zones against the same fit without them: 182/384 at equal positions searched (-18 Elo, -50 to +14),
 #: 179/384 at equal time (-24 Elo, -55 to +7), though its error on positions held back was 0.008470 against 0.008603.
-#: They are not read until a measure by play shows them better.
+#: They are not read until a measure by play shows them better. Whether they are is part of how a fit is made
+#: (``how_it_fits``), so a fit made with them is made again without.
 ZONES_TAUGHT = False
 
 #: How many held-back positions of each judge's the layers learned are held against, to say which of them foretells the
@@ -835,9 +836,10 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
         learning.told(told)
     did["told"] = told
     # With no examiner what each teacher said is kept and her record goes on, and the fit waits for one.
-    if learning.testing is None and examiner is not None and learning.a_fit_is_due(FIT_AT_LEAST, how_it_fits()):
+    if learning.testing is None and examiner is not None and learning.a_fit_is_due(FIT_AT_LEAST,
+                                                                                  how_it_fits(zones=ZONES_TAUGHT)):
         learning.to_be_tested(_fitted(better, family, rehearsal.weights, seed=seed, threads=threads, did=did),
-                              how_it_fits())
+                              how_it_fits(zones=ZONES_TAUGHT))
         part_done("the fit")
     better.rounds += 1
     return did

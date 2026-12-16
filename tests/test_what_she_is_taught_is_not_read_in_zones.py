@@ -37,3 +37,17 @@ def test_her_fit_is_asked_for_no_zones(monkeypatch: pytest.MonkeyPatch) -> None:
     assert taught.ZONES_TAUGHT is False
     taught._fitted(better, family, weights, seed=1, threads=1, did={})
     assert asked and asked[0]["zone_of"] is None
+
+
+def test_a_fit_made_with_zones_is_made_again_without() -> None:
+    """Her last fit read zones and its test is over; with them no longer read, the fit is made another way, so a fit is
+    due though what she was told has not doubled."""
+    from core.cognition.a_quick_judgement_from_slow_ones import how_it_fits
+    from core.cognition.learning_from_a_better_one import LearningFromABetterOne
+
+    learning = LearningFromABetterOne(teachers=["teacher"])
+    learning.told(1000)
+    learning.to_be_tested({}, how_it_fits(zones=True))
+    learning.told(10)
+    assert not learning.a_fit_is_due(1, how_it_fits(zones=True))
+    assert learning.a_fit_is_due(1, how_it_fits(zones=taught.ZONES_TAUGHT))

@@ -178,11 +178,12 @@ def _dense(parts: np.ndarray, width: int) -> np.ndarray:
     return present
 
 
-def how_it_fits() -> str:
+def how_it_fits(*, zones: bool = True) -> str:
     """Every setting that decides what a fit comes to, in one line: two fits with the same line were made the same way,
-    and a fit made with another was made another way."""
+    and a fit made with another was made another way. ``zones``: whether the fit is asked to read zones at all."""
     return (f"rate {RATE} batch {BATCH} patience {PATIENCE} smaller {SMALLER} x{MADE_SMALLER} passes {PASSES_AT_MOST} "
-            f"unit {UNIT} pulls {PULLS_MEASURED} zones pulled x{ZONES_PULLED} moved every {ZONE_ROWS_MOVE_EVERY}")
+            f"unit {UNIT} pulls {PULLS_MEASURED} "
+            + (f"zones pulled x{ZONES_PULLED} moved every {ZONE_ROWS_MOVE_EVERY}" if zones else "no zones"))
 
 
 #: How much harder the rows of each zone (``Zoned``) are pulled back to nothing than the rest, at any count. MEASURED 15
