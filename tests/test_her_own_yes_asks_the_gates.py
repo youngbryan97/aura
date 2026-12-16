@@ -86,6 +86,10 @@ def test_gates_read_the_offered_bytes_when_the_draft_workspace_changes(her_sourc
     record = asyncio.run(work.work_a_while(GOAL, works=_a_draft_of_hers()))
     work.MEASURING_HOLD.unlink()
     offered = record.offer["commit"]
+    committed_files = work._git("diff", "--name-only", record.base, offered, cwd=record.workspace).stdout.splitlines()
+    assert {"core/more_notes.py", "tests/test_notes.py"} <= set(committed_files)
+    record.offer["files"] = []
+    work._write_now(record)
     (record.workspace / "core" / "more_notes.py").write_text("MORE = ['uncommitted']\n")
     (record.workspace / "tests" / "test_uncommitted.py").write_text("raise RuntimeError()\n")
     checkouts = []
@@ -97,8 +101,16 @@ def test_gates_read_the_offered_bytes_when_the_draft_workspace_changes(her_sourc
         assert not (cwd / "tests" / "test_uncommitted.py").exists()
         return True, ""
 
+    ask = work.the_gates_her_yes_asks
+
+    def ask_about_actual_changes(candidate):
+        assert candidate.offer["files"] == committed_files
+        return ask(candidate)
+
     monkeypatch.setattr(work, "_run_a_gate", run)
+    monkeypatch.setattr(work, "the_gates_her_yes_asks", ask_about_actual_changes)
     assert work.take_it_herself(record.slug)["ok"]
+    assert work.load(record.slug).offer["files"] == committed_files
     assert checkouts and all(not path.exists() for path in checkouts)
     assert (record.workspace / "core" / "more_notes.py").read_text() == "MORE = ['uncommitted']\n"
     assert (her_source / "core" / "more_notes.py").read_text() == "MORE = []\n"

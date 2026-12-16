@@ -748,6 +748,15 @@ def governs_her(path: str) -> bool:
         or name.endswith("/DEPS") or name == "DEPS"
 
 
+def _changed_paths(root: Path, base: str, candidate: str) -> list[str]:
+    try:
+        diff = _git("diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", base, candidate, "--", cwd=root)
+    except (OSError, subprocess.SubprocessError) as exc:
+        record_degradation("her_goal_at_work.git_diff", exc, action="left the draft pending without source evidence")
+        return []
+    return [name for name in diff.stdout.split("\0") if name] if diff.returncode == 0 else []
+
+
 def change_on_probation() -> GoalRecord | None:
     """The change of hers still standing on probation, if one is."""
     return next((record for record in all_records() if record.status == MERGED and record.offer.get("on_probation")
@@ -928,11 +937,6 @@ def take_it_herself(slug: str) -> dict[str, Any]:
     record = load(slug)
     if record is None or record.status != OFFERED:
         return {"ok": False, "why": f"no draft of hers waits under {slug}"}
-    governing = [name for name in record.offer.get("files") or [] if governs_her(name)]
-    if governing:
-        logger.warning("her draft for '%s' changes her own governance (%s); it waits for Bryan",
-                       record.goal[:60], ", ".join(governing[:4]))
-        return {"ok": False, "why": "it changes her own governance, so it waits for Bryan", "files": governing}
     if MEASURING_HOLD.exists():
         logger.info("her draft for '%s' waits: a run is measuring her", record.goal[:60])
         return {"ok": False, "why": "a run is measuring her; her draft waits until it ends"}
@@ -981,11 +985,21 @@ def take_it_herself(slug: str) -> dict[str, Any]:
         _write_now(record)
         logger.info("her draft for '%s' carried onto her source as it is now (%s)", record.goal[:60], replayed[:9])
     checked_commit = str(record.offer.get("commit") or "")
+    files = _changed_paths(source_root(), head, checked_commit)
+    if not files:
+        return {"ok": False, "why": "the files changed by the offered draft could not be established"}
+    governing = [name for name in files if governs_her(name)]
+    if governing:
+        logger.warning("her draft for '%s' changes her own governance (%s); it waits for Bryan",
+                       record.goal[:60], ", ".join(governing[:4]))
+        return {"ok": False, "why": "it changes her own governance, so it waits for Bryan", "files": governing}
+    record.offer = {**record.offer, "files": files}
     gates = the_gates_her_yes_asks(record)
     current = load(slug, require_readable=True)
     if current is None or current.status != OFFERED or current.offer.get("commit") != checked_commit:
         return {"ok": False, "why": "the offer changed while the gates were checking it", "gates": gates}
     record = current
+    record.offer = {**record.offer, "files": files}
     stopped = next((name for name, gate in gates.items() if gate.get("finished") is False), "")
     if stopped:
         # Judged nothing: the draft stays offered, and her yes asks again on her next pass.
@@ -1016,7 +1030,7 @@ def take_it_herself(slug: str) -> dict[str, Any]:
     if said:
         logger.warning("her draft for '%s' lands with this on its record: %s", record.goal[:60], said)
     return approve(
-        slug, by="herself", gates=gates, checked_commit=checked_commit,
+        slug, by="herself", gates=gates, checked_commit=checked_commit, checked_base=head,
         on_probation=doubted, outside_bar=said or "nothing against it",
     )
 
@@ -1320,9 +1334,8 @@ def _replayed_on_origin(record: GoalRecord, commit: str, *, autonomous: bool) ->
             if not landed or landed == upstream:
                 return {"why": "replay produced no draft to land on origin's main"}
             if autonomous:
-                diff = _git("diff", "--name-only", "--no-renames", "-z", upstream, landed, cwd=workspace)
-                files = [name for name in diff.stdout.split("\0") if name]
-                if diff.returncode != 0 or not files:
+                files = _changed_paths(workspace, upstream, landed)
+                if not files:
                     return {"why": "the files changed by the replayed draft could not be established"}
                 if any(governs_her(name) for name in files):
                     return {"why": "the replayed draft changes her own governance, so it waits for Bryan"}
@@ -1468,7 +1481,8 @@ def _onto_disk(commit: str) -> bool:
 
 def approve(
     slug: str, *, by: str = "Bryan", gates: dict[str, Any] | None = None,
-    checked_commit: str | None = None, on_probation: bool = False, outside_bar: str = "",
+    checked_commit: str | None = None, checked_base: str | None = None,
+    on_probation: bool = False, outside_bar: str = "",
 ) -> dict[str, Any]:
     """A yes, Bryan's or her own: her offered draft lands on origin's main and in the source she runs on.
 
@@ -1485,7 +1499,13 @@ def approve(
             gate.get("passed") is not True for gate in gates.values()
         ):
             return {"ok": False, "why": "the offered commit no longer matches its passing gates"}
-        record.offer.update(gates_commit=checked_commit, on_probation=on_probation, outside_bar_at_landing=outside_bar)
+        if not checked_base or source_head() != checked_base:
+            return {"ok": False, "why": "the source has changed since her gates checked the draft"}
+        files = _changed_paths(root, checked_base, commit)
+        if not files or any(governs_her(name) for name in files):
+            return {"ok": False, "why": "the draft's changes could not be established within her authority"}
+        record.offer.update(files=files, gates_commit=checked_commit, on_probation=on_probation,
+                            outside_bar_at_landing=outside_bar)
     moved = _git("merge-base", "--is-ancestor", "HEAD", commit, cwd=root)
     if moved.returncode != 0:
         return {"ok": False, "why": "the source she runs on moved since her draft; she has to bring her draft up to it"}
