@@ -857,6 +857,39 @@ async def test_native_acquisition_builds_classes_from_histories_of_indistinguish
     assert recheck_finite_abstraction(FiniteObservationWorld.model_validate(result["model"]["world"]), certificate)
 
 
+@pytest.mark.asyncio
+async def test_acquisition_can_finish_a_goal_before_a_cyclic_world_is_exhausted():
+    from core.cognition.native_problem import work_out_native_problem
+
+    world = {"start": "initial", "states": {
+        "initial": {"observation": "console", "transitions": {"check": "initial", "close circuit": "goal"}},
+        "goal": {"observation": "operating", "terminal": 1},
+    }}
+
+    async def learn(*, transitions, stop):
+        inputs = {"world": world, "history_depth": 3, "transition_budget": transitions, "stop_at_success": stop}
+        result = await work_out_native_problem(
+            json.dumps({"schema": "aura.native_problem.v1", "backend": "finite trace acquisition", "inputs": inputs}),
+            within_s=8,
+        )
+        assert result is not None
+        return result, result.receipt["worker_evidence"]
+
+    limited, receipt = await learn(transitions=2, stop=True)
+    assert not limited.complete and receipt["termination"] == "success_replay_budget"
+    assert "replayed_success" not in receipt
+
+    settled, receipt = await learn(transitions=3, stop=True)
+    assert settled.complete and receipt["transitions_requested"] == 3
+    assert receipt["replayed_success"] == {
+        "actions": ["close circuit"], "terminal_observation": "operating", "reset_visits": 2,
+    }
+    assert receipt["model"]["status"] == "unresolved"
+
+    uncontrolled, receipt = await learn(transitions=3, stop=False)
+    assert not uncontrolled.complete and "replayed_success" not in receipt
+
+
 def test_public_acquisition_retains_the_readings_that_break_a_history_model():
     from core.cognition.finite_trace_acquisition import acquire_public_history
     from core.cognition.finite_trace_model import StateObservation

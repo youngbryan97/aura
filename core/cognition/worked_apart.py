@@ -727,6 +727,12 @@ def _finite_trace_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
     spec = FiniteTraceAcquisitionSpec.model_validate({key: value for key, value in given.items() if key != "within_s"})
     result = explore_finite_snapshot(spec)
     asked = "acquire a policy by exploring the supplied simulated world"
+    if (success := result.get("replayed_success")) is not None:
+        route = " → ".join(json.dumps(action) for action in success["actions"])
+        method = f"The route {route} reached the goal in two reset trials." if route else "The starting point was the goal in two reset visits."
+        if result["model"]["status"] != "proved":
+            method += " The rest of the world model remains open."
+        return asked, "a replayed route to the goal", method, result
     if result["status"] == "proved":
         _, answer, method, _ = _finite_abstraction_result(result["model"]["abstraction"], asked, show_certificate=False)
     else:
