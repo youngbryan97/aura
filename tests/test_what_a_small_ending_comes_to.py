@@ -72,6 +72,20 @@ def test_retained_endgame_rejects_corrupted_or_incompletely_sized_values() -> No
     assert Ending.from_bytes(len(old_header).to_bytes(4, "big") + old_header + values) is not None
 
 
+def test_retained_volume_keeps_complete_tables_and_rejects_a_truncated_frame() -> None:
+    from core.agency.what_a_small_ending_comes_to import endings_as_bytes, endings_from_bytes
+
+    first = an_ending_worked_out(SMALL, HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL)
+    second = an_ending_worked_out(SMALL, ((FIRST, "K"), (FIRST, "R"), (SECOND, "K")))
+    held = endings_as_bytes({first.pieces: first, second.pieces: second})
+    assert set(endings_from_bytes(held)) == {first.pieces, second.pieces}
+
+    boundary = 8 + int.from_bytes(held[:8], "big")
+    body = held[boundary + 8:]
+    cut = held[:boundary] + (len(body) + 5).to_bytes(8, "big") + body
+    assert set(endings_from_bytes(cut)) == {first.pieces}
+
+
 def _learned(rows: int, columns: int, start: dict):
     from core.agency.how_the_pieces_move import ROYAL_AFTER, HowThePiecesMove
 
@@ -689,9 +703,9 @@ def test_indexed_proofs_reopen_from_persistence_only_in_their_verified_scope(tmp
     import pytest
 
     from core.agency.retained_ending_proofs import retained_endings
-    from tools.retain_verified_ending import retain_verified_ending
     from core.agency.searching_by_kind import _compiled, described, search
     from core.runtime import state_ownership
+    from tools.retain_verified_ending import retain_verified_ending
 
     engine = _compiled()
     if not getattr(engine, "BOARD_ENDING_TEACHER", False):

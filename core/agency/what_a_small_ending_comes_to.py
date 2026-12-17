@@ -195,10 +195,12 @@ class Ending:
                    np.empty(0, dtype=np.int16), complete=True, paged_values=paged, page_digests=tuple(hashes))
 
     @classmethod
-    def from_bytes(cls, data: bytes) -> Ending | None:
+    def from_bytes(cls, data: bytes | memoryview) -> Ending | None:
         try:
             size = int.from_bytes(data[:4], "big")
-            head = json.loads(data[4:4 + size])
+            if not 0 < size <= min(len(data) - 4, 1 << 20):
+                return None
+            head = json.loads(bytes(data[4:4 + size]))
             pieces = tuple((int(s), str(k)) for s, k in head["pieces"])
             rows, columns = int(head["rows"]), int(head["columns"])
             complete = head.get("complete", False)
@@ -229,6 +231,8 @@ class Ending:
                 body = packed.decompress(body, max_length=capacity + 1)
                 if not packed.eof or packed.unused_data:
                     return None
+            elif isinstance(body, memoryview):
+                body = bytes(body)
             if len(body) != capacity and (complete or body):
                 return None
             digest = head.get("values_sha256")
@@ -555,22 +559,28 @@ def _an_ending_worked_out_by_listing(family: Any, pieces: tuple[Piece, ...], *, 
 
 def endings_as_bytes(endings: dict[tuple, Ending]) -> bytes:
     """Every ending worked out, one after another, each led by its length."""
-    out = b""
+    records = []
     for ending in endings.values():
         if not ending.complete or ending.paged_values is not None:
             continue
         held = ending.as_bytes()
-        out += len(held).to_bytes(8, "big") + held
-    return out
+        records.extend((len(held).to_bytes(8, "big"), held))
+    return b"".join(records)
 
 
 def endings_from_bytes(data: bytes | None) -> dict[tuple, Ending]:
     endings: dict[tuple, Ending] = {}
+    if not data:
+        return endings
+    packed = memoryview(data)
     at = 0
-    while data and at + 8 <= len(data):
-        size = int.from_bytes(data[at:at + 8], "big")
-        ending = Ending.from_bytes(data[at + 8:at + 8 + size])
-        at += 8 + size
+    while at + 8 <= len(packed):
+        size = int.from_bytes(packed[at:at + 8], "big")
+        at += 8
+        if not 0 < size <= len(packed) - at:
+            break
+        ending = Ending.from_bytes(packed[at:at + size])
+        at += size
         if ending is not None:
             endings[ending.pieces] = ending
     return endings
