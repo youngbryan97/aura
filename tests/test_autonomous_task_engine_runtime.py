@@ -724,7 +724,7 @@ async def test_a_file_observation_supplies_a_formal_problem_to_later_steps(monke
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["matching", "ambiguous", "changed_before_dispatch"])
+@pytest.mark.parametrize("case", ["matching", "ambiguous", "changed_before_dispatch", "independent_sources", "ambiguous_sources"])
 async def test_task_chain_discovers_a_registered_calculation_from_the_observation_type(monkeypatch, tmp_path, case):
     from core.cognition import invoking_herself
     from core.skills.file_operation import FileOperationSkill
@@ -774,7 +774,20 @@ async def test_task_chain_discovers_a_registered_calculation_from_the_observatio
 
         engine._persist_plan_state = persist
 
-    result = await engine.execute_goal(f"Read {path} and count it.")
+    goal = f"Read {path} and count it."
+    if case == "independent_sources":
+        goal = f"Search the web for atmospheric measurements. Read {path}. Then count the result."
+        engine._tool_registry["web_search"].result_ports = {
+            "report": ResultPort(str, lambda result: result["summary"]),
+        }
+        plan = await engine._decompose_goal(goal, "independent", None)
+        assert [step.tool for step in plan.steps] == ["web_search", "read_file", "count_file"]
+        assert plan.steps[-1].depends_on == ["independent_s1"]
+        assert plan.steps[-1].result_bindings == {"source": ResultBinding("independent_s1", "file_text")}
+        return
+    if case == "ambiguous_sources":
+        goal = f"Read {path}. Read {tmp_path / 'other.txt'}. Then count the result."
+    result = await engine.execute_goal(goal)
 
     assert result.succeeded is (case == "matching")
     if case == "ambiguous":
@@ -783,6 +796,9 @@ async def test_task_chain_discovers_a_registered_calculation_from_the_observatio
     elif case == "matching":
         assert reads == [str(path)]
         assert "Counted 3 entries." in result.summary
+    elif case == "ambiguous_sources":
+        assert not reads
+        assert "no unique compatible output" in result.summary
     else:
         assert reads == [str(path)]
         assert "admitted calculation changed" in result.summary

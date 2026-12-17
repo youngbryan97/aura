@@ -417,23 +417,20 @@ class _BuildsAPlanWithoutTheModel:
         clauses = operation_clauses(goal)
         if clauses is None or clauses.denied:
             return None
-        source_clause, *consumers = clauses.parts
-        reads, source_gap = self._observed_chain_producer(source_clause)
-        if not reads and not source_gap:
+        first, *later = clauses.parts
+        reads, source_gap = self._observed_chain_producer(first)
+        if not (reads or source_gap):
             return None
-        if len(reads) != 1 or source_gap:
-            return TaskPlan(
-                plan_id=plan_id, goal=goal, steps=[], trace_id="",
-                context={**dict(context or {}), "unbound_result": source_gap or
-                         "The requested source matches more than one producer."},
-            )
-        (producer, supplied), = reads.items()
 
+        admitted = dict(context or {})
+
+        def open_plan(reason: str) -> TaskPlan:
+            return TaskPlan(plan_id, goal, [], "", context={**admitted, "unbound_result": reason})
+
+        if len(reads) != 1 or source_gap:
+            return open_plan(source_gap or "The requested source matches more than one producer.")
         if len(clauses.parts) > self.MAX_STEPS:
-            return TaskPlan(
-                plan_id=plan_id, goal=goal, steps=[], trace_id="",
-                context={**dict(context or {}), "unbound_result": "This request exceeds the plan's operation limit."},
-            )
+            return open_plan("This request exceeds the plan's operation limit.")
 
         registry = self._tool_registry
         transforms = {
@@ -443,15 +440,27 @@ class _BuildsAPlanWithoutTheModel:
             and set(parameter.name for parameter in self._required_callable_parameters(adapter)) == {declaration.input_field}
             and declaration.input_field in getattr(adapter, "result_input_types", {})
         }
-        outputs: list[tuple[dict[str, str], str | None]] = []
-        for clause in consumers:
+        def source_step(index: int, reader: str, arguments: dict[str, Any], depends_on: list[str]) -> TaskStep:
+            return TaskStep(f"{plan_id}_s{index}", "Obtain the result from the requested source or computation.",
+                            reader, arguments, "response is non-empty", parallel_safe=True, depends_on=depends_on)
+
+        (producer, supplied), = reads.items()
+        steps = [source_step(0, producer, supplied, [])]
+        active = steps.copy()
+        has_consumer = False
+        for index, clause in enumerate(later, start=1):
+            ordering = [steps[-1].step_id] if index in clauses.ordered_after else []
             save = result_consumer(clause, predicate="save", destination_relation="to")
             if save is None:
                 save = result_consumer(clause, predicate="write", destination_relation="to")
+            destination = None
             if save is not None:
-                outputs.append(({"write_file": "content"}, save.destination))
+                if not save.destination:
+                    return open_plan("A file destination is required for these results.")
+                candidates = {"write_file": "content"}
+                destination = save.destination
             elif result_consumer(clause, predicate="remember") is not None:
-                outputs.append(({"remember": "content"}, None))
+                candidates = {"remember": "content"}
             else:
                 request = result_consumer(clause)
                 candidates = {
@@ -459,36 +468,20 @@ class _BuildsAPlanWithoutTheModel:
                     if request is not None and request.predicate == operation.predicate
                 }
                 if not candidates:
-                    return None
-                outputs.append((candidates, None))
-
-        if any("write_file" in candidates and not path for candidates, path in outputs):
-            return TaskPlan(
-                plan_id=plan_id, goal=goal, steps=[], trace_id="",
-                context={**dict(context or {}), "unbound_result": "A file destination is required for these results."},
-            )
-
-        steps: list[TaskStep] = []
-        producer_step_id = f"{plan_id}_s0"
-        steps.append(
-            TaskStep(
-                step_id=producer_step_id,
-                description="Obtain the result from the requested source or computation.",
-                tool=producer,
-                args=supplied,
-                success_criterion="response is non-empty",
-                parallel_safe=True,
-            )
-        )
-
-        producer_step = steps[0]
-        for index, (candidates, destination) in enumerate(outputs, start=1):
-            required = [producer_step.step_id]
-            if index > 1 and index in clauses.ordered_after and steps[-1].step_id not in required:
-                required.append(steps[-1].step_id)
+                    reads, gap = self._observed_chain_producer(clause)
+                    if len(reads) != 1 or gap:
+                        return None
+                    (reader, arguments), = reads.items()
+                    step = source_step(index, reader, arguments, ordering)
+                    active.append(step)
+                    steps.append(step)
+                    continue
+            has_consumer = True
+            if len(active) != 1 and ("write_file" in candidates or "remember" in candidates):
+                return open_plan("Which earlier result should be used for this action?")
             ports = tuple(
                 (prior.step_id, getattr(registry.get(prior.tool), "result_ports", {}))
-                for prior in steps if prior.step_id in required
+                for prior in active
             )
             bound = []
             for tool, field in candidates.items():
@@ -500,8 +493,10 @@ class _BuildsAPlanWithoutTheModel:
                     gap = "More than one calculation accepts this result. Which calculation should run?"
                 else:
                     gap = "The requested operation has no unique compatible output from its dependencies."
-                return TaskPlan(plan_id, goal, [], "", context={**dict(context or {}), "unbound_result": gap})
+                return open_plan(gap)
             (tool, field, binding), = bound
+            source, = (prior for prior in active if prior.step_id == binding.source_step)
+            required = list(dict.fromkeys([source.step_id, *ordering]))
             if tool == "write_file":
                 description = "Write the checked result to the requested file."
                 args = {"path": destination}
@@ -514,7 +509,7 @@ class _BuildsAPlanWithoutTheModel:
                     "metadata": {
                         "source": "tool_chain",
                         "evidence_basis": "attributed_result",
-                        "query": str(supplied.get("query") or "")[:240],
+                        "query": str(source.args.get("query") or "")[:240],
                         "goal": str(goal or "")[:240],
                     },
                 }
@@ -529,15 +524,10 @@ class _BuildsAPlanWithoutTheModel:
             steps.append(step)
             # A performed calculation supersedes its input as the active result.
             if getattr(registry.get(tool), "result_ports", None) and self._tool_is_read_only(tool):
-                producer_step = step
+                active.remove(source)
+                active.append(step)
 
-        return TaskPlan(
-            plan_id=plan_id,
-            goal=goal,
-            steps=steps,
-            trace_id="",
-            context=dict(context or {}),
-        )
+        return TaskPlan(plan_id, goal, steps, "", context=admitted) if has_consumer else None
 
     def _build_single_skill_fallback_plan(
         self,
