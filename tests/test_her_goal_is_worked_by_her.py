@@ -199,6 +199,8 @@ def test_an_unreadable_goal_record_is_not_replaced_by_a_new_goal(her_source, mon
 def test_a_failed_read_after_a_pass_preserves_what_her_tool_kept(her_source, monkeypatch):
     from core.agency.autonomous_task_engine import _worked_by_her
 
+    monkeypatch.setattr(work, "_done_otherwise", lambda goal: asyncio.sleep(0))
+
     record = work.GoalRecord(goal=GOAL, slug=work.slug_of(GOAL), passes=3)
     work._write_now(record)
     path = work.records_dir() / f"{record.slug}.json"
@@ -232,6 +234,8 @@ def test_a_failed_read_after_a_pass_preserves_what_her_tool_kept(her_source, mon
 def test_the_task_reports_an_unreadable_goal_without_starting_a_pass(her_source, monkeypatch):
     from core.agency.autonomous_task_engine import _worked_by_her
 
+    monkeypatch.setattr(work, "_done_otherwise", lambda goal: asyncio.sleep(0))
+
     record = work.GoalRecord(goal=GOAL, slug=work.slug_of(GOAL), passes=9)
     work._write_now(record)
     path = work.records_dir() / f"{record.slug}.json"
@@ -264,6 +268,8 @@ def test_the_task_reports_an_unreadable_goal_without_starting_a_pass(her_source,
 def test_an_unchanged_goal_is_reported_by_its_actual_status(her_source, monkeypatch, status):
     from core.agency.autonomous_task_engine import _worked_by_her
 
+    monkeypatch.setattr(work, "_done_otherwise", lambda goal: asyncio.sleep(0))
+
     (her_source.parent / "measuring.hold").write_text("held")
     record = work.GoalRecord(goal=GOAL, slug=work.slug_of(GOAL), status=status,
                              passes=3, stalled_on=work.source_head())
@@ -272,7 +278,7 @@ def test_an_unchanged_goal_is_reported_by_its_actual_status(her_source, monkeypa
     monkeypatch.setattr(by_evidence_now, "by_evidence", her)
     result = asyncio.run(_worked_by_her(GOAL, "plan", "trace"))
     assert not result.succeeded
-    assert result.deferred_reason == ("her_model_held" if status == work.WORKING else "")
+    assert result.deferred_reason == ("source_work_waiting" if status == work.WORKING else "")
     assert result.steps_completed == result.steps_total == 0
     if status != work.WORKING:
         assert f"the goal is {status}" in result.summary

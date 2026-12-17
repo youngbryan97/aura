@@ -59,10 +59,10 @@ _ADVISORY_TASK_TOOLS = frozenset({"think"})
 
 
 
-#: A goal she set herself with no deterministic plan is worked by her, a pass at a time, through tool calls offered
-#: to her model as data (core/agency/her_goal_at_work.py) rather than left unplanned.
+#: A self-set goal without a compiled plan can continue through its own-time
+#: route. Its native reader must supply a specific way of working it.
 HER_GOALS_WORKED_BY_HER = declare("AURA_HER_GOALS_WORKED_BY_HER", kind=FlagKind.BOOL, default=True,
-                                  description="Work a goal she set herself through her own tool calls when it has no deterministic plan",
+                                  description="Let the own-time reader resolve a self-set goal without a compiled plan",
                                   owner="core.agency.autonomous_task_engine")
 
 class StepStatus(Enum):

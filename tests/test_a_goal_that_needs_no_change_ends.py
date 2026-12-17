@@ -147,6 +147,35 @@ def test_a_goal_her_own_time_finds_nothing_of_hers_to_do_is_not_worked_in_her_so
     assert not result.succeeded and "not worked there" in result.summary
 
 
+@pytest.mark.parametrize("failure", ["missing_service", "planning_error", "execution_error", "missing_outcome"])
+def test_an_unavailable_goal_route_cannot_turn_into_source_work(her_source, monkeypatch, failure):
+    from types import SimpleNamespace
+
+    from core.container import ServiceContainer
+
+    async def unavailable(*_):
+        raise TimeoutError("goal route temporarily unavailable")
+
+    async def plan(_):
+        if failure == "planning_error":
+            return await unavailable()
+        return SimpleNamespace(kind="look_up", does=(lambda: asyncio.sleep(0)) if failure == "missing_outcome" else unavailable)
+
+    service = None if failure == "missing_service" else SimpleNamespace(act_of=plan)
+    real_get = ServiceContainer.get
+    monkeypatch.setattr(ServiceContainer, "get", classmethod(
+        lambda cls, name, default=None: service if name == "her_own_time" else real_get(name, default)
+    ))
+
+    async def never(*_, **__):
+        pytest.fail("A broken goal route cannot launch source work")
+
+    monkeypatch.setattr(work, "work_a_while", never)
+    result = asyncio.run(work.work_as_task("Investigate local tide records", "plan", "trace"))
+    assert result.deferred_reason == "goal_route_unavailable"
+    assert not result.succeeded and result.steps_completed == 0
+
+
 def test_a_draft_doubted_behind_a_change_on_probation_waits_without_asking_its_gates_again(her_source, monkeypatch):
     """LIVE 27 November 2026 one draft was asked of every gate four times, half an hour each, behind a change on
     probation for 34 hours, and waited each time."""
@@ -156,8 +185,8 @@ def test_a_draft_doubted_behind_a_change_on_probation_waits_without_asking_its_g
     # The draft is a real commit on her source, so its revision reads: since 6 December 2026 (4c1ad7586) a draft whose
     # revision cannot be read is asked of no gate.
     head = work.source_head()
-    work._git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "draft",
-              cwd=her_source)
+    (her_source / "core" / "notes.py").write_text("def note_count():\n    return 1\n")
+    work._git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "draft", cwd=her_source)
     drafted = work.source_head()
     work._git("reset", "-q", "--hard", head, cwd=her_source)
     draft = work.GoalRecord(goal="A doubted draft", slug="doubted-draft")

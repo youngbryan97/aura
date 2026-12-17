@@ -671,33 +671,32 @@ async def work_a_while(goal: str, *, works: Callable[[GoalRecord], Awaitable[dic
     return record
 
 
-#: What _done_otherwise says of a goal her own time read and found nothing of hers to do: not work on her own source.
 NOTHING_OF_HERS_DOES_IT = object()
+_GOAL_ROUTE_UNAVAILABLE = object()
 
 
 async def _done_otherwise(goal: str) -> Any:
-    """What came of a goal that something other than work on her own source does; None where that is what it asks, or
-    where it could not be read; NOTHING_OF_HERS_DOES_IT where it was read and nothing of hers brings it about.
-
-    That last was taken for work on her own source. LIVE 27 November 2026 "Stop interrupting me. I have asked three
-    times now.", somebody's words kept as a goal of hers, read as asking her to resume, was worked there three times,
-    each pass saying sorry to nobody: "You're right, I'm sorry. Go ahead — I'm all ears." """
+    """Read the goal's native route and report whether it owns source work."""
+    from core.agency.what_she_does_next import CameOf
     from core.container import ServiceContainer
 
-    own = ServiceContainer.get("her_own_time", default=None)
-    act_of = getattr(own, "act_of", None)
-    if act_of is None:
-        return None
     try:
+        own = ServiceContainer.get("her_own_time", default=None)
+        act_of = getattr(own, "act_of", None)
+        if not callable(act_of):
+            return _GOAL_ROUTE_UNAVAILABLE
         option = await act_of(goal)
         if option is None:
             return NOTHING_OF_HERS_DOES_IT
-        if option.kind == "goal" or option.does is None:
+        if option.does is None:
+            return _GOAL_ROUTE_UNAVAILABLE
+        if option.kind == "goal":
             return None
-        return await option.does()
-    except (ImportError, AttributeError, KeyError, LookupError, OSError, RuntimeError, TypeError, ValueError, TimeoutError) as why:
-        record_degradation("her_goal_at_work", why, severity="info", action="her goal was worked in her own source, for it could not be read for what it asks")
-        return None
+        outcome = await option.does()
+        return outcome if isinstance(outcome, CameOf) else _GOAL_ROUTE_UNAVAILABLE
+    except (ImportError, AttributeError, LookupError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        record_degradation("her_goal_at_work", exc, severity="info", action="left the goal waiting for its owning route")
+        return _GOAL_ROUTE_UNAVAILABLE
 
 
 async def work_as_task(goal: str, plan_id: str, trace_id: str) -> TaskResult:
@@ -706,6 +705,12 @@ async def work_as_task(goal: str, plan_id: str, trace_id: str) -> TaskResult:
     from core.runtime.skill_contract import SkillStatus
 
     looked = await _done_otherwise(goal)
+    if looked is _GOAL_ROUTE_UNAVAILABLE:
+        return TaskResult(
+            plan_id=plan_id, goal=goal, succeeded=False, trace_id=trace_id, steps_completed=0, steps_total=0,
+            summary="This goal is waiting for its planning or execution service.",
+            deferred_reason="goal_route_unavailable",
+        )
     if looked is NOTHING_OF_HERS_DOES_IT:
         return TaskResult(plan_id=plan_id, goal=goal, succeeded=False, trace_id=trace_id, steps_completed=0,
                           steps_total=0, summary="Nothing of hers brings about what this goal asks, and a change to her "
@@ -729,8 +734,8 @@ async def work_as_task(goal: str, plan_id: str, trace_id: str) -> TaskResult:
     calls = len(record.steps) - steps_before
     if (record.status == WORKING and calls == 0
             and record.passes == (before.passes if before is not None else 0)):
-        return TaskResult(plan_id=plan_id, goal=goal, succeeded=False, summary="Not now: her model is held.",
-                          trace_id=trace_id, steps_completed=0, steps_total=0, deferred_reason="her_model_held")
+        return TaskResult(plan_id=plan_id, goal=goal, succeeded=False, summary="The source investigation recorded no new observations in this pass.",
+                          trace_id=trace_id, steps_completed=0, steps_total=0, deferred_reason="source_work_waiting")
     observed = record.observed_progress_since(steps_before)
     came = f" What came of it: {str(record.came_of_it.get('words') or '')[:400]}" if record.status == DONE else ""
     landed = record.checked_source_landing()
