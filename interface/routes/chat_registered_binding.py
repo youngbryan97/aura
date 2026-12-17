@@ -45,6 +45,7 @@ from interface.routes.chat_file_binding import (
 )
 from interface.routes.chat_floor_analysis import (
     SourceComputationRequest,
+    execute_source_computation,
     question_after_source_computation,
     run_bound_source_computation,
 )
@@ -206,6 +207,29 @@ def _read_once(said: str, catalog: Mapping[str, Any], *, allow_excerpt: bool = T
 # The turn ledger and the delivery envelope both have finite room.
 _MAX_GROUP_MEMBERS = 8
 _MAX_GROUP_SECONDS = 35.0
+type _GroupMember = tuple[str, _OperationReading | SourceComputationRequest]
+
+
+def _group_source(member: _GroupMember) -> _OperationReading:
+    operation = member[1]
+    return operation.source if isinstance(operation, SourceComputationRequest) else operation
+
+
+def _source_computation(clause: str, source: _OperationReading, consumer: str) -> SourceComputationRequest | None:
+    from core.agency.task_procedure_transforms import OBSERVED_PROCEDURE_TRANSFORMS
+
+    identity = source.name, source.operation, source.effect_scope
+    is_file_read = identity == (FileOperationSkill.name, "read", "read_only")
+    is_http_read = identity == (HttpRequestSkill.name, "get", "read_only") and source.observation is None
+    if not (is_file_read or is_http_read):
+        return None
+    if consumer == "solve":
+        return SourceComputationRequest(clause, source)
+    matching = [adapter for transform, adapter in OBSERVED_PROCEDURE_TRANSFORMS
+                if is_file_read and transform.predicate == consumer]
+    if len(matching) == 1:
+        return SourceComputationRequest(clause, source, matching[0])
+    return None
 
 
 def _read_inquiry_with_retention(said: str) -> list[InquiryReading]:
@@ -225,8 +249,7 @@ def _read_inquiry_with_retention(said: str) -> list[InquiryReading]:
 
 def _read_operation_group(
     said: str,
-) -> tuple[bool, tuple[tuple[str, _OperationReading], ...]] | SourceComputationRequest | None:
-    from core.agency.task_procedure_transforms import OBSERVED_PROCEDURE_TRANSFORMS
+) -> tuple[bool, tuple[_GroupMember, ...]] | SourceComputationRequest | str | None:
     from core.cognition.invoking_herself import discoverable_skills
     from core.cognition.operation_requests import operation_clauses, result_consumer
     from core.skills.action_scope import declared_action_scopes, resolve_skill_target
@@ -236,7 +259,7 @@ def _read_operation_group(
         return None
     catalog = dict(discoverable_skills())
     file_registration = catalog.get(FileOperationSkill.name)
-    readings = []
+    readings: list[_GroupMember] = []
     for index, part in enumerate(clauses.parts[:_MAX_GROUP_MEMBERS + 1]):
         identified = [item for item in _read_operations(part, catalog)
                       if (item.arguments is not None and item.effect_scope) or item.pending is not None]
@@ -255,23 +278,27 @@ def _read_operation_group(
                 ))
             elif isinstance(gap, InquiryScopeGap):
                 return None
-        if not identified and len(readings) == 1 and len(clauses.parts) == 2 and not clauses.denied:
-            source_clause, source = readings[0]
-            identity = source.name, source.operation, source.effect_scope
-            is_file_read = identity == (FileOperationSkill.name, "read", "read_only")
-            is_http_read = identity == (HttpRequestSkill.name, "get", "read_only") and source.observation is None
-            if (is_file_read or is_http_read) and (consumer := result_consumer(part)) is not None:
-                if consumer.predicate == "solve":
-                    return SourceComputationRequest(source_clause, source)
-                matching = [adapter for transform, adapter in OBSERVED_PROCEDURE_TRANSFORMS
-                            if is_file_read and transform.predicate == consumer.predicate]
-                if len(matching) == 1:
-                    return SourceComputationRequest(source_clause, source, matching[0])
+        if not identified and not clauses.denied and (consumer := result_consumer(part)) is not None:
+            candidates = [(ordinal, candidate) for ordinal, (clause, earlier) in enumerate(readings)
+                          if isinstance(earlier, _OperationReading)
+                          and (candidate := _source_computation(clause, earlier, consumer.predicate)) is not None]
+            if len(candidates) > 1:
+                return "Which earlier reading should the calculation use?"
+            if candidates:
+                (ordinal, computation), = candidates
+                if ordinal != len(readings) - 1:
+                    return "Which operation supplies the result for this calculation?"
+                readings[ordinal] = (part, computation)
+                continue
         if len(identified) != 1:
             return None
         readings.append((part, replace(identified[0], after_previous=index in clauses.ordered_after)))
-    if clauses.denied and readings[0][1].arguments is None:
+    if len(clauses.parts) > _MAX_GROUP_MEMBERS:
+        return f"This request has more than {_MAX_GROUP_MEMBERS} operations. Split it into smaller requests."
+    if clauses.denied and _group_source(readings[0]).arguments is None:
         return None
+    if len(readings) == 1 and isinstance(computation := readings[0][1], SourceComputationRequest):
+        return computation
     return clauses.denied, tuple(readings)
 
 
@@ -309,8 +336,11 @@ async def _serve_operation_group(said: str) -> JSONResponse | None:
     from core.runtime.turn_outcome import current_turn
     from interface.routes.chat_no_reply import no_reply_response
 
+    if isinstance(group, str):
+        return await no_reply_response(why=the_runtimes_notice(why=group), status="operation_group_open",
+                                       user_message=said, awaiting_input=True)
     denied, members = group
-    readings = tuple(reading for _, reading in members)
+    readings = tuple(map(_group_source, members))
     waiting = any(reading.pending for reading in readings)
     safe_to_compose = all(reading.effect_scope in {"pure_compute", "read_only"} for reading in readings)
     if not denied and not waiting and safe_to_compose and len(members) <= _MAX_GROUP_MEMBERS:
@@ -325,7 +355,7 @@ async def _serve_operation_group(said: str) -> JSONResponse | None:
         return await no_reply_response(
             why=the_runtimes_notice(why="No operation was run."), status="operation_omitted", user_message=said,
         )
-    if waiting and len(members) <= _MAX_GROUP_MEMBERS:
+    if waiting and all(isinstance(member, _OperationReading) for _, member in members):
         from core.conversation.our_shared_past import current_shared_past_scope
         from interface.routes.chat_operation_continuation import serve_pending_operation_group
 
@@ -348,7 +378,7 @@ async def _serve_operation_group(said: str) -> JSONResponse | None:
 
 
 async def _execute_operation_group(
-    said: str, members: tuple[tuple[str, _OperationReading], ...], *, original_turn_id: str = "",
+    said: str, members: tuple[_GroupMember, ...], *, original_turn_id: str = "",
 ) -> JSONResponse | None:
     from core.cognition.invoking_herself import discoverable_skills
     from core.conversation.our_shared_past import current_shared_past_scope
@@ -366,12 +396,15 @@ async def _execute_operation_group(
     if scope is None or custody is None or turn is None or not _active_owner(said):
         return None
     catalog = discoverable_skills()
-    if not all(catalog.get(reading.name) is reading.registration for _, reading in members):
+    readings = tuple(map(_group_source, members))
+    if not all(catalog.get(reading.name) is reading.registration for reading in readings):
         return await no_reply_response(
             why="An operation changed before the group started. Send the request again to retry.",
             status="operation_registration_changed", user_message=said,
         )
-    names = frozenset(reading.name for _, reading in members)
+    names = frozenset(reading.name for reading in readings) | frozenset(
+        operation.computation_name for _, operation in members if isinstance(operation, SourceComputationRequest)
+    )
     if not custody.claim_capability_dispatches(names, f"{turn.turn_id}:bound-operation-group"):
         return await no_reply_response(
             why="This turn already attempted a capability in the group.", status="operation_attempt_exists", user_message=said,
@@ -383,14 +416,18 @@ async def _execute_operation_group(
         "members": [{"capability": reading.name, "operation": reading.operation, "effect_scope": reading.effect_scope,
                      **({"inquiry_source": reading.inquiry_source} if reading.inquiry_source else {}),
                      **({"after_previous": True} if reading.after_previous else {}),
-                     "clause_digest": sha256(clause.encode()).hexdigest()} for clause, reading in members],
+                     **({"computation": operation.computation_name,
+                         "source_clause_digest": sha256(operation.source_clause.encode()).hexdigest()}
+                        if isinstance(operation, SourceComputationRequest) else {}),
+                     "clause_digest": sha256(clause.encode()).hexdigest()}
+                    for (clause, operation), reading in zip(members, readings, strict=True)],
     }, once=True)
 
     loop = asyncio.get_running_loop()
     deadline = loop.time() + time_for_supporting_read(_MAX_GROUP_SECONDS)
     outputs: list[OperationOutput] = []
     body_limit = 12_000 // len(members)
-    for clause, reading in members:
+    for (clause, operation), reading in zip(members, readings, strict=True):
         if loop.time() >= deadline:
             break
         if discoverable_skills().get(reading.name) is not reading.registration:
@@ -403,7 +440,10 @@ async def _execute_operation_group(
         else:
             try:
                 async with asyncio.timeout_at(deadline):
-                    output = await execute_bound_operation(clause, reading, body_limit=body_limit)
+                    if isinstance(operation, SourceComputationRequest):
+                        output = await execute_source_computation(operation, budget_s=deadline - loop.time(), show_receipt=False)
+                    else:
+                        output = await execute_bound_operation(clause, reading, body_limit=body_limit)
             except TimeoutError:
                 output = OperationOutput("This operation did not return before the group deadline.", status="timeout")
             except _CHAT_RECOVERABLE_ERRORS as exc:
@@ -422,12 +462,15 @@ async def _execute_operation_group(
         turn.record_receipt("operation_group_member", {
             "ordinal": len(outputs), "capability": reading.name, "operation": reading.operation,
             "status": output.status, "complete": output.complete,
+            **({"computation_evidence": output.computation_evidence} if output.computation_evidence else {}),
         }, once=True)
         if output.status in {"approval_required", "delivery_ambiguous", "timeout"}:
             break
 
-    lines = [f"**{index}. {reading.operation.replace('_', ' ').capitalize()}**\n\n{output.text}"
-             for index, ((_, reading), output) in enumerate(zip(members, outputs, strict=False), start=1)]
+    labels = (member.computation_name if isinstance(member, SourceComputationRequest) else member.operation
+              for _, member in members)
+    lines = [f"**{index}. {label.replace('_', ' ').capitalize()}**\n\n{output.text}"
+             for index, (label, output) in enumerate(zip(labels, outputs, strict=False), start=1)]
     if len(outputs) < len(members):
         lines.append(f"{len(members) - len(outputs)} remaining operations did not run.")
     complete = len(outputs) == len(members) and all(output.complete for output in outputs)

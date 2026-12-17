@@ -30,6 +30,10 @@ class SourceComputationRequest:
     source: OperationReading
     procedure: Callable[[ObservedFileText], Awaitable[dict[str, Any]]] | None = None
 
+    @property
+    def computation_name(self) -> str:
+        return self.procedure.__name__ if self.procedure is not None else "solve_observed_problem"
+
 
 async def read_explicit_floor_problem(message: str, admitted: FloorTurnInput | None = None) -> tuple[str, str] | None:
     """Work out the admitted problem and keep the turn's checked result."""
@@ -260,21 +264,94 @@ def question_after_source_computation(said: str) -> str:
     return ""
 
 
+async def execute_source_computation(
+    request: SourceComputationRequest, *, budget_s: float, show_receipt: bool,
+) -> OperationOutput:
+    """Read and solve one source within an already-claimed foreground dispatch."""
+    from core.cognition.invoking_herself import discoverable_skills
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+    from core.runtime.turn_outcome import current_turn
+    from core.skills.http_request import HttpRequestSkill
+    from interface.routes.chat_bound_operation import execute_bound_operation
+    from interface.routes.chat_file_binding import execute_bound_file_operation
+    from interface.routes.chat_http_shapes import OperationOutput
+
+    if (turn := current_turn()) is None:
+        raise RuntimeError("A source computation needs an owning turn.")
+    source = request.source
+    procedure = request.procedure
+    compute = request.computation_name
+    is_http = source.name == HttpRequestSkill.name
+    medium = "http" if is_http else "file"
+    source_open = f"{medium}_proof_source_open" if procedure is None else "file_procedure_source_open"
+
+    args = source.arguments
+    if args is None or source.pending is not None:
+        reason = source.pending.question if source.pending else (
+            "Which address should I read?" if is_http else "Which file should I use?"
+        )
+        return OperationOutput(reason, status=source_open)
+    if discoverable_skills().get(source.name) is not source.registration:
+        return OperationOutput("The reader changed before it could run. Please send the request again.",
+                               status="operation_registration_changed")
+    if is_http:
+        output = await execute_bound_operation(request.source_clause, source, observe_http_text=True)
+        if (reading := output.http_text) is None:
+            return output
+        digest = canonical_request_hash({"arguments": args, "response": asdict(reading)})
+        message = reading.text
+        content_digest = reading.content_sha256
+    else:
+        output = await execute_bound_file_operation(request.source_clause, source.name, args,
+                                                    effect_scope="read_only", observe_text=True)
+        if output.status != "bound_file_observed":
+            return output
+        if output.file_text is None:
+            return OperationOutput("The file reader could not supply the whole text for the computation.",
+                                   status=source_open)
+        digest = canonical_request_hash(output.file_text.model_dump())
+        message = output.file_text.text
+        content_digest = sha256(message.encode()).hexdigest()
+    turn.record_receipt("computation_source_observed", {
+        "capability": source.name, "observation_sha256": digest,
+        "content_sha256": content_digest, "computation": compute,
+    }, once=True)
+    if procedure is not None:
+        if output.file_text is None:
+            raise ValueError("procedure learning requires a file observation")
+        result = await procedure(output.file_text)
+        if result.get("ok") is not True or result.get("verified") is not True:
+            reason = result.get("reason") or result["error"]
+            deferred = result.get("status") == "deferred"
+            status = "procedure_deferred" if deferred else "procedure_open"
+            return OperationOutput(reason, status=status, computation_deferred=deferred)
+        artifact = result["procedure_evidence"]
+        turn.record_receipt("file_procedure_computation", {
+            "file_observation_sha256": digest, "computation": compute,
+            "procedure_receipt_sha256": artifact["receipt_sha256"],
+        }, once=True)
+        return OperationOutput(result["summary"], True, status="procedure_checked",
+                               computation_evidence=(digest, artifact["receipt_sha256"]))
+    checked = await _work_observed_problem(
+        message, medium=medium, digest=digest, budget_s=budget_s, show_receipt=show_receipt,
+    )
+    return checked or OperationOutput(
+        "The text was read. It did not supply a complete problem the solvers could use.",
+        status=f"{medium}_proof_problem_open",
+    )
+
+
 async def run_bound_source_computation(
     said: str, request: SourceComputationRequest, *, budget_s: float, question_at: int | None = None,
 ) -> JSONResponse | None:
     """Bind a governed text observation to a pure computation on the entire input."""
-    from core.cognition.invoking_herself import discoverable_skills
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
-    from core.runtime.chat_delivery_journal import canonical_request_hash
     from core.runtime.errors import record_degradation
     from core.runtime.the_turn_clock import time_for_supporting_read
     from core.runtime.turn_outcome import current_turn
     from core.skills.http_request import HttpRequestSkill
-    from interface.routes.chat_bound_operation import execute_bound_operation
     from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
-    from interface.routes.chat_file_binding import execute_bound_file_operation
     from interface.routes.chat_http_shapes import OperationOutput
     from interface.routes.chat_inquiry_clarification import _active_owner
 
@@ -283,74 +360,19 @@ async def run_bound_source_computation(
     if scope is None or custody is None or turn is None or not _active_owner(said):
         return None
     procedure = request.procedure
-    compute = procedure.__name__ if procedure is not None else "solve_observed_problem"
     is_http = source.name == HttpRequestSkill.name
     medium = "http" if is_http else "file"
-    source_open = f"{medium}_proof_source_open" if procedure is None else "file_procedure_source_open"
-
-    async def execute() -> OperationOutput:
-        args = source.arguments
-        if args is None or source.pending is not None:
-            reason = source.pending.question if source.pending else (
-                "Which address should I read?" if is_http else "Which file should I use?"
-            )
-            return OperationOutput(reason, status=source_open)
-        if discoverable_skills().get(source.name) is not source.registration:
-            return OperationOutput("The reader changed before it could run. Please send the request again.",
-                                   status="operation_registration_changed")
-        if not custody.claim_capability_dispatches(frozenset({source.name, compute}),
-                                                     f"{turn.turn_id}:bound-source-computation"):
-            return OperationOutput("This turn already attempted the read or computation.",
-                                   status="operation_attempt_exists")
-        if is_http:
-            output = await execute_bound_operation(request.source_clause, source, observe_http_text=True)
-            if (reading := output.http_text) is None:
-                return output
-            digest = canonical_request_hash({"arguments": args, "response": asdict(reading)})
-            message = reading.text
-            content_digest = reading.content_sha256
-        else:
-            output = await execute_bound_file_operation(request.source_clause, source.name, args,
-                                                        effect_scope="read_only", observe_text=True)
-            if output.status != "bound_file_observed":
-                return output
-            if output.file_text is None:
-                return OperationOutput("The file reader could not supply the whole text for the computation.",
-                                       status=source_open)
-            digest = canonical_request_hash(output.file_text.model_dump())
-            message = output.file_text.text
-            content_digest = sha256(message.encode()).hexdigest()
-        turn.record_receipt("computation_source_observed", {
-            "capability": source.name, "observation_sha256": digest,
-            "content_sha256": content_digest, "computation": compute,
-        }, once=True)
-        if procedure is not None:
-            if output.file_text is None:
-                raise ValueError("procedure learning requires a file observation")
-            result = await procedure(output.file_text)
-            if result.get("ok") is not True or result.get("verified") is not True:
-                reason = result.get("reason") or result["error"]
-                deferred = result.get("status") == "deferred"
-                status = "procedure_deferred" if deferred else "procedure_open"
-                return OperationOutput(reason, status=status, computation_deferred=deferred)
-            artifact = result["procedure_evidence"]
-            turn.record_receipt("file_procedure_computation", {
-                "file_observation_sha256": digest, "computation": compute,
-                "procedure_receipt_sha256": artifact["receipt_sha256"],
-            }, once=True)
-            return OperationOutput(result["summary"], True, status="procedure_checked",
-                                   computation_evidence=(digest, artifact["receipt_sha256"]))
-        checked = await _work_observed_problem(
-            message, medium=medium, digest=digest, budget_s=budget_s, show_receipt=question_at is None,
-        )
-        return checked or OperationOutput(
-            "The text was read. It did not supply a complete problem the solvers could use.",
-            status=f"{medium}_proof_problem_open",
-        )
 
     try:
         async with asyncio.timeout(time_for_supporting_read(budget_s)):
-            output = await execute()
+            if source.arguments is not None and source.pending is None and not custody.claim_capability_dispatches(
+                frozenset({source.name, request.computation_name}), f"{turn.turn_id}:bound-source-computation",
+            ):
+                output = OperationOutput("This turn already attempted the read or computation.", status="operation_attempt_exists")
+            else:
+                output = await execute_source_computation(
+                    request, budget_s=budget_s, show_receipt=question_at is None,
+                )
     except FloorInputDeferred as exc:
         output = OperationOutput(str(exc), status=FLOOR_INPUT_DEFERRED, computation_deferred=True)
     except TimeoutError:

@@ -4462,6 +4462,65 @@ _OBSERVED_NATIVE_QUANTITY = (
     '{"schema":"aura.native_problem.v1","backend":"quantity","inputs":{"value":3.6,"unit":"km/h","to":"m/s"}}'
 )
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["complete", "independent", "ordered", "ambiguous"])
+async def test_unified_chat_keeps_multiple_source_computations_distinct(monkeypatch, tmp_path, case):
+    from uuid import uuid4
+
+    from core.ethics.conscience import Verdict
+    from core.runtime.turn_outcome import current_turn
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills.file_operation import FileOperationSkill
+    from interface.routes import chat, chat_capability_inventory
+
+    math_file = tmp_path / "roof-span.txt"
+    quantity_file = tmp_path / "water-current.txt"
+    math_file.write_text("max x in [0, 19]: x*(19-x)\n" if case == "complete" else "No exact problem was supplied.\n")
+    quantity_file.write_text(_OBSERVED_NATIVE_QUANTITY)
+    skill = FileOperationSkill()
+    skill.root_dir = str(tmp_path)
+    _registry(monkeypatch, _registration(FileOperationSkill, "state_mutation"))
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_kwargs: SimpleNamespace(verdict=Verdict.APPROVE)))
+    reads = []
+
+    async def execute(name, arguments, *, objective, extra_context):
+        assert name == skill.name and arguments["action"] == "read"
+        assert extra_context["authorised_effect_scope"] == "read_only"
+        reads.append((arguments["path"], current_turn()))
+        return await skill.execute(arguments, extra_context)
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("read and solve reached inference")))
+    if case == "ambiguous":
+        message = f"Read `{math_file}`. Read `{quantity_file}`. Then solve it."
+    else:
+        next_read = "Then read" if case == "ordered" else "Read"
+        message = f"Read `{math_file}`. Then solve it. {next_read} `{quantity_file}`. Then solve it."
+    request = SimpleNamespace(headers={"X-Idempotency-Key": f"group-proofs-{uuid4().hex}"}, client=SimpleNamespace(host="test"))
+    body = chat.ChatRequest(message=message)
+    payload = json.loads((await chat.api_chat(body, request, None, None)).body)
+    if case == "ambiguous":
+        assert payload["status"] == "operation_group_open" and "Which earlier reading" in payload["notice"]
+        assert reads == []
+        return
+    assert payload["status"] == "bound_operation_group_observed", payload
+    assert payload["live_turn_contract"]["model_generation_used"] is False
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is (case == "complete")
+    assert ("exact maximum is 90" in payload["response"]) is (case == "complete")
+    assert ("yielded 1 m/s" in payload["response"]) is (case != "ordered")
+    replay = json.loads((await chat.api_chat(body, request, None, None)).body)
+    assert replay["response"] == payload["response"] and replay["turn_id"] == payload["turn_id"]
+    assert [path for path, _ in reads] == ([str(math_file)] if case == "ordered" else [str(math_file), str(quantity_file)])
+    if case == "complete":
+        roots = [row["payload"]["observation_sha256"] for row in reads[0][1].receipts()
+                 if row["kind"] == "computation_source_observed"]
+        assert len(set(roots)) == 2
+
+
 _OBSERVED_NATIVE_WORLD = json.dumps({
     "schema": "aura.native_problem.v1",
     "backend": "finite state abstraction",
