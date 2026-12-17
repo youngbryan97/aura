@@ -379,21 +379,59 @@ def elements_from_offered(offered: Iterable[Any], window: tuple[float, float, fl
     return out
 
 
-def _from_the_tree(app: str) -> ElementInventory | None:
-    """The inventory of ``app``'s main window from its whole tree; None where the tree cannot be read."""
-    from core.capabilities import window_server
+def inventory_from_window(window: Any, *, within_s: float = TREE_READ_S, exact_window: bool = False) -> ElementInventory | None:
+    """Read the tree of one already identified window."""
     from core.perception.what_a_window_offers import offered_in
 
-    window = window_server.window_of(app)
-    if window is None:
-        return None
-    offered = offered_in(window, within_s=TREE_READ_S)
+    offered = offered_in(window, within_s=within_s, exact_window=True) if exact_window else offered_in(window, within_s=within_s)
     if offered is None:
         return None
     bounds = (float(window.left), float(window.top), float(window.width), float(window.height))
     title = str(getattr(window, "title", "") or "")
     return ElementInventory(elements=tuple(elements_from_offered(offered, bounds, app=window.owner, title=title)),
-                            app=str(window.owner or app), window=title)
+                            app=str(window.owner), window=title)
+
+
+def _from_the_tree(app: str) -> ElementInventory | None:
+    """The inventory of ``app``'s main window from its whole tree."""
+    from core.capabilities import window_server
+
+    window = window_server.window_of(app)
+    return inventory_from_window(window) if window is not None else None
+
+
+@dataclass(frozen=True, slots=True)
+class ForegroundInventory:
+    status: str
+    reason: str = ""
+    inventory: ElementInventory | None = None
+    window_identity: tuple[int, int] | None = None
+
+
+def read_foreground_inventory(application: str, *, within_s: float) -> ForegroundInventory:
+    """Read the named foreground window under the one-window capture policy."""
+    from core.capabilities import window_server
+    from core.security.screen_capture_policy import evaluate_window_capture_admission
+
+    def foreground() -> window_server.Window | None:
+        return next((window for window in window_server.windows(on_screen_only=True)
+                     if window.layer == 0 and window.owner and window.width >= 50 and window.height >= 50), None)
+
+    window = foreground()
+    if window is None or window.owner.casefold() != application.strip().casefold():
+        return ForegroundInventory("window_not_in_front", "The requested application is outside the foreground.")
+    admission = evaluate_window_capture_admission(window.owner, window.title)
+    if not admission.allowed:
+        return ForegroundInventory("capture_refused", admission.public_error)
+    inventory = inventory_from_window(window, exact_window=True, within_s=within_s)
+    if inventory is None:
+        return ForegroundInventory("inventory_unavailable", "I could not establish the accessibility tree of the requested window.")
+    if foreground() != window:
+        return ForegroundInventory("window_changed", "The foreground window changed while I was reading it.")
+    admission = evaluate_window_capture_admission(window.owner, window.title)
+    if not admission.allowed:
+        return ForegroundInventory("capture_refused", admission.public_error)
+    return ForegroundInventory("observed", inventory=inventory, window_identity=(window.pid, window.number))
 
 
 def build_inventory(app: str, *, reader: Any = None) -> ElementInventory:

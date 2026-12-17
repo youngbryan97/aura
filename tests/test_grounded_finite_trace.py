@@ -160,6 +160,51 @@ def test_window_measurements_leave_aliased_or_ocr_only_controls_unmeasured():
                           window_scope="scoped-owner", sequence=3) is None
 
 
+@pytest.mark.parametrize("case", ["grounded", "ambiguous", "private", "changed", "elsewhere"])
+def test_window_grounding_uses_one_permitted_foreground_tree(monkeypatch, case):
+    from core.agency.measure_window_transitions import WindowGroundingRequest, read_window_grounding
+    from core.capabilities import window_server
+    from core.perception import element_inventory
+    from core.perception.element_inventory import ElementInventory, ScreenElement
+    from core.security import screen_capture_policy
+
+    window = window_server.Window(10, "Instrument", 42, "Control panel", 0, 0, 600, 400, 0, True)
+    scans = []
+
+    def windows(*, on_screen_only):
+        assert on_screen_only
+        return [replace(window, number=11)] if case == "changed" and scans else [window]
+
+    def read(one, *, within_s, exact_window):
+        assert one == window and within_s < 1 and exact_window
+        scans.append(one.number)
+        knob = ScreenElement("slider", "slider", "Gain", 10, 10, 50, 20, "accessibility", kind="slide", value="4.0")
+        return ElementInventory((knob,), app=window.owner, window=window.title)
+
+    monkeypatch.setattr(window_server, "windows", windows)
+    monkeypatch.setattr(element_inventory, "inventory_from_window", read)
+    monkeypatch.setattr(screen_capture_policy, "evaluate_window_capture_admission", lambda *_:
+                        screen_capture_policy.ScreenCaptureAdmission(case != "private",
+                            screen_capture_policy.ScreenCaptureDenial.PRIVATE_VISIBLE if case == "private"
+                            else screen_capture_policy.ScreenCaptureDenial.NONE, context_known=True))
+    request = WindowGroundingRequest.model_validate_json(json.dumps({
+        "schema": "aura.window_grounding.v1", "application": "Elsewhere" if case == "elsewhere" else "Instrument",
+        "features": {"gain": {"role": "slider", "name": "Gain"}, "enabled": {"role": "checkbox", "name": "Power"}},
+        "anchors": {"active": {"gain": [4, 4], **({"enabled": [1, 1]} if case == "ambiguous" else {})},
+                    "idle": {"gain": [4, 4], "enabled": [0, 0]} if case == "ambiguous" else {"gain": [0, 3]}},
+    }))
+    result = read_window_grounding(request)
+    assert result.status == {"grounded": "grounded", "ambiguous": "anchor_unresolved", "private": "capture_refused",
+                             "changed": "window_changed", "elsewhere": "window_not_in_front"}[case]
+    assert scans == ([] if case in {"private", "elsewhere"} else [window.number])
+    assert result.anchor == ("active" if case == "grounded" else None)
+    if case == "ambiguous":
+        assert result.measurement is not None and result.measurement.measurements == {"gain": [4, 4]}
+        assert result.candidates == ("active", "idle") and result.next_axis == "enabled"
+    if case in {"private", "changed", "elsewhere"}:
+        assert result.measurement is None
+
+
 def test_a_grounded_adversary_claim_checks_all_observed_choices():
     from core.cognition.finite_outcome_laws import FiniteOutcomeQuestion
 

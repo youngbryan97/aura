@@ -546,12 +546,21 @@ def _frame_of(element: Any) -> tuple[tuple[float, float], tuple[float, float]] |
     return (float(point.x), float(point.y)), (float(extent.width), float(extent.height))
 
 
-def _the_window_element(pid: int, title: str, bounds: tuple[float, float, float, float]) -> Any:
+def _the_window_element(pid: int, title: str, bounds: tuple[float, float, float, float], *, exact_window: bool = False) -> Any:
     """The accessibility element of a window the window server reports: the one with its title, or else the one where
     it is and as large as it is."""
     from ApplicationServices import AXUIElementCreateApplication
 
     windows = _read_attribute(AXUIElementCreateApplication(int(pid)), "AXWindows") or []
+    if exact_window:
+        matches = []
+        for candidate in windows:
+            if title and _plain(_read_attribute(candidate, "AXTitle")) != _plain(title):
+                continue
+            frame = _frame_of(candidate)
+            if frame is not None and all(abs(a - b) <= 2.0 for a, b in zip((*frame[0], *frame[1]), bounds, strict=True)):
+                matches.append(candidate)
+        return matches[0] if len(matches) == 1 else None
     if title:
         for candidate in windows:
             if _plain(_read_attribute(candidate, "AXTitle")) == _plain(title):
@@ -563,7 +572,7 @@ def _the_window_element(pid: int, title: str, bounds: tuple[float, float, float,
     return None
 
 
-def offered_in(window: Any, *, within_s: float | None = None) -> list[Offered] | None:
+def offered_in(window: Any, *, within_s: float | None = None, exact_window: bool = False) -> list[Offered] | None:
     """What a window the window server reports (core/capabilities/window_server.py) offers, read from its application's
     accessibility tree, each control with whether it is in view; None where that cannot be read (no Accessibility
     access, no such window, no such module). Not on the event loop: it asks another process for every element."""
@@ -573,7 +582,9 @@ def offered_in(window: Any, *, within_s: float | None = None) -> list[Offered] |
         if not AXIsProcessTrusted():
             return None
         bounds = (float(window.left), float(window.top), float(window.width), float(window.height))
-        element = _the_window_element(int(window.pid), str(getattr(window, "title", "") or ""), bounds)
+        title = str(getattr(window, "title", "") or "")
+        element = (_the_window_element(int(window.pid), title, bounds, exact_window=True) if exact_window
+                   else _the_window_element(int(window.pid), title, bounds))
         if element is None:
             return None
         application = AXUIElementCreateApplication(int(window.pid))

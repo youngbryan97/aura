@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
 from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -19,13 +20,13 @@ from core.runtime.chat_delivery_journal import canonical_request_hash
 _Name = Annotated[str, Field(min_length=1, max_length=128)]
 _Value = Annotated[int, Field(ge=-(1 << 63), lt=1 << 63)]
 _Bounds = Annotated[list[_Value], Field(min_length=2, max_length=2)]
-_Measurements = Annotated[dict[_Name, _Bounds], Field(min_length=1, max_length=16)]
+MeasurementIntervals = Annotated[dict[_Name, _Bounds], Field(min_length=1, max_length=16)]
 
 
 class StateAnchor(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    measurements: _Measurements
+    measurements: MeasurementIntervals
     reading: StateObservation
 
 
@@ -38,7 +39,7 @@ class CapturedMeasurement(BaseModel):
     epoch: _Name
     sequence: int = Field(ge=0, lt=1 << 63)
     capture_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    measurements: _Measurements
+    measurements: MeasurementIntervals
     controls: list[_Name] | None = Field(default=None, max_length=32)
 
 
@@ -63,81 +64,89 @@ class GroundedFiniteTrace(BaseModel):
     outcome: FiniteOutcomeQuestion | None = None
 
 
+def match_measured_anchors(
+    anchors: Mapping[str, Mapping[str, list[int]]], measurements: Mapping[str, list[int]],
+) -> tuple[str | None, list[str]]:
+    """Find the compatible states and require containment to identify one."""
+    candidates = sorted(name for name, bounds in anchors.items() if all(
+        measurements[axis][1] >= lo and measurements[axis][0] <= hi
+        for axis, (lo, hi) in bounds.items() if axis in measurements
+    ))
+    if len(candidates) == 1:
+        name, = candidates
+        if all(axis in measurements and lo <= measurements[axis][0] <= measurements[axis][1] <= hi
+               for axis, (lo, hi) in anchors[name].items()):
+            return name, candidates
+    return None, candidates
+
+
+def distinguish_anchors(
+    anchors: Mapping[str, Mapping[str, list[int]]], measurements: Mapping[str, list[int]], candidates: list[str],
+) -> tuple[list[str], dict[str, Any] | None]:
+    """Find the exact reading with the lowest remaining worst-case ambiguity."""
+    envelopes: dict[str, list[list[int]]] = defaultdict(list)
+    for name in candidates:
+        for axis, interval in anchors[name].items():
+            envelopes[axis].append(interval)
+    separating = []
+    choices = []
+    for axis, intervals in sorted(envelopes.items()):
+        possible = measurements.get(axis)
+        if len(candidates) == 1:
+            lo, hi = intervals[0]
+            if possible is None or possible[0] < lo or hi < possible[1]:
+                separating.append(axis)
+            continue
+        if len(intervals) < 2:
+            continue
+        # Sweep inclusive intervals. An anchor without this axis remains
+        # compatible with every measured value on it.
+        events: dict[int, int] = defaultdict(int)
+        for lo, hi in intervals:
+            if possible is not None:
+                lo, hi = max(lo, possible[0]), min(hi, possible[1])
+            events[lo] += 1
+            events[hi + 1] -= 1
+        matching = worst = len(candidates) - len(intervals)
+        for point in sorted(events):
+            matching += events[point]
+            worst = max(worst, matching)
+        if worst < len(candidates):
+            separating.append(axis)
+            choices.append((worst, axis))
+    if not choices:
+        return separating, None
+    worst, axis = min(choices)
+    return separating, {"axis": axis, "max_compatible_anchors": worst, "requires_exact_reading": True}
+
+
 def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
     """Admit only compelled anchor identities and repeated observed successors."""
-    names = sorted(spec.anchors)
-    axes = set().union(*(anchor.measurements.keys() for anchor in spec.anchors.values()))
+    anchors = {name: anchor.measurements for name, anchor in spec.anchors.items()}
+    axes = set().union(*(bounds.keys() for bounds in anchors.values()))
     captures: dict[tuple[str, str, int], CapturedMeasurement] = {}
     control_reads: dict[str, dict[tuple[str, ...], set[int]]] = defaultdict(lambda: defaultdict(set))
 
-    def identify(sample: CapturedMeasurement) -> tuple[str, ...]:
+    def bound(sample: CapturedMeasurement) -> tuple[str | None, list[str]]:
         identity = sample.surface, sample.epoch, sample.sequence
         if captures.setdefault(identity, sample) != sample:
             raise ValueError("a capture identity has contradictory observations")
         if sample.measurements.keys() - axes or any(lo > hi for lo, hi in sample.measurements.values()):
             raise ValueError("measurements need declared axes and ordered bounds")
-        return tuple(name for name in names if all(
-            sample.measurements[axis][1] >= lo and sample.measurements[axis][0] <= hi
-            for axis, (lo, hi) in spec.anchors[name].measurements.items() if axis in sample.measurements
-        ))
-
-    def bound(sample: CapturedMeasurement) -> tuple[str | None, list[str]]:
-        matches = identify(sample)
-        if len(matches) == 1:
-            name, = matches
-            bounds = spec.anchors[name].measurements
-            if all(axis in sample.measurements and lo <= sample.measurements[axis][0]
-                   and sample.measurements[axis][1] <= hi for axis, (lo, hi) in bounds.items()):
-                if sample.controls is not None:
-                    actions = tuple(sorted(set(sample.controls)))
-                    if len(actions) != len(sample.controls):
-                        raise ValueError("the observed control inventory repeats a choice")
-                    control_reads[name][actions].add(sample.sequence)
-                return name, [name]
-        return None, list(matches)
-
-    def distinguish(sample: CapturedMeasurement, candidates: list[str]) -> tuple[list[str], dict[str, Any] | None]:
-        envelopes: dict[str, list[list[int]]] = defaultdict(list)
-        for name in candidates:
-            for axis, interval in spec.anchors[name].measurements.items():
-                envelopes[axis].append(interval)
-        separating = []
-        choices = []
-        for axis, intervals in sorted(envelopes.items()):
-            possible = sample.measurements.get(axis)
-            if len(candidates) == 1:
-                lo, hi = intervals[0]
-                if possible is None or possible[0] < lo or hi < possible[1]:
-                    separating.append(axis)
-                continue
-            if len(intervals) < 2:
-                continue
-            # Sweep inclusive intervals. An anchor without this axis remains
-            # compatible with every measured value on it.
-            events: dict[int, int] = defaultdict(int)
-            for lo, hi in intervals:
-                if possible is not None:
-                    lo, hi = max(lo, possible[0]), min(hi, possible[1])
-                events[lo] += 1
-                events[hi + 1] -= 1
-            matching = worst = len(candidates) - len(intervals)
-            for point in sorted(events):
-                matching += events[point]
-                worst = max(worst, matching)
-            if worst < len(candidates):
-                separating.append(axis)
-                choices.append((worst, axis))
-        if not choices:
-            return separating, None
-        worst, axis = min(choices)
-        return separating, {"axis": axis, "max_compatible_anchors": worst, "requires_exact_reading": True}
+        name, candidates = match_measured_anchors(anchors, sample.measurements)
+        if name is not None and sample.controls is not None:
+            actions = tuple(sorted(set(sample.controls)))
+            if len(actions) != len(sample.controls):
+                raise ValueError("the observed control inventory repeats a choice")
+            control_reads[name][actions].add(sample.sequence)
+        return name, candidates
 
     if any(lo > hi for anchor in spec.anchors.values() for lo, hi in anchor.measurements.values()):
         raise ValueError("anchor intervals must be ordered")
     start, start_candidates = bound(spec.starting_read)
     gaps = []
     if start is None:
-        sample_axes, next_measurement = distinguish(spec.starting_read, start_candidates)
+        sample_axes, next_measurement = distinguish_anchors(anchors, spec.starting_read.measurements, start_candidates)
         gaps.append({"kind": "ground_start", "candidates": start_candidates,
                      "sample_axes": sample_axes,
                      **({"next_measurement": next_measurement} if next_measurement else {})})
@@ -159,8 +168,8 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
         before, from_candidates = bound(a)
         after, to_candidates = bound(b)
         if before is None or after is None:
-            before_axes, before_measurement = distinguish(a, from_candidates) if before is None else ([], None)
-            after_axes, after_measurement = distinguish(b, to_candidates) if after is None else ([], None)
+            before_axes, before_measurement = distinguish_anchors(anchors, a.measurements, from_candidates) if before is None else ([], None)
+            after_axes, after_measurement = distinguish_anchors(anchors, b.measurements, to_candidates) if after is None else ([], None)
             gaps.append({"kind": "ground_trial", "trial": number,
                          "before_candidates": from_candidates, "after_candidates": to_candidates,
                          "before_sample_axes": before_axes, "after_sample_axes": after_axes,
