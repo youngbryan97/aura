@@ -314,7 +314,7 @@
   },
   "durable_reference_catalogue": {
     "admitted_by_current_desktop_rules": 0,
-    "available_to_matching_rules": 2,
+    "available_to_matching_rules": 3,
     "reopened_from_fresh_process": true,
     "tables": [
       {
@@ -1601,6 +1601,27 @@
       45,
       45
     ]
+  },
+  "two_queens_against_knight_indexed": {
+    "body_sha256": "ebea101bbd0913e73b583c6bd738370b14dc054d349a9f181a4118cdbc9caa1a",
+    "manifest": "b4247428a515ed2bb1dd9d40f0950f33fa8a268be8fef07464ced941047573cd.json",
+    "material": "KQQvKN",
+    "reference_url": "https://tablebase.lichess.ovh/tables/standard/3-4-5-wdl/KQQvKN.rtbw",
+    "rules_sha256": "ac3cb6e78db75416457378f7d5cf6008c1e331d5319224777ae9ff3dffbd7950",
+    "scope": "8x8 placement game, kings, two queens and opposing knight, either side to move, cleared move rights and history",
+    "stored_bytes": 285919200,
+    "verified": {
+      "body_sha256": "ebea101bbd0913e73b583c6bd738370b14dc054d349a9f181a4118cdbc9caa1a",
+      "compared": 17953,
+      "outcomes": {
+        "draw": 10,
+        "loss": 12184,
+        "win": 5759
+      },
+      "seconds": 9.338625834323466,
+      "seed": 20261216783,
+      "wrong": 0
+    }
   },
   "wide_distinct_six_immobile_tokens": {
     "checked_by": "2 * binomial(64, 6)",

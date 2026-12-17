@@ -5885,6 +5885,12 @@ Inherited ledgers (every unresolved child item is included, not just headings):
   quarantine the drill found from May. Record:
   `docs/evidence/Q05_PERSISTENCE_BACKUP_ROLLBACK_2026-09-13.md`.
 - [ ] Q06 Close all inherited architecture/governance/security debt entries.
+  - [x] 2026-12-16. Preference choices are written through the governed
+    deferred writer. An invalid numeric outcome keeps its choice open
+    for a valid measurement. The restart test reopens that choice and
+    credits it once. Forty focused preference, habit and goal checks
+    passed. The inventory removed a raw directory write and moved one
+    direct state write to the deferred gateway.
   - [x] 2026-11-16: empty tension and choice stores wait for a
     governed save before creating directories. Choice saves also use
     the governed deferred writer. All six new regressions failed

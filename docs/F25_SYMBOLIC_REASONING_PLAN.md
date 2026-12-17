@@ -4013,7 +4013,9 @@ durable indexed proof catalogue and reopened from a fresh process under
 their checked reference rules. The learned desktop record kept both out.
 Its two royal kinds had different learned move sets, including one with
 only six confirmed movement directions where the reference had eight.
-Progressive practice starts from small material,
+A supplementary five-piece class with two queens against a knight
+agreed with Syzygy at 17,953 legal sampled placements and joined the
+same scoped catalogue. Progressive practice starts from small material,
 advances from completed tiers and prioritizes positions observed in play
 or retained as search gaps. An exhausted attempt leaves a class open
 and allows other candidates to proceed.
@@ -4026,6 +4028,15 @@ with coordinates as large as \(4\cdot 2^{180}\). The result agrees with an
 exhaustive small board. Counterexample-guided outcome refinement also
 checks a supplied partition, splits it on terminal, owner or successor
 differences, and records the open witness if it stops before closure.
+Board practice applies the same refinement to genuine position and
+history graphs. Starting from material and side to move, it keeps the
+concrete positions and histories that force a split. Saved tactical
+policies are independently replayed against current transitions and
+history before suggesting a move during practice. The native search
+also preserves a proved draw when an available successor holds it.
+Verified outcome labels enter rehearsal through the same position and
+history checks. Candidate weights still need to pass the existing play
+comparison.
 
 Forward search now returns the starting move selected by proof replay.
 A candidate whose replay exhausts its budget exposes no verified move.
