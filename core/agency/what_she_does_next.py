@@ -18,6 +18,7 @@ that was, and what about it counted most. So is what came of it. That record is 
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -522,6 +523,13 @@ class WhatSheDoesNext:
     def keep(self) -> None:
         """Write what is held. Not on the event loop."""
         from core.rebuilding.her_build_writes import governed
+
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            pass
+        else:
+            raise RuntimeError("choice history must be saved by a worker")
 
         # Snapshot acquisition and replacement must stay in the same order
         # across own-time and foreground workers. Only the writers wait for I/O.

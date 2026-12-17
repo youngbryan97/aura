@@ -161,6 +161,12 @@ SANCTIONED_BLOCKING_LOCKS: dict[str, str] = {
         "waits for the disk. Changes made from async code go through "
         "asyncio.to_thread (her_objectives.py, bettering_herself.py)."
     ),
+    "agency.what_she_does_next.writer": (
+        "Orders one decision journal from snapshot through durable replacement "
+        "so the own-time and foreground workers cannot publish stale choices. "
+        "Readers use a separate state lock, released before writing. The save "
+        "entry point rejects a running event loop and both callers use workers."
+    ),
     "core.autonomy.research_history": (
         "The same commit step as audit_chain.lock, for the research cycle's "
         "hash-chained history: read the head, compute the record's digest "

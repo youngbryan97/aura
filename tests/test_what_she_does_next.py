@@ -188,6 +188,15 @@ def test_keep_before_the_first_choice_restores_the_existing_history(tmp_path):
     assert [one.id for one in _chooser(tmp_path).choices()] == [chosen.id]
 
 
+@pytest.mark.asyncio
+async def test_choice_journal_keeps_disk_writes_off_the_running_loop(tmp_path):
+    chooser = _chooser(tmp_path)
+    with pytest.raises(RuntimeError, match="saved by a worker"):
+        chooser.keep()
+    await asyncio.to_thread(chooser.keep)
+    assert (tmp_path / "c.json").is_file()
+
+
 def test_concurrent_saves_cannot_overwrite_newer_learning(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
