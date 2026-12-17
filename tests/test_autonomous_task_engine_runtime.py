@@ -837,6 +837,30 @@ async def test_a_task_needs_the_registered_operation_and_its_observed_inputs(mon
 
 
 @pytest.mark.asyncio
+async def test_registered_reads_keep_the_requested_dependency_in_an_executable_plan(monkeypatch):
+    from core.cognition import invoking_herself
+    from core.skills.http_request import HttpRequestSkill
+
+    name, form = HttpRequestSkill.name, HttpRequestSkill.input_model
+    registration = SimpleNamespace(name=name, enabled=True, skill_class=HttpRequestSkill,
+                                   input_model=form, schema_def=form.model_json_schema(), effect_scope="external_io")
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {name: registration})
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    goal = "Send a GET request to https://example.com/a. Then send a HEAD request to https://example.com/b."
+    plan = await engine._decompose_goal(goal, "registered-series", None)
+    first, second = plan.steps
+    assert first.tool == second.tool == name
+    assert first.args["url"] == "https://example.com/a" and second.args["url"] == "https://example.com/b"
+    assert second.depends_on == [first.step_id]
+    assert engine._verify_bound_operation(plan, first, first.args) == "read_only"
+    assert engine._verify_bound_operation(plan, second, second.args) == "read_only"
+
+    changed = goal.replace("HEAD", "DELETE")
+    held = await engine._decompose_goal(changed, "effects-in-series", None)
+    assert not held.steps and held.context["unbound_result"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("changed", ["arguments", "registration", "executor"])
 async def test_a_recovered_operation_rechecks_its_contract_before_dispatch(monkeypatch, changed):
     from core.cognition import invoking_herself

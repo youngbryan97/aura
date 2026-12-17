@@ -723,35 +723,54 @@ class _BuildsAPlanWithoutTheModel:
         return self._build_single_skill_fallback_plan(goal, plan_id, context)
 
     def _build_bound_operation_plan(self, goal: str, plan_id: str, context: dict[str, Any] | None) -> TaskPlan | None:
-        """Use a complete registered operation reading as a task step."""
+        """Compile complete registered clauses against current declared operation contracts."""
         from core.cognition.invoking_herself import discoverable_skills, share_registered_argument_schemas
-        from core.cognition.operation_requests import read_operations, registered_operation_contract
+        from core.cognition.operation_requests import operation_clauses, read_operations, registered_operation_contract
         from core.cognition.what_each_input_is import share_held_observations
 
         from .autonomous_task_engine import TaskPlan, TaskStep
 
         with share_registered_argument_schemas(), share_held_observations():
-            readings = read_operations(goal, discoverable_skills())
-        if not readings:
-            return None
+            catalog = dict(discoverable_skills())
+            clauses = operation_clauses(goal)
+            if clauses is not None and clauses.denied:
+                return None
+            parts = clauses.parts if clauses is not None else (goal,)
+            if len(parts) > self.MAX_STEPS:
+                groups = ()
+            else:
+                groups = tuple(read_operations(part, catalog) for part in parts)
+        if groups and any(not group for group in groups):
+            return None  # A typed result consumer may still bind through the chain planner.
+
         admitted = dict(context or {})
-        if len(readings) != 1:
-            return TaskPlan(plan_id, goal, [], "", context={**admitted, "unbound_result": "Which operation should run?"})
-        reading, = readings
-        if reading.arguments is None or reading.effect_scope is None or reading.pending is not None:
-            detail = reading.pending.question if reading.pending is not None else reading.gap
-            return TaskPlan(plan_id, goal, [], "", context={**admitted, "unbound_result": detail or
-                            "The registered operation still needs an observed input."})
-        if (reading.name in getattr(self, "_tool_registry", {})
-                or discoverable_skills().get(reading.name) is not reading.registration):
-            return TaskPlan(plan_id, goal, [], "", context={**admitted, "unbound_result":
-                            "The operation's registered implementation could not be established."})
-        try:
-            contract = registered_operation_contract(reading.name, reading.registration, reading.arguments, goal)
-        except (TypeError, ValueError):
-            return TaskPlan(plan_id, goal, [], "", context={**admitted, "unbound_result":
-                            "The operation inputs could not be retained for execution."})
-        step = TaskStep(f"{plan_id}_s0", f"Perform the observed {reading.operation} operation", reading.name,
-                        reading.arguments, "The registered operation returned verified evidence.",
-                        bound_operation_digest=contract.digest)
-        return TaskPlan(plan_id, goal, [step], "", context=admitted)
+
+        def open_plan(reason: str) -> TaskPlan:
+            return TaskPlan(plan_id, goal, [], "", context={**admitted, "unbound_result": reason})
+
+        if not groups:
+            return open_plan("This request exceeds the plan's operation limit.")
+        steps = []
+        current = discoverable_skills()
+        for index, group in enumerate(groups):
+            if len(group) != 1:
+                return open_plan("Which operation should run?")
+            reading, = group
+            if reading.arguments is None or reading.effect_scope is None or reading.pending is not None:
+                detail = reading.pending.question if reading.pending is not None else reading.gap
+                return open_plan(detail or "The registered operation still needs an observed input.")
+            if reading.name in self._tool_registry or current.get(reading.name) is not reading.registration:
+                return open_plan("The operation's registered implementation could not be established.")
+            try:
+                contract = registered_operation_contract(reading.name, reading.registration, reading.arguments, goal)
+            except (TypeError, ValueError):
+                return open_plan("The operation inputs could not be retained for execution.")
+            if len(groups) > 1 and contract.effect_scope not in {"read_only", "pure_compute"}:
+                return open_plan("This set includes an effect that needs its own operation.")
+            dependency = [steps[-1].step_id] if clauses is not None and index in clauses.ordered_after else []
+            steps.append(TaskStep(
+                f"{plan_id}_s{index}", f"Perform the observed {reading.operation} operation", reading.name,
+                reading.arguments, "The registered operation returned verified evidence.",
+                depends_on=dependency, bound_operation_digest=contract.digest,
+            ))
+        return TaskPlan(plan_id, goal, steps, "", context=admitted)
