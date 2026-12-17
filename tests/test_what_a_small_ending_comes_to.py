@@ -313,6 +313,24 @@ def test_compact_ending_restores_its_index_and_can_supply_a_played_move() -> Non
     assert Ending.from_bytes(blob[:-1]) is None
 
 
+def test_wide_distinct_address_uses_its_storage_budget_before_allocating() -> None:
+    import pytest
+
+    from core.agency.searching_by_kind import described
+
+    engine = pytest.importorskip("aura_board_search")
+    if not getattr(engine, "ENDGAME_WIDE_ADDRESS", False):
+        pytest.skip("the installed engine predates wide combinatorial addresses")
+    family = replace(CHESS, start={})
+    material = [(FIRST, "Q")] * 6
+    with pytest.raises(ValueError, match="too many situations"):
+        engine.work_out_ending(described(family), material, compact=True, distinct=True, copy_values=False)
+    values, listed, passes, complete, missing = engine.work_out_ending(
+        described(family), material, compact=True, distinct=True, copy_values=False, working_bytes=1,
+    )
+    assert not complete and not listed and not passes and not missing and memoryview(values).nbytes == 0
+
+
 def test_interrupted_compiled_ending_discards_a_legacy_partial_array():
     from core.agency.what_a_small_ending_comes_to import _worked_out_compiled
 

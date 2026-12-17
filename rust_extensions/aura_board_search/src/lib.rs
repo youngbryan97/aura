@@ -14,6 +14,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
@@ -6730,6 +6731,61 @@ impl DistinctEndingIndex {
         }
         Some(self.blocks[first] + 2 * rank + turn)
     }
+
+    fn choose_slots(&self, remaining: usize, wanted: usize, mut rank: usize, found: &mut [usize]) {
+        let mut start = 0;
+        for (index, count) in (1..=wanted).rev().enumerate() {
+            let mut low = start;
+            let mut high = remaining - count;
+            let total = self.choose[remaining - start][count];
+            while low < high {
+                let middle = low + (high - low).div_ceil(2);
+                if total - self.choose[remaining - middle][count] <= rank {
+                    low = middle;
+                } else {
+                    high = middle - 1;
+                }
+            }
+            rank -= total - self.choose[remaining - low][count];
+            found[index] = low;
+            start = low + 1;
+        }
+    }
+
+    fn raw_address(&self, layout: &CompactEndingIndex, slot: usize) -> usize {
+        let first = self.blocks.partition_point(|&at| at <= slot) - 1;
+        let mut ordinal = (slot - self.blocks[first]) / 2;
+        let mut ranks = [0; PIECES_AT_MOST];
+        let mut group = layout.pieces;
+        while group > layout.run_end[0] {
+            let start = (0..group).find(|&i| layout.run_end[i] == group).expect("a group start");
+            ranks[start] = ordinal % self.bases[start];
+            ordinal /= self.bases[start];
+            group = start;
+        }
+        let mut position = [0; PIECES_AT_MOST];
+        position[0] = first;
+        self.choose_slots(layout.squares - first - 1, group - 1, ordinal, &mut position[1..group]);
+        for at in &mut position[1..group] {
+            *at += first + 1;
+        }
+        let mut occupied = position;
+        while group < layout.pieces {
+            let end = layout.run_end[group];
+            self.choose_slots(layout.squares - group, end - group, ranks[group], &mut position[group..end]);
+            for at in &mut position[group..end] {
+                for &used in &occupied[..group] {
+                    if used <= *at {
+                        *at += 1;
+                    }
+                }
+            }
+            occupied[group..end].copy_from_slice(&position[group..end]);
+            occupied[..end].sort_unstable();
+            group = end;
+        }
+        2 * position[..layout.pieces].iter().fold(0, |address, &at| address * layout.squares + at) + slot % 2
+    }
 }
 
 impl CompactEndingIndex {
@@ -6807,14 +6863,14 @@ impl CompactEndingIndex {
 
 #[derive(Default)]
 struct RetrogradeBatch {
-    settled: Vec<(u32, i16)>,
+    settled: Vec<(usize, i16)>,
     missing: usize,
     waiting: bool,
     expired: bool,
 }
 
 fn next_open_batch(
-    open: &[u64], cursor: &mut usize, limit: usize, slots: &mut Vec<u32>, to_raw: impl Fn(usize) -> usize,
+    open: &[u64], cursor: &mut usize, limit: usize, slots: &mut Vec<usize>, to_raw: impl Fn(usize) -> usize,
 ) {
     slots.clear();
     while *cursor < open.len() * 64 && slots.len() < limit {
@@ -6824,7 +6880,7 @@ fn next_open_batch(
             *cursor = (word + 1) * 64;
         } else {
             let slot = word * 64 + available.trailing_zeros() as usize;
-            slots.push(to_raw(slot) as u32);
+            slots.push(to_raw(slot));
             *cursor = slot + 1;
         }
     }
@@ -6971,6 +7027,7 @@ fn unmoved_home_row(g: &Game, side: usize, kind: usize) -> Option<i32> {
 
 fn worked_back(
     g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize, compact: bool, distinct: bool,
+    working_bytes: Option<usize>,
 ) -> WorkedBack {
     let started = Instant::now();
     let n = kinds.len();
@@ -7066,26 +7123,47 @@ fn worked_back(
     // sorted square of that image is at least as early. Skip the entire
     // address prefix, including every choice of the remaining pieces.
     let mut layout = CompactEndingIndex::new(squares, n, run_end, &images);
+    if distinct {
+        layout.distinct = Some(DistinctEndingIndex::new(&layout));
+    }
     let first_allowed: Vec<_> = layout.prefixes.iter().map(Option::is_some).collect();
     // Keep the suffix blocks of admitted prefixes during the solve. A lookup
     // outside those blocks uses an equivalent occupied placement.
     let span = layout.span;
     let stored_first: Vec<_> = (0..squares).filter(|&first| first_allowed[first]).collect();
-    let stored = |raw: usize| layout.prefixes[raw / span].map(|start| start + raw % span);
-    let raw = |slot: usize| stored_first[slot / span] * span + slot % span;
+    let geometric_index = |raw: usize| layout.prefixes[raw / span].map(|start| start + raw % span);
+    let stored = |raw: usize| {
+        let open_index = geometric_index(raw)?;
+        if !distinct {
+            return Some(open_index);
+        }
+        let mut placement = [0; PIECES_AT_MOST];
+        decode(raw / 2, &mut placement);
+        layout.at_position(&placement[..n], raw % 2)
+    };
+    let raw = |slot: usize| {
+        layout.distinct.as_ref().map_or_else(|| stored_first[slot / span] * span + slot % span,
+                                             |index| index.raw_address(&layout, slot))
+    };
     let first_frame: Vec<_> = (0..squares).map(|first| images.iter()
         .filter(|look| look.sides.is_none() && first_allowed[look.to[first]])
         .min_by_key(|look| look.to[first])).collect();
     let equivalent = |at: &[usize; PIECES_AT_MOST], turn: usize| {
-        stored(encode(at) * 2 + turn)
+        (if distinct { layout.at_position(&at[..n], turn) } else { stored(encode(at) * 2 + turn) })
             .or_else(|| first_frame[at[0]].and_then(|look| stored(image(at, turn, look))))
             .or_else(|| images.iter().find_map(|look| stored(image(at, turn, look))))
     };
     // Values are from the side to move's view while working. The magnitude
     // records the proving pass. An open position and a terminal draw both
     // prevent a forced loss, so they can share zero.
-    let mut value = vec![NEVER_LISTED; layout.stored_slots()];
-    let mut open = vec![0u64; value.len().div_ceil(64)];
+    let slots = layout.stored_slots();
+    let bitmap_words = slots.div_ceil(64);
+    let bytes_needed = slots.saturating_mul(size_of::<i16>()).saturating_add(bitmap_words * size_of::<u64>());
+    if working_bytes.is_some_and(|limit| limit < bytes_needed) {
+        return WorkedBack { values: vec![], compact_index: None, listed: 0, passes: 0, complete: false, missing: 0 };
+    }
+    let mut value = vec![NEVER_LISTED; slots];
+    let mut open = vec![0u64; bitmap_words];
     let placements = PlacementRows {
         group_start: &run_start[..n],
         first_allowed: &first_allowed,
@@ -7142,17 +7220,16 @@ fn worked_back(
             }
         }
     }
-    let evaluate = |slots: &[u32], values: &[i16], pass: u16| {
+    let evaluate = |slots: &[usize], values: &[i16], pass: u16| {
         let (mut board, mut place) = (b.clone(), place.clone());
         let mut at = [0usize; PIECES_AT_MOST];
         let mut legal = Vec::new();
         let mut result = RetrogradeBatch::default();
-        for (checked, &slot) in slots.iter().enumerate() {
+        for (checked, &idx) in slots.iter().enumerate() {
             if checked % 1024 == 0 && started.elapsed().as_secs_f64() > seconds {
                 result.expired = true;
                 break;
             }
-            let idx = slot as usize;
             decode(idx / 2, &mut at);
             let turn = idx % 2;
             let occupied = place(&mut board, &at, turn);
@@ -7213,7 +7290,7 @@ fn worked_back(
             } else {
                 continue;
             };
-            result.settled.push((slot, worth));
+            result.settled.push((idx, worth));
         }
         result
     };
@@ -7258,8 +7335,7 @@ fn worked_back(
                 }
                 waiting |= result.waiting;
                 changed |= !result.settled.is_empty();
-                for (slot, worth) in result.settled {
-                    let idx = slot as usize;
+                for (idx, worth) in result.settled {
                     let active = stored(idx).expect("a settled placement has an admitted address");
                     open[active / 64] &= !(1u64 << (active % 64));
                     decode(idx / 2, &mut at);
@@ -7279,33 +7355,6 @@ fn worked_back(
         return WorkedBack { values: vec![], compact_index: None, listed, passes: pass as u32, complete: false, missing };
     }
     if compact {
-        if distinct {
-            let placements = PlacementRows {
-                group_start: &run_start[..n], first_allowed: &first_allowed,
-                occupied: vec![false; squares], placed: [0; PIECES_AT_MOST],
-                next_slot: [0; PIECES_AT_MOST], depth: 0,
-            };
-            let mut filled = 0;
-            // The enumerator visits ordered, disjoint placements in their
-            // address order. Each output pair starts at or before its input.
-            for placement in placements {
-                if filled % 2048 == 0 && started.elapsed().as_secs_f64() > seconds {
-                    return WorkedBack { values: vec![], compact_index: None, listed, passes: pass as u32,
-                                        complete: false, missing };
-                }
-                let input = stored(encode(&placement) * 2).expect("an admitted prefix");
-                value.copy_within(input..input + 2, filled);
-                filled += 2;
-            }
-            let index = DistinctEndingIndex::new(&layout);
-            if index.slots != filled {
-                return WorkedBack { values: vec![], compact_index: None, listed, passes: pass as u32,
-                                    complete: false, missing: missing + 1 };
-            }
-            value.truncate(filled);
-            value.shrink_to_fit();
-            layout.distinct = Some(index);
-        }
         return WorkedBack { values: value, compact_index: Some(layout), listed, passes: pass as u32,
                             complete, missing };
     }
@@ -7396,13 +7445,13 @@ impl EndingValueBuffer {
     }
 }
 
-fn ending_scope(description: &str, pieces: Vec<(usize, String)>) -> PyResult<(Game, Vec<(usize, usize)>)> {
+fn ending_scope(description: &str, pieces: Vec<(usize, String)>, wide: bool) -> PyResult<(Game, Vec<(usize, usize)>)> {
     let f: FamilyD = serde_json::from_str(description).map_err(|e| PyValueError::new_err(format!("description: {e}")))?;
     let squares = usize::try_from(f.rows).ok().and_then(|rows| {
         usize::try_from(f.columns).ok().and_then(|cols| rows.checked_mul(cols))
     }).filter(|&size| size > 0).ok_or_else(|| PyValueError::new_err("ending dimensions must be positive"))?;
     if pieces.is_empty() || pieces.len() > PIECES_AT_MOST || squares.checked_pow(pieces.len() as u32)
-        .is_none_or(|room| room > (1usize << 31)) {
+        .is_none_or(|room| room > if wide { usize::MAX / 2 } else { 1usize << 31 }) {
         return Err(PyValueError::new_err("too many situations to list"));
     }
     let mut kinds = Vec::with_capacity(pieces.len());
@@ -7423,7 +7472,7 @@ fn ending_scope(description: &str, pieces: Vec<(usize, String)>) -> PyResult<(Ga
 fn restore_compact_ending(
     description: &str, pieces: Vec<(usize, String)>, raw: &Bound<'_, PyBytes>, distinct: bool,
 ) -> PyResult<EndingValueBuffer> {
-    let (g, kinds) = ending_scope(description, pieces)?;
+    let (g, kinds) = ending_scope(description, pieces, distinct)?;
     let n = kinds.len();
     let mut run_end = [0; PIECES_AT_MOST];
     for i in (0..n).rev() {
@@ -7459,11 +7508,11 @@ fn restore_compact_ending(
 /// value_at or dense_range. Only compact reads distinguish a draw from an unlisted address.
 #[pyfunction]
 #[pyo3(signature = (description, pieces, endings="", seconds=3600.0, workers=1, copy_values=true, compact=false,
-                    distinct=false))]
+                    distinct=false, working_bytes=None))]
 fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String)>, endings: &str, seconds: f64,
-                   workers: usize, copy_values: bool, compact: bool, distinct: bool)
+                   workers: usize, copy_values: bool, compact: bool, distinct: bool, working_bytes: Option<usize>)
                    -> PyResult<(PyObject, usize, u32, bool, usize)> {
-    let (mut g, kinds) = ending_scope(description, pieces)?;
+    let (mut g, kinds) = ending_scope(description, pieces, distinct && working_bytes.is_some())?;
     if !endings.is_empty() {
         g.endings = ENDINGS.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap().get(endings).cloned();
         g.endings_most = g.endings.as_ref().map_or(0, |e| e.iter().map(|x| x.pieces.len()).max().unwrap_or(0));
@@ -7483,7 +7532,7 @@ fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String
     if seconds == 0.0 {
         return Ok((PyBytes::new_bound(py, &[]).into_any().unbind(), 0, 0, false, 0));
     }
-    let mut worked = py.allow_threads(|| worked_back(&g, &kinds, seconds, workers, compact, distinct));
+    let mut worked = py.allow_threads(|| worked_back(&g, &kinds, seconds, workers, compact, distinct, working_bytes));
     let payload = if copy_values {
         PyBytes::new_bound_with(py, 2 * worked.values.len(), |buffer| {
             for (row, value) in buffer.chunks_exact_mut(2).zip(worked.values) {
@@ -7522,6 +7571,7 @@ fn aura_board_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ENDGAME_DIRECTIONAL_ORIGINS", true)?;
     m.add("ENDGAME_PARALLEL", true)?;
     m.add("ENDGAME_NATIVE_VALUES", true)?;
+    m.add("ENDGAME_WIDE_ADDRESS", true)?;
     m.add_function(wrap_pyfunction!(work_out_ending, m)?)?;
     m.add_function(wrap_pyfunction!(restore_compact_ending, m)?)?;
     m.add_function(wrap_pyfunction!(beyond_counts, m)?)?;

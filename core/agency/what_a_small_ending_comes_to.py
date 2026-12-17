@@ -162,8 +162,6 @@ class Ending:
                     or head.get("packed") not in (None, "lzma")):
                 return None
             capacity = (rows * columns) ** len(pieces) * 4
-            if capacity > 1 << 33:
-                return None
             description = head.get("compact_rules")
             compact_schema = head.get("compact_schema")
             if description is not None:
@@ -178,6 +176,8 @@ class Ending:
                 if type(stored) is not int or not 0 < stored <= capacity:
                     return None
                 capacity = stored
+            if capacity > 1 << 33:
+                return None
             body = data[4 + size:]
             # Kept before it was packed, an ending's values stand as they are.
             if head.get("packed") == "lzma":
@@ -246,13 +246,15 @@ def seen_from_the_other_side(ending: Ending) -> Ending:
 
 def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], seconds: float | None,
                          held: dict[tuple, Ending], *, workers: int = 1,
-                         compact: bool = False, distinct: bool = False) -> Ending | None:
+                         compact: bool = False, distinct: bool = False,
+                         working_bytes: int | None = None) -> Ending | None:
     """The ending worked out by the compiled working-out, after every ending it leads into; None where any of them
     could not be."""
     from core.agency.searching_by_kind import described
 
     rows, columns = family.rows, family.columns
-    if (rows * columns) ** len(pieces) * 2 > 1 << 31:
+    wide = distinct and working_bytes is not None and getattr(engine, "ENDGAME_WIDE_ADDRESS", False)
+    if (rows * columns) ** len(pieces) * 2 > 1 << 31 and not wide:
         return None
     deadline = None if seconds is None else time.monotonic() + seconds
 
@@ -267,7 +269,8 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
     for into in leads_into:
         available = remaining()
         if available == 0 or not an_ending_worked_out(family, into, seconds=available, held=held,
-                                                      workers=workers, compact=compact, distinct=distinct).complete:
+                                                      workers=workers, compact=compact, distinct=distinct,
+                                                      working_bytes=working_bytes).complete:
             return incomplete()
     available = remaining()
     if available == 0:
@@ -292,6 +295,8 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
             options["compact"] = True
             if distinct and hasattr(engine.EndingValueBuffer, "compact_schema"):
                 options["distinct"] = True
+        if working_bytes is not None and getattr(engine, "ENDGAME_WIDE_ADDRESS", False):
+            options["working_bytes"] = working_bytes
         if workers > 1 and getattr(engine, "ENDGAME_PARALLEL", False):
             options["workers"] = workers
         values, listed, passes, complete, missing = engine.work_out_ending(
@@ -326,7 +331,8 @@ def _stands(ending: Ending | None, family: Any) -> Ending | None:
 
 def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: float | None = None,
                          held: dict[tuple, Ending] | None = None, workers: int = 1,
-                         compact: bool = False, distinct: bool = False) -> Ending:
+                         compact: bool = False, distinct: bool = False,
+                         working_bytes: int | None = None) -> Ending:
     """Every placement of ``pieces`` (side, kind) under ``family``, with every ending a move from them leads into,
     worked out back from the ends.
 
@@ -342,6 +348,8 @@ def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: flo
 
     if type(workers) is not int or not 1 <= workers <= 8:
         raise ValueError("an ending may use between one and eight workers")
+    if working_bytes is not None and (type(working_bytes) is not int or working_bytes < 1):
+        raise ValueError("an ending needs a positive working-storage budget")
     pieces = tuple(sorted(pieces))
     held = {} if held is None else held
     if (here := _stands(held.get(pieces), family)) is not None:
@@ -365,11 +373,11 @@ def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: flo
     if (engine is not None and not _needs_passing_state(family, pieces) and hasattr(engine, "work_out_ending")
             and (not homes or getattr(engine, "ENDGAME_DIRECTIONAL_ORIGINS", False))):
         solved = _worked_out_compiled(engine, family, pieces, seconds, held, workers=workers,
-                                      compact=compact or distinct, distinct=distinct)
+                                      compact=compact or distinct, distinct=distinct, working_bytes=working_bytes)
         if solved is not None:
             held[pieces] = solved
             return solved
-    solved = _an_ending_worked_out_by_listing(family, pieces, seconds=seconds)
+    solved = _an_ending_worked_out_by_listing(family, pieces, seconds=seconds, working_bytes=working_bytes)
     held[pieces] = solved
     return solved
 
@@ -388,7 +396,8 @@ def _ending_home_rows(family: Any, pieces: tuple[Piece, ...]) -> dict[Piece, int
     return {piece: ranks[piece] for piece in pieces if piece in ranks}
 
 
-def _an_ending_worked_out_by_listing(family: Any, pieces: tuple[Piece, ...], *, seconds: float | None = None) -> Ending:
+def _an_ending_worked_out_by_listing(family: Any, pieces: tuple[Piece, ...], *, seconds: float | None = None,
+                                    working_bytes: int | None = None) -> Ending:
     """Every placement of ``pieces`` (side, kind) under ``family``, with every ending a move from them leads into,
     worked out back from the ends by listing every situation by name with every move between them."""
     from core.agency.pieces_by_their_kind import (
@@ -406,6 +415,12 @@ def _an_ending_worked_out_by_listing(family: Any, pieces: tuple[Piece, ...], *, 
     rows, columns = family.rows, family.columns
     squares = rows * columns
     pieces = tuple(sorted(pieces))
+    room = squares ** len(pieces) * 2
+    rules = rules_of_the_ending(family, pieces)
+    if room * 2 > (working_bytes if working_bytes is not None else 128 * 1024**2):
+        return Ending(pieces, rows, columns, rules, np.empty(0, dtype=np.int16))
+    started = time.monotonic()
+    timed_out = False
     every = [(r, c) for r in range(rows) for c in range(columns)]
     groups = tuple(len(list(alike)) for _piece, alike in itertools.groupby(pieces))
     legal_of: dict[int, list] = {}
@@ -413,7 +428,11 @@ def _an_ending_worked_out_by_listing(family: Any, pieces: tuple[Piece, ...], *, 
     placement_rules = replace(family, count_to_draw=0, repeats_to_draw=0)
 
     def starts() -> Iterator[Position]:
-        for placed in distinct_placements(tuple(range(squares)), groups):
+        nonlocal timed_out
+        for index, placed in enumerate(distinct_placements(tuple(range(squares)), groups)):
+            if index % 1024 == 0 and seconds is not None and time.monotonic() - started >= seconds:
+                timed_out = True
+                return
             cells = {every[at]: piece for at, piece in zip(placed, pieces, strict=True)}
             if any((row < homes[piece] if piece[0] == FIRST else row > homes[piece])
                    for (row, _), piece in cells.items() if piece in homes):
@@ -430,7 +449,6 @@ def _an_ending_worked_out_by_listing(family: Any, pieces: tuple[Piece, ...], *, 
 
     # Each situation named by one number: which ending, then where in it. No ending a move leads into has more
     # pieces than this one, so each fits in the room this one takes.
-    room = squares ** len(pieces) * 2
     endings: dict[tuple, int] = {pieces: 0}
 
     def name_of(position: Any) -> tuple[int, frozenset, tuple | None]:
@@ -455,15 +473,15 @@ def _an_ending_worked_out_by_listing(family: Any, pieces: tuple[Piece, ...], *, 
 
     worked = worked_out(starts(), next_of, end_of, lambda p: HERS if p.turn == FIRST else AGAINST,
                         name_of=name_of, most=min(room * 4, 1_000_000), seconds=seconds, keep=False)
-    if not worked.complete:
+    if timed_out or not worked.complete:
         logger.info("ending %s still open after listing %d positions", pieces, len(worked))
-        return Ending(pieces, rows, columns, rules_of_the_ending(family, pieces), np.empty(0, dtype=np.int16))
+        return Ending(pieces, rows, columns, rules, np.empty(0, dtype=np.int16))
     values = np.zeros(room, dtype=np.int16)
     for (name, _unmoved, passable), index in worked.names.items():
         if name < room and passable is None:
             forced = int(worked.forced[index])
             values[name] = forced * (int(worked.turns[index]) + 1) if forced else 0
-    solved = Ending(pieces=pieces, rows=rows, columns=columns, rules=rules_of_the_ending(family, pieces),
+    solved = Ending(pieces=pieces, rows=rows, columns=columns, rules=rules,
                     values=values, complete=True)
     logger.info("worked out the ending %s to the end: %d situations listed", pieces, len(worked))
     return solved
