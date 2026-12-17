@@ -4052,13 +4052,11 @@ impl<'a> Searcher<'a> {
     /// many plies, scored as one found by looking, or nought where neither side can force one. None where no ending
     /// held has these pieces.
     fn known_ending(&self, ply: usize) -> Option<i32> {
-        let held = self.g.endings.as_ref()?;
         let g = self.g;
-        if self.b.standing > g.endings_most || self.b.standing > 8 || self.b.passable.is_some() {
+        g.endings.as_ref()?;
+        if self.b.standing > g.endings_most || self.b.standing > PIECES_AT_MOST || self.b.passable.is_some() {
             return None;
         }
-        let mut here = [(0usize, 0usize, 0usize); 8];
-        let mut n = 0;
         for &sq in &g.on_board {
             let c = self.b.cells[sq];
             if c != EMPTY {
@@ -4079,64 +4077,40 @@ impl<'a> Searcher<'a> {
                         return None;
                     }
                 }
-                let (r, col) = g.rc(sq);
-                here[n] = (side_of(c), kind_of(c), (r * g.cols + col) as usize);
-                n += 1;
             }
         }
-        'endings: for e in held.iter() {
-            if e.pieces.len() != n {
-                continue;
-            }
-            let mut index = 0usize;
-            let mut i = 0;
-            while i < n {
-                let piece = e.pieces[i];
-                let alike = e.pieces[i..].iter().take_while(|p| **p == piece).count();
-                let mut at: Vec<usize> = here[..n].iter().filter(|h| (h.0, h.1) == piece).map(|h| h.2).collect();
-                if at.len() != alike {
-                    continue 'endings;
-                }
-                at.sort_unstable();
-                for sq in at {
-                    index = index * e.squares + sq;
-                }
-                i += alike;
-            }
-            let v = e.value_at(index * 2 + self.b.turn)?;
-            if v == 0 {
-                return Some(0);
-            }
-            let distance = v.unsigned_abs() as i32 - 1;
-            if distance > 0 && g.count_to_draw > 0
-                && self.b.count.saturating_add(distance - 1) >= g.count_to_draw
-            {
+        let v = held_value(g, &self.b)?;
+        if v == 0 {
+            return Some(0);
+        }
+        let distance = v.unsigned_abs() as i32 - 1;
+        if distance > 0 && g.count_to_draw > 0
+            && self.b.count.saturating_add(distance - 1) >= g.count_to_draw
+        {
+            return None;
+        }
+        if distance > 0 && g.repeats_to_draw > 0 {
+            let threshold = (g.repeats_to_draw - 1) as usize;
+            if threshold == 0 {
                 return None;
             }
-            if distance > 0 && g.repeats_to_draw > 0 {
-                let threshold = (g.repeats_to_draw - 1) as usize;
-                if threshold == 0 {
-                    return None;
-                }
-                let history = &self.b.history[self.b.history.len().saturating_sub(self.b.count as usize)..];
-                if history.len() >= threshold {
-                    // The winning policy strictly decreases distance. Only repetition
-                    // against the history already on the board can draw that line.
-                    let mut occurrences = HashMap::new();
-                    for &position in history {
-                        if (distance > 1 || position == self.b.hash)
-                            && *occurrences.entry(position).and_modify(|count| *count += 1).or_insert(1) >= threshold
-                        {
-                            return None;
-                        }
+            let history = &self.b.history[self.b.history.len().saturating_sub(self.b.count as usize)..];
+            if history.len() >= threshold {
+                // The winning policy strictly decreases distance. Only repetition
+                // against the history already on the board can draw that line.
+                let mut occurrences = HashMap::new();
+                for &position in history {
+                    if (distance > 1 || position == self.b.hash)
+                        && *occurrences.entry(position).and_modify(|count| *count += 1).or_insert(1) >= threshold
+                    {
+                        return None;
                     }
                 }
             }
-            let plies = distance + ply as i32;
-            let winner = if v > 0 { 0 } else { 1 };
-            return Some(if winner == self.b.turn { MATE - plies } else { -(MATE - plies) });
         }
-        None
+        let plies = distance + ply as i32;
+        let winner = if v > 0 { 0 } else { 1 };
+        Some(if winner == self.b.turn { MATE - plies } else { -(MATE - plies) })
     }
 
     /// What taking with ``m`` comes to once both sides have taken back on its square while it pays them, each with
@@ -6652,25 +6626,7 @@ fn held_value(g: &Game, b: &Board) -> Option<i16> {
     if g.lines.is_some() {
         // The occupancy masks already index the compact board. Use their
         // counts and ordered set bits to name the capture's destination.
-        'tables: for ending in held.iter().filter(|ending| ending.pieces.len() == b.standing) {
-            let mut index = 0usize;
-            let mut at = 0usize;
-            while at < ending.pieces.len() {
-                let piece = ending.pieces[at];
-                let alike = ending.pieces[at..].iter().take_while(|p| **p == piece).count();
-                let mut mask = b.occ_code[code(piece.1, piece.0) as usize];
-                if mask.count_ones() as usize != alike {
-                    continue 'tables;
-                }
-                while mask != 0 {
-                    index = index * ending.squares + mask.trailing_zeros() as usize;
-                    mask &= mask - 1;
-                }
-                at += alike;
-            }
-            return ending.value_at(index * 2 + b.turn);
-        }
-        return None;
+        return ending_value_by_masks(held, b.standing, b.turn, |code| b.occ_code[code]);
     }
     let mut pieces = [(0usize, 0usize, 0usize); PIECES_AT_MOST];
     let mut count = 0;
@@ -6710,6 +6666,50 @@ fn held_value(g: &Game, b: &Board) -> Option<i16> {
         return e.value_at(index * 2 + b.turn);
     }
     None
+}
+
+fn ending_value_by_masks(
+    held: &[EndingHeld], standing: usize, turn: usize, occupancy: impl Fn(usize) -> u64,
+) -> Option<i16> {
+    'tables: for ending in held.iter().filter(|ending| ending.pieces.len() == standing) {
+        let mut index = 0usize;
+        let mut at = 0usize;
+        while at < ending.pieces.len() {
+            let piece = ending.pieces[at];
+            let alike = ending.pieces[at..].iter().take_while(|p| **p == piece).count();
+            let mut mask = occupancy(code(piece.1, piece.0) as usize);
+            if mask.count_ones() as usize != alike {
+                continue 'tables;
+            }
+            while mask != 0 {
+                index = index * ending.squares + mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+            }
+            at += alike;
+        }
+        return ending.value_at(index * 2 + turn);
+    }
+    None
+}
+
+fn held_after_simple_capture(g: &Game, board: &Board, m: Move) -> Option<i16> {
+    let held = g.endings.as_ref()?;
+    let from = m.from as usize;
+    let to = m.to as usize;
+    let taking = board.cells[from] as usize;
+    let taken = board.cells[to] as usize;
+    let from_bit = 1u64 << g.place[from];
+    let to_bit = 1u64 << g.place[to];
+    ending_value_by_masks(held, board.standing - 1, 1 - board.turn, |code| {
+        let mask = board.occ_code[code];
+        if code == taking {
+            (mask & !from_bit) | to_bit
+        } else if code == taken {
+            mask & !to_bit
+        } else {
+            mask
+        }
+    })
 }
 
 struct WorkedBack {
@@ -7358,9 +7358,16 @@ fn worked_back(
                     // this pass has magnitude pass + 1 and cannot influence the pass.
                     (v.unsigned_abs() <= pass).then_some(v)
                 } else {
-                    let u = board.make(g, m);
-                    let held = held_value(g, &board);
-                    board.unmake(g, u);
+                    let held = if g.lines.is_some() && m.taken_at == m.to && m.becomes == 0 && m.partner_from == NONE
+                        && m.n_more == 0
+                    {
+                        held_after_simple_capture(g, &board, m)
+                    } else {
+                        let u = board.make(g, m);
+                        let found = held_value(g, &board);
+                        board.unmake(g, u);
+                        found
+                    };
                     match held {
                         None => {
                             result.missing += 1;
@@ -7382,6 +7389,12 @@ fn worked_back(
                     Some(cv) if cv < 0 => best_win = best_win.min(cv.unsigned_abs() as i32),
                     Some(cv) if cv > 0 => worst = worst.max(cv as i32),
                     _ => all_lost = false,
+                }
+                // The first pass checked every successor of every open
+                // placement. A shorter win would already have removed
+                // this placement from the frontier.
+                if pass > 1 && best_win == pass as i32 {
+                    break;
                 }
             }
             let worth = if best_win != i32::MAX {
@@ -7449,7 +7462,7 @@ fn worked_back(
                 }
             }
         }
-        if !changed && !waiting {
+        if missing > 0 || (!changed && !waiting) {
             break;
         }
     }

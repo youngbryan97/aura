@@ -4029,6 +4029,20 @@ advances from completed tiers and prioritizes positions observed in play
 or retained as search gaps. An exhausted attempt leaves a class open
 and allows other candidates to proceed.
 
+King and three queens against king and knight remains open. Its guarded
+retry authenticated four dense dependencies and reopened three indexed
+dependencies. It reached the 4,200-second limit with 6.04 GB peak process
+RSS and produced no table for the target class.
+
+Foreground play and retrograde search share the same table address code.
+On boards with occupancy masks, a simple capture projects the changed
+bits into its dependency lookup. After the first pass has checked all
+outgoing edges, a position can settle as soon as it reaches a winning child
+at the current distance. On the 5×5 three-queens-versus-knight test, both
+runs counted 15,538,192 legal placements, completed 19 passes and produced
+the same table hash. Elapsed times were 2.628 and 2.644 seconds. This pair
+did not establish a speed gain.
+
 For symbolic state spaces, guarded affine transitions can test a joint
 relationship between several relative coordinates. Pullback under each move
 retains exactly the observations needed to decide those guards. In the
