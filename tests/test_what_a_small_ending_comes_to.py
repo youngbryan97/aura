@@ -331,6 +331,44 @@ def test_wide_distinct_address_uses_its_storage_budget_before_allocating() -> No
     assert not complete and not listed and not passes and not missing and memoryview(values).nbytes == 0
 
 
+def test_a_paged_capture_table_rechecks_data_before_using_it(tmp_path) -> None:
+    from hashlib import sha256
+
+    import pytest
+
+    from core.agency.searching_by_kind import described
+
+    engine = pytest.importorskip("aura_board_search")
+    if not hasattr(engine, "paged_ending"):
+        pytest.skip("the installed engine predates paged ending dependencies")
+    description = described(SMALL)
+    material = [(FIRST, "K"), (SECOND, "K")]
+    lower, _, _, complete, missing = engine.work_out_ending(description, material)
+    assert complete and not missing and len(lower) < engine.ENDING_PAGE_BYTES
+    file = tmp_path / "ending.i16"
+    file.write_bytes(lower)
+    hashes = [sha256(lower).digest()]
+    with file.open("rb") as source:
+        checked = engine.paged_ending(description, material, source.fileno(), hashes)
+        unread = engine.paged_ending(description, material, source.fileno(), hashes)
+    assert checked.value_at(2 * 15) == 0
+    key = "paged-capture-dependency-test"
+    goal = list(HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL)
+    expected = an_ending_worked_out(SMALL, tuple(goal)).values.tobytes()
+    try:
+        assert engine.hold_endings(description, key, [(material, 4, 4, checked)]) == 1
+        values, _, _, complete, missing = engine.work_out_ending(description, goal, key, seconds=10)
+        assert complete and not missing and values == expected
+        with file.open("r+b") as changed:
+            changed.write(b"\x01")
+        assert unread.value_at(2 * 15) is None
+        assert engine.hold_endings(description, key, [(material, 4, 4, unread)]) == 1
+        values, _, _, complete, missing = engine.work_out_ending(description, goal, key, seconds=10)
+        assert not complete and missing and not values
+    finally:
+        assert engine.release_endings(key)
+
+
 def test_interrupted_compiled_ending_discards_a_legacy_partial_array():
     from core.agency.what_a_small_ending_comes_to import _worked_out_compiled
 

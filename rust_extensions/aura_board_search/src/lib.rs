@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 mod a_layer_fitted;
+mod ending_pages;
 mod room;
 
 const EMPTY: u8 = 0;
@@ -1108,8 +1109,22 @@ struct Game {
 struct EndingHeld {
     pieces: Vec<(usize, usize)>,
     squares: usize,
-    values: Arc<Vec<i16>>,
+    values: EndingStorage,
     compact_index: Option<Arc<CompactEndingIndex>>,
+}
+
+enum EndingStorage {
+    Memory(Arc<Vec<i16>>),
+    Disk(Arc<ending_pages::EndingPages>),
+}
+
+impl EndingHeld {
+    fn value_at(&self, address: usize) -> Option<i16> {
+        match &self.values {
+            EndingStorage::Memory(values) => lookup_ending_value(values, self.compact_index.as_deref(), address),
+            EndingStorage::Disk(file) => file.get(address),
+        }
+    }
 }
 
 fn lookup_ending_value(values: &[i16], layout: Option<&CompactEndingIndex>, address: usize) -> Option<i16> {
@@ -4053,7 +4068,7 @@ impl<'a> Searcher<'a> {
                 }
                 i += alike;
             }
-            let v = lookup_ending_value(&e.values, e.compact_index.as_deref(), index * 2 + self.b.turn)?;
+            let v = e.value_at(index * 2 + self.b.turn)?;
             if v == 0 {
                 return Some(0);
             }
@@ -6143,19 +6158,25 @@ fn hold_endings(
             kinds.push((side, k));
         }
         let data = bytes.bind(py);
-        let (values, compact_index) = if let Ok(native) = data.extract::<PyRef<'_, EndingValueBuffer>>() {
+        let (values, length, compact_index) = if let Ok(native) = data.extract::<PyRef<'_, EndingValueBuffer>>() {
             if native.compact_index.is_some() && (native.description != description || native.kinds != kinds) {
                 return Err(PyValueError::new_err("the compact ending belongs to a different rule scope"));
             }
-            (Arc::clone(&native.values), native.compact_index.clone())
+            (EndingStorage::Memory(Arc::clone(&native.values)), native.values.len(), native.compact_index.clone())
+        } else if let Ok(paged) = data.extract::<PyRef<'_, EndingPagedBuffer>>() {
+            if paged.description != description || paged.kinds != kinds {
+                return Err(PyValueError::new_err("the paged ending belongs to a different rule scope"));
+            }
+            (EndingStorage::Disk(Arc::clone(&paged.values)), paged.values.slots(), None)
         } else {
             let raw = data.downcast::<PyBytes>()?.as_bytes();
             if raw.len() % 2 != 0 {
                 return Err(PyValueError::new_err("an ending value needs two bytes"));
             }
-            (Arc::new(raw.chunks_exact(2).map(|b| i16::from_ne_bytes([b[0], b[1]])).collect()), None)
+            let values = raw.chunks_exact(2).map(|b| i16::from_ne_bytes([b[0], b[1]])).collect();
+            (EndingStorage::Memory(Arc::new(values)), raw.len() / 2, None)
         };
-        if compact_index.is_none() && values.len() != slots {
+        if compact_index.is_none() && length != slots {
             return Err(PyValueError::new_err("ending values do not cover the supplied material and board"));
         }
         held.push(EndingHeld { pieces: kinds, squares, values, compact_index });
@@ -6595,7 +6616,7 @@ fn held_value(g: &Game, b: &Board) -> Option<i16> {
                 }
                 at += alike;
             }
-            return lookup_ending_value(&ending.values, ending.compact_index.as_deref(), index * 2 + b.turn);
+            return ending.value_at(index * 2 + b.turn);
         }
         return None;
     }
@@ -6634,7 +6655,7 @@ fn held_value(g: &Game, b: &Board) -> Option<i16> {
             }
             i += alike;
         }
-        return lookup_ending_value(&e.values, e.compact_index.as_deref(), index * 2 + b.turn);
+        return e.value_at(index * 2 + b.turn);
     }
     None
 }
@@ -7395,6 +7416,37 @@ struct EndingValueBuffer {
     kinds: Vec<(usize, usize)>,
 }
 
+#[pyclass(frozen)]
+struct EndingPagedBuffer {
+    description: String,
+    kinds: Vec<(usize, usize)>,
+    values: Arc<ending_pages::EndingPages>,
+}
+
+#[pymethods]
+impl EndingPagedBuffer {
+    fn value_at(&self, py: Python<'_>, address: usize) -> Option<i16> {
+        py.allow_threads(|| self.values.get(address))
+    }
+}
+
+/// Install a dense reference artifact from an open descriptor and its committed page digests.
+#[pyfunction]
+fn paged_ending(
+    description: &str, pieces: Vec<(usize, String)>, descriptor: i32, hashes: Vec<Vec<u8>>,
+) -> PyResult<EndingPagedBuffer> {
+    let (g, kinds) = ending_scope(description, pieces, true)?;
+    let squares = (g.rows * g.cols) as usize;
+    let length = squares.pow(kinds.len() as u32).checked_mul(4)
+        .ok_or_else(|| PyValueError::new_err("the dense artifact exceeds the addressable length"))?;
+    let pages = hashes.into_iter().map(|digest| {
+        digest.try_into().map_err(|_| PyValueError::new_err("an ending page requires a SHA-256 digest"))
+    }).collect::<PyResult<Vec<[u8; 32]>>>()?;
+    let values = ending_pages::EndingPages::open(descriptor, length, pages)
+        .map_err(|err| PyValueError::new_err(err.to_string()))?;
+    Ok(EndingPagedBuffer { description: description.to_owned(), kinds, values: Arc::new(values) })
+}
+
 #[pymethods]
 impl EndingValueBuffer {
     #[getter]
@@ -7566,6 +7618,8 @@ fn aura_board_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(exchange, m)?)?;
     m.add_function(wrap_pyfunction!(hold_endings, m)?)?;
     m.add_class::<EndingValueBuffer>()?;
+    m.add_function(wrap_pyfunction!(paged_ending, m)?)?;
+    m.add("ENDING_PAGE_BYTES", ending_pages::ENDING_PAGE_BYTES)?;
     m.add_function(wrap_pyfunction!(release_endings, m)?)?;
     m.add("ENDGAME_HOME_RIGHTS", true)?;
     m.add("ENDGAME_DIRECTIONAL_ORIGINS", true)?;
