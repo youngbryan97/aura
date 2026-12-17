@@ -70,10 +70,7 @@ def _board_graph(
     return FiniteObservationWorld(start="0", states=states), actions, identity, clock_resets, repetition_resets
 
 
-def _retained_policies(record: str) -> dict[str, Any]:
-    from core.runtime.what_she_learned import recall_beside
-
-    data = recall_beside(record, _RETAINED)
+def _policy_catalogue(data: bytes | None) -> dict[str, Any]:
     if not data or len(data) > _RETAINED_BYTES:
         return {}
     try:
@@ -83,19 +80,29 @@ def _retained_policies(record: str) -> dict[str, Any]:
     return kept if isinstance(kept, dict) else {}
 
 
-def _keep_policy(record: str, scope: str, witness: dict[str, Any]) -> None:
-    from core.runtime.what_she_learned import remember_beside
+def _retained_policies(record: str) -> dict[str, Any]:
+    from core.runtime.what_she_learned import recall_beside
 
-    kept = _retained_policies(record)
-    if kept.pop(scope, None) == witness:
-        return
-    kept[scope] = witness
-    while kept:
-        body = json.dumps(dict(list(kept.items())[-_RETAINED_SCOPES:]), separators=(",", ":")).encode()
-        if len(body) <= _RETAINED_BYTES:
-            remember_beside(record, _RETAINED, body)
-            return
-        kept.pop(next(iter(kept)))
+    return _policy_catalogue(recall_beside(record, _RETAINED))
+
+
+def _keep_policy(record: str, scope: str, witness: dict[str, Any]) -> None:
+    from core.runtime.what_she_learned import update_beside
+
+    def revise(data: bytes | None) -> bytes | None:
+        kept = _policy_catalogue(data)
+        if kept.pop(scope, None) == witness:
+            return None
+        kept[scope] = witness
+        while kept:
+            bounded = dict(list(kept.items())[-_RETAINED_SCOPES:])
+            body = json.dumps(bounded, separators=(",", ":")).encode()
+            if len(body) <= _RETAINED_BYTES:
+                return body
+            kept.pop(next(iter(kept)))
+        return None
+
+    update_beside(record, _RETAINED, revise)
 
 
 def prove_finite_board(

@@ -851,13 +851,30 @@ def recall(world: str, *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> d
     return checked
 
 
+def _valid_sidecar_name(what: str) -> bool:
+    return bool(re.fullmatch(r"[a-z0-9-]+", what or "")) and what != "json" and not what.startswith(_PART)
+
+
+def update_beside(world: str, what: str, revise: Callable[[bytes | None], bytes | None]) -> bool:
+    """Read, revise and publish one sidecar as a single retained-record transaction."""
+    if not _valid_sidecar_name(what):
+        return False
+    try:
+        with _mutating_records():
+            pending = revise(recall_beside(world, what))
+            return pending is None or remember_beside(world, what, pending)
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        record_degradation("what_she_learned", exc, severity="info", action="left the previous sidecar in place")
+        return False
+
+
 def remember_beside(world: str, what: str, payload: bytes, *, packed_already: bool = False) -> bool:
     """Keep beside a thing's record what a record cannot hold: numbers gathered about it, as one file of bytes named
     ``what``, packed as small as it goes and given back exactly (``kept_smaller``), or as it is where its caller has
     ``packed_already``. What a record may hold (_MOST_KEPT) does not bound it, so its caller does. A name the record's
     own parts are kept under is not a caller's to use. What is kept there already is not written again: every round of
     practice keeps all she has of a board, and most rounds change little of it."""
-    if not payload or not re.fullmatch(r"[a-z0-9-]+", what or "") or what == "json" or what.startswith(_PART):
+    if not payload or not _valid_sidecar_name(what):
         return False
     try:
         from core.governance_context import local_internal_governed_scope

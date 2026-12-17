@@ -83,6 +83,28 @@ def test_board_policy_reopens_from_durable_cache_and_replaces_a_forged_witness(m
     assert prove_finite_board(family, start, record=world)["history"]["certificate_rechecked"]
 
 
+def test_concurrent_proofs_for_one_board_retain_each_checked_scope():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    start = Position({(0, 0): (FIRST, "K"), (2, 2): (SECOND, "K")}, FIRST)
+    family = replace(CHESS, rows=3, columns=3, start={}, count_to_draw=7, repeats_to_draw=0)
+    record = "One board with several rule histories"
+    ready = Barrier(4)
+
+    def solve(clock):
+        ready.wait(timeout=5)
+        return prove_finite_board(family, replace(start, count=clock), record=record)
+
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        proofs = list(workers.map(solve, range(4, 8)))
+    for clock, proof in zip(range(4, 8), proofs, strict=True):
+        replay = prove_finite_board(family, replace(start, count=clock), record=record, replay_only=True)
+        assert replay["status"] == "proved" and replay["history"]["certificate_rechecked"]
+        assert replay["scope_sha256"] == proof["scope_sha256"]
+        assert replay["policy"] == proof["policy"]
+
+
 def test_actual_board_positions_refine_a_material_abstraction_using_history():
     start = Position({(0, 0): (FIRST, "K"), (2, 2): (SECOND, "K")}, FIRST)
     family = replace(CHESS, rows=3, columns=3, start={}, count_to_draw=4, repeats_to_draw=0)
