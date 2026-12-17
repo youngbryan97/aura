@@ -1158,6 +1158,22 @@ def _finite_outcome_refinement(given: Mapping[str, Any]) -> _EngineAnswer:
     ), result
 
 
+def _finite_consequence_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_state_abstraction import FiniteConsequenceTransfer, transfer_finite_consequences
+
+    asked = "verify whether the earlier feature readout still answers the same question after a change"
+    try:
+        spec = FiniteConsequenceTransfer.model_validate({key: value for key, value in given.items() if key != "within_s"})
+        result = transfer_finite_consequences(spec)
+    except ValueError as exc:
+        return asked, "consequence transfer unresolved", str(exc), {"status": "unresolved"}
+    counts = result["states_by_result"]
+    return asked, f"the prior readout is {result['transfer']}", (
+        f"It gives the same {result['preserves']} in {counts['preserved']} states. "
+        f"There are {counts['changed']} changed results and {counts['uncovered']} unseen feature combinations."
+    ), result
+
+
 _EngineAnswer = tuple[str, str, str] | tuple[str, str, str, dict[str, Any]]
 ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "mathematics": _mathematics, "inequalities": _inequalities, "logic": _logic, "together": _together,
@@ -1169,6 +1185,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "procedure observation": _procedure_observation,
     "finite state abstraction": _finite_state_abstraction,
     "finite outcome refinement": _finite_outcome_refinement,
+    "finite consequence transfer": _finite_consequence_transfer,
     "distinct placements": _distinct_placements,
     "finite history game": _finite_history_game,
     "finite non-loss": _finite_nonloss,

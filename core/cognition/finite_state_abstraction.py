@@ -418,6 +418,12 @@ def _solve_outcome_partition(
     return _outcome_certificate(world, groups, outcomes)
 
 
+type _FeatureRows = Annotated[
+    dict[str, Annotated[dict[str, Annotated[str, Field(max_length=128)]], Field(max_length=12)]],
+    Field(max_length=FINITE_STATE_LIMIT),
+]
+
+
 class FiniteOutcomeRefinement(BaseModel):
     """Ask which observed differences a proposed state abstraction must retain."""
 
@@ -426,9 +432,7 @@ class FiniteOutcomeRefinement(BaseModel):
     world: FiniteObservationWorld
     candidate_classes: dict[str, str] = Field(default_factory=dict, max_length=FINITE_STATE_LIMIT)
     max_rounds: int = Field(default=FINITE_STATE_LIMIT, ge=0, le=FINITE_STATE_LIMIT)
-    features: dict[str, Annotated[dict[str, Annotated[str, Field(max_length=128)]], Field(max_length=12)]] | None = Field(
-        default=None, max_length=FINITE_STATE_LIMIT,
-    )
+    features: _FeatureRows | None = None
     max_feature_trials: int = Field(default=128, ge=1, le=256)
     preserve: Literal["transitions", "value", "value and distance"] = "transitions"
 
@@ -465,18 +469,26 @@ def _outcome_split(
     return refined, _outcome_disagreement(observed, classes)
 
 
+def _feature_names(world: FiniteObservationWorld, features: Mapping[str, Mapping[str, str]]) -> list[str]:
+    if features.keys() != world.states.keys():
+        raise ValueError("feature observations must cover the whole supplied world")
+    names = sorted(features[world.start])
+    if any(not name or len(name) > 128 for name in names) or any(sorted(row) != names for row in features.values()):
+        raise ValueError("each state must supply the same bounded feature names")
+    return names
+
+
+def _consequences(certificate: Mapping[str, Any], preserve: str) -> dict[str, tuple[int, ...]]:
+    width = 1 if preserve == "value" else 2
+    return {name: tuple(certificate["outcomes"][group][:width]) for name, group in certificate["class_by_state"].items()}
+
+
 def _ablate_finite_outcomes(
     world: FiniteObservationWorld, states: dict[str, FiniteStateObservation], features: dict[str, dict[str, str]],
     *, max_trials: int, preserve: str,
 ) -> dict[str, Any]:
     """Seek a smallest sufficient subset without assuming ablations are monotone."""
-    if features.keys() != states.keys():
-        raise ValueError("feature observations must cover the whole supplied world")
-    names = sorted(features[world.start])
-    if any(not name or len(name) > 128 for name in names) or any(
-        sorted(row) != names for row in features.values()
-    ):
-        raise ValueError("each state must supply the same bounded feature names")
+    names = _feature_names(world, features)
     witnesses: list[dict[str, Any]] = []
     body = {"schema": "aura.finite_outcome_ablation.v1", "feature_names": names,
             "world_sha256": canonical_request_hash(world.model_dump(mode="json")),
@@ -485,9 +497,7 @@ def _ablate_finite_outcomes(
     consequences = {}
     if preserve != "transitions":
         baseline = _solve_outcome_partition(world, states, _outcome_partition(states))
-        width = 1 if preserve == "value" else 2
-        consequences = {name: tuple(baseline["outcomes"][group][:width])
-                        for name, group in baseline["class_by_state"].items()}
+        consequences = _consequences(baseline, preserve)
         body.update(schema="aura.finite_consequence_ablation.v1", preserves=preserve)
     for size in range(len(names) + 1):
         for subset in combinations(names, size):
@@ -659,6 +669,68 @@ def repair_finite_outcomes(
         "changed_states": sorted(changed), "affected_states": sorted(affected),
         "reused_classes": len(boundary), "resolved_classes": len(quotient) - len(boundary),
     }
+    return {**body, "receipt_sha256": canonical_request_hash(body)}
+
+
+class FiniteConsequenceTransfer(BaseModel):
+    """Check an existing feature readout after the declared dynamics or observations change."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    source: FiniteObservationWorld
+    source_features: _FeatureRows
+    receipt: dict[str, Any]
+    target: FiniteObservationWorld
+    target_features: _FeatureRows
+
+
+def transfer_finite_consequences(spec: FiniteConsequenceTransfer) -> dict[str, Any]:
+    source, target = spec.source, spec.target
+    source.checked()
+    target.checked()
+    names = _feature_names(source, spec.source_features)
+    target_names = _feature_names(target, spec.target_features)
+    receipt = dict(spec.receipt)
+    digest = receipt.pop("receipt_sha256", None)
+    kept = receipt.get("kept_features")
+    matches = receipt.get("preserves")
+    if (receipt.get("schema") != "aura.finite_consequence_ablation.v1" or receipt.get("status") != "proved"
+            or digest != canonical_request_hash(receipt) or matches not in ("value", "value and distance")
+            or receipt.get("world_sha256") != canonical_request_hash(source.model_dump(mode="json"))
+            or receipt.get("feature_sha256") != canonical_request_hash(spec.source_features)
+            or not isinstance(kept, list) or not all(isinstance(name, str) and name in names for name in kept)
+            or kept != sorted(set(kept)) or set(kept) - set(target_names)
+            or not isinstance(receipt.get("certificate"), dict)):
+        raise ValueError("a retained consequence readout needs its exact source and observed feature names")
+
+    certificate = receipt["certificate"]
+    repaired = repair_finite_outcomes(source, certificate, target)
+    readout = {}
+    for name, result in _consequences(certificate, matches).items():
+        signature = tuple(spec.source_features[name][key] for key in kept)
+        if readout.setdefault(signature, result) != result:
+            raise ValueError("the retained feature readout gives conflicting source consequences")
+    if receipt.get("readout") != [{"features": list(signature), "consequence": list(value)}
+                                  for signature, value in sorted(readout.items())]:
+        raise ValueError("the retained feature readout does not agree with the checked source consequences")
+
+    counts = {"preserved": 0, "changed": 0, "uncovered": 0}
+    witnesses = {}
+    for name, actual in _consequences(repaired["certificate"], matches).items():
+        signature = tuple(spec.target_features[name][key] for key in kept)
+        expected = readout.get(signature)
+        if expected == actual:
+            counts["preserved"] += 1
+            continue
+        status = "uncovered" if expected is None else "changed"
+        counts[status] += 1
+        witnesses.setdefault(status, {"state": name, "features": list(signature), "observed": list(actual),
+                                      "expected": list(expected) if expected is not None else None})
+    outcome = "changed" if counts["changed"] else "uncovered" if counts["uncovered"] else "preserved"
+    body = {"schema": "aura.finite_consequence_transfer.v1", "status": "proved", "transfer": outcome,
+            "preserves": matches, "kept_features": kept, "source_receipt_sha256": digest,
+            "target_features_sha256": canonical_request_hash(spec.target_features),
+            "states_by_result": counts, "witnesses": witnesses, "outcome_repair": repaired}
     return {**body, "receipt_sha256": canonical_request_hash(body)}
 
 

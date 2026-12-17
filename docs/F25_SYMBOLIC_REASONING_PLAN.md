@@ -58,6 +58,12 @@ and distance together. A feature set fails when two states agree on those
 features and have different checked results. A successful readout applies
 to the observed states and the requested consequence. Action selection
 still uses the full policy certificate and the local legal moves.
+When the system changes, the consequence transfer worker rechecks the
+retained readout against its original evidence. It then repairs the
+checked outcomes in the predecessor region that could be affected and
+compares every target state with the old readout. Changed consequences
+have concrete witnesses. Feature combinations absent from the source
+remain uncovered by the old readout.
 Board practice uses the stronger transition-preserving check on closed
 fragments. It tests material, mobility, relative and absolute placement,
 move rights, elapsed clock and retained repetitions. In a bounded race,

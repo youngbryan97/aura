@@ -1630,6 +1630,49 @@ async def test_consequence_ablation_merges_different_dynamics_only_for_the_reque
     assert result is not None and result.complete and result.receipt["worker_evidence"] == proof
 
 
+@pytest.mark.asyncio
+async def test_consequence_transfer_distinguishes_changed_from_unseen_feature_combinations():
+    from core.cognition.finite_state_abstraction import (
+        FiniteConsequenceTransfer,
+        FiniteOutcomeRefinement,
+        refine_finite_outcomes,
+        transfer_finite_consequences,
+    )
+    from core.cognition.native_problem import work_out_native_problem
+
+    original = FiniteOutcomeRefinement.model_validate({
+        "world": {"start": "a", "states": {
+            "a": {"observation": "valve", "transitions": {"turn": "b"}},
+            "b": {"observation": "chamber", "transitions": {"open": "c"}},
+            "c": {"observation": "outlet", "terminal": 1},
+            "d": {"observation": "overflow", "terminal": -1},
+        }},
+        "features": {state: {"flow path": flow} for state, flow in zip("abcd", ("yes", "yes", "yes", "no"), strict=True)},
+        "preserve": "value",
+    })
+    base = original.world
+    proof = refine_finite_outcomes(original)
+    changed = base.states["b"].model_copy(update={"transitions": {"open": "d"}})
+    spec = FiniteConsequenceTransfer(source=base, source_features=original.features, receipt=proof,
+                                   target=base.model_copy(update={"states": {**base.states, "b": changed}}),
+                                   target_features={**original.features, "b": {"flow path": "unseen"}})
+    checked = transfer_finite_consequences(spec)
+    assert checked["transfer"] == "changed"
+    assert checked["states_by_result"] == {"preserved": 2, "changed": 1, "uncovered": 1}
+    assert checked["witnesses"]["changed"] == {"state": "a", "features": ["yes"], "observed": [-1], "expected": [1]}
+    assert checked["witnesses"]["uncovered"]["state"] == "b"
+    assert checked["outcome_repair"]["reused_classes"] == 2
+    same = transfer_finite_consequences(spec.model_copy(update={"target": base, "target_features": original.features}))
+    assert same["transfer"] == "preserved"
+    assert same["outcome_repair"]["resolved_classes"] == 0
+    response = await work_out_native_problem(
+        json.dumps({"schema": "aura.native_problem.v1", "backend": "finite consequence transfer",
+                    "inputs": spec.model_dump(mode="json")}),
+        within_s=5,
+    )
+    assert response is not None and response.complete and response.receipt["worker_evidence"] == checked
+
+
 def test_outcome_refinement_revisits_choices_that_reach_both_halves_of_a_split():
     from core.cognition.finite_state_abstraction import FiniteObservationWorld, abstract_finite_outcomes
 

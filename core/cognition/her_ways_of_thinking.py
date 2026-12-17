@@ -42,6 +42,7 @@ from core.cognition.finite_product_game import FiniteProductGame
 from core.cognition.finite_state_abstraction import (
     FINITE_STATE_LIMIT,
     FiniteCompositionCheck,
+    FiniteConsequenceTransfer,
     FiniteObservationWorld,
     FiniteOutcomeRefinement,
 )
@@ -457,6 +458,12 @@ async def finite_state_abstraction(concern: Concern) -> Worked | DeferredWork | 
             "finds counterexamples to a coarse state model and proves the resulting outcome and policy classes")
 async def finite_outcome_refinement(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite outcome refinement", FiniteOutcomeRefinement, concern)
+
+
+@_exact_way("finite consequence transfer", FiniteConsequenceTransfer, "checking a feature readout after a change",
+            "reuses unaffected outcomes and verifies where a prior consequence readout still applies")
+async def finite_consequence_transfer(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite consequence transfer", FiniteConsequenceTransfer, concern)
 
 
 @_exact_way("finite history game", FiniteHistoryGame, "solving a history-dependent game",
