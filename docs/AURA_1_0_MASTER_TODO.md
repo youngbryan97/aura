@@ -10361,6 +10361,11 @@ needs her 27B free (her app down, or her app's own influence trials).
     settles the goal done on 12 November; the words taken up at 08:46 are open, so that goal stays until she puts it
     down. Left: whether putting it down reaches the drive, for her motivation phase, which has not picked those words
     since 11 December; and a run live.
+  - 16 December, night. Her motivation phase cannot pick a goal up again. Its integrity drive has formed no goal since 8
+    December: social and integrity return nothing there (`core/phases/motivation_update.py`). The one drive that forms
+    a goal is growth, and it names what to work on from her footing, from something she is caught between, or from a
+    recollection that answered the moment, never from her goal store or hierarchy. Left: a run live after her next
+    start, which is the first to carry the settling built this evening.
 - [ ] F25 Her whole mind answers an open question, and her model comes last. Added 30 November. Bryan: "anything lookup
   related would use internet first if available. wikipedia corpus 2nd"; "lets extend memory to mean mind"; "figure out
   what part should consult where"; and, of proposing an answer to an open question, "maybe involve the imagination side
