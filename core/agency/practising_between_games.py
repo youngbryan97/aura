@@ -50,6 +50,7 @@ _A_BOARD = "-board-of-pieces"
 
 #: How many of her games are being played now: none, and she may practise.
 _PLAYING = 0
+_ENDING_CONTROL: Any = None
 #: The worker keeps this claim after its awaiting turn is cancelled.
 _ROUND_CLAIMED = False
 _ROUND_ADMISSION = checked_lock("practising_between_games.round_admission")
@@ -125,6 +126,8 @@ class at_a_board:  # noqa: N801 - used as a statement: `with at_a_board():`
     def __enter__(self) -> at_a_board:
         global _PLAYING
         _PLAYING += 1
+        if (control := _ENDING_CONTROL) is not None:
+            control.cancel()
         return self
 
     def __exit__(self, *exc: object) -> None:
@@ -771,9 +774,12 @@ def _work_out_an_ending(name: str, written: tuple[int, int]) -> int:
     for its kinds (core/agency/what_a_small_ending_comes_to.py). Start with small material and advance as coverage grows.
     Prefer observed demand within each tier and let other candidates proceed after a budget failure.
     How many were worked out. Blocks; run it in a thread."""
+    global _ENDING_CONTROL
+
     from collections import Counter
 
     from core.agency.playing_pieces_by_kind import _position_from_place
+    from core.agency.searching_by_kind import _compiled
     from core.agency.what_a_small_ending_comes_to import (
         ENDING_PRACTICE_MAX_PIECES,
         _stands,
@@ -819,9 +825,24 @@ def _work_out_an_ending(name: str, written: tuple[int, int]) -> int:
         budget = float(_HELD.get("round_s") or 120.0)
         before = dict(endings)
         room = _ending_practice_room() - sum(saved.values.nbytes for saved in endings.values() if saved.complete)
-        if room > 0:
-            ending = an_ending_worked_out(family, pieces, seconds=budget, held=endings, compact=True,
-                                         distinct=True, working_bytes=room, workers=min(4, _cores_to_practise_with()))
+        engine = _compiled()
+        control = engine.EndingControl() if hasattr(engine, "EndingControl") else None
+        if (stretch := the_asked_stretch()) is not None and stretch.board == name:
+            if control is not None:
+                budget *= 2 ** max(0, len(pieces) - base_tier)
+            budget = max(0.0, min(budget, stretch.until - time.time()))
+        if room > 0 and budget > 0:
+            _ENDING_CONTROL = control
+            try:
+                if _called_away():
+                    return 0
+                ending = an_ending_worked_out(
+                    family, pieces, seconds=budget, held=endings, compact=True,
+                    distinct=True, working_bytes=room, workers=min(4, _cores_to_practise_with()),
+                    **({"control": control} if control is not None else {}),
+                )
+            finally:
+                _ENDING_CONTROL = None
             changed = any(saved.complete and saved is not before.get(material) for material, saved in endings.items())
             if changed:
                 kept["endings_pending_save"] = True
@@ -830,6 +851,9 @@ def _work_out_an_ending(name: str, written: tuple[int, int]) -> int:
                 attempts.pop(scoped[pieces], None)
                 logger.info("worked out the ending %s of %s between games in %.0f s", pieces, name, time.monotonic() - began)
                 return 1
+            if control is not None and control.cancelled:
+                logger.info("paused proving ending %s of %s because a game began", pieces, name)
+                return 0
             attempts[scoped[pieces]] = attempts.get(scoped[pieces], 0) + 1
             # The number kept tracks pending attempts, not any claim about these outcomes.
             if len(attempts) > 2048:
@@ -854,6 +878,16 @@ def _held(name: str, written: tuple[int, int]) -> dict[str, Any] | None:
         kept = _kept_under(name)
         if kept.get("rehearsal") is None or kept.get("rules") is None or kept.get("looks") is None:
             return None
+        previous = _HELD.get("kept", {}) if _HELD.get("name") == name else {}
+        if previous.get("endings_pending_save"):
+            from core.agency.what_a_small_ending_comes_to import _stands
+
+            family = kept["rules"].family(unseen_go_every_way=True)
+            current = kept.setdefault("endings", {})
+            for material, ending in previous.get("endings", {}).items():
+                if _stands(current.get(material), family) is None and _stands(ending, family) is not None:
+                    current[material] = ending
+                    kept["endings_pending_save"] = True
         _HELD.clear()
         _HELD.update(name=name, kept=kept, rehearsal=kept["rehearsal"])
     return _HELD["kept"]

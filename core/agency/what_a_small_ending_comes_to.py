@@ -291,7 +291,7 @@ def seen_from_the_other_side(ending: Ending) -> Ending:
 def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], seconds: float | None,
                          held: dict[tuple, Ending], *, workers: int = 1,
                          compact: bool = False, distinct: bool = False,
-                         working_bytes: int | None = None) -> Ending | None:
+                         working_bytes: int | None = None, control: Any = None) -> Ending | None:
     """The ending worked out by the compiled working-out, after every ending it leads into; None where any of them
     could not be."""
     from core.agency.searching_by_kind import described
@@ -323,9 +323,10 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
     for into in leads_into:
         available = remaining()
         work = room()
-        if available == 0 or work == 0 or not an_ending_worked_out(family, into, seconds=available, held=held,
+        if (available == 0 or work == 0 or getattr(control, "cancelled", False)
+                or not an_ending_worked_out(family, into, seconds=available, held=held,
                                                       workers=workers, compact=compact, distinct=distinct,
-                                                      working_bytes=work).complete:
+                                                      working_bytes=work, control=control).complete):
             return incomplete()
     available = remaining()
     work = room()
@@ -353,6 +354,8 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
                 options["distinct"] = True
         if work is not None and getattr(engine, "ENDGAME_WIDE_ADDRESS", False):
             options["working_bytes"] = work
+        if control is not None and hasattr(engine, "EndingControl"):
+            options["control"] = control
         if workers > 1 and getattr(engine, "ENDGAME_PARALLEL", False):
             options["workers"] = workers
         values, listed, passes, complete, missing = engine.work_out_ending(
@@ -388,7 +391,7 @@ def _stands(ending: Ending | None, family: Any) -> Ending | None:
 def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: float | None = None,
                          held: dict[tuple, Ending] | None = None, workers: int = 1,
                          compact: bool = False, distinct: bool = False,
-                         working_bytes: int | None = None) -> Ending:
+                         working_bytes: int | None = None, control: Any = None) -> Ending:
     """Every placement of ``pieces`` (side, kind) under ``family``, with every ending a move from them leads into,
     worked out back from the ends.
 
@@ -410,6 +413,9 @@ def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: flo
     held = {} if held is None else held
     if (here := _stands(held.get(pieces), family)) is not None:
         return here
+    if getattr(control, "cancelled", False):
+        return Ending(pieces, family.rows, family.columns, rules_of_the_ending(family, pieces),
+                      np.empty(0, dtype=np.int16))
     other_pieces = tuple(sorted((1 - side, kind) for side, kind in pieces))
     homes = _ending_home_rows(family, pieces)
     if (theirs := _stands(held.get(other_pieces), family)) is not None:
@@ -430,11 +436,13 @@ def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: flo
     if (engine is not None and not _needs_passing_state(family, pieces) and hasattr(engine, "work_out_ending")
             and (not homes or getattr(engine, "ENDGAME_DIRECTIONAL_ORIGINS", False))):
         solved = _worked_out_compiled(engine, family, pieces, seconds, held, workers=workers,
-                                      compact=compact or distinct, distinct=distinct, working_bytes=working_bytes)
+                                      compact=compact or distinct, distinct=distinct,
+                                      working_bytes=working_bytes, control=control)
         if solved is not None:
             held[pieces] = solved
             return solved
-    solved = _an_ending_worked_out_by_listing(family, pieces, seconds=seconds, working_bytes=working_bytes)
+    solved = _an_ending_worked_out_by_listing(family, pieces, seconds=seconds,
+                                             working_bytes=working_bytes, control=control)
     held[pieces] = solved
     return solved
 
@@ -454,7 +462,7 @@ def _ending_home_rows(family: Any, pieces: tuple[Piece, ...]) -> dict[Piece, int
 
 
 def _an_ending_worked_out_by_listing(family: Any, pieces: tuple[Piece, ...], *, seconds: float | None = None,
-                                    working_bytes: int | None = None) -> Ending:
+                                    working_bytes: int | None = None, control: Any = None) -> Ending:
     """Every placement of ``pieces`` (side, kind) under ``family``, with every ending a move from them leads into,
     worked out back from the ends by listing every situation by name with every move between them."""
     from core.agency.pieces_by_their_kind import (
@@ -487,7 +495,8 @@ def _an_ending_worked_out_by_listing(family: Any, pieces: tuple[Piece, ...], *, 
     def starts() -> Iterator[Position]:
         nonlocal timed_out
         for index, placed in enumerate(distinct_placements(tuple(range(squares)), groups)):
-            if index % 1024 == 0 and seconds is not None and time.monotonic() - started >= seconds:
+            if index % 1024 == 0 and (getattr(control, "cancelled", False)
+                                      or (seconds is not None and time.monotonic() - started >= seconds)):
                 timed_out = True
                 return
             cells = {every[at]: piece for at, piece in zip(placed, pieces, strict=True)}
@@ -530,7 +539,7 @@ def _an_ending_worked_out_by_listing(family: Any, pieces: tuple[Piece, ...], *, 
 
     worked = worked_out(starts(), next_of, end_of, lambda p: HERS if p.turn == FIRST else AGAINST,
                         name_of=name_of, most=min(room * 4, 1_000_000), seconds=seconds, keep=False)
-    if timed_out or not worked.complete:
+    if timed_out or not worked.complete or getattr(control, "cancelled", False):
         logger.info("ending %s still open after listing %d positions", pieces, len(worked))
         return Ending(pieces, rows, columns, rules, np.empty(0, dtype=np.int16))
     values = np.zeros(room, dtype=np.int16)

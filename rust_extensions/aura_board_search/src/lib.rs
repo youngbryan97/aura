@@ -7100,9 +7100,14 @@ fn unmoved_home_row(g: &Game, side: usize, kind: usize) -> Option<i32> {
 
 fn worked_back(
     g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize, compact: bool, distinct: bool,
-    working_bytes: Option<usize>,
+    working_bytes: Option<usize>, cancelled: Option<&AtomicBool>,
 ) -> WorkedBack {
     let started = Instant::now();
+    let stop = || cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed))
+        || started.elapsed().as_secs_f64() > seconds;
+    if stop() {
+        return WorkedBack { values: vec![], compact_index: None, listed: 0, passes: 0, complete: false, missing: 0 };
+    }
     let n = kinds.len();
     let squares = (g.rows * g.cols) as usize;
     let room = squares.pow(n as u32) * 2;
@@ -7254,7 +7259,7 @@ fn worked_back(
     // Listing: each placement that a game can reach, and the ends among them.
     let mut listing_complete = true;
     for (checked, (placement, turn)) in placements.flat_map(|row| [(row, 0), (row, 1)]).enumerate() {
-        if checked % 1024 == 0 && started.elapsed().as_secs_f64() > seconds {
+        if checked % 1024 == 0 && stop() {
             listing_complete = false;
             break;
         }
@@ -7310,7 +7315,7 @@ fn worked_back(
         let mut legal = Vec::new();
         let mut result = RetrogradeBatch::default();
         for (checked, &idx) in slots.iter().enumerate() {
-            if checked % 1024 == 0 && started.elapsed().as_secs_f64() > seconds {
+            if checked % 1024 == 0 && stop() {
                 result.expired = true;
                 break;
             }
@@ -7384,7 +7389,7 @@ fn worked_back(
     let batch_limit = workers * 32_768;
     let mut batch = Vec::with_capacity(batch_limit);
     'passes: while listing_complete {
-        if pass >= (i16::MAX - 1) as u16 || started.elapsed().as_secs_f64() > seconds {
+        if pass >= (i16::MAX - 1) as u16 || stop() {
             complete = false;
             break;
         }
@@ -7452,7 +7457,7 @@ fn worked_back(
         let mut output = vec![0i16; room];
         for (prefix, chunk) in stored_first.into_iter().zip(value.chunks(span)) {
             for (suffix, &v) in chunk.iter().enumerate() {
-                if suffix % 65_536 == 0 && started.elapsed().as_secs_f64() > seconds {
+                if suffix % 65_536 == 0 && stop() {
                     return WorkedBack { values: vec![], compact_index: None, listed, passes: pass as u32,
                                         complete: false, missing };
                 }
@@ -7469,6 +7474,28 @@ fn worked_back(
         value = output;
     }
     WorkedBack { values: value, compact_index: None, listed, passes: pass as u32, complete, missing }
+}
+
+#[pyclass(frozen)]
+struct EndingControl {
+    flag: Arc<AtomicBool>,
+}
+
+#[pymethods]
+impl EndingControl {
+    #[new]
+    fn new() -> Self {
+        Self { flag: Arc::new(AtomicBool::new(false)) }
+    }
+
+    fn cancel(&self) {
+        self.flag.store(true, Ordering::Relaxed);
+    }
+
+    #[getter]
+    fn cancelled(&self) -> bool {
+        self.flag.load(Ordering::Relaxed)
+    }
 }
 
 #[pyclass(frozen)]
@@ -7645,9 +7672,10 @@ fn restore_compact_ending(
 /// value_at or dense_range. Only compact reads distinguish a draw from an unlisted address.
 #[pyfunction]
 #[pyo3(signature = (description, pieces, endings="", seconds=3600.0, workers=1, copy_values=true, compact=false,
-                    distinct=false, working_bytes=None))]
+                    distinct=false, working_bytes=None, control=None))]
 fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String)>, endings: &str, seconds: f64,
-                   workers: usize, copy_values: bool, compact: bool, distinct: bool, working_bytes: Option<usize>)
+                   workers: usize, copy_values: bool, compact: bool, distinct: bool, working_bytes: Option<usize>,
+                   control: Option<PyRef<'_, EndingControl>>)
                    -> PyResult<(PyObject, usize, u32, bool, usize)> {
     let (mut g, kinds) = ending_scope(description, pieces, distinct && working_bytes.is_some())?;
     if !endings.is_empty() {
@@ -7669,7 +7697,10 @@ fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String
     if seconds == 0.0 {
         return Ok((PyBytes::new_bound(py, &[]).into_any().unbind(), 0, 0, false, 0));
     }
-    let mut worked = py.allow_threads(|| worked_back(&g, &kinds, seconds, workers, compact, distinct, working_bytes));
+    let flag = control.map(|this| Arc::clone(&this.flag));
+    let mut worked = py.allow_threads(|| {
+        worked_back(&g, &kinds, seconds, workers, compact, distinct, working_bytes, flag.as_deref())
+    });
     let payload = if copy_values {
         PyBytes::new_bound_with(py, 2 * worked.values.len(), |buffer| {
             for (row, value) in buffer.chunks_exact_mut(2).zip(worked.values) {
@@ -7703,6 +7734,7 @@ fn aura_board_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(exchange, m)?)?;
     m.add_function(wrap_pyfunction!(hold_endings, m)?)?;
     m.add_class::<EndingValueBuffer>()?;
+    m.add_class::<EndingControl>()?;
     m.add_function(wrap_pyfunction!(paged_ending, m)?)?;
     m.add("ENDING_PAGE_BYTES", ending_pages::ENDING_PAGE_BYTES)?;
     m.add("BOARD_ENDING_TEACHER", true)?;

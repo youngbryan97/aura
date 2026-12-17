@@ -510,7 +510,7 @@ def test_practice_does_not_mark_a_timed_out_ending_as_covered(monkeypatch) -> No
     monkeypatch.setattr(practice, "_PLAYING", False)
     calls, writes = [], []
 
-    def solve(family, pieces, *, seconds, held, compact, distinct, working_bytes, workers):
+    def solve(family, pieces, *, seconds, held, compact, distinct, working_bytes, workers, control=None):
         assert compact is True and distinct is True and working_bytes > 0 and 1 <= workers <= 4
         calls.append(seconds)
         outcome = Ending(pieces, 4, 4, rules_of_the_ending(family, pieces), np.zeros(2 * 16**3, dtype=np.int16),
@@ -545,7 +545,7 @@ def test_timed_out_practice_checkpoints_its_completed_capture_dependencies(monke
     monkeypatch.setattr(practice, "_HELD", {"round_s": 3.0})
     monkeypatch.setattr(practice, "_PLAYING", False)
 
-    def solve(family, pieces, *, seconds, held, compact, distinct, working_bytes, workers):
+    def solve(family, pieces, *, seconds, held, compact, distinct, working_bytes, workers, control=None):
         assert compact is True and distinct is True and working_bytes > 0 and 1 <= workers <= 4
         held.setdefault(captures, Ending(captures, 4, 4, rules_of_the_ending(family, captures),
                                          np.zeros(2 * 16**2, dtype=np.int16), complete=True))
@@ -714,3 +714,57 @@ def test_indexed_proofs_reopen_from_persistence_only_in_their_verified_scope(tmp
     corrupted = manifest.with_name(f"{digest}.i16")
     corrupted.write_bytes(bytes(len(contents)))
     assert retained_endings(SMALL)[pieces].value_of(here) is None
+
+
+def test_a_foreground_game_can_stop_a_practice_proof_without_marking_it_complete(monkeypatch):
+    import numpy as np
+    import pytest
+
+    import core.agency.practising_between_games as practice
+    import core.agency.what_a_small_ending_comes_to as endings
+    from core.agency.searching_by_kind import _compiled, described
+
+    engine = _compiled()
+    if not hasattr(engine, "EndingControl"):
+        pytest.skip("requires native cancellation control")
+    material = HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL
+    control = engine.EndingControl()
+    control.cancel()
+    body, listed, passes, done, missing = engine.work_out_ending(
+        described(SMALL), list(material), control=control,
+    )
+    assert (len(body), listed, passes, done, missing) == (0, 0, 0, False, 0)
+    start = {(0, 0): (FIRST, "K"), (0, 1): (FIRST, "Q"), (3, 3): (SECOND, "K")}
+    kept = {"rules": _learned(4, 4, start)}
+    monkeypatch.setattr(practice, "_held", lambda _name, _written: kept)
+    monkeypatch.setattr(practice, "_PLAYING", 0)
+
+    def preempted(family, pieces, *, control, **options):
+        assert not control.cancelled
+        with practice.at_a_board():
+            assert control.cancelled
+        return Ending(pieces, 4, 4, rules_of_the_ending(family, pieces), np.empty(0, dtype=np.int16))
+
+    monkeypatch.setattr(endings, "an_ending_worked_out", preempted)
+    assert practice._work_out_an_ending("A Board", (0, 0)) == 0
+    assert kept["ending_attempts"] == {}
+    assert not kept["endings"]
+
+
+def test_a_game_record_refresh_keeps_compatible_unpublished_capture_proofs(monkeypatch):
+    import core.agency.practising_between_games as practice
+    import core.skills.screen_pursuit_board_of_pieces as pursuit
+
+    start = {(0, 0): (FIRST, "K"), (3, 3): (SECOND, "K")}
+    rules = _learned(4, 4, start)
+    family = rules.family(unseen_go_every_way=True)
+    material = tuple(sorted(start.values()))
+    ending = an_ending_worked_out(family, material, seconds=5)
+    assert ending.complete
+    previous = {"endings_pending_save": True, "endings": {material: ending}}
+    refreshed = {"rules": rules, "rehearsal": object(), "looks": object()}
+    monkeypatch.setattr(practice, "_HELD", {"name": "board", "written": (1, 1), "kept": previous})
+    monkeypatch.setattr(pursuit, "_kept_under", lambda _name: refreshed)
+    assert practice._held("board", (2, 2)) is refreshed
+    assert refreshed["endings"][material] is ending
+    assert refreshed["endings_pending_save"] is True

@@ -4052,6 +4052,13 @@ successor. In a paired fixed-time listing test, throughput rose from
 implementations produced the same completed table hash in a separate
 5×5 replay. The throughput comparison measures listing alone.
 
+Practice sizes its proof allocation from current memory headroom and
+charges completed capture tables against the same allowance. A requested
+practice window can fund longer proof rounds and caps their deadline.
+Starting a foreground game cancels the native work before it can
+publish an answer from an incomplete pass. Complete compatible capture
+proofs survive the next refresh of the board record.
+
 Forward search now returns the starting move selected by proof replay.
 A candidate whose replay exhausts its budget exposes no verified move.
 A search disproof without checked terminal evidence stays open.
