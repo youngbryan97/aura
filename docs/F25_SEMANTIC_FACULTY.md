@@ -252,8 +252,11 @@ and comma-separated directives. A registered read sequence binds each
 complete clause through its own contract. The task executor checks those
 contracts again before dispatch and records the order as dependencies.
 Declared result consumers still have to bind a unique typed output from an
-earlier step. Indirect objectives, unspecified effects and environments
-with no usable operation or observation remain open.
+earlier step. A [signed-app trial](evidence/F25_SIGNED_ORDERED_OPERATIONS_2026-12-17.json)
+ran both local reads in order and withheld a dependent read when the
+earlier file was absent. Both replies appeared in durable delivery.
+Indirect objectives and environments with no usable operation or
+observation remain open.
 
 The planner now retains compatible providers outside the admitted scope
 separately from providers whose backend is unavailable. It can report a
@@ -297,12 +300,17 @@ A [measurement bridge](../core/cognition/grounded_finite_trace.py) can
 ground observations expressed as intervals in a declared set of state
 anchors. It requires a unique covering anchor, scoped captures and repeated
 action results. A conflicting successor, overlapping trial, missing
-inventory or ambiguous anchor leaves a gap. The
+inventory or ambiguous anchor leaves a gap. A stricter run can require
+separate repeated control inventories from the instrument instead of using
+the inventories declared by the anchors. The
 [pixel adapter](../core/agency/measure_pixel_transitions.py) measures regions
 in frozen framebuffer captures from acknowledged control trials. The same
 finite checking path uses the resulting state and action observations.
-The port still needs declared measurement regions and anchors, and the
-camera and audio paths do not yet supply those automatically.
+The [window adapter](../core/agency/measure_window_transitions.py) measures
+unique accessibility controls without taking actions. It leaves duplicate
+labels, stale windows, and OCR-only matches unresolved. These adapters need
+declared measurement features and anchors. The camera and audio paths do
+not yet acquire those automatically.
 
 The [stochastic investigator](../core/cognition/stochastic_choice_acquisition.py)
 uses repeated binary outcomes under a shared budget to separate alternatives.

@@ -6,7 +6,13 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.cognition.finite_trace_model import FiniteTraceSpec, StateObservation, TransitionObservation, learn_finite_trace
+from core.cognition.finite_trace_model import (
+    ActionInventoryObservation,
+    FiniteTraceSpec,
+    StateObservation,
+    TransitionObservation,
+    learn_finite_trace,
+)
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
 _Name = Annotated[str, Field(min_length=1, max_length=128)]
@@ -30,6 +36,7 @@ class CapturedMeasurement(BaseModel):
     sequence: int = Field(ge=0, lt=1 << 63)
     capture_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     measurements: _Measurements
+    controls: list[_Name] | None = Field(default=None, max_length=32)
 
 
 class MeasuredTrial(BaseModel):
@@ -49,6 +56,7 @@ class GroundedFiniteTrace(BaseModel):
     starting_read: CapturedMeasurement
     trials: list[MeasuredTrial] = Field(max_length=512)
     repetitions: int = Field(default=2, ge=2, le=8)
+    require_observed_controls: bool = False
 
 
 def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
@@ -56,6 +64,7 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
     names = sorted(spec.anchors)
     axes = set().union(*(anchor.measurements.keys() for anchor in spec.anchors.values()))
     captures: dict[tuple[str, str, int], CapturedMeasurement] = {}
+    control_reads: dict[str, dict[tuple[str, ...], set[int]]] = defaultdict(lambda: defaultdict(set))
 
     def identify(sample: CapturedMeasurement) -> tuple[str, ...]:
         identity = sample.surface, sample.epoch, sample.sequence
@@ -75,6 +84,11 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
             bounds = spec.anchors[name].measurements
             if all(axis in sample.measurements and lo <= sample.measurements[axis][0]
                    and sample.measurements[axis][1] <= hi for axis, (lo, hi) in bounds.items()):
+                if sample.controls is not None:
+                    actions = tuple(sorted(set(sample.controls)))
+                    if len(actions) != len(sample.controls):
+                        raise ValueError("the observed control inventory repeats a choice")
+                    control_reads[name][actions].add(sample.sequence)
                 return name, [name]
         return None, list(matches)
 
@@ -115,11 +129,22 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
         if len(results) > 1:
             gaps.append({"kind": "reconcile_transition", "state": before, "action": action, "successors": sorted(results)})
 
+    inventories = []
+    for name, choices in sorted(control_reads.items()):
+        if len(choices) > 1:
+            gaps.append({"kind": "reconcile_controls", "state": name, "inventories": [list(options) for options in sorted(choices)]})
+            continue
+        (options, sequences), = choices.items()
+        if len(sequences) >= spec.repetitions:
+            inventories.append(ActionInventoryObservation(state=name, actions=list(options)))
+    states = {
+        name: anchor.reading.model_copy(update={"legal_actions": None}) if spec.require_observed_controls else anchor.reading
+        for name, anchor in spec.anchors.items()
+    }
     model = None
     if start is not None:
         model = learn_finite_trace(FiniteTraceSpec(
-            start=start, states={name: anchor.reading for name, anchor in spec.anchors.items()},
-            observations=observations, coverage="reachable",
+            start=start, states=states, observations=observations, action_inventories=inventories, coverage="reachable",
         ))
     body = {
         "schema": "aura.grounded_finite_trace.v1",

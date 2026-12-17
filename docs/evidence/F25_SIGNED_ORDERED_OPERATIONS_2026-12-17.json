@@ -1,0 +1,38 @@
+{
+  "schema": "aura.signed_owner_ingress_check.v1",
+  "revision": "ba880abf8f0e098273a825b503562cf5e4040d69",
+  "surface": "signed app owner HTTP ingress",
+  "checks": [
+    {
+      "case": "two ordered local read-only operations",
+      "duration_s": 19.607,
+      "status": "bound_operation_group_observed",
+      "semantic_completion": true,
+      "model_used": false,
+      "durable_reply": true,
+      "reply_sha256": "c3687471129fc2c36b2bd5a67a42e0219015334753a62e388d1ad408ed3cf4d5"
+    },
+    {
+      "case": "missing predecessor withholds dependent read",
+      "duration_s": 0.978,
+      "status": "bound_operation_group_observed",
+      "semantic_completion": false,
+      "model_used": false,
+      "durable_reply": true,
+      "reply_sha256": "ef5e68692f4d3ed73973aad9ca305e7ca10342be1569256eaf12b19c8f2c173e"
+    }
+  ],
+  "verified_runtime_after_warmup": {
+    "status": "ok",
+    "conversation_ready": true,
+    "proof_readiness_healthy": true,
+    "integrity_blockers": []
+  },
+  "existing_v15_regression": {
+    "scope": "isolated owner ingress before effects",
+    "exact_after_followups": 32,
+    "open": 10,
+    "wrong": 0,
+    "suite_sha256": "08f5280815760aa712310a6f050181004e78576023304cd9e5d38f83c8eccffa"
+  }
+}

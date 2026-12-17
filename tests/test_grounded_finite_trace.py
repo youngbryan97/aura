@@ -61,6 +61,24 @@ async def test_grounded_trace_replays_the_same_native_outcome_proof_and_keeps_am
         assert stopped["model"]["status"] == "unresolved"
 
 
+def test_grounded_model_distinguishes_assumed_from_independently_observed_legal_controls():
+    readings = [_measurement(index, list(bounds)) for index, bounds in enumerate(
+        [(0, 7), (3, 9), (240, 245), (0, 15), (232, 245)]
+    )]
+    trials = [MeasuredTrial(before=readings[index], after=readings[index + 1], action="step") for index in (1, 3)]
+    spec = GroundedFiniteTrace(anchors=_anchors(), starting_read=readings[0], trials=trials, require_observed_controls=True)
+    unknown = ground_finite_trace(spec)
+    assert unknown["status"] == "unresolved" and unknown["next_observation"]["kind"] == "observe_actions"
+
+    witnessed = [trial.model_copy(update={"before": trial.before.model_copy(update={"controls": ["step"]})})
+                 for trial in trials]
+    assert ground_finite_trace(spec.model_copy(update={"trials": witnessed}))["status"] == "proved"
+
+    conflicts = spec.model_copy(update={"trials": witnessed, "starting_read": readings[0].model_copy(update={"controls": ["other"]})})
+    ambiguous = ground_finite_trace(conflicts)
+    assert ambiguous["status"] == "unresolved" and ambiguous["next_observation"]["kind"] == "reconcile_controls"
+
+
 def test_scoped_pixel_trials_feed_the_transition_model_from_measured_pixels():
     def frame(sequence, at, level):
         pixels = bytes([level]) * (24 * 24 * 3)
@@ -79,3 +97,26 @@ def test_scoped_pixel_trials_feed_the_transition_model_from_measured_pixels():
     with pytest.raises(ValueError, match="changed_capture"):
         ground_pixel_transitions(start, [replace(trials[0], after=replace(trials[0].after, epoch=2))],
                                  regions=regions, anchors=_anchors())
+
+
+def test_window_measurements_leave_aliased_or_ocr_only_controls_unmeasured():
+    from core.agency.measure_window_transitions import WindowMeasurement, measure_window
+    from core.perception.element_inventory import ElementInventory, ScreenElement
+
+    def element(identity, before, value, source="accessibility"):
+        return ScreenElement(identity, "slider", "Volume", 0, 0, 30, 30, source, kind="slide",
+                             value=value, before=(before,), in_view=True)
+
+    readings = ElementInventory(elements=(
+        element("a", "Input", "23"), element("b", "Output", "60"), element("c", "System", "90", "ocr"),
+    ), app="Synthetic mixer", window="Controls")
+    features = {
+        "input": WindowMeasurement("slider", "Volume", under=("Input",)),
+        "visible": WindowMeasurement("slider", "Volume", "visible", under=("Output",)),
+        "ambiguous": WindowMeasurement("slider", "Volume"),
+        "ocr": WindowMeasurement("slider", "Volume", under=("System",)),
+    }
+    measured = measure_window(readings, features, window_scope="scoped-owner", sequence=2)
+    assert measured is not None and measured.measurements == {"input": [23, 23], "visible": [1, 1]}
+    assert measured.controls is None
+    assert measure_window(replace(readings, captured_at=0), features, window_scope="scoped-owner", sequence=3) is None
