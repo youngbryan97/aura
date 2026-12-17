@@ -1,0 +1,189 @@
+{
+  "retained_gameplay_reopen": {
+    "body_sha256": "c3df60b3b7dd217c3142ea19e4b51bb964e1978aa89e4b7b733697aa71a6a26b",
+    "cases": 774,
+    "foreign_rule_scope_rejected": true,
+    "peak_rss": 85508096,
+    "search_exercised": true,
+    "seconds": 1.2331314999610186,
+    "seed": 20261217051,
+    "stored_bytes": 5623077600,
+    "wrong": 0
+  },
+  "retention_source_revision": "65bfc5caf9ff6877cab9eb34332d40c12081277f",
+  "solver_and_review": {
+    "events": [
+      {
+        "event": "verified_capture",
+        "material": "KQQQvK",
+        "sha256": "4ac1f6e71f796b98b20046be4a4b113a79e469027ddd89730875c99c5d2c95d2"
+      },
+      {
+        "event": "verified_capture",
+        "material": "KQQvK",
+        "sha256": "23139c4616c8e7b89b352e39b13ddc820972645200d4254e260ae9b87978801d"
+      },
+      {
+        "event": "verified_capture",
+        "material": "KQvK",
+        "sha256": "48d20a050bb8dede5f1a4c4d360c21bd9110969f8b9ae225e604416e464fea46"
+      },
+      {
+        "event": "verified_capture",
+        "material": "KvK",
+        "sha256": "4fe7b59af6de3b665b67788cc2f99892ab827efae3a467342b3bb4e3bc8e5bfe"
+      },
+      {
+        "body_sha256": "ebea101bbd0913e73b583c6bd738370b14dc054d349a9f181a4118cdbc9caa1a",
+        "event": "reopened_indexed_dependency",
+        "pieces": [
+          [
+            0,
+            "K"
+          ],
+          [
+            0,
+            "Q"
+          ],
+          [
+            0,
+            "Q"
+          ],
+          [
+            1,
+            "K"
+          ],
+          [
+            1,
+            "N"
+          ]
+        ]
+      },
+      {
+        "body_sha256": "87e8e345cdf93f2d9bb67d93cf508885f0eb7c4307a2927b05658ac91560796d",
+        "event": "reopened_indexed_dependency",
+        "pieces": [
+          [
+            0,
+            "K"
+          ],
+          [
+            0,
+            "Q"
+          ],
+          [
+            1,
+            "K"
+          ],
+          [
+            1,
+            "N"
+          ]
+        ]
+      },
+      {
+        "body_sha256": "3785f21bee232cd0f58454979449c38ec7b76ebf0abfa2bad39b00a7b4e109e3",
+        "event": "reopened_indexed_dependency",
+        "pieces": [
+          [
+            0,
+            "K"
+          ],
+          [
+            1,
+            "K"
+          ],
+          [
+            1,
+            "N"
+          ]
+        ]
+      },
+      {
+        "event": "solver_start",
+        "material": "KQQQvKN",
+        "workers": 4,
+        "working_bytes": 7516192768
+      },
+      {
+        "body_sha256": "c3df60b3b7dd217c3142ea19e4b51bb964e1978aa89e4b7b733697aa71a6a26b",
+        "event": "checkpoint",
+        "layout": "distinct-geometry-v2",
+        "material": "KQQQvKN",
+        "pieces": [
+          [
+            0,
+            "K"
+          ],
+          [
+            0,
+            "Q"
+          ],
+          [
+            0,
+            "Q"
+          ],
+          [
+            0,
+            "Q"
+          ],
+          [
+            1,
+            "K"
+          ],
+          [
+            1,
+            "N"
+          ]
+        ],
+        "rules_sha256": "ac3cb6e78db75416457378f7d5cf6008c1e331d5319224777ae9ff3dffbd7950",
+        "stored_bytes": 5623077600
+      },
+      {
+        "event": "solver_progress_final",
+        "progress": [
+          "complete",
+          9640732816,
+          39
+        ]
+      },
+      {
+        "complete": true,
+        "event": "solver_exit",
+        "peak_rss": 6321684480,
+        "seconds": 12331.602572709322
+      },
+      {
+        "compared": 13442,
+        "event": "checked",
+        "missing_reference": 0,
+        "recurrence_edges": 57364,
+        "recurrence_wrong": 0,
+        "seed": 20261216779,
+        "wrong": 0
+      }
+    ],
+    "harness_sha256": "f45eeb4b10fe90c95c95ff659f76e6f77cdad4f7263a41f1f6b9a64c439859a4",
+    "native_sha256": "ab8c3d971f2424797064ce9cfc740d9363733cd88fa232e874a11a388c10d207",
+    "receipt_sha256": "428ee534e645a06ff090b8a5a69ee62fe966ca0be5c76e0594ddfd311b31a8a9",
+    "reference_source": {
+      "KBNvK.rtbw": "76958da65bc243f2f0a16ceb83f1c00cbc4fb6d6e2f43d052c2f9d65bf16fee8",
+      "KBvK.rtbw": "bc0d8ab3560de9038460f0e8f61e3b7efd3e3d0327d19ae0387c0da7ddeb244d",
+      "KNvK.rtbw": "9d3518b12df3d2006441df758bce31e961346e70a11920aaad75c647003bb6e7",
+      "KPvK.rtbw": "02fd2bdcd92821c869458f019f63524def1c9e7a2862ca8d2b16dc7712b16183",
+      "KQQQQvK.rtbw": "804711168b867e47bc4712c9b4dd372a04af6ae1fca90c9325a22227f4113062",
+      "KQQQvK.rtbw": "88ff04a0d31b18725b64ae13498beb52bef45e103fa815f657af43243dd675a7",
+      "KQQQvKN.rtbw": "70fb0edcc87cdb5c6bb71cc77cdb2655e0d3f27a6fc6fd6f942ce14fe7665d33",
+      "KQQvK.rtbw": "b1c0d3eabf1226440b950fd468c4f30a13ea69ce38194bc65e07bd6b617226e0",
+      "KQQvKN.rtbw": "c2f58c4c633002adbc2b678034f594f53e1cd962af3bac19f55fed071f08708f",
+      "KQvK.rtbw": "517667dff787162dbb1ed9d5d6484d30ee854e686ee0675c08d99ecf045d2d50",
+      "KQvKN.rtbw": "ba07bd47c6eaa20904b595f43e171c6fc70fcc056cb33696fe12ed254c546100",
+      "KQvKR.rtbw": "8cdbe3c8e098037875de5854c656f8afeadb8327c85b5b7b1cac81719afd3e2c",
+      "KRvK.rtbw": "386fbde73308e49a4207836922c68b30b664e83c5a37f7fa37305a15cd16f2f1"
+    },
+    "schema": "aura.reviewed_indexed_ending.v1",
+    "scope": "8 by 8 board placements, empty move history, castling and en passant rights cleared, zero ply clock",
+    "solver_revision": "865c3c63fe8810c2b48a8a693c1b9bb4fb6ab900",
+    "target": "KQQQvKN"
+  }
+}

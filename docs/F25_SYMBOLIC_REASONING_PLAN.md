@@ -4268,10 +4268,15 @@ advances from completed tiers and prioritizes positions observed in play
 or retained as search gaps. An exhausted attempt leaves a class open
 and allows other candidates to proceed.
 
-King and three queens against king and knight remains open. Its guarded
-retry authenticated four dense dependencies and reopened three indexed
-dependencies. It reached the 4,200-second limit with 6.04 GB peak process
-RSS and produced no table for the target class.
+On 17 December the guarded king-and-three-queens versus king-and-knight run
+completed 39 passes over 9,640,732,816 legal placements. It used four workers,
+took 12,331.603 seconds and peaked at 6.32 GB RSS. The 5,623,077,600-byte table
+agreed with Syzygy on 13,442 legal sampled positions and satisfied the distance
+recurrence across 57,364 sampled outgoing edges. Aura retained the indexed
+table under its reference rules. A fresh process opened it for board search,
+matched all 774 further legal samples and rejected a changed rule scope.
+This closes the material class with transient rights and draw history cleared.
+[Solver, review and retention receipt](evidence/F25_SIX_PIECE_INDEXED_ENDING_2026-12-17.json).
 
 Foreground play and retrograde search share the same table address code.
 On boards with occupancy masks, a simple capture projects the changed
