@@ -141,44 +141,31 @@ def _her_embedder() -> tuple[Any, Any]:
     return documents, queries
 
 
-async def _check_one_she_answered(router: Any) -> dict[str, Any]:
-    """Check one request she answered in chat with an executable candidate.
+async def _check_one_she_answered() -> dict[str, Any]:
+    """Check one remembered question with a registered computation."""
+    import time
 
-    The amplifier notes independently verified executable answers as solved
-    examples. Her model is asked at
-    background priority, so a person's turn comes first.
-    """
-    from core.brain.executable_reasoning import should_use_executable_reasoning
-    from core.brain.reasoning_amplifier_v2 import amplify_turn, is_amplifiable, search_allowance
-    from core.learning.examples_she_meets import mark_programs_checked, next_to_check
+    from core.brain.reasoning_amplifier_v2 import AmplificationRequest, _answer_from_native_worker
+    from core.epistemics.checked_answer import answer_from_calculation
+    from core.learning.examples_she_meets import CHECKED_EXECUTABLE, mark_programs_checked, next_to_check, note_met_async
 
     item = next_to_check()
     if item is None:
         return {"status": "nothing_to_check"}
     objective = str(item["problem"])
-    task_type = await asyncio.to_thread(is_amplifiable, objective)
-    if task_type is None or not should_use_executable_reasoning(objective, task_type=task_type):
+    calculated = await asyncio.to_thread(answer_from_calculation, objective)
+    started = time.monotonic()
+    native = await _answer_from_native_worker(AmplificationRequest(objective=objective),
+                                             started=started, deadline=started + 6.0) if calculated is None else None
+    if calculated is None and native is None:
         await mark_programs_checked(item["key"], "not_settled_by_programs")
         return {"status": "not_settled_by_programs"}
-    # Priced as an induction proposal is: her model writing a program for one problem.
-    _one, search_s = search_allowance(objective, task_type, token_cap=_PROPOSAL_TOKENS, sample_budget=3, system=None)
-    if search_s <= 0.0:
-        return {"status": "no_rate_measured"}
-
-    async def generate(prompt: str, temperature: float) -> str:
-        out = await router.think(
-            prompt, temperature=temperature, prefer_tier="primary", origin="check_what_she_answered",
-            is_background=True, foreground_request=False, allow_cloud_fallback=False,
-        )
-        return str((out.get("content") or out.get("response") or "") if isinstance(out, dict) else (out or "")).strip()
-
-    result = await amplify_turn(
-        objective, generate, task_type=task_type, time_budget_s=search_s, sample_budget=3,
-        extra_context={"enable_executable_reasoning": True, "allow_textual_fallback_after_executable": False},
-    )
-    authority = str(getattr(result.receipt, "promotion_authority", "") or "unsettled")
+    answer = calculated.candidate if calculated is not None else native.answer
+    if answer.strip() and "\n" not in answer:
+        await note_met_async(objective, answer, CHECKED_EXECUTABLE)
+    authority = "checked_verifier"
     await mark_programs_checked(item["key"], authority)
-    logger.info("Checked what she answered by independent programs: %s (%s).", authority, objective[:80])
+    logger.info("Checked what she answered with a registered computation (%s).", objective[:80])
     return {"status": "checked", "authority": authority}
 
 
@@ -186,15 +173,16 @@ async def _learn_one_step() -> dict[str, Any]:
     from core.container import ServiceContainer
     from core.learning.examples_she_meets import learn_one_step
 
-    router = ServiceContainer.get("llm_router", default=None)
-    if router is None:
-        return {"status": "no_router"}
     try:
-        checked = await _check_one_she_answered(router)
+        checked = await _check_one_she_answered()
     except (ImportError, OSError, RuntimeError, AttributeError, KeyError, TypeError, ValueError) as exc:
         record_degradation("reasoning_background", exc, severity="warning",
                            action="left what she answered for the next idle check")
         checked = {"status": "error", "error": type(exc).__name__}
+
+    router = ServiceContainer.get("llm_router", default=None)
+    if router is None:
+        return {"status": "no_router", "programs": checked}
 
     async def propose_one(request: str) -> str:
         out = await router.think(

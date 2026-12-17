@@ -341,6 +341,66 @@ def amplified_from_kept_receipt(kept: dict[str, Any], *, started: float | None =
     )
 
 
+async def _answer_from_native_worker(
+    request: AmplificationRequest, *, started: float, deadline: float,
+) -> AmplifiedAnswer | None:
+    """Use a checked specialist when its input accounts for the whole request."""
+    from core.brain.tool_augmented_reasoning import read_equation_request
+    from core.cognition.native_problem import work_out_directed_equation, work_out_native_problem
+    from core.epistemics.checked_answer import answer_from_calculation, answer_from_specialist
+
+    if request.context.get("response_contract"):
+        return None
+    source = request.objective
+    equation = read_equation_request(source)
+    if equation is None and not source.lstrip().startswith("{"):
+        # The chat preflight handles direct arithmetic. Recheck the exact
+        # question here when this caller has already supplied a draft.
+        if not request.context.get("seed_candidates"):
+            return None
+        evidence = answer_from_calculation(source)
+        if evidence is None:
+            return None
+        backend = "rational arithmetic"
+        reading, = evidence.readings
+        operation = reading.artifact
+    else:
+        budget = min(6.0, deadline - time.monotonic())
+        if budget <= 0:
+            return None
+        if equation is None:
+            result = await work_out_native_problem(source, within_s=budget)
+        else:
+            result = await work_out_directed_equation(source, equation, within_s=budget, activity_task="")
+        if result is None or not result.complete:
+            return None
+        evidence = answer_from_specialist(source, result.receipt)
+        if evidence is None:
+            return None
+        backend, operation = result.backend, result.receipt
+    return AmplifiedAnswer(
+        evidence.answer, confidence=1.0, verified=True, calibrated=False,
+        receipt=ReasoningReceipt(
+            mode="native", strategy_used="registered_specialist", task_type=request.task_type,
+            num_candidates=0, verifiers_run=[backend], valid_candidates=1, winning_candidate_id=None,
+            confidence=1.0, agreement=0.0, epistemic_status="verified",
+            promotion_authority="checked_verifier", verification_outcome="verified",
+            evidence_refs=[reading.digest for reading in evidence.readings],
+            budget_used={"samples": 0, "time_s": round(time.monotonic() - started, 3)},
+            cognitive_operations=[operation] if operation is not None else [],
+        ),
+        generation_metadata={
+            "response_path": "registered_specialist",
+            "model_native_output": False,
+            "surface_control_receipt": {
+                "generation_required": False,
+                "application_status": "not_applicable_checked_specialist",
+                "source": "registered_specialist",
+            },
+        },
+    )
+
+
 def _admit_sample_budget(requested: Any, mode: ReasoningMode) -> int:
     """Resolve a sample budget that is always inside the documented cap.
 
@@ -919,6 +979,10 @@ class ReasoningAmplifierV2:
             context["disable_batched_candidates"] = True
         request = replace(request, context=context)
 
+        if not context.get("seed_candidates"):
+            if (native := await _answer_from_native_worker(request, started=start, deadline=deadline)) is not None:
+                return native
+
         # 1. normalize the problem into a structured task model.
         problem = normalize_problem(
             request.objective,
@@ -1007,6 +1071,10 @@ class ReasoningAmplifierV2:
             limit=sample_budget,
         )
         incumbent_is_clean, incumbent_verdict = await self._amplify_part_2(fallbacks, mode, problem, request, seed_candidates)
+
+        if seed_candidates and not incumbent_is_clean:
+            if (native := await _answer_from_native_worker(request, started=start, deadline=deadline)) is not None:
+                return native
 
         guard_text, guards = await self._amplify_retrieve_failure_mode(deadline, fallbacks, incumbent_is_clean, problem, read_only_evaluation, request, sealed_evaluation, start)
 
@@ -1273,7 +1341,7 @@ class ReasoningAmplifierV2:
         executable_strategies = select_executable_strategies(
             problem.objective,
             task_type=problem.task_type,
-        )
+        ) if context.get("read_only_evaluation") else ()
         excluded_programs: list[str] = []
         excluded_candidates: list[str] = []
         executable_candidates: dict[str, list[tuple[str, str]]] = {}
@@ -1447,7 +1515,7 @@ class ReasoningAmplifierV2:
         still has to pass the ordinary task verifier before it can win.
         """
 
-        if not _flag_on("AURA_EXECUTABLE_REASONING"):
+        if not context.get("read_only_evaluation") or not _flag_on("AURA_EXECUTABLE_REASONING"):
             return None
         resolved_mode = str(context.get("_resolved_reasoning_mode") or "")
         explicitly_enabled = bool(context.get("enable_executable_reasoning"))
@@ -1506,7 +1574,7 @@ class ReasoningAmplifierV2:
             problem, guard_text, sample_budget, deadline, mode, context, fallbacks,
         )
         if (
-            answer and problem.task_type in {"code", "math"}
+            answer and context.get("read_only_evaluation") and problem.task_type in {"code", "math"}
             and not self._executable_verdict_is_authoritative(verdict)
             and time.monotonic() < deadline
         ):

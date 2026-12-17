@@ -213,23 +213,11 @@ def _search(router, question: str, draft: str, monkeypatch, tmp_path):
     return asyncio.run(_amplify(None, question, draft, router, kwargs, _context(120.0)))
 
 
-def test_a_program_puts_right_a_draft_that_is_wrong_where_its_answer_can_be_checked(priced, monkeypatch, tmp_path):
+def test_native_calculation_puts_right_a_wrong_draft_without_asking_for_a_program(priced, monkeypatch, tmp_path):
     router = _AsShe("print(7919 * 104729)")
     out = _search(router, QUESTION, "It is 829,348,950.", monkeypatch, tmp_path)
     assert out is not None and "829348951" in out.replace(",", "")
-    assert len(router.asked) == 1, "the first program settles it, and nothing more is asked"
-
-
-def test_with_tools_called_for_the_same_draft_was_never_put_right(priced, monkeypatch, tmp_path):
-    """By the same means, with a tool called for each time as it was live: a sentence each time, and no program."""
-
-    class _WithTools(_AsShe):
-        async def think(self, **kwargs):
-            return await super().think(**{**kwargs, "allow_tools": True})
-
-    router = _WithTools("print(7919 * 104729)")
-    assert _search(router, QUESTION, "It is 829,348,950.", monkeypatch, tmp_path) is None
-    assert len(router.programs) == 3 and len(router.asked) >= 6, "three ways, each asked for twice"
+    assert not router.asked
 
 
 def test_where_nothing_can_check_an_answer_no_more_programs_are_asked_for(priced, monkeypatch, tmp_path):
@@ -238,11 +226,4 @@ def test_where_nothing_can_check_an_answer_no_more_programs_are_asked_for(priced
             "        ways[total] += ways[total - coin]\nprint(ways[200])")
     router = _AsShe(ways)
     assert _search(router, COINS, "There are 73,682 ways.", monkeypatch, tmp_path) is None, "her draft is kept"
-    assert len(router.programs) == 1 and not any("rejected earlier computations" in one for one in router.asked)
-
-
-def test_only_an_answer_that_was_refuted_is_said_to_have_been(priced, monkeypatch, tmp_path):
-    router = _AsShe("print(7919 * 104728)")
-    _search(router, QUESTION, "It is 829,348,950.", monkeypatch, tmp_path)
-    assert len(router.programs) >= 2 and "rejected earlier computations" not in router.programs[0]
-    assert "rejected earlier computations" in router.programs[-1]
+    assert not router.programs

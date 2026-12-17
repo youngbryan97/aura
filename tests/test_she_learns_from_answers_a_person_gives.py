@@ -90,38 +90,19 @@ async def test_her_chat_keeps_the_answer_a_person_gives(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_request_programs_can_settle_is_checked_once_while_she_is_idle(monkeypatch, tmp_path):
-    from core.brain import reasoning_amplifier_v2, reasoning_background
+async def test_a_native_computation_is_checked_once_while_she_is_idle(monkeypatch, tmp_path):
+    from core.brain import reasoning_background
     from core.learning import examples_she_meets
 
     monkeypatch.setattr(examples_she_meets, "_root", lambda: tmp_path)
-    assert await examples_she_meets.note_to_check_async(GCD)
-    assert examples_she_meets.next_to_check()["problem"] == GCD
+    question = "What is 191 multiplied by 19?"
+    assert await examples_she_meets.note_to_check_async(question)
+    assert examples_she_meets.next_to_check()["problem"] == question
 
-    ran: list = []
-
-    class Receipt:
-        promotion_authority = "independent_executable_consensus"
-
-    class Result:
-        receipt = Receipt()
-
-    async def amplify(objective, generate, **kwargs):
-        ran.append((objective, kwargs["sample_budget"], kwargs["extra_context"]["enable_executable_reasoning"]))
-        assert await generate("write a program", 0.7) == "print(374)"
-        return Result()
-
-    class Router:
-        async def think(self, prompt, **kwargs):
-            assert kwargs["is_background"] is True and kwargs["foreground_request"] is False
-            return {"content": "print(374)"}
-
-    monkeypatch.setattr(reasoning_amplifier_v2, "amplify_turn", amplify)
-    monkeypatch.setattr(reasoning_amplifier_v2, "search_allowance", lambda *a, **k: (60.0, 180.0))
-    out = await reasoning_background._check_one_she_answered(Router())
-    assert out == {"status": "checked", "authority": "independent_executable_consensus"}
-    assert ran == [(GCD, 3, True)]
+    out = await reasoning_background._check_one_she_answered()
+    assert out == {"status": "checked", "authority": "checked_verifier"}
     assert examples_she_meets.next_to_check() is None
+    assert (await reasoning_background._check_one_she_answered())["status"] == "nothing_to_check"
 
 
 @pytest.mark.asyncio
@@ -132,11 +113,7 @@ async def test_a_request_programs_cannot_settle_is_set_aside_without_her_model(m
     monkeypatch.setattr(examples_she_meets, "_root", lambda: tmp_path)
     await examples_she_meets.note_to_check_async("How was your afternoon, and what did you think of it?")
 
-    class Router:
-        async def think(self, *_a, **_k):
-            raise AssertionError("her model is not asked about what programs cannot settle")
-
-    assert (await reasoning_background._check_one_she_answered(Router()))["status"] == "not_settled_by_programs"
+    assert (await reasoning_background._check_one_she_answered())["status"] == "not_settled_by_programs"
     assert examples_she_meets.next_to_check() is None
 
 

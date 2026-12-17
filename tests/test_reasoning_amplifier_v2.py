@@ -333,6 +333,42 @@ async def test_sealed_evaluation_cannot_retrieve_prior_answers(tmp_path, monkeyp
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("objective", "expected"), [
+    ("Solve (x^2 - 1)/(x - 1) = 0.", "yielded [-1]"),
+    ('{"schema":"aura.native_problem.v1","backend":"quantity",'
+     '"inputs":{"value":3.6,"unit":"km/h","to":"m/s"}}', "yielded 1 m/s"),
+])
+async def test_amplification_accepts_a_full_native_receipt_before_requesting_a_draft(tmp_path, objective, expected):
+    async def forbidden(*_args, **_kwargs):
+        pytest.fail("The registered specialist supplied a complete answer.")
+
+    amp = _amp(forbidden, tmp_path)
+    out = await amp.amplify(AmplificationRequest(objective=objective, task_type="math", mode=ReasoningMode.DEEP))
+    assert out.verified and expected in out.answer
+    assert out.receipt.strategy_used == "registered_specialist"
+    assert out.receipt.num_candidates == 0
+    assert out.generation_metadata["model_native_output"] is False
+
+
+@pytest.mark.asyncio
+async def test_live_amplification_keeps_generated_programs_out_of_its_compute_lane(tmp_path, monkeypatch):
+    from core.brain import executable_reasoning
+
+    async def forbidden(*_args, **_kwargs):
+        pytest.fail("A live reasoning request attempted to execute generated code.")
+
+    monkeypatch.setattr(executable_reasoning, "derive_executable_candidate", forbidden)
+    amp = _amp(_gen("The application still depends on unobserved inputs."), tmp_path)
+    monkeypatch.setattr(amp, "_sandbox_repair", forbidden)
+    out = await amp.amplify(AmplificationRequest(
+        objective="Calculate a model for how the shipment might move given unknown capacities.",
+        task_type="math", mode=ReasoningMode.DEEP, sample_budget=1,
+        context={"enable_executable_reasoning": True, "skip_evidence": True},
+    ))
+    assert out.answer and not out.receipt.cognitive_operations
+
+
+@pytest.mark.asyncio
 async def test_sealed_executable_reasoning_does_not_load_learned_steps(monkeypatch):
     from core.brain import executable_reasoning
     from core.brain import reasoning_amplifier_v2 as reasoning
