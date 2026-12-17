@@ -3971,6 +3971,16 @@ replay with both changes produced the previously verified array hash in
 38.418 seconds at 365 MB peak RSS. The two measurements ran under
 different host loads.
 
+Compact endings can keep their indexed blocks from the solver through
+retention, reload and live lookup. They distinguish an unlisted address
+from a draw and share their immutable values when used as dependencies.
+The compact 6×6 replay stored 40,310,784 bytes for the main table, down
+from 241,864,704 for the legacy layout. It took 37.990 seconds at 72.6 MB
+peak solver RSS. Streaming the legacy address order in bounded chunks
+reproduced the independently verified hash in another 3.048 seconds.
+This layout still uses positional suffix blocks. Collision-free
+combinatorial storage and mapped pages remain separate work.
+
 Forward search now returns the starting move selected by proof replay.
 A candidate whose replay exhausts its budget exposes no verified move.
 A search disproof without checked terminal evidence stays open.
@@ -3998,8 +4008,12 @@ dimension and proves an extreme by checking the resulting partial order.
 Cycles and multiple admissible extremes stay open. A fresh seeded batch
 of 64 age-ordering requests was exactly correct on every case in the
 isolated runtime. This batch varied the items and comparison order within
-one task family. Function construction and fact retrieval still require
-their own evidence.
+one task family. A separate seeded batch of 64 requests to implement pure
+list reductions passed every grader case through the same isolated path.
+The compiler builds a bound Python syntax tree for the requested operation.
+The independently executed grader checks functions on held-out integer
+inputs. Both families are narrow, and this result covers the supplied
+operations and contracts. Fact retrieval still requires its own evidence.
 
 Repetition counts are retained only for states reachable before a
 repetition reset. In a 16-stage routing problem with 65,536 complete

@@ -1077,6 +1077,23 @@
     },
     "package": "chess 1.11.2"
   },
+  "indexed_retention_six_by_six": {
+    "solve": {
+      "event": "solve",
+      "legacy_bytes": 241864704,
+      "peak_rss_bytes": 72597504,
+      "seconds": 37.99,
+      "stored_bytes": 40310784,
+      "workers": 4
+    },
+    "solver_source": "0dbfb94ba",
+    "streamed_replay": {
+      "event": "dense_hash_checked",
+      "peak_rss_bytes": 76791808,
+      "seconds": 3.048,
+      "sha256": "03d9b0f19d3019b226e5573e44900cde4b45243bd38cc278c968927d0d864210"
+    }
+  },
   "interpreter": "CPython 3.12 arm64 macOS",
   "negative_control": {
     "board": "5x5",
