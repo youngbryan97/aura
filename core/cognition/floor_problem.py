@@ -692,6 +692,7 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
         result["newly_reached_by_round"] = [_population(value) for value in strata]
     if invariant is not None:
         result["invariant"] = invariant
+        result["status"] = invariant["status"]
     return result
 
 

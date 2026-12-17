@@ -151,7 +151,10 @@ async def test_symbolic_invariant_proves_all_subject_to_choice_and_finds_a_bound
 
     adverse = deepcopy(raw)
     adverse["problem"]["actions"]["bad friendly move"]["where"]["turn"] = [1]
-    receipt = solve_floor_problem(FloorProblemRequest.model_validate(adverse))
+    with recording_turn("symbolic invariant pressure test", phases_available=()) as turn:
+        reply = await _read_native_chat_answer(json.dumps(adverse), None, floor_only=True)
+    assert reply is not None and reply.status == "floor_refuted" and not turn.model_generation
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
     assert receipt["invariant"]["status"] == "refuted"
     assert receipt["invariant"]["breaches"]["continuation_fails"] == {
         "count": str(extent), "counterexample": {"x": 1, "turn": 1, "tag": 0},
