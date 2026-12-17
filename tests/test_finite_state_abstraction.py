@@ -1164,3 +1164,84 @@ def test_product_game_composes_transfers_between_axes_and_checks_their_moduli():
     assert result["program"]["address"]["numerator"] == str(4 * 7 + 2)
     with pytest.raises(ValueError, match="axis modulus"):
         solve_finite_product(FiniteProductGame.model_validate({**inputs, "radices": {"x": 7, "y": 9}}))
+
+
+def test_product_residues_preserve_coordinate_dependent_choices_and_compositions():
+    from core.cognition.finite_product_game import FiniteProductGame, solve_finite_product
+
+    size = 10**44
+    spec = {
+        "world": {"start": "calibrate", "states": {
+            "calibrate": {"observation": "calibration", "transitions": {
+                "release": "done", "toggle": "calibrate", "turn": "calibrate",
+            }},
+            "done": {"observation": "finished", "terminal": 1},
+        }},
+        "radices": {"x": size, "y": size}, "guard_moduli": {"x": 2, "y": 2},
+        "guards": {"calibrate": {"release": {"x": [0]}, "turn": {"x": [1]}}},
+        "shifts": {"calibrate": {"toggle": {"x": 1}}},
+        "permutations": {"calibrate": {"turn": {"x": "y", "y": "x"}}},
+    }
+
+    def solve(**changes):
+        return solve_finite_product(FiniteProductGame.model_validate({**spec, **changes}))
+
+    for x in (0, 1, size - 1):
+        for y in (0, 1, size - 1):
+            initial = solve(ordinal=x * size + y)
+            assert initial["represented_positions"] == str(2 * size**2)
+            assert initial["examined_base_states"] == 8
+            available = {move["action"]: move["address"] for move in initial["transitions"]}
+            assert set(available) == ({"toggle", "turn"} if x % 2 else {"toggle", "release"})
+            assert initial["distance"] == (2 if x % 2 else 1)
+            if x % 2:
+                following = solve(address=available["turn"], base_certificate=initial["base_certificate"])
+                assert following["base_certificate_rechecked"]
+                assert following["coordinates"] == {"x": str(y), "y": str(x)}
+            changed = solve(ordinal=x * size + y, program={"steps": ["toggle", "release"]})
+            assert changed["program"]["available"] == bool(x % 2)
+
+    result = solve(program={"steps": ["toggle"], "repeat": 10**43 + 1})
+    assert result["program"]["address"]["numerator"] == str((10**43 + 1) * size)
+    assert solve(guard_moduli={"x": 2})["projection_moduli"] == {"x": 2, "y": 2}
+    extended = solve(guard_moduli={"x": 2, "y": 5}, ordinal=8 * size)
+    assert extended["projection_moduli"] == {"x": 10, "y": 10}
+    assert extended["optimal_actions"] == ["release"]
+    with pytest.raises(ValueError, match="divide"):
+        solve(guard_moduli={"x": 3, "y": 2})
+
+
+def test_product_guard_projection_matches_a_fully_expanded_game():
+    from core.cognition.finite_product_game import FiniteProductGame, solve_finite_product
+
+    size = 6
+    states = {}
+    for x in range(size):
+        for y in range(size):
+            moves = {"step": f"a:{y} {(1 - x) % size}"}
+            if x % 2 == 1 and y % 3 == 2:
+                moves["exit"] = f"z:{x} {y}"
+            states[f"a:{x} {y}"] = {"observation": "in play", "transitions": moves}
+            states[f"z:{x} {y}"] = {"observation": "finish", "terminal": 1}
+    brute_force = abstract_finite_outcomes(FiniteObservationWorld.model_validate({"states": states, "start": "a:0 0"}))
+    spec = FiniteProductGame.model_validate({
+        "world": {"start": "a", "states": {
+            "a": {"observation": "in play", "transitions": {"step": "a", "exit": "z"}},
+            "z": {"observation": "finish", "terminal": 1},
+        }},
+        "radices": {"x": size, "y": size},
+        "guard_moduli": {"x": 2, "y": 3},
+        "guards": {"a": {"exit": {"x": [1], "y": [2]}}},
+        "permutations": {"a": {"step": {"x": "y", "y": "x"}}},
+        "signs": {"a": {"step": {"y": -1}}},
+        "shifts": {"a": {"step": {"y": 1}}},
+    })
+    certificate = solve_finite_product(spec)["base_certificate"]
+    for x in range(size):
+        for y in range(size):
+            current = f"a:{x} {y}"
+            expected = brute_force["outcomes"][brute_force["class_by_state"][current]]
+            actual = solve_finite_product(spec.model_copy(update={"ordinal": x * size + y,
+                                                                   "base_certificate": certificate}))
+            assert [actual["outcome"], actual["distance"]] == expected
+            assert actual["optimal_actions"] == brute_force["optimal_actions_by_state"][current]

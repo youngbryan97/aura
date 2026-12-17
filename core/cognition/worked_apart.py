@@ -709,8 +709,8 @@ def _finite_product_game(given: Mapping[str, Any]) -> _EngineAnswer:
         else:
             method += " The composed program meets an unavailable action from this address."
     return asked, f"exact outcomes across {receipt['represented_positions']} positions", (
-        f"I solved the {receipt['examined_base_states']} base states."
-        " Each declared coordinate map preserves the available choices and their outcomes throughout the product."
+        f"I solved {receipt['examined_base_states']} states in the projected game."
+        " Each projected state preserves the available choices and successors for all the positions it represents."
         f" {method}"
     ), receipt
 
