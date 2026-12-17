@@ -1079,3 +1079,22 @@ def test_product_game_composes_repeatable_operations_and_rechecks_the_retained_s
     altered_proof = {**solved["base_certificate"], "states": 4}
     with pytest.raises(ValueError, match="retained outcome certificate"):
         product.solve_finite_product(carried.model_copy(update={"base_certificate": altered_proof}))
+
+
+def test_product_game_composes_transfers_between_axes_and_checks_their_moduli():
+    from core.cognition.finite_product_game import FiniteProductGame, solve_finite_product
+
+    inputs = {"world": {"start": "a", "states": {
+        "a": {"observation": "orientation", "transitions": {"quarter turn": "a", "finish": "end"}},
+        "end": {"observation": "goal", "terminal": 1},
+    }}, "radices": {"x": 7, "y": 7}, "ordinal": 17,
+        "permutations": {"a": {"quarter turn": {"x": "y", "y": "x"}}},
+        "signs": {"a": {"quarter turn": {"y": -1}}},
+        "program": {"steps": ["quarter turn"], "repeat": 10**45 + 3}}
+    result = solve_finite_product(FiniteProductGame.model_validate(inputs))
+    assert result["optimal_actions"] == ["finish"]
+    assert result["program"]["permutation"] == {"x": "y", "y": "x"}
+    assert result["program"]["signs"] == {"x": -1, "y": 1}
+    assert result["program"]["address"]["numerator"] == str(4 * 7 + 2)
+    with pytest.raises(ValueError, match="axis modulus"):
+        solve_finite_product(FiniteProductGame.model_validate({**inputs, "radices": {"x": 7, "y": 9}}))

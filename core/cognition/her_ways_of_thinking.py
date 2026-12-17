@@ -402,7 +402,7 @@ async def finite_state_abstraction(concern: Concern) -> Worked | DeferredWork | 
 
 
 @_exact_way("finite product game", FiniteProductGame, "solving an addressed product game",
-            "lifts a checked finite game's policies through exact modular coordinate translations")
+            "lifts a checked finite game's policies through exact modular coordinate maps")
 async def finite_product_game(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite product game", FiniteProductGame, concern)
 
