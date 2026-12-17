@@ -40,6 +40,26 @@ async def test_native_chat_verifies_a_many_to_one_transition():
     assert outcome["kind"] == "transition" and not turn.model_generation
 
 
+async def test_floor_addresses_distinct_groups_and_preserves_its_fuel_limit():
+    problem = {"kind": "distinct_placements", "slots": 1000, "groups": {"trays": 2, "controller": 1},
+               "placement": {"trays": [9, 8], "controller": [6]}}
+    raw = {"schema": "aura.floor_problem.v1", "problem": problem}
+    with recording_turn("placements", phases_available=()) as turn:
+        reply = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+    assert reply is not None and reply.status == "floor_proved"
+    assert "collision-free placements" in reply.text
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
+    assert floor_receipt_matches(receipt, FloorProblemRequest.model_validate(raw))
+    assert receipt["placement"] == {"controller": ["6"], "trays": ["8", "9"]}
+    decoded = {key: value for key, value in problem.items() if key != "placement"}
+    decoded["address"] = receipt["address"]
+    assert solve_floor_problem(FloorProblemRequest.model_validate({**raw, "problem": decoded}))["placement"] == receipt["placement"]
+    open_result = solve_floor_problem(FloorProblemRequest.model_validate({**raw, "problem": decoded, "fuel": 1}))
+    assert open_result["status"] == "unresolved" and "address" not in open_result
+    [outcome] = turn.as_dict()["floor_problem_outcomes"]
+    assert outcome["kind"] == "distinct_placements" and not turn.model_generation
+
+
 def test_reconciliation_uses_joint_support_and_leaves_budget_limits_open():
     raw = _raw()
     raw["problem"]["observations"].update(level=1, position=9)

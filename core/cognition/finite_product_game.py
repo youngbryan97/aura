@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from core.cognition.exact_position_address import FloorPositionAddress
 from core.cognition.finite_state_abstraction import (
     FINITE_STATE_LIMIT,
     FiniteActionProgram,
@@ -15,7 +16,6 @@ from core.cognition.finite_state_abstraction import (
     abstract_finite_outcomes,
     recheck_finite_outcomes,
 )
-from core.cognition.floor_problem import FloorPositionAddress
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
 _Radix = Annotated[int, Field(ge=1, lt=1 << 256)]

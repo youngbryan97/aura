@@ -12,6 +12,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from core.cognition.distinct_placements import DistinctPlacementInput, address_distinct_placement
+from core.cognition.exact_position_address import FloorPositionAddress, PositionNumber
 from core.cognition.factored_floor_game import FloorDecision, prove_floor_turn, solve_factored_floor_game
 from core.cognition.floor_classes import (
     OpenFloorProgram, classify_floor_program, joint_floor_outcomes, reorder_floor_inputs,
@@ -210,20 +212,15 @@ class FloorTransportProblem(_FloorState):
     correction: FloorTerm | None = None
 
 
-_PositionNumber = Annotated[str, Field(max_length=17_410, pattern=r"^(?:[0-9]+|0x[0-9a-f]+)$")]
-
-
-class FloorPositionAddress(_Request):
-    numerator: _PositionNumber
-    denominator: _PositionNumber
-    scope_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-
-
 class FloorPositionIndexProblem(_FloorState):
     kind: Literal["position_index"]
     position: dict[_Name, int] | None = Field(default=None, max_length=16)
-    ordinal: int | _PositionNumber | None = None
+    ordinal: int | PositionNumber | None = None
     address: FloorPositionAddress | None = None
+
+
+class FloorDistinctPlacementProblem(DistinctPlacementInput):
+    kind: Literal["distinct_placements"]
 
 
 class _FloorIntegerPolynomial(_Request):
@@ -262,7 +259,7 @@ class FloorProblemRequest(_Request):
     problem: Annotated[
         FloorGameProblem | FloorRegimeProblem | FloorTransitionProblem | FloorObservationProblem | FloorSymmetryProblem
         | FloorTransportProblem | FloorPositionIndexProblem | FloorDivisibilityProblem | FloorFixedDivisorProblem
-        | FloorLatticePathProblem | FloorLatticeTilesProblem,
+        | FloorLatticePathProblem | FloorLatticeTilesProblem | FloorDistinctPlacementProblem,
         Field(discriminator="kind"),
     ]
     fuel: int = Field(default=50_000, ge=1, le=200_000)
@@ -1649,6 +1646,15 @@ def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemo
         answer = _transport(request, problem, compiler)
     elif isinstance(problem, FloorPositionIndexProblem):
         answer = _position_index(request, problem)
+    elif isinstance(problem, FloorDistinctPlacementProblem):
+        meter = _Meter(request.fuel)
+        try:
+            if sum(problem.groups.values()) > request.space:
+                raise OutOfFuel("the placement exceeds the available Floor space")
+            answer = address_distinct_placement(problem, meter=meter)
+        except OutOfFuel as exc:
+            answer = {"status": "unresolved", "reason": str(exc)}
+        answer["work"] = meter.used
     elif isinstance(problem, (FloorLatticePathProblem, FloorLatticeTilesProblem)):
         answer = problem.prove(fuel=request.fuel, max_bits=_MAX_BITS)
         answer["work"] = answer["proof_steps"]
