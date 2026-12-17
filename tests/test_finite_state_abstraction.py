@@ -1404,3 +1404,40 @@ async def test_counterexamples_refine_terminal_and_successor_classes_before_prov
         )
         assert result is not None and result.complete is complete
         assert result.receipt["worker_evidence"] == (exact if complete else short)
+
+
+def test_relative_obstruction_preserves_exact_legal_choices_under_joint_translations():
+    from itertools import product
+
+    from core.cognition.finite_product_game import FiniteProductGame, solve_finite_product
+
+    spec = FiniteProductGame.model_validate({
+        "world": {"start": "ready", "states": {
+            "ready": {"observation": "route", "transitions": {"shift": "ready", "advance": "won", "wait": "draw"}},
+            "draw": {"observation": "stop", "terminal": 0},
+            "won": {"observation": "arrived", "terminal": 1},
+        }},
+        "radices": {"origin": 4, "target": 4, "blocker": 4},
+        "shifts": {"ready": {"shift": {"origin": 1, "target": 1, "blocker": 1}}},
+        "relation_guards": {"ready": {"advance": [{
+            "observations": [{"terms": {"target": 1, "origin": -1}, "modulus": 4},
+                             {"terms": {"blocker": 1, "origin": -1}, "modulus": 4}],
+            "rows": [[2, 1], [3, 1], [3, 2]], "exclude": True,
+        }]}},
+    })
+    exact = solve_finite_product(spec)
+    assert exact["projection_classes_per_base_state"] == {"ready": 16, "draw": 1, "won": 1}
+    for blocker, origin, target in product(range(4), repeat=3):
+        ordinal = 4**3 + blocker * 16 + origin * 4 + target
+        result = solve_finite_product(spec.model_copy(update={
+            "ordinal": ordinal, "base_certificate": exact["base_certificate"],
+        }))
+        permitted = not 0 < (blocker - origin) % 4 < (target - origin) % 4
+        assert result["outcome"] == int(permitted)
+        assert ("advance" in {edge["action"] for edge in result["transitions"]}) is permitted
+
+    length = 4 * 2**180
+    wide = solve_finite_product(spec.model_copy(update={"radices": dict.fromkeys(spec.radices, length)}))
+    assert wide["examined_base_states"] == 18
+    assert int(wide["represented_positions"]) == 3 * length**3
+    assert int(wide["outcome_counts"]["1"]) == length**3 * 29 // 16

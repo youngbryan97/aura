@@ -27,14 +27,29 @@ _Guard = Annotated[list[_Residue], Field(min_length=1, max_length=1024)]
 _LinearRow = Annotated[dict[str, _Shift], Field(max_length=16)]
 
 
-class LinearGuard(BaseModel):
-    """Admit an action when a modular linear observation has an allowed residue."""
+class LinearObservation(BaseModel):
+    """Observe the residue of an exact linear combination of coordinates."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     terms: _LinearRow
     modulus: _GuardModulus
+
+
+class LinearGuard(LinearObservation):
+    """Admit an action when a modular linear observation has an allowed residue."""
+
     residues: _Guard
+
+
+class RelationGuard(BaseModel):
+    """Admit or exclude tuples of relative observations together."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    observations: list[LinearObservation] = Field(min_length=2, max_length=8)
+    rows: list[Annotated[list[_Residue], Field(min_length=2, max_length=8)]] = Field(min_length=1, max_length=1024)
+    exclude: bool = False
 
 
 class FiniteProductGame(BaseModel):
@@ -58,6 +73,9 @@ class FiniteProductGame(BaseModel):
     guard_moduli: dict[str, _GuardModulus] = Field(default_factory=dict, max_length=16)
     guards: dict[str, dict[str, dict[str, _Guard]]] = Field(default_factory=dict, max_length=1024)
     linear_guards: dict[str, dict[str, Annotated[list[LinearGuard], Field(max_length=16)]]] = Field(
+        default_factory=dict, max_length=1024,
+    )
+    relation_guards: dict[str, dict[str, Annotated[list[RelationGuard], Field(max_length=16)]]] = Field(
         default_factory=dict, max_length=1024,
     )
     base_certificate: dict[str, Any] | None = None
@@ -241,9 +259,12 @@ def _linear_projection(
         raise ValueError("every guard modulus must divide its axis size")
 
     radices = tuple(spec.radices[axis] for axis in axes)
-    common = math.lcm(*spec.guard_moduli.values(), *(
-        guard.modulus for actions in spec.linear_guards.values() for guards in actions.values() for guard in guards
-    ))
+    common = math.lcm(
+        *spec.guard_moduli.values(),
+        *(guard.modulus for actions in spec.linear_guards.values() for guards in actions.values() for guard in guards),
+        *(obs.modulus for actions in spec.relation_guards.values() for guards in actions.values()
+          for guard in guards for obs in guard.observations),
+    )
     zero = (0,) * len(axes)
     groups = {name: {zero} for name in effects}
     generators: dict[str, list[tuple[int, ...]]] = {name: [] for name in effects}
@@ -267,13 +288,25 @@ def _linear_projection(
         generators[name].append(form)
         pending.append((name, form))
 
+    def register(name: str, observation: LinearObservation) -> tuple[tuple[int, ...], int]:
+        if observation.terms.keys() - spec.radices.keys():
+            raise ValueError("linear observations need declared axes")
+        scale = common // observation.modulus
+        form = tuple(observation.terms.get(axis, 0) * scale % common for axis in axes)
+        if any(coefficient * radix % common for coefficient, radix in zip(form, radices, strict=True)):
+            raise ValueError("a linear guard must preserve each source axis period")
+        add_form(name, form)
+        return form, scale
+
     conditions = defaultdict(list)
-    for name in sorted(spec.guards.keys() | spec.linear_guards.keys()):
+    for name in sorted(spec.guards.keys() | spec.linear_guards.keys() | spec.relation_guards.keys()):
         unary = spec.guards.get(name, {})
         linear = spec.linear_guards.get(name, {})
-        if name not in effects or (unary.keys() | linear.keys()) - effects[name].keys():
+        relations = spec.relation_guards.get(name, {})
+        actions = unary.keys() | linear.keys() | relations.keys()
+        if name not in effects or actions - effects[name].keys():
             raise ValueError("guards must belong to observed transitions")
-        for action in sorted(unary.keys() | linear.keys()):
+        for action in sorted(actions):
             if unary.get(action, {}).keys() - spec.guard_moduli.keys():
                 raise ValueError("guards need a declared modulus")
             guards = [
@@ -281,15 +314,21 @@ def _linear_projection(
                 for axis, residues in sorted(unary.get(action, {}).items())
             ] + linear.get(action, [])
             for guard in guards:
-                scale = common // guard.modulus
-                if (guard.terms.keys() - spec.radices.keys() or len(set(guard.residues)) != len(guard.residues)
-                        or max(guard.residues) >= guard.modulus):
-                    raise ValueError("linear guards need declared axes and distinct residues within their modulus")
-                form = tuple(guard.terms.get(axis, 0) * scale % common for axis in axes)
-                if any(coefficient * radix % common for coefficient, radix in zip(form, radices, strict=True)):
-                    raise ValueError("a linear guard must preserve each source axis period")
-                add_form(name, form)
-                conditions[name, action].append((form, frozenset(value * scale for value in guard.residues)))
+                if len(set(guard.residues)) != len(guard.residues) or max(guard.residues) >= guard.modulus:
+                    raise ValueError("linear guards need distinct residues within their modulus")
+                form, scale = register(name, guard)
+                conditions[name, action].append(((form,), frozenset((value * scale,) for value in guard.residues), False))
+            for guard in relations.get(action, ()):
+                registered = [register(name, obs) for obs in guard.observations]
+                allowed = set()
+                for row in guard.rows:
+                    if (len(row) != len(registered)
+                            or any(value >= obs.modulus for value, obs in zip(row, guard.observations, strict=True))):
+                        raise ValueError("relation rows need one in-range residue per observation")
+                    allowed.add(tuple(value * scale for value, (_, scale) in zip(row, registered, strict=True)))
+                if len(allowed) != len(guard.rows):
+                    raise ValueError("a relation must not repeat a row")
+                conditions[name, action].append((tuple(form for form, _ in registered), allowed, guard.exclude))
 
     incoming = defaultdict(list)
     for name, actions in sorted(effects.items()):
@@ -340,7 +379,8 @@ def _linear_projection(
     for index, (name, point) in witnesses.items():
         transitions = {}
         for action, (target, transform) in effects[name].items():
-            if all(observes(form, point) in allowed for form, allowed in conditions.get((name, action), ())):
+            if all((tuple(observes(form, point) for form in forms) in allowed) != exclude
+                   for forms, allowed, exclude in conditions.get((name, action), ())):
                 following = key(target, _apply_map(transform, point, radices))
                 transitions[action] = projected[target, following], transform
         projected_effects[index] = transitions
@@ -369,7 +409,7 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
         raise ValueError("supply one address or ordinal")
 
     definition = spec.model_dump(mode="json", exclude={"ordinal", "address", "program", "base_certificate", "defend"})
-    for key in ("permutations", "signs", "guard_moduli", "guards", "linear_terms", "linear_guards"):
+    for key in ("permutations", "signs", "guard_moduli", "guards", "linear_terms", "linear_guards", "relation_guards"):
         if not definition[key]:
             definition.pop(key)
     scope = canonical_request_hash(definition)
@@ -406,7 +446,7 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
     projection_widths = dict.fromkeys(states, width)
     coordinates = tuple(decoded[axis] for axis in axes)
     moduli = ()
-    if spec.linear_guards:
+    if spec.linear_guards or spec.relation_guards:
         world, effects, base_names, sizes, local = _linear_projection(spec, axes, effects, state, coordinates)
         projection_widths = {name: width // size for name, size in sizes.items()}
     elif spec.guards or spec.guard_moduli:
@@ -447,7 +487,7 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
     }
     if moduli:
         result["projection_moduli"] = dict(zip(axes, moduli, strict=True))
-    if spec.linear_guards:
+    if spec.linear_guards or spec.relation_guards:
         result["projection_classes_per_base_state"] = sizes
     if spec.defend is not None:
         from core.cognition.finite_nonloss import FiniteNonLoss, prove_finite_nonloss
