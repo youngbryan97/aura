@@ -21,6 +21,7 @@ is worth.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -33,7 +34,10 @@ from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.AsSheIsNow")
 
-__all__ = ["HerUsual", "as_she_is_now", "get_her_usual", "readings", "reset_for_test", "unlike_herself", "what_stands_out"]
+__all__ = [
+    "HerUsual", "as_she_is_now", "get_her_usual", "read_current_state", "readings", "reset_for_test",
+    "unlike_herself", "what_stands_out",
+]
 
 _RECOVERABLE = (AttributeError, KeyError, LookupError, OSError, RuntimeError, TypeError, ValueError)
 
@@ -161,8 +165,11 @@ class HerUsual:
     def __init__(self, path: Path | None = None) -> None:
         self._path = path
         self._lock = checked_lock("agency.as_she_is_now.usual")
+        self._write_lock = checked_lock("agency.as_she_is_now.writer")
         self._held: dict[str, list[float]] = {}
         self._unlike: list[float] = []
+        self._last: dict[str, float] = {}
+        self._last_unlike = False
         self._loaded = path is not None and not Path(path).is_file()
 
     def _forgets(self) -> float:
@@ -173,6 +180,10 @@ class HerUsual:
     def seen(self, now: Mapping[str, float]) -> dict[str, float]:
         """How far each dimension is from what is usual for her, before ``now`` is taken into what is usual: each in
         [-1, 1], a whole one at STANDS_OUT spreads. Only dimensions whose usual is known yet."""
+        return self.observe(now)[0]
+
+    def observe(self, now: Mapping[str, float]) -> tuple[dict[str, float], bool]:
+        """Compare one observation with the state and overall distance histories."""
         from core.intent.capability_by_meaning import STANDS_OUT
 
         keeps = self._forgets()
@@ -193,22 +204,29 @@ class HerUsual:
                 spread_sq = (1.0 - weight) * (spread_sq + weight * moved * moved)
                 self._held[name] = [mean, spread_sq, keeps * counted + 1.0]
             # How unlike herself she is is read before any part is held to the bar, so that none is capped by it.
+            unusual = False
             if beyond:
-                self._unlike = [*self._unlike[-399:], math.sqrt(sum(v * v for v in beyond) / len(beyond))]
-        return far
+                distance = math.sqrt(sum(v * v for v in beyond) / len(beyond))
+                before = self._unlike[-399:]
+                if len(before) >= STANDS_OUT ** 2:
+                    mean = sum(before) / len(before)
+                    spread = math.sqrt(sum((value - mean) ** 2 for value in before) / len(before))
+                    unusual = spread > 0.0 and (distance - mean) / spread >= STANDS_OUT
+                self._unlike = [*before, distance]
+            self._last = far.copy()
+            self._last_unlike = unusual
+        return far, unusual
 
     def unlike_herself(self) -> bool:
         """Whether her state, as a whole, is further from what is usual for her than it has been, by the bar her
         readings by meaning share: STANDS_OUT spreads above how far it usually is, among enough readings for that."""
-        from core.intent.capability_by_meaning import STANDS_OUT
-
         with self._lock:
-            before, now = self._unlike[:-1], self._unlike[-1:] or [0.0]
-        if float(len(before)) ** 0.5 < STANDS_OUT:
-            return False
-        mean = sum(before) / len(before)
-        spread = math.sqrt(sum((v - mean) ** 2 for v in before) / len(before))
-        return spread > 0.0 and (now[0] - mean) / spread >= STANDS_OUT
+            return self._last_unlike
+
+    def what_stands_out(self, most: int) -> list[tuple[str, float]]:
+        with self._lock:
+            last = self._last
+        return sorted(((name, value) for name, value in last.items() if value), key=lambda one: -abs(one[1]))[:most]
 
     def _where(self) -> Path:
         if self._path is None:
@@ -235,15 +253,27 @@ class HerUsual:
         """Write what is held. Not on the event loop."""
         from core.rebuilding.her_build_writes import governed
 
-        with self._lock:
-            kept = {"held": {k: [round(x, 9) for x in v] for k, v in self._held.items()}, "unlike": [round(x, 6) for x in self._unlike]}
-        governed("ensure_directory", self._where().parent, source="agency.as_she_is_now")
-        governed("write_text", self._where(), json.dumps(kept), source="agency.as_she_is_now")
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            pass
+        else:
+            raise RuntimeError("state history must be saved by a worker")
+
+        with self._write_lock:
+            with self._lock:
+                self._load()
+                kept = {
+                    "held": {k: [round(x, 9) for x in v] for k, v in self._held.items()},
+                    "unlike": [round(x, 6) for x in self._unlike],
+                }
+            path = self._where()
+            governed("ensure_directory", path.parent, source="agency.as_she_is_now")
+            governed("write_text", path, json.dumps(kept), source="agency.as_she_is_now")
 
 
 _USUAL: HerUsual | None = None
 _USUAL_LOCK = checked_lock("agency.as_she_is_now.singleton")
-_LAST: dict[str, float] = {}
 
 
 def get_her_usual() -> HerUsual:
@@ -257,19 +287,22 @@ def get_her_usual() -> HerUsual:
 def as_she_is_now(*, keep: bool = True) -> dict[str, float]:
     """Her state now, as what an act is weighed by: each dimension's distance from her usual, as a 1/sqrt(n) share of
     the whole, named ``state:<dimension>``. Not on the event loop: it reads and keeps a file."""
+    return read_current_state(keep=keep)[0]
+
+
+def read_current_state(*, keep: bool = True) -> tuple[dict[str, float], bool]:
+    """Return the weighted dimensions and unusual-state judgment from one observation."""
     usual = get_her_usual()
-    far = usual.seen(readings())
-    _LAST.clear()
-    _LAST.update(far)
+    far, unusual = usual.observe(readings())
     if keep:
         try:
             usual.keep()
         except _RECOVERABLE as exc:
             record_degradation("as_she_is_now", exc, severity="info", action="what is usual for her is not kept this time")
     if not far:
-        return {}
+        return {}, unusual
     share = 1.0 / math.sqrt(len(far))
-    return {f"state:{name}": round(value * share, 6) for name, value in far.items() if value}
+    return {f"state:{name}": round(value * share, 6) for name, value in far.items() if value}, unusual
 
 
 def unlike_herself() -> bool:
@@ -278,11 +311,10 @@ def unlike_herself() -> bool:
 
 def what_stands_out(most: int = 6) -> list[tuple[str, float]]:
     """Of her state as last read, the dimensions furthest from what is usual for her, furthest first, each in [-1, 1]."""
-    return sorted(((n, v) for n, v in _LAST.items() if v), key=lambda one: -abs(one[1]))[:most]
+    return get_her_usual().what_stands_out(most)
 
 
 def reset_for_test() -> None:
     global _USUAL
     with _USUAL_LOCK:
         _USUAL = None
-    _LAST.clear()

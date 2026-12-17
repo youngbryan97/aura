@@ -151,8 +151,11 @@ def test_she_is_unlike_herself_only_where_her_whole_state_is_far_further_from_us
         state.as_she_is_now(keep=False)
     assert not state.unlike_herself()
     her_state.update({"emotion:joy": 6.0, "drive:curiosity": -4.0})
-    state.as_she_is_now(keep=False)
-    assert state.unlike_herself()
+    measured, unusual = state.read_current_state(keep=False)
+    assert unusual and measured and state.unlike_herself()
+    her_state.clear()
+    assert state.read_current_state(keep=False) == ({}, False)
+    assert unusual and not state.unlike_herself() and state.what_stands_out() == []
 
 
 def test_her_own_time_weighs_what_she_could_do_by_her_whole_state(tmp_path, monkeypatch) -> None:
@@ -255,7 +258,7 @@ def test_what_she_takes_up_meanwhile_is_done_with_her_hands_on_what_waits(fresh,
 
 def test_putting_down_what_is_hers_is_judged_by_what_she_did_next(fresh, monkeypatch) -> None:
     learned = _forced(monkeypatch, PUT_DOWN)
-    monkeypatch.setattr(state, "unlike_herself", lambda: True)
+    monkeypatch.setattr(state, "read_current_state", lambda: ({}, True))
     put: list[bool] = []
     said: list[str] = []
     paused = asyncio.run(middle.at_a_pause(_pause(put_down=lambda: put.append(True)), say=said.append))
@@ -356,7 +359,7 @@ def test_stopping_to_think_for_what_she_is_doing_holds_her_place_without_a_word(
 
 def test_what_she_puts_down_to_come_back_to_is_kept_and_her_own_time_can_take_it_up(fresh, tmp_path, monkeypatch) -> None:
     _forced(monkeypatch, PUT_DOWN)
-    monkeypatch.setattr(state, "unlike_herself", lambda: True)
+    monkeypatch.setattr(state, "read_current_state", lambda: ({}, True))
     taken: list = []
 
     async def take_up(where) -> CameOf:

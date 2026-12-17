@@ -167,6 +167,12 @@ SANCTIONED_BLOCKING_LOCKS: dict[str, str] = {
         "Readers use a separate state lock, released before writing. The save "
         "entry point rejects a running event loop and both callers use workers."
     ),
+    "agency.as_she_is_now.writer": (
+        "Orders the snapshots and durable replacements of the shared state "
+        "history. Foreground and own-time observations update under a separate "
+        "state lock that is released before writes. Both live paths use workers "
+        "and the save entry point rejects a running event loop."
+    ),
     "core.autonomy.research_history": (
         "The same commit step as audit_chain.lock, for the research cycle's "
         "hash-chained history: read the head, compute the record's digest "

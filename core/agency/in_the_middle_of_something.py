@@ -227,7 +227,7 @@ def _options(pause: Pause, state: Mapping[str, float], *, unlike: bool) -> list[
 async def at_a_pause(pause: Pause, *, say: Callable[[str], Any] | None = None) -> Paused:
     """What she does at ``pause``, done within the seconds she can spare there; what came back of it, for the task to
     take up and to say at its next pause what it came to (``came_of_it``)."""
-    from core.agency.as_she_is_now import as_she_is_now, unlike_herself
+    from core.agency.as_she_is_now import read_current_state
     from core.agency.holding_her_place import (
         HerPlace,
         set_aside_for_later,
@@ -240,8 +240,8 @@ async def at_a_pause(pause: Pause, *, say: Callable[[str], Any] | None = None) -
     this = (pause.task, pause.instance)
     _PAUSES[this] = _PAUSES.get(this, 0) + 1
     try:
-        state = await asyncio.to_thread(as_she_is_now)
-        options = _options(pause, state, unlike=unlike_herself())
+        state, unusual = await asyncio.to_thread(read_current_state)
+        options = _options(pause, state, unlike=unusual)
         # There is no resting at a pause: going on is one of the acts, and is learned from as the others are.
         picked = await asyncio.to_thread(lambda: get_chooser().choose(options, can_rest=False))
     except _RECOVERABLE as exc:
