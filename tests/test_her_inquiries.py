@@ -202,6 +202,58 @@ async def test_an_interrupted_check_resumes_from_the_observation_checkpoint(tmp_
 
 
 @pytest.mark.asyncio
+async def test_a_slow_material_check_does_not_hold_the_other_sources_or_retry_forever():
+    calls = []
+    checks = []
+
+    async def unresolved(_question):
+        return None
+
+    async def check(_question, pages):
+        checks.append(tuple(page.url for page in pages))
+        await asyncio.Future()
+
+    async def publication(_question):
+        calls.append("publication")
+        return [HOMING]
+
+    async def independent(_question):
+        calls.append("independent")
+        return []
+
+    resources = [InquiryResource("publication", publication, 1.0), InquiryResource("independent", independent, 1.0)]
+    inquiry = Inquiry(QUESTION)
+
+    async def advance():
+        return await investigate_one(inquiry, resolve=unresolved, assess=check, resources=resources,
+                                     seen=lambda _: None, verify_within_s=0.03)
+
+    assert (await advance()).waiting
+    inquiry = Inquiry.of(inquiry.kept())
+    final = await advance()
+    assert not final.waiting and final.got == 0
+    assert not inquiry.can_continue and not inquiry.is_done
+    [retained] = inquiry.questions[0].material
+    assert (retained.url, retained.text) == (HOMING.url, HOMING.text) and retained.material_digest
+    assert await advance() is None
+    assert calls == ["publication", "independent"]
+    assert checks == [(HOMING.url,), (HOMING.url,)]
+
+
+@pytest.mark.asyncio
+async def test_a_deferred_pure_check_stays_open_with_a_bounded_retry():
+    async def deferred(_question):
+        raise NotNowError("worker busy")
+
+    inquiry = Inquiry(QUESTION)
+    for waiting in (True, False):
+        result = await investigate_one(inquiry, resolve=deferred, resources=(), seen=lambda _: None)
+        assert result.waiting is waiting and result.got == 0
+        inquiry = Inquiry.of(inquiry.kept())
+    assert not inquiry.can_continue and not inquiry.is_done
+
+
+@pytest.mark.asyncio
 async def test_only_one_task_reads_an_inquiry_and_its_checked_result_survives_restart(tmp_path, monkeypatch):
     from core.agency import what_she_could_do
     from core.rebuilding import her_build_writes

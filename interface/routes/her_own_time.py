@@ -218,11 +218,15 @@ async def _looks(
     if floor_input is not None:
         async def calculate(question: str) -> AnswerEvidence | None:
             result = await work_out_floor_problem(question, floor_input, task=ORIGIN, origin="own-time-floor-request")
-            if result is None or (result.receipt is None and result.status == "floor_unresolved"):
+            if result is None or (result.status == "floor_unresolved" and (
+                result.receipt is None or result.receipt.get("resource_admission") is not None
+            )):
                 raise NotNowError("the exact computation worker was unavailable")
             return answer_from_floor(question, result)
 
-        return await investigate_one(inquiry, resolve=calculate, resources=(), seen=seen, checkpoint=checkpoint)
+        return await investigate_one(
+            inquiry, resolve=calculate, resources=(), seen=seen, checkpoint=checkpoint, verify_within_s=65.0,
+        )
 
     async def resolve(question: str) -> AnswerEvidence | None:
         return await asyncio.to_thread(_checked_answer, question)

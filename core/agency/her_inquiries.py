@@ -66,6 +66,17 @@ class ResourceUse:
     seconds: float = 0.0
 
 
+@dataclass(frozen=True, slots=True)
+class MaterialCheck:
+    digest: str
+    attempts: int
+    completed: bool
+
+    @property
+    def can_retry(self) -> bool:
+        return not self.completed and self.attempts < LET_GO_AFTER
+
+
 @dataclass
 class Question:
     question: str
@@ -80,6 +91,7 @@ class Question:
     resources: dict[str, ResourceUse] = field(default_factory=dict)
     material: list[Page] = field(default_factory=list)
     last_checked: AnswerEvidence | None = None
+    material_check: MaterialCheck | None = None
 
     @staticmethod
     def of(kept: dict[str, Any]) -> Question:
@@ -91,6 +103,8 @@ class Question:
             body.update(stands=OPEN, tries=0)
         body["resources"] = {key: ResourceUse(**record) for key, record in body.get("resources", {}).items()}
         body["material"] = [Page(**page) for page in body.get("material", [])[-2 * PAGES:]]
+        if (check := body.get("material_check")) is not None:
+            body["material_check"] = MaterialCheck(**check)
         return Question(**body)
 
     @property
@@ -100,7 +114,10 @@ class Question:
     @property
     def can_retry(self) -> bool:
         return (self.stands == ANSWERED and not self.verified
-                or self.stands in (OPEN, PARTLY) and (bool(self.resources) or self.tries < LET_GO_AFTER))
+                or self.stands in (OPEN, PARTLY) and (
+                    bool(self.resources) or self.tries < LET_GO_AFTER
+                    or self.material_check is not None and self.material_check.can_retry
+                ))
 
     @property
     def credit(self) -> float:
@@ -268,10 +285,12 @@ def _keep_material(question: Question, pages: Sequence[Page]) -> tuple[tuple[str
 async def investigate_one(
     inquiry: Inquiry, *, resolve: Resolve, resources: Sequence[InquiryResource],
     seen: Callable[[Iterable[str]], Any], assess: Assess | None = None,
-    checkpoint: Callable[[], Awaitable[None]] | None = None,
+    checkpoint: Callable[[], Awaitable[None]] | None = None, verify_within_s: float = 12.0,
 ) -> Answered | None:
     """Checkpoint observations before checks, and persist the resulting decision."""
     import asyncio
+
+    from core.runtime.chat_delivery_journal import canonical_request_hash
 
     if not inquiry.questions and inquiry.about.strip():
         inquiry.questions.append(Question(inquiry.about.strip(), inquiry.about.strip()))
@@ -288,10 +307,40 @@ async def investigate_one(
                 await saved
                 raise
 
+    checked_this_pass: set[str] = set()
+
+    async def check_material() -> tuple[AnswerEvidence | None, bool]:
+        if assess is None or not question.material:
+            return None, False
+        material = tuple(question.material)
+        digest = canonical_request_hash({"question": question.question, "pages": [asdict(page) for page in material]})
+        previous = question.material_check
+        if previous is None or previous.digest != digest:
+            previous = MaterialCheck(digest, 0, False)
+        if not previous.can_retry or digest in checked_this_pass:
+            return None, previous.can_retry
+        checked_this_pass.add(digest)
+        try:
+            async with asyncio.timeout(verify_within_s):
+                checked = await assess(question.question, material)
+        except (TimeoutError, NotNowError):
+            checked, completed = None, False
+        else:
+            completed = True
+        check = MaterialCheck(digest, previous.attempts + 1, completed)
+        question.material_check = check
+        return checked, check.can_retry
+
     credit_before = question.credit
-    evidence = await resolve(question.question)
-    if (evidence is None or not evidence.matches(question.question)) and assess is not None and question.material:
-        evidence = await assess(question.question, tuple(question.material))
+    deferred = False
+    try:
+        async with asyncio.timeout(verify_within_s):
+            evidence = await resolve(question.question)
+    except (TimeoutError, NotNowError):
+        evidence, deferred = None, True
+    retry_assessment = False
+    if evidence is None or not evidence.matches(question.question):
+        evidence, retry_assessment = await check_material()
     if evidence is not None and evidence.matches(question.question):
         _resolved(question, evidence)
         inquiry.changed_at = time.time()
@@ -300,13 +349,17 @@ async def investigate_one(
 
     if question.stands == ANSWERED:
         question.resources.clear()
+        question.material_check = None
         _reopen(question)
     resource = _next_resource(question, resources)
     if resource is None:
-        question.stands = LET_GO
+        if deferred and not resources:
+            question.tries += 1
+        waiting = retry_assessment or (deferred and not resources and question.tries < LET_GO_AFTER)
+        question.stands = (PARTLY if question.material else OPEN) if waiting else LET_GO
         inquiry.changed_at = time.time()
         await save()
-        return Answered(question, credit_before=credit_before)
+        return Answered(question, credit_before=credit_before, waiting=waiting)
 
     history = question.resources.get(resource.name, ResourceUse())
     began = time.monotonic()
@@ -322,21 +375,21 @@ async def investigate_one(
     read, expanded = _keep_material(question, pages)
     pending = _next_resource(question, resources) is not None
     will_assess = bool(read) and assess is not None
-    question.stands = (PARTLY if question.material else OPEN) if pending or will_assess else LET_GO
+    question.stands = (PARTLY if question.material else OPEN) if pending or will_assess or retry_assessment else LET_GO
     inquiry.changed_at = time.time()
     if read:
         seen(read)
     # The observations survive an interruption before the assessor returns.
     await save()
-    if read and assess is not None:
-        evidence = await assess(question.question, tuple(question.material))
+    if will_assess:
+        evidence, retry_assessment = await check_material()
         if evidence is not None and evidence.matches(question.question):
             _resolved(question, evidence)
-        elif not pending:
+        elif not pending and not retry_assessment:
             question.stands = LET_GO
         await save()
     return Answered(question, read, credit_before, resource.name, expanded or (completed and pending),
-                    waiting=not completed and pending)
+                    waiting=(not completed and pending) or (retry_assessment and question.stands == PARTLY))
 
 
 def _reopen(question: Question) -> None:
