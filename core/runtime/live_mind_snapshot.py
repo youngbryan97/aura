@@ -28,21 +28,29 @@ _SNAPSHOT_RECOVERABLE_ERRORS = (
 SELF_PRESENCE_REVIEW_THRESHOLD = 0.35
 
 
+def self_presence_requests_review(reading: object, sampled_at: object) -> bool | None:
+    """Return the turn policy's decision from a fresh valid observation."""
+    now = time.time()
+    if (type(reading) in (int, float) and 0.0 <= reading <= 1.0
+            and type(sampled_at) in (int, float) and now - 120.0 <= sampled_at <= now):
+        return reading <= SELF_PRESENCE_REVIEW_THRESHOLD
+    return None
+
+
 def describe_self_presence() -> str:
     """Explain the live control signal in terms of its input and downstream use."""
-    service = get_runtime_service("phenomenal_engine", default=None)
-    state = getattr(service, "last_state", None)
-    reading, sampled_at = getattr(state, "self_presence", None), getattr(state, "timestamp", None)
+    state = getattr(_service("phenomenal_engine"), "last_state", None)
+    review = self_presence_requests_review(getattr(state, "self_presence", None), getattr(state, "timestamp", None))
     explanation = (
         "I track how the state I carry forward, my ability to act, and the state of my active processes fit together. "
-        "When that signal drops far enough, my ordinary reply path narrows its word choices and adds a processing pass."
+        "When that reading is low, my ordinary reply path narrows its word choices and requests a second processing pass "
+        "when the runtime allows one."
     )
-    if (type(reading) in (int, float) and 0.0 <= reading <= 1.0
-            and type(sampled_at) in (int, float) and 0.0 <= time.time() - sampled_at <= 120.0):
-        if reading <= SELF_PRESENCE_REVIEW_THRESHOLD:
-            return explanation + " My latest reading calls for that extra pass on an ordinary reply."
-        return explanation + " My latest reading leaves that additional check off."
-    return explanation + " I don't have a fresh reading to say whether that check is called for right now."
+    if review is None:
+        return explanation + " I don't have a fresh reading to say whether that check is called for right now."
+    if review:
+        return explanation + " My latest reading calls for that extra pass on an ordinary reply."
+    return explanation + " My latest reading leaves that additional check off."
 
 
 REQUIRED_LIVE_MIND_SERVICES = (
@@ -180,6 +188,9 @@ def _phenomenal_state(service: Any) -> dict[str, Any]:
     for key in keys:
         if hasattr(state, key):
             out[key] = _compact(getattr(state, key))
+    sampled_at = getattr(state, "timestamp", None)
+    if type(sampled_at) in (int, float):
+        out["timestamp"] = sampled_at
     return out
 
 

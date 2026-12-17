@@ -27,6 +27,7 @@ from __future__ import annotations
 import functools
 import logging
 import statistics
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -111,6 +112,7 @@ def _a_snapshot(
             "phenomenal_engine": {
                 "integration": integration,
                 "self_presence": self_presence,
+                "timestamp": time.time(),
             },
         },
     }

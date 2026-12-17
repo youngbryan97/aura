@@ -885,7 +885,6 @@ def _live_mind_generation_controls(
     )
     pain = _nested_float(snapshot, ("nociception", "nociceptive_pressure"), 0.0)
     integration = _nested_float(snapshot, ("phenomenal_engine", "integration"), 0.0)
-    self_presence = _nested_float(snapshot, ("phenomenal_engine", "self_presence"), 0.5)
     self_knowing_pressure = _nested_float(
         snapshot,
         ("automatic_self_knowing", "controls", "self_knowing_pressure"),
@@ -932,9 +931,12 @@ def _live_mind_generation_controls(
         recurrent_loops = 2
     if workspace_ignited or integration >= 0.60:
         top_p -= 0.03
-    from core.runtime.live_mind_snapshot import SELF_PRESENCE_REVIEW_THRESHOLD
+    from core.runtime.live_mind_snapshot import self_presence_requests_review
 
-    if self_presence <= SELF_PRESENCE_REVIEW_THRESHOLD:
+    if self_presence_requests_review(
+        _nested_value(snapshot, ("phenomenal_engine", "self_presence"), None),
+        _nested_value(snapshot, ("phenomenal_engine", "timestamp"), None),
+    ):
         temperature -= 0.05
         recurrent_loops = 2
     if curiosity >= 0.65 and distress < 0.20:

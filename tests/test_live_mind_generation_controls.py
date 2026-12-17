@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import time
+from types import SimpleNamespace
+
 import pytest
 
 
@@ -79,6 +82,23 @@ def test_past_action_calibration_does_not_raise_current_conversational_distress(
     }
 
     assert _live_mind_generation_controls(context) == calm
+
+
+def test_only_a_fresh_self_presence_reading_requests_more_processing():
+    from core.brain.cognitive_engine import _live_mind_generation_controls
+    from core.runtime.live_mind_snapshot import _phenomenal_state
+
+    context = _ready_live_mind_context(curiosity=0.2, distress=0.05)
+    state = SimpleNamespace(integration=0.74, self_presence=0.2, timestamp=time.time() - 121)
+    context["mind_snapshot"]["phenomenal_engine"] = _phenomenal_state(SimpleNamespace(last_state=state))
+    stale = _live_mind_generation_controls(context)
+    state.timestamp = time.time()
+    context["mind_snapshot"]["phenomenal_engine"] = _phenomenal_state(SimpleNamespace(last_state=state))
+    fresh = _live_mind_generation_controls(context)
+
+    assert stale["clean_user_surface_recurrent_loops"] == 1
+    assert fresh["clean_user_surface_recurrent_loops"] == 2
+    assert fresh["temperature"] < stale["temperature"]
 
 
 def test_bound_live_mind_contract_requests_only_worker_authorized_depth(monkeypatch):

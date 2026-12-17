@@ -166,7 +166,7 @@ def test_a_presence_question_explains_its_effect_without_repeating_the_meter(mon
     monkeypatch.setattr(live_mind_snapshot, "get_runtime_service", lambda *_args, **_kwargs: SimpleNamespace(last_state=state))
     answer, complete = her.read_operational_identity("What does your self-presence measure?")
     assert complete and wording in answer
-    assert "adds a processing pass" in answer
+    assert "requests a second processing pass when the runtime allows one" in answer
     assert str(reading) not in answer
 
 
