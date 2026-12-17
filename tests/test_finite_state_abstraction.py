@@ -1548,6 +1548,43 @@ async def test_product_barrier_combines_laws_to_exclude_a_family_with_a_free_coo
     assert answer is not None and answer.complete and answer.receipt["worker_evidence"] == proof
 
 
+@pytest.mark.asyncio
+async def test_product_barrier_preserves_residue_relative_to_control_state():
+    from core.cognition.finite_product_game import FiniteProductBarrier, prove_finite_product_barrier
+    from core.cognition.native_problem import work_out_native_problem
+
+    spec = FiniteProductBarrier.model_validate({
+        "product": {
+            "world": {"start": "loaded", "states": {
+                "loaded": {"observation": "loaded", "transitions": {"unload": "empty"}},
+                "empty": {"observation": "empty", "transitions": {"load": "loaded"}},
+                "offline": {"observation": "offline"},
+            }},
+            "radices": {"depth": 2**128, "time": 2**128},
+            "shifts": {"loaded": {"unload": {"depth": 1}}, "empty": {"load": {"depth": 1}}},
+            "invariant_moduli": [2],
+        },
+        "origin": {"depth": 0, "time": 0}, "target_fixed": {"depth": 0}, "target_state": "empty",
+    })
+    proof = prove_finite_product_barrier(spec)
+    assert proof["status"] == "proved"
+    assert proof["terms"] == {"depth": 1} and proof["state_potentials"] == {"loaded": 0, "empty": 1}
+    assert proof["target_count_per_base_state"] == str(2**128)
+    for change in ({"target_state": None}, {"target_state": "loaded"}, {"target_fixed": {"depth": 1}}):
+        assert prove_finite_product_barrier(spec.model_copy(update=change))["status"] == "unresolved"
+    assert prove_finite_product_barrier(spec.model_copy(update={"target_state": "offline"}))["method"] == "control reachability"
+
+    # A cycle with an odd shift invalidates the phase-relative claim.
+    alternate = spec.model_dump(mode="json")
+    alternate["product"]["world"]["states"]["empty"]["transitions"]["reset"] = "loaded"
+    assert prove_finite_product_barrier(FiniteProductBarrier.model_validate(alternate))["status"] == "unresolved"
+
+    raw = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite product barrier", "inputs": spec.model_dump(mode="json")})
+    answer = await work_out_native_problem(raw, within_s=5)
+    assert answer is not None and answer.complete and answer.receipt["worker_evidence"] == proof
+
+
+
 def test_product_discovers_a_collective_invariant_without_receiving_the_property():
     from core.cognition.finite_product_game import FiniteProductGame, solve_finite_product
 

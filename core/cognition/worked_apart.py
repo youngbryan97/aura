@@ -1314,6 +1314,13 @@ def _finite_product_barrier(given: Mapping[str, Any]) -> _EngineAnswer:
         return asked, "the barrier is unresolved", str(exc), {"status": "unresolved"}
     if proof["status"] != "proved":
         return asked, "the barrier is unresolved", proof["reason"].capitalize() + ".", proof
+    if proof.get("method") == "control reachability":
+        return asked, "the target family is unreachable", "No sequence of declared actions enters the target control state.", proof
+    if "state_potentials" in proof:
+        return asked, "the target family is unreachable", (
+            f"The coordinate residue adjusted for the control state stays at {proof['origin_residue']} modulo {proof['modulus']}. "
+            f"At the specified target state, every point in the target family instead has adjusted residue {proof['target_residue']}."
+        ), proof
     return asked, "the target family is unreachable", (
         f"Every allowed transition preserves a residue of {proof['origin_residue']} modulo {proof['modulus']}. "
         f"Every point in the target family has residue {proof['target_residue']}."

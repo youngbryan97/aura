@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict, deque
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
 from itertools import product
-from collections.abc import Iterable
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -108,6 +108,7 @@ class FiniteProductBarrier(BaseModel):
     product: FiniteProductGame
     origin: _LinearRow
     target_fixed: _LinearRow
+    target_state: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 def _parse_number(text: str) -> int:
@@ -503,13 +504,34 @@ def _nullspace(width: int, modulus: int, rows: Iterable[tuple[int, ...]]) -> lis
     return basis
 
 
+def _control_offsets(start: str, dimensions: int, effects: _ActionEffects) -> dict[str, tuple[int, ...]]:
+    """Choose one path per reachable state and accumulate its negative shifts."""
+    offsets = {start: (0,) * dimensions}
+    queue = deque([start])
+    while queue:
+        source = queue.popleft()
+        for target, transform in effects[source].values():
+            if target not in offsets:
+                offsets[target] = tuple(value - shift for value, (_, shift) in zip(offsets[source], transform, strict=True))
+                queue.append(target)
+    return offsets
+
+
 def _discovered_invariants(
     spec: FiniteProductGame, axes: tuple[str, ...], coordinates: tuple[int, ...], effects: _ActionEffects,
+    *, offsets: dict[str, tuple[int, ...]] | None = None,
 ) -> dict[str, Any]:
-    transforms = sorted({transform for actions in effects.values() for _, transform in actions.values()})
     width = len(axes)
     radices = tuple(spec.radices[axis] for axis in axes)
-    count = sum(len(actions) for actions in effects.values())
+    zero = (0,) * width
+    edges = [
+        (transform, tuple(shift + target_offset - source_offset for (_, shift), source_offset, target_offset in
+                          zip(transform, offsets[source] if offsets else zero, offsets[target] if offsets else zero, strict=True)))
+        for source, actions in effects.items() if offsets is None or source in offsets
+        for target, transform in actions.values()
+    ]
+    transforms = sorted({transform for transform, _ in edges})
+    translations = sorted({translation for _, translation in edges})
 
     def dot(coefficients: tuple[int, ...], values: tuple[int, ...]) -> int:
         return sum(multiple * value for multiple, value in zip(coefficients, values, strict=True))
@@ -518,8 +540,8 @@ def _discovered_invariants(
         for axis, radix in enumerate(radices):
             if radix % modulus:
                 yield tuple(int(other == axis) for other in range(width))
+        yield from translations
         for transform in transforms:
-            yield tuple(shift for _, shift in transform)
             columns = [[-int(axis == target) for target in range(width)] for axis in range(width)]
             for target, (terms, _) in enumerate(transform):
                 for axis, factor in terms:
@@ -539,15 +561,16 @@ def _discovered_invariants(
                 for scalar, (terms, _) in zip(vector, transform, strict=True):
                     for axis, scale in terms:
                         pulled[axis] += scalar * scale
-                if (any((after - before) % modulus for after, before in zip(pulled, vector, strict=True))
-                        or dot(vector, tuple(shift for _, shift in transform)) % modulus):
+                if any((after - before) % modulus for after, before in zip(pulled, vector, strict=True)):
                     raise ValueError("a discovered invariant failed replay against an action")
+            if any(dot(vector, translation) % modulus for translation in translations):
+                raise ValueError("a discovered invariant failed replay against an action translation")
         found[str(modulus)] = {
             "basis": [{"terms": {axis: value for axis, value in zip(axes, vector, strict=True) if value},
                        "residue": dot(vector, coordinates) % modulus} for vector in basis],
             "represented_residue_classes": str(modulus ** len(basis)),
             "positions_per_residue_class": str(math.prod(radices) // modulus ** len(basis)),
-            "checked_actions": count, "distinct_transforms": len(transforms),
+            "checked_actions": len(edges), "distinct_transforms": len(transforms),
         }
     return found
 
@@ -562,28 +585,50 @@ def prove_finite_product_barrier(spec: FiniteProductBarrier) -> dict[str, Any]:
                    for row in (spec.origin, spec.target_fixed) for axis, value in row.items())):
         raise ValueError("the origin and fixed target coordinates must belong to the declared coordinate ranges")
     effects = _checked_effects(game, axes)
-    invariants = _discovered_invariants(game, axes, tuple(spec.origin[axis] for axis in axes), effects)
+    coordinates = tuple(spec.origin[axis] for axis in axes)
+    width = math.prod(game.radices.values())
+    free = tuple(axis for axis in axes if axis not in spec.target_fixed)
+    body: dict[str, Any] = {
+        "schema": "aura.finite_product_barrier.v1", "status": "proved",
+        "request_sha256": canonical_request_hash(spec.model_dump(
+            mode="json", exclude={"target_state"} if spec.target_state is None else None,
+        )),
+        "target_count_per_base_state": str(math.prod(game.radices[axis] for axis in free)),
+        "positions_per_base_state": str(width),
+    }
+    offsets = None
+    target_state = spec.target_state
+    if target_state is not None:
+        if target_state not in effects:
+            raise ValueError("the target state must belong to the declared world")
+        offsets = _control_offsets(game.world.start, len(axes), effects)
+        body["target_state"] = target_state
+        if target_state not in offsets:
+            body.update(checked_reachable_states=sorted(offsets), method="control reachability")
+            return {**body, "receipt_sha256": canonical_request_hash(body)}
+    invariants = _discovered_invariants(game, axes, coordinates, effects, offsets=offsets)
     # A linear combination of the basis may cancel all free target axes
     # even when none of the individual basis vectors does.
     for mod, form in invariants.items():
         modulus = int(mod)
         basis = form["basis"]
-        free = tuple(axis for axis in axes if axis not in spec.target_fixed)
         combinations = _nullspace(len(basis), modulus, (tuple(row["terms"].get(axis, 0) for row in basis) for axis in free))
         for coefficients in combinations:
+            potentials = {}
             terms = {axis: sum(factor * row["terms"].get(axis, 0) for factor, row in zip(coefficients, basis, strict=True)) % modulus
                      for axis in spec.target_fixed}
             origin = sum(weight * spec.origin[axis] for axis, weight in terms.items()) % modulus
             target = sum(weight * spec.target_fixed[axis] for axis, weight in terms.items()) % modulus
+            if offsets is not None and target_state is not None:
+                potentials = {state: sum(terms.get(axis, 0) * value for axis, value in zip(axes, offset, strict=True)) % modulus
+                              for state, offset in offsets.items()}
+                target = (target + potentials[target_state]) % modulus
             if origin == target:
                 continue
-            width = math.prod(game.radices.values())
-            free_population = math.prod(game.radices[axis] for axis in free)
-            body = {"schema": "aura.finite_product_barrier.v1", "status": "proved",
-                    "request_sha256": canonical_request_hash(spec.model_dump(mode="json")),
-                    "modulus": modulus, "terms": {axis: weight for axis, weight in terms.items() if weight},
-                    "origin_residue": origin, "target_residue": target, "checked_transforms": form["distinct_transforms"],
-                    "target_count_per_base_state": str(free_population), "positions_per_base_state": str(width)}
+            if potentials:
+                body["state_potentials"] = potentials
+            body.update(modulus=modulus, terms={axis: weight for axis, weight in terms.items() if weight},
+                        origin_residue=origin, target_residue=target, checked_transforms=form["distinct_transforms"])
             return {**body, "receipt_sha256": canonical_request_hash(body)}
     return {"schema": "aura.finite_product_barrier.v1", "status": "unresolved",
             "reason": "the checked conserved forms do not separate the origin from the target family"}
