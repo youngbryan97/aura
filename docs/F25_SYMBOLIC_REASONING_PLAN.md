@@ -160,6 +160,13 @@ maps. A 16-coordinate run recovered joint parity over \(2^{512}\) states
 while checking 15 distinct transformations. Adding a single-coordinate
 action removed that law. Exhaustive checks on 140 smaller affine systems agreed
 with the entire recovered space of forms.
+The barrier worker combines those forms to eliminate free target
+coordinates. It can rule out a whole target family when the remaining
+residue differs from the origin. For a board check, 560 legal moves of
+an isolated diagonal-moving piece supplied the allowed displacements.
+The same worker ruled out 2,048 opposite-parity origin and target pairs,
+even with an extra coordinate of size \(2^{128}\). This proof concerns
+the piece's movement. A board outcome also depends on the other rules.
 Finite games can also test equivalence for a specific consequence. The
 feature search can work backward from a checked game value, or from value
 and distance together. A feature set fails when two states agree on those

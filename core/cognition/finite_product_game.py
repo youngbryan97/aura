@@ -100,6 +100,16 @@ class FiniteProductComparison(BaseModel):
     consequence: Literal["value", "value and distance"] = "value"
 
 
+class FiniteProductBarrier(BaseModel):
+    """Check whether conserved affine forms exclude an entire target coordinate family."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    product: FiniteProductGame
+    origin: _LinearRow
+    target_fixed: _LinearRow
+
+
 def _parse_number(text: str) -> int:
     return int(text, 16 if text.startswith("0x") else 10)
 
@@ -540,6 +550,43 @@ def _discovered_invariants(
             "checked_actions": count, "distinct_transforms": len(transforms),
         }
     return found
+
+
+def prove_finite_product_barrier(spec: FiniteProductBarrier) -> dict[str, Any]:
+    game = spec.product
+    axes = tuple(sorted(game.radices))
+    if not game.invariant_moduli:
+        raise ValueError("an affine barrier needs at least one prime modulus to check")
+    if (spec.origin.keys() != game.radices.keys() or not spec.target_fixed or spec.target_fixed.keys() - game.radices.keys()
+            or any(not 0 <= value < game.radices[axis]
+                   for row in (spec.origin, spec.target_fixed) for axis, value in row.items())):
+        raise ValueError("the origin and fixed target coordinates must belong to the declared coordinate ranges")
+    effects = _checked_effects(game, axes)
+    invariants = _discovered_invariants(game, axes, tuple(spec.origin[axis] for axis in axes), effects)
+    # A linear combination of the basis may cancel all free target axes
+    # even when none of the individual basis vectors does.
+    for mod, form in invariants.items():
+        modulus = int(mod)
+        basis = form["basis"]
+        free = tuple(axis for axis in axes if axis not in spec.target_fixed)
+        combinations = _nullspace(len(basis), modulus, (tuple(row["terms"].get(axis, 0) for row in basis) for axis in free))
+        for coefficients in combinations:
+            terms = {axis: sum(factor * row["terms"].get(axis, 0) for factor, row in zip(coefficients, basis, strict=True)) % modulus
+                     for axis in spec.target_fixed}
+            origin = sum(weight * spec.origin[axis] for axis, weight in terms.items()) % modulus
+            target = sum(weight * spec.target_fixed[axis] for axis, weight in terms.items()) % modulus
+            if origin == target:
+                continue
+            width = math.prod(game.radices.values())
+            free_population = math.prod(game.radices[axis] for axis in free)
+            body = {"schema": "aura.finite_product_barrier.v1", "status": "proved",
+                    "request_sha256": canonical_request_hash(spec.model_dump(mode="json")),
+                    "modulus": modulus, "terms": {axis: weight for axis, weight in terms.items() if weight},
+                    "origin_residue": origin, "target_residue": target, "checked_transforms": form["distinct_transforms"],
+                    "target_count_per_base_state": str(free_population), "positions_per_base_state": str(width)}
+            return {**body, "receipt_sha256": canonical_request_hash(body)}
+    return {"schema": "aura.finite_product_barrier.v1", "status": "unresolved",
+            "reason": "the checked conserved forms do not separate the origin from the target family"}
 
 
 def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:

@@ -39,7 +39,7 @@ from core.cognition.distinct_placements import DistinctPlacementInput
 from core.cognition.finite_game_history import FiniteHistoryGame
 from core.cognition.finite_nonloss import FiniteNonLoss
 from core.cognition.finite_outcome_laws import FiniteImpossibility, FiniteOutcomeBounds, FiniteOutcomeLaw, FiniteOutcomeTransfer
-from core.cognition.finite_product_game import FiniteProductComparison, FiniteProductGame
+from core.cognition.finite_product_game import FiniteProductBarrier, FiniteProductComparison, FiniteProductGame
 from core.cognition.finite_progress import FiniteProgress
 from core.cognition.finite_state_abstraction import (
     FINITE_STATE_LIMIT,
@@ -523,6 +523,12 @@ async def finite_subgoals(concern: Concern) -> Worked | DeferredWork | None:
             "counts exactly where the same starting positions get different outcomes under two rule sets")
 async def finite_product_comparison(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite product comparison", FiniteProductComparison, concern)
+
+
+@_exact_way("finite product barrier", FiniteProductBarrier, "checking whether invariants exclude a whole target family",
+            "combines conserved affine forms and verifies that every target coordinate has a different residue")
+async def finite_product_barrier(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite product barrier", FiniteProductBarrier, concern)
 
 
 @_exact_way("finite strategic progress", FiniteProgress, "discovering a measure of strategic progress",

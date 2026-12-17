@@ -1526,6 +1526,28 @@ async def test_population_intervention_compares_both_rule_sets_on_the_same_coord
     assert response is not None and response.complete and response.receipt["worker_evidence"] == result
 
 
+@pytest.mark.asyncio
+async def test_product_barrier_combines_laws_to_exclude_a_family_with_a_free_coordinate():
+    from core.cognition.finite_product_game import FiniteProductBarrier, prove_finite_product_barrier
+    from core.cognition.native_problem import work_out_native_problem
+
+    extent = 2**128
+    spec = FiniteProductBarrier.model_validate({
+        "product": {"world": {"start": "run", "states": {"run": {"observation": "run", "transitions": {"change": "run"}}}},
+                    "radices": dict.fromkeys(("first", "second", "third"), extent),
+                    "shifts": {"run": {"change": {"first": 1, "second": 1, "third": 1}}}, "invariant_moduli": [2]},
+        "origin": dict.fromkeys(("first", "second", "third"), 0), "target_fixed": {"second": 1, "third": 0},
+    })
+    proof = prove_finite_product_barrier(spec)
+    assert proof["status"] == "proved" and proof["terms"] == {"second": 1, "third": 1}
+    assert proof["target_count_per_base_state"] == str(extent)
+    assert proof["target_residue"] == 1 and proof["origin_residue"] == 0
+    assert prove_finite_product_barrier(spec.model_copy(update={"target_fixed": {"second": 1, "third": 1}}))["status"] == "unresolved"
+    raw = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite product barrier", "inputs": spec.model_dump(mode="json")})
+    answer = await work_out_native_problem(raw, within_s=5)
+    assert answer is not None and answer.complete and answer.receipt["worker_evidence"] == proof
+
+
 def test_product_discovers_a_collective_invariant_without_receiving_the_property():
     from core.cognition.finite_product_game import FiniteProductGame, solve_finite_product
 

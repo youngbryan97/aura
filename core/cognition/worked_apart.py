@@ -1303,6 +1303,23 @@ def _finite_product_comparison(given: Mapping[str, Any]) -> _EngineAnswer:
     ), result
 
 
+def _finite_product_barrier(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_product_game import FiniteProductBarrier, prove_finite_product_barrier
+
+    asked = "check whether a conserved property forbids reaching the target family"
+    try:
+        spec = FiniteProductBarrier.model_validate({key: value for key, value in given.items() if key != "within_s"})
+        proof = prove_finite_product_barrier(spec)
+    except ValueError as exc:
+        return asked, "the barrier is unresolved", str(exc), {"status": "unresolved"}
+    if proof["status"] != "proved":
+        return asked, "the barrier is unresolved", proof["reason"].capitalize() + ".", proof
+    return asked, "the target family is unreachable", (
+        f"Every allowed transition preserves a residue of {proof['origin_residue']} modulo {proof['modulus']}. "
+        f"Every point in the target family has residue {proof['target_residue']}."
+    ), proof
+
+
 def _finite_strategic_progress(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.finite_progress import FiniteProgress, discover_finite_progress
 
@@ -1352,6 +1369,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "ranked threshold game": _ranked_threshold_game,
     "finite subgoals": _finite_subgoals,
     "finite product comparison": _finite_product_comparison,
+    "finite product barrier": _finite_product_barrier,
     "finite strategic progress": _finite_strategic_progress,
     "finite time": _finite_time,
     "distinct placements": _distinct_placements,
