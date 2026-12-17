@@ -23,15 +23,20 @@ class NativeProblemAnswer:
     receipt: dict[str, Any]
 
 
+def directed_equation_input(equation: tuple[str, str]) -> str:
+    """Serialize a bound equation in the registered worker's input language."""
+    expression, unknown = equation
+    return json.dumps({"schema": "aura.native_problem.v1", "backend": "mathematics",
+                       "inputs": {"do": "solve", "expression": expression, "unknown": unknown}})
+
+
 async def work_out_directed_equation(
     source: str, equation: tuple[str, str], *, within_s: float, activity_task: str,
 ) -> NativeProblemAnswer | None:
     """Run a bound equation while retaining the exact directive as a proof root."""
-    expression, unknown = equation
-    text = json.dumps({"schema": "aura.native_problem.v1", "backend": "mathematics",
-                       "inputs": {"do": "solve", "expression": expression, "unknown": unknown}})
     return await work_out_native_problem(
-        text, within_s=within_s, source_roots=(hashlib.sha256(source.encode()).hexdigest(),),
+        directed_equation_input(equation), within_s=within_s,
+        source_roots=(hashlib.sha256(source.encode()).hexdigest(),),
         activity_task=activity_task,
     )
 

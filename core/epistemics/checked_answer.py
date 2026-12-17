@@ -154,15 +154,26 @@ def answer_from_specialist(question: str, receipt: dict[str, Any] | None) -> Ans
     """Project a checked worker receipt only for the same input and registered specialist."""
     from hashlib import sha256
 
-    from core.cognition.native_problem import read_native_problem
+    from core.cognition.native_problem import directed_equation_input, read_native_problem
     from core.runtime.chat_delivery_journal import canonical_request_hash
 
     if not isinstance(receipt, dict) or receipt.get("schema") != "aura.native_problem_result.v1":
         return None
-    if (receipt.get("status") != "checked" or receipt.get("complete") is not True
-            or receipt.get("source_sha256") != sha256(question.encode()).hexdigest()):
+    if receipt.get("status") != "checked" or receipt.get("complete") is not True:
         return None
-    admitted = read_native_problem(question)
+    source = question
+    source_digest = sha256(question.encode()).hexdigest()
+    if receipt.get("source_sha256") != source_digest:
+        from core.brain.tool_augmented_reasoning import read_equation_request
+
+        roots = receipt.get("source_roots")
+        if (not isinstance(roots, (list, tuple)) or tuple(roots) != (source_digest,)
+                or (equation := read_equation_request(question)) is None):
+            return None
+        source = directed_equation_input(equation)
+        if receipt.get("source_sha256") != sha256(source.encode()).hexdigest():
+            return None
+    admitted = read_native_problem(source)
     if admitted is None or admitted != (receipt.get("backend"), receipt.get("way"), receipt.get("inputs")):
         return None
     asked, value, method = (receipt.get(field) for field in ("asked", "answer", "method"))

@@ -62,6 +62,7 @@ async def _pulse(agency, now=1000.0):
 @pytest.mark.parametrize("question,expected,kind", [
     ("2 + 3 = 5", "The equality holds.", "arithmetic"),
     ("What is 20 divided by 17?", "20 / 17 = 20/17.", "calculation"),
+    ("Solve (length^2 - 1)/(length - 1) = 0.", "yielded [-1]", "equation"),
     ("Is n^5 - n divisible by 30 for every integer n?", "divisible by 30", "divisibility"),
     ("Is (a^2 - a) * (b^2 - b) divisible by 4 for all integers a and b?", "divisible by 4", "divisibility"),
 ])
@@ -97,6 +98,11 @@ async def test_a_pending_goal_can_broadcast_checked_work_without_a_language_mode
         assert not replace(evidence, question="What is 20 divided by 18?").matches("What is 20 divided by 18?")
     elif kind == "arithmetic":
         assert evidence.claim_value == "holds"
+    elif kind == "equation":
+        assert evidence.candidate == "[-1]"
+        nearby = question.replace(" = 0.", " = 1.")
+        assert not replace(evidence, question=nearby).matches(nearby)
+        assert not replace(evidence, answer="It yielded [1].").matches(question)
     else:
         assert evidence.readings[0].artifact["kind"] == kind
     published = [call for call in workspace.calls if call.get("source") == "cognitive_loop_pathway"]
@@ -145,14 +151,15 @@ async def test_active_thinking_can_use_a_registered_specialist_with_no_language_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("other,closed", [
-    ("Is n * (n - 1) divisible by 2 for every integer n?", True),
-    ("How should we use that result in a spare-capacity plan?", False),
+@pytest.mark.parametrize("first,other,closed", [
+    ("Is n^3 - n divisible by 6 for every integer n?", "Is n * (n - 1) divisible by 2 for every integer n?", True),
+    ("Is n^3 - n divisible by 6 for every integer n?", "How should we use that result in a spare-capacity plan?", False),
+    ("Solve 3*length = 12.", "Compute 17 times 23.", True),
+    ("Solve 3*length = 12.", "How should we use that length to pack an irregular load?", False),
 ])
-async def test_autonomous_thinking_keeps_verified_parts_of_a_compound_goal(monkeypatch, other, closed):
+async def test_autonomous_thinking_keeps_verified_parts_of_a_compound_goal(monkeypatch, first, other, closed):
     from core.epistemics.checked_answer import AnswerEvidence
 
-    first = "Is n^3 - n divisible by 6 for every integer n?"
     goal = f"{first} {other}"
     workspace = _Workspace()
     original = ServiceContainer.get

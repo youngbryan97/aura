@@ -81,13 +81,14 @@ def is_enabled() -> bool:
 
 class _ObservedInquiry:
     async def _answer(self, query: str) -> tuple[AnswerEvidence | None, str]:
+        from core.brain.tool_augmented_reasoning import read_equation_request
         from core.cognition.floor_execution import (
             FLOOR_INPUT_DEFERRED,
             FloorInputDeferred,
             read_floor_input,
             work_out_floor_problem,
         )
-        from core.cognition.native_problem import work_out_native_problem
+        from core.cognition.native_problem import work_out_directed_equation, work_out_native_problem
         from core.epistemics.checked_answer import (
             answer_from_floor,
             answer_from_specialist,
@@ -99,6 +100,13 @@ class _ObservedInquiry:
             if worked_native is not None:
                 evidence = answer_from_specialist(query, worked_native.receipt) if worked_native.complete else None
                 return evidence, worked_native.receipt["status"]
+        if (equation := read_equation_request(query)) is not None:
+            worked_equation = await work_out_directed_equation(
+                query, equation, within_s=6.0, activity_task="cognitive_loop",
+            )
+            if worked_equation is not None:
+                evidence = answer_from_specialist(query, worked_equation.receipt) if worked_equation.complete else None
+                return evidence, worked_equation.receipt["status"]
 
         try:
             admitted = await read_floor_input(query)
@@ -115,15 +123,17 @@ class _ObservedInquiry:
 
     async def arun(self, query: str) -> LoopResult:
         from core.learning.cognitive_loop import LoopResult, StageResult
-        from core.runtime.structured_input import literal_question_segments
+        from core.runtime.structured_input import literal_question_segments, literal_sentence_segments
 
         evidence, status = await self._answer(query)
         stages = [StageResult("resolve", "ok" if evidence else "unavailable", {"disposition": status})]
         if evidence is not None:
             return LoopResult(query, evidence.answer, True, 1, stages, False, evidence=asdict(evidence))
-        if status != "no_checked_answer" or len(query) > 4096 or query.count("?") < 2:
+        if status != "no_checked_answer" or len(query) > 4096:
             return LoopResult(query, None, False, 1, stages, False)
         parts = await asyncio.to_thread(literal_question_segments, query)
+        if not parts:
+            parts = literal_sentence_segments(query)
         if not 2 <= len(parts) <= 4:
             return LoopResult(query, None, False, 1, stages, False)
         findings = []
