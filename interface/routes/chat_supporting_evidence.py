@@ -249,7 +249,9 @@ async def _prove_written_subproblem(request: str, problem: _FormalSubproblem) ->
 
 async def record_computational_support(request: str) -> None:
     """Carry independent native calculations or proofs into a mixed reply."""
-    possibly_bounded = len(request) <= 4096 and "?" in request and "each" in request.casefold()
+    possibly_bounded = len(request) <= 4096 and "?" in request and bool(
+        re.search(r"\beach\b|\ball\s+(?:between|from|[0-9])\b", request, re.IGNORECASE)
+    )
     if not ("aura-problem" in request or any(mark in request for mark in "+-*/%×÷−^=")
             or contains_arithmetic_notation(request) or possibly_bounded):
         return

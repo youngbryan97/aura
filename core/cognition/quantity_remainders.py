@@ -59,7 +59,9 @@ def _unit(token: Any) -> tuple[str, Any] | None:
 
 def _count(noun: Any) -> int | None:
     numerals = tuple(child for child in noun.children if child.dep_ == "nummod")
-    if len(numerals) == 1 and (value := _number(numerals[0])) is not None and value.denominator == 1:
+    if len(numerals) != 1 or any(not child.is_punct for child in numerals[0].children):
+        return None
+    if (value := _number(numerals[0])) is not None and value.denominator == 1:
         return int(value) if value >= 0 else None
     return None
 
@@ -77,6 +79,20 @@ def _range(sentence: Any) -> tuple[Fraction, Fraction, Any, str, Any, str] | Non
         if (unit := _unit(measure)) is not None:
             bounds.append((lower, upper, opening if left in {"between", "from"} else first, *unit, measure.text))
     return bounds[0] if len(bounds) == 1 else None
+
+
+def _unqualified_distribution(sentence: Any, quantifier: Any, start: Any, dimension: Any) -> bool:
+    """Require the distributive clause to account for its complete source."""
+    from core.engineering.units import LENGTH
+
+    if any(not (word.is_punct or word.is_space) for word in sentence.doc[quantifier.i + 1:start.i]):
+        return False
+    unit_index = start.i + (4 if start.lemma_ in {"between", "from"} else 3)
+    tail = tuple(word for word in sentence.doc[unit_index + 1:sentence.end] if not (word.is_punct or word.is_space))
+    return not tail or (
+        dimension == LENGTH and len(tail) == 1 and tail[0].pos_ == "ADJ"
+        and tail[0].lemma_ in {"long", "wide", "tall", "deep", "high", "thick"}
+    )
 
 
 def _is_negated(token: Any) -> bool:
@@ -148,7 +164,8 @@ def read_inventory_remainder(text: str) -> InventoryRemainder | None:
         if (root.lemma_ not in {"be", "have", "get"} or _is_negated(root)
                 or any(child.dep_ in {"conj", "advcl", "parataxis"} and child.pos_ == "VERB" for child in root.children)):
             continue
-        if any(child.dep_ in {"aux", "auxpass"} and child.tag_ == "MD" for child in root.children):
+        if any((child.dep_ in {"aux", "auxpass"} and child.tag_ == "MD")
+               or (child.dep_ == "advmod" and child.pos_ == "ADV" and child.lemma_ not in {"each", "all"}) for child in root.children):
             continue
         for noun in root.children:
             if noun.dep_ not in {"nsubj", "dobj", "attr"} or noun.pos_ != "NOUN":
@@ -165,10 +182,12 @@ def read_inventory_remainder(text: str) -> InventoryRemainder | None:
                     found.append((index + 1, noun, total, lower, upper, unit, dimension, unit_words, hypothetical))
                 continue
             lower, upper, start, unit, dimension, unit_words = measured
-            distributives = tuple(token for token in sentence if noun.i < token.i < start.i and token.lemma_ == "each")
+            distributives = tuple(token for token in sentence if noun.i < token.i < start.i and token.lemma_ in {"each", "all"})
             if len(distributives) != 1:
                 continue
             each, = distributives
+            if not _unqualified_distribution(sentence, each, start, dimension):
+                continue
             if each.head.pos_ == "NOUN" and each.head.i < each.i and each.head != noun:
                 continue
             if any(token.pos_ == "NOUN" and _count(token) is not None

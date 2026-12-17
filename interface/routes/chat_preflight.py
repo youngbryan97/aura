@@ -2599,6 +2599,17 @@ async def _run_chat_preflight(
                     return _ChatPreflight(
                         early_response=observed_capability_response(_original_user_message, answer, status=status, complete=True),
                     )
+            from core.conversation.supporting_evidence import checked_specialist_observations
+            from core.runtime.chat_delivery_progress import report_chat_delivery_progress
+
+            request_sha = hashlib.sha256(_original_user_message.encode()).hexdigest()
+            finding_count = sum(item["request_sha256"] == request_sha for item in checked_specialist_observations())
+            if finding_count:
+                await report_chat_delivery_progress(
+                    phase="specialist_findings",
+                    message="Checked part of the request. Preparing the remaining answer.",
+                    details={"checked_findings": finding_count},
+                )
 
         if not is_benchmark and not _state_native_owner:
             from interface.routes.chat_what_is_asked import begin_what_talk_needs

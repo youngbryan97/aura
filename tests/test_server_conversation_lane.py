@@ -18985,9 +18985,17 @@ async def test_mixed_attachment_request_delivers_its_read_timeout(monkeypatch):
 async def test_mixed_request_keeps_a_native_calculation_as_supporting_evidence(monkeypatch, request_text, expected):
     from core.conversation.supporting_evidence import supporting_reply_evidence
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody, turn_grounding_evidence
+    from core.runtime import chat_delivery_progress
     from interface import server as server_module
     from interface.routes import chat as chat_routes
 
+    progress = []
+
+    async def report(**event):
+        progress.append(event)
+        return True
+
+    monkeypatch.setattr(chat_delivery_progress, "report_chat_delivery_progress", report)
     seen = []
 
     async def no_cognitive_reply(*_args, **_kwargs):
@@ -19021,6 +19029,7 @@ async def test_mixed_request_keeps_a_native_calculation_as_supporting_evidence(m
         None,
     )
 
+    assert any(event["phase"] == "specialist_findings" and event["details"]["checked_findings"] >= 1 for event in progress)
     assert seen and all(expected in support for support in seen)
     payload = json.loads(response.body)
     assert expected in payload["response"]
@@ -20032,3 +20041,16 @@ def test_a_hypothetical_inventory_measures_the_group_in_its_postposed_descriptio
     assert read_inventory_remainder(
         "Suppose we have seven spools of cord, with three spare cables each between 4 and 9 feet long. " + question
     ) is None
+
+
+def test_distributive_quantity_does_not_turn_qualifiers_into_guarantees():
+    from core.cognition.quantity_remainders import read_inventory_remainder
+
+    question = " If I use two of them, can I be sure at least 15 metres will remain?"
+    plain = "I have four ropes, all between 6 and 10 metres long."
+    exact = read_inventory_remainder(plain + question)
+    assert exact is not None and exact.total == 4 and exact.removed == 2
+    assert read_inventory_remainder(plain.replace("all between", "each usually between") + question) is None
+    assert read_inventory_remainder(plain.replace("all between", "each between").replace("long.", "on weekdays.") + question) is None
+    assert read_inventory_remainder(plain.replace("have four", "usually have four") + question) is None
+    assert read_inventory_remainder(plain.replace("have four", "have about four") + question) is None
