@@ -97,7 +97,7 @@ def test_practice_between_games_begins_again_where_what_is_kept_safe_changed(mon
     monkeypatch.setattr(trying, "wants_a_round", lambda rehearsal: False)
     practised = []
 
-    def rehearse(family, start, rehearsal, seed=0):
+    def rehearse(family, start, rehearsal, seed=0, endings=None):
         practised.append(rehearsal)
         return rehearsal
 
