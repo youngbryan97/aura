@@ -3953,6 +3953,9 @@ checked geometric orbits during retrograde passes. It restores stable
 external addresses after solving. In a 6×6 replay the complete value
 array matched the earlier independent check byte for byte. The replay
 took 42.872 seconds at 373 MB peak process RSS with four workers.
+The compact 8×8 replay resumed from the same five checked dependencies.
+The host crossed the memory floor again, at 532 MB worker RSS at the
+time of the stop. The replay produced no main-class array.
 
 The full-space target includes all reachable positions under the full rules
 and all history distinctions that can change the result. A checked
@@ -4016,6 +4019,16 @@ requires only parity of that input. One coupled experiment uses nine
 projected states to determine the outcomes of all \(2\times2^{200}\)
 addresses, including the exact population of each outcome. The same maps
 compose an affine move repeated \(10^{40}+1\) times into one exact map.
+
+Linear guards can observe a relationship between coordinates directly.
+The solver closes the group of observed linear forms under each move's
+pullback. Their common kernel partitions the coordinates into classes
+of equal size, within which every guard and successor class agrees.
+An alignment test over \(3\times2^{300}\) positions uses 129 projected
+states. In the active phase, comparing the difference of two coordinates
+modulo 64 uses 64 classes, where keeping both residues separately would
+require 4,096. A smaller test independently computes the required moves
+and verifies the optimal policy at every starting point.
 
 The native `distinct placements` worker counts and reversibly addresses
 exclusive slots shared by groups of exchangeable items. It draws each

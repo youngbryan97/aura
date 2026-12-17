@@ -84,6 +84,75 @@
     }
   },
   "candidate_wheel_sha256": "538fdbcd9ed182e7642f56a98180d916215412ca2ec95e4a2292d0579f8ead98",
+  "compact_eight_by_eight_rooks_and_knight_attempt": {
+    "complete": false,
+    "resumed_dependencies": [
+      "KRvKN",
+      "KvKN",
+      "KvK",
+      "KRvK",
+      "KRRvK"
+    ],
+    "samples": [
+      {
+        "available_bytes": 19526156288,
+        "cpu_s": 49.872625216,
+        "event": "running",
+        "rss": 490651648
+      },
+      {
+        "available_bytes": 11010654208,
+        "cpu_s": 106.658343424,
+        "event": "running",
+        "rss": 504594432
+      },
+      {
+        "available_bytes": 15303720960,
+        "cpu_s": 158.99983206399997,
+        "event": "running",
+        "rss": 617218048
+      },
+      {
+        "available_bytes": 15052357632,
+        "cpu_s": 211.396723712,
+        "event": "running",
+        "rss": 751632384
+      },
+      {
+        "available_bytes": 14418329600,
+        "cpu_s": 310.467149056,
+        "event": "running",
+        "rss": 918487040
+      },
+      {
+        "available_bytes": 18387927040,
+        "cpu_s": 464.49464166399997,
+        "event": "running",
+        "rss": 1005584384
+      },
+      {
+        "available_bytes": 12874776576,
+        "cpu_s": 638.658869248,
+        "event": "running",
+        "rss": 548257792
+      },
+      {
+        "available_bytes": 12828868608,
+        "cpu_s": 813.083278336,
+        "event": "running",
+        "rss": 671678464
+      }
+    ],
+    "solver_budget_s": 1500,
+    "solver_source": "093b3d863",
+    "stop": {
+      "available_bytes": 8586215424,
+      "event": "watchdog_stopped",
+      "rss": 531922944
+    },
+    "watchdog_available_memory_floor_bytes": 8589934592,
+    "workers": 4
+  },
   "compact_prefix_run": {
     "board": "6x6",
     "run": {
