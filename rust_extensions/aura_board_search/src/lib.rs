@@ -6120,6 +6120,13 @@ fn hold_endings(description: &str, key: &str, endings: Vec<(Vec<(usize, String)>
     Ok(n)
 }
 
+/// Release a temporary solve's capture tables. Active users retain their own Arc.
+#[pyfunction]
+fn release_endings(key: &str) -> bool {
+    let released = ENDINGS.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap().remove(key);
+    released.is_some()
+}
+
 /// What the move from (r, c) to (r2, c2) comes to once both sides have taken back on its square while it pays them, in
 /// the worth of kinds: its first listed form, where a move has several.
 #[pyfunction]
@@ -6876,6 +6883,9 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
         }
         open.retain(|&idx| value[idx as usize] == 0);
     }
+    if !complete || missing != 0 {
+        return WorkedBack { values: vec![], listed, passes: pass as u32, complete: false, missing };
+    }
     // From the first side's view, as an ending is kept; what no pass settled comes to neither.
     for idx in 0..room {
         if value[idx] == NEVER_LISTED {
@@ -6892,7 +6902,7 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
 /// placement times two plus the side to move, above nought won for the first side in that many plies less one, below
 /// nought lost, nought neither. What a take or a piece that becomes another leads into is read from the endings held
 /// under ``endings``. With what was listed, how many passes it took, whether it finished within ``seconds``, and how
-/// many acts led into an ending not held.
+/// many acts led into an ending not held. Incomplete results have an empty value array.
 #[pyfunction]
 #[pyo3(signature = (description, pieces, endings="", seconds=3600.0))]
 fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String)>, endings: &str, seconds: f64)
@@ -6914,6 +6924,12 @@ fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String
         .map_or(true, |room| room > (1usize << 31)) {
         return Err(PyValueError::new_err("too many situations to list"));
     }
+    if !seconds.is_finite() || seconds < 0.0 {
+        return Err(PyValueError::new_err("the ending needs a finite nonnegative time budget"));
+    }
+    if seconds == 0.0 {
+        return Ok((PyBytes::new_bound(py, &[]).unbind(), 0, 0, false, 0));
+    }
     let worked = py.allow_threads(|| worked_back(&g, &kinds, seconds));
     let bytes = PyBytes::new_bound_with(py, 2 * worked.values.len(), |buffer| {
         for (row, value) in buffer.chunks_exact_mut(2).zip(worked.values) {
@@ -6933,6 +6949,7 @@ fn aura_board_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Judgement>()?;
     m.add_function(wrap_pyfunction!(exchange, m)?)?;
     m.add_function(wrap_pyfunction!(hold_endings, m)?)?;
+    m.add_function(wrap_pyfunction!(release_endings, m)?)?;
     m.add("ENDGAME_HOME_RIGHTS", true)?;
     m.add_function(wrap_pyfunction!(work_out_ending, m)?)?;
     m.add_function(wrap_pyfunction!(beyond_counts, m)?)?;

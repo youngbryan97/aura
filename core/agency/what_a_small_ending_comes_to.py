@@ -35,6 +35,7 @@ __all__ = ["Ending", "an_ending_worked_out", "endings_as_bytes", "endings_from_b
            "rules_of_the_ending", "seen_from_the_other_side", "the_ending_of", "what_it_leads_into", "worked_to_the_end"]
 
 Piece = tuple[int, str]
+_ENDING_SOLVES = itertools.count()
 
 
 def the_ending_of(position: Any) -> tuple[Piece, ...]:
@@ -107,9 +108,10 @@ class Ending:
     def as_bytes(self) -> bytes:
         """Kept packed (lzma): the royal and the strongest piece against a lone royal, 1 MB as it stands, keeps in
         64 KB, and an ending of four pieces in a few MB where it stands at 67 (measured 3 December 2026)."""
-        head = json.dumps({"pieces": self.pieces, "rows": self.rows, "columns": self.columns,
-                           "rules": self.rules, "complete": self.complete, "packed": "lzma"}).encode()
         values = np.ascontiguousarray(self.values, dtype="<i2")
+        head = json.dumps({"pieces": self.pieces, "rows": self.rows, "columns": self.columns,
+                           "rules": self.rules, "complete": self.complete, "packed": "lzma",
+                           "values_sha256": hashlib.sha256(memoryview(values)).hexdigest()}).encode()
         return len(head).to_bytes(4, "big") + head + lzma.compress(memoryview(values))
 
     @classmethod
@@ -117,14 +119,29 @@ class Ending:
         try:
             size = int.from_bytes(data[:4], "big")
             head = json.loads(data[4:4 + size])
+            pieces = tuple((int(s), str(k)) for s, k in head["pieces"])
+            rows, columns = int(head["rows"]), int(head["columns"])
+            complete = head.get("complete", False)
+            if (not 0 < len(pieces) <= 8 or rows <= 0 or columns <= 0 or type(complete) is not bool
+                    or head.get("packed") not in (None, "lzma")):
+                return None
+            capacity = (rows * columns) ** len(pieces) * 4
+            if capacity > 1 << 33:
+                return None
             body = data[4 + size:]
             # Kept before it was packed, an ending's values stand as they are.
             if head.get("packed") == "lzma":
-                body = lzma.decompress(body)
-            values = np.frombuffer(body, dtype="<i2").astype(np.int16)
-            return cls(pieces=tuple((int(s), str(k)) for s, k in head["pieces"]), rows=int(head["rows"]),
-                       columns=int(head["columns"]), rules=str(head["rules"]), values=values,
-                       complete=bool(head.get("complete", False)))
+                packed = lzma.LZMADecompressor()
+                body = packed.decompress(body, max_length=capacity + 1)
+                if not packed.eof or packed.unused_data:
+                    return None
+            if len(body) != capacity and (complete or body):
+                return None
+            digest = head.get("values_sha256")
+            if digest is not None and digest != hashlib.sha256(body).hexdigest():
+                return None
+            return cls(pieces=pieces, rows=rows, columns=columns, rules=str(head["rules"]),
+                       values=np.frombuffer(body, dtype="<i2"), complete=complete)
         # not a failure: nothing kept, or nothing readable, is an ending not worked out.
         except (ValueError, KeyError, TypeError, EOFError, OSError, lzma.LZMAError):
             return None
@@ -196,19 +213,32 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
     description = described(family)
     into = [held[e] for e in leads_into]
     key = ""
+    release = getattr(engine, "release_endings", None)
     if into:
         key = hashlib.sha1(json.dumps([[list(map(list, e.pieces)), e.rules] for e in into]).encode()).hexdigest()
+        if release is not None:
+            key = f"retrograde:{next(_ENDING_SOLVES)}:{key}"
         engine.hold_endings(description, key, [([(int(side), str(kind)) for side, kind in e.pieces], e.rows, e.columns,
-                                                e.values.astype("<i2").tobytes()) for e in into])
-    values, listed, passes, complete, missing = engine.work_out_ending(
-        description, [(int(side), str(kind)) for side, kind in pieces], key,
-        available if available is not None else 3600.0)
+                                                np.ascontiguousarray(e.values, dtype="<i2").tobytes()) for e in into])
+    try:
+        available = remaining()
+        if available == 0:
+            return incomplete()
+        values, listed, passes, complete, missing = engine.work_out_ending(
+            description, [(int(side), str(kind)) for side, kind in pieces], key,
+            available if available is not None else 3600.0)
+    finally:
+        if key and release is not None:
+            release(key)
+    if not complete or missing:
+        logger.info("ending %s still open after %d listed positions and %d passes; %d missing transitions",
+                    pieces, listed, passes, missing)
+        return incomplete()
     solved = Ending(pieces=pieces, rows=rows, columns=columns, rules=rules_of_the_ending(family, pieces),
                     values=np.frombuffer(bytes(values), dtype="<i2"),
-                    complete=bool(complete) and not missing)
-    logger.info("worked out the ending %s back from its ends: %d situations listed in %d passes%s; %d won for her, "
-                "%d lost", pieces, listed, passes, "" if solved.complete else " (not all)",
-                int((solved.values > 0).sum()), int((solved.values < 0).sum()))
+                    complete=True)
+    logger.info("worked out the ending %s back from its ends: %d situations listed in %d passes",
+                pieces, listed, passes)
     return solved
 
 
@@ -335,16 +365,17 @@ def _an_ending_worked_out_by_listing(family: Any, pieces: tuple[Piece, ...], *, 
 
     worked = worked_out(starts(), next_of, end_of, lambda p: HERS if p.turn == FIRST else AGAINST,
                         name_of=name_of, most=room * 4, seconds=seconds, keep=False)
+    if not worked.complete:
+        logger.info("ending %s still open after listing %d positions", pieces, len(worked))
+        return Ending(pieces, rows, columns, rules_of_the_ending(family, pieces), np.empty(0, dtype=np.int16))
     values = np.zeros(room, dtype=np.int16)
     for name, index in worked.names.items():
         if name < room:
             forced = int(worked.forced[index])
             values[name] = forced * (int(worked.turns[index]) + 1) if forced else 0
     solved = Ending(pieces=pieces, rows=rows, columns=columns, rules=rules_of_the_ending(family, pieces),
-                    values=values, complete=worked.complete)
-    logger.info("worked out the ending %s to the end: %d situations listed%s; %d won for her, %d lost", pieces,
-                len(worked), "" if worked.complete else " (not all)", int((values > 0).sum()),
-                int((values < 0).sum()))
+                    values=values, complete=True)
+    logger.info("worked out the ending %s to the end: %d situations listed", pieces, len(worked))
     return solved
 
 
@@ -421,7 +452,7 @@ def worked_to_the_end(endings: dict[tuple, Ending] | None, family: Any, position
     if not _as_it_was_worked_out(family, position):
         return None
     worth = ending.value_of(position)
-    if not worth:
+    if worth is None or abs(worth) <= 1:
         return None
     # A win or loss that takes more turns than the count toward a draw has left is a draw: each situation before the
     # last of its ``abs(worth) - 1`` turns is one the count may draw, and the last is decided before the count is read.
@@ -437,18 +468,11 @@ def worked_to_the_end(endings: dict[tuple, Ending] | None, family: Any, position
             return None
     from core.agency.pieces_by_their_kind import after
 
-    def comes_to(move: Any) -> int:
+    expected = worth - (1 if worth > 0 else -1)
+    for move in legal:
         nxt = after(family, position, move)
         there = endings.get(the_ending_of(nxt))
-        held = there.value_of(nxt) if there is not None and there.complete \
-            and there.rules == rules_of_the_ending(family, there.pieces) else None
-        return 0 if held is None else held
-
-    # For the mover: a win soonest, else neither, else a loss as late as it can come.
-    def preference(move: Any) -> tuple:
-        value = comes_to(move)
-        if position.turn != 0:
-            value = -value
-        return (0, value) if value > 0 else (1, 0) if value == 0 else (2, value)
-
-    return min(legal, key=preference) if legal else None
+        if (there is not None and there.complete and there.rules == rules_of_the_ending(family, there.pieces)
+                and _as_it_was_worked_out(family, nxt) and there.value_of(nxt) == expected):
+            return move
+    return None

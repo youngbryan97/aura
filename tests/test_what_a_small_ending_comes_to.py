@@ -6,6 +6,8 @@ squares by four so the test lists a few thousand situations, not half a million.
 """
 from __future__ import annotations
 
+import json
+import lzma
 from dataclasses import replace
 
 from core.agency.pieces_by_their_kind import FIRST, SECOND, Kind, Move, Position, moves
@@ -30,6 +32,9 @@ def test_an_ending_is_worked_out_back_from_the_ends_its_rules_give() -> None:
     assert ending.value_of(here) == 2, "won for her, one turn on"
     shut_in = Move((2, 3), (3, 3))
     assert worked_to_the_end({ending.pieces: ending}, SMALL, here, moves(SMALL, here)) == shut_in
+    legal_but_slower = Move((1, 0), (0, 0))
+    assert legal_but_slower in moves(SMALL, here)
+    assert worked_to_the_end({ending.pieces: ending}, SMALL, here, [legal_but_slower]) is None
     after = Position(cells={**{k: v for k, v in ONE_FROM_THE_END.items() if k != (2, 3)}, (3, 3): (FIRST, "Q")},
                      turn=SECOND)
     assert ending.value_of(after) == 1, "won for her where they stand: they have no move, their royal attacked"
@@ -50,6 +55,21 @@ def test_an_ending_rests_only_on_the_kinds_in_it() -> None:
     ending = an_ending_worked_out(SMALL, HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL)
     here = Position(cells=dict(ONE_FROM_THE_END), turn=FIRST)
     assert worked_to_the_end({ending.pieces: ending}, weaker, here, moves(weaker, here)) is None
+
+
+def test_retained_endgame_rejects_corrupted_or_incompletely_sized_values() -> None:
+    ending = an_ending_worked_out(SMALL, HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL)
+    data = ending.as_bytes()
+    size = int.from_bytes(data[:4], "big")
+    header = json.loads(data[4:4 + size])
+    values = lzma.decompress(data[4 + size:])
+    assert Ending.from_bytes(data) is not None
+    for changed in (bytes([values[0] ^ 1]) + values[1:], values[:-2], values + b"\0\0"):
+        assert Ending.from_bytes(data[:4 + size] + lzma.compress(changed)) is None
+    header.pop("values_sha256")
+    header.pop("packed")
+    old_header = json.dumps(header).encode()
+    assert Ending.from_bytes(len(old_header).to_bytes(4, "big") + old_header + values) is not None
 
 
 def _learned(rows: int, columns: int, start: dict):
@@ -104,7 +124,9 @@ def test_an_ending_is_played_from_only_where_it_was_wholly_worked_out_and_as_it_
     # Won in five turns: the situations at counts 6 to 9 come before the end, and a count of ten draws it.
     class _WonInFive(Ending):
         def value_of(self, position):
-            return 6 if the_ending_of(position) == self.pieces else None
+            if the_ending_of(position) == self.pieces:
+                return 6 if position.turn == FIRST else 5
+            return None
 
     counted = replace(SMALL, count_to_draw=10)
     longer = {ending.pieces: _WonInFive(pieces=ending.pieces, rows=ending.rows, columns=ending.columns,
@@ -160,6 +182,50 @@ def test_numbered_board_retrograde_reports_an_expired_listing() -> None:
     )
     assert not complete
     assert passes == 0
+
+
+def test_interrupted_compiled_ending_discards_a_legacy_partial_array():
+    from core.agency.what_a_small_ending_comes_to import _worked_out_compiled
+
+    class PartialValues:
+        def __bytes__(self):
+            raise AssertionError("an incomplete table does not need to be copied")
+
+    class Engine:
+        def work_out_ending(self, *_):
+            return PartialValues(), 20, 2, False, 0
+
+    # With only the two royalty kinds no capture table has to be loaded.
+    result = _worked_out_compiled(Engine(), SMALL, ((FIRST, "K"), (SECOND, "K")), 2.0, {})
+    assert result is not None and not result.complete and not result.values.size
+
+
+def test_compiled_retrograde_releases_only_its_own_capture_tables():
+    from core.agency.what_a_small_ending_comes_to import _worked_out_compiled
+
+    lower = an_ending_worked_out(SMALL, ((FIRST, "K"), (SECOND, "K")))
+    active = {"game search"}
+    keys = []
+
+    class Engine:
+        def hold_endings(self, _, key, entries):
+            assert len(entries) == 1
+            assert key not in active
+            active.add(key)
+            keys.append(key)
+
+        def work_out_ending(self, _, _pieces, key, _seconds):
+            assert key in active
+            return b"", 20, 2, False, 0
+
+        def release_endings(self, key):
+            active.remove(key)
+
+    for _ in range(2):
+        result = _worked_out_compiled(Engine(), SMALL, HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL, 2, {lower.pieces: lower})
+        assert result is not None and not result.complete
+        assert active == {"game search"}
+    assert len(set(keys)) == 2
 
 
 def test_home_row_right_depends_on_rules_instead_of_piece_names() -> None:
