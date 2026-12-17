@@ -658,6 +658,23 @@ def _finite_state_abstraction(given: Mapping[str, Any]) -> _EngineAnswer:
     )
 
 
+def _finite_history_game(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_game_history import FiniteHistoryGame, solve_finite_history
+
+    asked = "solve the game under the supplied history rules"
+    try:
+        spec = FiniteHistoryGame.model_validate({key: value for key, value in given.items() if key != "within_s"})
+        receipt = solve_finite_history(spec)
+    except ValueError as exc:
+        return asked, "history game unresolved", str(exc), {"status": "unresolved"}
+    if receipt["status"] == "unresolved":
+        return asked, "history game unresolved", receipt["reason"], receipt
+    _, answer, method, _ = _finite_abstraction_result(
+        receipt["certificate"], asked, show_certificate=False, asked_start="0",
+    )
+    return asked, answer, method, receipt
+
+
 def _finite_product_game(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.finite_product_game import FiniteProductGame, solve_finite_product
 
@@ -1005,6 +1022,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "observed_procedure": _observed_procedure,
     "procedure observation": _procedure_observation,
     "finite state abstraction": _finite_state_abstraction,
+    "finite history game": _finite_history_game,
     "finite product game": _finite_product_game, "finite trace model": _finite_trace_model, "finite trace acquisition": _finite_trace_acquisition,
     "stochastic choice acquisition": _stochastic_choice_acquisition,
     "motion investigation": _motion_investigation,

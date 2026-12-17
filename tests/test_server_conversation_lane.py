@@ -18696,6 +18696,11 @@ async def test_owner_receives_multiple_closed_calculations_without_generation(mo
      '{"world":{"start":"ready","states":{"ready":{"observation":"idle","transitions":{"test":"done"}},'
      '"done":{"observation":"verified","terminal":1}}},"radices":{"phase":1000}}}',
      "exact outcomes across 2000 positions", "native_problem_checked"),
+    ('{"schema":"aura.native_problem.v1","backend":"finite history game","inputs":'
+     '{"world":{"start":"ready","states":{"ready":{"observation":"idle","owner":"against",'
+     '"transitions":{"test":"done"}},"done":{"observation":"verified","terminal":1}}},'
+     '"claim_clock":5,"initial_clock":4,"claim_by_declaring_move":true}}',
+     'An optimal first action is "claim draw".', "native_problem_checked"),
     ("max x in [0, 19]: x*(19-x)", "exact maximum is 90", "floor_proved"),
 ])
 async def test_owner_can_solve_a_native_problem_from_an_attached_file(tmp_path, monkeypatch, practical, contents, answer, status):
