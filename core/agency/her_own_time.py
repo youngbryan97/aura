@@ -154,9 +154,8 @@ class HerOwnTime:
 
     def that_feeds(self, drive: str) -> str:
         """Of what there was to do, the act that would feed a drive and is expected to be worth most; "" where there is none."""
-        feeding = [option for option in self._there if drive in option.drives]
-        best = max(feeding, key=lambda option: self.chooser.expected(option)[0], default=None)
-        return best.what if best is not None and self.chooser.expected(best)[0] >= 0.0 else ""
+        best = self.chooser.best_expected(option for option in self._there if drive in option.drives)
+        return best.what if best is not None else ""
 
     async def once(self) -> dict[str, Any] | None:
         """Choose something and do it; the choice and what came of it. None where she rests, or is doing something already."""

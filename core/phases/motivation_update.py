@@ -1132,7 +1132,7 @@ class MotivationUpdatePhase(_ReadsTheDriveSignals, Phase):
         # What a drive asks for is an act that would feed it, and where there is none it has asked for nothing that can be
         # done. LIVE 24 November 2026, "Acting on curiosity: explore_knowledge" was 205 of about 220 choices of hers in
         # seven hours: it named nothing to do, so nothing came of it, and it won again.
-        # Off the event loop: what each act is worth is read under her chooser's lock, with a matrix inverted for it.
+        # Off the event loop: the candidates share one solve under her chooser's lock.
         # LIVE 5 December 2026 at 14:37:23 UTC that held her loop 75 ms (lockdep, loop_blocking_hold).
         wanted = await asyncio.to_thread(self._what_would_feed, decision.drive)
         if not wanted:

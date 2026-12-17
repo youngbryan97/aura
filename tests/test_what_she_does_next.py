@@ -403,10 +403,36 @@ def test_what_breaks_off_came_to_nothing_and_what_her_will_refuses_is_not_done(t
 
 def test_a_drive_asks_for_the_act_that_would_feed_it(tmp_path):
     hers = _hers(tmp_path)
-    hers.offers("wants", lambda: [_option("find_out", drives={"curiosity": 0.8}), _option("goal", drives={"competence": 0.3})])
+    hers.offers("wants", lambda: [
+        _option("unavailable", drives={"curiosity": 0.9}, does=None),
+        _option("find_out", drives={"curiosity": 0.8}),
+        _option("goal", drives={"competence": 0.3}),
+    ])
     assert hers.that_feeds("curiosity") == "", "where nothing has been looked for there is nothing it asks for"
     asyncio.run(hers.options())
     assert hers.that_feeds("curiosity") == "find_out 0" and hers.that_feeds("social") == ""
+
+
+def test_expected_ranking_uses_the_same_posterior_for_every_offer(tmp_path, monkeypatch):
+    chooser = _chooser(tmp_path)
+    offers = [_option("look", which, known={"new": which / 8}) for which in range(9)]
+    for offer in offers:
+        _, picked = chooser.choose([offer], can_rest=False)
+        chooser.learn(picked, CameOf(got=offer.known["new"]))
+    ranked = max(offers, key=lambda offer: chooser.expected(offer)[0])
+    assert ranked == offers[-1]
+
+    calls = []
+    solve = np.linalg.solve
+
+    def counted(*args):
+        calls.append(1)
+        return solve(*args)
+
+    monkeypatch.setattr(np.linalg, "solve", counted)
+    assert chooser.best_expected(offers) == ranked
+    assert calls == [1]
+    assert chooser.best_expected(offers[:1]) is None
 
 
 def test_delivery_receipt_is_the_outcome_of_telling_a_finding(tmp_path, monkeypatch):

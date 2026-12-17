@@ -272,6 +272,20 @@ class WhatSheDoesNext:
             unknown = sum(v * v * _unsure_of(n) for n, v in option.features().items() if n not in self._names)
             return float(x @ mean) if len(mean) else 0.0, math.sqrt(max(0.0, float(x @ spread @ x) if len(mean) else 0.0) + unknown)
 
+    def best_expected(self, options: Iterable[Option]) -> Option | None:
+        """Find an executable offer whose expected worth is at least that of resting."""
+        held = [option for option in options if option.does is not None and option.kind != REST]
+        if not held:
+            return None
+        with self._lock:
+            self._load()
+            if not len(self._pulled):
+                return held[0]
+            mean = np.linalg.solve(self._precision, self._pulled)
+            scores = [(float(self._vector(option.features(), grow=False) @ mean), option) for option in held]
+        value, best = max(scores, key=lambda entry: entry[0])
+        return best if value >= 0.0 else None
+
     def learn(self, chosen: Chosen, came: CameOf, *, cost_s: float = 60.0) -> float | None:
         """What came of an act, learned from; what it came to in all. What something else put down says nothing of the act.
 
