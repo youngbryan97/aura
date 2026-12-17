@@ -8,6 +8,7 @@ rules and strategies etc. even as she's in the middle of a task"; "i think we ca
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import time
 
 import pytest
@@ -145,9 +146,18 @@ def test_she_wonders_only_inside_her_running_mind_and_one_question_at_a_time(her
                         classmethod(lambda cls, name, default=None: object() if name == "global_workspace" else default))
 
     async def in_her_mind() -> tuple[bool, bool, list[Told]]:
+        finished = asyncio.Event()
+        original = sources._publish
+
+        def publish(kind, payload):
+            original(kind, payload)
+            if kind == "asked" and payload.get("question") == "What is a pin?":
+                finished.set()
+
+        monkeypatch.setattr(sources, "_publish", publish)
         first = wonder("What is a pin?")
         second = wonder("What is a skewer?")  # another is out: it comes again if it still matters
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(finished.wait(), timeout=5)
         return first, second, told_about("What is a pin?")
 
     first, second, told = asyncio.run(in_her_mind())
@@ -308,24 +318,26 @@ def test_an_empty_source_lookup_retries_after_the_cooldown(her_sources, monkeypa
     assert sources.wonder_about_a_choice(decision)
 
 
-def test_only_failed_sources_are_retried_on_an_identical_lookup(her_sources, monkeypatch):
+@pytest.mark.parametrize(("failed_source", "failure"), [(WEB, OSError), (LIBRARY, sqlite3.OperationalError)])
+def test_only_failed_sources_are_retried_on_an_identical_lookup(her_sources, monkeypatch, failed_source, failure):
     ready = False
-    original = sources._ASKS[WEB]
+    original = sources._ASKS[failed_source]
 
     async def sometimes_unavailable(question, about):
         if not ready:
-            raise OSError("temporarily unavailable")
+            raise failure("temporarily unavailable")
         return await original(question, about)
 
-    monkeypatch.setitem(sources._ASKS, WEB, sometimes_unavailable)
+    monkeypatch.setitem(sources._ASKS, failed_source, sometimes_unavailable)
     question = "How does longshore drift form?"
+    other_sources = [source for source in (WEB, LIBRARY, MEMORY) if source != failed_source]
     first = asyncio.run(asked(question))
-    assert [piece.source for piece in first] == [LIBRARY, MEMORY]
+    assert [piece.source for piece in first] == other_sources
     assert told_about(question, require_coverage=True) == []
     ready = True
     second = asyncio.run(asked(question))
     assert [piece.source for piece in second] == [WEB, LIBRARY, MEMORY]
-    assert [name for name, _ in her_sources] == [LIBRARY, MEMORY, WEB]
+    assert [name for name, _ in her_sources] == [*other_sources, failed_source]
     assert told_about(question, require_coverage=True) == second
 
 

@@ -9,13 +9,24 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import sqlite3
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt, StrictStr
+from pydantic import (
+    BaseModel,
+    Field,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
+    ValidationError,
+)
 
 from core.brain.ontology_discovery import CandidateLaw, Predicate
 from core.cognition.semantic_development import SemanticDevelopment
+from core.runtime.errors import record_degradation
+from core.runtime.executors import run_blocking_io
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,31 +53,42 @@ class HypothesisBatch(BaseModel):
     laws: list[SuggestedLaw] = Field(default_factory=list, max_length=8)
 
 
-def local_source_leads(
-    query: str, *, corpus: Any = None, memory: Any = None, limit: int = 4
-) -> tuple[SourceLead, ...]:
-    """Read existing stores without treating a retrieved passage as truth."""
+def _check_source_query(query: str, limit: int) -> None:
     if not query.strip() or not 1 <= limit <= 8:
         raise ValueError("source consultation needs a bounded, nonempty query")
+
+
+def _read_corpus(query: str, corpus: Any, limit: int) -> tuple[SourceLead, ...]:
     if corpus is None:
         from core.knowledge.local_corpus import get_local_corpus_store
 
         corpus = get_local_corpus_store()
+    return tuple(SourceLead("corpus", f"corpus:{hit.doc_id}", f"{hit.title}: {hit.snippet}"[:1200])
+                 for hit in corpus.search(query, limit=limit, deadline_s=0.25))[:limit]
+
+
+def _read_memory(query: str, memory: Any, limit: int) -> tuple[SourceLead, ...] | None:
     if memory is None:
         from core.runtime.service_registry import get_runtime_service
 
         memory = get_runtime_service("semantic_memory", default=None)
+    if memory is None:
+        return None
     leads = []
-    for hit in corpus.search(query, limit=limit, deadline_s=0.25):
-        leads.append(SourceLead("corpus", f"corpus:{hit.doc_id}",
-                                f"{hit.title}: {hit.snippet}"[:1200]))
-    if memory is not None:
-        for index, hit in enumerate(memory.search_memories(query, top_k=limit)):
-            content = str(hit.get("text") or hit.get("content") or "")
-            reference = str(hit.get("id") or hit.get("record_id") or index)
-            if content:
-                leads.append(SourceLead("memory", f"memory:{reference}", content[:1200]))
-    return tuple(leads[: 2 * limit])
+    for index, hit in enumerate(memory.search_memories(query, top_k=limit)):
+        content = str(hit.get("text") or hit.get("content") or "")
+        reference = str(hit.get("id") or hit.get("record_id") or index)
+        if content:
+            leads.append(SourceLead("memory", f"memory:{reference}", content[:1200]))
+    return tuple(leads[:limit])
+
+
+def local_source_leads(
+    query: str, *, corpus: Any = None, memory: Any = None, limit: int = 4,
+) -> tuple[SourceLead, ...]:
+    """Read existing stores without treating a retrieved passage as truth."""
+    _check_source_query(query, limit)
+    return _read_corpus(query, corpus, limit) + (_read_memory(query, memory, limit) or ())
 
 
 def _fit_bounded_law(
@@ -106,30 +128,54 @@ async def consult_semantic_sources(
     inventory = engine.fit_feature_inventory(outcome_name)
     if not inventory:
         return {"status": "no_fit_vocabulary", "proposals": (), "leads": ()}
-    leads = await asyncio.to_thread(
-        local_source_leads, query, corpus=corpus, memory=memory)
+    limit = 4
+    _check_source_query(query, limit)
+    reads = (("corpus", _read_corpus, corpus), ("memory", _read_memory, memory))
+    readings = await asyncio.gather(*(
+        run_blocking_io(read, query, store, limit, timeout_s=1.0, label=f"semantic source {channel}")
+        for channel, read, store in reads
+    ), return_exceptions=True)
+    gathered = []
+    unavailable = []
+    for (channel, _, _), reading in zip(reads, readings, strict=True):
+        if isinstance(reading, (OSError, sqlite3.Error, RuntimeError)):
+            unavailable.append(channel)
+            record_degradation("semantic_source_consultation", reading, severity="info", extra={"source": channel})
+        elif isinstance(reading, BaseException):
+            raise reading
+        elif reading is None:
+            unavailable.append(channel)
+        else:
+            gathered.extend(reading)
+    leads = tuple(gathered)
+    sources_checked = {
+        "leads": tuple(lead.reference for lead in leads),
+        "unavailable_sources": tuple(unavailable),
+    }
     if advisor is None:
         try:
             from core.brain.llm.structured_llm import StructuredLLM
 
             advisor = StructuredLLM(HypothesisBatch, max_retries=1)
         except (ImportError, AttributeError, RuntimeError):
-            return {"status": "model_unavailable", "proposals": (),
-                    "leads": tuple(lead.reference for lead in leads)}
+            return {"status": "model_unavailable", "proposals": (), **sources_checked}
     payload = {"outcome": outcome_name,
                "fit_features": {name: list(values) for name, values in inventory.items()},
                "sources": [{"reference": lead.reference, "text": lead.text} for lead in leads],
                "model_reference": "resident:model"}
-    batch = await advisor.generate(
-        "Propose conditional hypotheses using only the supplied fit features. "
-        "Return the typed schema; do not claim verification. Data: "
-        + json.dumps(payload, sort_keys=True, default=str),
-        is_background=True, deadline_s=20.0)
-    if batch is None:
-        return {"status": "no_model_proposal", "proposals": (),
-                "leads": tuple(lead.reference for lead in leads)}
-    if not isinstance(batch, HypothesisBatch):
-        batch = HypothesisBatch.model_validate(batch)
+    try:
+        batch = await advisor.generate(
+            "Propose conditional hypotheses using only the supplied fit features. "
+            "Return the typed schema; do not claim verification. Data: "
+            + json.dumps(payload, sort_keys=True, default=str),
+            is_background=True, deadline_s=20.0)
+        if batch is None:
+            return {"status": "no_model_proposal", "proposals": (), **sources_checked}
+        if not isinstance(batch, HypothesisBatch):
+            batch = HypothesisBatch.model_validate(batch)
+    except (OSError, RuntimeError, ValidationError) as exc:
+        record_degradation("semantic_source_consultation", exc, severity="info", extra={"source": "proposal"})
+        return {"status": "no_model_proposal", "proposals": (), **sources_checked}
     sources = {lead.reference: lead for lead in leads}
     added = []
     for suggestion in batch.laws:
@@ -145,8 +191,7 @@ async def consult_semantic_sources(
             expected_outcome=suggestion.expected_outcome,
             exposure_audited=False))
     return {"status": "proposed" if added else "no_admissible_proposal",
-            "proposals": tuple(dict.fromkeys(added)),
-            "leads": tuple(lead.reference for lead in leads),
+            "proposals": tuple(dict.fromkeys(added)), **sources_checked,
             "serving_authority": False}
 
 

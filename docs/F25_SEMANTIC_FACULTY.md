@@ -115,6 +115,14 @@ and verifies the saved document ID and note digest against the library.
 A later source outage leaves the earlier witness available. An updated
 note cannot supply the earlier publication observation.
 
+Ordinary inquiry keeps the result of each source attempt, including a
+database read failure. In the lookup regression, a failed library read
+left the web and memory witnesses available. Retrying the same question
+read only the missing source and kept the other witnesses' original
+scope. The separate hypothesis proposal reader also keeps available local
+leads when one store or the optional language consultation fails. A lead
+can suggest a hypothesis. Independent observations still establish it.
+
 Test the three motivating requests in that order:
 
 1. On a cluttered desktop request, identify the requested workspace with

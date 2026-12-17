@@ -23,6 +23,7 @@ import hashlib
 import json
 import logging
 import re
+import sqlite3
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass, replace
@@ -235,7 +236,7 @@ async def _publication_of(source: Told) -> SourceReading | None:
     if source.source == LIBRARY and source.library_document_id is not None:
         try:
             return await asyncio.to_thread(published_library_reading, source.library_document_id, note_digest=digest)
-        except (OSError, RuntimeError, ValueError, TypeError) as exc:
+        except (OSError, RuntimeError, ValueError, TypeError, sqlite3.Error) as exc:
             logger.info("Could not recover the library's publication observation (%s)", type(exc).__name__)
             return None
     if source.source != WEB or source.publication_passage is None:
@@ -542,7 +543,7 @@ async def _from(sources: Sequence[str], question: str, about: str) -> list[Sourc
         except TimeoutError:
             status = "timeout"
             logger.info("%s did not answer within %.0f s", source, WITHIN_S[source])
-        except (OSError, RuntimeError, ValueError, TypeError, ImportError, AttributeError, LookupError) as exc:
+        except (OSError, RuntimeError, ValueError, TypeError, ImportError, AttributeError, LookupError, sqlite3.Error) as exc:
             status = "unavailable"
             logger.info("%s could not be asked (%s)", source, type(exc).__name__)
         return SourceRead(source, status, time.time(), evidence)
