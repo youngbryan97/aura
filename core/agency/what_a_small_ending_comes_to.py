@@ -185,7 +185,7 @@ def seen_from_the_other_side(ending: Ending) -> Ending:
 
 
 def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], seconds: float | None,
-                         held: dict[tuple, Ending]) -> Ending | None:
+                         held: dict[tuple, Ending], *, workers: int = 1) -> Ending | None:
     """The ending worked out by the compiled working-out, after every ending it leads into; None where any of them
     could not be."""
     from core.agency.searching_by_kind import described
@@ -205,7 +205,8 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
     leads_into = what_it_leads_into(family, pieces)
     for into in leads_into:
         available = remaining()
-        if available == 0 or not an_ending_worked_out(family, into, seconds=available, held=held).complete:
+        if available == 0 or not an_ending_worked_out(family, into, seconds=available, held=held,
+                                                      workers=workers).complete:
             return incomplete()
     available = remaining()
     if available == 0:
@@ -224,9 +225,13 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
         available = remaining()
         if available == 0:
             return incomplete()
+        native_values = getattr(engine, "ENDGAME_NATIVE_VALUES", False)
+        options: dict[str, Any] = {"copy_values": False} if native_values else {}
+        if workers > 1 and getattr(engine, "ENDGAME_PARALLEL", False):
+            options["workers"] = workers
         values, listed, passes, complete, missing = engine.work_out_ending(
             description, [(int(side), str(kind)) for side, kind in pieces], key,
-            available if available is not None else 3600.0)
+            available if available is not None else 3600.0, **options)
     finally:
         if key and release is not None:
             release(key)
@@ -235,7 +240,7 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
                     pieces, listed, passes, missing)
         return incomplete()
     solved = Ending(pieces=pieces, rows=rows, columns=columns, rules=rules_of_the_ending(family, pieces),
-                    values=np.frombuffer(bytes(values), dtype="<i2"),
+                    values=np.frombuffer(values if native_values else bytes(values), dtype="<i2"),
                     complete=True)
     logger.info("worked out the ending %s back from its ends: %d situations listed in %d passes",
                 pieces, listed, passes)
@@ -250,7 +255,7 @@ def _stands(ending: Ending | None, family: Any) -> Ending | None:
 
 
 def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: float | None = None,
-                         held: dict[tuple, Ending] | None = None) -> Ending:
+                         held: dict[tuple, Ending] | None = None, workers: int = 1) -> Ending:
     """Every placement of ``pieces`` (side, kind) under ``family``, with every ending a move from them leads into,
     worked out back from the ends.
 
@@ -264,6 +269,8 @@ def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: flo
     changed over."""
     from core.agency.searching_by_kind import _compiled
 
+    if type(workers) is not int or not 1 <= workers <= 8:
+        raise ValueError("an ending may use between one and eight workers")
     pieces = tuple(sorted(pieces))
     held = {} if held is None else held
     if (here := _stands(held.get(pieces), family)) is not None:
@@ -280,7 +287,7 @@ def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: flo
     has_implicit_rights = _single_unmoved_home_row(family, pieces) is not None
     if (engine is not None and hasattr(engine, "work_out_ending")
             and (not has_implicit_rights or getattr(engine, "ENDGAME_HOME_RIGHTS", False))):
-        solved = _worked_out_compiled(engine, family, pieces, seconds, held)
+        solved = _worked_out_compiled(engine, family, pieces, seconds, held, workers=workers)
         if solved is not None:
             held[pieces] = solved
             return solved

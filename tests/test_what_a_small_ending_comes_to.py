@@ -184,6 +184,36 @@ def test_numbered_board_retrograde_reports_an_expired_listing() -> None:
     assert passes == 0
 
 
+def test_parallel_retrograde_matches_the_single_worker_proof() -> None:
+    import pytest
+
+    engine = pytest.importorskip("aura_board_search")
+    if not getattr(engine, "ENDGAME_PARALLEL", False):
+        pytest.skip("the installed compiled solver predates parallel retrograde")
+    one = an_ending_worked_out(CHESS, HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL, workers=1, seconds=20)
+    several = an_ending_worked_out(CHESS, HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL, workers=3, seconds=20)
+    assert one.complete and several.complete
+    assert one.values.tobytes() == several.values.tobytes()
+
+
+def test_a_native_ending_buffer_outlives_its_first_python_reference() -> None:
+    import pytest
+
+    engine = pytest.importorskip("aura_board_search")
+    if not getattr(engine, "ENDGAME_NATIVE_VALUES", False):
+        pytest.skip("the installed compiled solver predates native ending buffers")
+    from core.agency.searching_by_kind import described
+
+    pieces = [(FIRST, "K"), (SECOND, "K")]
+    copied, *reference = engine.work_out_ending(described(SMALL), pieces, seconds=20)
+    native, *receipt = engine.work_out_ending(described(SMALL), pieces, seconds=20, copy_values=False)
+    view = memoryview(native)
+    del native
+    assert view.readonly and view.tobytes() == copied and receipt == reference
+    with pytest.raises(TypeError):
+        view[0] = 1
+
+
 def test_interrupted_compiled_ending_discards_a_legacy_partial_array():
     from core.agency.what_a_small_ending_comes_to import _worked_out_compiled
 

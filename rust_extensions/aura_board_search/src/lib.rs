@@ -9,6 +9,7 @@
 //! much as a quiet move has moved her judgement, for each ply left, is not looked at further.
 
 use pyo3::exceptions::PyValueError;
+use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 use serde::{Deserialize, Serialize};
@@ -6589,6 +6590,14 @@ struct WorkedBack {
     missing: usize,
 }
 
+#[derive(Default)]
+struct RetrogradeBatch {
+    settled: Vec<(u32, i16)>,
+    missing: usize,
+    waiting: bool,
+    expired: bool,
+}
+
 /// A way of looking at the board in which an ending's rules are the same: where each of the board's squares goes, and
 /// the place each piece takes among them where the two sides change places too (none where they do not).
 struct Image {
@@ -6692,7 +6701,7 @@ fn single_unmoved_home_row(g: &Game, kinds: &[(usize, usize)]) -> Option<(usize,
     Some(home)
 }
 
-fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
+fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize) -> WorkedBack {
     let started = Instant::now();
     let n = kinds.len();
     let squares = (g.rows * g.cols) as usize;
@@ -6743,7 +6752,7 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
     let mut last = [0usize; PIECES_AT_MOST];
     let mut filled = 0usize;
     let home = single_unmoved_home_row(g, kinds);
-    let mut place = |b: &mut Board, at: &[usize; PIECES_AT_MOST], turn: usize| {
+    let mut place = move |b: &mut Board, at: &[usize; PIECES_AT_MOST], turn: usize| {
         for &sq in &last[..filled] {
             b.set_cell(g, sq, EMPTY);
             b.unmoved[sq] = false;
@@ -6829,28 +6838,21 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
             value[there] = worth;
         }
     }
-    let mut pass: u16 = 0;
-    let mut complete = listing_complete;
-    let mut missing = 0usize;
-    'passes: while listing_complete {
-        if pass >= (i16::MAX - 1) as u16 || started.elapsed().as_secs_f64() > seconds {
-            complete = false;
-            break;
-        }
-        pass += 1;
-        let mut changed = false;
-        // A held ending's situation settled further from its end than this pass has come: worth waiting for.
-        let mut waiting = false;
-        for (checked, &slot) in open.iter().enumerate() {
+    let evaluate = |slots: &[u32], values: &[i16], pass: u16| {
+        let (mut board, mut place) = (b.clone(), place.clone());
+        let mut at = [0usize; PIECES_AT_MOST];
+        let mut legal = Vec::new();
+        let mut result = RetrogradeBatch::default();
+        for (checked, &slot) in slots.iter().enumerate() {
             if checked % 1024 == 0 && started.elapsed().as_secs_f64() > seconds {
-                complete = false;
-                break 'passes;
+                result.expired = true;
+                break;
             }
             let idx = slot as usize;
             decode(idx / 2, &mut at);
             let turn = idx % 2;
-            let occupied = place(&mut b, &at, turn);
-            b.legal_from(g, &occupied[..n], &mut legal);
+            let occupied = place(&mut board, &at, turn);
+            board.legal_from(g, &occupied[..n], &mut legal);
             let (mut best_win, mut all_lost, mut worst) = (i32::MAX, true, 0i32);
             for &m in &legal {
                 // What the act leads to, from its own mover's view, where it was settled before this pass.
@@ -6865,17 +6867,17 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
                     c[i] = to;
                     c[run_start[i]..run_end[i]].sort_unstable();
                     let cidx = encode(&c) * 2 + (1 - turn);
-                    let v = value[cidx];
+                    let v = values[cidx];
                     // A child must have been forced strictly earlier. A value found in
                     // this pass has magnitude pass + 1 and cannot influence the pass.
                     (v != NEVER_LISTED && v.unsigned_abs() <= pass).then_some(v)
                 } else {
-                    let u = b.make(g, m);
-                    let held = held_value(g, &b);
-                    b.unmake(g, u);
+                    let u = board.make(g, m);
+                    let held = held_value(g, &board);
+                    board.unmake(g, u);
                     match held {
                         None => {
-                            missing += 1;
+                            result.missing += 1;
                             None
                         }
                         Some(v) => {
@@ -6884,7 +6886,7 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
                             if cv == 0 || plies < pass as i32 {
                                 Some(cv)
                             } else {
-                                waiting = true;
+                                result.waiting = true;
                                 None
                             }
                         }
@@ -6903,10 +6905,52 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
             } else {
                 continue;
             };
-            for there in std::iter::once(idx).chain(images.iter().map(|look| image(&at, turn, look))) {
-                value[there] = worth;
+            result.settled.push((slot, worth));
+        }
+        result
+    };
+    let mut pass = 0u16;
+    let mut complete = listing_complete;
+    let mut missing = 0usize;
+    'passes: while listing_complete {
+        if pass >= (i16::MAX - 1) as u16 || started.elapsed().as_secs_f64() > seconds {
+            complete = false;
+            break;
+        }
+        pass += 1;
+        let mut changed = false;
+        let mut waiting = false;
+        // Every worker reads the same completed distances. The current
+        // pass's answers cannot change any other decision in that pass.
+        // Batches bound the amount of unpublished work even on large boards.
+        for batch in open.chunks(workers * 32_768) {
+            let results = if workers == 1 || batch.len() < 8192 {
+                vec![evaluate(batch, &value, pass)]
+            } else {
+                let prior = &value;
+                std::thread::scope(|scope| {
+                    let evaluate = &evaluate;
+                    let handles: Vec<_> = batch.chunks(batch.len().div_ceil(workers))
+                        .map(|slots| scope.spawn(move || evaluate(slots, prior, pass))).collect();
+                    handles.into_iter().map(|handle| handle.join().expect("retrograde batch")).collect()
+                })
+            };
+            for result in results {
+                missing += result.missing;
+                if result.expired {
+                    complete = false;
+                    break 'passes;
+                }
+                waiting |= result.waiting;
+                changed |= !result.settled.is_empty();
+                for (slot, worth) in result.settled {
+                    let idx = slot as usize;
+                    decode(idx / 2, &mut at);
+                    for there in std::iter::once(idx).chain(images.iter().map(|look| image(&at, idx % 2, look))) {
+                        value[there] = worth;
+                    }
+                }
             }
-            changed = true;
         }
         if !changed && !waiting {
             break;
@@ -6927,16 +6971,42 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
     WorkedBack { values: value, listed, passes: pass as u32, complete, missing }
 }
 
+#[pyclass(frozen)]
+struct EndingValueBuffer {
+    values: Vec<i16>,
+}
+
+#[pymethods]
+impl EndingValueBuffer {
+    unsafe fn __getbuffer__(slf: Bound<'_, Self>, view: *mut ffi::Py_buffer, flags: std::os::raw::c_int)
+                           -> PyResult<()> {
+        let values = &slf.get().values;
+        let length = isize::try_from(std::mem::size_of_val(values.as_slice()))
+            .map_err(|_| PyValueError::new_err("the ending exceeds Python's buffer size"))?;
+        // FillInfo retains the frozen owner for the lifetime of the view.
+        // The allocation is stable and exposed only as a read-only byte array.
+        let status = ffi::PyBuffer_FillInfo(
+            view, slf.as_ptr(), values.as_ptr() as *mut _, length, 1, flags,
+        );
+        if status < 0 {
+            return Err(PyErr::fetch(slf.py()));
+        }
+        Ok(())
+    }
+}
+
 /// Every placement of ``pieces`` (side, kind letter, in the order its situations are named by) on the family's board,
 /// with either side to move, worked out back from the ends: as little-endian 16-bit numbers, one a situation numbered
 /// placement times two plus the side to move, above nought won for the first side in that many plies less one, below
 /// nought lost, nought neither. What a take or a piece that becomes another leads into is read from the endings held
 /// under ``endings``. With what was listed, how many passes it took, whether it finished within ``seconds``, and how
 /// many acts led into an ending not held. Incomplete results have an empty value array.
+/// With copy_values disabled, the immutable value buffer transfers to Python without copying.
 #[pyfunction]
-#[pyo3(signature = (description, pieces, endings="", seconds=3600.0))]
-fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String)>, endings: &str, seconds: f64)
-                   -> PyResult<(Py<PyBytes>, usize, u32, bool, usize)> {
+#[pyo3(signature = (description, pieces, endings="", seconds=3600.0, workers=1, copy_values=true))]
+fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String)>, endings: &str, seconds: f64,
+                   workers: usize, copy_values: bool)
+                   -> PyResult<(PyObject, usize, u32, bool, usize)> {
     let f: FamilyD = serde_json::from_str(description).map_err(|e| PyValueError::new_err(format!("description: {e}")))?;
     let mut g = Game::new(&f, &WeightsD::default()).map_err(PyValueError::new_err)?;
     if !endings.is_empty() {
@@ -6957,17 +7027,29 @@ fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String
     if !seconds.is_finite() || seconds < 0.0 {
         return Err(PyValueError::new_err("the ending needs a finite nonnegative time budget"));
     }
-    if seconds == 0.0 {
-        return Ok((PyBytes::new_bound(py, &[]).unbind(), 0, 0, false, 0));
+    if !(1..=8).contains(&workers) {
+        return Err(PyValueError::new_err("an ending may use between one and eight workers"));
     }
-    let worked = py.allow_threads(|| worked_back(&g, &kinds, seconds));
-    let bytes = PyBytes::new_bound_with(py, 2 * worked.values.len(), |buffer| {
-        for (row, value) in buffer.chunks_exact_mut(2).zip(worked.values) {
-            row.copy_from_slice(&value.to_le_bytes());
+    if seconds == 0.0 {
+        return Ok((PyBytes::new_bound(py, &[]).into_any().unbind(), 0, 0, false, 0));
+    }
+    let mut worked = py.allow_threads(|| worked_back(&g, &kinds, seconds, workers));
+    let payload = if copy_values {
+        PyBytes::new_bound_with(py, 2 * worked.values.len(), |buffer| {
+            for (row, value) in buffer.chunks_exact_mut(2).zip(worked.values) {
+                row.copy_from_slice(&value.to_le_bytes());
+            }
+            Ok(())
+        })?.into_any().unbind()
+    } else {
+        if cfg!(target_endian = "big") {
+            for value in &mut worked.values {
+                *value = value.to_le();
+            }
         }
-        Ok(())
-    })?;
-    Ok((bytes.unbind(), worked.listed, worked.passes, worked.complete, worked.missing))
+        Py::new(py, EndingValueBuffer { values: worked.values })?.into_any()
+    };
+    Ok((payload, worked.listed, worked.passes, worked.complete, worked.missing))
 }
 
 #[pymodule]
@@ -6981,6 +7063,8 @@ fn aura_board_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(hold_endings, m)?)?;
     m.add_function(wrap_pyfunction!(release_endings, m)?)?;
     m.add("ENDGAME_HOME_RIGHTS", true)?;
+    m.add("ENDGAME_PARALLEL", true)?;
+    m.add("ENDGAME_NATIVE_VALUES", true)?;
     m.add_function(wrap_pyfunction!(work_out_ending, m)?)?;
     m.add_function(wrap_pyfunction!(beyond_counts, m)?)?;
     m.add_function(wrap_pyfunction!(search, m)?)?;
