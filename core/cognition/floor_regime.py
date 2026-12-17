@@ -36,6 +36,47 @@ def _call(program: OpenFloorProgram, given: tuple[Code, ...]) -> Code:
     return code
 
 
+def ranking_from_exit(exit: OpenFloorProgram) -> OpenFloorProgram | None:
+    """Derive nonnegative deficits for comparisons and Boolean combinations."""
+    def derive(test: Code, complemented: bool = False, depth: int = 0) -> Code | None:
+        if depth >= 8:
+            return None
+        if test == _FALSE or test == _TRUE:
+            return _TRUE if (test == _FALSE) != complemented else _FALSE
+        if test.head == "below":
+            left, right = test.parts
+            if complemented:
+                left, right = right, left
+            delta = Code("minus", (left, right))
+            if not complemented:
+                delta = Code("plus", (delta, _TRUE))
+            return _if(Code("below", (delta, _FALSE)), _FALSE, delta)
+        if test.head == "same as" and not complemented:
+            left, right = test.parts
+            return _if(Code("below", (left, right)), Code("minus", (right, left)), Code("minus", (left, right)))
+        if test.head == "if":
+            condition, yes, no = test.parts
+            if yes == _TRUE and no == _FALSE:
+                return derive(condition, complemented, depth + 1)
+            if yes == _FALSE and no == _TRUE:
+                return derive(condition, not complemented, depth + 1)
+            if no == _FALSE:
+                other, conjunction = yes, not complemented
+            elif yes == _TRUE:
+                other, conjunction = no, complemented
+            else:
+                return None
+            left = derive(condition, complemented, depth + 1)
+            right = derive(other, complemented, depth + 1)
+            if left is not None and right is not None:
+                return (Code("plus", (left, right)) if conjunction
+                        else _if(Code("below", (left, right)), left, right))
+        return None
+
+    rank = derive(exit.code)
+    return OpenFloorProgram(rank, exit.scope) if rank is not None else None
+
+
 def _membership(value: Code, choices: IntegerChoices) -> Code:
     def number(n: int) -> Code:
         return Code("a number", value=n)
@@ -107,6 +148,7 @@ class FloorTransitionModel:
     bad: OpenFloorProgram
     legal: OpenFloorProgram
     successor: tuple[OpenFloorProgram, ...]
+    ranking: OpenFloorProgram | None = None
 
     def __post_init__(self) -> None:
         scope = (*self.state, self.action, *self.disturbance)
@@ -119,6 +161,8 @@ class FloorTransitionModel:
             raise ValueError("action legality must read the state and action")
         if len(self.successor) != len(self.state) or any(term.scope != scope for term in self.successor):
             raise ValueError("successor terms must produce each state field from state, action and disturbance")
+        if self.ranking is not None and self.ranking.scope != self.state:
+            raise ValueError("a ranking measure must read exactly the state fields")
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,9 +302,16 @@ def _check_floor_regime(
         InvariantObligation(
             "initiation", read_invariant("initiation", _if(model.entry.code, _if(invariant.code, _TRUE, _FALSE), _TRUE)),
         ),
-        InvariantObligation("exclusion", read_invariant("exclusion", _if(active, _if(model.bad.code, _FALSE, _TRUE), _TRUE))),
+        InvariantObligation("exclusion", read_invariant("exclusion", _if(
+            invariant.code if model.ranking is not None else active, _if(model.bad.code, _FALSE, _TRUE), _TRUE,
+        ))),
         InvariantObligation("legal_witness", read(_if(active, _if(legal, _TRUE, _FALSE), _TRUE), model.state)),
     ]
+    if model.ranking is not None:
+        nonnegative = _if(Code("below", (model.ranking.code, _FALSE)), _FALSE, _TRUE)
+        checks.append(InvariantObligation("rank_nonnegative", read_invariant(
+            "rank_nonnegative", _if(active, nonnegative, _TRUE),
+        )))
     preservation = None
     if verifier.state_memberships is None:
         domain_terms = sum(_membership_size(domain[name]) for name in model.state)
@@ -272,12 +323,17 @@ def _check_floor_regime(
     if verifier.state_memberships is not None:
         # Check closure of the declared state space as well as the invariant.
         # The predicates alone cannot validate an out-of-domain successor.
-        survives = _if(model.exit.code, _TRUE, invariant.code)
+        acceptable = _TRUE if model.ranking is None else _if(model.bad.code, _FALSE, _TRUE)
+        survives = _if(model.exit.code, acceptable, invariant.code)
         for membership in verifier.state_memberships:
             survives = _if(membership, survives, _FALSE)
         next_holds = _call(OpenFloorProgram(survives, model.state), successor)
         legal_here = _call(model.legal, arguments[:len(state_after_action)])
         current = tuple(build(V(name), span) for name in model.state)
+        if model.ranking is not None:
+            decrease = Code("below", (_call(model.ranking, successor), _call(model.ranking, arguments[:len(model.state)])))
+            next_exit = _call(model.exit, successor)
+            next_holds = _if(next_holds, _if(next_exit, _TRUE, decrease), _FALSE)
         transition = Code("of", (
             Code("given a thing", (_if(legal_here, next_holds, _TRUE),)),
             Code("plus", (_call(witness, current), _FALSE)),
@@ -408,7 +464,7 @@ def synthesize_floor_region(
                        for check in reading.obligations)):
             break
         failure = next((
-            cell for check in reading.obligations if check.name in {"exclusion", "legal_witness", "preservation"}
+            cell for check in reading.obligations if check.name in {"exclusion", "legal_witness", "preservation", "rank_nonnegative"}
             and check.partition is not None for cell in check.partition.classes if cell.outcome == 0
         ), None)
         if failure is None:
@@ -522,6 +578,9 @@ def synthesize_floor_regime(
     ]))
     verifier = _FloorRegimeVerifier(model, inputs, max_cells=max_cells, integer_bits=integer_bits)
     candidate = _if(model.exit.code, _TRUE, _if(model.bad.code, _FALSE, _TRUE))
+    if model.ranking is not None:
+        nonnegative = _if(Code("below", (model.ranking.code, _FALSE)), _FALSE, _TRUE)
+        candidate = _if(model.bad.code, _FALSE, _if(model.exit.code, _TRUE, nonnegative))
     available = fuel
     refinements = 0
     last: FloorRegimeReading | None = None

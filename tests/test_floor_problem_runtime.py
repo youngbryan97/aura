@@ -143,6 +143,26 @@ def test_procedure_discovers_an_inductive_domain_without_a_state_space():
     assert result["discovery_work"] < 400
 
 
+@pytest.mark.asyncio
+async def test_chat_derives_rank_from_exit_and_proves_progress_with_a_state_dependent_action():
+    from core.verify.turn_receipt import recording_turn
+    from interface.routes.chat_preflight import _read_native_chat_answer
+
+    raw = _regime()
+    stock, add, consume = V("stock"), V("add"), V("consume")
+    target = 10**18
+    transition = MINUS(PLUS(PLUS(stock, N(1)), IF(BELOW(stock, N(target // 2)), add, TIMES(add, N(2)))), consume)
+    raw["problem"].update(seek_ranking=True, state_space={"stock": {"start": 0, "stop": target + 3}},
+                          successor=[written_down(build(transition, ("stock", "add", "consume")))])
+    with recording_turn("ranked-regime", phases_available=()) as turn:
+        answer = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+    assert answer is not None and answer.status == "floor_proved" and not turn.model_generation
+    assert "guarantees an acceptable exit" in answer.text
+    receipt = json.loads(answer.text.split("\n```json\n")[1].split("\n```")[0])
+    assert receipt["guarantee"] == "eventual_acceptable_exit" and receipt["ranking_source"] == "exit_predicate"
+    assert receipt["obligations"]["rank_nonnegative"] == "proved"
+
+
 def test_unknown_entries_never_become_an_assumed_small_domain():
     raw = _regime()
     raw["problem"]["entry"] = written_down(build(N(1)))

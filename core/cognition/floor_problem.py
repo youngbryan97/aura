@@ -26,7 +26,7 @@ from core.cognition.floor_polynomial import polynomial_floor_form
 from core.cognition.floor_polynomial_congruence import fixed_polynomial_divisor, prove_polynomial_divisibility
 from core.cognition.floor_transport import affine_arguments, next_calibration_position, prove_floor_transport
 from core.cognition.floor_regime import (
-    FloorRegimeReading, FloorTransitionModel, _FloorRegimeVerifier, _if, _membership, synthesize_floor_regime,
+    FloorRegimeReading, FloorTransitionModel, _FloorRegimeVerifier, _if, _membership, ranking_from_exit, synthesize_floor_regime,
 )
 from core.cognition.integer_affine_frame import (
     AffineCalibrationGap, AffineExpression, AffineProofLimit, AffineSymmetryRefutation, AffineWork, LinearIntegerFrame,
@@ -120,6 +120,8 @@ class FloorRegimeProblem(_Request):
     bad: FloorTerm
     legal: FloorTerm
     successor: list[FloorTerm] = Field(min_length=1, max_length=16)
+    ranking: FloorTerm | None = None
+    seek_ranking: bool = False
 
 
 class FloorAffineChange(_Request):
@@ -1519,12 +1521,14 @@ def _transition_structure(
             return term.head, written_down(term)
         return term.head, term.value, tuple(shape(part) for part in term.parts)
 
-    key = _digest([
+    terms = [
         "aura.floor_policy_structure.v2" if named_coordinates else "aura.floor_policy_structure.v1",
         len(model.state), len(model.disturbance),
         shape(model.legal.code), [shape(program.code) for program in model.successor],
-    ])
-    return key, tuple(parameters)
+    ]
+    if model.ranking is not None:
+        terms.append(shape(model.ranking.code))
+    return _digest(terms), tuple(parameters)
 
 
 def _ordered_policy_model(model: FloorTransitionModel, meter: _Meter) -> FloorTransitionModel:
@@ -1541,12 +1545,16 @@ def _ordered_policy_model(model: FloorTransitionModel, meter: _Meter) -> FloorTr
         reorder_floor_inputs(model.bad, names, meter=meter),
         reorder_floor_inputs(model.legal, (*names, model.action), meter=meter),
         tuple(reorder_floor_inputs(successors[name], dynamics, meter=meter) for name in names),
+        reorder_floor_inputs(model.ranking, names, meter=meter) if model.ranking is not None else None,
     )
 
 
 def _policy_dynamics(model: FloorTransitionModel) -> dict[str, Any]:
-    return {"state_arity": len(model.state), "legal": written_down(model.legal.code),
-            "successor": [written_down(term.code) for term in model.successor]}
+    result = {"state_arity": len(model.state), "legal": written_down(model.legal.code),
+              "successor": [written_down(term.code) for term in model.successor]}
+    if model.ranking is not None:
+        result["ranking"] = written_down(model.ranking.code)
+    return result
 
 
 def _policy_family(dynamics: dict[str, Any], model: FloorTransitionModel, *, named_coordinates: bool) -> str:
@@ -1617,11 +1625,20 @@ def _regime(
     names = tuple(problem.state)
     disturbance_names = tuple(sorted(problem.disturbances))
     dynamics = (*names, problem.action, *disturbance_names)
+    exit = compiler.program(problem.exit, names)
+    ranking = compiler.program(problem.ranking, names) if problem.ranking is not None else None
+    if problem.seek_ranking:
+        if ranking is not None:
+            raise ValueError("supply a ranking measure or derive it from the exit condition")
+        ranking = ranking_from_exit(exit)
+        if ranking is None:
+            return {"status": "unresolved", "reason": "the exit conditions did not supply a ranking candidate", "work": 0}
     model = FloorTransitionModel(
         names, problem.action, disturbance_names,
-        compiler.program(problem.entry, names), compiler.program(problem.exit, names), compiler.program(problem.bad, names),
+        compiler.program(problem.entry, names), exit, compiler.program(problem.bad, names),
         compiler.program(problem.legal, (*names, problem.action)),
         tuple(compiler.program(term, dynamics) for term in problem.successor),
+        ranking,
     )
     disturbances = {name: _choices(problem.disturbances[name]) for name in disturbance_names}
     discovery_steps = 0
@@ -1782,6 +1799,9 @@ def _regime(
                 frame_steps += transport.used
     return {
         "status": status,
+        **({"guarantee": "eventual_acceptable_exit", "ranking": written_down(ranking.code),
+            "ranking_source": "exit_predicate" if problem.seek_ranking else "supplied"}
+           if status == "proved" and ranking is not None else {}),
         "state_space": {name: _domain(values) for name, values in domain.items()},
         "state_space_source": "discovered" if problem.state_space is None else "declared",
         "actions": _domain(actions) if actions is not None else None,
@@ -1813,6 +1833,11 @@ def _digest(value: Any) -> str:
 
 def _request_digest(request: FloorProblemRequest) -> str:
     body = request.model_dump(mode="json", by_alias=True)
+    if isinstance(request.problem, FloorRegimeProblem):
+        if request.problem.ranking is None:
+            body["problem"].pop("ranking", None)
+        if not request.problem.seek_ranking:
+            body["problem"].pop("seek_ranking", None)
     if isinstance(request.problem, FloorPreimageProblem):
         for key in ("initial", "forbidden", "invariant_rounds", "acceptable_stops"):
             if body["problem"][key] is None:

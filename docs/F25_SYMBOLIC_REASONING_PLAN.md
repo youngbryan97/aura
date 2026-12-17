@@ -72,6 +72,14 @@ arithmetic progressions. This gives the minimax duration even when it
 would take \(2\times 10^{44}-3\) individual actions. Legal choices that
 depend on configuration or history need a scoped proof of those
 conditions before any such shortcut can apply.
+The Floor can now verify a ranking measure against state-dependent action
+rules and every declared disturbance. It can derive the candidate from an
+exit predicate by combining deficits from comparisons. A proof needs
+nonnegativity at every continuing state, strict decrease on every checked
+continuation, and acceptable exits. A state-dependent test guarantees
+progress over a span of \(10^{44}\) values. A two-coordinate test derives
+a sum of deficits and synthesizes a policy that switches actions as each
+requirement is satisfied. Neither test calculates the exact duration.
 On an explicitly observed finite graph, a separate worker searches small
 signed combinations of measurements for a decreasing potential. It
 constructs a region that can reach the goal, then replays one legal

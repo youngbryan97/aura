@@ -2,7 +2,7 @@ from dataclasses import replace
 
 from core.cognition.floor_classes import OpenFloorProgram
 from core.cognition.floor_regime import (
-    FloorTransitionModel, check_floor_regime, synthesize_floor_policy, synthesize_floor_region,
+    FloorTransitionModel, check_floor_regime, ranking_from_exit, synthesize_floor_policy, synthesize_floor_region,
     synthesize_floor_regime,
 )
 from core.cognition.the_floor_she_stands_on import BELOW, IF, MINUS, N, OVER, PLUS, SAME, V, run
@@ -56,6 +56,65 @@ def test_an_inductive_buffer_policy_is_proved_over_a_large_domain():
 
     limited = synthesize_floor_policy(restricted, invariant, domain, (0, 1), max_candidates=2)
     assert limited.proof is None and limited.attempts == 2
+
+
+def test_ranked_regime_guarantees_exit_under_state_dependent_dynamics():
+    bound = 10**44
+    quantity, action, noise = V("quantity"), V("action"), V("noise")
+    state = ("quantity",)
+    state_action = (*state, "action")
+    model = FloorTransitionModel(
+        state, "action", ("noise",),
+        entry=OpenFloorProgram.from_expression(SAME(quantity, N(bound)), state),
+        exit=OpenFloorProgram.from_expression(BELOW(quantity, N(1)), state),
+        bad=OpenFloorProgram.from_expression(BELOW(quantity, N(-1)), state),
+        legal=OpenFloorProgram.from_expression(BELOW(action, N(2)), state_action),
+        successor=(OpenFloorProgram.from_expression(IF(
+            BELOW(quantity, N(bound // 2)), MINUS(PLUS(quantity, noise), PLUS(action, N(1))), MINUS(quantity, N(2)),
+        ), (*state_action, "noise")),),
+        ranking=OpenFloorProgram.from_expression(quantity, state),
+    )
+    invariant = OpenFloorProgram.from_expression(N(1), state)
+    domain = {"quantity": range(-1, bound + 1), "noise": range(2)}
+    witness = OpenFloorProgram.from_expression(N(1), state)
+    proof = check_floor_regime(model, invariant, witness, domain, fuel=30_000, max_cells=48)
+    assert proof.status == "proved"
+    assert {check.name: check.status for check in proof.obligations}["rank_nonnegative"] == "proved"
+    stalling = check_floor_regime(model, invariant, OpenFloorProgram.from_expression(N(0), state), domain)
+    assert stalling.status == "refuted"
+    assert check_floor_regime(replace(model, ranking=None), invariant, stalling.witness, domain).status == "proved"
+    solved = synthesize_floor_regime(model, domain, (0, 1), fuel=30_000, max_cells=48)
+    assert solved.proof is not None and solved.proof.status == "proved"
+    assert run(solved.proof.witness.code, (1,)) == 1
+
+    bad_exit = replace(model, bad=OpenFloorProgram.from_expression(SAME(quantity, N(-1)), state))
+    assert check_floor_regime(bad_exit, invariant, witness, domain).status == "refuted"
+
+
+def test_a_rank_can_be_composed_from_overlapping_exit_requirements():
+    extent = 10**18
+    x, y, action = V("horizontal"), V("vertical"), V("action")
+    state = ("horizontal", "vertical")
+    dynamics = (*state, "action")
+    remaining_x = BELOW(N(0), x)
+    remaining_y = BELOW(N(0), y)
+    move_x = SAME(action, N(0))
+    entry = OpenFloorProgram.from_expression(IF(SAME(x, N(extent)), SAME(y, N(extent)), N(0)), state)
+    exit = OpenFloorProgram.from_expression(IF(SAME(x, N(0)), SAME(y, N(0)), N(0)), state)
+    rank = ranking_from_exit(exit)
+    assert rank is not None and run(rank.code, (7, 11)) == 18
+    model = FloorTransitionModel(
+        state, "action", (), entry, exit, OpenFloorProgram.from_expression(N(0), state),
+        OpenFloorProgram.from_expression(IF(move_x, remaining_x, remaining_y), dynamics),
+        (OpenFloorProgram.from_expression(IF(move_x, MINUS(x, N(1)), x), dynamics),
+         OpenFloorProgram.from_expression(IF(move_x, y, MINUS(y, N(1))), dynamics)),
+        ranking=rank,
+    )
+    domain = {axis: range(extent + 1) for axis in state}
+    result = synthesize_floor_regime(model, domain, (0, 1), fuel=90_000, max_cells=128)
+    assert result.proof is not None and result.proof.status == "proved"
+    assert run(result.proof.witness.code, (0, 7)) == 0
+    assert run(result.proof.witness.code, (7, 0)) == 1
 
 
 def test_an_outside_successor_is_refuted_even_when_the_predicate_accepts_it():

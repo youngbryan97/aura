@@ -244,6 +244,8 @@ def floor_result_text(
         summary = "I proved a safety invariant and a legal policy over the state space in this receipt."
         if receipt["proof_source"] in {"reverified_prior_policy", "reverified_analogue"}:
             summary = "I checked a policy from a related problem against this model. All safety obligations held."
+        if receipt.get("guarantee") == "eventual_acceptable_exit":
+            summary += " The checked measure decreases at every continuing step, so the policy guarantees an acceptable exit."
     elif status == "refuted":
         summary = "The proposed regime cannot meet its entry obligations under this transition model."
     else:
