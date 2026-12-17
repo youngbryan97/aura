@@ -18,6 +18,7 @@ pytestmark = pytest.mark.unit
 
 _MULTIPLY = "Compute 317 * 220. Answer with just the integer."
 _ORDER = "Fen is older than Dita. Dita is older than Gia. Who is oldest? Answer with just the name."
+_OPEN_ORDER = "Fen is older than Gia. Dita is older than Gia. Who is oldest? Answer with just the name."
 
 
 def test_the_calculation_one_sentence_asks_is_read_beside_how_to_answer():
@@ -47,9 +48,9 @@ class _Practice:
 
     async def run_cycle(self, solve, *, k, capture=True):
         self.capture = capture
-        for task in (_MULTIPLY, _ORDER):
+        for task in (_MULTIPLY, _ORDER, _OPEN_ORDER):
             self.answers.append(await solve(task, "math"))
-        return CycleReport(proposed=2, solved=sum(bool(answer) for answer in self.answers))
+        return CycleReport(proposed=3, solved=sum(bool(answer) for answer in self.answers))
 
 
 @pytest.mark.asyncio
@@ -60,6 +61,23 @@ async def test_a_task_she_set_herself_is_worked_out_by_her_and_what_none_of_her_
 
     await loop.AutonomousInitiativeLoop._curriculum_practice_step(SimpleNamespace(_emit_feed=lambda *a, **k: None))
 
-    assert practice.answers == ["69740", ""]
+    assert practice.answers == ["69740", "Fen", ""]
     assert gate.calls == []
     assert practice.capture is False, "what her engines work out is no win of her model's to be trained on"
+
+
+@pytest.mark.parametrize(("question", "answer"), [
+    ("Lake View is deeper than Cedar Basin. Silver Cove is deeper than Lake View. Which is deepest?", "Silver Cove"),
+    ("Lake View is deeper than Cedar Basin. Cedar Basin is deeper than Lake View. Which is deepest?", None),
+    ("Lake View is deeper than Cedar Basin. Silver Cove is wider than Lake View. Which is deepest?", None),
+    ("Lake View is not deeper than Cedar Basin. Which is deepest?", None),
+])
+def test_comparisons_account_for_order_dimension_and_consistency(question, answer):
+    from core.cognition.strict_comparisons import (
+        StrictComparisonProblem,
+        prove_comparison_order,
+        read_strict_comparisons,
+    )
+
+    bound = read_strict_comparisons(question)
+    assert (prove_comparison_order(StrictComparisonProblem.model_validate(bound)).get("answer") if bound else None) == answer

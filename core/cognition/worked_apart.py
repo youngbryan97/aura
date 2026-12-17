@@ -1035,9 +1035,23 @@ def _finite_abstraction_result(
 
 
 #: Each engine, by name: what it is given, to what it was asked, what it came to and how that is known.
+def _strict_comparison_order(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.strict_comparisons import StrictComparisonProblem, prove_comparison_order
+
+    spec = StrictComparisonProblem.model_validate({key: value for key, value in given.items() if key != "within_s"})
+    asked = f"find the {spec.find} in the supplied order for {spec.dimension}"
+    proof = prove_comparison_order(spec)
+    if proof["status"] == "proved":
+        return asked, proof["answer"], f"The strict order of {proof['items']} items has one {spec.find}.", proof
+    if "cycle" in proof:
+        return asked, "unresolved", "The comparisons contain a strict cycle.", proof
+    return asked, "unresolved", f"The comparisons permit {len(proof['possible'])} different answers.", proof
+
+
 _EngineAnswer = tuple[str, str, str] | tuple[str, str, str, dict[str, Any]]
 ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "mathematics": _mathematics, "inequalities": _inequalities, "logic": _logic, "together": _together,
+    "strict comparison order": _strict_comparison_order,
     "arrangement": _arrangement, "grid": _grid, "game": _game, "total": _total, "sequence": _sequence,
     "how many": _how_many, "how sure": _how_sure, "quantity": _quantity, "floor": _floor,
     "observed_procedure": _observed_procedure,

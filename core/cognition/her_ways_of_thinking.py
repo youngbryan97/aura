@@ -49,6 +49,7 @@ from core.cognition.lattice_tiles import LatticeTilesSpec
 from core.cognition.observed_dynamics import MotionInvestigation
 from core.cognition.plot_integer_function import IntegerFunctionPlot
 from core.cognition.stochastic_choice_acquisition import StochasticChoiceWorld
+from core.cognition.strict_comparisons import StrictComparisonProblem
 from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
 
 __all__ = ["Advised", "Form", "the_calculation_asked"]
@@ -290,6 +291,10 @@ def _problem(engine: str, form: type[BaseModel], concern: Concern) -> dict[str, 
         if puzzle is not None:
             given = {"rows": [list(puzzle.cells[start:start + puzzle.side])
                               for start in range(0, len(puzzle.cells), puzzle.side)]}
+    if given is None and engine == "strict comparison order":
+        from core.cognition.strict_comparisons import read_strict_comparisons
+
+        given = read_strict_comparisons(concern.what)
     if given is None:
         return None
     try:
@@ -365,6 +370,12 @@ async def mathematics(concern: Concern) -> Worked | DeferredWork | None:
 @_exact_way("inequalities", _Inequalities, "proving an inequality", "proves whether a limit or bound on quantities follows from other limits on them")
 async def inequalities(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("inequalities", _Inequalities, concern)
+
+
+@_exact_way("strict comparison order", StrictComparisonProblem, "proving an order from comparisons",
+            "checks inconsistent comparisons and proves a unique greatest or least item when the clues determine one")
+async def strict_comparison_order(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("strict comparison order", StrictComparisonProblem, concern)
 
 
 @_exact_way("logic", _Logic, "checking whether it follows",
