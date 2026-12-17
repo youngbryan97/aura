@@ -39,6 +39,7 @@ from core.cognition.distinct_placements import DistinctPlacementInput
 from core.cognition.finite_game_history import FiniteHistoryGame
 from core.cognition.finite_nonloss import FiniteNonLoss
 from core.cognition.finite_product_game import FiniteProductComparison, FiniteProductGame
+from core.cognition.finite_progress import FiniteProgress
 from core.cognition.finite_state_abstraction import (
     FINITE_STATE_LIMIT,
     FiniteCompositionCheck,
@@ -496,6 +497,12 @@ async def finite_subgoals(concern: Concern) -> Worked | DeferredWork | None:
             "counts exactly where the same starting positions get different outcomes under two rule sets")
 async def finite_product_comparison(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite product comparison", FiniteProductComparison, concern)
+
+
+@_exact_way("finite strategic progress", FiniteProgress, "discovering a measure of strategic progress",
+            "tests signed combinations of state measurements and proves a strategy that strictly improves one")
+async def finite_strategic_progress(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite strategic progress", FiniteProgress, concern)
 
 
 @_exact_way("distinct placements", DistinctPlacementInput, "addressing collision-free placements",

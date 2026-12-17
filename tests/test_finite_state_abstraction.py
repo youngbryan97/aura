@@ -1820,6 +1820,38 @@ async def test_subgoal_discovery_separates_all_possible_paths_from_guaranteed_st
 
 
 @pytest.mark.asyncio
+async def test_native_strategic_progress_discovers_and_replays_a_joint_rank():
+    from core.cognition.finite_progress import FiniteProgress, discover_finite_progress, recheck_finite_progress
+    from core.cognition.native_problem import work_out_native_problem
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    spec = FiniteProgress.model_validate({
+        "world": {"start": "start", "states": {
+            "start": {"observation": "start", "transitions": {"take": "branch", "wait": "start"}},
+            "branch": {"observation": "branch", "owner": "against", "transitions": {"short": "done", "long": "late"}},
+            "late": {"observation": "late", "transitions": {"finish": "done"}},
+            "done": {"observation": "done", "terminal": 1},
+        }},
+        "signals": {name: {"pending": x, "remaining travel": y}
+                    for name, x, y in (("start", 2, 1), ("branch", 1, 1), ("late", 1, 0), ("done", 0, 0))},
+        "max_coefficient": 1,
+    })
+    exact = discover_finite_progress(spec)
+    assert exact["coefficients"] == {"pending": 1, "remaining travel": 1}
+    assert exact["upper_bound"] == 3 and exact["policy"] == {"late": "finish", "start": "take"}
+    assert recheck_finite_progress(spec, exact)
+    mutated = {key: value for key, value in exact.items() if key != "receipt_sha256"}
+    mutated["policy"] = {**mutated["policy"], "start": "wait"}
+    forged = {**mutated, "receipt_sha256": canonical_request_hash(mutated)}
+    assert not recheck_finite_progress(spec, forged)
+    assert discover_finite_progress(spec.model_copy(update={"max_terms": 1}))["status"] == "unresolved"
+    raw = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite strategic progress",
+                      "inputs": spec.model_dump(mode="json")})
+    native = await work_out_native_problem(raw, within_s=5)
+    assert native is not None and native.complete and native.receipt["worker_evidence"] == exact
+
+
+@pytest.mark.asyncio
 async def test_changed_world_only_resolves_the_transitive_dependency_region():
     from core.cognition.finite_state_abstraction import (
         FiniteObservationWorld,

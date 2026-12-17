@@ -1834,6 +1834,20 @@
     "solve_seconds": 4200.059671916999,
     "workers": 4
   },
+  "three_queens_against_knight_two_hour_retry": {
+    "budget_s": 7200,
+    "complete": false,
+    "dense_dependencies_verified": 4,
+    "indexed_dependencies_reopened": 3,
+    "legal_placements_listed": 9640732816,
+    "log_sha256": "589af8eee4dd858114864d2d55651ef719219952da2796ba2dc47ef321ab5587",
+    "material": "KQQQvKN",
+    "pass_at_deadline": 1,
+    "peak_rss_bytes": 6072254464,
+    "resumable_frontier_saved": false,
+    "solve_seconds": 7200.086389624979,
+    "workers": 4
+  },
   "wide_distinct_six_immobile_tokens": {
     "checked_by": "2 * binomial(64, 6)",
     "complete": true,

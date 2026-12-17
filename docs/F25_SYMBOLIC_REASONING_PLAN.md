@@ -54,6 +54,13 @@ arithmetic progressions. This gives the minimax duration even when it
 would take \(2\times 10^{44}-3\) individual actions. Legal choices that
 depend on configuration or history need a scoped proof of those
 conditions before any such shortcut can apply.
+On an explicitly observed finite graph, a separate worker searches small
+signed combinations of measurements for a decreasing potential. It
+constructs a region that can reach the goal, then replays one legal
+choice at each friendly state and every reply at each opposing state.
+The result bounds the duration of the certified policy. Exhausted trials
+leave the proof open. A transfer test needs observations and an independent
+check for every applicable transition in the new scope.
 On finite observed graphs, Aura can discover intermediate states common
 to every successful path. It can also check a proposed waypoint by
 excluding it and proving whether a successful strategy still exists.

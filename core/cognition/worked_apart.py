@@ -1232,6 +1232,23 @@ def _finite_product_comparison(given: Mapping[str, Any]) -> _EngineAnswer:
     ), result
 
 
+def _finite_strategic_progress(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_progress import FiniteProgress, discover_finite_progress
+
+    asked = "find a decreasing measure that guarantees reaching the goal"
+    try:
+        spec = FiniteProgress.model_validate({key: value for key, value in given.items() if key != "within_s"})
+        result = discover_finite_progress(spec)
+    except ValueError as exc:
+        return asked, "the progress proof is unresolved", str(exc), {"status": "unresolved"}
+    if result["status"] != "proved":
+        return asked, "the progress proof is unresolved", result["reason"].capitalize() + ".", result
+    return asked, f"success is guaranteed within {result['upper_bound']} actions", (
+        f"The checked strategy decreases a measure of {len(result['coefficients'])} observed features at every step. "
+        f"The receipt covers the strategy and every opposing reply across {len(result['proved_region'])} states."
+    ), result
+
+
 _EngineAnswer = tuple[str, str, str] | tuple[str, str, str, dict[str, Any]]
 ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "mathematics": _mathematics, "inequalities": _inequalities, "logic": _logic, "together": _together,
@@ -1247,6 +1264,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "ranked threshold game": _ranked_threshold_game,
     "finite subgoals": _finite_subgoals,
     "finite product comparison": _finite_product_comparison,
+    "finite strategic progress": _finite_strategic_progress,
     "distinct placements": _distinct_placements,
     "finite history game": _finite_history_game,
     "finite non-loss": _finite_nonloss,
