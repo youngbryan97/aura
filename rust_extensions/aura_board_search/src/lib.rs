@@ -2042,8 +2042,11 @@ impl Board {
     /// Whether a piece of ``by`` could take on ``sq``, read off the lines: along each line some kind of ``by`` takes
     /// along, the first piece standing backwards from ``sq`` as far as the line goes is the only one that could.
     fn attacked_by_lines(&self, g: &Game, lines: &Lines, sq: usize, by: usize) -> bool {
+        self.attacked_by_lines_with_occupancy(g, lines, sq, by, self.occ[0] | self.occ[1])
+    }
+
+    fn attacked_by_lines_with_occupancy(&self, g: &Game, lines: &Lines, sq: usize, by: usize, all: u64) -> bool {
         let at = g.place[sq] as usize;
-        let all = self.occ[0] | self.occ[1];
         let theirs = self.occ[by];
         let wary = by == self.wary;
         for (c, sure, unsure) in &lines.leaps[by] {
@@ -2939,13 +2942,34 @@ impl Board {
         self.at_root = was;
         let side = self.turn;
         let checked = self.in_check(g, side);
-        out.retain(|&m| {
-            let u = self.make(g, m);
-            let ok = !self.attacked_after(g, side, &m, checked, u.royal);
-            self.unmake(g, u);
-            ok
-        });
+        out.retain(|&m| self.keeps_royals_safe(g, side, m, checked));
         out
+    }
+
+    fn keeps_royals_safe(&mut self, g: &Game, side: usize, m: Move, checked: bool) -> bool {
+        if m.taken_at == NONE && m.n_more == 0 && m.becomes == 0 && m.partner_from == NONE
+            && self.cells[m.to as usize] == EMPTY
+        {
+            let from = m.from as usize;
+            let to = m.to as usize;
+            // A quiet move changes no opposing piece or move rights. The
+            // attack query can use the new occupancy with the old enemy data.
+            if let Some(lines) = &g.lines {
+                let bit = |sq| 1u64 << g.place[sq];
+                let occupied = ((self.occ[0] | self.occ[1]) & !bit(from)) | bit(to);
+                return self.royal[side].iter().all(|&at| {
+                    let square = if at as usize == from { to } else { at as usize };
+                    !self.attacked_by_lines_with_occupancy(g, lines, square, 1 - side, occupied)
+                });
+            }
+            if !checked && !g.is_royal(self.cells[from]) && !self.could_attack(g, side, &m) {
+                return true;
+            }
+        }
+        let undo = self.make(g, m);
+        let legal = !self.attacked_after(g, side, &m, checked, undo.royal);
+        self.unmake(g, undo);
+        legal
     }
 
     fn legal(&mut self, g: &Game) -> Vec<Move> {
@@ -2966,12 +2990,7 @@ impl Board {
         }
         let side = self.turn;
         let checked = self.in_check(g, side);
-        out.retain(|&m| {
-            let u = self.make(g, m);
-            let ok = !self.attacked_after(g, side, &m, checked, u.royal);
-            self.unmake(g, u);
-            ok
-        });
+        out.retain(|&m| self.keeps_royals_safe(g, side, m, checked));
     }
 
     /// Test for a terminal position without validating every possible reply.
@@ -2989,12 +3008,7 @@ impl Board {
             self.at_root = true;
             self.possible_from(g, std::slice::from_ref(square), scratch, false);
             self.at_root = was;
-            scratch.iter().any(|&m| {
-                let undo = self.make(g, m);
-                let legal = !self.attacked_after(g, side, &m, checked, undo.royal);
-                self.unmake(g, undo);
-                legal
-            })
+            scratch.iter().any(|&m| self.keeps_royals_safe(g, side, m, checked))
         })
     }
 

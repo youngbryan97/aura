@@ -73,6 +73,12 @@ ending, the deadline check closed 353 states and proved six first moves
 that force mate in three plies. A two-ply deadline refutes a faster
 win from that start. A separate enumeration checked the legal move
 sets with the native board engine and agreed on those six moves.
+Native board legality can check a quiet move by changing only the occupied
+squares in the attack query. Captures and compound moves use the full state
+transition. The check agreed with both the prior native solver and the
+Python move generator on 4,239 played positions across three board shapes.
+On one single-worker 7×7 four-piece solve, time fell from 1.217 to 0.690
+seconds and all 2,998,480 legal placements produced the same packed proof.
 
 The binary interaction worker reduces repeated powers of each component
 to its on/off value. It extracts the exact additive interaction terms,
