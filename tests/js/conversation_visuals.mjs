@@ -55,3 +55,11 @@ for (const malformed of [
     { ...geometry, series: [{ label: 'Bad', mode: 'line', points: [[1, 2]] }] },
     { ...geometry, series: [{ label: 'Bad', mode: 'line', points: [[9007199254740992, 2, 3]] }] },
 ]) assert.equal(readPlot(JSON.stringify(malformed)), null);
+
+
+const triangle = { label: 'Samples', mode: 'surface', points: [[0, 0, 0], [0, 1, 1], [1, 1, 2]], faces: [[0, 1, 2]] };
+assert.equal(readPlot(JSON.stringify({ ...geometry, series: [triangle] })).series[0].faces.length, 1);
+for (const faces of [[[0, 0, 2]], [[0, 1, 3]], [[0, 1, 1.5]], []]) {
+    assert.equal(readPlot(JSON.stringify({ ...geometry, series: [{ ...triangle, faces }] })), null);
+}
+assert.equal(readPlot(JSON.stringify({ ...geometry, axes: ['X', 'Y'], series: [triangle] })), null);

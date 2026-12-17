@@ -461,12 +461,20 @@ def _integer_function_plot(given: Mapping[str, Any]) -> _EngineAnswer:
         return asked, "plot unresolved", str(error), {"status": "unresolved"}
     if result["status"] != "proved":
         return asked, "plot unresolved", description, result
+    series = {"label": "Integer samples", "mode": "points", "points": result["points"]}
+    caption = description
+    if faces := result.get("sample_faces"):
+        series.update(mode="surface", faces=faces)
+        caption += " Faces connect adjacent samples. The checked values are the vertices."
     plot = {
         "title": spec.expression if len(spec.expression) <= 100 else "Function values",
-        "caption": description, "basis": "computed",
+        "caption": caption, "basis": "computed",
         "axes": [*(axis.variable for axis in spec.axes), "Value"], "interactive": True,
-        "series": [{"label": "Integer samples", "mode": "points", "points": result["points"]}],
+        "series": [series],
     }
+    if spec.second_axis is not None:
+        plot["scale"] = "axis"
+        plot["caption"] += " Each axis uses its own scale."
     rendered = f"```aura-plot\n{json.dumps(plot, ensure_ascii=False, separators=(',', ':'))}\n```"
     low = min(point[-1] for point in result["points"])
     high = max(point[-1] for point in result["points"])

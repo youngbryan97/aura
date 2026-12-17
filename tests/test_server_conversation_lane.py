@@ -19267,6 +19267,30 @@ async def test_chat_delivers_a_native_plot_with_the_remaining_conversation(monke
 
 
 @pytest.mark.asyncio
+async def test_the_native_plot_does_not_bridge_undefined_grid_samples():
+    from core.cognition.native_problem import work_out_native_problem
+    from core.conversation.request_coverage import markdown_fences
+
+    problem = json.dumps({"schema": "aura.native_problem.v1", "backend": "integer function plot", "inputs": {
+        "expression": "12 // x + y", "variable": "x", "lower": -2, "upper": 2,
+        "second_axis": {"variable": "y", "lower": 0, "upper": 2},
+    }})
+    answer = await work_out_native_problem(problem, within_s=5)
+    assert answer is not None and answer.complete
+    block, = markdown_fences(answer.text)
+    series, = json.loads(block.body)["series"]
+    assert series["mode"] == "surface"
+    assert len(series["faces"]) == 8
+    evidence = answer.receipt["worker_evidence"]
+    assert evidence["undefined_inputs"] == [[0, 0], [0, 1], [0, 2]]
+    assert series["points"] == evidence["points"]
+    for face in series["faces"]:
+        abscissas = [series["points"][index][0] for index in face]
+        assert max(abscissas) - min(abscissas) == 1
+        assert all(x > 0 for x in abscissas) or all(x < 0 for x in abscissas)
+
+
+@pytest.mark.asyncio
 async def test_a_partial_native_result_survives_an_unmet_shape_contract(monkeypatch):
     from core.conversation.supporting_evidence import record_supporting_reply_evidence
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody

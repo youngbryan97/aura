@@ -3696,6 +3696,15 @@ slice and count reflection representatives on axes of width
 `2 × 10^45 + 1`. Motions that cannot be lifted to the supported
 coordinate transformations still leave the orbit count open.
 
+Three-dimensional integer function plots now connect adjacent checked
+grid samples. A cell with an undefined corner stays open in the surface.
+The chart lets the user rotate and tilt the view, inspect every series
+and read the exact data. Each axis has its own scale for a sampled
+function. Chromium and WebKit rendered the checked surface at widths
+of 390 and 860 pixels. The tests also checked a gap at zero, exact data
+disclosure and fallback for malformed faces. The browser ran with
+fixture chat markup and the production assets.
+
 ### Foreground availability and discovery retention
 
 Signed-runtime telemetry measured two explicit full Python collections

@@ -203,21 +203,27 @@
         const hasOnly = (value, keys) => value && typeof value === 'object' && !Array.isArray(value)
             && Object.keys(value).every(key => keys.includes(key));
         const label = (value, limit = 100) => typeof value === 'string' && value.trim() && value.length <= limit;
-        if (!hasOnly(plot, ['title', 'caption', 'axes', 'series', 'interactive', 'basis'])
+        if (!hasOnly(plot, ['title', 'caption', 'axes', 'series', 'interactive', 'basis', 'scale'])
             || !label(plot.title) || !label(plot.caption, 400)
             || !['computed', 'observed', 'illustrative'].includes(plot.basis)
             || !Array.isArray(plot.axes) || ![2, 3].includes(plot.axes.length)
             || !plot.axes.every(axis => label(axis, 40))
+            || (plot.scale !== undefined && (plot.scale !== 'axis' || plot.axes.length !== 3))
             || typeof plot.interactive !== 'boolean'
             || !Array.isArray(plot.series) || !plot.series.length || plot.series.length > 6) return null;
         for (const series of plot.series) {
-            if (!hasOnly(series, ['label', 'points', 'mode', 'labels']) || !label(series.label)
-                || !['line', 'points'].includes(series.mode)
+            if (!hasOnly(series, ['label', 'points', 'mode', 'labels', 'faces']) || !label(series.label)
+                || !['line', 'points', 'surface'].includes(series.mode)
                 || !Array.isArray(series.points) || !series.points.length || series.points.length > 128
                 || series.points.some(point => !Array.isArray(point) || point.length !== plot.axes.length
                     || point.some(value => !Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER))
                 || (series.labels !== undefined && (!Array.isArray(series.labels)
                     || series.labels.length !== series.points.length || !series.labels.every(value => label(value))))) return null;
+            if (series.mode === 'surface') {
+                if (plot.axes.length !== 3 || !Array.isArray(series.faces) || !series.faces.length || series.faces.length > 192
+                    || series.faces.some(face => !Array.isArray(face) || face.length !== 3 || new Set(face).size !== 3
+                        || face.some(index => !Number.isInteger(index) || index < 0 || index >= series.points.length))) return null;
+            } else if (series.faces !== undefined) return null;
         }
         return plot;
     }
@@ -231,7 +237,7 @@
         const spatial = plot.axes.length === 3;
         const figure = element('figure', 'conversation-visual conversation-plot');
         figure.append(element('h4', 'conversation-plot-title', plot.title));
-        const picture = svg('svg', { viewBox: '0 0 540 300', role: 'img' });
+        const picture = svg('svg', { viewBox: spatial ? '0 0 440 316' : '0 0 540 300', role: 'img' });
         picture.setAttribute('aria-label', plot.title + '. ' + plot.caption);
         figure.append(picture);
         const points = plot.series.flatMap(series => series.points);
@@ -239,19 +245,26 @@
             Math.min(...points.map(point => point[axis])), Math.max(...points.map(point => point[axis])),
         ]);
         const center = bounds.map(([low, high]) => (low + high) / 2);
-        const radius = Math.hypot(...bounds.map(([low, high]) => (high - low) / 2)) || 1;
+        const halves = bounds.map(([low, high]) => (high - low) / 2);
+        const radius = Math.hypot(...halves) || 1;
+        const scales = plot.scale === 'axis' ? halves.map(half => (half || 1) * Math.sqrt(3)) : halves.map(() => radius);
         const xFormat = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 6 });
         const format = value => xFormat.format(value);
+        const samples = plot.series.flatMap((series, index) => series.points.map((_, point) => [index, point]));
         let angle = Math.PI / 4;
+        let elevation = 26 * Math.PI / 180;
         let sample = 0;
 
         function draw() {
             picture.replaceChildren();
+            const c = Math.cos(angle), s = Math.sin(angle);
+            const up = Math.cos(elevation), tilt = Math.sin(elevation);
             const project = point => {
                 if (spatial) {
-                    const [x, y, z] = point.map((value, index) => (value - center[index]) / radius);
-                    const c = Math.cos(angle), s = Math.sin(angle);
-                    return [270 + 106 * (x * c - y * s), 152 - 106 * (z * .9 + (x * s + y * c) * .435)];
+                    const [x, y, z] = point.map((value, index) => (value - center[index]) / scales[index]);
+                    const forward = x * s + y * c;
+                    return [220 + 135 * (x * c - y * s), 158 - 135 * (z * up + forward * tilt),
+                        forward * up - z * tilt];
                 }
                 const normalized = point.map((value, axis) => {
                     const [lo, hi] = bounds[axis];
@@ -268,7 +281,9 @@
                     if (end[axis] === origin[axis]) return;
                     const [tx, ty] = project(end);
                     picture.append(svg('line', { x1: x, y1: y, x2: tx, y2: ty, class: 'conversation-plot-axis' }));
-                    picture.append(svg('text', { x: tx + 5, y: ty - 5 }, label));
+                    const anchor = tx > 220 ? 'end' : 'start';
+                    const labelX = tx + (anchor === 'end' ? -5 : 5);
+                    picture.append(svg('text', { x: labelX, y: ty - 7, 'text-anchor': anchor }, label));
                 });
             } else {
                 for (let i = 0; i <= 4; i++) {
@@ -286,9 +301,16 @@
             for (const [index, series] of plot.series.entries()) {
                 const group = svg('g', { class: 'conversation-plot-series', 'data-series': index });
                 const projected = series.points.map(project);
-                if (series.mode === 'line') group.append(svg('polyline', { points: projected.map(pair => pair.join(',')).join(' ') }));
+                const xy = vertices => vertices.map(([x, y]) => `${x},${y}`).join(' ');
+                if (series.mode === 'line') group.append(svg('polyline', { points: xy(projected) }));
+                if (series.mode === 'surface') {
+                    const faces = series.faces.map(face => face.map(vertex => projected[vertex]));
+                    const depth = face => face.reduce((total, vertex) => total + vertex[2], 0);
+                    faces.sort((a, b) => depth(a) - depth(b));
+                    for (const face of faces) group.append(svg('polygon', { points: xy(face), 'aria-hidden': 'true' }));
+                }
                 projected.forEach(([cx, cy], pointIndex) => {
-                    const selected = plot.interactive && index === 0 && pointIndex === sample;
+                    const selected = plot.interactive && index === samples[sample][0] && pointIndex === samples[sample][1];
                     const point = svg('circle', { cx, cy, r: selected ? 6 : 3 });
                     point.append(svg('title', {}, series.labels?.[pointIndex] || series.points[pointIndex].join(', ')));
                     group.append(point);
@@ -314,13 +336,21 @@
             input.addEventListener('input', () => { update(Number(input.value)); draw(); });
             figure.append(label);
         };
-        if (plot.interactive && spatial) addSlider('Rotate view', 0, 360, 45, value => { angle = value * Math.PI / 180; });
-        if (plot.interactive && plot.series[0].points.length > 1) {
-            const first = plot.series[0];
+        if (plot.interactive && spatial) {
+            addSlider('Rotate view', 0, 360, 45, value => { angle = value * Math.PI / 180; });
+            addSlider('Tilt view', -90, 90, 26, value => { elevation = value * Math.PI / 180; });
+        }
+        if (plot.interactive && samples.length > 1) {
             const reading = element('output', 'conversation-plot-reading');
-            const read = index => first.labels?.[index] || first.points[index].map((value, axis) => `${plot.axes[axis]} ${value}`).join(' · ');
+            reading.setAttribute('aria-live', 'polite');
+            const read = index => {
+                const [group, point] = samples[index];
+                const series = plot.series[group];
+                const coordinates = series.points[point].map((value, axis) => `${plot.axes[axis]} ${value}`).join(' · ');
+                return [plot.series.length > 1 ? series.label : '', series.labels?.[point], coordinates].filter(Boolean).join(' · ');
+            };
             reading.textContent = read(0);
-            addSlider('Inspect point', 0, first.points.length - 1, 0, value => {
+            addSlider('Inspect point', 0, samples.length - 1, 0, value => {
                 sample = value;
                 reading.textContent = read(value);
             });

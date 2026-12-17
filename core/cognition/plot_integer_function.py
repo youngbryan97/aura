@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from itertools import product
+from itertools import pairwise, product
 from math import prod
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -72,6 +72,21 @@ def read_written_plot(said: str) -> str | None:
     return json.dumps({"schema": "aura.native_problem.v1", "backend": "integer function plot", "inputs": inputs})
 
 
+def _sample_grid_faces(choices: tuple, points: list[list[int]]) -> list[list[int]]:
+    """Join only adjacent sampled cells whose four corners are defined."""
+    if len(choices) != 2:
+        return []
+    index = {(x, y): offset for offset, (x, y, _value) in enumerate(points)}
+    faces = []
+    for left, right in pairwise(choices[0]):
+        for bottom, top in pairwise(choices[1]):
+            corners = ((left, bottom), (right, bottom), (right, top), (left, top))
+            if all(corner in index for corner in corners):
+                a, b, c, d = (index[corner] for corner in corners)
+                faces.extend(([a, b, c], [a, c, d]))
+    return faces
+
+
 def sample_integer_function(spec: IntegerFunctionPlot) -> tuple[str, dict]:
     from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck, _Meter, run
     from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
@@ -118,5 +133,8 @@ def sample_integer_function(spec: IntegerFunctionPlot) -> tuple[str, dict]:
         )
     if missing:
         scope += f" The expression was undefined at {len(missing)} of the tried inputs."
-    return scope, {"status": "proved", "points": points, "undefined_inputs": missing, "interval_size": count,
-                   "sampled_inputs": sampled}
+    receipt = {"status": "proved", "points": points, "undefined_inputs": missing, "interval_size": count,
+               "sampled_inputs": sampled}
+    if faces := _sample_grid_faces(choices, points):
+        receipt["sample_faces"] = faces
+    return scope, receipt
