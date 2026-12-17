@@ -43,27 +43,34 @@ def _can_shuttle(mover: Mover, reach: Reach, standing: frozenset) -> bool:
     return False
 
 
-def _longest_way(mover: Mover, reach: Reach, standing: frozenset, most: int) -> int:
+def _longest_way(mover: Mover, reach: Reach, standing: frozenset, most: int) -> float:
     """The most moves ``mover`` can still make one after another without coming back, up to ``most``: the longest
-    path over free places from where it stands."""
-    best = 0
-    path = {mover.at}
+    path over free places from where it stands. ENDLESS where it can come round to a place it has been: going round
+    is waiting without end, as going back and forth is. Each place is worked out once. LIVE 17 December 2026 the walk
+    over every path, on a board of seven pieces, took 172 s and held her turn up."""
+    longest: dict[Hashable, float] = {}
+    on_the_way: set[Hashable] = set()
 
-    def walk(here: Hashable, done: int) -> None:
-        nonlocal best
-        best = max(best, done)
-        if done >= most or best >= most:
-            return
+    def from_here(here: Hashable) -> float:
+        if here in longest:
+            return longest[here]
+        if here in on_the_way:
+            return ENDLESS
+        on_the_way.add(here)
         moved = Mover(mover.name, mover.side, here, mover.worth)
+        best = 0.0
         for there in reach(moved, here, standing):
-            if there in standing or there in path:
+            if there in standing:
                 continue
-            path.add(there)
-            walk(there, done + 1)
-            path.discard(there)
+            best = max(best, 1 + from_here(there))
+            if best == ENDLESS:
+                break
+        on_the_way.discard(here)
+        longest[here] = best
+        return best
 
-    walk(mover.at, 0)
-    return best
+    found = from_here(mover.at)
+    return found if found == ENDLESS else float(min(found, most))
 
 
 def spare_moves(movers: Sequence[Mover], reach: Reach, side: int, most: int = 64) -> float:
@@ -77,7 +84,10 @@ def spare_moves(movers: Sequence[Mover], reach: Reach, side: int, most: int = 64
         standing = occupied - {m.at}
         if _can_shuttle(m, reach, standing):
             return ENDLESS
-        total += _longest_way(m, reach, standing, most)
+        way = _longest_way(m, reach, standing, most)
+        if way == ENDLESS:
+            return ENDLESS
+        total += way
     return float(total)
 
 

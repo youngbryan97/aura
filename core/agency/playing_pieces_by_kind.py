@@ -15,6 +15,7 @@ holds are for looking ahead, and the game corrects them. Nothing here knows a ga
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import secrets
 import statistics
@@ -58,6 +59,41 @@ from core.runtime.wall_clock import monotonic_time
 logger = logging.getLogger("Aura.PlayingPiecesByKind")
 
 __all__ = ["Seat", "a_board_of_two_sides_at_its_start", "play_pieces_by_kind", "said_of_a_move"]
+
+#: The threads a game in play does its own work in, and what that work has waited for a thread, for the game this task
+#: is playing. LIVE 17 December 2026 her turns went to the threads every part of her mind shares (sixteen of them):
+#: turn 76 thought for 85.8 s and its search had a few thousandths of a second of it, turn 77 thought for eight minutes
+#: without a move, and, timed on a copy of the game, every step of both took under a second.
+_HER_GAMES_THREADS: contextvars.ContextVar[tuple[Any, list[float]] | None] = contextvars.ContextVar(
+    "her_games_threads", default=None)
+
+
+async def _in_her_games_thread(fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
+    """``fn`` run in a thread of the game's own, where the game has them, else in her mind's shared ones; how long it
+    waited for the thread is added to what the game's work has waited. Work a turn may leave unfinished, on a timeout,
+    stays in the shared threads, where it holds none of the game's."""
+    held = _HER_GAMES_THREADS.get()
+    if held is None:
+        return await asyncio.to_thread(fn, *args, **kwargs)
+    threads, waited = held
+    context = contextvars.copy_context()
+    asked = monotonic_time()
+
+    def run() -> Any:
+        waited.append(monotonic_time() - asked)
+        return context.run(fn, *args, **kwargs)
+
+    return await asyncio.get_running_loop().run_in_executor(threads, run)
+
+
+def _shared_threads_queued() -> int:
+    """How many jobs wait for the threads her mind shares, now: what a game's own threads keep its turns out of."""
+    try:
+        shared = getattr(asyncio.get_running_loop(), "_default_executor", None)
+        return int(shared._work_queue.qsize()) if shared is not None else 0
+    # not a failure: an executor without a queue to read has none to report.
+    except (RuntimeError, AttributeError, TypeError, ValueError, NotImplementedError):
+        return 0
 
 #: How long the board must look the same before it is believed, until she has watched how long its changes take to
 #: settle (core/cognition/how_long_a_change_takes_to_settle.py): a piece being drawn across it is not a position.
@@ -1067,6 +1103,9 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rehearsal")
     # Her look on their time has a thread of its own: a round of rehearsal under way does not hold it up.
     ponder_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pondering")
+    # And her turns have threads of their own: what the rest of her mind has queued does not hold her move up. Her
+    # turn waits on one step at a time; the second thread is for a step begun as the game was stopped.
+    games_threads = ThreadPoolExecutor(max_workers=2, thread_name_prefix="her-turn")
     # And what each side can do, worked out on their time in a process of its own: in a thread it shared one lock with
     # her eyes, and slowed her looks while they thought (core/agency/what_can_happen_worked_out_apart.py).
     from core.agency.what_can_happen_worked_out_apart import worked_out_apart
@@ -1082,6 +1121,7 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
     went_wrong = went_wrong if went_wrong is not None else WhatFailedWhere()
     they_answered = they_answered if they_answered is not None else WhatTheyAnsweredWhere()
     this = (prior.instance if prior is not None else "") or secrets.token_hex(4)
+    games_threads_set = _HER_GAMES_THREADS.set((games_threads, []))
     try:
         with at_a_board():
             came = await _play(seat, look, click, seconds=seconds, say=say, thinks_s=thinks_s, learned=learned,
@@ -1098,6 +1138,8 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
         worked_out = on_their_time.close()
         pool.shutdown(wait=False, cancel_futures=True)
         ponder_pool.shutdown(wait=False, cancel_futures=True)
+        _HER_GAMES_THREADS.reset(games_threads_set)
+        games_threads.shutdown(wait=False, cancel_futures=True)
         room_for_a_look.let_go()
         if session is not None:
             session.rehearsal = rehearsing.rehearsal
@@ -1406,7 +1448,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
         tell("They went first." if not game.first_is_hers else "They're waiting on me, so I go first.")
         if learned is None and borrow is not None:
             # Which way round she sees the board is which side she sits at, so what a board like it lends waits for that.
-            lent = await asyncio.to_thread(borrow, start, game.first_is_hers)
+            lent = await _in_her_games_thread(borrow, start, game.first_is_hers)
             if lent is not None:
                 game.learned, lent_rehearsal, where = lent
                 game.learned.start = dict(start)
@@ -1661,6 +1703,9 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
         # turn's part of the time she has left. LIVE 20 November 2026 only the thinking was held to it, and picking up
         # six pieces a turn and seeing each move shown took a third of a three-minute game.
         turn_began = monotonic_time()
+        # What her turn's steps wait for a thread, and what the threads the rest of her mind shares had queued.
+        own_threads = _HER_GAMES_THREADS.get()
+        waits_before, queued_at_turn = (len(own_threads[1]) if own_threads else 0), _shared_threads_queued()
         # Her clock has run since their move was seen, or since her turn began where nothing of theirs came first.
         clock_began = game.their_move_seen_at if game.theirs else turn_began
         share, on_her_clock, fits = await _her_share_of_the_turn(
@@ -1752,6 +1797,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
         # see the move offered, and looking again that the board is as she read it. Game 6 of 5 December 2026 spent 5.5
         # minutes there, a median of 3.9 s a turn, and nothing said on what.
         paused_s = checked_s = again_s = 0.0
+        # And what the thinking went on: reading the board area by area, her look, and checking what the look found.
+        areas_s = look_s = 0.0
         # What is left of her time, where she has a count of it: her clock's, else the task's own end. With neither, a
         # look on a clock had its share and nothing for a move tried again after one refused, and a game given 25 s
         # ended at its third move with "I couldn't get another move to register".
@@ -1790,7 +1837,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                        search_deadline - monotonic_time())
             ready = None
             if prepared is not None and not set_aside:
-                ready = await asyncio.to_thread(_worked_out_ahead, prepared, game, family, weights, legal)
+                ready = await _in_her_games_thread(_worked_out_ahead, prepared, game, family, weights, legal)
             decided, ready = _decided_with_no_look(game, family, legal, set_aside, ready, endings)
             if (decided is None and proof_record and not set_aside and 0 < len(game.believed.cells) <= 8
                     and most > 0.15):
@@ -1805,7 +1852,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 found = decided
             elif most <= 0:
                 # No time left for a look: a glance at each move her rules leave her, not the first the game offers.
-                found = await asyncio.to_thread(_a_glance_at_each, family, game.believed, legal, set_aside, weights,
+                found = await _in_her_games_thread(_a_glance_at_each, family, game.believed, legal, set_aside, weights,
                                                 game.earlier)
                 if found is None:
                     break
@@ -1813,7 +1860,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 search_began = monotonic_time()
                 # The board read area by area: what they could do to her in each fight is what her search looks at
                 # first at their turns, beside what they have done.
-                areas = await asyncio.to_thread(_the_areas, game, family, weights)
+                areas = await _in_her_games_thread(_the_areas, game, family, weights)
+                areas_s += monotonic_time() - search_began
                 game.weights_seen = dict(weights.worth) if weights else {}
                 expected = _expected_with_the_areas(game, areas)
                 # A long native search must leave the event loop available for
@@ -1821,16 +1869,18 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 most = min(most, search_deadline - monotonic_time())
                 if most <= 0:
                     # Reading the board took what was left: a glance at each move, and what follows a look holds it.
-                    found = await asyncio.to_thread(_a_glance_at_each, family, game.believed, legal, set_aside,
+                    found = await _in_her_games_thread(_a_glance_at_each, family, game.believed, legal, set_aside,
                                                     weights, game.earlier)
                     if found is None:
                         break
                 else:
-                    found = await asyncio.to_thread(
+                    look_began = monotonic_time()
+                    found = await _in_her_games_thread(
                         search, family, game.believed, seconds=most, weights=weights, earlier=game.earlier,
                         set_aside=set_aside, threads=_cores_free(), wary=FIRST,
                         soft=thinks if most > thinks else None, expected=expected, endings=endings,
                     )
+                    look_s += monotonic_time() - look_began
 
                 def search_only(aside: list[Move], deepest: int = 0) -> Found:
                     left = min(max(0.2, thinks / 2), search_deadline - monotonic_time())
@@ -1842,12 +1892,12 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                                   expected=expected, endings=endings, deepest=deepest)
 
                 if ready is not None:
-                    found = await asyncio.to_thread(_checked, ready, found, legal, search_only)
+                    found = await _in_her_games_thread(_checked, ready, found, legal, search_only)
                 # What can still change after the move, proved without looking ahead.
-                found = await asyncio.to_thread(
+                found = await _in_her_games_thread(
                     _held_to_what_can_change, game, family, legal, set_aside, found, search_only,
                 )
-                found = await asyncio.to_thread(
+                found = await _in_her_games_thread(
                     _held_to_the_areas, game, areas, found,
                     [m for m in legal if m not in set_aside], search_only,
                 )
@@ -2055,13 +2105,17 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             logger.info("her turn %d took %.1f s: %.1f s before it began (%.1f s following their move), %.1f s "
                         "learning, %.1f s thinking, %.1f s between (%.1f s pausing over it, %.1f s picking it up to "
                         "check, %.1f s looking again), %.1f s moving (%.1f s sending it, %.1f s seeing it "
-                        "shown); her share of the clock was %s",
+                        "shown); her share of the clock was %s. The thinking was %.1f s reading the board area by area, "
+                        "%.1f s her look and %.1f s checking what it found; her turn's steps waited %.1f s for a thread, "
+                        "and %d job(s) waited for the threads the rest of her mind shares as it began",
                         game.made, monotonic_time() - seen, turn_began - seen, followed - seen,
                         learned_until - turn_began, searched_s,
                         finish_began - learned_until - searched_s, paused_s, checked_s, again_s,
                         monotonic_time() - finish_began,
                         moved_at - finish_began, monotonic_time() - moved_at,
-                        f"{share:.1f} s" if on_her_clock else "not on a clock")
+                        f"{share:.1f} s" if on_her_clock else "not on a clock",
+                        areas_s, look_s, max(0.0, searched_s - areas_s - look_s),
+                        sum(own_threads[1][waits_before:]) if own_threads else 0.0, queued_at_turn)
             looked = getattr(found, "accounting", None) or {}
             if looked:
                 # What the look did, for knowing what it cost and where its time went (suggestions of 23 November 2026).
@@ -2123,7 +2177,7 @@ async def _read_at_a_fresh_grid(seat: Seat, look: Look, picture: Any, game: _Gam
                                 *, reply: bool = True) -> tuple[Any, PiecesSeen] | None:
     """Reacquire the grid from its own pixels, then bind its coordinates to a known position."""
     for detect in (squares_of_one_ground, _ruled_by_its_period):
-        lattice = await asyncio.to_thread(detect, picture)
+        lattice = await _in_her_games_thread(detect, picture)
         if lattice is None or (lattice.rows, lattice.columns) != (seat.rows, seat.columns):
             continue
         candidate = replace(seat, lattice=lattice, last_still="")
@@ -2980,7 +3034,7 @@ async def _made_as_offered(seat: Seat, look: Look, click: Click, picture: Any, g
     move = choices[0]
     because = "the move the game offers me."
     if len(choices) > 1:
-        compared = await asyncio.to_thread(compare_offered_moves, family, game.believed, choices, weights,
+        compared = await _in_her_games_thread(compare_offered_moves, family, game.believed, choices, weights,
                                            seconds=max(STILL_S, OFFERS_SHOW_S))
         move = compared.act
         because = f"after comparing the {len(compared.each)} moves the game showed me."
@@ -3206,7 +3260,7 @@ async def _at_her_turn(game: _Game, found: Any, spare_s: float, of_s: float,
     deciding = getattr(found, "move", None) is not None and not getattr(found, "mate", False)
 
     async def look_longer(at: Concern) -> Any:
-        return await asyncio.to_thread(looking_longer, max(0.2, at.has_s))
+        return await _in_her_games_thread(looking_longer, max(0.2, at.has_s))
 
     way = AWay(LOOKING_LONGER, "Search the position she is to move in for longer and deeper than her usual share of "
                                "time, where her look at it is unsteady or what happened surprised her.", look_longer)
