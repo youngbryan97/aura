@@ -20054,3 +20054,44 @@ def test_distributive_quantity_does_not_turn_qualifiers_into_guarantees():
     assert read_inventory_remainder(plain.replace("all between", "each between").replace("long.", "on weekdays.") + question) is None
     assert read_inventory_remainder(plain.replace("have four", "usually have four") + question) is None
     assert read_inventory_remainder(plain.replace("have four", "have about four") + question) is None
+
+
+@pytest.mark.asyncio
+async def test_owner_inventory_guarantee_completes_without_generation_when_every_sentence_is_covered(monkeypatch):
+    from core.conversation.supporting_evidence import complete_supported_reply
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface import server as server_module
+    from interface.routes.chat_supporting_evidence import record_computational_support
+
+    message = ("I have four ropes, all between 6 and 10 metres long. "
+               "If I use two of them, can I be sure at least 15 metres will remain?")
+
+    async def forbidden(*_args, **_kwargs):
+        pytest.fail("The inventory premises and guarantee are already checked.")
+
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", forbidden)
+    patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", forbidden)
+    response = await server_module.api_chat(
+        server_module.ChatRequest(message=message, session_id="checked-inventory-whole"),
+        SimpleNamespace(
+            headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
+            client=SimpleNamespace(host="test"),
+        ),
+        None,
+        None,
+    )
+    payload = json.loads(response.body)
+    assert payload["status"] == "checked_composite_calculation", payload
+    assert "12 to 20 metres" in payload["response"] and "isn't guaranteed" in payload["response"]
+    assert payload["live_turn_contract"]["model_generation_used"] is False
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is True
+
+    for extra in (
+        message + " How should I pack the leftovers?",
+        message[:-1] + " and how should I pack the leftovers?",
+    ):
+        turn = TurnOutcome(origin="user_chat")
+        with bind_turn(turn), bind_turn_evidence_custody(session_id="checked-inventory-mixed", turn_id=turn.turn_id):
+            await record_computational_support(extra)
+            assert not complete_supported_reply(extra)

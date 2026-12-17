@@ -19,13 +19,14 @@ _DISPOSITION_KIND = "supporting_computation_disposition"
 def record_supporting_reply_evidence(
     request: str, *, producer: str, source: str, observed: str, scope: str,
     evidence_roots: tuple[str, ...] = (), consumes_input: bool = False, completes_clause: bool = False,
+    premises: tuple[str, ...] = (),
 ) -> bool:
     """Bind a native observation and its scope to the request's exact turn."""
     if not scope:
         return False
     return _record_scoped_support(
         _RECEIPT_KIND, request, producer, source, observed, scope, evidence_roots, consumes_input,
-        completes_clause=completes_clause,
+        completes_clause=completes_clause, premises=premises,
     )
 
 
@@ -47,6 +48,7 @@ def record_supporting_computation_disposition(
 def _record_scoped_support(
     kind: str, request: str, producer: str, source: str, observed: str, scope: str, evidence_roots: tuple[str, ...],
     consumes_input: bool, *, gap: str | None = None, completes_clause: bool = False,
+    premises: tuple[str, ...] = (),
 ) -> bool:
     turn, custody = current_turn(), current_turn_evidence_custody()
     if (turn is None or custody is None or turn.turn_id != custody.turn_id
@@ -64,6 +66,8 @@ def _record_scoped_support(
         payload["input_consumed_by_specialist"] = True
     if completes_clause and evidence_roots:
         payload["clause_completed_by_specialist"] = True
+        if premises:
+            payload["premises_sha256"] = tuple(sha256(premise.encode()).hexdigest() for premise in premises)
     if gap and evidence_roots:
         payload["gap"] = gap
     turn.record_receipt(kind, {
@@ -154,9 +158,12 @@ def complete_supported_reply(request: str) -> str:
         return ""
 
     answered: dict[str, set[tuple[str, str]]] = {}
+    premises_by_answer: dict[str, set[str]] = {}
     for item in findings:
         if item["request_sha256"] == digest and item.get("clause_completed_by_specialist") is True:
-            answered.setdefault(item["source_sha256"], set()).add((item["observation"], item["scope"]))
+            source = item["source_sha256"]
+            answered.setdefault(source, set()).add((item["observation"], item["scope"]))
+            premises_by_answer.setdefault(source, set()).update(item.get("premises_sha256", ()))
     if not answered:
         return ""
     prose = ((request.strip(),), literal_question_segments(request), literal_sentence_segments(request))
@@ -164,9 +171,13 @@ def complete_supported_reply(request: str) -> str:
     for segments in partitions:
         if not segments:
             continue
-        matches = [answered.get(sha256(segment.encode()).hexdigest(), set()) for segment in segments]
-        if all(len(match) == 1 for match in matches):
-            ordered = list(dict.fromkeys(next(iter(match)) for match in matches))
+        identities = [sha256(segment.encode()).hexdigest() for segment in segments]
+        matched = {identity for identity in identities if identity in answered}
+        if not matched or any(len(answered[identity]) != 1 for identity in matched):
+            continue
+        premises = set().union(*(premises_by_answer[identity] for identity in matched))
+        if set(identities) <= matched | premises:
+            ordered = list(dict.fromkeys(next(iter(answered[identity])) for identity in identities if identity in matched))
             break
     else:
         return ""

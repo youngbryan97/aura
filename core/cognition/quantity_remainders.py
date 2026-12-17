@@ -21,6 +21,7 @@ class InventoryRemainder:
     threshold_unit_words: str
     question: str
     hypothetical: bool = False
+    premises: tuple[str, ...] = ()
 
     def inputs(self) -> dict[str, Any]:
         return {
@@ -179,7 +180,7 @@ def read_inventory_remainder(text: str) -> InventoryRemainder | None:
                 if (counted == (noun,) and index + 1 < len(sentences)
                         and (following := _range_in_next_sentence(sentences[index + 1])) is not None):
                     lower, upper, _start, unit, dimension, unit_words = following
-                    found.append((index + 1, noun, total, lower, upper, unit, dimension, unit_words, hypothetical))
+                    found.append((index, index + 1, noun, total, lower, upper, unit, dimension, unit_words, hypothetical))
                 continue
             lower, upper, start, unit, dimension, unit_words = measured
             distributives = tuple(token for token in sentence if noun.i < token.i < start.i and token.lemma_ in {"each", "all"})
@@ -204,10 +205,11 @@ def read_inventory_remainder(text: str) -> InventoryRemainder | None:
                            and predicate.pos_ == "ADJ")
             if not (attached_to_inventory or descriptive):
                 continue
-            found.append((index, noun, total, lower, upper, unit, dimension, unit_words, hypothetical))
+            found.append((index, index, noun, total, lower, upper, unit, dimension, unit_words, hypothetical))
     if len(found) != 1:
         return None
-    index, noun, total, lower, upper, unit, dimension, unit_words, hypothetical = found[0]
+    first, index, noun, total, lower, upper, unit, dimension, unit_words, hypothetical = found[0]
+    premises = [part.text for part in sentences[first:index + 1]]
     differences = []
     for sentence in sentences[index + 1:index + 3]:
         if _is_negated(sentence.root):
@@ -226,7 +228,11 @@ def read_inventory_remainder(text: str) -> InventoryRemainder | None:
             if any(child.dep_ in {"conj", "advcl", "parataxis"} and child.pos_ == "VERB" for child in action.children):
                 return None
             differences.append(removed)
+            if action == sentence.root and not sentence.text.rstrip().endswith("?"):
+                premises.append(sentence.text)
         if not sentence.text.rstrip().endswith("?"):
+            continue
+        if any(token.pos_ in {"VERB", "AUX"} and token.dep_ in {"conj", "parataxis"} for token in sentence):
             continue
         limits = []
         words = tuple(sentence)
@@ -242,5 +248,8 @@ def read_inventory_remainder(text: str) -> InventoryRemainder | None:
                 limits.append((">=" if extreme.lower_ == "least" else "<=", threshold, target_unit[0], measure.text))
         if len(limits) != 1 or len(differences) != 1 or differences[0] > total:
             continue
-        return InventoryRemainder(total, differences[0], lower, upper, unit, unit_words, *limits[0], sentence.text, hypothetical)
+        return InventoryRemainder(
+            total, differences[0], lower, upper, unit, unit_words, *limits[0],
+            sentence.text, hypothetical, tuple(premises),
+        )
     return None

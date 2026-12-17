@@ -286,11 +286,11 @@ async def record_computational_support(request: str) -> None:
                     )
                     proof = None
                 if proof is not None:
-                    source, finding, scope, digest = proof
+                    source, finding, scope, digest, premises = proof
                     record_supporting_reply_evidence(
                         request, producer="quantity bounds", source=source, observed=finding,
                         scope=scope,
-                        evidence_roots=(digest,), completes_clause=True,
+                        evidence_roots=(digest,), completes_clause=True, premises=premises,
                     )
             if _MARKED_MATH.search(request):
                 marked = await run_interactive_cpu(
@@ -306,7 +306,7 @@ async def record_computational_support(request: str) -> None:
         record_degradation("chat.computational_support", exc, severity="info", enforce_failure_policy=False)
 
 
-def _inventory_support(plain: str) -> tuple[str, str, str, str] | None:
+def _inventory_support(plain: str) -> tuple[str, str, str, str, tuple[str, ...]] | None:
     from fractions import Fraction
 
     from core.cognition.quantity_remainders import read_inventory_remainder
@@ -341,8 +341,10 @@ def _inventory_support(plain: str) -> tuple[str, str, str, str] | None:
         scope = "This is conditional on the assumed inventory and per-item range."
     else:
         scope = "This assumes the remaining items stay available within their stated ranges."
-    digest = canonical_request_hash({"input": given, "evidence": evidence, "finding": finding, "scope": scope})
-    return model.question.rstrip(" .!?"), finding, scope, digest
+    premises = tuple(sentence.rstrip(" .!?") for sentence in model.premises)
+    digest = canonical_request_hash({"input": given, "evidence": evidence, "finding": finding, "scope": scope,
+                                     "premises": premises})
+    return model.question.rstrip(" .!?"), finding, scope, digest, premises
 
 
 async def _keep_written_subproblems(request: str, subproblems: _WrittenSubproblems) -> None:

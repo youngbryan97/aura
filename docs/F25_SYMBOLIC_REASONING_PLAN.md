@@ -194,6 +194,23 @@ and distance together. A feature set fails when two states agree on those
 features and have different checked results. A successful readout applies
 to the observed states and the requested consequence. Action selection
 still uses the full policy certificate and the local legal moves.
+
+For observed consequence readouts, optional per-feature costs change the
+search objective from fewest measurements to least total cost. A checked
+pair of states with different consequences rules out every cheaper subset
+that fails to distinguish them. The verifier replays the outcome
+certificate, the readout, and that lower bound. In a test with one expensive
+direct reading and two inexpensive indirect readings, it proved that the
+two indirect readings were cheaper and jointly sufficient.
+
+A later query can replay the proof with only some observations available.
+If every compatible state has the same consequence, the answer is settled
+for the checked family. Otherwise the worker chooses a next measurement
+from a plan that minimizes the worst-case remaining observation cost. It
+returns an open result outside the checked family or when the analysis
+budget is exhausted. The test distinguishes both cases and checks that
+additional observations can remove the need for a measurement altogether.
+
 When the system changes, the consequence transfer worker rechecks the
 retained readout against its original evidence. It then repairs the
 checked outcomes in the predecessor region that could be affected and
