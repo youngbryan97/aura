@@ -67,7 +67,6 @@
   "core/phases/response_generation_unitary_proof_turns.py:_retry_against_the_answer_options": 1,
   "core/planning/strategic_planner.py:StrategicPlanner.analyze_and_plan": 1,
   "core/planning/strategic_planner.py:StrategicPlanner.replan_project": 1,
-  "core/reasoning/critic_engine.py:CriticEngine.critique_plan": 2,
   "core/security/ice_sentinel.py:IntrusionSentinel.deep_inspect_input": 1,
   "core/self_modification/edits_her_model_proposes.py:edits_her_model_proposes": 1,
   "core/self_modification/error_intelligence.py:AutomatedDiagnosisEngine.diagnose_pattern": 1,

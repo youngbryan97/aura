@@ -6,7 +6,7 @@
 # `make deps-generate`; replace this file with a written one when this
 # package earns a real architectural rule, the way core/runtime/DEPS has.
 #
-# 12 outbound edges when this was generated.
+# 8 outbound edges when this was generated.
 
 description = "core.reasoning: may import only what it already imports; every new edge is an edit here."
 
@@ -15,16 +15,12 @@ include_rules = [
 
     # What this package reaches for today.
     "+core.cognition",
-    "+core.container",
     # Shared SI dimensions only; computation does not depend on design or prose.
     "+core.engineering.units",
-    "+core.event_bus",
     "+core.governance",
     "+core.language",
     "+core.observability",
-    "+core.planning",
     "+core.runtime",
-    "+core.utils",
     "+core.verify.invariants",
     "+core.will",
 

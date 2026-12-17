@@ -122,16 +122,6 @@ def _register_the_engines_of_phase_xxii(container: object) -> None:
             return None
     container.register('proof_kernel', create_proof_kernel, lifetime=SERVICE_LIFETIME_SINGLETON, required=False)
 
-    # Phase 25: Critic Engine
-    def create_critic_engine():
-        try:
-            from core.reasoning.critic_engine import get_critic_engine
-            return get_critic_engine()
-        except _COGNITIVE_PROVIDER_RECOVERABLE_ERRORS:
-            logger.exception("Failed to create critic_engine")
-            return None
-    container.register('critic_engine', create_critic_engine, lifetime=SERVICE_LIFETIME_SINGLETON, required=True)
-
     # Phase 29: Agent Swarm Delegator
     def create_agent_delegator():
         try:

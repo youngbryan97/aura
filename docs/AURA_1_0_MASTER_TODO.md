@@ -10736,6 +10736,13 @@ needs her 27B free (her app down, or her app's own influence trials).
     explicit callers of the model tool clients left to migrate; the routers' own think_and_act dispatch one bound
     capability natively. Not measured here: the held-out comparison this bullet asks for, of requests that need an act
     beside ones that need none.
+  - 16 December: the critic engine is gone. `CriticEngine.critique_plan` asked her model, as "Aura's internal critic",
+    for her progress toward a goal and whether to continue, backtrack or replan, and the orchestrator's `_execute_plan`
+    stopped a plan on its word after every third call. Nothing calls `_execute_plan`, the engine's other two ways in had
+    no caller, and her logs from 6 to 16 December hold no line from it. When the call failed it put a set line in her
+    voice. Her task engine already decides whether a step worked from its receipt, its verified effect and its
+    expectation verdict, without her model. Not measured: no plan ran through the removed path, so there is nothing to
+    compare.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act

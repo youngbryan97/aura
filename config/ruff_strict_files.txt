@@ -1109,7 +1109,6 @@ core/reality_reach/trust_custody.py
 core/reaper.py
 core/reasoning/action_value.py
 core/reasoning/belief_consistency.py
-core/reasoning/critic_engine.py
 core/reasoning/deduction_governance.py
 core/reasoning/game_planner.py
 core/reasoning/natural_deduction.py
@@ -2297,7 +2296,6 @@ tests/test_crash_triage.py
 tests/test_creation_claims_need_receipts.py
 tests/test_creative_writing_is_written_not_templated.py
 tests/test_credit_is_not_paid_for_looking_like_an_answer.py
-tests/test_critic_engine_hardening.py
 tests/test_cross_tier_verifier.py
 tests/test_crsm_closure_scheduler.py
 tests/test_crsm_loop_monitor.py

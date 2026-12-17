@@ -118,7 +118,6 @@ class ConstitutionalAlignmentLayer:
         ]
         self.moral_debt = 0.0
         self.drive_engine: Any | None = None
-        self.critic: Any | None = None
         self.running = False
         self._alignment_task: asyncio.Task | None = None
         self._started_at: float = 0.0
@@ -131,7 +130,6 @@ class ConstitutionalAlignmentLayer:
         if self.running:
             return
         self.drive_engine = self._resolve_service("drive_engine")
-        self.critic = self._resolve_service("critic_engine")
         self._register_self()
 
         self.running = True
@@ -191,7 +189,6 @@ class ConstitutionalAlignmentLayer:
                 {
                     "component": "constitutional_alignment",
                     "hooks_into": [
-                        "critic_engine",
                         "belief_revision",
                         "dynamic_router",
                         "planner",
@@ -348,19 +345,18 @@ class ConstitutionalAlignmentLayer:
         await self._impose_drive_penalty("competence", 25.0)
         await self._impose_drive_penalty("social", 15.0)
 
-        if self.critic:
-            try:
-                await get_event_bus().publish(
-                    "planner.force_replan",
-                    {"reason": f"Constitutional violation on {heaviest.id}", "action": action[:300]},
-                )
-            except _CONSTITUTIONAL_RECOVERABLE_ERRORS as exc:
-                _record_constitutional_degradation(
-                    exc,
-                    action="kept constitutional block after planner replan event failed",
-                    severity="warning",
-                    extra={"principle": heaviest.id},
-                )
+        try:
+            await get_event_bus().publish(
+                "planner.force_replan",
+                {"reason": f"Constitutional violation on {heaviest.id}", "action": action[:300]},
+            )
+        except _CONSTITUTIONAL_RECOVERABLE_ERRORS as exc:
+            _record_constitutional_degradation(
+                exc,
+                action="kept constitutional block after planner replan event failed",
+                severity="warning",
+                extra={"principle": heaviest.id},
+            )
 
     async def _impose_drive_penalty(self, drive: str, amount: float) -> None:
         if not self.drive_engine or not hasattr(self.drive_engine, "impose_penalty"):

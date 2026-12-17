@@ -183,7 +183,6 @@ class DynamicRouter:
                     "hooks_into": [
                         "cognitive_engine",
                         "planner",
-                        "critic_engine",
                         "belief_revision",
                     ],
                 },

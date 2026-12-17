@@ -106,7 +106,6 @@ This file outlines every registered service, its source code location, registrat
 | `cortana_health` | `core/fictional/cortana.py` | `core/fictional/registry.py` | boot | `fail-closed` |
 | `counterfactual_engine` | `core/orchestrator/main.py` | `core/orchestrator/main.py` | boot | `fail-closed` |
 | `credit_assignment` | `core/providers/consciousness_provider.py` | `core/providers/consciousness_provider.py` | optional features | `degrade_with_receipt` |
-| `critic_engine` | `core/providers/cognitive_provider.py` | `core/providers/cognitive_provider.py` | boot | `fail-closed` |
 | `crsm` | `core/orchestrator/main.py` | `core/orchestrator/main.py` | boot | `fail-closed` |
 | `crsm_lora_bridge` | `core/orchestrator/main.py` | `core/orchestrator/main.py` | boot | `fail-closed` |
 | `cryptolalia_decoder` | `core/brain/cryptolalia_decoder.py` | `core/brain/cryptolalia_decoder.py` | boot | `fail-closed` |

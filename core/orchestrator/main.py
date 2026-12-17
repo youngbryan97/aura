@@ -2976,32 +2976,9 @@ class RobustOrchestrator(
         Overridden/Patched by Behavior Controller.
         """
         results = []
-        for i, call in enumerate(plan.get("tool_calls", [])):
+        for call in plan.get("tool_calls", []):
             result = await self.execute_tool(call["name"], call.get("arguments", {}))
             results.append(result)
-
-            # Critic Engine hook (Phase 25)
-            # Every 3 steps, verify progress
-            if (i + 1) % 3 == 0:
-                try:
-                    # (None)
-                    critic = ServiceContainer.get("critic_engine", default=None)
-                    if critic:
-                        judgment = await critic.critique_plan(plan, results)
-                        if judgment.recommendation == "backtrack":
-                            logger.warning("Critic triggered backtrack: %s", judgment.evidence)
-                            break  # Fall out of loop, let caller replan
-                        elif judgment.recommendation == "replan":
-                            logger.warning("Critic triggered replan: %s", judgment.evidence)
-                            break
-                        # If 'continue', proceed normally
-                except _ORCHESTRATOR_RECOVERABLE_ERRORS as e:
-                    _record_main_degradation(
-                        e,
-                        action="continued plan execution after critic evaluation failed",
-                    )
-
-                    logger.debug("Critic Engine evaluation failed: %s", e)
 
         return results
 

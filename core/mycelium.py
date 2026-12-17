@@ -2331,7 +2331,6 @@ class MycelialNetwork(_ReadsTheVault):
             ("cognition", "autonomy", 3.0, "#9013FE", "Decision making and goal selection"),
             ("autonomy", "cognition", 3.0, "#9013FE", "Feedback loop for autonomous action"),
             ("mind_tick", "mycelium", 2.5, "#F8E71C", "Universal heartbeat and connectivity"),
-            ("orchestrator", "critic_engine", 3.0, "#50E3C2", "Recursive self-correction and plan verification"),
             # --- Personhood & Resilience Roots ---
             ("orchestrator", "personhood", 3.0, "#FF007F", "Spontaneous thought and subjective agency"),
             ("orchestrator", "voice_presence", 3.0, "#00FFFF", "Vocal embodiment and immediate expression"),

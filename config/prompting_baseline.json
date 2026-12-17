@@ -676,10 +676,6 @@
    "characters": 800,
    "strings": 2
   },
-  "core/reasoning/critic_engine.py": {
-   "characters": 394,
-   "strings": 1
-  },
   "core/rebuilding/programs_in_code.py": {
    "characters": 211,
    "strings": 1
@@ -905,5 +901,5 @@
    "strings": 1
   }
  },
- "total_characters": 134035
+ "total_characters": 133641
 }
