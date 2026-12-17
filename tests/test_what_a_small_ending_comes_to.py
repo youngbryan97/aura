@@ -600,3 +600,36 @@ def test_practice_material_uses_distinct_observations_and_does_not_retry_the_sam
     assert practice._work_out_an_ending("A Board", (0, 0)) == 0
     assert practice._work_out_an_ending("A Board", (0, 0)) == 0
     assert calls[0] == preferred and calls[1] != preferred
+
+
+def test_indexed_file_reuses_the_native_proof_in_live_search_and_rejects_other_rules(tmp_path):
+    import hashlib
+
+    import pytest
+
+    from core.agency.searching_by_kind import _compiled, described, search
+
+    engine = _compiled()
+    if engine is None or not getattr(engine, "ENDGAME_WIDE_ADDRESS", False):
+        pytest.skip("requires the native indexed solver")
+    description = described(SMALL)
+    pieces = HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL
+    ending = an_ending_worked_out(
+        SMALL, pieces, seconds=5, compact=True, distinct=True, working_bytes=1024**2,
+    )
+    assert ending.complete
+    body = memoryview(ending.values).cast("B")
+    path = tmp_path / "verified-proof.i16"
+    path.write_bytes(body)
+    metadata = {"body_sha256": hashlib.sha256(body).hexdigest(), "stored_bytes": len(body),
+                "rule_sha256": hashlib.sha256(description.encode()).hexdigest(), "schema": "distinct-geometry-v2"}
+    with path.open("rb") as handle:
+        with pytest.raises(ValueError, match="different rule description"):
+            Ending.from_indexed_file(replace(SMALL, count_to_draw=50), pieces, handle, **metadata)
+        with pytest.raises(ValueError, match="digest"):
+            Ending.from_indexed_file(SMALL, pieces, handle, **{**metadata, "body_sha256": "0" * 64})
+        restored = Ending.from_indexed_file(SMALL, pieces, handle, **metadata)
+    here = Position(cells=dict(ONE_FROM_THE_END), turn=FIRST)
+    assert restored.value_of(here) == ending.value_of(here) == 2
+    assert search(SMALL, here, seconds=1, nodes=50, endings={pieces: restored}).move == Move((2, 3), (3, 3))
+    assert worked_to_the_end({pieces: restored}, SMALL, here, moves(SMALL, here)) == Move((2, 3), (3, 3))

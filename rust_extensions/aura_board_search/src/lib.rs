@@ -1122,7 +1122,7 @@ impl EndingHeld {
     fn value_at(&self, address: usize) -> Option<i16> {
         match &self.values {
             EndingStorage::Memory(values) => lookup_ending_value(values, self.compact_index.as_deref(), address),
-            EndingStorage::Disk(file) => file.get(address),
+            EndingStorage::Disk(file) => lookup_paged_value(file, self.compact_index.as_deref(), address),
         }
     }
 }
@@ -1133,6 +1133,17 @@ fn lookup_ending_value(values: &[i16], layout: Option<&CompactEndingIndex>, addr
         (value != NEVER_LISTED).then(|| if address % 2 == 1 { -value } else { value })
     } else {
         values.get(address).copied().map(i16::from_le)
+    }
+}
+
+fn lookup_paged_value(
+    values: &ending_pages::EndingPages, layout: Option<&CompactEndingIndex>, address: usize,
+) -> Option<i16> {
+    if let Some(index) = layout {
+        let value = values.get(index.locate(address)?)?;
+        (value != NEVER_LISTED).then(|| if address % 2 == 1 { -value } else { value })
+    } else {
+        values.get(address)
     }
 }
 
@@ -6167,7 +6178,7 @@ fn hold_endings(
             if paged.description != description || paged.kinds != kinds {
                 return Err(PyValueError::new_err("the paged ending belongs to a different rule scope"));
             }
-            (EndingStorage::Disk(Arc::clone(&paged.values)), paged.values.slots(), None)
+            (EndingStorage::Disk(Arc::clone(&paged.values)), paged.values.slots(), paged.compact_index.clone())
         } else {
             let raw = data.downcast::<PyBytes>()?.as_bytes();
             if raw.len() % 2 != 0 {
@@ -7421,30 +7432,47 @@ struct EndingPagedBuffer {
     description: String,
     kinds: Vec<(usize, usize)>,
     values: Arc<ending_pages::EndingPages>,
+    compact_index: Option<Arc<CompactEndingIndex>>,
 }
 
 #[pymethods]
 impl EndingPagedBuffer {
     fn value_at(&self, py: Python<'_>, address: usize) -> Option<i16> {
-        py.allow_threads(|| self.values.get(address))
+        py.allow_threads(|| lookup_paged_value(&self.values, self.compact_index.as_deref(), address))
+    }
+
+    fn compact_rules(&self) -> Option<&str> {
+        self.compact_index.as_ref().map(|_| self.description.as_str())
     }
 }
 
-/// Install a dense reference artifact from an open descriptor and its committed page digests.
+/// Open a retained dense or indexed artifact using an open descriptor and committed page digests.
 #[pyfunction]
+#[pyo3(signature = (description, pieces, descriptor, hashes, compact_schema=None))]
 fn paged_ending(
-    description: &str, pieces: Vec<(usize, String)>, descriptor: i32, hashes: Vec<Vec<u8>>,
+    py: Python<'_>, description: &str, pieces: Vec<(usize, String)>, descriptor: i32, hashes: Vec<Vec<u8>>,
+    compact_schema: Option<&str>,
 ) -> PyResult<EndingPagedBuffer> {
     let (g, kinds) = ending_scope(description, pieces, true)?;
-    let squares = (g.rows * g.cols) as usize;
-    let length = squares.pow(kinds.len() as u32).checked_mul(4)
-        .ok_or_else(|| PyValueError::new_err("the dense artifact exceeds the addressable length"))?;
+    let layout = py.allow_threads(|| match compact_schema {
+        Some("geometry-blocks-v1") => restored_ending_index(&g, &kinds, false).map(Some),
+        Some("distinct-geometry-v2") => restored_ending_index(&g, &kinds, true).map(Some),
+        None => Ok(None),
+        _ => Err(PyValueError::new_err("unknown retained ending layout")),
+    })?;
+    let slots = if let Some(index) = &layout {
+        index.stored_slots()
+    } else {
+        (g.rows as usize * g.cols as usize).pow(kinds.len() as u32) * 2
+    };
+    let length = slots.checked_mul(2)
+        .ok_or_else(|| PyValueError::new_err("the artifact exceeds the addressable length"))?;
     let pages = hashes.into_iter().map(|digest| {
         digest.try_into().map_err(|_| PyValueError::new_err("an ending page requires a SHA-256 digest"))
     }).collect::<PyResult<Vec<[u8; 32]>>>()?;
     let values = ending_pages::EndingPages::open(descriptor, length, pages)
         .map_err(|err| PyValueError::new_err(err.to_string()))?;
-    Ok(EndingPagedBuffer { description: description.to_owned(), kinds, values: Arc::new(values) })
+    Ok(EndingPagedBuffer { description: description.to_owned(), kinds, values: Arc::new(values), compact_index: layout })
 }
 
 #[pymethods]
@@ -7519,31 +7547,36 @@ fn ending_scope(description: &str, pieces: Vec<(usize, String)>, wide: bool) -> 
     Ok((g, kinds))
 }
 
-#[pyfunction]
-#[pyo3(signature = (description, pieces, raw, distinct=false))]
-fn restore_compact_ending(
-    description: &str, pieces: Vec<(usize, String)>, raw: &Bound<'_, PyBytes>, distinct: bool,
-) -> PyResult<EndingValueBuffer> {
-    let (g, kinds) = ending_scope(description, pieces, distinct)?;
+fn restored_ending_index(g: &Game, kinds: &[(usize, usize)], distinct: bool) -> PyResult<Arc<CompactEndingIndex>> {
     let n = kinds.len();
     let mut run_end = [0; PIECES_AT_MOST];
     for i in (0..n).rev() {
         run_end[i] = if i + 1 < n && kinds[i] == kinds[i + 1] { run_end[i + 1] } else { i + 1 };
     }
-    let mut index = CompactEndingIndex::new((g.rows * g.cols) as usize, n, run_end, &images_of(&g, &kinds));
+    let mut index = CompactEndingIndex::new((g.rows * g.cols) as usize, n, run_end, &images_of(g, kinds));
     if distinct {
         if n > index.squares {
             return Err(PyValueError::new_err("distinct places need at least as many squares as pieces"));
         }
         index.distinct = Some(DistinctEndingIndex::new(&index));
     }
+    Ok(Arc::new(index))
+}
+
+#[pyfunction]
+#[pyo3(signature = (description, pieces, raw, distinct=false))]
+fn restore_compact_ending(
+    description: &str, pieces: Vec<(usize, String)>, raw: &Bound<'_, PyBytes>, distinct: bool,
+) -> PyResult<EndingValueBuffer> {
+    let (g, kinds) = ending_scope(description, pieces, distinct)?;
+    let index = restored_ending_index(&g, &kinds, distinct)?;
     let data = raw.as_bytes();
     if data.len() != index.stored_slots() * 2 {
         return Err(PyValueError::new_err("the compact ending body has the wrong size"));
     }
     Ok(EndingValueBuffer {
         values: Arc::new(data.chunks_exact(2).map(|pair| i16::from_ne_bytes([pair[0], pair[1]])).collect()),
-        compact_index: Some(Arc::new(index)),
+        compact_index: Some(index),
         description: description.to_owned(),
         kinds,
     })

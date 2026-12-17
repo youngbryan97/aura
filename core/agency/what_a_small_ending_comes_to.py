@@ -26,7 +26,7 @@ from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from graphlib import CycleError, TopologicalSorter
-from typing import Any
+from typing import Any, BinaryIO
 
 import numpy as np
 
@@ -105,6 +105,7 @@ class Ending:
     #: Whether every situation that can follow was listed. A situation past what was listed is worked out as
     #: neither, which is no answer; an ending not wholly worked out is not used (suggestions of 23 November 2026).
     complete: bool = False
+    paged_values: Any = field(default=None, repr=False)
 
     def value_of(self, position: Any) -> int | None:
         """What a situation of this ending comes to for her; None where it is not of this ending."""
@@ -120,12 +121,16 @@ class Ending:
 
     def compact_buffer(self) -> Any | None:
         """Return the native index and values that own this compact table."""
+        if self.paged_values is not None:
+            return self.paged_values
         base = self.values.base
         owner = base.obj if isinstance(base, memoryview) else base
         return owner if getattr(owner, "compact", False) is True else None
 
     def native_values(self, engine: Any) -> Any:
         """Pass a whole frozen native array by reference when the engine supports it."""
+        if self.paged_values is not None:
+            return self.paged_values
         base = self.values.base
         owner = base.obj if isinstance(base, memoryview) else base
         if isinstance(owner, getattr(engine, "EndingValueBuffer", ())):
@@ -138,6 +143,8 @@ class Ending:
     def as_bytes(self) -> bytes:
         """Kept packed (lzma): the royal and the strongest piece against a lone royal, 1 MB as it stands, keeps in
         64 KB, and an ending of four pieces in a few MB where it stands at 67 (measured 3 December 2026)."""
+        if self.paged_values is not None:
+            raise ValueError("an indexed file must be retained with its proof manifest")
         values = np.ascontiguousarray(self.values, dtype="<i2")
         info = {"pieces": self.pieces, "rows": self.rows, "columns": self.columns,
                 "rules": self.rules, "complete": self.complete, "packed": "lzma",
@@ -149,6 +156,42 @@ class Ending:
                         compact_scope_sha256=hashlib.sha256(description.encode()).hexdigest())
         head = json.dumps(info).encode()
         return len(head).to_bytes(4, "big") + head + lzma.compress(memoryview(values))
+
+    @classmethod
+    def from_indexed_file(
+        cls, family: Any, pieces: tuple[Piece, ...], data: BinaryIO, *, schema: str,
+        body_sha256: str, rule_sha256: str, stored_bytes: int,
+    ) -> Ending:
+        """Open the body of an already verified proof scoped to this exact rule description."""
+        from core.agency.searching_by_kind import _compiled, described
+
+        engine = _compiled()
+        if not hasattr(engine, "paged_ending") or schema not in {"geometry-blocks-v1", "distinct-geometry-v2"}:
+            raise ValueError("this build cannot open the retained ending layout")
+        if type(stored_bytes) is not int or not 0 < stored_bytes <= 1 << 33:
+            raise ValueError("the ending body is outside the retained size limit")
+        if pieces != tuple(sorted(pieces)):
+            raise ValueError("ending material must be in its declared index order")
+        description = described(family)
+        if hashlib.sha256(description.encode()).hexdigest() != rule_sha256:
+            raise ValueError("the retained proof belongs to a different rule description")
+        body = hashlib.sha256()
+        hashes = []
+        data.seek(0)
+        remaining = stored_bytes
+        while remaining:
+            expected = min(engine.ENDING_PAGE_BYTES, remaining)
+            block = data.read(expected)
+            if len(block) != expected:
+                raise ValueError("the retained ending body is truncated")
+            body.update(block)
+            hashes.append(hashlib.sha256(block).digest())
+            remaining -= len(block)
+        if data.read(1) or body.hexdigest() != body_sha256:
+            raise ValueError("the retained ending body does not match the supplied digest")
+        paged = engine.paged_ending(description, list(pieces), data.fileno(), hashes, compact_schema=schema)
+        return cls(pieces, family.rows, family.columns, rules_of_the_ending(family, pieces),
+                   np.empty(0, dtype=np.int16), complete=True, paged_values=paged)
 
     @classmethod
     def from_bytes(cls, data: bytes) -> Ending | None:
@@ -491,7 +534,7 @@ def endings_as_bytes(endings: dict[tuple, Ending]) -> bytes:
     """Every ending worked out, one after another, each led by its length."""
     out = b""
     for ending in endings.values():
-        if not ending.complete:
+        if not ending.complete or ending.paged_values is not None:
             continue
         held = ending.as_bytes()
         out += len(held).to_bytes(8, "big") + held

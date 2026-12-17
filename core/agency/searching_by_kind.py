@@ -18,6 +18,7 @@ import logging
 import math
 import time
 from dataclasses import asdict, dataclass, field, fields, replace
+from itertools import count
 from typing import Any
 
 from core.agency import room_for_a_look
@@ -387,9 +388,9 @@ def search(family: Family, position: Position, *, seconds: float, weights: Weigh
                  float(seconds))
         excluded = [(m.start[0], m.start[1], m.end[0], m.end[1], m.becomes) for m in aside]
         threaded = {"threads": int(threads)} if threads > 1 else {}
-        known = _endings_held(engine, family, endings)
         timed = {} if nodes else {"hash_mb": room_for_a_look.megabytes_for(float(soft or seconds), int(threads))}
         before = _used_so_far()
+        known = _endings_held(engine, family, endings)
 
         def searched(asked: tuple) -> dict:
             try:
@@ -414,6 +415,9 @@ def search(family: Family, position: Position, *, seconds: float, weights: Weigh
             if held is None or f"no layer is held as {held[1]}" not in str(exc):
                 raise
             result = searched((asked[0], asked[1], weights.as_json(held_by=engine), *asked[3:]))
+        finally:
+            if known.startswith("paged-search:"):
+                engine.release_endings(known)
         thought.noted(result.get("iterations") or [], result.get("margin") or 0)
         if timed:
             room_for_a_look.noted(int(result.get("nodes", 0)), int(result.get("qnodes", 0)), int(result.get("ms", 0)),
@@ -472,6 +476,7 @@ def _layer_held(engine: Any, learned: dict[str, Any]) -> str:
 
 #: The keys of the endings the compiled search already holds, in this process.
 _HELD_ENDINGS: set[str] = set()
+_PAGED_SEARCH_IDS = count()
 
 
 def _endings_held(engine: Any, family: Family, endings: dict | None) -> str:
@@ -488,11 +493,15 @@ def _endings_held(engine: Any, family: Family, endings: dict | None) -> str:
     import hashlib
 
     key = hashlib.sha1(json.dumps(sorted((list(map(list, p)), e.rules) for p, e in valid.items())).encode()).hexdigest()
+    paged = any(ending.paged_values is not None for ending in valid.values())
+    if paged:
+        key = f"paged-search:{next(_PAGED_SEARCH_IDS)}:{key}"
     if key not in _HELD_ENDINGS:
         engine.hold_endings(described(family), key, [([(int(side), str(kind)) for side, kind in pieces], ending.rows,
                                                        ending.columns, ending.native_values(engine))
                                                       for pieces, ending in valid.items()])
-        _HELD_ENDINGS.add(key)
+        if not paged:
+            _HELD_ENDINGS.add(key)
     return key
 
 
