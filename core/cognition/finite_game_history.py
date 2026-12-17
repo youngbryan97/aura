@@ -10,9 +10,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from core.cognition.finite_state_abstraction import (
     FINITE_STATE_LIMIT,
     FiniteObservationWorld,
+    FiniteOutcomeRefinement,
     FiniteStateObservation,
     abstract_finite_outcomes,
     recheck_finite_outcomes,
+    refine_finite_outcomes,
 )
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
@@ -38,6 +40,7 @@ class FiniteHistoryGame(BaseModel):
     claim_by_declaring_move: bool = False
     max_states: int = Field(default=FINITE_STATE_LIMIT, ge=2, le=FINITE_STATE_LIMIT)
     certificate: dict[str, Any] | None = None
+    candidate_classes: dict[str, str] = Field(default_factory=dict, max_length=FINITE_STATE_LIMIT)
 
 
 def solve_finite_history(spec: FiniteHistoryGame) -> dict[str, Any]:
@@ -47,6 +50,9 @@ def solve_finite_history(spec: FiniteHistoryGame) -> dict[str, Any]:
             raise ValueError("each history reset must refer to a declared transition")
     if set(spec.history) - base.keys() or any(_CLAIM in row.transitions for row in base.values()):
         raise ValueError("history must refer to declared states and leave the draw-claim action available")
+
+    if spec.candidate_classes and spec.candidate_classes.keys() != base.keys():
+        raise ValueError("a proposed abstraction must name every base state")
 
     clock_limit = max(spec.claim_clock or 0, spec.automatic_clock or 0)
     repeat_limit = max(spec.claim_repetitions or 0, spec.automatic_repetitions or 0)
@@ -115,16 +121,26 @@ def solve_finite_history(spec: FiniteHistoryGame) -> dict[str, Any]:
         states[index] = row.model_copy(update={"terminal": terminal, "transitions": transitions})
 
     world = FiniteObservationWorld(states=states, start="0")
-    if spec.certificate is None:
-        certificate = abstract_finite_outcomes(world)
-    else:
-        certificate = spec.certificate
+    certificate = spec.certificate
+    refinement = None
+    if certificate is not None:
         if not recheck_finite_outcomes(world, certificate):
             raise ValueError("the retained certificate disagrees with the history-aware transition game")
+    elif spec.candidate_classes:
+        candidates = {index: spec.candidate_classes[state] for (state, _, _), index in names.items()}
+        if _DRAW in states:
+            candidates[_DRAW] = "terminal draw claim"
+        refined = refine_finite_outcomes(FiniteOutcomeRefinement(world=world, candidate_classes=candidates))
+        certificate = refined["certificate"]
+        refinement = {key: refined[key] for key in ("rounds", "counterexamples")}
+    else:
+        certificate = abstract_finite_outcomes(world)
     result = {
         "schema": "aura.finite_history_game.v1",
         "status": "proved",
-        "request_sha256": canonical_request_hash(spec.model_dump(mode="json", exclude={"certificate"})),
+        "request_sha256": canonical_request_hash(spec.model_dump(
+            mode="json", exclude={"certificate"} if spec.candidate_classes else {"certificate", "candidate_classes"},
+        )),
         "world": world.model_dump(mode="json"),
         "history_by_state": {index: {"state": state, "clock": clock, "occurrences": dict(seen)}
                              for (state, clock, seen), index in names.items()},
@@ -132,4 +148,6 @@ def solve_finite_history(spec: FiniteHistoryGame) -> dict[str, Any]:
         "certificate": certificate,
         "certificate_rechecked": spec.certificate is not None,
     }
+    if refinement is not None:
+        result["refinement"] = refinement
     return {**result, "receipt_sha256": canonical_request_hash(result)}

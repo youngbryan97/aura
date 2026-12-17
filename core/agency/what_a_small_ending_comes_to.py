@@ -302,6 +302,16 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
         return None
     deadline = None if seconds is None else time.monotonic() + seconds
 
+    # A recursive capture solve may retain several immutable arrays before
+    # the original material can start. Charge the increase to this request.
+    def retained_bytes() -> int:
+        return sum(ending.values.nbytes for ending in held.values() if ending.complete)
+
+    before = retained_bytes() if working_bytes is not None else 0
+
+    def room() -> int | None:
+        return None if working_bytes is None else max(0, working_bytes - (retained_bytes() - before))
+
     def remaining() -> float | None:
         return None if deadline is None else max(0.0, deadline - time.monotonic())
 
@@ -312,12 +322,14 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
     leads_into = what_it_leads_into(family, pieces)
     for into in leads_into:
         available = remaining()
-        if available == 0 or not an_ending_worked_out(family, into, seconds=available, held=held,
+        work = room()
+        if available == 0 or work == 0 or not an_ending_worked_out(family, into, seconds=available, held=held,
                                                       workers=workers, compact=compact, distinct=distinct,
-                                                      working_bytes=working_bytes).complete:
+                                                      working_bytes=work).complete:
             return incomplete()
     available = remaining()
-    if available == 0:
+    work = room()
+    if available == 0 or work == 0:
         return incomplete()
     description = described(family)
     into = [held[e] for e in leads_into]
@@ -339,8 +351,8 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
             options["compact"] = True
             if distinct and hasattr(engine.EndingValueBuffer, "compact_schema"):
                 options["distinct"] = True
-        if working_bytes is not None and getattr(engine, "ENDGAME_WIDE_ADDRESS", False):
-            options["working_bytes"] = working_bytes
+        if work is not None and getattr(engine, "ENDGAME_WIDE_ADDRESS", False):
+            options["working_bytes"] = work
         if workers > 1 and getattr(engine, "ENDGAME_PARALLEL", False):
             options["workers"] = workers
         values, listed, passes, complete, missing = engine.work_out_ending(
@@ -403,7 +415,8 @@ def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: flo
     if (theirs := _stands(held.get(other_pieces), family)) is not None:
         their_homes = _ending_home_rows(family, other_pieces)
         mirrored = {(1 - side, kind): family.rows - 1 - row for (side, kind), row in their_homes.items()}
-        if mirrored == homes and theirs.compact_buffer() is None:
+        if (mirrored == homes and theirs.compact_buffer() is None
+                and (working_bytes is None or theirs.values.nbytes <= working_bytes)):
             held[pieces] = seen_from_the_other_side(theirs)
             return held[pieces]
     engine = _compiled()

@@ -753,6 +753,19 @@ def _look_again_some(name: str, written: tuple[int, int]) -> int:
     return looked
 
 
+def _ending_practice_room() -> int:
+    """Use a bounded share of current headroom for the solver and book retention."""
+    from core.runtime.resource_observation import get_resource_observer
+
+    try:
+        observed = get_resource_observer().memory(include_process_tree=False)
+        if observed.available:
+            return max(0, observed.available_bytes // 32)
+    except (OSError, RuntimeError, ValueError, AttributeError):
+        pass
+    return 128 * 1024**2
+
+
 def _work_out_an_ending(name: str, written: tuple[int, int]) -> int:
     """A round of working one small ending of the board kept as ``name`` out to the end, under the rules she holds
     for its kinds (core/agency/what_a_small_ending_comes_to.py). Start with small material and advance as coverage grows.
@@ -805,7 +818,7 @@ def _work_out_an_ending(name: str, written: tuple[int, int]) -> int:
         began = time.monotonic()
         budget = float(_HELD.get("round_s") or 120.0)
         before = dict(endings)
-        room = 256 * 1024**2 - sum(saved.values.nbytes for saved in endings.values() if saved.complete)
+        room = _ending_practice_room() - sum(saved.values.nbytes for saved in endings.values() if saved.complete)
         if room > 0:
             ending = an_ending_worked_out(family, pieces, seconds=budget, held=endings, compact=True,
                                          distinct=True, working_bytes=room, workers=min(4, _cores_to_practise_with()))
@@ -884,7 +897,8 @@ def _investigate_some(name: str, written: tuple[int, int]) -> int:
         threads = _cores_to_practise_with()
         best_else = None
         if len(position.cells) <= 8 and not _called_away():
-            proof = prove_finite_board(family, position, max_positions=192, max_histories=512, record=name)
+            proof = prove_finite_board(family, position, max_positions=192, max_histories=512,
+                                       record=name, refine_material=True)
             checked = proof.get("policy", {}).get("0", [])
             best_else = next((move for move in (Move(**row) for row in checked if "start" in row)
                               if move in others), None)

@@ -81,3 +81,22 @@ def test_board_policy_reopens_from_durable_cache_and_replaces_a_forged_witness(m
     replaced = prove_finite_board(family, start, record=world)
     assert calls == ["0"] and replaced["policy"] == replay["policy"]
     assert prove_finite_board(family, start, record=world)["history"]["certificate_rechecked"]
+
+
+def test_actual_board_positions_refine_a_material_abstraction_using_history():
+    start = Position({(0, 0): (FIRST, "K"), (2, 2): (SECOND, "K")}, FIRST)
+    family = replace(CHESS, rows=3, columns=3, start={}, count_to_draw=4, repeats_to_draw=0)
+    settled = prove_finite_board(family, start, refine_material=True)
+    direct = prove_finite_board(family, start)
+    assert settled["root_outcome"] == direct["root_outcome"]
+    assert settled["policy"]["0"] == direct["policy"]["0"]
+    witnesses = settled["history"]["refinement"]["counterexamples"]
+    assert witnesses
+    for gap in witnesses:
+        first, second = gap["first"], gap["second"]
+        earlier, later = settled["refinement_positions"][first], settled["refinement_positions"][second]
+        assert earlier[1] == later[1]
+        assert sorted(held for _, held in earlier[0]) == sorted(held for _, held in later[0])
+        if gap["difference"] == "terminal":
+            event = settled["history"]["history_by_state"]
+            assert event[first]["clock"] != event[second]["clock"]

@@ -101,7 +101,7 @@ def _keep_policy(record: str, scope: str, witness: dict[str, Any]) -> None:
 def prove_finite_board(
     family: Family, start: Position, *, max_positions: int = FINITE_STATE_LIMIT, max_histories: int = FINITE_STATE_LIMIT,
     claim_clock: int | None = None, claim_repetitions: int | None = None, claim_by_declaring_move: bool = False,
-    certificate: dict[str, Any] | None = None, record: str = "",
+    certificate: dict[str, Any] | None = None, record: str = "", refine_material: bool = False,
 ) -> dict[str, Any]:
     """Solve the reachable rule-complete board fragment or return its open boundary."""
     if type(max_positions) is not int or not 1 <= max_positions <= FINITE_STATE_LIMIT:
@@ -122,12 +122,16 @@ def prove_finite_board(
     if isinstance(graph, dict):
         return {"schema": _SCHEMA, **graph}
     world, actions, identity, clock_resets, repetition_resets = graph
+    candidate = {}
+    if refine_material:
+        candidate = {name: canonical_request_hash((key[1], sorted(piece for _, piece in key[0])))
+                     for key, name in identity.items()}
     request = FiniteHistoryGame(
         world=world, automatic_clock=family.count_to_draw or None, automatic_repetitions=family.repeats_to_draw or None,
         claim_clock=claim_clock, claim_repetitions=claim_repetitions, claim_by_declaring_move=claim_by_declaring_move,
         initial_clock=start.count, history=[identity[key] for key in start.seen if key in identity],
         clock_resets=clock_resets, repetition_resets=repetition_resets,
-        max_states=max_histories, certificate=certificate,
+        max_states=max_histories, certificate=certificate, candidate_classes=candidate,
     )
     retained = _retained_policies(record).get(scope) if record and certificate is None else None
     if isinstance(retained, dict):
@@ -153,4 +157,12 @@ def prove_finite_board(
         "scope_sha256": scope,
         "history": history, "root_outcome": result["outcomes"][result["start_class"]], "policy": policy,
     }
+    if "refinement" in history:
+        places = {name: key for key, name in identity.items()}
+        by_history = history["history_by_state"]
+        body["refinement_positions"] = {
+            index: places[by_history[index]["state"]]
+            for witness in history["refinement"]["counterexamples"]
+            for index in (witness["first"], witness["second"]) if index in by_history
+        }
     return {**body, "receipt_sha256": canonical_request_hash(body)}
