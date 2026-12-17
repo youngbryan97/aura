@@ -696,6 +696,9 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     held_now = came.pop("held", None)
     if held_now is not None:
         keep["pieces_held"] = held_now
+    # Endings worked out on the other side's time go into her record with those she had.
+    finished = came.pop("endings_finished", None)
+    endings_now = {**(kept.get("endings") or {}), **finished} if finished else None
     # The final position and move are too long for the log.
     came.pop("final", None)
     came.pop("last_move", None)
@@ -720,7 +723,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         keep["pieces_rehearsal"] = rehearsal_now
     # Off the loop: what she gathered beside the record runs to megabytes.
     put_back = await asyncio.to_thread(_keep_what_she_learned, target_app, seat.looks, learned_now, rehearsal_now,
-                                       went_wrong_now, they_answered_now, held_now)
+                                       went_wrong_now, they_answered_now, held_now, endings_now)
     _KEPT_BY_HER_GAMES[_her_record(target_app)] = await asyncio.to_thread(which_writing, _her_record(target_app))
     if put_back:
         # Her record went back as it last held: what this game left her in hand goes with it, and the next game here
@@ -1307,7 +1310,7 @@ _LISTS_THAT_AGE = (("worth", "lengths"), ("worth", "trials", "*"))
 
 
 def _keep_what_she_learned(target_app: str, looks: Any, learned: Any, rehearsal: Any, went_wrong: Any = None,
-                           they_answered: Any = None, held: Any = None) -> bool:
+                           they_answered: Any = None, held: Any = None, endings: dict | None = None) -> bool:
     """What she learned of this board this game, kept with her record of it; True where it was not kept, because her
     rules as this game leaves them hold up worse against what the game has shown than they did when her record last
     held, and her record was put back as it was then.
@@ -1383,6 +1386,10 @@ def _keep_what_she_learned(target_app: str, looks: Any, learned: Any, rehearsal:
     if they_answered is not None and they_answered.answered:
         # Kept beside the record: thousands of positions where a record holds sixty thousand characters.
         remember_beside(_her_record(target_app), _THEY_ANSWERED, they_answered.as_bytes())
+    if endings:
+        from core.agency.what_a_small_ending_comes_to import endings_as_bytes
+
+        remember_beside(_her_record(target_app), _ENDINGS, endings_as_bytes(endings))
     if rehearsal is not None and getattr(rehearsal, "earned", None):
         weights = asdict(rehearsal.weights)
         # How the pieces stand together, and the positions it is learned from, are kept beside the record: thousands of

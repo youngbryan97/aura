@@ -1057,6 +1057,10 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
     from core.agency.what_can_happen_worked_out_apart import worked_out_apart
 
     map_pool = worked_out_apart()
+    # And the endings the game can still come down to, worked out to the end (core/agency/endings_on_their_time.py).
+    from core.agency.endings_on_their_time import EndingsOnTheirTime
+
+    on_their_time = EndingsOnTheirTime(endings if endings is not None else {})
     the_moves: list[str] = prior.played if prior is not None else []
     if prior is not None:
         went_wrong, they_answered = prior.went_wrong, prior.they_answered
@@ -1072,10 +1076,11 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
                                map_pool=map_pool, read_end=read_end, session=session, still_hers=still_hers,
                                screen_back=screen_back, instance=this, goes=goes, paced_s=paced_s,
                                goes_on_after=goes_on_after, against=against, practising=practising,
-                               proof_record=proof_record)
+                               proof_record=proof_record, on_their_time=on_their_time)
     finally:
         # Nothing worked out for this game goes on after it, however it ended.
         map_pool.stop()
+        worked_out = on_their_time.close()
         pool.shutdown(wait=False, cancel_futures=True)
         ponder_pool.shutdown(wait=False, cancel_futures=True)
         room_for_a_look.let_go()
@@ -1088,6 +1093,10 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
                     session.before_input = None
                 session.game.mapping = None
                 session.game.pondering = Pondering()
+    if worked_out:
+        # Named for the log; the endings themselves are for her record (core/skills/screen_pursuit_board_of_pieces.py).
+        came["endings_worked_out"] = sorted(worked_out)
+        came["endings_finished"] = worked_out
     if came.get("ended") == "resume unavailable":
         return came
     # What the game came to is what the plans she made of it came to, from -1 lost to 1 won.
@@ -1313,7 +1322,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 screen_back: Callable[[], Awaitable[bool]] | None = None, instance: str = "",
                 goes: Callable[..., None] | None = None, paced_s: float | None = None,
                 goes_on_after: bool = False, against: float | None = None,
-                practising: bool = False, proof_record: str = "") -> dict[str, Any]:
+                practising: bool = False, proof_record: str = "",
+                on_their_time: Any = None) -> dict[str, Any]:
     from core.agency.searching_by_kind import Found
 
     tell = say or (lambda _line: None)
@@ -1597,6 +1607,10 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             rehearsing.start(pool, game.learned.family())
             _think_on_their_time(game, rehearsing, ponder_pool, thinks_s)
             _work_out_what_they_can_do(game, rehearsing, map_pool, thinks_s)
+            if on_their_time is not None:
+                endings = on_their_time.into(endings)
+                on_their_time.start(lambda: game.learned.family(unseen_go_every_way=True), game.believed,
+                                    began + seconds - monotonic_time())
             if clock is not None and not game.read_this_wait:
                 # Her clock is read, where her count of it may have drifted, while it stands still on their time.
                 game.read_this_wait = True
@@ -1618,6 +1632,9 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             continue
         rehearsing.collect()
         game.pondering.settle()
+        if on_their_time is not None:
+            on_their_time.stop()
+            endings = on_their_time.into(endings)
         # Their time is over: what each side can do stops being worked out, and what it had finished is hers to use.
         # The time it was given was a guess at how long they would take.
         if map_pool is not None:
