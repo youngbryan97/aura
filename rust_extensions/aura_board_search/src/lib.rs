@@ -6804,10 +6804,6 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
         }
         encode(&there) * 2 + if look.sides.is_some() { 1 - turn } else { turn }
     };
-    // From the side to move's view while working: above nought it wins in that many plies less one.
-    // The magnitude also records when a nonzero outcome was established. An open position
-    // and a terminal draw both prevent a forced loss, so they can share zero.
-    let mut value = vec![NEVER_LISTED; room];
     let empty = PosD { cells: vec![], turn: 0, unmoved: vec![], passable: None, count: 0, history: vec![], wary: None,
                        expected: vec![] };
     let mut b = Board::from(g, &empty).expect("an empty board of the family");
@@ -6857,6 +6853,30 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
     let first_allowed: Vec<bool> = (0..squares).map(|first| {
         !images.iter().any(|look| look.sides.is_none() && look.to[first] < first)
     }).collect();
+    // Keep the suffix blocks of admitted prefixes during the solve. A lookup
+    // outside those blocks uses an equivalent occupied placement.
+    let span = room / squares;
+    let mut stored_first = Vec::new();
+    let prefix_index: Vec<_> = first_allowed.iter().enumerate().map(|(first, &allowed)| {
+        allowed.then(|| {
+            let position = stored_first.len() * span;
+            stored_first.push(first);
+            position
+        })
+    }).collect();
+    let stored = |raw: usize| prefix_index[raw / span].map(|start| start + raw % span);
+    let first_frame: Vec<_> = (0..squares).map(|first| images.iter()
+        .filter(|look| look.sides.is_none() && first_allowed[look.to[first]])
+        .min_by_key(|look| look.to[first])).collect();
+    let equivalent = |at: &[usize; PIECES_AT_MOST], turn: usize| {
+        stored(encode(at) * 2 + turn)
+            .or_else(|| first_frame[at[0]].and_then(|look| stored(image(at, turn, look))))
+            .or_else(|| images.iter().find_map(|look| stored(image(at, turn, look))))
+    };
+    // Values are from the side to move's view while working. The magnitude
+    // records the proving pass. An open position and a terminal draw both
+    // prevent a forced loss, so they can share zero.
+    let mut value = vec![NEVER_LISTED; stored_first.len() * span];
     let placements = PlacementRows {
         group_start: &run_start[..n],
         first_allowed: &first_allowed,
@@ -6899,9 +6919,18 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
             }
         };
         // Counted one by one: a situation that is its own image in some looks has fewer of them.
-        for there in std::iter::once(idx).chain(images.iter().map(|look| image(&placement, turn, look))) {
-            listed += (value[there] == NEVER_LISTED) as usize;
-            value[there] = worth;
+        let mut orbit = [0usize; 16];
+        for (slot, there) in orbit.iter_mut().zip(std::iter::once(idx)
+                .chain(images.iter().map(|look| image(&placement, turn, look)))) {
+            *slot = there;
+        }
+        let orbit = &mut orbit[..images.len() + 1];
+        orbit.sort_unstable();
+        listed += 1 + orbit.windows(2).filter(|pair| pair[0] != pair[1]).count();
+        for &there in orbit.iter() {
+            if let Some(index) = stored(there) {
+                value[index] = worth;
+            }
         }
     }
     let evaluate = |slots: &[u32], values: &[i16], pass: u16| {
@@ -6932,7 +6961,11 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
                     let mut c = at;
                     c[i] = to;
                     c[run_start[i]..run_end[i]].sort_unstable();
-                    let cidx = encode(&c) * 2 + (1 - turn);
+                    let Some(cidx) = equivalent(&c, 1 - turn) else {
+                        result.missing += 1;
+                        all_lost = false;
+                        continue;
+                    };
                     let v = values[cidx];
                     // A child must have been forced strictly earlier. A value found in
                     // this pass has magnitude pass + 1 and cannot influence the pass.
@@ -7013,7 +7046,9 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
                     let idx = slot as usize;
                     decode(idx / 2, &mut at);
                     for there in std::iter::once(idx).chain(images.iter().map(|look| image(&at, idx % 2, look))) {
-                        value[there] = worth;
+                        if let Some(index) = stored(there) {
+                            value[index] = worth;
+                        }
                     }
                 }
             }
@@ -7021,18 +7056,35 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
         if !changed && !waiting {
             break;
         }
-        open.retain(|&idx| value[idx as usize] == 0);
+        open.retain(|&idx| value[stored(idx as usize).expect("an admitted placement prefix")] == 0);
     }
     if !complete || missing != 0 {
         return WorkedBack { values: vec![], listed, passes: pass as u32, complete: false, missing };
     }
-    // From the first side's view, as an ending is kept; what no pass settled comes to neither.
-    for idx in 0..room {
-        if value[idx] == NEVER_LISTED {
-            value[idx] = 0;
-        } else if idx % 2 == 1 {
-            value[idx] = -value[idx];
+    // Export the original stable address layout only after all passes settle.
+    // A position absent from the proof and a drawn position are both zero in that layout.
+    if value.len() == room {
+        for (idx, v) in value.iter_mut().enumerate() {
+            *v = if *v == NEVER_LISTED { 0 } else if idx % 2 == 1 { -*v } else { *v };
         }
+    } else {
+        let mut output = vec![0i16; room];
+        for (prefix, chunk) in stored_first.into_iter().zip(value.chunks(span)) {
+            for (suffix, &v) in chunk.iter().enumerate() {
+                if suffix % 65_536 == 0 && started.elapsed().as_secs_f64() > seconds {
+                    return WorkedBack { values: vec![], listed, passes: pass as u32, complete: false, missing };
+                }
+                if v == NEVER_LISTED || v == 0 {
+                    continue;
+                }
+                let idx = prefix * span + suffix;
+                decode(idx / 2, &mut at);
+                for there in std::iter::once(idx).chain(images.iter().map(|look| image(&at, idx % 2, look))) {
+                    output[there] = if there % 2 == 1 { -v } else { v };
+                }
+            }
+        }
+        value = output;
     }
     WorkedBack { values: value, listed, passes: pass as u32, complete, missing }
 }
