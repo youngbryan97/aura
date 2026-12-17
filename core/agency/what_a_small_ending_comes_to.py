@@ -510,22 +510,54 @@ def endings_from_bytes(data: bytes | None) -> dict[tuple, Ending]:
     return endings
 
 
-def endings_worth_working_out(rules: Any) -> list[tuple[Piece, ...]]:
-    """The smallest endings a game at this board can come to that are not already over: each side's royal piece with
-    one piece of any other kind either side began with, beside it. Those of the kinds that reach furthest first, for
-    they are the ones that can force an end."""
-    from core.agency.pieces_by_their_kind import FIRST, SECOND
+ENDING_PRACTICE_MAX_PIECES = 8
+_ENDING_CANDIDATES_PER_TIER = 512
+
+
+def _material_subsets(inventory: Counter[Piece], size: int) -> Iterator[tuple[Piece, ...]]:
+    """Choose from a multiset without visiting permutations of identical pieces."""
+    if size == 0:
+        yield ()
+        return
+    if size > inventory.total():
+        return
+    piece, count = next(iter(inventory.items()))
+    rest = inventory.copy()
+    del rest[piece]
+    for used in range(min(size, count), max(0, size - rest.total()) - 1, -1):
+        for tail in _material_subsets(rest, size - used):
+            yield (piece,) * used + tail
+
+
+def endings_worth_working_out(
+    rules: Any, *, through: int = 3, demand: Counter[tuple[Piece, ...]] | None = None,
+) -> list[tuple[Piece, ...]]:
+    """Build bounded material tiers from the board's declared kinds and actual observations."""
     from core.agency.searching_by_kind import _reached_on_empty
 
-    began = set(rules.start.values())
-    royal = {side: next((kind for owner, kind in sorted(began) if owner == side and rules.royal(kind)), None)
-             for side in (FIRST, SECOND)}
-    if None in royal.values():
-        return []
+    demand = demand or Counter()
     family = rules.family(unseen_go_every_way=True)
-    others = sorted({(side, kind) for side, kind in began if kind != royal[side]},
-                    key=lambda piece: -_reached_on_empty(family, piece[1]))
-    return [tuple(sorted(((FIRST, royal[FIRST]), (SECOND, royal[SECOND]), piece))) for piece in others]
+    began = Counter(rules.start.values())
+    required = Counter({piece: count for piece, count in began.items() if rules.royal(piece[1])})
+    extras = began - required
+    merit = {kind: _reached_on_empty(family, kind) for _, kind in began}
+    ordered = Counter(dict(sorted(extras.items(), key=lambda item: (-merit[item[0][1]], item[0]))))
+    fixed = tuple(required.elements())
+    through = min(through, ENDING_PRACTICE_MAX_PIECES, family.rows * family.columns)
+    tiers = []
+    for size in range(max(2, len(fixed) + 1), through + 1):
+        tier = {
+            tuple(sorted((*fixed, *pieces)))
+            for pieces in itertools.islice(_material_subsets(ordered, size - len(fixed)), _ENDING_CANDIDATES_PER_TIER)
+        }
+        for pieces in demand:
+            if (len(pieces) == size and all(side in (0, 1) and kind in family.kinds for side, kind in pieces)
+                    and required <= Counter(pieces)):
+                tier.add(pieces)
+        tiers.extend(sorted(tier, key=lambda pieces: (
+            -demand[pieces], -sum(merit.get(kind, 0) for _, kind in pieces), pieces,
+        )))
+    return tiers
 
 
 def _as_it_was_worked_out(family: Any, position: Any) -> bool:

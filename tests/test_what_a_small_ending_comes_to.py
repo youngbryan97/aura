@@ -104,11 +104,12 @@ def test_practice_works_one_ending_out_a_round_and_keeps_them_beside_her_record(
                         lambda world, what, payload: stored.__setitem__(what, payload) or True)
     assert practice._work_out_an_ending("A Board", (0, 0)) == 1
     assert practice._work_out_an_ending("A Board", (0, 0)) == 1
-    assert practice._work_out_an_ending("A Board", (0, 0)) == 0, "both endings worth working out are worked out"
+    assert practice._work_out_an_ending("A Board", (0, 0)) == 1
+    assert practice._work_out_an_ending("A Board", (0, 0)) == 0, "all material in this small board is covered"
     kept_beside = endings_from_bytes(stored["worked-to-the-end"])
     # With the ending both lead into, which is then not worked out again for the next that leads there.
     assert set(kept_beside) == {((FIRST, "K"), (FIRST, "Q"), (SECOND, "K")), ((FIRST, "K"), (SECOND, "K"), (SECOND, "Q")),
-                                ((FIRST, "K"), (SECOND, "K"))}
+                                ((FIRST, "K"), (SECOND, "K")), tuple(sorted(start.values()))}
 
 
 def test_an_ending_is_played_from_only_where_it_was_wholly_worked_out_and_as_it_was_worked_out() -> None:
@@ -509,8 +510,8 @@ def test_practice_does_not_mark_a_timed_out_ending_as_covered(monkeypatch) -> No
     monkeypatch.setattr(practice, "_PLAYING", False)
     calls, writes = [], []
 
-    def solve(family, pieces, *, seconds, held, compact):
-        assert compact is True
+    def solve(family, pieces, *, seconds, held, compact, distinct, working_bytes, workers):
+        assert compact is True and distinct is True and working_bytes > 0 and 1 <= workers <= 4
         calls.append(seconds)
         outcome = Ending(pieces, 4, 4, rules_of_the_ending(family, pieces), np.zeros(2 * 16**3, dtype=np.int16),
                          complete=len(calls) > 1)
@@ -544,8 +545,8 @@ def test_timed_out_practice_checkpoints_its_completed_capture_dependencies(monke
     monkeypatch.setattr(practice, "_HELD", {"round_s": 3.0})
     monkeypatch.setattr(practice, "_PLAYING", False)
 
-    def solve(family, pieces, *, seconds, held, compact):
-        assert compact is True
+    def solve(family, pieces, *, seconds, held, compact, distinct, working_bytes, workers):
+        assert compact is True and distinct is True and working_bytes > 0 and 1 <= workers <= 4
         held.setdefault(captures, Ending(captures, 4, 4, rules_of_the_ending(family, captures),
                                          np.zeros(2 * 16**2, dtype=np.int16), complete=True))
         held[pieces] = Ending(pieces, 4, 4, rules_of_the_ending(family, pieces), np.empty(0, dtype=np.int16))
@@ -563,3 +564,39 @@ def test_timed_out_practice_checkpoints_its_completed_capture_dependencies(monke
     assert len(writes) == 2
     assert writes[0] == writes[1]
     assert set(ending_module.endings_from_bytes(writes[0][-1])) == {captures}
+
+
+def test_practice_material_uses_distinct_observations_and_does_not_retry_the_same_gap_first(monkeypatch):
+    import numpy as np
+
+    import core.agency.practising_between_games as practice
+    import core.agency.what_a_small_ending_comes_to as endings
+    from core.agency.what_the_game_showed import WhatTheGameShowed
+
+    start = {(0, 0): (FIRST, "K"), (0, 1): (FIRST, "Q"), (1, 1): (FIRST, "Q"),
+             (3, 3): (SECOND, "K"), (3, 2): (SECOND, "Q")}
+    rules = _learned(4, 4, start)
+    rules.shown = WhatTheGameShowed()
+    seen = Position(cells={key: value for key, value in start.items() if key not in {(0, 1), (1, 1)}}, turn=SECOND)
+    rules.shown.offered(seen, (3, 2), [(3, 1)])
+    rules.shown.offered(seen, (3, 3), [(2, 3)])
+    preferred = endings.the_ending_of(seen)
+    assert rules.shown.ending_demand(through=3) == {preferred: 1}
+    from_game = endings.endings_worth_working_out(rules, through=5, demand=rules.shown.ending_demand(through=5))
+    assert from_game[0] == preferred
+    assert tuple(sorted(start.values())) in from_game
+    assert {len(material) for material in from_game} == {3, 4, 5}
+
+    kept = {"rules": rules}
+    monkeypatch.setattr(practice, "_held", lambda _name, _written: kept)
+    monkeypatch.setattr(practice, "_called_away", lambda: False)
+    calls = []
+
+    def fail_this_budget(family, pieces, **options):
+        calls.append(pieces)
+        return Ending(pieces, 4, 4, rules_of_the_ending(family, pieces), np.empty(0, dtype=np.int16))
+
+    monkeypatch.setattr(endings, "an_ending_worked_out", fail_this_budget)
+    assert practice._work_out_an_ending("A Board", (0, 0)) == 0
+    assert practice._work_out_an_ending("A Board", (0, 0)) == 0
+    assert calls[0] == preferred and calls[1] != preferred

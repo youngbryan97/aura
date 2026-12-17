@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+from collections import Counter
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any
@@ -116,6 +117,18 @@ class WhatTheGameShowed:
     def refused(self, position: Any, move: Any) -> None:
         self.refusals.append({"at": _written(position), "from": list(move.start), "to": list(move.end)})
         del self.refusals[:-KEPT_AT_MOST]
+
+    def ending_demand(self, *, through: int) -> Counter:
+        """Count distinct observed placements rather than attempts to pick up a piece."""
+        placements = {}
+        for answer in (*self.offers, *self.refusals):
+            try:
+                position = _read(answer["at"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if 2 <= len(position.cells) <= through:
+                placements[tuple(sorted(position.cells.items())), position.turn] = tuple(sorted(position.cells.values()))
+        return Counter(placements.values())
 
     def checked(self, family: Any, also_held_by: Any = None) -> Checked:
         """Her rules, as ``family``, against every answer kept. An offer is read as the act it stands for before it is

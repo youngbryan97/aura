@@ -755,13 +755,20 @@ def _look_again_some(name: str, written: tuple[int, int]) -> int:
 
 def _work_out_an_ending(name: str, written: tuple[int, int]) -> int:
     """A round of working one small ending of the board kept as ``name`` out to the end, under the rules she holds
-    for its kinds (core/agency/what_a_small_ending_comes_to.py): the first of those worth working out that she has not
-    worked out under those rules. How many were worked out. Blocks; run it in a thread."""
+    for its kinds (core/agency/what_a_small_ending_comes_to.py). Start with small material and advance as coverage grows.
+    Prefer observed demand within each tier and let other candidates proceed after a budget failure.
+    How many were worked out. Blocks; run it in a thread."""
+    from collections import Counter
+
+    from core.agency.playing_pieces_by_kind import _position_from_place
     from core.agency.what_a_small_ending_comes_to import (
+        ENDING_PRACTICE_MAX_PIECES,
         _stands,
         an_ending_worked_out,
         endings_as_bytes,
         endings_worth_working_out,
+        rules_of_the_ending,
+        the_ending_of,
     )
     from core.runtime.what_she_learned import remember_beside
     from core.skills.screen_pursuit_board_of_pieces import _ENDINGS
@@ -778,22 +785,44 @@ def _work_out_an_ending(name: str, written: tuple[int, int]) -> int:
                 and remember_beside(name, _ENDINGS, endings_as_bytes(endings))):
             kept.pop("endings_pending_save", None)
 
-    for pieces in endings_worth_working_out(rules):
-        if _stands(endings.get(pieces), family) is not None:
-            continue
+    completed = {pieces for pieces, ending in endings.items() if _stands(ending, family) is not None}
+    base_tier = max(3, 1 + sum(rules.royal(kind) for _, kind in rules.start.values()))
+    through = min(ENDING_PRACTICE_MAX_PIECES, 1 + max(map(len, completed), default=base_tier - 1))
+    shown = getattr(rules, "shown", None)
+    demand = shown.ending_demand(through=through) if shown is not None else Counter()
+    search_gaps = getattr(kept.get("rehearsal"), "shown_wrong", None)
+    if search_gaps is not None:
+        for place in search_gaps.waiting:
+            position = _position_from_place(place, rules.start)
+            if position is not None and len(position.cells) <= through:
+                demand[the_ending_of(position)] += 1
+    candidates = [pieces for pieces in endings_worth_working_out(rules, through=through, demand=demand)
+                  if pieces not in completed]
+    if candidates and not _called_away():
+        attempts = kept.setdefault("ending_attempts", {})
+        scoped = {pieces: (pieces, rules_of_the_ending(family, pieces)) for pieces in candidates}
+        pieces = min(candidates, key=lambda material: (attempts.get(scoped[material], 0), len(material)))
         began = time.monotonic()
         budget = float(_HELD.get("round_s") or 120.0)
         before = dict(endings)
-        ending = an_ending_worked_out(family, pieces, seconds=budget, held=endings, compact=True)
-        changed = any(saved.complete and saved is not before.get(material) for material, saved in endings.items())
-        if changed:
-            kept["endings_pending_save"] = True
-        keep_completed_endings()
-        if not ending.complete:
+        room = 256 * 1024**2 - sum(saved.values.nbytes for saved in endings.values() if saved.complete)
+        if room > 0:
+            ending = an_ending_worked_out(family, pieces, seconds=budget, held=endings, compact=True,
+                                         distinct=True, working_bytes=room, workers=min(4, _cores_to_practise_with()))
+            changed = any(saved.complete and saved is not before.get(material) for material, saved in endings.items())
+            if changed:
+                kept["endings_pending_save"] = True
+            keep_completed_endings()
+            if ending.complete:
+                attempts.pop(scoped[pieces], None)
+                logger.info("worked out the ending %s of %s between games in %.0f s", pieces, name, time.monotonic() - began)
+                return 1
+            attempts[scoped[pieces]] = attempts.get(scoped[pieces], 0) + 1
+            # The number kept tracks pending attempts, not any claim about these outcomes.
+            if len(attempts) > 2048:
+                del attempts[next(iter(attempts))]
             logger.info("ending %s of %s is still open after %.0f s", pieces, name, time.monotonic() - began)
             return 0
-        logger.info("worked out the ending %s of %s between games in %.0f s", pieces, name, time.monotonic() - began)
-        return 1
     keep_completed_endings()
     return 0
 
