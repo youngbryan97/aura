@@ -738,8 +738,12 @@ async def test_task_chain_discovers_a_registered_calculation_from_the_observatio
     path = tmp_path / "measurements.txt"
     path.write_text("5\n19\n21\n", encoding="utf-8")
     reads = []
+    searches = []
 
     async def dispatch(name, arguments, **_context):
+        if name == "web_search":
+            searches.append(arguments["query"])
+            return {"ok": True, "verified": True, "summary": "Atmospheric measurements were recorded."}
         assert name == file_skill.name and arguments["action"] == "read"
         reads.append(arguments["path"])
         return await file_skill.execute(arguments)
@@ -784,18 +788,20 @@ async def test_task_chain_discovers_a_registered_calculation_from_the_observatio
         assert [step.tool for step in plan.steps] == ["web_search", "read_file", "count_file"]
         assert plan.steps[-1].depends_on == ["independent_s1"]
         assert plan.steps[-1].result_bindings == {"source": ResultBinding("independent_s1", "file_text")}
-        return
     if case == "ambiguous_sources":
         goal = f"Read {path}. Read {tmp_path / 'other.txt'}. Then count the result."
     result = await engine.execute_goal(goal)
 
-    assert result.succeeded is (case == "matching")
+    assert result.succeeded is (case in {"matching", "independent_sources"})
     if case == "ambiguous":
         assert not reads
         assert "More than one calculation" in result.summary
     elif case == "matching":
         assert reads == [str(path)]
         assert "Counted 3 entries." in result.summary
+    elif case == "independent_sources":
+        assert reads == [str(path)] and searches == ["atmospheric measurements"]
+        assert "Atmospheric measurements were recorded" in result.summary and "Counted 3 entries." in result.summary
     elif case == "ambiguous_sources":
         assert not reads
         assert "no unique compatible output" in result.summary
@@ -1272,6 +1278,18 @@ async def test_task_engine_reports_the_recorded_completion():
     assert result.summary.startswith("Verified 1/1 steps toward")
     assert "Remembered" in result.summary
     llm.think.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_task_engine_reports_each_independent_verified_result():
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    steps = [TaskStep(str(index), "Read the requested source", "read_file", {}, "observed",
+                      status=StepStatus.SUCCEEDED, verified=True, raw_result=f"Observation {index}.")
+             for index in range(5)]
+    plan = TaskPlan("multiple-observations", "Read the sources.", steps, "trace")
+    result = await engine._synthesize_result(plan, duration=0)
+    assert result.succeeded
+    assert all(step.raw_result in result.summary for step in steps)
 
 
 @pytest.mark.asyncio

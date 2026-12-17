@@ -2451,7 +2451,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         if verified_steps:
             consumed = {binding.source_step for step in verified_steps for binding in step.result_bindings.values()}
             delivered = [step for step in verified_steps if step.step_id not in consumed or step.result_bindings]
-            detail = " ".join(str(step.result_summary or step.raw_result)[:200] for step in delivered[-3:])
+            detail = "\n".join(str(step.result_summary or step.raw_result)[:200] for step in delivered)
             summary = f"{summary} {detail}"
         if plan.status != "succeeded":
             reason = lost_dependency or next((step.error for step in plan.steps if step.error), None)
