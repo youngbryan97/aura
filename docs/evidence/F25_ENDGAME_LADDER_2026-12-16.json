@@ -1,5 +1,41 @@
 {
   "bishop_knight_against_king": {
+    "capture_array_sha256": {
+      "BKvK": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58",
+      "KNvK": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58",
+      "KvK": "4fe7b59af6de3b665b67788cc2f99892ab827efae3a467342b3bb4e3bc8e5bfe"
+    },
+    "distance_review": [
+      {
+        "edges": 272993672,
+        "material": "BKNvK",
+        "missing": 0,
+        "positions": 24536088,
+        "wrong": 0
+      },
+      {
+        "edges": 3969168,
+        "material": "BKvK",
+        "missing": 0,
+        "positions": 417228,
+        "wrong": 0
+      },
+      {
+        "edges": 3543432,
+        "material": "KNvK",
+        "missing": 0,
+        "positions": 429440,
+        "wrong": 0
+      },
+      {
+        "edges": 44352,
+        "material": "KvK",
+        "missing": 0,
+        "positions": 7224,
+        "wrong": 0
+      }
+    ],
+    "distance_review_seconds": 12.39,
     "draws": 2525736,
     "outcome_review": {
       "compared": 24536088,
@@ -93,6 +129,7 @@
     "rebuilt_four_piece_seconds": 162.833,
     "reference_release": "https://github.com/jdart1/Fathom/tree/c9c6fef0dddc05d2e242c183acf5833149ab676d",
     "source_sha256": {
+      "check_board_family.c": "0abfb2e9b31bc3176855aae2d494b596aeab777cb75b05ff76f99fa521612054",
       "check_distances.c": "abb9b72e5c43e98bcbc825c2db6b3eb646abe96ec746e1024f7a472453d4c9b9",
       "compare_four.c": "49cd96cc5abd48383e7178484b254c18c2496639b56c64058a13aee9b157fc9b"
     },
@@ -101,6 +138,184 @@
       "KQvKR": "8d2b393f2dcae43cde03a6519333efb042d516df75c12ee57c74e147f6ae2e97",
       "KvKR": "1203dc4dababc269a0f1afde8abeacb519f547388d61b6e558bd6c0a78590175"
     }
+  },
+  "five_piece_five_by_five": {
+    "arrays": [
+      {
+        "material": "KRRvK",
+        "rules": "64ead867c1cfa69e",
+        "sha256": "53d7077ef39f2c8d375e84f6844db16415766c09e506cd635d785d9b06502ffb",
+        "slots": 781250
+      },
+      {
+        "material": "KRRvKN",
+        "rules": "de0307b6910e62ee",
+        "sha256": "2f2303704b5da8c656b1f1ae3fd7aa18c2aad42a911210bce705bf05f04e2836",
+        "slots": 19531250
+      },
+      {
+        "material": "KRvK",
+        "rules": "64ead867c1cfa69e",
+        "sha256": "c92931c76013c61ae5bbc12f1dfb41c6edb460039c9140e8447e555d8a7277fa",
+        "slots": 31250
+      },
+      {
+        "material": "KRvKN",
+        "rules": "de0307b6910e62ee",
+        "sha256": "4104431a01748871da4fc9a301de8c473ad771aca777563ec0158fea58f4b390",
+        "slots": 781250
+      },
+      {
+        "material": "KvK",
+        "rules": "b971bb83fbccebcb",
+        "sha256": "3debe114d12fa2726ed5d9e4668db3791241297d3a2bb3a00a130f5a9c607cdc",
+        "slots": 1250
+      },
+      {
+        "material": "KvKN",
+        "rules": "012dc6a8e0c458fd",
+        "sha256": "bec6f8a2c6f6f6e7ba35479aa867e6efaaaa5eedea8bf543b45d5a6c3a095809",
+        "slots": 31250
+      }
+    ],
+    "complete": true,
+    "distance_review": [
+      {
+        "edges": 4320,
+        "material": "KvK",
+        "missing": 0,
+        "positions": 912,
+        "wrong": 0
+      },
+      {
+        "edges": 113952,
+        "material": "KvKN",
+        "missing": 0,
+        "positions": 19376,
+        "wrong": 0
+      },
+      {
+        "edges": 117096,
+        "material": "KRvK",
+        "missing": 0,
+        "positions": 17528,
+        "wrong": 0
+      },
+      {
+        "edges": 2657832,
+        "material": "KRvKN",
+        "missing": 0,
+        "positions": 353768,
+        "wrong": 0
+      },
+      {
+        "edges": 1138280,
+        "material": "KRRvK",
+        "missing": 0,
+        "positions": 166348,
+        "wrong": 0
+      },
+      {
+        "edges": 24178632,
+        "material": "KRRvKN",
+        "missing": 0,
+        "positions": 3176596,
+        "wrong": 0
+      }
+    ],
+    "distance_review_seconds": 3.66,
+    "peak_rss_bytes": 149258240,
+    "scope": "5x5 board, castling and en passant cleared, initial clock zero and empty history",
+    "wall_s": 11.132
+  },
+  "five_piece_six_by_six": {
+    "arrays": [
+      {
+        "material": "KRRvK",
+        "rules": "caf0cde6b1dcf833",
+        "sha256": "d37c700dd8c005b4aeb28da7015ead89c8ff1456deb5283a0cb4f378e9400057",
+        "slots": 3359232
+      },
+      {
+        "material": "KRRvKN",
+        "rules": "f9bbd058eecf4dcf",
+        "sha256": "03d9b0f19d3019b226e5573e44900cde4b45243bd38cc278c968927d0d864210",
+        "slots": 120932352
+      },
+      {
+        "material": "KRvK",
+        "rules": "caf0cde6b1dcf833",
+        "sha256": "72af1d8798ed86087ed0366856df4bc897d7b1aae1b7022cc9f975d28dbc7ca8",
+        "slots": 93312
+      },
+      {
+        "material": "KRvKN",
+        "rules": "f9bbd058eecf4dcf",
+        "sha256": "ed8789c0c84f74a1abb230a22a4c87ac5f3519fa0ee5464b8227529484d77732",
+        "slots": 3359232
+      },
+      {
+        "material": "KvK",
+        "rules": "14d1a29f49698eac",
+        "sha256": "523862a510945f2c2fd57aab7df19831a15603bd4a0d99c2515a79a90b3813f9",
+        "slots": 2592
+      },
+      {
+        "material": "KvKN",
+        "rules": "704900f66a18214e",
+        "sha256": "99e4d7fc0f538f4f8f317e3c8a3677f03e25664023ee27b16116a545ab78a77b",
+        "slots": 93312
+      }
+    ],
+    "complete": true,
+    "distance_review": [
+      {
+        "edges": 11200,
+        "material": "KvK",
+        "missing": 0,
+        "positions": 2080,
+        "wrong": 0
+      },
+      {
+        "edges": 458248,
+        "material": "KvKN",
+        "missing": 0,
+        "positions": 66352,
+        "wrong": 0
+      },
+      {
+        "edges": 507776,
+        "material": "KRvK",
+        "missing": 0,
+        "positions": 60800,
+        "wrong": 0
+      },
+      {
+        "edges": 17718952,
+        "material": "KRvKN",
+        "missing": 0,
+        "positions": 1875136,
+        "wrong": 0
+      },
+      {
+        "edges": 8282112,
+        "material": "KRRvK",
+        "missing": 0,
+        "positions": 882360,
+        "wrong": 0
+      },
+      {
+        "edges": 270892096,
+        "material": "KRRvKN",
+        "missing": 0,
+        "positions": 26251752,
+        "wrong": 0
+      }
+    ],
+    "distance_review_seconds": 21.49,
+    "peak_rss_bytes": 628899840,
+    "scope": "6x6 board, castling and en passant cleared, initial clock zero and empty history",
+    "wall_s": 115.587
   },
   "independent_reference": {
     "files_sha256": {
@@ -339,6 +554,34 @@
     ]
   },
   "schema": "aura.endgame_ladder_audit.v1",
+  "single_array_working_pass": {
+    "build_seconds": 246.964,
+    "compared": 58902,
+    "comparison": "sampled_addresses",
+    "complete": true,
+    "counterexamples": [],
+    "material": "KQvKR",
+    "packed_value_bytes": 7980114,
+    "peak_rss_bytes": 307232768,
+    "placement_slots": 33554432,
+    "raw_value_bytes": 67108864,
+    "reference_cursed": 0,
+    "reference_sha256": {
+      "KBvK.rtbw": "bc0d8ab3560de9038460f0e8f61e3b7efd3e3d0327d19ae0387c0da7ddeb244d",
+      "KNvK.rtbw": "9d3518b12df3d2006441df758bce31e961346e70a11920aaad75c647003bb6e7",
+      "KPvK.rtbw": "02fd2bdcd92821c869458f019f63524def1c9e7a2862ca8d2b16dc7712b16183",
+      "KQvK.rtbw": "517667dff787162dbb1ed9d5d6484d30ee854e686ee0675c08d99ecf045d2d50",
+      "KQvKR.rtbw": "8cdbe3c8e098037875de5854c656f8afeadb8327c85b5b7b1cac81719afd3e2c",
+      "KRvK.rtbw": "386fbde73308e49a4207836922c68b30b664e83c5a37f7fa37305a15cd16f2f1"
+    },
+    "rules": "20083336b554628b",
+    "sample_seed": 937,
+    "samples_requested": 100000,
+    "scope": "board placements with cleared castling and en passant rights, zero clock and empty history",
+    "values_sha256": "8d2b393f2dcae43cde03a6519333efb042d516df75c12ee57c74e147f6ae2e97",
+    "verification_seconds": 4.308,
+    "wrong": 0
+  },
   "solver_budgets_seconds": {
     "candidate": [
       45,

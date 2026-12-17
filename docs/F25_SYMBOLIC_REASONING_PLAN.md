@@ -3878,14 +3878,46 @@ path to the outcome program. This class finished in 347.393 seconds with
 24,536,088 legal placements and sides to move matched Fathom, with no
 missing probes or cursed results. Aura's array gave 22,010,352 White wins
 and 2,525,736 draws. The longest computed mate was 66 plies. This second
-reference check verifies outcome signs. The reported mate distances
-come from Aura's array.
+reference check verifies outcome signs. A separate recurrence check then
+verified every distance across 272,993,672 moves in the four-piece class
+and 7,556,952 moves in its capture closure, with zero missing or wrong
+edges.
+
+The same solver finished a five-piece class on a 5×5 board in 11.132
+seconds using 149 MB peak process RSS. The independent C checker
+verified all 3,176,596 legal placements and 24,178,632 legal moves for
+king and two rooks against king and knight, plus every capture subsidiary.
+There were zero missing or wrong edges. The C checker uses Fathom's legal
+move generator on the stated rectangle, excluding moves outside it.
+On a 6×6 board the same material finished in 115.587 seconds using
+629 MB peak process RSS. The checker verified all 26,251,752 legal
+placements and 270,892,096 moves, plus the capture subsidiaries. It found
+zero missing or wrong edges.
+
+Run the checker as `check_board_family SYZYGY_DIR WIDTH HEIGHT MATERIAL ARRAY ...`
+with one material and array pair for the main class and for each class in
+its capture closure. The material string spells each side's pieces in
+address order. For example, bishop, king and knight against king is
+`BKNvK`. Arrays use little-endian signed 16-bit values on the host used
+for these runs.
 
 The full-space target includes all reachable positions under the full rules
 and all history distinctions that can change the result. A checked
 strategy must lift to legal moves in those positions. Exactness here
 covers the stated endgame classes and move-rights scope. Full initial-position
-chess, five-piece scaling and general history-aware play remain open.
+chess, full-size five-piece scaling and all-position history-aware play
+remain open.
+
+The native `finite history game` worker includes an exact move clock and
+an occurrence count for each still-relevant position. The supplied rule
+set can define when a side may elect a draw, when announcing a move can
+qualify for a claim, and when a draw is automatic. Clock and repetition
+resets are separate transition properties. A supplied terminal result has
+priority after a move. A state budget leaves any incomplete traversal
+explicitly unresolved. The owner-chat regression delivered the checked
+draw claim through a native problem attachment. The same result also
+passed as supporting evidence for a practical question. This proof covers
+the histories reachable in the supplied transition graph.
 
 The shared [product-game backend](../core/cognition/finite_product_game.py)
 takes a checked finite game and declares how each action transforms
