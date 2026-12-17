@@ -339,16 +339,19 @@ def test_where_one_waits_the_rest_go_on_and_where_all_do_she_can_set_out_on_anot
     assert _offered(ledger, doers) == [f"objective:{objectives.all_standing(ledger)[2].project_id}:MS-0"]
 
 
-def test_while_one_is_measured_she_sets_out_on_no_other(ledger, monkeypatch):
+def test_while_one_waits_on_what_it_is_measured_by_she_may_set_out_on_another(ledger, monkeypatch):
+    """Of another act only (bettering_herself.being_bettered). Until 17 December 2026 she set out on none while one was
+    measured, and one waited from the 13th for outcomes of an act that came about three times a day."""
     from core.agency import bettering_herself as bettering
 
     monkeypatch.setattr(bettering, "settled", lambda *_how: "")
-    _another(ledger, "fewer slips", measured={"key": "slips", "least": 3}, kind="measured")
+    _another(ledger, "fewer slips", measured={"key": "slips", "of": "carry_on", "least": 3}, kind="measured")
     doers, _ = _doers({}, {})
-    assert _offered(ledger, doers) == [], "its step waits for what is to come, and another would come in what it is measured by"
+    assert _offered(ledger, doers) == ["objective:new"], "its step waits for what is to come"
+    assert bettering.being_bettered(ledger) == {"carry_on"}
     for project in objectives.all_standing(ledger):
         ledger.transition(project.project_id, Lifecycle.ABANDONED, reason="over")
-    assert _offered(ledger, doers) == ["objective:new"]
+    assert _offered(ledger, doers) == ["objective:new"] and bettering.being_bettered(ledger) == set()
 
 
 @pytest.mark.parametrize("ends", [True, False])

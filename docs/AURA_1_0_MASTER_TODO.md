@@ -10057,6 +10057,18 @@ needs her 27B free (her app down, or her app's own influence trials).
     drives name: 66 since 7 December, from closure (29), her goal engine's own pursuit (15), her drives (14) and
     continuity (8), each put down with nothing done. Left: an objective worked across two days, which her own time does
     not yet choose to do.
+  - 17 December, early. Why her own time chose no objective after 13 December: the one she set out on at 08:06 that day
+    is to better how often going on with what people ask gets somewhere, and its first step waits for 33 fresh outcomes
+    of that act, which comes about three times a day. That step is no act, so nothing of it is offered, and while any
+    objective that is measured stood she could set out on no other. In her 400 choices of 12 to 16 December an
+    objective was offered 8 times, all before 08:06 on the 13th. Now one stands for each act, or way of failing, and
+    she may set out on one of another act while the rest wait (`bettering_herself.being_bettered`). A change made for
+    one comes in what another is measured by, as every change others make to her source already does, and what is said
+    of each is still only that it is better since her change. Replayed on her record of 17 December at 00:14, two acts
+    are open to her beside it: finding out, which came to nothing 184 times of 196 and can be measured afresh in about
+    1.6 days, and practising, 18 of 22 and about 1.7 days; the one that waits needs 8.6 days more. Which she takes is
+    her whole mind's choice (`tests/test_she_sets_out_to_better_what_she_measured.py`). Left: seen live, an objective
+    of hers worked across two days.
 
 - [ ] F23 One mind across everything she does. Added 29 November: Bryan passed on a review of her code by ChatGPT, in 42
     points, and asked for as much of it as holds up. It read 8e155e00b and says it did not look at everything. Its

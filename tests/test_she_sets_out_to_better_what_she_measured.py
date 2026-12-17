@@ -114,7 +114,10 @@ def test_it_is_measured_afresh_changed_to_the_next_cause_and_done_by_what_is_mea
     fresh, _ = _as_settled(ledger)
     her.choices += _choices("carry_on", [True] * (fresh - 1), start=her.now + 1.0)
     assert fresh > 10 and _options(her, ledger) == [] and her.worked == []
-    assert _offered(her, ledger) == [], "another would come in what this one is measured by"
+    # While it waits she may set out on another, of another act: here there is none.
+    (another,) = _offered(her, ledger)
+    assert another.id == "objective:new" and asyncio.run(another.does()).declined
+    assert len(objectives.all_standing(ledger)) == 1
     her.choices += _choices("carry_on", [False], start=her.now + fresh)
     her.now += 1000.0
     _take(her, ledger)
@@ -169,6 +172,34 @@ def test_it_is_measured_afresh_changed_to_the_next_cause_and_done_by_what_is_mea
     assert said.startswith("Since commit def5678, it is measured") and f"0 of the {tries} since" in said
     # Others change her code too, so what it does not say is that hers is why.
     assert "whether hers is why was not tested" in said
+
+
+def test_while_one_waits_to_be_measured_she_sets_out_on_another_act_and_never_on_the_same_one(her, monkeypatch):
+    """LIVE 13 to 17 December 2026 an objective waited for 33 fresh outcomes of an act that came about three times a day,
+    and while it did she could set out on nothing else."""
+    her.choices += _choices("find_out", [True] * 17 + [False] * 2 + [True, False, True, False], start=100.0)
+    ledger = _set_out(her, monkeypatch, "Mend what it could be.", afresh=False)
+    (first,) = objectives.all_standing(ledger)
+    (another,) = _offered(her, ledger)
+    assert another.id == "objective:new", "it waits on what it is measured by, so she may set out on another"
+    assert asyncio.run(another.does()).got == 1.0
+    acts = sorted(project.measured["of"] for project in objectives.all_standing(ledger))
+    assert acts == ["carry_on", "find_out"] and first.measured["of"] in acts
+    assert better.being_bettered(ledger) == set(acts)
+
+    # Both wait now. Setting out is still offered, and comes to nothing: each act she falls short in has one.
+    (again,) = _offered(her, ledger)
+    came = asyncio.run(again.does())
+    assert came.declined and "already stands" in came.what
+    assert len(objectives.all_standing(ledger)) == 2
+
+    # Once one is ended, its act is open to her again.
+    ledger.abandon(first.project_id, reason="a test")
+    assert better.being_bettered(ledger) == set(acts) - {first.measured["of"]}
+
+
+def test_what_stands_for_an_act_is_what_her_objectives_pursue():
+    assert {better.Lifecycle.APPROVED, better.Lifecycle.ACTIVE, better.Lifecycle.BLOCKED} == set(objectives.STANDING)
 
 
 def test_where_it_is_not_so_when_measured_afresh_nothing_is_changed_and_nothing_is_held_against_what_chose_it(her, monkeypatch):

@@ -40,7 +40,6 @@ import hashlib
 import json
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
 
 from core.agency.her_inquiries import LET_GO_AFTER
 from core.agency.her_own_time import HerOwnTime
@@ -241,8 +240,7 @@ async def see_whether_it_is_so(project_id: str, *, ledger: ProjectLedger | None 
 
 async def objectives_of_hers(hers: HerOwnTime, doers: Doers, *, ledger: ProjectLedger | None = None) -> list[Option]:
     """What she could do of all she set out to do: the next steps of each, seeing to one that may not be worth going on
-    with, or seeing whether one is done; and where there is nothing she can do of any now, and none is being measured,
-    setting out on another.
+    with, or seeing whether one is done; and where there is nothing she can do of any now, setting out on another.
 
     There was one at a time until 30 November 2026. One that waits, for Bryan's word or for what it is measured by to come,
     can wait for weeks, and she could set out on nothing else. How many there are has no bound of its own: one more is set
@@ -260,8 +258,9 @@ async def objectives_of_hers(hers: HerOwnTime, doers: Doers, *, ledger: ProjectL
                     continue
                 project = now
         out += await _of_one(project, doers, ledger)
-    # One at a time is measured. Another's change would come in what this one is measured by, and it could be the same one.
-    if out or any(project.measured for project in all_standing(ledger)):
+    # One that waits on what it is measured by may wait for days. Another is set out on only of an act none of these is
+    # measured by (bettering_herself.being_bettered); its change comes in what they are measured by as others' do.
+    if out:
         return out
     ended, going = _ended(ledger), len(all_standing(ledger))
     done = sum(p.lifecycle == Lifecycle.COMPLETED and bool(p.completion_checks) for p in ended)

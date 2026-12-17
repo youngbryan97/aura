@@ -19,6 +19,10 @@ build that". What she could better, the steps to it, and whether it is better ar
   With no cause left it is ended, and why is said. Every cause tried shares one chance of being wrong.
 - Her code is changed by others as well while she waits. So what is said is that it is better since her change, which
   is what was measured, and not that her change made it so.
+- One objective stands for each act, or way of failing, at a time: two set out on the same one would each be judged by
+  what the other changed. One of another act may be set out on while one waits on what it is measured by. LIVE 13 to 17
+  December 2026 an objective waited for 33 fresh outcomes of an act that came about three times a day, and while it
+  did she could set out on nothing else.
 
 What she sets out on becomes goals, and goals become commits that anybody can read. So a cause is named by the kind of
 thing it is, as her own code names it, and nothing of what anybody asked or said is in it.
@@ -37,7 +41,14 @@ from statistics import median
 from typing import Any
 
 from core.agency.her_inquiries import LET_GO_AFTER
-from core.agency.projects import CriterionCheck, Lifecycle, Milestone, Project, ProjectChanged, ProjectLedger
+from core.agency.projects import (
+    CriterionCheck,
+    Lifecycle,
+    Milestone,
+    Project,
+    ProjectChanged,
+    ProjectLedger,
+)
 from core.agency.what_she_does_next import CameOf
 from core.agency.where_she_falls_short import (
     ACT,
@@ -227,6 +238,13 @@ async def _which(found: Sequence[Shortfall], ledger: ProjectLedger) -> tuple[Sho
                 next((one for one in found if one.key in heard.standing), None)), heard
 
 
+def being_bettered(ledger: ProjectLedger) -> set[str]:
+    """The acts, and ways of failing, that an objective she has set out on and not ended is measured by."""
+    standing = (Lifecycle.APPROVED, Lifecycle.ACTIVE, Lifecycle.BLOCKED)
+    return {str(project.measured["of"]) for project in ledger.all()
+            if project.lifecycle in standing and (project.measured or {}).get("of")}
+
+
 def _heard_as_kept(heard: Any) -> dict[str, Any]:
     return {"id": heard.asked.id, "key": heard.asked.key, "options": list(heard.asked.options),
             "answers": [{"faculty": one.faculty, "favours": dict(one.favours), "rules_out": sorted(one.rules_out),
@@ -288,6 +306,10 @@ async def set_out_to_better(hers: Any, ledger: ProjectLedger) -> CameOf | None:
     found = await asyncio.to_thread(what_she_could_better, hers)
     if not found:
         return None
+    bettering = await asyncio.to_thread(being_bettered, ledger)
+    found = [one for one in found if one.of not in bettering]
+    if not found:
+        return CameOf(got=0.0, declined=True, what="an objective of hers already stands for each act she falls short in")
     chosen, heard = await _which(found, ledger)
     if chosen is None:
         return CameOf(got=0.0, declined=True, what="each of what she falls short in was ruled out, so she set out on none of them")
