@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Awaitable, Callable
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from core.runtime.errors import record_degradation
 
@@ -139,7 +140,7 @@ class ProactiveAgency:
                 timing_ok=self._timing_ok,
                 replan=self._replanner(goal, planner, plan),
             )
-            if getattr(outcome, "completed", False):
+            if getattr(outcome, "verified", False) is True and getattr(outcome, "completed", False) is True:
                 self._completed += 1
                 logger.info("[Proactive] autonomously completed goal: %s", goal[:60])
             elif getattr(outcome, "deferred", False):

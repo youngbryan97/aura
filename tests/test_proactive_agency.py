@@ -57,10 +57,22 @@ async def test_default_pursuit_defers_while_local_investigation_is_open(monkeypa
 
 @pytest.mark.asyncio
 async def test_pursues_goal_when_planner_registered():
-    pa = ProactiveAgency(pursuit=_engine(), planner=_planner)
+    async def checked_plan(goal):
+        return [Step(goal, _noop, verify="observed_result")]
+
+    pa = ProactiveAgency(pursuit=_engine(), planner=checked_plan)
     out = await pa.pursue_goal("research the Knicks")
-    assert out is not None and out.completed
+    assert out is not None and out.completed and out.verified
     assert pa.status()["completed"] == 1
+
+
+@pytest.mark.asyncio
+async def test_unverified_goal_does_not_count_as_completed():
+    agency = ProactiveAgency(pursuit=_engine(), planner=_planner)
+    out = await agency.pursue_goal("inspect the result")
+    assert out is not None and out.completed and not out.verified
+    assert "verification open" in out.reason
+    assert agency.status()["completed"] == 0
 
 
 @pytest.mark.asyncio

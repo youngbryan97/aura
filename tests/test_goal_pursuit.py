@@ -116,6 +116,30 @@ async def test_follow_through_replans_after_stall():
 
 
 @pytest.mark.asyncio
+async def test_implicit_plan_can_recover_without_language_generation(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    original = Step("observe", _noop, verify="unavailable", max_retries=0)
+    alternate = Step("observe another way", _noop, verify="found")
+    planner = SimpleNamespace(plan=AsyncMock(return_value=[original]))
+    monkeypatch.setattr("core.agency.goal_planner.get_goal_planner", lambda: planner)
+
+    def replanner(goal, plan, *, think):
+        assert think is None and plan == [original]
+
+        async def revise(receipt):
+            assert not receipt.completed and receipt.steps[-1].name == original.name
+            return [alternate]
+
+        return revise
+
+    monkeypatch.setattr("core.agency.replanning.replanner", replanner)
+    engine = _engine(_Verifier({"unavailable": [False], "found": [True]}), max_replans=1)
+    outcome = await engine.pursue("observe a missing result")
+    assert outcome.completed and outcome.verified and outcome.attempts == 2
+
+
+@pytest.mark.asyncio
 async def test_repair_keeps_the_proved_prefix_without_dispatching_it_again():
     effects = []
 

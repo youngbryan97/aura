@@ -20,12 +20,20 @@ from __future__ import annotations
 
 import inspect
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 from core.agency.parallel_executor import ParallelExecutor, ParallelTask, SwarmReceipt
 from core.runtime.errors import record_degradation
-from core.skills.fluid_executor import STOPPED_BY_THEM, WAITING_FOR_ADMISSION, ExecutionReceipt, FluidExecutor, Step, StepResult
+from core.skills.fluid_executor import (
+    STOPPED_BY_THEM,
+    WAITING_FOR_ADMISSION,
+    ExecutionReceipt,
+    FluidExecutor,
+    Step,
+    StepResult,
+)
 
 logger = logging.getLogger("Aura.GoalPursuit")
 
@@ -123,7 +131,7 @@ class GoalPursuitEngine:
             plan = await get_goal_planner().plan(goal, avoid=("desktop", "reach"))
             if not plan:
                 return PursuitOutcome(goal=goal, completed=False, reason="no plan could be built")
-        elif replan is None and not parallel:
+        if replan is None and not parallel and self.max_replans:
             replan = self._repairer(goal, plan, think=think)
 
         outcome = PursuitOutcome(goal=goal, completed=False)
@@ -161,8 +169,8 @@ class GoalPursuitEngine:
                 outcome.completed = True
                 checked = receipt.tasks if isinstance(receipt, SwarmReceipt) else [receipt]
                 outcome.verified = bool(checked) and all(item.verification_complete for item in checked)
-                outcome.reason = "goal completed"
-                logger.info("[Pursuit] '%s' completed in %d attempt(s).", goal, attempt)
+                outcome.reason = "goal verified" if outcome.verified else "the plan finished with goal verification open"
+                logger.info("[Pursuit] '%s' after %d attempt(s): %s", goal, attempt, outcome.reason)
                 return outcome
 
             pending = receipt.tasks if isinstance(receipt, SwarmReceipt) else [receipt]
@@ -221,13 +229,7 @@ class GoalPursuitEngine:
     def _repairer(goal: str, plan: list[Any], *, think: Any) -> Callable[[Any], Any]:
         from core.agency.replanning import replanner
 
-        return replanner(goal, plan, think=think or _her_reasoning())
-
-
-def _her_reasoning() -> Any:
-    from core.agency.her_reasoning import her_reasoning
-
-    return her_reasoning()
+        return replanner(goal, plan, think=think)
 
 
 _instance: GoalPursuitEngine | None = None
