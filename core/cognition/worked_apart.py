@@ -827,6 +827,27 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
     return asked, answer, method, receipt
 
 
+def _grounded_finite_trace(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.grounded_finite_trace import GroundedFiniteTrace, ground_finite_trace
+
+    asked = "check a transition model from the supplied captures"
+    try:
+        spec = GroundedFiniteTrace.model_validate({key: value for key, value in given.items() if key != "within_s"})
+        result = ground_finite_trace(spec)
+    except ValueError as exc:
+        return asked, "the capture model remains open", str(exc), {"status": "unresolved"}
+    if result["status"] == "proved":
+        certificate = result["model"]["abstraction"]
+        return asked, "a checked transition model", (
+            f"The repeated captures support {certificate['classes']} outcome classes under the supplied anchors and controls."
+        ), result
+    gap = result.get("next_observation")
+    detail = "The observations do not yet establish the requested scope."
+    if gap and gap.get("kind"):
+        detail += f" The next evidence gap is {gap['kind'].replace('_', ' ')}."
+    return asked, "the capture model remains open", detail, result
+
+
 def _finite_trace_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.finite_trace_acquisition import FiniteTraceAcquisitionSpec, explore_finite_snapshot
 
@@ -1450,6 +1471,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "finite impossibility": _finite_impossibility,
     "finite outcome bounds": _finite_outcome_bounds,
     "finite outcome transfer": _finite_outcome_transfer,
+    "grounded finite trace": _grounded_finite_trace,
     "finite product game": _finite_product_game, "finite trace model": _finite_trace_model, "finite trace acquisition": _finite_trace_acquisition,
     "stochastic choice acquisition": _stochastic_choice_acquisition,
     "motion investigation": _motion_investigation,

@@ -1,0 +1,54 @@
+"""Read scoped transition measurements from acknowledged pixel-control trials."""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from core.agency.pixels_inside_control_trials import FrozenPixelFrame, PixelPress
+from core.cognition.grounded_finite_trace import (
+    CapturedMeasurement,
+    GroundedFiniteTrace,
+    MeasuredTrial,
+    StateAnchor,
+    ground_finite_trace,
+)
+from core.runtime.chat_delivery_journal import canonical_request_hash
+
+type PixelRegion = tuple[int, int, int, int, int]
+
+
+def ground_pixel_transitions(
+    start: FrozenPixelFrame,
+    trials: Sequence[PixelPress],
+    *,
+    regions: Mapping[str, PixelRegion],
+    anchors: Mapping[str, StateAnchor],
+) -> dict[str, Any]:
+    """Compile observed framebuffer intervals without treating raw pixels as directives."""
+    if not 1 <= len(regions) <= 16 or len(trials) > 512 or not start.valid():
+        raise ValueError("the owned capture and its measurement layout must be bounded")
+    for top, left, bottom, right, channel in regions.values():
+        if not (0 <= top < bottom <= start.height and 0 <= left < right <= start.width and 0 <= channel < 3):
+            raise ValueError("each measurement region must lie inside the capture")
+    scope = start.surface, start.epoch, start.width, start.height, start.source
+    layout_hash = canonical_request_hash({"layout": dict(regions), "capture": scope})
+
+    def measure(frame: FrozenPixelFrame) -> CapturedMeasurement:
+        if not frame.valid() or (frame.surface, frame.epoch, frame.width, frame.height, frame.source) != scope:
+            raise ValueError("a pixel reading changed capture scope")
+        image = frame.rgb()
+        measurements = {}
+        for name, (top, left, bottom, right, channel) in regions.items():
+            patch = image[top:bottom, left:right, channel]
+            measurements[name] = [int(patch.min()), int(patch.max())]
+        return CapturedMeasurement(
+            surface=canonical_request_hash(start.surface), epoch=layout_hash, sequence=frame.sequence,
+            capture_sha256=frame.digest, measurements=measurements,
+        )
+
+    measured = []
+    for press in trials:
+        if (reason := press.refusal()) is not None:
+            raise ValueError(f"the pixel control trial is unresolved: {reason}")
+        measured.append(MeasuredTrial(before=measure(press.before), after=measure(press.after), action=press.schedule.key))
+    return ground_finite_trace(GroundedFiniteTrace(anchors=dict(anchors), starting_read=measure(start), trials=measured))

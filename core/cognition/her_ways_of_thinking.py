@@ -63,6 +63,7 @@ from core.cognition.finite_subgoal import FiniteSubgoal
 from core.cognition.finite_time import FiniteTime
 from core.cognition.finite_trace_acquisition import FiniteTraceAcquisitionSpec
 from core.cognition.finite_trace_model import FiniteTraceSpec
+from core.cognition.grounded_finite_trace import GroundedFiniteTrace
 from core.cognition.floor_problem import FloorProblemRequest
 from core.cognition.floor_procedure import FLOOR_PROBLEM, FLOOR_WAY, ObservedFloorProblem
 from core.cognition.integer_list_function import IntegerListFunction
@@ -580,6 +581,12 @@ async def distinct_placements(concern: Concern) -> Worked | DeferredWork | None:
             "lifts a checked finite game's policies through exact modular coordinate maps")
 async def finite_product_game(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite product game", FiniteProductGame, concern)
+
+
+@_exact_way("grounded finite trace", GroundedFiniteTrace, "grounding a transition model in captured measurements",
+            "checks anchored state identities, repeated action results and contradictory readings before solving")
+async def grounded_finite_trace(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("grounded finite trace", GroundedFiniteTrace, concern)
 
 
 @_exact_way("finite trace model", FiniteTraceSpec, "learning a finite transition model",

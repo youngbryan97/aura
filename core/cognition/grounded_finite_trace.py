@@ -1,0 +1,133 @@
+"""Bind measured intervals to declared state predicates before checking a trace."""
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import Annotated, Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from core.cognition.finite_trace_model import FiniteTraceSpec, StateObservation, TransitionObservation, learn_finite_trace
+from core.runtime.chat_delivery_journal import canonical_request_hash
+
+_Name = Annotated[str, Field(min_length=1, max_length=128)]
+_Value = Annotated[int, Field(ge=-(1 << 63), lt=1 << 63)]
+_Bounds = Annotated[list[_Value], Field(min_length=2, max_length=2)]
+_Measurements = Annotated[dict[_Name, _Bounds], Field(min_length=1, max_length=16)]
+
+
+class StateAnchor(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    measurements: _Measurements
+    reading: StateObservation
+
+
+class CapturedMeasurement(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    surface: _Name
+    epoch: _Name
+    sequence: int = Field(ge=0, lt=1 << 63)
+    capture_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    measurements: _Measurements
+
+
+class MeasuredTrial(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    before: CapturedMeasurement
+    after: CapturedMeasurement
+    action: _Name
+
+
+class GroundedFiniteTrace(BaseModel):
+    """Observations from an instrument with a declared coordinate and action vocabulary."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    anchors: dict[_Name, StateAnchor] = Field(min_length=1, max_length=128)
+    starting_read: CapturedMeasurement
+    trials: list[MeasuredTrial] = Field(max_length=512)
+    repetitions: int = Field(default=2, ge=2, le=8)
+
+
+def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
+    """Admit only compelled anchor identities and repeated observed successors."""
+    names = sorted(spec.anchors)
+    axes = set().union(*(anchor.measurements.keys() for anchor in spec.anchors.values()))
+    captures: dict[tuple[str, str, int], CapturedMeasurement] = {}
+
+    def identify(sample: CapturedMeasurement) -> tuple[str, ...]:
+        identity = sample.surface, sample.epoch, sample.sequence
+        if captures.setdefault(identity, sample) != sample:
+            raise ValueError("a capture identity has contradictory observations")
+        if sample.measurements.keys() - axes or any(lo > hi for lo, hi in sample.measurements.values()):
+            raise ValueError("measurements need declared axes and ordered bounds")
+        return tuple(name for name in names if all(
+            sample.measurements[axis][1] >= lo and sample.measurements[axis][0] <= hi
+            for axis, (lo, hi) in spec.anchors[name].measurements.items() if axis in sample.measurements
+        ))
+
+    def bound(sample: CapturedMeasurement) -> tuple[str | None, list[str]]:
+        matches = identify(sample)
+        if len(matches) == 1:
+            name, = matches
+            bounds = spec.anchors[name].measurements
+            if all(axis in sample.measurements and lo <= sample.measurements[axis][0]
+                   and sample.measurements[axis][1] <= hi for axis, (lo, hi) in bounds.items()):
+                return name, [name]
+        return None, list(matches)
+
+    if any(lo > hi for anchor in spec.anchors.values() for lo, hi in anchor.measurements.values()):
+        raise ValueError("anchor intervals must be ordered")
+    start, start_candidates = bound(spec.starting_read)
+    gaps = []
+    if start is None:
+        gaps.append({"kind": "ground_start", "candidates": start_candidates})
+    scope = spec.starting_read.surface, spec.starting_read.epoch
+    occurrences: dict[tuple[str, str, str], set[tuple[int, int]]] = defaultdict(set)
+    last_capture = -1
+    for number, trial in sorted(enumerate(spec.trials), key=lambda item: item[1].before.sequence):
+        a, b = trial.before, trial.after
+        if (not last_capture < a.sequence < b.sequence or (a.surface, a.epoch) != scope or (b.surface, b.epoch) != scope):
+            gaps.append({"kind": "capture_scope_or_order", "trial": number})
+            continue
+        last_capture = b.sequence
+        before, from_candidates = bound(a)
+        after, to_candidates = bound(b)
+        if before is None or after is None:
+            gaps.append({"kind": "ground_trial", "trial": number,
+                         "before_candidates": from_candidates, "after_candidates": to_candidates})
+            continue
+        occurrences[before, trial.action, after].add((a.sequence, b.sequence))
+    successors: dict[tuple[str, str], set[str]] = defaultdict(set)
+    observations = []
+    for before, action, after in occurrences:
+        successors[before, action].add(after)
+    for (before, action, after), samples in sorted(occurrences.items()):
+        if len(successors[before, action]) > 1:
+            continue
+        if len(samples) >= spec.repetitions:
+            observations.append(TransitionObservation(before=before, action=action, after=after))
+        else:
+            gaps.append({"kind": "repeat_transition", "state": before, "action": action, "observations": len(samples)})
+    for (before, action), results in sorted(successors.items()):
+        if len(results) > 1:
+            gaps.append({"kind": "reconcile_transition", "state": before, "action": action, "successors": sorted(results)})
+
+    model = None
+    if start is not None:
+        model = learn_finite_trace(FiniteTraceSpec(
+            start=start, states={name: anchor.reading for name, anchor in spec.anchors.items()},
+            observations=observations, coverage="reachable",
+        ))
+    body = {
+        "schema": "aura.grounded_finite_trace.v1",
+        "status": "proved" if not gaps and model is not None and model["status"] == "proved" else "unresolved",
+        "request_sha256": canonical_request_hash(spec.model_dump(mode="json")),
+        "capture_scope": {"surface": scope[0], "epoch": scope[1]},
+        "grounding_gaps": gaps,
+        "next_observation": gaps[0] if gaps else model.get("next_observation") if model else None,
+        "model": model,
+    }
+    return {**body, "receipt_sha256": canonical_request_hash(body)}
