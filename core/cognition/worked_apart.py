@@ -838,9 +838,11 @@ def _grounded_finite_trace(given: Mapping[str, Any]) -> _EngineAnswer:
         return asked, "the capture model remains open", str(exc), {"status": "unresolved"}
     if result["status"] == "proved":
         certificate = result["model"]["abstraction"]
-        return asked, "a checked transition model", (
-            f"The repeated captures support {certificate['classes']} outcome classes under the supplied anchors and controls."
-        ), result
+        detail = f"The repeated captures support {certificate['classes']} outcome classes under the supplied anchors and controls."
+        if outcome := result.get("outcome"):
+            verdict = "holds" if outcome["status"] == "proved" else "is refuted"
+            detail += f" The requested {outcome['question']} claim {verdict} under the checked reachable model."
+        return asked, "a checked transition model", detail, result
     gap = result.get("next_observation")
     detail = "The observations do not yet establish the requested scope."
     if gap and gap.get("kind"):

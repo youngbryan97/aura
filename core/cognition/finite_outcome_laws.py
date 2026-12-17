@@ -27,14 +27,17 @@ class OutcomeFamily(BaseModel):
     parents: list[str] = Field(default_factory=list, max_length=16)
 
 
-class FiniteOutcomeLaw(BaseModel):
+class FiniteOutcomeQuestion(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    world: FiniteObservationWorld
     targets: list[str] = Field(max_length=FINITE_STATE_LIMIT)
     question: Literal["possible", "inevitable", "force", "avoid"]
     side: Side = "hers"
     families: dict[str, OutcomeFamily] = Field(default_factory=dict, max_length=32)
+
+
+class FiniteOutcomeLaw(FiniteOutcomeQuestion):
+    world: FiniteObservationWorld
 
 
 def _threatening(side: Side) -> Side:

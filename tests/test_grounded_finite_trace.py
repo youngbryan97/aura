@@ -120,3 +120,30 @@ def test_window_measurements_leave_aliased_or_ocr_only_controls_unmeasured():
     assert measured is not None and measured.measurements == {"input": [23, 23], "visible": [1, 1]}
     assert measured.controls is None
     assert measure_window(replace(readings, captured_at=0), features, window_scope="scoped-owner", sequence=3) is None
+
+
+def test_a_grounded_adversary_claim_checks_all_observed_choices():
+    from core.cognition.finite_outcome_laws import FiniteOutcomeQuestion
+
+    anchors = _anchors()
+    anchors["ready"] = anchors["ready"].model_copy(update={
+        "reading": StateObservation(observation="ready", owner="against", legal_actions=["step", "delay"]),
+    })
+    trials = [
+        MeasuredTrial(
+            before=_measurement(index * 2 + 1, [3, 7]),
+            after=_measurement(index * 2 + 2, [240, 245] if action == "step" else [2, 6]),
+            action=action,
+        )
+        for index, action in enumerate(("step", "step", "delay", "delay"))
+    ]
+    spec = GroundedFiniteTrace(
+        anchors=anchors, starting_read=_measurement(0, [1, 4]), trials=trials,
+        outcome=FiniteOutcomeQuestion(question="force", targets=["finished"]),
+    )
+    checked = ground_finite_trace(spec)
+    assert checked["status"] == "proved" and checked["outcome"]["status"] == "refuted"
+    assert checked["outcome"]["world_sha256"] == checked["model"]["abstraction"]["world_sha256"]
+    missing_response = ground_finite_trace(spec.model_copy(update={"trials": trials[:2]}))
+    assert missing_response["status"] == "unresolved" and "outcome" not in missing_response
+    assert missing_response["next_observation"]["action"] == "delay"

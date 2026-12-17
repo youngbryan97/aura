@@ -6,6 +6,7 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from core.cognition.finite_outcome_laws import FiniteOutcomeLaw, FiniteOutcomeQuestion, prove_finite_outcome_law
 from core.cognition.finite_trace_model import (
     ActionInventoryObservation,
     FiniteTraceSpec,
@@ -57,6 +58,7 @@ class GroundedFiniteTrace(BaseModel):
     trials: list[MeasuredTrial] = Field(max_length=512)
     repetitions: int = Field(default=2, ge=2, le=8)
     require_observed_controls: bool = False
+    outcome: FiniteOutcomeQuestion | None = None
 
 
 def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
@@ -155,4 +157,17 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
         "next_observation": gaps[0] if gaps else model.get("next_observation") if model else None,
         "model": model,
     }
+    if spec.outcome is not None and body["status"] == "proved":
+        assert model is not None
+        # This is the checked reachable world, obtained from the readings.
+        # Target identities outside that world need their own evidence.
+        targets = set(spec.outcome.targets)
+        absent = targets - model["world"]["states"].keys()
+        if absent:
+            body.update(status="unresolved", next_observation={
+                "kind": "ground_target", "states": sorted(absent),
+            })
+        else:
+            question = FiniteOutcomeLaw.model_validate({**spec.outcome.model_dump(), "world": model["world"]})
+            body["outcome"] = prove_finite_outcome_law(question)
     return {**body, "receipt_sha256": canonical_request_hash(body)}

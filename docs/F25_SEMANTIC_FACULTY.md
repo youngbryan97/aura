@@ -310,7 +310,10 @@ The [window adapter](../core/agency/measure_window_transitions.py) measures
 unique accessibility controls without taking actions. It leaves duplicate
 labels, stale windows, and OCR-only matches unresolved. These adapters need
 declared measurement features and anchors. The camera and audio paths do
-not yet acquire those automatically.
+not yet acquire those automatically. A grounded request can check an
+adversarial outcome directly over the verified reachable graph. The check
+waits for a missing opposing response and retains a refutation if a
+recorded opposing choice defeats the claim.
 
 The [stochastic investigator](../core/cognition/stochastic_choice_acquisition.py)
 uses repeated binary outcomes under a shared budget to separate alternatives.

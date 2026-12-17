@@ -10416,6 +10416,12 @@ needs her 27B free (her app down, or her app's own influence trials).
   each of these is measured on held-out questions against what it replaces, and seen live:
   - [Symbolic reasoning and verified discovery](F25_SYMBOLIC_REASONING_PLAN.md) tracks class-wide computation, proof-backed
     refutation, invariant discovery and witness policies across the same F25 consumers.
+  - The [17 December signed checks](evidence/F25_SIGNED_ORDERED_OPERATIONS_2026-12-17.json)
+    verified two ordered local operations and withheld the dependent read after a missing predecessor.
+    The [signed grounding trial](evidence/F25_SIGNED_GROUNDED_TRANSITIONS_2026-12-17.json) admitted
+    repeated scoped observations and left an overlapping measurement unresolved. A deterministic
+    capture bridge now feeds the existing finite adversarial outcome checker when the observed graph
+    is complete for its scope. General indirect planning and live open-world acquisition remain open.
   - The [ten-family sealed assessment](F25_SYMBOLIC_REASONING_PLAN.md#ten-family-sealed-owner-ingress-assessment-9-december-2026)
     records the early frozen suite, runtime, and first result. The independent binding gate later passed in v15.
   - The [12 December signed desktop checks](F25_SYMBOLIC_REASONING_PLAN.md#signed-desktop-and-evidence-custody-12-december-2026)
