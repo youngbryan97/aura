@@ -1964,6 +1964,10 @@ async def test_native_strategic_progress_discovers_and_replays_a_joint_rank():
     forged = {**mutated, "receipt_sha256": canonical_request_hash(mutated)}
     assert not recheck_finite_progress(spec, forged)
     assert discover_finite_progress(spec.model_copy(update={"max_terms": 1}))["status"] == "unresolved"
+    scaled = spec.model_copy(update={"max_coefficient": 4, "max_trials": 5})
+    compact = discover_finite_progress(scaled)
+    assert compact["coefficients"] == exact["coefficients"] and compact["trials"] == 5
+    assert recheck_finite_progress(scaled, compact)
     reuse = spec.model_copy(update={"proposed_rank": exact["coefficients"]})
     transferred = discover_finite_progress(reuse)
     assert transferred["trials"] == 1 and recheck_finite_progress(reuse, transferred)

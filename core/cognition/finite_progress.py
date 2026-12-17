@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from itertools import combinations, product
+from math import gcd
 from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -72,7 +73,10 @@ def _candidate_ranks(names: list[str], terms: int, maximum: int) -> Iterator[dic
     for size in range(1, min(terms, len(names)) + 1):
         for subset in combinations(names, size):
             for coefficients in product(weights, repeat=size):
-                yield dict(zip(subset, coefficients, strict=True))
+                # A positive scale preserves every strict comparison. Explore
+                # each primitive direction once, including the reversed direction.
+                if gcd(*coefficients) == 1:
+                    yield dict(zip(subset, coefficients, strict=True))
 
 
 def _admitted_rank(spec: FiniteProgress, names: list[str], coefficients: Mapping[str, int]) -> bool:
