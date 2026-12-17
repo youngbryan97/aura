@@ -313,7 +313,10 @@ declared measurement features and anchors. The camera and audio paths do
 not yet acquire those automatically. A grounded request can check an
 adversarial outcome directly over the verified reachable graph. The check
 waits for a missing opposing response and retains a refutation if a
-recorded opposing choice defeats the claim.
+recorded opposing choice defeats the claim. A [signed-app trial](evidence/F25_SIGNED_GROUNDED_ADVERSARY_2026-12-17.json)
+checked the refutation and kept separate versions open when a response or
+a control inventory was missing. When anchors are ambiguous, the bridge
+now names measurement axes that could distinguish them.
 
 The [stochastic investigator](../core/cognition/stochastic_choice_acquisition.py)
 uses repeated binary outcomes under a shared budget to separate alternatives.

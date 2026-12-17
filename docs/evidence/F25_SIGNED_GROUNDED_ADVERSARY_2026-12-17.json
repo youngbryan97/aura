@@ -1,0 +1,54 @@
+{
+  "before": {
+    "revision": "e18afbea6e57f0ec4d0dddc87c51f4975e9edad5",
+    "verified": true,
+    "proof_ready": true,
+    "conversation_ready": false,
+    "integrity_blockers": []
+  },
+  "after": {
+    "revision": "e18afbea6e57f0ec4d0dddc87c51f4975e9edad5",
+    "verified": true,
+    "proof_ready": true,
+    "conversation_ready": false,
+    "integrity_blockers": []
+  },
+  "cases": [
+    {
+      "case": "all_replies",
+      "http": 200,
+      "elapsed_s": 2.233,
+      "status": "native_problem_checked",
+      "expected_complete": true,
+      "complete": true,
+      "expected_text": true,
+      "generation": false,
+      "durable": true,
+      "reply_sha256": "65057e28c9377bcd606853e2e0cb34ab181996ad1a9b10bc49cf5aed4d376b5d"
+    },
+    {
+      "case": "missing_reply",
+      "http": 200,
+      "elapsed_s": 0.752,
+      "status": "native_problem_unresolved",
+      "expected_complete": false,
+      "complete": false,
+      "expected_text": true,
+      "generation": false,
+      "durable": true,
+      "reply_sha256": "32e1a6c1dfa5271a18785b1441349d4607c5b0daa1d7fabc851960f5361c5055"
+    },
+    {
+      "case": "unobserved_controls",
+      "http": 200,
+      "elapsed_s": 0.773,
+      "status": "native_problem_unresolved",
+      "expected_complete": false,
+      "complete": false,
+      "expected_text": true,
+      "generation": false,
+      "durable": true,
+      "reply_sha256": "edb8503f6871152e4e6e05335a641a0ad130d647f026763c5cddc22c41c2af96"
+    }
+  ]
+}

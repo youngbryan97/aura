@@ -847,6 +847,12 @@ def _grounded_finite_trace(given: Mapping[str, Any]) -> _EngineAnswer:
     detail = "The observations do not yet establish the requested scope."
     if gap and gap.get("kind"):
         detail += f" The next evidence gap is {gap['kind'].replace('_', ' ')}."
+        axes = sorted(set(gap.get("sample_axes", ())) | set(gap.get("before_sample_axes", ()))
+                      | set(gap.get("after_sample_axes", ())))
+        if axes:
+            detail += " A fresh or more precise reading could distinguish the remaining anchors on " + ", ".join(
+                json.dumps(axis) for axis in axes
+            ) + "."
     return asked, "the capture model remains open", detail, result
 
 

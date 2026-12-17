@@ -59,6 +59,8 @@ async def test_grounded_trace_replays_the_same_native_outcome_proof_and_keeps_am
         assert stopped["status"] == "unresolved"
         assert stopped["next_observation"]["kind"] == expected
         assert stopped["model"]["status"] == "unresolved"
+        if expected == "ground_trial":
+            assert stopped["next_observation"]["after_sample_axes"] == ["indicator"]
 
 
 def test_grounded_model_distinguishes_assumed_from_independently_observed_legal_controls():
