@@ -603,6 +603,80 @@ def recheck_finite_feature_cost(spec: FiniteOutcomeRefinement, receipt: Mapping[
                if sum(costs[key] for key in subset) < cost)
 
 
+class FiniteConsequenceQuery(BaseModel):
+    """Reuse a checked readout and ask only for observations that can change the answer."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    source: FiniteOutcomeRefinement
+    receipt: dict[str, Any]
+    observed: dict[str, Annotated[str, Field(max_length=128)]] = Field(default_factory=dict, max_length=12)
+    max_analysis_states: int = Field(default=256, ge=1, le=4096)
+
+
+def query_finite_consequence(spec: FiniteConsequenceQuery) -> dict[str, Any]:
+    """Minimize worst-case observation cost within the certified source family."""
+    if not recheck_finite_feature_cost(spec.source, spec.receipt):
+        raise ValueError("the observation query needs a checked consequence readout with explicit costs")
+    features = spec.source.features
+    costs = spec.source.feature_costs
+    assert features is not None and costs is not None
+    if spec.observed.keys() - costs.keys():
+        raise ValueError("the observed features must belong to the checked source family")
+    consequences = _consequences(spec.receipt["certificate"], spec.source.preserve)
+    members = tuple(sorted(name for name, row in features.items()
+                           if all(row[key] == value for key, value in spec.observed.items())))
+    alternatives = sorted({consequences[name] for name in members})
+    body: dict[str, Any] = {
+        "schema": "aura.finite_consequence_query.v1",
+        "status": "unresolved", "source_receipt_sha256": spec.receipt["receipt_sha256"],
+        "request_sha256": canonical_request_hash(spec.model_dump(mode="json")),
+        "observed": dict(spec.observed), "possible_consequences": [list(value) for value in alternatives],
+        "compatible_states": len(members),
+    }
+    if not alternatives:
+        body["reason"] = "the readings match no state in the checked family"
+    elif len(alternatives) == 1:
+        body.update(status="proved", consequence=list(alternatives[0]), remaining_worst_case_cost=0)
+    else:
+        cache: dict[tuple[str, ...], tuple[int, str]] = {}
+
+        def minimum(remaining: tuple[str, ...]) -> tuple[int, str]:
+            if remaining in cache:
+                return cache[remaining]
+            if len({consequences[name] for name in remaining}) == 1:
+                return 0, ""
+            if len(cache) >= spec.max_analysis_states:
+                raise TimeoutError("the observation analysis budget was exhausted")
+            # Recursive calls strictly shrink the member set. Count the entry
+            # now so branching and active recursive frames share the same cap.
+            cache[remaining] = (0, "")
+            eligible = []
+            for key, price in sorted(costs.items()):
+                groups: dict[str, list[str]] = defaultdict(list)
+                for name in remaining:
+                    groups[features[name][key]].append(name)
+                if len(groups) > 1:
+                    worst = max(minimum(tuple(group))[0] for group in groups.values())
+                    eligible.append((price + worst, price, key))
+            best, _, key = min(eligible)
+            cache[remaining] = best, key
+            return best, key
+
+        try:
+            cost, key = minimum(members)
+        except TimeoutError as exc:
+            body["reason"] = str(exc)
+        else:
+            body.update(
+                reason="the checked consequences disagree under the current readings",
+                next_observation={"kind": "measure_feature", "feature": key, "cost": costs[key]},
+                remaining_worst_case_cost=cost,
+            )
+        body["analyzed_partitions"] = len(cache)
+    return {**body, "receipt_sha256": canonical_request_hash(body)}
+
+
 def refine_finite_outcomes(spec: FiniteOutcomeRefinement) -> dict[str, Any]:
     """Check or split a coarse proposal and keep counterexamples to earlier versions."""
     world = FiniteObservationWorld.model_validate(spec.world.model_dump(mode="json"))

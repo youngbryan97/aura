@@ -54,6 +54,7 @@ from core.cognition.finite_progress import FiniteProgress
 from core.cognition.finite_state_abstraction import (
     FINITE_STATE_LIMIT,
     FiniteCompositionCheck,
+    FiniteConsequenceQuery,
     FiniteConsequenceTransfer,
     FiniteObservationWorld,
     FiniteOutcomeRefinement,
@@ -477,6 +478,12 @@ async def finite_state_abstraction(concern: Concern) -> Worked | DeferredWork | 
             "finds counterexamples to a coarse state model and proves the resulting outcome and policy classes")
 async def finite_outcome_refinement(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite outcome refinement", FiniteOutcomeRefinement, concern)
+
+
+@_exact_way("finite consequence query", FiniteConsequenceQuery, "checking whether the current observations suffice",
+            "replays scoped outcome evidence and computes the least costly next observation when consequences still differ")
+async def finite_consequence_query(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite consequence query", FiniteConsequenceQuery, concern)
 
 
 @_exact_way("finite consequence transfer", FiniteConsequenceTransfer, "checking a feature readout after a change",

@@ -1273,6 +1273,24 @@ def _finite_outcome_refinement(given: Mapping[str, Any]) -> _EngineAnswer:
     ), result
 
 
+def _finite_consequence_query(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_state_abstraction import FiniteConsequenceQuery, query_finite_consequence
+
+    spec = FiniteConsequenceQuery.model_validate({key: value for key, value in given.items() if key != "within_s"})
+    result = query_finite_consequence(spec)
+    asked = "determine whether the available observations settle the outcome"
+    if result["status"] == "proved":
+        return asked, f"checked consequence {result['consequence']}", (
+            f"The result agrees across all {result['compatible_states']} compatible states in the checked family."
+        ), result
+    if observation := result.get("next_observation"):
+        return asked, "the outcome remains open", (
+            f"Measure {json.dumps(observation['feature'])} next. It starts a procedure with minimum worst-case "
+            f"remaining cost {result['remaining_worst_case_cost']} under the supplied costs and checked alternatives."
+        ), result
+    return asked, "the outcome remains open", result["reason"].capitalize() + ".", result
+
+
 def _finite_consequence_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.finite_state_abstraction import FiniteConsequenceTransfer, transfer_finite_consequences
 
@@ -1417,6 +1435,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "finite state abstraction": _finite_state_abstraction,
     "finite outcome refinement": _finite_outcome_refinement,
     "finite consequence transfer": _finite_consequence_transfer,
+    "finite consequence query": _finite_consequence_query,
     "ranked threshold game": _ranked_threshold_game,
     "finite subgoals": _finite_subgoals,
     "finite product comparison": _finite_product_comparison,

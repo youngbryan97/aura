@@ -1784,7 +1784,9 @@ async def test_consequence_ablation_merges_different_dynamics_only_for_the_reque
 @pytest.mark.asyncio
 async def test_least_cost_readout_replays_witnesses_for_all_cheaper_subsets():
     from core.cognition.finite_state_abstraction import (
+        FiniteConsequenceQuery,
         FiniteOutcomeRefinement,
+        query_finite_consequence,
         recheck_finite_feature_cost,
         refine_finite_outcomes,
     )
@@ -1815,6 +1817,22 @@ async def test_least_cost_readout_replays_witnesses_for_all_cheaper_subsets():
     raw = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite outcome refinement", "inputs": spec.model_dump(mode="json")})
     answer = await work_out_native_problem(raw, within_s=5)
     assert answer is not None and answer.complete and answer.receipt["worker_evidence"] == proof
+
+    probe = FiniteConsequenceQuery(source=spec, receipt=proof)
+    unresolved = query_finite_consequence(probe)
+    assert unresolved["possible_consequences"] == [[0], [1]]
+    assert unresolved["next_observation"] == {"kind": "measure_feature", "feature": "left", "cost": 2}
+    assert unresolved["remaining_worst_case_cost"] == 5
+    observed = probe.model_copy(update={"observed": {"left": "0"}})
+    assert query_finite_consequence(observed)["next_observation"]["feature"] == "right"
+    assert query_finite_consequence(probe.model_copy(update={"observed": {"direct": "1"}}))["consequence"] == [1]
+    limited = query_finite_consequence(probe.model_copy(update={"max_analysis_states": 1}))
+    assert limited["status"] == "unresolved" and "next_observation" not in limited
+    outside = query_finite_consequence(probe.model_copy(update={"observed": {"left": "unknown"}}))
+    assert outside["compatible_states"] == 0 and outside["status"] == "unresolved"
+    raw = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite consequence query", "inputs": probe.model_dump(mode="json")})
+    answer = await work_out_native_problem(raw, within_s=5)
+    assert answer is not None and not answer.complete and answer.receipt["worker_evidence"] == unresolved
 
 
 @pytest.mark.asyncio
