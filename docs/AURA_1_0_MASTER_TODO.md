@@ -9982,6 +9982,17 @@ needs her 27B free (her app down, or her app's own influence trials).
     herself is not a web search (`tests/test_her_curiosity_does_not_circle_her_records.py`). On a copy of her graph the
     next start is offered eight other records. Left: among records with no link it still goes in id order, and some of
     those are not questions about the world ("Aura is idle."). Nothing yet answers why part of her is hard to predict.
+  - 17 December, early: of the 1,806 records with no link her curiosity could take for gaps, 1,773 were no question.
+    485 were what her own looking had found (her curiosity's findings and her research cycle's) and 1,288 were what her
+    model wrote of an exchange, her own reply included, before those writers were removed on 6 December (eb31ab34a,
+    4301a8972); 281 of those begin with her name ("Aura is idle."). Neither is a gap now, read from the record's
+    provenance as what a person told her already was (`PersistentKnowledgeGraph.FOUND_BY_LOOKING`,
+    `WRITTEN_BY_HER_MODEL`), and a test fails if a writer of findings takes a kind not listed
+    (`tests/test_her_curiosity_does_not_circle_her_records.py`). On a copy of her graph the next start was offered six
+    facts her model extracted, one concept it extracted and one finding of hers; it is now offered four of her
+    dream insights, two reflections of hers and two records from what she read. Left: whether her own dream insights
+    and reflections are hers to send to a web search; the 33 records left still go in id order; and why part of her
+    is hard to predict, since her predictor's errors are kept only in her running process.
 - [ ] F21 Her loop from seeing to acting is tight. Added 24 November, Bryan, from Aura's own words: a channel that answers
     in 200 ms is more alive than five that answer in 5 s. Left: measured end to end, and each part of it brought down.
   - 25 November, measured on three typed turns at 19:20 the evening before: 102 s, the smaller model's words; 109 s; 62 s.

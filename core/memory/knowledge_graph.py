@@ -859,27 +859,42 @@ class PersistentKnowledgeGraph:
     #: December 2026 it held 95 "User asked about: ..." records, 14 messages and
     #: 7 preferences, and nothing else.
     KEPT_AS_SAID = "conversation"
+    #: What her own looking found: her curiosity's findings and her research
+    #: cycle's (core/curiosity_engine.py, core/autonomy/research_cycle.py). An
+    #: answer she holds is no gap to look for. On 17 December 2026 485 of the
+    #: 1,806 records her curiosity could take for gaps were findings of hers.
+    FOUND_BY_LOOKING = ("curiosity_finding", "research_finding", "unverified_research_finding")
+    #: What her model wrote as fact after an exchange, her own reply included,
+    #: until those writers were removed on 6 December 2026 (eb31ab34a,
+    #: 4301a8972). Her model's words on an exchange are no question about the
+    #: world: on 17 December 2026 1,288 of the 1,806 were these, 281 of them
+    #: sentences that begin with her name ("Aura is idle.").
+    WRITTEN_BY_HER_MODEL = ("conversation_extraction", "conversation_extraction_grounded")
 
     def get_sparse_nodes(self, limit: int = 5, *, with_ids: bool = False) -> list[Any]:
         """Identify nodes with the few relationships (novelty targets).
 
         What a person told her of themselves is never one: the world does not
-        hold it, and asking the world would hand it over. With ``with_ids``
-        each comes as ``{"id", "content"}``, so what is learned of it can be
-        joined to it.
+        hold it, and asking the world would hand it over. Nor is what her own
+        looking found, or what her model wrote of an exchange. With
+        ``with_ids`` each comes as ``{"id", "content"}``, so what is learned of
+        it can be joined to it.
         """
+        kinds = json.dumps([*self.TOLD_BY_A_PERSON, *self.FOUND_BY_LOOKING])
+        sources = json.dumps([self.KEPT_AS_SAID, *self.WRITTEN_BY_HER_MODEL])
         query = """
         SELECT k.id, k.content, COUNT(r.from_id) as rel_count
         FROM knowledge k
         LEFT JOIN relationships r ON k.id = r.from_id OR k.id = r.to_id
-        WHERE k.type NOT IN (?, ?) AND k.source != ?
+        WHERE k.type NOT IN (SELECT value FROM json_each(?))
+          AND k.source NOT IN (SELECT value FROM json_each(?))
         GROUP BY k.id
         ORDER BY rel_count ASC
         LIMIT ?
         """
         with self._get_conn() as conn:
             c = conn.cursor()
-            c.execute(query, (*self.TOLD_BY_A_PERSON, self.KEPT_AS_SAID, limit))
+            c.execute(query, (kinds, sources, limit))
             rows = [(row[0], row[1]) for row in c.fetchall() if row[1]]
         if with_ids:
             return [{"id": node_id, "content": content} for node_id, content in rows]
