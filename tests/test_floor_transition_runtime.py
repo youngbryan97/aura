@@ -427,6 +427,111 @@ def test_shared_kernel_representatives_preserve_observed_small_worlds_and_defer_
     assert result["status"] == "unresolved" and "kernel" in result["reason"]
 
 
+def test_collinear_inputs_make_an_overlapping_kernel_countable_and_keep_later_observations():
+    extent = 10**35
+    raw = {"schema": "aura.floor_problem.v1", "fuel": 10_000, "problem": {
+        "kind": "transition",
+        "state_space": {axis: {"start": 0, "stop": extent} for axis in "abcd"},
+        "changes": {
+            "a": {"coefficients": {"a": 1, "c": 1, "d": -2}},
+            "b": {"coefficients": {"b": 1, "c": 1, "d": -2}},
+            "c": {"scale": 0, "offset": 0},
+            "d": {"scale": 0, "offset": 0},
+        },
+        "following": [
+            {"changes": {"a": {"scale": -1, "offset": 7}}},
+            {"changes": {}, "observations": {"a": 7 + 2 * (extent - 1), "b": -2 * (extent - 1)}},
+        ],
+    }}
+    request = FloorProblemRequest.model_validate(raw)
+    result = solve_floor_problem(request)
+    assert result["status"] == "proved" and floor_receipt_matches(result, request), result
+    assert result["source_count"] == str(extent**4)
+    # Adjacent translated squares each contribute one row and one column with one shared point.
+    population = str(extent**2 + 3 * (extent - 1) * (2 * extent - 1))
+    assert [step["transition_count"] for step in result["completed_steps"]] == [population] * 3
+    assert result["retained_count"] == "1" and result["work"] < 2500
+
+    raw["problem"]["following"][1]["observations"]["b"] = 0
+    refuted = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert refuted["status"] == "refuted" and refuted["conflict_step"] == 3
+
+
+def test_collinear_inputs_agree_with_independent_observations_at_each_small_image():
+    from itertools import product
+
+    from core.cognition.integer_affine_frame import AffineExpression, AffineWork, LinearIntegerFrame
+    from core.cognition.integer_possibilities import IntegerPossibilities
+
+    domains = {"a": range(0, 7, 2), "b": range(0, 7, 3), "c": range(-2, 3), "d": range(1, 6, 2)}
+    changes = {
+        "a": AffineExpression((("a", 1), ("c", -1), ("d", 2)), 1),
+        "b": AffineExpression((("b", 1), ("c", 2), ("d", -4)), -3),
+        "c": AffineExpression((), 0),
+        "d": AffineExpression((), 0),
+    }
+    frame = LinearIntegerFrame.from_worlds(IntegerPossibilities(domains)).advance(changes, AffineWork(25_000, 512))
+    expected = {(a - c + 2*d + 1, b + 2*c - 4*d - 3) for a, b, c, d in product(*domains.values())}
+    assert frame.count() == len(expected)
+    for x, y in product(range(-1, 20), range(-27, 8)):
+        retained = frame.conditioned({"a": x, "b": y}, AffineWork(5_000, 512))
+        assert (retained.count() if retained is not None else 0) == int((x, y) in expected)
+
+
+def _balance_changes():
+    return {
+        "a": {"coefficients": {"a": -2, "c": 2, "e": 2}, "offset": 3},
+        "b": {"coefficients": {"a": 1, "b": -1, "d": -1}},
+        "c": {"coefficients": {"b": 3, "c": -3}, "offset": -1},
+        "d": {"coefficients": {"d": 1, "e": -1}},
+        "e": {"scale": 0, "offset": 0},
+    }
+
+
+def test_floor_counts_distinct_balances_when_two_cycles_share_an_input():
+    extent = 10**30
+    raw = {"schema": "aura.floor_problem.v1", "fuel": 20_000, "problem": {
+        "kind": "transition",
+        "state_space": {axis: {"start": 0, "stop": 3 * extent, "step": 3} for axis in "abcde"},
+        "changes": _balance_changes(),
+        "following": [{"changes": {"a": {"scale": -2, "offset": 9}, "c": {"scale": -1, "offset": 0}}}],
+    }}
+    request = FloorProblemRequest.model_validate(raw)
+    result = solve_floor_problem(request)
+    length = extent - 1
+    # For fixed outer balances i, j, the shared path contributes an interval
+    # with 3L + 1 - |i| - |j| entries after rescaling the step to one.
+    count = str((2 * length + 1) * (4 * length**2 + 3 * length + 1))
+    assert result["status"] == "proved" and floor_receipt_matches(result, request), result
+    assert result["source_count"] == str(extent**5)
+    assert result["retained_count"] == count
+    assert [row["transition_count"] for row in result["completed_steps"]] == [count, count]
+    assert result["work"] < 4000
+
+
+def test_balance_representatives_cover_each_small_image_once():
+    from itertools import product
+
+    from core.cognition.integer_affine_frame import AffineExpression, AffineWork, LinearIntegerFrame
+    from core.cognition.integer_possibilities import IntegerPossibilities
+
+    domains = dict(zip("abcde", (range(-2, 3), range(-1, 1), range(1, 4), range(-3, 0), range(2, 6)), strict=True))
+    changes = {
+        name: AffineExpression(tuple(change.get("coefficients", {}).items()), change.get("offset", 0))
+        for name, change in _balance_changes().items()
+    }
+    frame = LinearIntegerFrame.from_worlds(IntegerPossibilities(domains)).advance(changes, AffineWork(20_000, 256))
+    expected = {(2 * (-a+c+e) + 3, a-b-d, 3 * (b-c) - 1, d-e, 0) for a, b, c, d, e in product(*domains.values())}
+    kept = []
+    for point in product(*(domains[name] for name in frame.worlds.unknowns)):
+        binding = dict(zip(frame.worlds.unknowns, point, strict=True))
+        if frame.worlds.count(**binding):
+            kept.append(tuple(expr.offset + sum(binding[name] * weight for name, weight in expr.terms)
+                              for expr in frame.coordinates.values()))
+    assert frame.count() == len(kept) == len(expected)
+    assert set(kept) == expected
+
+
 def test_exact_position_addresses_match_sorted_retained_points_and_refute_stale_addresses():
     from itertools import product
 

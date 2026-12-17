@@ -395,6 +395,46 @@ def _separable_rank_one_image(
     return IntegerPossibilities(domains), MappingProxyType(visible)
 
 
+def _combine_collinear_inputs(
+    worlds: IntegerPossibilities, axes: Sequence[str], coordinates: Mapping[str, AffineExpression], work: AffineWork,
+) -> tuple[IntegerPossibilities, Mapping[str, AffineExpression]] | None:
+    """Replace independent inputs that move every output in the same ratio by their exact sum."""
+    envelope, retained = worlds.retained_worlds_key()
+    if retained != {(envelope, 1)} or not axes:
+        return None
+    outputs = tuple(coordinates.items())
+    rows = [dict(expression.terms) for _, expression in outputs]
+    work.charge(len(axes) * len(rows))
+    groups: dict[tuple[int, ...], list[tuple[str, int]]] = {}
+    for axis in axes:
+        column = tuple(row.get(axis, 0) for row in rows)
+        scale = gcd(*column)
+        if next(weight for weight in column if weight) < 0:
+            scale = -scale
+        direction = tuple(weight // scale for weight in column)
+        groups.setdefault(direction, []).append((axis, scale))
+    if len(groups) == len(axes):
+        return None
+
+    domains = {}
+    terms: list[list[tuple[str, int]]] = [[] for _ in outputs]
+    for direction, members in groups.items():
+        parameter, scale = members[0]
+        work.charge(len(direction))
+        if len(members) > 1:
+            domains[parameter] = _weighted_sum_domain(tuple(members), worlds.unknowns, work)
+            scale = 1
+        else:
+            domains[parameter] = worlds.unknowns[parameter]
+        for output, weight in zip(terms, direction, strict=True):
+            if weight:
+                output.append((parameter, weight * scale))
+    return IntegerPossibilities(domains), MappingProxyType({
+        name: AffineExpression(tuple(weights), expression.offset)
+        for (name, expression), weights in zip(outputs, terms, strict=True)
+    })
+
+
 def _preceding_lattice_cell(
     direction: Mapping[str, Fraction], domains: Mapping[str, range], work: AffineWork,
 ) -> tuple[tuple[str, range], ...] | None:
@@ -664,6 +704,21 @@ class LinearIntegerFrame:
                 if image is not None:
                     return LinearIntegerFrame(*image)
                 canonical = _quotient_independent_directions(worlds, axes, reduced, pivots, work)
+                if canonical is None and (combined := _combine_collinear_inputs(worlds, axes, composed, work)) is not None:
+                    worlds, composed = combined
+                    axes = sorted(worlds.unknowns)
+                    visible_matrix = [dict(expression.terms) for expression in composed.values()]
+                    work.charge(len(axes) * len(visible_matrix))
+                    reduced, pivots = _reduced_rows(
+                        [[row.get(axis, 0) for axis in axes] for row in visible_matrix], len(axes), work,
+                    )
+                    if len(pivots) == len(axes):
+                        return LinearIntegerFrame(worlds, composed)
+                    canonical = _quotient_independent_directions(worlds, axes, reduced, pivots, work)
+                if canonical is None:
+                    from core.cognition.affine_flow_quotient import quotient_balance_placements
+
+                    canonical = quotient_balance_placements(worlds, axes, composed, work)
                 if canonical is None:
                     canonical = _enumerated_affine_image(worlds, axes, composed, work)
                 if canonical is not None:

@@ -4034,7 +4034,20 @@ relationship between several relative coordinates. Pullback under each move
 retains exactly the observations needed to decide those guards. In the
 obstruction test only eighteen states represent all three position layers
 with coordinates as large as \(4\cdot 2^{180}\). The result agrees with an
-exhaustive small board. Counterexample-guided outcome refinement also
+exhaustive small board.
+
+The affine image counter can collapse independently variable inputs that
+have proportional effects across all output coordinates. It keeps the
+weighted sum support, including holes when they can be counted, and passes
+the resulting coordinate frame to later transformations and observations.
+An overlap test represents \(10^{140}\) input placements with one retained
+representative per distinct output. When input steps instead transfer
+integer units between balance rows, the counter uses feasible circuit
+moves to pick a single representative. A test with two circuits sharing
+an input counts the images of \(10^{150}\) placements, and exhaustive small
+tests check the retained images individually. This uses [residual circulation and cycle decomposition](https://courses.csail.mit.edu/6.854/21/Scribe/s10-minCostFlowAlg/s10-minCostFlowAlg.html).
+
+Counterexample-guided outcome refinement also
 checks a supplied partition, splits it on terminal, owner or successor
 differences, and records the open witness if it stops before closure.
 Board practice applies the same refinement to genuine position and
