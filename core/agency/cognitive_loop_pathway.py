@@ -10,7 +10,7 @@ import asyncio
 import logging
 import os
 from collections.abc import Iterator
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -157,7 +157,16 @@ def build_live_loop() -> _ObservedInquiry:
     return _ObservedInquiry()
 
 
-def _pending_goal_questions(agency: Any) -> Iterator[str]:
+@dataclass(frozen=True, eq=False, slots=True)
+class _GoalRead:
+    goal: dict[str, Any]
+    query: str
+
+    def same_as(self, other: _GoalRead | None) -> bool:
+        return other is not None and self.goal is other.goal and self.query == other.query
+
+
+def _pending_goal_reads(agency: Any) -> Iterator[_GoalRead]:
     goals = getattr(getattr(agency, "state", None), "pending_goals", None) or []
     for goal in goals:
         if not isinstance(goal, dict) or goal.get("status", "pending") != "pending":
@@ -165,20 +174,31 @@ def _pending_goal_questions(agency: Any) -> Iterator[str]:
         for key in ("text", "goal", "description", "objective"):
             text = goal.get(key)
             if isinstance(text, str) and text.strip():
-                yield text.strip()
+                yield _GoalRead(goal, text.strip())
                 break
 
 
-def _derive_query(agency: Any) -> str:
-    """Read the next pending goal in queue order, starting after the last examined one."""
-    questions = tuple(dict.fromkeys(_pending_goal_questions(agency)))
-    if not questions:
-        return ""
-    receipt = getattr(agency, "_last_cognitive_loop_receipt", None)
-    previous = receipt.get("query") if isinstance(receipt, dict) else None
-    if previous not in questions:
-        return questions[0]
-    return questions[(questions.index(previous) + 1) % len(questions)]
+def _next_goal_read(agency: Any) -> _GoalRead | None:
+    """Give each pending goal a turn and retire its already delivered proofs."""
+    reads = tuple(_pending_goal_reads(agency))
+    kept = getattr(agency, "_cognitive_loop_proved", {})
+    proved = {id(read.goal): kept[id(read.goal)] for read in reads if read.same_as(kept.get(id(read.goal)))}
+    if proved != kept:
+        agency._cognitive_loop_proved = proved
+    previous = getattr(agency, "_cognitive_loop_previous", None)
+    start = next((index + 1 for index, read in enumerate(reads) if read.same_as(previous)), 0)
+    return next((read for read in reads[start:] + reads[:start] if id(read.goal) not in proved), None)
+
+
+def _proof_needs_no_new_reading(evidence: dict[str, Any]) -> bool:
+    from core.epistemics.checked_answer import AnswerEvidence
+
+    claims = evidence.get("readings") if evidence.get("schema") == "aura.checked_question_group.v1" else [evidence]
+    try:
+        return bool(claims) and all(AnswerEvidence.of(claim).is_closed_computation() for claim in claims)
+    except (KeyError, TypeError, ValueError) as exc:
+        _degrade(exc, "kept the goal eligible after its evidence could not be read", severity="info")
+        return False
 
 
 async def cognitive_loop_provider(
@@ -233,8 +253,8 @@ async def cognitive_loop_provider(
         now <= last_run or now - last_run < COOLDOWN_SECONDS
     ):
         return None
-    query = _derive_query(agency)
-    if not query:
+    read = _next_goal_read(agency)
+    if read is None:
         return None
     loop = build_live_loop()
     try:
@@ -245,7 +265,7 @@ async def cognitive_loop_provider(
 
     cycle = _run_cognitive_loop_cycle(
         loop=loop,
-        query=query,
+        read=read,
         pathway=pathway,
         agency=agency,
     )
@@ -285,12 +305,13 @@ async def cognitive_loop_provider(
 async def _run_cognitive_loop_cycle(
     *,
     loop: Any,
-    query: str,
+    read: _GoalRead,
     pathway: str,
     agency: Any,
 ) -> dict[str, Any] | None:
     """Execute the governed background cycle and return an internal action."""
 
+    query = read.query
     # The worker and receipt writer share the owned maintenance scope.
     # The pulse supervises the cycle without waiting on it.
     try:
@@ -308,7 +329,7 @@ async def _run_cognitive_loop_cycle(
         return None
     receipt = result.to_receipt()
     answer = result.answer or ""
-    still_pending = query in _pending_goal_questions(agency)
+    still_pending = any(current.same_as(read) for current in _pending_goal_reads(agency))
     workspace_receipt = {"admitted": False, "reason": "no_checked_answer"}
     if not still_pending:
         workspace_receipt["reason"] = "goal_no_longer_pending"
@@ -318,7 +339,10 @@ async def _run_cognitive_loop_cycle(
         )
     receipt = {**receipt, "workspace": workspace_receipt}
     try:
+        agency._cognitive_loop_previous = read
         agency._last_cognitive_loop_receipt = receipt
+        if workspace_receipt.get("admitted") and result.evidence and _proof_needs_no_new_reading(result.evidence):
+            agency._cognitive_loop_proved = {**getattr(agency, "_cognitive_loop_proved", {}), id(read.goal): read}
     except (AttributeError, TypeError):
         logger.warning("Cognitive-loop receipt could not be attached to AgencyCore")
     if not still_pending or not answer or not result.verified or result.evidence is None:

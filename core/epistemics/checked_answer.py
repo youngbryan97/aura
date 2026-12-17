@@ -107,6 +107,14 @@ class AnswerEvidence:
     candidate: str = ""
     claim_value: Literal["holds", "refuted"] | None = None
 
+    def is_closed_computation(self) -> bool:
+        """Whether the reading stands on fixed inputs whose answer cannot age."""
+        return not self.valid_on and bool(self.readings) and all(
+            reading.address in {_ARITHMETIC_SOURCE, _CALCULATION_ADDRESS}
+            or reading.address.startswith((_FLOOR_ADDRESS, _SPECIALIST_ADDRESS))
+            for reading in self.readings
+        )
+
     def matches(self, question: str) -> bool:
         if (self.question != question or not self.answer.strip() or not self.readings
                 or self.valid_on and self.valid_on != time.strftime("%Y-%m-%d")):

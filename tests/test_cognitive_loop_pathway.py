@@ -50,9 +50,9 @@ def test_the_goal_not_the_monologue_supplies_the_whole_question():
         {"description": "Understand the current memory fault", "status": "pending"},
         monologue="The current monologue is whatever happened to be spoken.",
     )
-    assert clp._derive_query(agency) == "Understand the current memory fault"
+    assert clp._next_goal_read(agency).query == "Understand the current memory fault"
     agency.state.pending_goals[1]["text"] = "An exact obligation begins here. " * 20
-    assert len(clp._derive_query(agency)) > 400
+    assert len(clp._next_goal_read(agency).query) > 400
 
 
 async def _pulse(agency, now=1000.0):
@@ -208,7 +208,7 @@ async def test_cooldown_prevents_firing_the_loop_every_pulse(monkeypatch):
         return {"admitted": True, "reason": "accepted_for_competition"}
 
     monkeypatch.setattr(clp, "_publish_result_to_workspace", approved)
-    agency = _Agency({"text": "2 + 3 = 5"})
+    agency = _Agency({"text": "2 + 3 = 5"}, {"text": "2 + 4 = 6"})
     assert await _pulse(agency, 1000.0) is None
     await agency._cognitive_loop_task
     assert (await _pulse(agency, 1000.0))["verified"]
@@ -216,7 +216,25 @@ async def test_cooldown_prevents_firing_the_loop_every_pulse(monkeypatch):
     assert agency._cognitive_loop_task is None
     assert await _pulse(agency, 1200.0) is None
     await agency._cognitive_loop_task
-    assert (await _pulse(agency, 1200.0))["verified"]
+    assert (await _pulse(agency, 1200.0))["receipt"]["query"] == "2 + 4 = 6"
+
+
+@pytest.mark.asyncio
+async def test_a_delivered_proof_waits_for_a_new_goal_or_a_change(monkeypatch):
+    monkeypatch.setattr(clp, "COOLDOWN_SECONDS", 0.0)
+    workspace = _Workspace()
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: workspace if name == "global_workspace" else default)
+    goal = {"text": "Solve 3*x = 12."}
+    agency = _Agency(goal)
+    for now, text in ((1000.0, goal["text"]), (1002.0, "Solve 3*x = 15.")):
+        goal["text"] = text
+        assert await _pulse(agency, now) is None
+        await agency._cognitive_loop_task
+        assert (await _pulse(agency, now))["receipt"]["query"] == text
+        assert await _pulse(agency, now + 1) is None
+        assert agency._cognitive_loop_task is None
+    reflections = [call for call in workspace.calls if call.get("source") == "cognitive_loop_pathway"]
+    assert len(reflections) == 2
 
 
 @pytest.mark.asyncio
@@ -270,7 +288,8 @@ async def test_a_pending_gap_does_not_starve_a_later_goal(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_cancelling_the_goal_discards_a_result_already_in_flight(monkeypatch):
+@pytest.mark.parametrize("replace_goal", [False, True])
+async def test_removing_the_goal_discards_a_result_already_in_flight(monkeypatch, replace_goal):
     from core.epistemics.checked_answer import checked_answer
     from core.learning.cognitive_loop import LoopResult
 
@@ -293,7 +312,10 @@ async def test_cancelling_the_goal_discards_a_result_already_in_flight(monkeypat
     agency = _Agency(goal)
     assert await _pulse(agency) is None
     await began.wait()
-    goal["status"] = "cancelled"
+    if replace_goal:
+        agency.state.pending_goals[:] = [dict(goal)]
+    else:
+        goal["status"] = "cancelled"
     released.set()
     await agency._cognitive_loop_task
     assert await _pulse(agency) is None
