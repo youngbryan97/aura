@@ -744,7 +744,12 @@ async def act_of_a_goal(goal: str, *, hers: HerOwnTime, asks: Asks, looks: Looks
         if goal_id:
             await _is_so_far(goal_id, held)
         return None
-    asked = "known" if held is not None else await asks(goal)
+    if held is not None:
+        asked = "known"
+    elif record is not None and record.goal == goal and record.slug == slug:
+        asked = "program_changed"
+    else:
+        asked = await asks(goal)
     if asked in LOOKED_UP:
 
         async def looked() -> CameOf:

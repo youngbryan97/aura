@@ -366,6 +366,22 @@ def test_retained_arithmetic_must_support_the_visible_answer_and_verdict(monkeyp
     assert not Inquiry.of(kept).is_done
 
 
+@pytest.mark.asyncio
+async def test_own_time_retains_a_checked_equation_before_considering_sources(monkeypatch):
+    from interface.routes import her_own_time as route
+
+    async def forbid(*_args, **_kwargs):
+        pytest.fail("A complete equation does not require a source lookup.")
+
+    monkeypatch.setattr(route, "_pages", forbid)
+    monkeypatch.setattr("core.cognition.asking_her_sources.read_local_source", forbid)
+    question = "Solve (length^2 - 1)/(length - 1) = 0."
+    inquiry = Inquiry(question)
+    result = await route._looks(inquiry, lambda _pages: None)
+    assert result.got == 1.0 and result.question.evidence.candidate == "[-1]"
+    assert Inquiry.of(inquiry.kept()).is_done
+
+
 def test_live_own_time_retains_the_independent_sources_for_the_exact_claim(monkeypatch, tmp_path):
     from core.epistemics import what_she_has_verified as verified
     from interface.routes import her_own_time as route

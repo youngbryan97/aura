@@ -33,8 +33,7 @@ __all__ = ["begin_what_she_does_unasked", "router", "somebody_spoke"]
 
 #: What names what she says and does on her own time.
 ORIGIN = "her_own_time"
-#: What each goal of hers was read to ask for, this start.
-_READ: dict[str, str] = {}
+_GOAL_READS: dict[str, str] = {}
 #: How long since somebody last spoke counts as half as near, in seconds: the length of a pause in a conversation.
 HALF_AS_NEAR_S = 600.0
 #: How long her request of her own work is waited for, before what it has come to so far is what it came to, in seconds;
@@ -203,14 +202,29 @@ async def _looks(
         investigate_one,
         page_from_her_library,
     )
+    from core.brain.tool_augmented_reasoning import read_equation_request
     from core.cognition.asking_her_sources import LIBRARY, MEMORY, WEB, WITHIN_S, read_local_source
     from core.cognition.floor_execution import FloorInputDeferred, read_floor_input, work_out_floor_problem
-    from core.epistemics.checked_answer import answer_from_floor, checked_passage_answer
+    from core.cognition.native_problem import read_native_problem, work_out_directed_equation, work_out_native_problem
+    from core.epistemics.checked_answer import answer_from_floor, answer_from_specialist, checked_passage_answer
     from core.epistemics.what_she_has_verified import SourceReading
     from core.security.search_query_privacy import has_private_search_address
 
     pending = inquiry.next()
     asked = pending.question if pending is not None else inquiry.about.strip()
+    equation = read_equation_request(asked)
+    if equation is not None or (asked.startswith("{") and await asyncio.to_thread(read_native_problem, asked) is not None):
+        async def solve(question: str) -> AnswerEvidence | None:
+            if equation is None:
+                result = await work_out_native_problem(question, within_s=6.0, activity_task=ORIGIN)
+            else:
+                result = await work_out_directed_equation(question, equation, within_s=6.0, activity_task=ORIGIN)
+            if result is None or result.receipt["status"] == "deferred":
+                raise NotNowError("the exact computation worker was unavailable")
+            return answer_from_specialist(question, result.receipt)
+
+        return await investigate_one(inquiry, resolve=solve, resources=(), seen=seen, checkpoint=checkpoint)
+
     try:
         floor_input = await read_floor_input(asked)
     except FloorInputDeferred as exc:
@@ -268,27 +282,43 @@ async def _looks(
 
 
 async def _asks(goal: str) -> str:
-    """Read the effect of a goal, preserving the reader's decision to abstain."""
+    """Route own-time goals from bound operations or independently read questions."""
+    from core.brain.tool_augmented_reasoning import read_equation_request
     from core.cognition.floor_execution import FloorInputDeferred, read_floor_input
-    from core.understanding.effects import TALK
-    from core.understanding.what_is_asked import get_what_is_asked
-    from interface.routes.chat_what_is_asked import her_client
+    from core.runtime.executors import run_interactive_cpu
 
     try:
-        if await read_floor_input(goal) is not None:
-            return "known"
-    except FloorInputDeferred:
-        return ""
-    client, reads = her_client(), get_what_is_asked()
-    if client is None or not await asyncio.to_thread(reads.ready, client):
-        return ""
-    if goal not in _READ:
-        asked = await reads.read(goal, (), client=client)
-        if asked is None:
-            return ""
-        _READ[goal] = asked.effect if asked.acts else TALK
-        logger.info("Her goal read as %s (%.2f, decision=%s): %s", asked.effect, asked.sure, asked.decision, goal[:120])
-    return _READ[goal]
+        native = read_equation_request(goal) is not None or await read_floor_input(goal) is not None
+        effect = "known" if native else await run_interactive_cpu(_read_goal_effect, goal, timeout_s=4.0)
+    except (FloorInputDeferred, TimeoutError) as exc:
+        record_degradation(ORIGIN, exc, severity="info", enforce_failure_policy=False,
+                           action="kept the goal open after its reader reached its deadline")
+        effect = ""
+    _GOAL_READS.pop(goal, None)
+    if effect:
+        _GOAL_READS[goal] = effect
+        if len(_GOAL_READS) > 64:
+            del _GOAL_READS[next(iter(_GOAL_READS))]
+    return effect
+
+
+def _read_goal_effect(goal: str) -> str:
+    from core.cognition.invoking_herself import discoverable_skills
+    from core.cognition.native_problem import read_native_problem
+    from core.conversation.computable_math import contains_arithmetic_notation
+    from core.language.what_she_is_asked_to_do import grammatical_move, question_operator
+    from interface.routes.chat_registered_binding import _read_once, _single_argument_reading
+
+    if read_native_problem(goal) is not None or (contains_arithmetic_notation(goal) and _checked_answer(goal) is not None):
+        return "known"
+    readings = _read_once(goal, dict(discoverable_skills()), allow_excerpt=False)
+    binding = _single_argument_reading(readings)
+    if (binding is not None and binding.arguments is not None and binding.pending is None
+            and binding.effect_scope is not None):
+        return {"pure_compute": "computed", "read_only": "document_read"}.get(binding.effect_scope, "on_machine")
+    if not any(readings) and grammatical_move(goal) == "question" and question_operator(goal):
+        return "known"
+    return ""
 
 
 def _here() -> float:
@@ -440,7 +470,7 @@ async def her_own_time(_: None = Depends(_require_internal)) -> JSONResponse:
     hierarchy = ServiceContainer.peek("goal_hierarchy", default=None)
     priorities = await asyncio.to_thread(hierarchy.get_summary) if hierarchy is not None else None
     return JSONResponse({
-        "doing": hers.doing, "before": hers.before, "found": len(hers.found), "learned": learned, "goals": dict(_READ),
+        "doing": hers.doing, "before": hers.before, "found": len(hers.found), "learned": learned, "goals": dict(_GOAL_READS),
         "thoughts": [{**thought, "account": recorded_action_account(thought)}
                      for thought in reversed(hers.thoughts[-8:])],
         "finding_out": inquiry_views, "priorities": priorities,

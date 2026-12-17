@@ -216,26 +216,49 @@ async def test_unsolicited_chat_returns_new_checked_evidence_to_the_exchange_tha
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("decision", "expected"), [("act", "program_changed"), ("ask_first", "talk"), ("talk", "talk")])
-async def test_own_time_goal_preserves_the_effect_readers_abstention(monkeypatch, decision, expected):
+@pytest.mark.parametrize(("goal", "expected"), [
+    ("Make the draft easier to change", ""),
+    ('The meeting note says "What holds the shaft in place?"', ""),
+    ("What holds the shaft in place?", "known"),
+    ("Solve 3*length = 12.", "known"),
+    ("Send a GET request to https://example.org/", "document_read"),
+    ("Send a GET request to the unknown place", ""),
+    ("Do not send a GET request to https://example.org/", ""),
+])
+async def test_own_time_goal_requires_a_native_reading(monkeypatch, goal, expected):
     from types import SimpleNamespace
 
-    from core.runtime.what_this_turn_asks import Asked
+    from core.skills.http_request import HttpRequestSkill
     from interface.routes import her_own_time
 
-    goal = "Make the draft easier to change"
-    kept = {}
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("A model read attempted to direct own-time work.")
 
-    async def read(said, before, *, client):
-        return Asked(said, "program_changed", decision)
-
-    reader = SimpleNamespace(ready=lambda client: True, read=read)
-    monkeypatch.setattr(her_own_time, "_READ", kept)
-    monkeypatch.setattr("interface.routes.chat_what_is_asked.her_client", object)
-    monkeypatch.setattr("core.understanding.what_is_asked.get_what_is_asked", lambda: reader)
-
+    monkeypatch.setattr("interface.routes.chat_what_is_asked.her_client", forbidden)
+    monkeypatch.setattr("core.understanding.what_is_asked.get_what_is_asked", forbidden)
+    form = HttpRequestSkill.input_model
+    skill = SimpleNamespace(name=HttpRequestSkill.name, skill_class=HttpRequestSkill, effect_scope="external_io",
+                            input_model=form, schema_def=form.model_json_schema())
+    monkeypatch.setattr("core.cognition.invoking_herself.discoverable_skills", lambda: {skill.name: skill})
+    monkeypatch.setattr(her_own_time, "_GOAL_READS", {})
     assert await _asks(goal) == expected
-    assert kept == {goal: expected}
+    assert her_own_time._GOAL_READS == ({goal: expected} if expected else {})
+
+
+@pytest.mark.asyncio
+async def test_own_time_reopens_a_retained_repair_from_its_own_record(tmp_path):
+    from core.agency.her_goal_at_work import GoalRecord, slug_of
+    from core.agency.her_own_time import HerOwnTime
+    from core.agency.what_she_could_do import act_of_a_goal
+
+    async def forbidden(*_args, **_kwargs):
+        pytest.fail("The repair record already establishes which faculty owns it.")
+
+    goal = "Mend the source when an incomplete reading stalls progress."
+    record = GoalRecord(goal=goal, slug=slug_of(goal))
+    option = await act_of_a_goal(goal, hers=HerOwnTime(path=tmp_path / "own.json"),
+                                 asks=forbidden, looks=forbidden, record=record)
+    assert option is not None and option.kind == "goal"
 
 
 @pytest.mark.asyncio
