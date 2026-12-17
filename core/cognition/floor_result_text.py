@@ -121,6 +121,9 @@ def floor_result_text(
         count = receipt["retained_count"]
         scope = ("have a legal action and reach the target under every legal action" if receipt.get("quantifier") == "all"
                  else "can reach the target under a legal action")
+        if receipt.get("newly_reached_by_round"):
+            scope = ("must eventually reach the target" if receipt.get("quantifier") == "all"
+                     else "can eventually reach the target")
         summary = (f"Exactly {count} allowed starting states {scope}."
                    if count is not None and len(count) <= 160
                    else "The receipt contains the symbolic family of starting states that lead into the target.")

@@ -97,6 +97,34 @@ def test_preimage_distinguishes_any_legal_choice_from_every_legal_reply():
         assert proof["retained_count"] == str(len(expected))
 
 
+def test_symbolic_reachability_closes_a_large_family_and_preserves_partial_bounds():
+    extent = 10**44
+    raw = {"schema": "aura.floor_problem.v1", "problem": {
+        "kind": "preimage", "closure_rounds": 8,
+        "state_space": {"x": {"start": 0, "stop": 5}, "tag": {"start": 0, "stop": extent}},
+        "target": {"state_space": {"x": [4], "tag": {"start": 0, "stop": extent}}},
+        "actions": {
+            "forward": {"where": {"x": {"start": 0, "stop": 4}},
+                        "changes": {"x": {"scale": 1, "offset": 1}}},
+            "linger": {"where": {"x": [1]}},
+        },
+    }}
+    def solve():
+        return solve_floor_problem(FloorProblemRequest.model_validate(raw))
+
+    exact = solve()
+    assert exact["status"] == "proved" and exact["retained_count"] == str(5 * extent)
+    assert exact["newly_reached_by_round"] == [str(extent)] * 5
+    raw["problem"]["quantifier"] = "all"
+    exact = solve()
+    assert exact["status"] == "proved" and exact["retained_count"] == str(3 * extent)
+    assert exact["newly_reached_by_round"] == [str(extent)] * 3
+    raw["problem"]["closure_rounds"] = 1
+    partial = solve()
+    assert partial["status"] == "unresolved" and partial["proved_reachable_count"] == str(2 * extent)
+    assert "retained_count" not in partial
+
+
 async def test_floor_addresses_distinct_groups_and_preserves_its_fuel_limit():
     problem = {"kind": "distinct_placements", "slots": 1000, "groups": {"trays": 2, "controller": 1},
                "placement": {"trays": [9, 8], "controller": [6]}}

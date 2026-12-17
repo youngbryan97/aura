@@ -206,6 +206,7 @@ class FloorPreimageProblem(_FloorState):
     changes: _FloorGenerator = Field(default_factory=dict)
     actions: dict[_Name, FloorPreimageAction] | None = Field(default=None, min_length=1, max_length=32)
     quantifier: Literal["any", "all"] = "any"
+    closure_rounds: int | None = Field(default=None, ge=0, le=256)
 
 
 class FloorCoordinateAnchor(_Request):
@@ -509,11 +510,18 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
     }
     if any(guard.keys() - problem.state_space.keys() for _, guard in models.values()):
         raise ValueError("preimage conditions must name a source coordinate")
+    if problem.closure_rounds is not None and problem.target.state_space.keys() != problem.state_space.keys():
+        raise ValueError("repeated reachability requires source and target to name the same axes")
 
     work = 0
+    strata: list[int] = []
 
     def unresolved(reason: str) -> dict[str, Any]:
-        return {"status": "unresolved", "work": work, "reason": reason}
+        receipt: dict[str, Any] = {"status": "unresolved", "work": work, "reason": reason}
+        if strata:
+            receipt["newly_reached_by_round"] = [_population(value) for value in strata]
+            receipt["proved_reachable_count"] = _population(sum(strata))
+        return receipt
 
     def keep(projection: IntegerProjection) -> IntegerPossibilities:
         nonlocal work
@@ -525,6 +533,14 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
     def add(left: IntegerPossibilities | None, right: IntegerPossibilities) -> IntegerPossibilities:
         return right if left is None else keep(left.combine_within(right, union=True, max_work=request.fuel - work))
 
+    def count(worlds: IntegerPossibilities) -> int:
+        nonlocal work
+        value, spent = worlds.count_within(request.fuel - work)
+        work += spent
+        if value is None:
+            raise OutOfFuel("the reachable population exceeded the counting budget")
+        return value
+
     source, work, reason = _source_worlds(problem, fuel=request.fuel, space=request.space)
     if source is None:
         return unresolved(reason)
@@ -532,14 +548,17 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
     work += spent
     if target is None:
         return unresolved(reason)
-    retained = None
-    rejected = None
-    try:
-        for coordinates, guard in models.values():
-            enabled = (keep(source.restrict_product_within(guard, max_work=request.fuel - work, keep_envelope=True))
-                       if guard else source)
-            pulled = keep(target.pullback_affine(coordinates, parameter_space=source.unknowns, max_work=request.fuel - work))
-            arriving = keep(enabled.intersect_within(pulled, max_work=request.fuel - work))
+    def precedes(destination: IntegerPossibilities) -> IntegerPossibilities:
+        retained = None
+        rejected = None
+        pullbacks = {}
+        for coordinates, enabled in checked:
+            key = tuple(sorted(coordinates.items()))
+            if key not in pullbacks:
+                pullbacks[key] = keep(destination.pullback_affine(
+                    coordinates, parameter_space=source.unknowns, max_work=request.fuel - work,
+                ))
+            arriving = keep(enabled.intersect_within(pullbacks[key], max_work=request.fuel - work))
             if problem.quantifier == "any":
                 retained = add(retained, arriving)
             else:
@@ -549,6 +568,34 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
         assert retained is not None
         if rejected is not None:
             retained = keep(retained.combine_within(rejected, union=False, max_work=request.fuel - work))
+        return retained
+
+    try:
+        checked = [
+            (coordinates, keep(source.restrict_product_within(guard, max_work=request.fuel - work, keep_envelope=True))
+             if guard else source)
+            for coordinates, guard in models.values()
+        ]
+        if problem.closure_rounds is None:
+            retained = precedes(target)
+        else:
+            retained = keep(source.intersect_within(target, max_work=request.fuel - work))
+            delta = retained
+            initial_population = count(retained)
+            strata.append(initial_population)
+            if initial_population:
+                for _ in range(problem.closure_rounds):
+                    # Existential preimages distribute over union. Universal
+                    # replies must instead be checked against the whole set.
+                    earlier = precedes(delta if problem.quantifier == "any" else retained)
+                    delta = keep(earlier.combine_within(retained, union=False, max_work=request.fuel - work))
+                    population = count(delta)
+                    if not population:
+                        break
+                    retained = add(retained, delta)
+                    strata.append(population)
+                else:
+                    return unresolved("the reachability round budget ended before closure")
     except OutOfFuel as exc:
         return unresolved(str(exc))
     cost = source.representation_work + target.representation_work + 2 * retained.representation_work
@@ -558,11 +605,14 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
     support = _signed_support(retained)
     if sum(map(len, json.JSONEncoder(separators=(",", ":")).iterencode(support))) > 96_000:
         return unresolved("the preimage exceeded the receipt size budget")
-    return {
+    result = {
         "status": "proved", "work": work, "source_count": _population(source.count()),
         "target_count": _population(target.count()), "retained_count": _population(retained.count()),
         "quantifier": problem.quantifier, "actions": list(models), "support": support,
     }
+    if strata:
+        result["newly_reached_by_round"] = [_population(value) for value in strata]
+    return result
 
 
 def _symmetry_coordinates(generator: dict[str, FloorAffineChange]) -> dict[str, IntegerAffineCoordinate]:

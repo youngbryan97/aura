@@ -32,6 +32,10 @@ Guarded alternatives can then share that calculation. One quantifier
 retains a state when any legal action enters the target. The other
 requires at least one legal action and removes any state where a legal
 reply leaves the target. Overlapping action preimages are counted once.
+Repeated reachability can work backward from the target until no new
+family is found, with each layer counted separately. Existential steps
+propagate only newly reached states. Universal steps check all replies
+against the reached union. A budget stop retains the proved lower count.
 The same signed products now support existential projection. The calculation counts predecessors by retained assignment and thresholds at one, so a reset cannot count a successor twice or discard it while another predecessor survives. It matched exhaustive projection and transition on 350 generated cases. A typed chat request can specify an affine transition and an observation of the resulting state. Its sealed receipt gives the remaining symbolic support, or reports an incompatible observation or exhausted budget.
 The offline binder can condition those worlds on observed input values and check an effect against the
 remaining correlated inputs, including observations from fields the effect program does not itself read.
