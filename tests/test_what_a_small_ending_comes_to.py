@@ -720,6 +720,25 @@ def test_indexed_proofs_reopen_from_persistence_only_in_their_verified_scope(tmp
     assert retained_endings(SMALL)[pieces].value_of(here) is None
 
 
+def test_a_completed_native_pass_reports_the_checked_frontier():
+    import pytest
+
+    from core.agency.searching_by_kind import _compiled, described
+
+    engine = _compiled()
+    if not hasattr(engine, "EndingControl") or not hasattr(engine.EndingControl, "frontier_progress"):
+        pytest.skip("requires native frontier reporting")
+    control = engine.EndingControl()
+    assert control.frontier_progress() == (0, 0)
+    body, listed, passes, done, missing = engine.work_out_ending(
+        described(SMALL), [(FIRST, "K"), (SECOND, "K")], control=control,
+    )
+    assert body and done and not missing
+    checked, total = control.frontier_progress()
+    assert 0 < checked == total < listed
+    assert control.progress() == ("complete", listed, passes)
+
+
 def test_a_foreground_game_can_stop_a_practice_proof_without_marking_it_complete(monkeypatch):
     import numpy as np
     import pytest

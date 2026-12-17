@@ -884,7 +884,13 @@ def _work_out_an_ending(name: str, written: tuple[int, int]) -> int:
                 del attempts[next(iter(attempts))]
             if not _PLAYING:
                 remember_beside(name, _ENDING_ATTEMPTS, json.dumps(attempts, separators=(",", ":")).encode())
-            if hasattr(control, "progress"):
+            if hasattr(control, "frontier_progress"):
+                _, listed, passes = control.progress()
+                checked, total = control.frontier_progress()
+                logger.info("ending %s of %s is still open after %.0f s, %d placements listed and %d passes begun. "
+                            "Latest pass checked %d of %d representatives.",
+                            pieces, name, time.monotonic() - began, listed, passes, checked, total)
+            elif hasattr(control, "progress"):
                 _, listed, passes = control.progress()
                 logger.info("ending %s of %s is still open after %.0f s, %d placements listed and %d passes begun",
                             pieces, name, time.monotonic() - began, listed, passes)

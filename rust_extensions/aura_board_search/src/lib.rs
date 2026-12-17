@@ -7202,6 +7202,7 @@ fn worked_back(
     let mut at = [0usize; PIECES_AT_MOST];
     let mut legal = Vec::new();
     let mut listed = 0usize;
+    let mut frontier_open = 0usize;
     // A geometry that does not exchange sides keeps the first coordinate
     // group. If it takes its first square below this one, the first
     // sorted square of that image is at least as early. Skip the entire
@@ -7299,6 +7300,7 @@ fn worked_back(
             } else {
                 let active = stored(idx).expect("a listed placement has an admitted address");
                 open[active / 64] |= 1u64 << (active % 64);
+                frontier_open += 1;
                 0
             }
         };
@@ -7419,7 +7421,10 @@ fn worked_back(
             break;
         }
         pass += 1;
+        control.state.frontier_checked.store(0, Ordering::Relaxed);
+        control.state.frontier_size.store(frontier_open, Ordering::Relaxed);
         control.report(2, listed, pass as usize);
+        let mut frontier_checked = 0;
         let mut changed = false;
         let mut waiting = false;
         // Every worker reads the same completed distances. The current
@@ -7450,6 +7455,7 @@ fn worked_back(
                 }
                 waiting |= result.waiting;
                 changed |= !result.settled.is_empty();
+                frontier_open -= result.settled.len();
                 for (idx, worth) in result.settled {
                     let active = stored(idx).expect("a settled placement has an admitted address");
                     open[active / 64] &= !(1u64 << (active % 64));
@@ -7461,6 +7467,8 @@ fn worked_back(
                     }
                 }
             }
+            frontier_checked += batch.len();
+            control.state.frontier_checked.store(frontier_checked, Ordering::Relaxed);
         }
         if missing > 0 || (!changed && !waiting) {
             break;
@@ -7508,6 +7516,8 @@ struct EndingProgress {
     stage: AtomicU8,
     listed: AtomicUsize,
     pass: AtomicUsize,
+    frontier_checked: AtomicUsize,
+    frontier_size: AtomicUsize,
 }
 
 #[derive(Clone)]
@@ -7538,6 +7548,13 @@ impl EndingControl {
     #[getter]
     fn cancelled(&self) -> bool {
         self.state.cancelled.load(Ordering::Relaxed)
+    }
+
+    /// The number of representatives processed in the current or most recent pass.
+    fn frontier_progress(&self) -> (usize, usize) {
+        let checked = self.state.frontier_checked.load(Ordering::Relaxed);
+        let total = self.state.frontier_size.load(Ordering::Relaxed);
+        (checked.min(total), total)
     }
 
     fn progress(&self) -> (&'static str, usize, usize) {
