@@ -216,6 +216,7 @@ class WhatSheDoesNext:
     def __init__(self, path: Path | None = None, *, seed: int | None = None) -> None:
         self._path = path
         self._lock = checked_lock("agency.what_she_does_next")
+        self._write_lock = checked_lock("agency.what_she_does_next.writer")
         self._names: dict[str, int] = {}
         self._precision = np.zeros((0, 0))
         self._pulled = np.zeros(0)
@@ -522,12 +523,20 @@ class WhatSheDoesNext:
         """Write what is held. Not on the event loop."""
         from core.rebuilding.her_build_writes import governed
 
-        with self._lock:
-            kept = {"names": list(self._names), "precision": np.round(self._precision, 9).tolist(), "pulled": np.round(self._pulled, 9).tolist(), "done": self._done, "ways": self._ways,
-                    "weighed": self._weighed, "outcomes": [list(astuple(done)) for held in self._outcomes.values() for done in held],
-                    "choices": [asdict(c) for c in self._choices]}
-        governed("ensure_directory", self._where().parent, source="agency.what_she_does_next")
-        governed("write_text", self._where(), json.dumps(kept, ensure_ascii=False), source="agency.what_she_does_next")
+        # Snapshot acquisition and replacement must stay in the same order
+        # across own-time and foreground workers. Only the writers wait for I/O.
+        with self._write_lock:
+            with self._lock:
+                self._load()
+                kept = {"names": list(self._names), "precision": np.round(self._precision, 9).tolist(),
+                        "pulled": np.round(self._pulled, 9).tolist(), "done": self._done, "ways": self._ways.copy(),
+                        "weighed": self._weighed,
+                        "outcomes": [list(astuple(done)) for held in self._outcomes.values() for done in held],
+                        "choices": [asdict(c) for c in self._choices]}
+            path = self._where()
+            governed("ensure_directory", path.parent, source="agency.what_she_does_next")
+            governed("write_text", path, json.dumps(kept, ensure_ascii=False), source="agency.what_she_does_next")
+
 
 
 _HELD: WhatSheDoesNext | None = None

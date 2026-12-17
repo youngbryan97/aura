@@ -177,6 +177,59 @@ def test_damaged_choice_weights_rebuild_from_retained_measurements(tmp_path, dam
     assert fresh.reward is None and restarted.outcomes() == chooser.outcomes()
 
 
+def test_keep_before_the_first_choice_restores_the_existing_history(tmp_path):
+    chooser = _chooser(tmp_path)
+    _, chosen = chooser.choose([_option("goal")])
+    chooser.learn(chosen, CameOf(got=0.8))
+    chooser.keep()
+
+    restarted = _chooser(tmp_path)
+    restarted.keep()
+    assert [one.id for one in _chooser(tmp_path).choices()] == [chosen.id]
+
+
+def test_concurrent_saves_cannot_overwrite_newer_learning(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from core.rebuilding import her_build_writes
+
+    chooser = _chooser(tmp_path)
+    _, first = chooser.choose([_option("first")], can_rest=False)
+    chooser.learn(first, CameOf(got=0.8))
+    older_arrived = Event()
+    allow_older = Event()
+    newer_started = Event()
+    write = her_build_writes.governed
+
+    def delayed(operation, path, *args, **kwargs):
+        if operation == "write_text" and len(json.loads(args[0])["outcomes"]) == 1:
+            older_arrived.set()
+            assert allow_older.wait(5)
+        return write(operation, path, *args, **kwargs)
+
+    def save_newer():
+        newer_started.set()
+        chooser.keep()
+
+    monkeypatch.setattr(her_build_writes, "governed", delayed)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        old = workers.submit(chooser.keep)
+        assert older_arrived.wait(5)
+        _, second = chooser.choose([_option("second")], can_rest=False)
+        chooser.learn(second, CameOf(got=0.7))
+        new = workers.submit(save_newer)
+        assert newer_started.wait(5)
+        try:
+            assert len(chooser.outcomes()) == 2
+            assert not new.done()
+        finally:
+            allow_older.set()
+        old.result(timeout=5)
+        new.result(timeout=5)
+    assert len(_chooser(tmp_path).outcomes()) == 2
+
+
 # ── her own time ─────────────────────────────────────────────────────
 
 def _hers(tmp_path) -> HerOwnTime:
