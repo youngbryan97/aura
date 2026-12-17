@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from functools import cache
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -49,8 +50,22 @@ def solve_finite_history(spec: FiniteHistoryGame) -> dict[str, Any]:
 
     clock_limit = max(spec.claim_clock or 0, spec.automatic_clock or 0)
     repeat_limit = max(spec.claim_repetitions or 0, spec.automatic_repetitions or 0)
+
+    @cache
+    def reachable_before_reset(start: str) -> set[str]:
+        reachable = {start}
+        pending = [start]
+        for name in pending:
+            resets = spec.repetition_resets.get(name, ())
+            for action, following in base[name].transitions.items():
+                if action not in resets and following not in reachable:
+                    reachable.add(following)
+                    pending.append(following)
+        return reachable
+
     seen = Counter((*spec.history, spec.world.start)) if repeat_limit else {}
-    prior = tuple(sorted((name, min(count, repeat_limit)) for name, count in seen.items()))
+    prior = tuple(sorted((name, min(count, repeat_limit)) for name, count in seen.items()
+                         if name in reachable_before_reset(spec.world.start)))
     start: _State = (spec.world.start, min(spec.initial_clock, clock_limit), prior)
     names = {start: "0"}
     frontier = [start]
@@ -74,7 +89,10 @@ def solve_finite_history(spec: FiniteHistoryGame) -> dict[str, Any]:
             moves_for_claim = []
             for action, target in sorted(row.transitions.items()):
                 clock = 0 if action in spec.clock_resets.get(name, ()) else min(elapsed + 1, clock_limit)
-                history = {} if action in spec.repetition_resets.get(name, ()) else dict(seen)
+                # A count survives only while the position could occur again
+                # on a path that does not itself clear repetition evidence.
+                history = ({} if action in spec.repetition_resets.get(name, ()) else
+                           {key: count for key, count in seen if key in reachable_before_reset(target)})
                 if repeat_limit:
                     history[target] = min(history.get(target, 0) + 1, repeat_limit)
                 following = (target, clock, tuple(sorted(history.items())))

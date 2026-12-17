@@ -72,3 +72,21 @@ def test_exact_repetition_history_preserves_and_resets_only_declared_evidence():
     opened = solve_finite_history(FiniteHistoryGame.model_validate({**given, "max_states": 2}))
     assert opened["status"] == "unresolved"
     assert "certificate" not in opened
+
+
+def test_unreachable_repetition_counts_do_not_multiply_future_states():
+    stages = 16
+    states = {str(stages): {"observation": "finished", "terminal": 1}}
+    for stage in range(stages):
+        left, right = f"{stage} left", f"{stage} right"
+        states[str(stage)] = {"observation": "choose", "transitions": {"route a": left, "route b": right}}
+        for label in (left, right):
+            states[label] = {"observation": "heading to the next transfer", "transitions": {"go": str(stage + 1)}}
+    spec = FiniteHistoryGame.model_validate({
+        "world": {"start": "0", "states": states}, "automatic_repetitions": 3, "max_states": 49,
+    })
+    receipt = solve_finite_history(spec)
+    assert receipt["status"] == "proved"
+    assert receipt["certificate"]["states"] == 49
+    assert _value(receipt) == [1, 32]
+    assert all(row["occurrences"] == {row["state"]: 1} for row in receipt["history_by_state"].values())

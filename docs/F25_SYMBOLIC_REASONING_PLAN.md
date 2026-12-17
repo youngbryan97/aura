@@ -3919,6 +3919,12 @@ draw claim through a native problem attachment. The same result also
 passed as supporting evidence for a practical question. This proof covers
 the histories reachable in the supplied transition graph.
 
+Repetition counts are retained only for states reachable before a
+repetition reset. In a 16-stage routing problem with 65,536 complete
+routes, this preserved the exact result in 49 history states. The tests
+also exercise a reachable return, where prior occurrences still allow a
+claim, and a declared reset, where earlier occurrences cease to count.
+
 The shared [product-game backend](../core/cognition/finite_product_game.py)
 takes a checked finite game and declares how each action transforms
 additional modular coordinates. An action can permute equal-sized axes,
@@ -3937,6 +3943,16 @@ repeated \(10^{40}+7\) times and a signed rotation repeated
 \(10^{45}+3\) times in the tests. Transferring those savings to an arbitrary
 game requires proving the analogous projection for that game's actual
 legal choices.
+
+The native `distinct placements` worker counts and reversibly addresses
+exclusive slots shared by groups of exchangeable items. It draws each
+group from the slots left by earlier groups and uses the exact binomial
+counts as mixed radices. The board's Python fallback uses the grouped
+enumerator. It visits each distinct nonoverlapping placement once before
+applying the rules for legal play. The address tests check the entire
+small placement space and a scoped round trip in a domain with
+\(10^{44}\) slots. The count covers placements. It establishes a game
+value only when a separate transition proof supplies one.
 
 The native `finite abstraction transfer` worker can also reuse a checked
 outcome certificate across two observed worlds, with `outcome_only` set.
