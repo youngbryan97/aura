@@ -47,6 +47,15 @@ returns a concrete position for each failure. Its continuation witness
 shows which legal successors remain in the candidate and which escape.
 In the regression, one
 extra opposing rule invalidates exactly \(10^{44}\) continuations.
+Given a forbidden family, the Floor can synthesize a safe subfamily.
+It starts by excluding the forbidden states, then repeatedly removes
+states whose legal choices or replies can leave the current candidate.
+An acceptable stop must be a declared state with no outgoing action.
+The finished receipt covers the chooser's states with disjoint action
+supports. In an alternating example, each of three elimination rounds
+rules out \(10^{44}\) states and the surviving family stays safe with a
+single action. A short run reports the proved exclusions and leaves the
+invariant open.
 The finite time worker takes a complete observed transition graph and
 computes all possible destinations at or within a horizon. It composes
 the relation by squaring, shares equal rows, and stops squaring if the
@@ -76,6 +85,17 @@ excluding it and proving whether a successful strategy still exists.
 A bypass trajectory can exist even when an opponent can prevent it.
 The receipt distinguishes that trajectory from an actual guarantee and
 checks whether successful progress can continue from the waypoint.
+The finite outcome worker also checks possibility, inevitability, forced
+arrival and indefinite prevention separately. Its certificate checks local
+descent into the target and closure of the complement. A family can inherit
+a proved outcome from a parent, or intersect several parents and check the
+resulting family. The impossibility worker can add declared alternatives
+to see which restrictions can be waived. Its retained set is minimal under
+individual removal. Waiving each remaining restriction admits a concrete
+path, and the result stays scoped to the available alternatives.
+One non-loss proof can establish a sufficient value bound on its own. Two
+opposing non-loss proofs establish a draw without computing distances.
+The outcome-only bounds agreed with full solving on 600 generated worlds.
 Between-game analysis can apply the same proof to the actual legal
 moves of a bounded board fragment. On a standard 8×8 king-and-rook
 ending, the deadline check closed 353 states and proved six first moves
@@ -106,6 +126,13 @@ declared actions and checks whether the resulting residue changes. A
 over \(2^{512}\) configurations. A two-coordinate change preserves joint
 parity while changing a local observation. A change to one coordinate
 produces a concrete counterexample to joint conservation.
+The affine worker can discover conserved measurements without being given
+the property to test. It derives the full space of invariant linear forms
+over a requested prime modulus from the coordinate periods and action
+maps. A 16-coordinate run recovered joint parity over \(2^{512}\) states
+while checking 15 distinct transformations. Adding a single-coordinate
+action removed that law. Exhaustive checks on 140 smaller affine systems agreed
+with the entire recovered space of forms.
 Finite games can also test equivalence for a specific consequence. The
 feature search can work backward from a checked game value, or from value
 and distance together. A feature set fails when two states agree on those

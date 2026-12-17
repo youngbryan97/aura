@@ -122,11 +122,15 @@ def floor_result_text(
                    f"with {len(receipt['independent_components'])} independent groups.")
     elif receipt["kind"] == "preimage" and (invariant := receipt.get("invariant")) is not None:
         if invariant["status"] == "proved":
+            horizon = ("until a declared acceptable stop or indefinitely" if "acceptable_stops_count" in invariant
+                       else "for any number of steps")
             summary = ("Every declared initial state is in the invariant. The candidate family can stay closed "
-                       "under the declared choices and replies for any number of steps.")
+                       f"under the declared choices and replies {horizon}.")
+            if "forbidden_overlap" in invariant["breaches"]:
+                summary += " Every state in the invariant excludes the forbidden outcome."
         else:
             summary = ("The proposed invariant fails within the declared scope. The receipt identifies initial "
-                       "or candidate states outside the scope and states where continuation fails.")
+                       "or candidate states that violate the safety conditions.")
     elif receipt["kind"] == "preimage" and status == "proved":
         count = receipt["retained_count"]
         scope = ("have a legal action and reach the target under every legal action" if receipt.get("quantifier") == "all"

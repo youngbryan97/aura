@@ -6,6 +6,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 from functools import lru_cache
 from itertools import product
+from collections.abc import Iterable
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -81,6 +82,7 @@ class FiniteProductGame(BaseModel):
         default_factory=dict, max_length=1024,
     )
     observables: dict[str, LinearObservation] = Field(default_factory=dict, max_length=16)
+    invariant_moduli: list[Annotated[int, Field(ge=2, le=257)]] = Field(default_factory=list, max_length=4)
     base_certificate: dict[str, Any] | None = None
     defend: Literal["hers", "against"] | None = None
     program: FiniteActionProgram | None = None
@@ -467,6 +469,79 @@ def _checked_effects(spec: FiniteProductGame, axes: tuple[str, ...]) -> _ActionE
                    for action, target in row.transitions.items()} for name, row in states.items()}
 
 
+def _nullspace(width: int, modulus: int, rows: Iterable[tuple[int, ...]]) -> list[tuple[int, ...]]:
+    pivots: dict[int, tuple[int, ...]] = {}
+    for coefficients in rows:
+        row = tuple(value % modulus for value in coefficients)
+        for column, other in sorted(pivots.items()):
+            if weight := row[column]:
+                row = tuple((value - weight * fixed) % modulus for value, fixed in zip(row, other, strict=True))
+        if any(row):
+            column = next(index for index, value in enumerate(row) if value)
+            inverse = pow(row[column], -1, modulus)
+            pivots[column] = tuple(value * inverse % modulus for value in row)
+            if len(pivots) == width:
+                return []
+    basis = []
+    for free in range(width):
+        if free in pivots:
+            continue
+        vector = [int(index == free) for index in range(width)]
+        for where, row in sorted(pivots.items(), reverse=True):
+            vector[where] = -sum(value * weight for value, weight in zip(row, vector, strict=True)) % modulus
+        basis.append(tuple(vector))
+    return basis
+
+
+def _discovered_invariants(
+    spec: FiniteProductGame, axes: tuple[str, ...], coordinates: tuple[int, ...], effects: _ActionEffects,
+) -> dict[str, Any]:
+    transforms = sorted({transform for actions in effects.values() for _, transform in actions.values()})
+    width = len(axes)
+    radices = tuple(spec.radices[axis] for axis in axes)
+    count = sum(len(actions) for actions in effects.values())
+
+    def dot(coefficients: tuple[int, ...], values: tuple[int, ...]) -> int:
+        return sum(multiple * value for multiple, value in zip(coefficients, values, strict=True))
+
+    def obligations(modulus: int) -> Iterable[tuple[int, ...]]:
+        for axis, radix in enumerate(radices):
+            if radix % modulus:
+                yield tuple(int(other == axis) for other in range(width))
+        for transform in transforms:
+            yield tuple(shift for _, shift in transform)
+            columns = [[-int(axis == target) for target in range(width)] for axis in range(width)]
+            for target, (terms, _) in enumerate(transform):
+                for axis, factor in terms:
+                    columns[axis][target] += factor
+            yield from map(tuple, columns)
+
+    found = {}
+    for modulus in sorted(set(spec.invariant_moduli)):
+        if any(modulus % factor == 0 for factor in range(2, math.isqrt(modulus) + 1)):
+            raise ValueError("linear invariant discovery needs a prime modulus")
+        basis = _nullspace(width, modulus, obligations(modulus))
+        for vector in basis:
+            if any(weight * radix % modulus for weight, radix in zip(vector, radices, strict=True)):
+                raise ValueError("a discovered invariant does not preserve an axis period")
+            for transform in transforms:
+                pulled = [0] * width
+                for scalar, (terms, _) in zip(vector, transform, strict=True):
+                    for axis, scale in terms:
+                        pulled[axis] += scalar * scale
+                if (any((after - before) % modulus for after, before in zip(pulled, vector, strict=True))
+                        or dot(vector, tuple(shift for _, shift in transform)) % modulus):
+                    raise ValueError("a discovered invariant failed replay against an action")
+        found[str(modulus)] = {
+            "basis": [{"terms": {axis: value for axis, value in zip(axes, vector, strict=True) if value},
+                       "residue": dot(vector, coordinates) % modulus} for vector in basis],
+            "represented_residue_classes": str(modulus ** len(basis)),
+            "positions_per_residue_class": str(math.prod(radices) // modulus ** len(basis)),
+            "checked_actions": count, "distinct_transforms": len(transforms),
+        }
+    return found
+
+
 def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
     states = spec.world.states
     axes = tuple(sorted(spec.radices))
@@ -476,7 +551,7 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
     if spec.address is not None and spec.ordinal is not None:
         raise ValueError("supply one address or ordinal")
 
-    definition = spec.model_dump(mode="json", exclude={"ordinal", "address", "program", "base_certificate", "defend"})
+    definition = spec.model_dump(mode="json", exclude={"ordinal", "address", "program", "base_certificate", "defend", "invariant_moduli"})
     for key in ("permutations", "signs", "guard_moduli", "guards", "linear_terms", "linear_guards", "relation_guards", "observables"):
         if not definition[key]:
             definition.pop(key)
@@ -508,6 +583,7 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
     base_names = {name: name for name in states}
     projection_widths = dict.fromkeys(states, width)
     coordinates = tuple(decoded[axis] for axis in axes)
+    invariants = _discovered_invariants(spec, axes, coordinates, effects) if spec.invariant_moduli else {}
     moduli = ()
     collective = {}
     linear = bool(spec.linear_guards or spec.relation_guards or spec.observables)
@@ -563,6 +639,8 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
         result["projection_classes_per_base_state"] = sizes
     if collective:
         result["collective_observations"] = collective
+    if invariants:
+        result["discovered_invariants"] = invariants
     if spec.defend is not None:
         from core.cognition.finite_nonloss import FiniteNonLoss, prove_finite_nonloss
 
@@ -608,7 +686,7 @@ def compare_finite_products(spec: FiniteProductComparison) -> dict[str, Any]:
     # Its classes preserve both consequences on exactly the same points.
     for side, scenario in enumerate((before, after)):
         if any(item is not None for item in (scenario.address, scenario.ordinal, scenario.program,
-                                             scenario.base_certificate, scenario.defend)) or scenario.observables:
+                                             scenario.base_certificate, scenario.defend)) or scenario.observables or scenario.invariant_moduli:
             raise ValueError("a product comparison takes complete transition rules without separate local queries")
         effects = _checked_effects(scenario, axes)
         if any(axis not in scenario.radices or scenario.radices[axis] % modulus

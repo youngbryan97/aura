@@ -191,3 +191,6 @@ def test_exact_deadline_proof_uses_actual_standard_board_moves_and_terminals():
     assert proof["can_force_win"] and proof["win_in_plies"] == 3
     assert len(proof["optimal_moves"]) == 6
     assert Move((6, 5), (5, 6)) in {Move(**record) for record in proof["optimal_moves"]}
+    outcome_only = prove_board_win_by_deadline(CHESS, rook, plies=3, max_positions=512, include_distance=False)
+    assert outcome_only["can_force_win"] and "win_in_plies" not in outcome_only
+    assert {Move(**row) for row in outcome_only["forcing_moves"]} == {Move(**row) for row in proof["optimal_moves"]}

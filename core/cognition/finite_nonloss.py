@@ -22,11 +22,12 @@ class FiniteNonLoss(BaseModel):
     side: Side
 
 
-def _safety_invariant(states: dict[str, FiniteStateObservation], side: Side) -> set[str]:
-    """Remove forced defeats until every retained state can keep the invariant."""
-    defeat = -1 if side == "hers" else 1
-    unsafe = {name for name, row in states.items() if row.terminal == defeat}
-    pending = deque(unsafe)
+def outcome_attractor(
+    states: dict[str, FiniteStateObservation], targets: set[str], *, choice: Literal["any", "all", "hers", "against"],
+) -> tuple[dict[str, int], dict[str, str]]:
+    """Prove entry into targets with existential, universal or player-owned choices."""
+    order = dict.fromkeys(sorted(targets), 0)
+    pending = deque(order)
     parents: dict[str, set[str]] = defaultdict(set)
     remaining: dict[str, int] = {}
     for name, row in states.items():
@@ -34,15 +35,27 @@ def _safety_invariant(states: dict[str, FiniteStateObservation], side: Side) -> 
         remaining[name] = len(successors)
         for successor in successors:
             parents[successor].add(name)
+    policy = {}
     while pending:
-        for name in parents.get(pending.popleft(), ()):
-            if name in unsafe:
+        child = pending.popleft()
+        for name in sorted(parents.get(child, ())):
+            if name in order:
                 continue
             remaining[name] -= 1
-            if states[name].owner != side or remaining[name] == 0:
-                unsafe.add(name)
+            selects = choice in ("any", states[name].owner)
+            if selects or remaining[name] == 0:
+                order[name] = len(order)
                 pending.append(name)
-    return states.keys() - unsafe
+                if selects:
+                    policy[name] = min(action for action, target in states[name].transitions.items() if target == child)
+    return order, policy
+
+
+def _safety_invariant(states: dict[str, FiniteStateObservation], side: Side) -> set[str]:
+    defeat = -1 if side == "hers" else 1
+    bad = {name for name, row in states.items() if row.terminal == defeat}
+    threatening = "against" if side == "hers" else "hers"
+    return states.keys() - outcome_attractor(states, bad, choice=threatening)[0].keys()
 
 
 def prove_finite_nonloss(spec: FiniteNonLoss) -> dict[str, Any]:

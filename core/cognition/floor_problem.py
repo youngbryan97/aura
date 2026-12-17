@@ -210,6 +210,9 @@ class FloorPreimageProblem(_FloorState):
     closure_rounds: int | None = Field(default=None, ge=0, le=256)
     opposing_states: _FloorState | None = None
     initial: _FloorState | None = None
+    forbidden: _FloorState | None = None
+    invariant_rounds: int | None = Field(default=None, ge=1, le=256)
+    acceptable_stops: _FloorState | None = None
 
 
 class FloorCoordinateAnchor(_Request):
@@ -531,9 +534,18 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
         or problem.target.state_space.keys() != problem.state_space.keys()
     ):
         raise ValueError("an invariant check needs matching source, initial and target axes without a closure request")
+    if problem.forbidden is not None and (problem.initial is None or problem.forbidden.state_space.keys() != problem.state_space.keys()):
+        raise ValueError("a safety proof needs initial states and forbidden states over the same axes")
+    if problem.invariant_rounds is not None and problem.forbidden is None:
+        raise ValueError("synthesizing a safety invariant needs a forbidden family")
+    if problem.acceptable_stops is not None and (
+        problem.initial is None or problem.acceptable_stops.state_space.keys() != problem.state_space.keys()
+    ):
+        raise ValueError("acceptable stops need an invariant check over the same axes")
 
     work = 0
     strata: list[int] = []
+    safety_exclusions: list[int] = []
     invariant = None
 
     def unresolved(reason: str) -> dict[str, Any]:
@@ -541,6 +553,9 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
         if strata:
             receipt["newly_reached_by_round"] = [_population(value) for value in strata]
             receipt["proved_reachable_count"] = _population(sum(strata))
+        if safety_exclusions:
+            receipt["excluded_by_round"] = [_population(value) for value in safety_exclusions]
+            receipt["excluded_from_safety_candidate_count"] = _population(sum(safety_exclusions))
         return receipt
 
     def keep(projection: IntegerProjection) -> IntegerPossibilities:
@@ -632,9 +647,12 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
             opposing = keep(source.intersect_within(proposed, max_work=request.fuel - work))
         checked = []
         all_replies = None
+        enabled_family = None
         for coordinates, guard in models.values():
             enabled = (keep(source.restrict_product_within(guard, max_work=request.fuel - work, keep_envelope=True))
                        if guard else source)
+            if problem.acceptable_stops is not None:
+                enabled_family = add(enabled_family, enabled)
             if opposing is not None:
                 replies = keep(enabled.intersect_within(opposing, max_work=request.fuel - work))
                 choices = keep(enabled.combine_within(replies, union=False, max_work=request.fuel - work))
@@ -653,14 +671,77 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
             if not count(initial):
                 return unresolved("the invariant needs a nonempty initial population")
             admitted = keep(source.intersect_within(target, max_work=request.fuel - work))
-            retained = keep(admitted.intersect_within(precedes(admitted, admitted), max_work=request.fuel - work))
+            outside_scope = difference(target, admitted)
+            forbidden_overlap = None
+            stops = None
+            if problem.acceptable_stops is not None:
+                stops, spent, reason = _source_worlds(problem.acceptable_stops, fuel=request.fuel - work, space=request.space)
+                work += spent
+                if stops is None:
+                    return unresolved(reason)
+                assert enabled_family is not None
+                if (count(difference(stops, source))
+                        or count(keep(stops.intersect_within(enabled_family, max_work=request.fuel - work)))):
+                    raise ValueError("acceptable stops must belong to the modeled scope and have no enabled action")
+
+            def continuing(candidate: IntegerPossibilities) -> IntegerPossibilities:
+                result = keep(candidate.intersect_within(precedes(candidate, candidate), max_work=request.fuel - work))
+                if stops is not None:
+                    result = add(result, keep(candidate.intersect_within(stops, max_work=request.fuel - work)))
+                return result
+
+            if problem.forbidden is not None:
+                forbidden, spent, reason = _source_worlds(problem.forbidden, fuel=request.fuel - work, space=request.space)
+                work += spent
+                if forbidden is None:
+                    return unresolved(reason)
+                forbidden_overlap = keep(admitted.intersect_within(forbidden, max_work=request.fuel - work))
+                if problem.invariant_rounds is not None:
+                    admitted = difference(admitted, forbidden_overlap)
+                    for _ in range(problem.invariant_rounds):
+                        safe = continuing(admitted)
+                        excluded = count(difference(admitted, safe))
+                        if not excluded:
+                            break
+                        safety_exclusions.append(excluded)
+                        admitted = safe
+                    else:
+                        return unresolved("the invariant round budget ended before safety closure")
+                    forbidden_overlap = keep(admitted.intersect_within(forbidden, max_work=request.fuel - work))
+            retained = continuing(admitted)
             breaches = {
                 "initial_outside": evidence(difference(initial, admitted)),
-                "candidate_outside_scope": evidence(difference(target, admitted)),
+                "candidate_outside_scope": evidence(outside_scope),
                 "continuation_fails": evidence(difference(admitted, retained)),
             }
+            if forbidden_overlap is not None:
+                breaches["forbidden_overlap"] = evidence(forbidden_overlap)
             invariant = {"status": "refuted" if any("counterexample" in item for item in breaches.values()) else "proved",
                          "breaches": breaches}
+            if problem.invariant_rounds is not None:
+                invariant["excluded_by_round"] = [_population(value) for value in safety_exclusions]
+            if stops is not None:
+                invariant["acceptable_stops_count"] = _population(count(keep(admitted.intersect_within(stops, max_work=request.fuel - work))))
+            if forbidden_overlap is not None and invariant["status"] == "proved":
+                unassigned = difference(admitted, opposing) if opposing is not None else admitted
+                if stops is not None:
+                    unassigned = difference(unassigned, stops)
+                policy = {}
+                if problem.quantifier == "any":
+                    for name, (coordinates, choices, _) in zip(models, checked, strict=True):
+                        if choices is None:
+                            continue
+                        arriving = keep(admitted.pullback_affine(
+                            coordinates, parameter_space=source.unknowns, max_work=request.fuel - work,
+                        ))
+                        owned = keep(unassigned.intersect_within(choices, max_work=request.fuel - work))
+                        allowed = keep(owned.intersect_within(arriving, max_work=request.fuel - work))
+                        if count(allowed):
+                            policy[name] = _signed_support(allowed)
+                            unassigned = difference(unassigned, allowed)
+                    if count(unassigned):
+                        raise ValueError("the symbolic policy failed to cover the chooser's states")
+                invariant["policy"] = policy
             if (point := breaches["continuation_fails"].get("counterexample")) is not None:
                 replies = at(opposing, point) if opposing is not None else problem.quantifier == "all"
                 moves = []
@@ -698,7 +779,7 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
         return unresolved("the preimage exceeded the counting and receipt budget")
     work += cost
     support = _signed_support(retained)
-    if sum(map(len, json.JSONEncoder(separators=(",", ":")).iterencode(support))) > 96_000:
+    if sum(map(len, json.JSONEncoder(separators=(",", ":")).iterencode((support, invariant)))) > 96_000:
         return unresolved("the preimage exceeded the receipt size budget")
     result = {
         "status": "proved", "work": work, "source_count": _population(source.count()),
@@ -1732,8 +1813,10 @@ def _digest(value: Any) -> str:
 
 def _request_digest(request: FloorProblemRequest) -> str:
     body = request.model_dump(mode="json", by_alias=True)
-    if isinstance(request.problem, FloorPreimageProblem) and request.problem.initial is None:
-        body["problem"].pop("initial", None)
+    if isinstance(request.problem, FloorPreimageProblem):
+        for key in ("initial", "forbidden", "invariant_rounds", "acceptable_stops"):
+            if body["problem"][key] is None:
+                body["problem"].pop(key)
     if isinstance(request.problem, FloorObservationProblem):
         if not request.problem.readings:
             body["problem"].pop("readings", None)

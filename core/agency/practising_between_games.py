@@ -977,14 +977,14 @@ def _investigate_some(name: str, written: tuple[int, int]) -> int:
                 if optimal <= set(legal):
                     checked = optimal
             elif not _called_away():
-                deadline = prove_board_win_by_deadline(family, position, plies=3, max_positions=512)
+                deadline = prove_board_win_by_deadline(family, position, plies=3, max_positions=512, include_distance=False)
                 if deadline.get("can_force_win"):
-                    optimal = {Move(**row) for row in deadline["optimal_moves"]}
-                    if optimal <= set(legal):
-                        proof, checked = deadline, optimal
+                    forcing = {Move(**row) for row in deadline["forcing_moves"]}
+                    if forcing <= set(legal):
+                        proof, checked = deadline, forcing
         if checked:
             worse = checked.isdisjoint(mine)
-            logger.info("checked the suspect %s under a closed board policy: %s (%s)",
+            logger.info("checked the suspect %s under a proved board policy: %s (%s)",
                         act, "ruled out" if worse else "cleared", proof["receipt_sha256"])
         else:
             weights = _Rehearsing(_HELD.get("rehearsal") or kept.get("rehearsal")).weights_for(family)

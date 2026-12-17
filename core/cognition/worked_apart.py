@@ -746,6 +746,9 @@ def _finite_product_game(given: Mapping[str, Any]) -> _EngineAnswer:
         else:
             action = json.dumps(observation["counterexample"]["action"])
             method += f" The checked counterexample changes {label} by taking {action}."
+    for modulus, invariants in receipt.get("discovered_invariants", {}).items():
+        method += (f" The affine action maps conserve {len(invariants['basis'])} independent linear measurements "
+                   f"modulo {modulus}.")
     return asked, f"exact outcomes across {receipt['represented_positions']} positions", (
         f"I solved {receipt['examined_base_states']} states in the projected game."
         " Each projected state preserves the available choices and successors for all the positions it represents."
@@ -1127,6 +1130,58 @@ def _finite_nonloss(given: Mapping[str, Any]) -> _EngineAnswer:
     ), proof
 
 
+def _finite_outcome_law(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_outcome_laws import FiniteOutcomeLaw, prove_finite_outcome_law
+
+    asked = "check the requested outcome under the declared transition rules"
+    try:
+        spec = FiniteOutcomeLaw.model_validate({key: value for key, value in given.items() if key != "within_s"})
+        proof = prove_finite_outcome_law(spec)
+    except ValueError as exc:
+        return asked, "the outcome is unresolved", str(exc), {"status": "unresolved"}
+    yes, no = {
+        "possible": ("the target is reachable", "the target is impossible from this start"),
+        "inevitable": ("the target is inevitable", "some continuations avoid the target"),
+        "force": ("the named side can force the target", "the named side cannot force the target"),
+        "avoid": ("the named side can prevent the target indefinitely", "the named side cannot guarantee avoiding the target"),
+    }[spec.question]
+    return asked, yes if proof["status"] == "proved" else no, (
+        f"The checked claim holds at {len(proof['passing_states'])} of {len(spec.world.states)} declared states. "
+        "The proof checks the governing choices without calculating an optimal duration."
+    ), proof
+
+
+def _finite_impossibility(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_outcome_laws import FiniteImpossibility, prove_finite_impossibility
+
+    asked = "test which declared restrictions make an outcome impossible"
+    try:
+        spec = FiniteImpossibility.model_validate({key: value for key, value in given.items() if key != "within_s"})
+        result = prove_finite_impossibility(spec)
+    except ValueError as exc:
+        return asked, "impossibility is unresolved", str(exc), {"status": "unresolved"}
+    if result["status"] == "refuted":
+        return asked, "the outcome is possible", "The receipt gives a legal path under the original rules.", result
+    return asked, "the outcome is impossible in the checked scope", (
+        f"The proof survives waiving {len(result['waived_assumptions'])} restrictions. "
+        "Each remaining restriction excludes a concrete path within this catalogue of alternatives."
+    ), result
+
+
+def _finite_outcome_bounds(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_outcome_laws import FiniteOutcomeBounds, prove_finite_outcome_bounds
+
+    asked = "establish the requested game-value bounds"
+    try:
+        spec = FiniteOutcomeBounds.model_validate({key: value for key, value in given.items() if key != "within_s"})
+        result = prove_finite_outcome_bounds(spec)
+    except ValueError as exc:
+        return asked, "outcome bounds are unresolved", str(exc), {"status": "unresolved"}
+    lower, upper = result["value_bounds"]
+    answer = f"the value is {lower}" if lower == upper else f"the value lies between {lower} and {upper}"
+    return asked, answer, "The checked strategy certificates establish the bound without a distance calculation.", result
+
+
 def _finite_outcome_refinement(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.finite_state_abstraction import FiniteOutcomeRefinement, refine_finite_outcomes
 
@@ -1286,6 +1341,9 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "distinct placements": _distinct_placements,
     "finite history game": _finite_history_game,
     "finite non-loss": _finite_nonloss,
+    "finite outcome law": _finite_outcome_law,
+    "finite impossibility": _finite_impossibility,
+    "finite outcome bounds": _finite_outcome_bounds,
     "finite product game": _finite_product_game, "finite trace model": _finite_trace_model, "finite trace acquisition": _finite_trace_acquisition,
     "stochastic choice acquisition": _stochastic_choice_acquisition,
     "motion investigation": _motion_investigation,

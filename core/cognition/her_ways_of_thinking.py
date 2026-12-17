@@ -38,6 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from core.cognition.distinct_placements import DistinctPlacementInput
 from core.cognition.finite_game_history import FiniteHistoryGame
 from core.cognition.finite_nonloss import FiniteNonLoss
+from core.cognition.finite_outcome_laws import FiniteImpossibility, FiniteOutcomeBounds, FiniteOutcomeLaw
 from core.cognition.finite_product_game import FiniteProductComparison, FiniteProductGame
 from core.cognition.finite_progress import FiniteProgress
 from core.cognition.finite_state_abstraction import (
@@ -480,6 +481,24 @@ async def finite_history_game(concern: Concern) -> Worked | DeferredWork | None:
             "checks that a legal strategy avoids defeat against every response in a supplied finite game")
 async def finite_nonloss(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite non-loss", FiniteNonLoss, concern)
+
+
+@_exact_way("finite outcome law", FiniteOutcomeLaw, "checking an outcome across whole families",
+            "proves whether an outcome is possible, inevitable, forceable or avoidable under declared rules")
+async def finite_outcome_law(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite outcome law", FiniteOutcomeLaw, concern)
+
+
+@_exact_way("finite impossibility", FiniteImpossibility, "checking which rules prevent an outcome",
+            "adds declared possibilities, proves what stays impossible, and finds paths each retained rule excludes")
+async def finite_impossibility(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite impossibility", FiniteImpossibility, concern)
+
+
+@_exact_way("finite outcome bounds", FiniteOutcomeBounds, "proving how well either side can do",
+            "checks one or both non-loss guarantees without calculating distances to terminal states")
+async def finite_outcome_bounds(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite outcome bounds", FiniteOutcomeBounds, concern)
 
 
 @_exact_way("ranked threshold game", RankedThresholdGame, "solving alternating progress toward a linear target",

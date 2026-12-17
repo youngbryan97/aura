@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from core.cognition.finite_outcome_laws import (
+    FiniteImpossibility,
+    FiniteOutcomeBounds,
+    FiniteOutcomeLaw,
+    prove_finite_impossibility,
+    prove_finite_outcome_bounds,
+    prove_finite_outcome_law,
+    recheck_finite_outcome_law,
+)
+from core.cognition.native_problem import work_out_native_problem
+from core.runtime.chat_delivery_journal import canonical_request_hash
+
+WORLD = {"start": "decision", "states": {
+    "decision": {"observation": "decision", "transitions": {"go": "response", "stay": "decision"}},
+    "response": {"observation": "response", "owner": "against", "transitions": {"left": "goal", "right": "detour"}},
+    "detour": {"observation": "detour", "transitions": {"finish": "goal"}},
+    "goal": {"observation": "goal", "terminal": 1},
+    "elsewhere": {"observation": "elsewhere", "transitions": {"continue": "elsewhere"}},
+}}
+
+
+@pytest.mark.asyncio
+async def test_outcome_laws_distinguish_inevitability_from_force_and_inherit_proved_coverage():
+    spec = FiniteOutcomeLaw.model_validate({
+        "world": WORLD, "targets": ["goal"], "question": "force",
+        "families": {
+            "all": {"members": list(WORLD["states"])},
+            "active": {"members": ["decision", "response", "detour"], "parents": ["all"]},
+            "branches": {"members": ["response", "detour", "goal"]},
+            "active branches": {"parents": ["active", "branches"]},
+        },
+    })
+    force = prove_finite_outcome_law(spec)
+    assert force["status"] == "proved"
+    assert force["attractor_choices"]["decision"] == "go"
+    assert force["families"]["all"]["counterexample"] == "elsewhere"
+    assert force["families"]["active branches"] == {
+        "size": 2, "covered": 2, "status": "proved", "counterexample": None, "inherited_from": ["active", "branches"],
+    }
+    assert recheck_finite_outcome_law(spec, force)
+    assert prove_finite_outcome_law(spec.model_copy(update={"question": "possible"}))["status"] == "proved"
+    inevitable = prove_finite_outcome_law(spec.model_copy(update={"question": "inevitable"}))
+    assert inevitable["status"] == "refuted" and "response" in inevitable["passing_states"]
+    avoid = prove_finite_outcome_law(spec.model_copy(update={"question": "avoid"}))
+    assert avoid["status"] == "proved" and avoid["defense"]["decision"] == "stay"
+
+    forged = {key: value for key, value in force.items() if key != "receipt_sha256"}
+    forged["attractor_choices"] = {**force["attractor_choices"], "decision": "stay"}
+    assert not recheck_finite_outcome_law(spec, {**forged, "receipt_sha256": canonical_request_hash(forged)})
+    raw = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite outcome law", "inputs": spec.model_dump(mode="json")})
+    answer = await work_out_native_problem(raw, within_s=5)
+    assert answer is not None and answer.complete and answer.receipt["worker_evidence"] == force
+
+
+@pytest.mark.asyncio
+async def test_impossibility_survives_irrelevant_relaxations_and_returns_a_path_for_each_blocker():
+    spec = FiniteImpossibility.model_validate({
+        "world": {"start": "closed", "states": {
+            "closed": {"observation": "closed"},
+            "workshop": {"observation": "workshop"},
+            "other": {"observation": "other"},
+            "target": {"observation": "target", "terminal": 1},
+        }},
+        "targets": ["target"],
+        "relaxations": {
+            "allow work": [{"source": "closed", "action": "enter", "successor": "workshop"}],
+            "allow exit": [{"source": "workshop", "action": "leave", "successor": "target"}],
+            "open side room": [{"source": "closed", "action": "visit", "successor": "other"}],
+        },
+    })
+    proof = prove_finite_impossibility(spec)
+    assert proof["status"] == "proved"
+    assert proof["waived_assumptions"] == ["allow exit", "open side room"]
+    assert proof["required_assumptions"] == ["allow work"]
+    assert [row["action"] for row in proof["paths_if_waived"]["allow work"]] == ["enter", "leave"]
+    claim = FiniteOutcomeLaw.model_validate({"world": proof["relaxed_world"], "targets": spec.targets, "question": "possible"})
+    assert proof["impossibility"]["status"] == "refuted" and recheck_finite_outcome_law(claim, proof["impossibility"])
+    raw = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite impossibility", "inputs": spec.model_dump(mode="json")})
+    answer = await work_out_native_problem(raw, within_s=5)
+    assert answer is not None and answer.complete and answer.receipt["worker_evidence"] == proof
+
+
+def test_two_non_loss_guarantees_can_close_the_value_without_a_distance():
+    spec = FiniteOutcomeBounds.model_validate({"world": {"start": "hold", "states": {
+        "hold": {"observation": "hold", "transitions": {"wait": "hold", "concede": "loss"}},
+        "loss": {"observation": "loss", "terminal": -1},
+    }}})
+    lower = prove_finite_outcome_bounds(spec.model_copy(update={"check": "lower"}))
+    both = prove_finite_outcome_bounds(spec)
+    assert lower["value_bounds"] == [0, 1] and set(lower["proofs"]) == {"lower"}
+    assert both["value_bounds"] == [0, 0] and set(both["proofs"]) == {"lower", "upper"}
+    assert both["proofs"]["lower"]["defense"] == {"hold": "wait"}
+    win = prove_finite_outcome_bounds(FiniteOutcomeBounds.model_validate({"world": WORLD}))
+    assert win["value_bounds"] == [1, 1]

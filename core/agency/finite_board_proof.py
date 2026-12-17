@@ -8,6 +8,7 @@ from typing import Any
 
 from core.agency.pieces_by_their_kind import FIRST, Family, Move, Position, after, moves, outcome
 from core.cognition.finite_game_history import FiniteHistoryGame, solve_finite_history
+from core.cognition.finite_outcome_laws import FiniteOutcomeLaw, prove_finite_outcome_law
 from core.cognition.finite_state_abstraction import (
     FINITE_STATE_LIMIT,
     FiniteObservationWorld,
@@ -136,7 +137,7 @@ def _validate_board_start(family: Family, start: Position, max_positions: int) -
 
 
 def prove_board_win_by_deadline(
-    family: Family, start: Position, *, plies: int, max_positions: int = FINITE_STATE_LIMIT,
+    family: Family, start: Position, *, plies: int, max_positions: int = FINITE_STATE_LIMIT, include_distance: bool = True,
 ) -> dict[str, Any]:
     """Prove whether the mover can force an actual board win by a fixed deadline."""
     from core.agency.searching_by_kind import described
@@ -183,14 +184,22 @@ def prove_board_win_by_deadline(
     body = {"schema": "aura.board_win_by_deadline.v1", "status": "proved", "scope_sha256": scope,
             "deadline": plies, "positions": len(states), "can_force_win": False}
     if goals:
-        problem = FiniteSubgoal(world=FiniteObservationWorld(states=states, start="0"), goals=goals)
-        proof = prove_finite_subgoals(problem)
-        certificate = proof["baseline"]
-        body.update(can_force_win=proof["can_force_goal"], goal_proof=proof)
-        if proof["can_force_goal"]:
-            body["win_in_plies"] = certificate["outcomes"][certificate["start_class"]][1]
-            body["optimal_moves"] = [asdict(moves_at_start[int(action)])
-                                     for action in certificate["optimal_actions_by_state"]["0"]]
+        world = FiniteObservationWorld(states=states, start="0")
+        if include_distance:
+            proof = prove_finite_subgoals(FiniteSubgoal(world=world, goals=goals))
+            certificate = proof["baseline"]
+            body.update(can_force_win=proof["can_force_goal"], goal_proof=proof)
+            if proof["can_force_goal"]:
+                body["win_in_plies"] = certificate["outcomes"][certificate["start_class"]][1]
+                body["optimal_moves"] = [asdict(moves_at_start[int(action)])
+                                         for action in certificate["optimal_actions_by_state"]["0"]]
+        else:
+            proof = prove_finite_outcome_law(FiniteOutcomeLaw(world=world, targets=goals, question="force"))
+            body.update(can_force_win=proof["status"] == "proved", goal_proof=proof)
+            if proof["status"] == "proved":
+                body["forcing_moves"] = [asdict(moves_at_start[int(action)])
+                                         for action, child in states["0"].transitions.items()
+                                         if child in proof["attractor_order"]]
     return {**body, "receipt_sha256": canonical_request_hash(body)}
 
 

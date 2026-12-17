@@ -1526,6 +1526,38 @@ async def test_population_intervention_compares_both_rule_sets_on_the_same_coord
     assert response is not None and response.complete and response.receipt["worker_evidence"] == result
 
 
+def test_product_discovers_a_collective_invariant_without_receiving_the_property():
+    from core.cognition.finite_product_game import FiniteProductGame, solve_finite_product
+
+    axes = [f"sensor_{i:02d}" for i in range(16)]
+    adjacency = {f"step {i}": {axes[i]: 1, axes[i + 1]: 1} for i in range(len(axes) - 1)}
+    spec = FiniteProductGame.model_validate({
+        "world": {"start": "ready", "states": {"ready": {
+            "observation": "ready", "transitions": dict.fromkeys(adjacency, "ready"),
+        }}},
+        "radices": dict.fromkeys(axes, 2**32), "shifts": {"ready": adjacency}, "invariant_moduli": [2, 3],
+        "ordinal": 1,
+    })
+    exact = solve_finite_product(spec)
+    assert exact["represented_positions"] == str(2**512) and exact["examined_base_states"] == 1
+    assert exact["discovered_invariants"]["2"] == {
+        "basis": [{"terms": dict.fromkeys(axes, 1), "residue": 1}],
+        "represented_residue_classes": "2", "positions_per_residue_class": str(2**511),
+        "checked_actions": 15, "distinct_transforms": 15,
+    }
+    assert exact["discovered_invariants"]["3"]["basis"] == []
+    alternate = spec.model_copy(update={"invariant_moduli": []})
+    assert solve_finite_product(alternate)["scope_sha256"] == exact["scope_sha256"]
+    altered = solve_finite_product(spec.model_copy(update={"shifts": {"ready": {
+        **adjacency, "step 0": {axes[0]: 1},
+    }}}))["discovered_invariants"]["2"]["basis"]
+    assert altered == [{"terms": dict.fromkeys(axes[1:], 1), "residue": 1}]
+    expanded = spec.world.states["ready"].model_copy(update={"transitions": dict.fromkeys((*adjacency, "single"), "ready")})
+    variant = spec.model_copy(update={"world": spec.world.model_copy(update={"states": {"ready": expanded}}),
+                                      "shifts": {"ready": {**adjacency, "single": {axes[0]: 1}}}})
+    assert solve_finite_product(variant)["discovered_invariants"]["2"]["basis"] == []
+
+
 @pytest.mark.asyncio
 async def test_counterexamples_refine_terminal_and_successor_classes_before_proving():
     from core.cognition.finite_state_abstraction import (

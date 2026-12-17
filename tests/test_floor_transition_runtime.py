@@ -173,6 +173,49 @@ async def test_symbolic_invariant_proves_all_subject_to_choice_and_finds_a_bound
     assert receipt["invariant"]["breaches"]["candidate_outside_scope"]["count"] == str(2 * extent)
 
 
+async def test_floor_synthesizes_checked_safety_policy_without_enumerating_the_population():
+    extent = 10**44
+    tags = {"start": 0, "stop": extent}
+
+    def region(levels):
+        return {"state_space": {"level": levels, "tag": tags}}
+
+    raw = {"schema": "aura.floor_problem.v1", "problem": {
+        "kind": "preimage", **region([0, 1, 2, 3, 4]),
+        "target": region([0, 1, 2, 3, 4]), "initial": region([0]), "forbidden": region([4]), "invariant_rounds": 4,
+        "opposing_states": region([1, 3]),
+        "actions": {
+            "hold": {"where": {"level": [0, 1, 3]}},
+            "advance": {"where": {"level": [1, 2, 3]}, "changes": {"level": {"scale": 1, "offset": 1}}},
+        },
+    }}
+    with recording_turn("symbolic safety synthesis", phases_available=()) as turn:
+        result = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+    assert result is not None and result.status == "floor_proved" and not turn.model_generation
+    checked = json.loads(result.text.split("\n```json\n")[1].split("\n```")[0])
+    assert checked["retained_count"] == str(extent)
+    invariant = checked["invariant"]
+    assert invariant["excluded_by_round"] == [str(extent)] * 3
+    assert invariant["breaches"]["forbidden_overlap"] == {"count": "0"}
+    assert set(invariant["policy"]) == {"hold"}
+
+    original = raw["problem"]
+    shallow = solve_floor_problem(FloorProblemRequest.model_validate({**raw, "problem": {**original, "invariant_rounds": 2}}))
+    assert shallow["status"] == "unresolved" and "invariant" not in shallow
+    assert shallow["excluded_from_safety_candidate_count"] == str(2 * extent)
+    contested = solve_floor_problem(FloorProblemRequest.model_validate({**raw, "problem": {**original, "initial": region([1])}}))
+    assert contested["status"] == "refuted" and contested["invariant"]["breaches"]["initial_outside"]["count"] == str(extent)
+
+    with_stop = {**original, "acceptable_stops": region([2]), "initial": region([1]),
+                 "actions": {**original["actions"], "advance": {"where": {"level": [1, 3]},
+                             "changes": {"level": {"scale": 1, "offset": 1}}}}}
+    stopping = solve_floor_problem(FloorProblemRequest.model_validate({**raw, "problem": with_stop}))
+    assert stopping["status"] == "proved" and stopping["retained_count"] == str(3 * extent)
+    assert stopping["invariant"]["acceptable_stops_count"] == str(extent)
+    with pytest.raises(ValueError, match="no enabled action"):
+        solve_floor_problem(FloorProblemRequest.model_validate({**raw, "problem": {**with_stop, "acceptable_stops": region([1])}}))
+
+
 def test_symbolic_attractor_agrees_with_alternating_choices_on_every_position():
     from itertools import product
 
