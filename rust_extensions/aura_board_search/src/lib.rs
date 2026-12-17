@@ -6116,6 +6116,9 @@ fn hold_endings(description: &str, key: &str, endings: Vec<(Vec<(usize, String)>
     for (pieces, rows, cols, bytes) in endings {
         let mut kinds = Vec::new();
         for (side, letter) in pieces {
+            if side > 1 {
+                return Err(PyValueError::new_err("a piece must belong to a side of the board"));
+            }
             let k = f.kinds.iter().position(|k| k.letter == letter)
                 .ok_or_else(|| PyValueError::new_err(format!("unknown kind {letter}")))?;
             kinds.push((side, k));
@@ -6539,6 +6542,29 @@ const PIECES_AT_MOST: usize = 8;
 /// one), where the pieces on the board are one of them.
 fn held_value(g: &Game, b: &Board) -> Option<i16> {
     let held = g.endings.as_ref()?;
+    if g.lines.is_some() {
+        // The occupancy masks already index the compact board. Use their
+        // counts and ordered set bits to name the capture's destination.
+        'tables: for ending in held.iter().filter(|ending| ending.pieces.len() == b.standing) {
+            let mut index = 0usize;
+            let mut at = 0usize;
+            while at < ending.pieces.len() {
+                let piece = ending.pieces[at];
+                let alike = ending.pieces[at..].iter().take_while(|p| **p == piece).count();
+                let mut mask = b.occ_code[code(piece.1, piece.0) as usize];
+                if mask.count_ones() as usize != alike {
+                    continue 'tables;
+                }
+                while mask != 0 {
+                    index = index * ending.squares + mask.trailing_zeros() as usize;
+                    mask &= mask - 1;
+                }
+                at += alike;
+            }
+            return ending.values.get(index * 2 + b.turn).copied();
+        }
+        return None;
+    }
     let mut pieces = [(0usize, 0usize, 0usize); PIECES_AT_MOST];
     let mut count = 0;
     for &sq in &g.on_board {
@@ -7015,6 +7041,9 @@ fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String
     }
     let mut kinds = Vec::new();
     for (side, letter) in pieces {
+        if side > 1 {
+            return Err(PyValueError::new_err("a piece must belong to a side of the board"));
+        }
         let k = f.kinds.iter().position(|k| k.letter == letter)
             .ok_or_else(|| PyValueError::new_err(format!("unknown kind {letter}")))?;
         kinds.push((side, k));
