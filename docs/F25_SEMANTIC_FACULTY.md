@@ -255,6 +255,10 @@ Declared result consumers still have to bind a unique typed output from an
 earlier step. A [signed-app trial](evidence/F25_SIGNED_ORDERED_OPERATIONS_2026-12-17.json)
 ran both local reads in order and withheld a dependent read when the
 earlier file was absent. Both replies appeared in durable delivery.
+Task plans can bind a calculation to the compatible result of one of several
+readers. The plan records that dependency and keeps any separately stated
+ordering. Two readers with compatible outputs leave the calculation open.
+Writing and remembering still need one identified result.
 Indirect objectives and environments with no usable operation or
 observation remain open.
 
@@ -316,7 +320,14 @@ waits for a missing opposing response and retains a refutation if a
 recorded opposing choice defeats the claim. A [signed-app trial](evidence/F25_SIGNED_GROUNDED_ADVERSARY_2026-12-17.json)
 checked the refutation and kept separate versions open when a response or
 a control inventory was missing. When anchors are ambiguous, the bridge
-now names measurement axes that could distinguish them.
+can choose the exact measurement that leaves the fewest candidates in the
+worst case. A [signed-app trial](evidence/F25_SIGNED_MEASUREMENT_CHOICE_2026-12-17.json)
+named the reading while leaving the state unresolved. A second
+[signed-app trial](evidence/F25_SIGNED_CAPTURE_INDEPENDENCE_2026-12-17.json)
+accepted independent captures and rejected an earlier capture relabeled
+as a new one. The window pursuit checks the selected value in the same
+control and window before crediting a numeric choice. Option labels give
+the available values. The application's selected value supplies the result.
 
 The [stochastic investigator](../core/cognition/stochastic_choice_acquisition.py)
 uses repeated binary outcomes under a shared budget to separate alternatives.

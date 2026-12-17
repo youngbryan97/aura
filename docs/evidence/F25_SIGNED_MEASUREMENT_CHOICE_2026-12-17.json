@@ -1,0 +1,40 @@
+{
+  "before": {
+    "revision": "3d6ba56ca8ee5495c12f2c2da5ae8e0487e8f22a",
+    "verified": true,
+    "proof_ready": true,
+    "conversation_ready": false,
+    "busy": false,
+    "integrity_blockers": []
+  },
+  "after": {
+    "revision": "3d6ba56ca8ee5495c12f2c2da5ae8e0487e8f22a",
+    "verified": true,
+    "proof_ready": true,
+    "conversation_ready": false,
+    "busy": false,
+    "integrity_blockers": []
+  },
+  "cases": [
+    {
+      "case": "anchored_observation",
+      "http": 200,
+      "elapsed_s": 0.999,
+      "status": "native_problem_checked",
+      "model_generation": false,
+      "expected_gap": null,
+      "durable": true,
+      "reply_sha256": "0cb94bb6f971ff0dac6c83baba43bf673d084381ec32c1893b560bf47c2164ec"
+    },
+    {
+      "case": "missing_split_observation",
+      "http": 200,
+      "elapsed_s": 0.301,
+      "status": "native_problem_unresolved",
+      "model_generation": false,
+      "expected_gap": true,
+      "durable": true,
+      "reply_sha256": "ab1225d54391e69294d30b06cfc856f9dc4c0e5e81c763e9c2bd2eda42d4e2ea"
+    }
+  ]
+}
