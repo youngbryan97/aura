@@ -223,6 +223,82 @@ def prove_finite_impossibility(spec: FiniteImpossibility) -> dict[str, Any]:
     return {**body, "receipt_sha256": canonical_request_hash(body)}
 
 
+class FiniteOutcomeTransfer(BaseModel):
+    """Lift a checked conclusion through an observed mapping of two rule sets."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    concrete: FiniteObservationWorld
+    target_states: list[str] = Field(max_length=FINITE_STATE_LIMIT)
+    abstraction: FiniteOutcomeLaw
+    state_map: dict[str, str] = Field(min_length=1, max_length=FINITE_STATE_LIMIT)
+    certificate: dict[str, Any] | None = None
+
+
+def transfer_finite_outcome_law(spec: FiniteOutcomeTransfer) -> dict[str, Any]:
+    concrete = spec.concrete.checked()
+    abstract = spec.abstraction.world.checked()
+    state_map = spec.state_map
+    goals = set(spec.target_states)
+    abstract_goals = set(spec.abstraction.targets)
+    if (state_map.keys() != concrete.keys() or set(state_map.values()) - abstract.keys() or goals - concrete.keys()
+            or state_map[spec.concrete.start] != spec.abstraction.world.start):
+        raise ValueError("outcome transfer needs a total state mapping and corresponding initial states")
+    certificate = spec.certificate
+    if certificate is None:
+        certificate = prove_finite_outcome_law(spec.abstraction)
+    elif not recheck_finite_outcome_law(spec.abstraction, certificate):
+        raise ValueError("the supplied outcome law failed replay in its original scope")
+
+    question = spec.abstraction.question
+    lifts = {"possible": certificate["status"] == "refuted",
+             "inevitable": certificate["status"] == "proved",
+             "force": certificate["status"] == "proved", "avoid": certificate["status"] == "proved"}
+    body: dict[str, Any] = {"schema": "aura.finite_outcome_transfer.v1",
+                            "concrete_sha256": canonical_request_hash(spec.concrete.model_dump(mode="json")),
+                            "target_states": sorted(goals),
+                            "state_map_sha256": canonical_request_hash(state_map), "source_law": certificate,
+                            "question": question}
+    if not lifts[question]:
+        return {**body, "status": "unresolved", "reason": "the checked conclusion does not transfer in this direction"}
+
+    passing = set(certificate["passing_states"])
+    at_risk = question in ("force", "inevitable")
+    policy = certificate["attractor_choices"] if question == "force" else certificate["defense"]
+    concrete_policy = {}
+    for name, row in sorted(concrete.items()):
+        representative = state_map[name]
+        if representative not in passing and question != "possible":
+            continue
+        reduced = abstract[representative]
+        if question in ("possible", "avoid"):
+            terminal_matches = name not in goals or representative in abstract_goals
+        else:
+            terminal_matches = representative not in abstract_goals or name in goals
+        if not terminal_matches:
+            return {**body, "status": "unresolved", "witness": {"state": name, "reason": "target membership changed"}}
+        if at_risk and name in goals:
+            continue
+        children: dict[str, list[str]] = {}
+        for action, target in sorted(row.transitions.items()):
+            children.setdefault(state_map[target], []).append(action)
+        if representative in policy:
+            if row.owner != reduced.owner or reduced.transitions[policy[representative]] not in children:
+                return {**body, "status": "unresolved", "witness": {"state": name, "reason": "a checked choice cannot be lifted"}}
+            concrete_policy[name] = children[reduced.transitions[policy[representative]]][0]
+        elif question == "avoid" and row.owner == spec.abstraction.side:
+            if row.transitions:
+                safe = [action for action, target in sorted(row.transitions.items()) if state_map[target] in passing]
+                if not safe:
+                    return {**body, "status": "unresolved", "witness": {"state": name, "reason": "the new choices cannot stay safe"}}
+                concrete_policy[name] = safe[0]
+        elif children.keys() - set(reduced.transitions.values()) or (at_risk and not children):
+            return {**body, "status": "unresolved", "witness": {"state": name, "reason": "a response falls outside the verified transition scope"}}
+    body.update(status="refuted" if question == "possible" else "proved", policy=concrete_policy,
+                checked_states=len(concrete) if question == "possible" else sum(state in passing for state in state_map.values()))
+    return {**body, "receipt_sha256": canonical_request_hash(body)}
+
+
 class FiniteOutcomeBounds(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 

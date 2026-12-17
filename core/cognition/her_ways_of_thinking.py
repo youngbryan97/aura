@@ -38,7 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from core.cognition.distinct_placements import DistinctPlacementInput
 from core.cognition.finite_game_history import FiniteHistoryGame
 from core.cognition.finite_nonloss import FiniteNonLoss
-from core.cognition.finite_outcome_laws import FiniteImpossibility, FiniteOutcomeBounds, FiniteOutcomeLaw
+from core.cognition.finite_outcome_laws import FiniteImpossibility, FiniteOutcomeBounds, FiniteOutcomeLaw, FiniteOutcomeTransfer
 from core.cognition.finite_product_game import FiniteProductComparison, FiniteProductGame
 from core.cognition.finite_progress import FiniteProgress
 from core.cognition.finite_state_abstraction import (
@@ -499,6 +499,12 @@ async def finite_impossibility(concern: Concern) -> Worked | DeferredWork | None
             "checks one or both non-loss guarantees without calculating distances to terminal states")
 async def finite_outcome_bounds(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite outcome bounds", FiniteOutcomeBounds, concern)
+
+
+@_exact_way("finite outcome transfer", FiniteOutcomeTransfer, "transferring a checked outcome between rule sets",
+            "checks which choices, responses and targets preserve an earlier conclusion")
+async def finite_outcome_transfer(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite outcome transfer", FiniteOutcomeTransfer, concern)
 
 
 @_exact_way("ranked threshold game", RankedThresholdGame, "solving alternating progress toward a linear target",

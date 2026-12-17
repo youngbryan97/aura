@@ -1182,6 +1182,22 @@ def _finite_outcome_bounds(given: Mapping[str, Any]) -> _EngineAnswer:
     return asked, answer, "The checked strategy certificates establish the bound without a distance calculation.", result
 
 
+def _finite_outcome_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_outcome_laws import FiniteOutcomeTransfer, transfer_finite_outcome_law
+
+    asked = "check whether the outcome law carries over to the concrete rules"
+    try:
+        spec = FiniteOutcomeTransfer.model_validate({key: value for key, value in given.items() if key != "within_s"})
+        result = transfer_finite_outcome_law(spec)
+    except ValueError as exc:
+        return asked, "outcome transfer is unresolved", str(exc), {"status": "unresolved"}
+    if result["status"] == "unresolved":
+        reason = result.get("reason") or result["witness"]["reason"]
+        return asked, "outcome transfer is unresolved", reason.capitalize() + ".", result
+    answer = "the target remains unreachable" if result["status"] == "refuted" else "the checked guarantee carries over"
+    return asked, answer, f"I checked the necessary conditions in {result['checked_states']} concrete states.", result
+
+
 def _finite_outcome_refinement(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.finite_state_abstraction import FiniteOutcomeRefinement, refine_finite_outcomes
 
@@ -1344,6 +1360,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "finite outcome law": _finite_outcome_law,
     "finite impossibility": _finite_impossibility,
     "finite outcome bounds": _finite_outcome_bounds,
+    "finite outcome transfer": _finite_outcome_transfer,
     "finite product game": _finite_product_game, "finite trace model": _finite_trace_model, "finite trace acquisition": _finite_trace_acquisition,
     "stochastic choice acquisition": _stochastic_choice_acquisition,
     "motion investigation": _motion_investigation,

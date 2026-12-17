@@ -8,10 +8,12 @@ from core.cognition.finite_outcome_laws import (
     FiniteImpossibility,
     FiniteOutcomeBounds,
     FiniteOutcomeLaw,
+    FiniteOutcomeTransfer,
     prove_finite_impossibility,
     prove_finite_outcome_bounds,
     prove_finite_outcome_law,
     recheck_finite_outcome_law,
+    transfer_finite_outcome_law,
 )
 from core.cognition.native_problem import work_out_native_problem
 from core.runtime.chat_delivery_journal import canonical_request_hash
@@ -98,3 +100,40 @@ def test_two_non_loss_guarantees_can_close_the_value_without_a_distance():
     assert both["proofs"]["lower"]["defense"] == {"hold": "wait"}
     win = prove_finite_outcome_bounds(FiniteOutcomeBounds.model_validate({"world": WORLD}))
     assert win["value_bounds"] == [1, 1]
+
+
+@pytest.mark.asyncio
+async def test_outcome_transfer_lifts_the_policy_across_a_many_to_one_mapping():
+    input_data = {
+        "concrete": {"start": "intake", "states": {
+            "intake": {"observation": "intake", "transitions": {"submit packet": "transfer"}},
+            "transfer": {"observation": "switch", "owner": "against", "transitions": {"first branch": "queue", "second branch": "spare"}},
+            "queue": {"observation": "queue", "transitions": {"deliver": "received"}},
+            "spare": {"observation": "spare", "transitions": {"deliver separately": "received"}},
+            "received": {"observation": "received", "terminal": 1},
+            "other": {"observation": "other", "transitions": {"idle": "other"}},
+        }},
+        "target_states": ["received"],
+        "abstraction": {"world": WORLD, "targets": ["goal"], "question": "force"},
+        "state_map": {"intake": "decision", "transfer": "response", "queue": "detour", "spare": "detour",
+                      "received": "goal", "other": "elsewhere"},
+    }
+    eq = FiniteOutcomeTransfer.model_validate(input_data)
+    source = prove_finite_outcome_law(eq.abstraction)
+    proof = transfer_finite_outcome_law(eq.model_copy(update={"certificate": source}))
+    assert proof["status"] == "proved" and proof["checked_states"] == 5
+    assert proof["policy"] == {"intake": "submit packet", "queue": "deliver", "spare": "deliver separately"}
+    bad = eq.concrete.states["transfer"].model_copy(update={"transitions": {"stall": "other"}})
+    changed = eq.concrete.model_copy(update={"states": {**eq.concrete.states, "transfer": bad}})
+    open_result = transfer_finite_outcome_law(eq.model_copy(update={"concrete": changed}))
+    assert open_result["status"] == "unresolved" and open_result["witness"]["state"] == "transfer"
+
+    enclosing = eq.abstraction.model_copy(update={"question": "possible", "world": eq.abstraction.world.model_copy(
+        update={"start": "elsewhere"},
+    )})
+    original = eq.concrete.model_copy(update={"start": "other"})
+    excluded = transfer_finite_outcome_law(eq.model_copy(update={"abstraction": enclosing, "concrete": original}))
+    assert excluded["status"] == "refuted" and excluded["checked_states"] == len(original.states)
+    raw = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite outcome transfer", "inputs": eq.model_dump(mode="json")})
+    answer = await work_out_native_problem(raw, within_s=5)
+    assert answer is not None and answer.complete and answer.receipt["worker_evidence"] == proof

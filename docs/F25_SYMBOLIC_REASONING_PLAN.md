@@ -104,6 +104,12 @@ path, and the result stays scoped to the available alternatives.
 One non-loss proof can establish a sufficient value bound on its own. Two
 opposing non-loss proofs establish a draw without computing distances.
 The outcome-only bounds agreed with full solving on 600 generated worlds.
+An outcome can also transfer through a checked map from one transition
+system to another. Impossibility transfers from a world that admits all
+concrete transitions and includes the concrete goal among its targets.
+A strategic guarantee checks that each needed choice can be reproduced
+and that each opposing response stays within the verified relation. A
+failed check records the specific state and leaves the transfer open.
 Between-game analysis can apply the same proof to the actual legal
 moves of a bounded board fragment. On a standard 8×8 king-and-rook
 ending, the deadline check closed 353 states and proved six first moves
