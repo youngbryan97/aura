@@ -96,29 +96,51 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
                 return name, [name]
         return None, list(matches)
 
-    def distinguishing_axes(sample: CapturedMeasurement, candidates: list[str]) -> list[str]:
+    def distinguish(sample: CapturedMeasurement, candidates: list[str]) -> tuple[list[str], dict[str, Any] | None]:
         envelopes: dict[str, list[list[int]]] = defaultdict(list)
         for name in candidates:
             for axis, interval in spec.anchors[name].measurements.items():
                 envelopes[axis].append(interval)
         separating = []
+        choices = []
         for axis, intervals in sorted(envelopes.items()):
             possible = sample.measurements.get(axis)
             if len(candidates) == 1:
                 lo, hi = intervals[0]
                 if possible is None or possible[0] < lo or hi < possible[1]:
                     separating.append(axis)
-            elif len(intervals) > 1 and max(lo for lo, _ in intervals) > min(hi for _, hi in intervals):
+                continue
+            if len(intervals) < 2:
+                continue
+            # Sweep inclusive intervals. An anchor without this axis remains
+            # compatible with every measured value on it.
+            events: dict[int, int] = defaultdict(int)
+            for lo, hi in intervals:
+                if possible is not None:
+                    lo, hi = max(lo, possible[0]), min(hi, possible[1])
+                events[lo] += 1
+                events[hi + 1] -= 1
+            matching = worst = len(candidates) - len(intervals)
+            for point in sorted(events):
+                matching += events[point]
+                worst = max(worst, matching)
+            if worst < len(candidates):
                 separating.append(axis)
-        return separating
+                choices.append((worst, axis))
+        if not choices:
+            return separating, None
+        worst, axis = min(choices)
+        return separating, {"axis": axis, "max_compatible_anchors": worst, "requires_exact_reading": True}
 
     if any(lo > hi for anchor in spec.anchors.values() for lo, hi in anchor.measurements.values()):
         raise ValueError("anchor intervals must be ordered")
     start, start_candidates = bound(spec.starting_read)
     gaps = []
     if start is None:
+        sample_axes, next_measurement = distinguish(spec.starting_read, start_candidates)
         gaps.append({"kind": "ground_start", "candidates": start_candidates,
-                     "sample_axes": distinguishing_axes(spec.starting_read, start_candidates)})
+                     "sample_axes": sample_axes,
+                     **({"next_measurement": next_measurement} if next_measurement else {})})
     scope = spec.starting_read.surface, spec.starting_read.epoch
     capture_sequences = {spec.starting_read.capture_sha256: spec.starting_read.sequence}
     occurrences: dict[tuple[str, str, str], set[tuple[int, int]]] = defaultdict(set)
@@ -136,10 +158,13 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
         before, from_candidates = bound(a)
         after, to_candidates = bound(b)
         if before is None or after is None:
+            before_axes, before_measurement = distinguish(a, from_candidates) if before is None else ([], None)
+            after_axes, after_measurement = distinguish(b, to_candidates) if after is None else ([], None)
             gaps.append({"kind": "ground_trial", "trial": number,
                          "before_candidates": from_candidates, "after_candidates": to_candidates,
-                         "before_sample_axes": distinguishing_axes(a, from_candidates) if before is None else [],
-                         "after_sample_axes": distinguishing_axes(b, to_candidates) if after is None else []})
+                         "before_sample_axes": before_axes, "after_sample_axes": after_axes,
+                         **({"before_next_measurement": before_measurement} if before_measurement else {}),
+                         **({"after_next_measurement": after_measurement} if after_measurement else {})})
             continue
         occurrences[before, trial.action, after].add((a.sequence, b.sequence))
     successors: dict[tuple[str, str], set[str]] = defaultdict(set)

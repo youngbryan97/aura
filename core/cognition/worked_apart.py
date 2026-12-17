@@ -849,7 +849,16 @@ def _grounded_finite_trace(given: Mapping[str, Any]) -> _EngineAnswer:
         detail += f" The next evidence gap is {gap['kind'].replace('_', ' ')}."
         axes = sorted(set(gap.get("sample_axes", ())) | set(gap.get("before_sample_axes", ()))
                       | set(gap.get("after_sample_axes", ())))
-        if axes:
+        recommended = [(stage, gap.get(key)) for stage, key in (
+            ("at the start", "next_measurement"), ("before the action", "before_next_measurement"),
+            ("after the action", "after_next_measurement"),
+        )]
+        for stage, measurement in recommended:
+            if measurement is not None:
+                count = measurement['max_compatible_anchors']
+                detail += (f" An exact reading of {json.dumps(measurement['axis'])} {stage} would leave at most"
+                           f" {count} candidate {'state' if count == 1 else 'states'} under these anchors.")
+        if axes and not any(measurement for _, measurement in recommended):
             detail += " A fresh or more precise reading could distinguish the remaining anchors on " + ", ".join(
                 json.dumps(axis) for axis in axes
             ) + "."

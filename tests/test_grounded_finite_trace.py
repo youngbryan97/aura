@@ -82,6 +82,30 @@ def test_grounded_model_distinguishes_assumed_from_independently_observed_legal_
     assert ambiguous["status"] == "unresolved" and ambiguous["next_observation"]["kind"] == "reconcile_controls"
 
 
+def test_grounding_selects_the_exact_read_with_the_smallest_worst_case_ambiguity():
+    anchors = {
+        name: StateAnchor(measurements=coordinates, reading=StateObservation(observation=name, terminal=1))
+        for name, coordinates in (
+            ("a", {"signal": [0, 4], "phase": [0, 4], "volume": [1, 2]}),
+            ("b", {"signal": [2, 8], "phase": [5, 8], "volume": [3, 4]}),
+            ("c", {"signal": [6, 12], "phase": [9, 12]}),
+        )
+    }
+    starting_read = _measurement(0, [0, 12]).model_copy(update={"measurements": {"signal": [0, 12]}})
+    spec = GroundedFiniteTrace(anchors=anchors, starting_read=starting_read, trials=[])
+    unresolved = ground_finite_trace(spec)
+    assert unresolved["status"] == "unresolved"
+    assert unresolved["next_observation"]["sample_axes"] == ["phase", "signal", "volume"]
+    assert unresolved["next_observation"]["next_measurement"] == {
+        "axis": "phase", "max_compatible_anchors": 1, "requires_exact_reading": True,
+    }
+    partial = starting_read.model_copy(update={"measurements": {"signal": [10, 10]}})
+    only_c = ground_finite_trace(spec.model_copy(update={"starting_read": partial}))
+    assert only_c["next_observation"]["candidates"] == ["c"]
+    assert only_c["next_observation"]["sample_axes"] == ["phase"]
+    assert "next_measurement" not in only_c["next_observation"]
+
+
 def test_scoped_pixel_trials_feed_the_transition_model_from_measured_pixels():
     def frame(sequence, at, level):
         pixels = bytes([level]) * (24 * 24 * 3)
