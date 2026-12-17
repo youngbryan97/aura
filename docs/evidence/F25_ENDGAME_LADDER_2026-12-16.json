@@ -295,6 +295,23 @@
       }
     ]
   },
+  "distinct_retention_six_by_six": {
+    "solve": {
+      "event": "solve",
+      "legacy_bytes": 241864704,
+      "peak_rss_bytes": 85082112,
+      "seconds": 47.267,
+      "stored_bytes": 15079680,
+      "workers": 4
+    },
+    "solver_source": "7a80191a2",
+    "streamed_replay": {
+      "event": "dense_hash_checked",
+      "peak_rss_bytes": 85508096,
+      "seconds": 4.033,
+      "sha256": "03d9b0f19d3019b226e5573e44900cde4b45243bd38cc278c968927d0d864210"
+    }
+  },
   "exhaustive_reference": {
     "distance_review": [
       {
@@ -1077,6 +1094,29 @@
     },
     "package": "chess 1.11.2"
   },
+  "indexed_retention_eight_by_eight_rooks_and_knight": {
+    "compact_array": {
+      "event": "indexed_values_checkpoint",
+      "material": "KRRvKN",
+      "rules": "efa33c055e71bd5b",
+      "sha256": "ec803a726aeb06e1921ddec816ba581f3a6c410fa37156abd04562be1c870d77",
+      "stored_bytes": 671088640
+    },
+    "solve": {
+      "complete": true,
+      "event": "solver_exit",
+      "peak_rss_bytes": 1113686016,
+      "wall_s": 727.732
+    },
+    "solver_source": "0dbfb94ba",
+    "streamed_replay": {
+      "dense_sha256": "395665f3b73e2295b845c8b4476a0eba35c1a5f34e2641a8c30a4ff5137ba840",
+      "event": "checked_against_independent_result",
+      "matched": true,
+      "peak_rss_bytes": 1113686016,
+      "seconds": 20.365
+    }
+  },
   "indexed_retention_six_by_six": {
     "solve": {
       "event": "solve",
@@ -1412,5 +1452,17 @@
       45,
       45
     ]
+  },
+  "wide_distinct_six_immobile_tokens": {
+    "checked_by": "2 * binomial(64, 6)",
+    "complete": true,
+    "moves": 0,
+    "peak_rss_bytes": 176046080,
+    "raw_slots": 137438953472,
+    "represented_legal_placements": 149948736,
+    "scope": "six exchangeable immobile tokens on a standard-size board",
+    "solve_seconds": 5.577,
+    "solver_source": "d5f60dd89",
+    "stored_bytes": 144905688
   }
 }

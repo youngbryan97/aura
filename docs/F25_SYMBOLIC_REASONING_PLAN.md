@@ -3978,12 +3978,34 @@ The compact 6×6 replay stored 40,310,784 bytes for the main table, down
 from 241,864,704 for the legacy layout. It took 37.990 seconds at 72.6 MB
 peak solver RSS. Streaming the legacy address order in bounded chunks
 reproduced the independently verified hash in another 3.048 seconds.
-This layout still uses positional suffix blocks. Collision-free
-combinatorial storage and mapped pages remain separate work.
+The full-size compact replay then reproduced the independently accepted
+rooks-versus-knight array hash. It kept 671,088,640 bytes for the main
+table and peaked at 1.11 GB solver RSS. Solving took 727.732 seconds in
+that run. Its bounded hash replay took another 20.365 seconds. The older
+dense run peaked at 5.66 GB. Background load changed between runs.
+
+The next native index ranks only nonoverlapping placements and orders
+identical pieces within their groups. The 6×6 indexed array shrank to
+15,079,680 bytes and reproduced the same independently checked hash.
+The solver can also use this reversible index during the passes and in
+the frontier, with an explicit working-storage budget for wider addresses.
+A standard-size board with six exchangeable immobile tokens then checked
+all 149,948,736 placements, exactly \(2\binom{64}{6}\), from a raw address
+space of 137,438,953,472 slots. This benchmark exercises addressing and
+terminal classification. Its rules admit zero moves.
 
 Forward search now returns the starting move selected by proof replay.
 A candidate whose replay exhausts its budget exposes no verified move.
 A search disproof without checked terminal evidence stays open.
+
+The finite non-loss checker independently verifies a selected move at
+each friendly decision and every response at each opposing decision.
+Two verified bounds on the same start can establish a draw. The guarded
+product solver can lift a defensive invariant across the full coordinate
+classes. A bounded board adapter enumerates reachable states with exact
+position keys, carries real moves through the history solver, and returns
+the covered actions in board coordinates. It leaves a concrete open move
+when the position budget is exhausted.
 
 The full-space target includes all reachable positions under the full rules
 and all history distinctions that can change the result. A checked
