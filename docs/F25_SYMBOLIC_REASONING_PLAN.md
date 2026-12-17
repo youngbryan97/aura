@@ -3734,9 +3734,17 @@ squaring for repeated programs. One test compares a program repeated
 `10^60 + 3` times with a single equivalent operation in the other
 vocabulary. A separate test checks a change in availability. The receipt
 binds both programs to the checked transition models and records the
-scope and counterexample. This checks final behavior under the supplied
-observations. Comparing intermediate traces or obtaining the observations
-from a live environment requires additional evidence.
+scope and counterexample.
+
+A checkpoint comparison can also verify the behavior class at the end
+of every repeated block. It follows incoming transitions from the first
+possible disagreement or common stop. Each class is visited at most once
+regardless of the repetition count. In a four-state example the two
+programs returned to the same endpoints after `10^60` blocks but diverged
+at the first checkpoint. Equal transitions passed over the same number
+of blocks. Additional tests checked later unavailability. Checkpoints
+are block boundaries. Observations within a block and live instrument
+acquisition require their own evidence.
 
 The signed desktop runtime at `7b9e7d10b` checked both composition cases
 through owner chat. The long repetition was equivalent on all four starts

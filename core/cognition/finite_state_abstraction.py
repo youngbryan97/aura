@@ -64,6 +64,7 @@ class FiniteCompositionCheck(BaseModel):
 
     source: FiniteActionProgram
     target: FiniteActionProgram
+    comparison: Literal["final", "checkpoints"] = "final"
 
 
 def _composed_effect(
@@ -106,26 +107,64 @@ def _composed_effect(
     return result
 
 
+def _checkpoint_limits(
+    source: Mapping[int, int], target: Mapping[int, int], target_to_source: tuple[int, ...],
+) -> dict[int, tuple[int, int]]:
+    """Find the first divergence or common stop from each class in one graph traversal."""
+    predecessors: dict[int, list[int]] = defaultdict(list)
+    limits = {}
+    for origin, source_start in enumerate(target_to_source):
+        target_end = target.get(origin)
+        if target_end is None or source.get(source_start) != target_to_source[target_end]:
+            limits[origin] = (1, origin)
+        else:
+            predecessors[target_end].append(origin)
+    pending = deque(limits)
+    while pending:
+        origin = pending.popleft()
+        steps, boundary = limits[origin]
+        for prior in predecessors[origin]:
+            limits[prior] = (steps + 1, boundary)
+            pending.append(prior)
+    return limits
+
+
 def _check_composition(
     check: FiniteCompositionCheck,
     source_classes: Mapping[str, int], source_rows: tuple[FiniteStateObservation, ...],
     target_classes: Mapping[str, int], target_rows: tuple[FiniteStateObservation, ...],
     target_to_source: tuple[int, ...], transfer_sha256: str,
 ) -> dict[str, Any]:
-    """Compare the domains and final behavior of complete programs in one frame."""
-    source_effect = _composed_effect(source_rows, source_classes, check.source)
-    target_effect = _composed_effect(target_rows, target_classes, check.target)
+    """Compare final effects, optionally at every corresponding block boundary."""
+    checkpoints = check.comparison == "checkpoints"
+    if checkpoints and check.source.repeat != check.target.repeat:
+        raise ValueError("checkpoint comparison requires the same number of blocks in both programs")
+    source_program = check.source.model_copy(update={"repeat": 1}) if checkpoints else check.source
+    target_program = check.target.model_copy(update={"repeat": 1}) if checkpoints else check.target
+    source_effect = _composed_effect(source_rows, source_classes, source_program)
+    target_effect = _composed_effect(target_rows, target_classes, target_program)
+    limits = _checkpoint_limits(source_effect, target_effect, target_to_source) if checkpoints else {}
     applicable, blocked = 0, 0
     counterexample = None
     for state, start in target_classes.items():
         before = target_to_source[start]
-        source_after = source_effect.get(before)
-        end = target_effect.get(start)
+        boundary = start
+        checkpoint = None
+        if checkpoints:
+            limit = limits.get(start)
+            if limit is None or check.source.repeat < limit[0]:
+                applicable += 1
+                continue
+            checkpoint, boundary = limit
+        source_after = source_effect.get(target_to_source[boundary])
+        end = target_effect.get(boundary)
         target_after = target_to_source[end] if end is not None else None
         if source_after != target_after:
-            if counterexample is None:
+            if counterexample is None or (checkpoint is not None and checkpoint < counterexample["checkpoint"]):
                 counterexample = {"target_state": state, "source_start_class": before,
                                   "source_after_class": source_after, "target_after_class_in_source": target_after}
+                if checkpoint is not None:
+                    counterexample.update(checkpoint=checkpoint, source_class_before_checkpoint=target_to_source[boundary])
         elif source_after is None:
             blocked += 1
         else:
@@ -133,7 +172,7 @@ def _check_composition(
     result = {
         "schema": "aura.finite_composition.v1",
         "status": "refuted" if counterexample else "proved" if applicable else "unresolved",
-        "programs": check.model_dump(mode="json"),
+        "programs": check.model_dump(mode="json", exclude=set() if checkpoints else {"comparison"}),
         "transfer_sha256": transfer_sha256,
         "states_checked": len(target_classes),
         "applicable_states": applicable,

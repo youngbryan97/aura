@@ -116,12 +116,14 @@ async def test_native_transfer_compares_composed_effects_after_renaming():
         }} for i in range(4)
     }}
 
-    async def solve(left, right, repeat=1):
+    async def solve(left, right, repeat=1, *, target_repeat=1, comparison="final"):
         answer = await work_out_native_problem(json.dumps({
             "schema": "aura.native_problem.v1", "backend": "finite abstraction transfer",
             "inputs": {"source": source, "receipt": abstract_finite_world(FiniteObservationWorld.model_validate(source)),
                        "target": target, "discover_actions": True,
-                       "composition": {"source": {"steps": left, "repeat": repeat}, "target": {"steps": right}}},
+                       "composition": {"source": {"steps": left, "repeat": repeat},
+                                       "target": {"steps": right, "repeat": target_repeat},
+                                       "comparison": comparison}},
         }), within_s=5)
         assert answer is not None and answer.complete
         evidence = answer.receipt["worker_evidence"]
@@ -141,6 +143,42 @@ async def test_native_transfer_compares_composed_effects_after_renaming():
     witness = refuted["counterexample"]
     assert witness["target_state"] == "p0"
     assert witness["source_after_class"] != witness["target_after_class_in_source"]
+
+
+    # The two directions both return to the start after an even number of
+    # moves, yet disagree at intermediate checkpoints.
+    repeat = 10**60
+    endpoint = await solve(["advance"], ["back"], repeat, target_repeat=repeat)
+    assert endpoint["status"] == "proved"
+    trace = await solve(["advance"], ["back"], repeat, target_repeat=repeat, comparison="checkpoints")
+    assert trace["status"] == "refuted" and trace["counterexample"]["checkpoint"] == 1
+    matched = await solve(["advance"], ["turn"], repeat, target_repeat=repeat, comparison="checkpoints")
+    assert matched["status"] == "proved" and matched["applicable_states"] == 4
+
+
+def test_checkpoint_comparison_counts_a_common_stop_at_its_actual_depth():
+    world = FiniteObservationWorld.model_validate({"start": "one", "states": {
+        "one": {"observation": "one", "transitions": {"go": "two"}},
+        "two": {"observation": "two", "transitions": {"go": "end"}},
+        "end": {"observation": "end", "terminal": 0},
+    }})
+    receipt = abstract_finite_world(world)
+
+    def compare(repeat, right_repeat=None):
+        check = FiniteCompositionCheck(
+            source={"steps": ["go"], "repeat": repeat},
+            target={"steps": ["go"], "repeat": repeat if right_repeat is None else right_repeat},
+            comparison="checkpoints",
+        )
+        return transfer_finite_abstraction(world, receipt, world, None, {}, composition=check)["composition"]
+
+    first = compare(1)
+    assert (first["applicable_states"], first["blocked_states"]) == (2, 1)
+    second = compare(2)
+    assert (second["applicable_states"], second["blocked_states"]) == (1, 2)
+    assert compare(10**60)["status"] == "unresolved"
+    with pytest.raises(ValueError, match="same number of blocks"):
+        compare(2, 3)
 
 
 def test_composition_preserves_applicability_and_rejects_vacuous_proofs():

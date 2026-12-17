@@ -994,6 +994,8 @@ def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
     scope = (f"Checked {effect['states_checked']} target states. Both complete programs reach the same behavior "
              f"from {effect['applicable_states']} starts. "
              f"Both are unavailable from {effect['blocked_states']} starts.")
+    if effect["programs"].get("comparison") == "checkpoints":
+        scope += " The comparison covers the end of every repeated block."
     if witness := effect["counterexample"]:
         source_after = witness["source_after_class"]
         target_after = witness["target_after_class_in_source"]
@@ -1002,7 +1004,8 @@ def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
             difference = f"only the {blocked_world} program is unavailable"
         else:
             difference = f"the source ends in class {source_after} and the target ends in source class {target_after}"
-        scope += f" From target state {json.dumps(witness['target_state'])}, {difference}."
+        at = f", at block {witness['checkpoint']}," if "checkpoint" in witness else ","
+        scope += f" From target state {json.dumps(witness['target_state'])}{at} {difference}."
     if show_certificate:
         scope += f"\n\n```json\n{json.dumps(proof, ensure_ascii=True, sort_keys=True)}\n```"
     return "check whether composed operations preserve behavior", answer, f"{description}{method} {scope}", proof
