@@ -147,7 +147,12 @@ async def _check_one_she_answered() -> dict[str, Any]:
 
     from core.brain.reasoning_amplifier_v2 import AmplificationRequest, _answer_from_native_worker
     from core.epistemics.checked_answer import answer_from_calculation
-    from core.learning.examples_she_meets import CHECKED_EXECUTABLE, mark_programs_checked, next_to_check, note_met_async
+    from core.learning.examples_she_meets import (
+        CHECKED_EXECUTABLE,
+        mark_programs_checked,
+        next_to_check,
+        note_met_async,
+    )
 
     item = next_to_check()
     if item is None:

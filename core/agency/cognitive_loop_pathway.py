@@ -88,7 +88,10 @@ class _ObservedInquiry:
             read_floor_input,
             work_out_floor_problem,
         )
-        from core.cognition.native_problem import work_out_directed_equation, work_out_native_problem
+        from core.cognition.native_problem import (
+            work_out_directed_equation,
+            work_out_native_problem,
+        )
         from core.epistemics.checked_answer import (
             answer_from_floor,
             answer_from_specialist,
@@ -123,7 +126,10 @@ class _ObservedInquiry:
 
     async def arun(self, query: str) -> LoopResult:
         from core.learning.cognitive_loop import LoopResult, StageResult
-        from core.runtime.structured_input import literal_question_segments, literal_sentence_segments
+        from core.runtime.structured_input import (
+            literal_question_segments,
+            literal_sentence_segments,
+        )
 
         evidence, status = await self._answer(query)
         stages = [StageResult("resolve", "ok" if evidence else "unavailable", {"disposition": status})]
