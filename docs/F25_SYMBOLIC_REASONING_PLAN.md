@@ -117,6 +117,12 @@ into a winning region. On 3,493 legal positions sampled from a standard
 8×8 queen-versus-rook ending, entry into a verified lower-material ending
 added 1,382 winning proofs to the 33 direct one-move proofs. All 1,415
 agreed with an independent tablebase on the starting position's value.
+The same adapter can read an authenticated dense table for a decisive
+boundary. Dense zeroes carry no conclusion because the layout can use
+zero for absent positions. In a separate six-piece sample, 1,483 legal
+positions were admitted. The bounded check proved 92 wins, including 82
+that needed a lower-material boundary. All 92 agreed with the independent
+tablebase. The remaining sampled positions had no win proof from this check.
 Native board legality can check a quiet move by changing only the occupied
 squares in the attack query. Captures and compound moves use the full state
 transition. The check agreed with both the prior native solver and the

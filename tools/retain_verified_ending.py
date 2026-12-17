@@ -3,18 +3,17 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
 from uuid import uuid4
 
 from core.agency.pieces_by_their_kind import Family
 from core.agency.retained_ending_proofs import _Index, _scope
-from core.agency.what_a_small_ending_comes_to import Ending, Piece
+from core.agency.what_a_small_ending_comes_to import Ending, EndingLayout, Piece
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
 
 def retain_verified_ending(
     family: Family, pieces: tuple[Piece, ...], artifact: Path, *,
-    layout: Literal["geometry-blocks-v1", "distinct-geometry-v2"], stored_bytes: int, body_sha256: str,
+    layout: EndingLayout, stored_bytes: int, body_sha256: str,
     rules_sha256: str, verified_receipt_sha256: str,
 ) -> Path:
     """Publish a body pinned by an existing solver or review receipt."""

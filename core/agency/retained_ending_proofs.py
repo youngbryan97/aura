@@ -11,7 +11,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.agency.pieces_by_their_kind import Family
-from core.agency.what_a_small_ending_comes_to import Ending, Piece, rules_of_the_ending
+from core.agency.what_a_small_ending_comes_to import Ending, EndingLayout, Piece, rules_of_the_ending
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
 logger = logging.getLogger("Aura.RetainedEndingProofs")
@@ -25,7 +25,7 @@ class _Index(BaseModel):
 
     schema_version: Literal[1] = 1
     pieces: Annotated[_MATERIAL, Field(min_length=1, max_length=8)]
-    layout: Literal["geometry-blocks-v1", "distinct-geometry-v2"]
+    layout: EndingLayout
     stored_bytes: int = Field(gt=0, le=1 << 33)
     body_sha256: _Digest
     rules_sha256: _Digest
@@ -63,10 +63,12 @@ def retained_endings(family: Family, *, pieces: tuple[Piece, ...] | None = None)
                 continue
             with (directory / f"{row.body_sha256}.i16").open("rb") as handle:
                 buffer = engine.paged_ending(description, list(row.pieces), handle.fileno(),
-                                             [bytes.fromhex(page) for page in row.pages], compact_schema=row.layout)
+                                             [bytes.fromhex(page) for page in row.pages],
+                                             compact_schema=None if row.layout == "dense-v1" else row.layout)
             result[row.pieces] = Ending(
                 row.pieces, family.rows, family.columns, rules_of_the_ending(family, row.pieces),
                 np.empty(0, dtype=np.int16), complete=True, paged_values=buffer, verified_body_sha256=row.body_sha256,
+                verified_dense_scope=scope if row.layout == "dense-v1" else None,
             )
         except FileNotFoundError:
             continue

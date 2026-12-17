@@ -741,6 +741,35 @@ def test_indexed_proofs_reopen_from_persistence_only_in_their_verified_scope(tmp
     assert retained_endings(SMALL)[pieces].value_of(here) is None
 
 
+def test_retained_dense_values_support_decisive_boundaries_without_admitting_zeroes(tmp_path, monkeypatch):
+    import hashlib
+
+    import pytest
+
+    from core.agency.retained_ending_proofs import retained_endings
+    from core.agency.searching_by_kind import _compiled, described
+    from core.agency.what_a_small_ending_comes_to import checked_decisive_value, ending_for_checked_play
+    from core.runtime import state_ownership
+    from tools.retain_verified_ending import retain_verified_ending
+
+    if not hasattr(_compiled(), "paged_ending"):
+        pytest.skip("requires file-backed ending tables")
+    monkeypatch.setattr(state_ownership, "state_root", lambda: tmp_path)
+    pieces = HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL
+    data = an_ending_worked_out(SMALL, pieces).values.tobytes()
+    body = tmp_path / "dense.i16"
+    body.write_bytes(data)
+    digest = hashlib.sha256(data).hexdigest()
+    retain_verified_ending(SMALL, pieces, body, layout="dense-v1", stored_bytes=len(data), body_sha256=digest,
+                          rules_sha256=hashlib.sha256(described(SMALL).encode()).hexdigest(), verified_receipt_sha256="a" * 64)
+    retained = retained_endings(SMALL, pieces=pieces)[pieces]
+    here = Position(cells=dict(ONE_FROM_THE_END), turn=FIRST)
+    assert checked_decisive_value(retained, SMALL, here) == 2
+    assert retained.verified_body_sha256 == digest
+    assert ending_for_checked_play(retained, SMALL) is None
+    assert checked_decisive_value(retained, replace(SMALL, count_to_draw=7), here) is None
+
+
 def test_native_solver_warms_only_verified_dependency_bytes_that_fit(tmp_path):
     from hashlib import sha256
 

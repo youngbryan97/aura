@@ -26,7 +26,7 @@ from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from graphlib import CycleError, TopologicalSorter
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Literal
 
 import numpy as np
 
@@ -36,6 +36,7 @@ __all__ = ["Ending", "an_ending_worked_out", "endings_as_bytes", "endings_from_b
            "rules_of_the_ending", "seen_from_the_other_side", "the_ending_of", "what_it_leads_into", "worked_to_the_end"]
 
 Piece = tuple[int, str]
+EndingLayout = Literal["geometry-blocks-v1", "distinct-geometry-v2", "dense-v1"]
 _ENDING_SOLVES = itertools.count()
 
 
@@ -108,6 +109,7 @@ class Ending:
     paged_values: Any = field(default=None, repr=False)
     page_digests: tuple[bytes, ...] = field(default=(), repr=False)
     verified_body_sha256: str | None = None
+    verified_dense_scope: str | None = None
 
     def value_of(self, position: Any) -> int | None:
         """What a situation of this ending comes to for her; None where it is not of this ending."""
@@ -161,14 +163,14 @@ class Ending:
 
     @classmethod
     def from_indexed_file(
-        cls, family: Any, pieces: tuple[Piece, ...], data: BinaryIO, *, schema: str,
+        cls, family: Any, pieces: tuple[Piece, ...], data: BinaryIO, *, schema: EndingLayout,
         body_sha256: str, rule_sha256: str, stored_bytes: int,
     ) -> Ending:
         """Open the body of an already verified proof scoped to this exact rule description."""
         from core.agency.searching_by_kind import _compiled, described
 
         engine = _compiled()
-        if not hasattr(engine, "paged_ending") or schema not in {"geometry-blocks-v1", "distinct-geometry-v2"}:
+        if not hasattr(engine, "paged_ending") or schema not in {"geometry-blocks-v1", "distinct-geometry-v2", "dense-v1"}:
             raise ValueError("this build cannot open the retained ending layout")
         if type(stored_bytes) is not int or not 0 < stored_bytes <= 1 << 33:
             raise ValueError("the ending body is outside the retained size limit")
@@ -191,9 +193,11 @@ class Ending:
             remaining -= len(block)
         if data.read(1) or body.hexdigest() != body_sha256:
             raise ValueError("the retained ending body does not match the supplied digest")
-        paged = engine.paged_ending(description, list(pieces), data.fileno(), hashes, compact_schema=schema)
+        layout = None if schema == "dense-v1" else schema
+        paged = engine.paged_ending(description, list(pieces), data.fileno(), hashes, compact_schema=layout)
         return cls(pieces, family.rows, family.columns, rules_of_the_ending(family, pieces),
-                   np.empty(0, dtype=np.int16), complete=True, paged_values=paged, page_digests=tuple(hashes))
+                   np.empty(0, dtype=np.int16), complete=True, paged_values=paged, page_digests=tuple(hashes),
+                   verified_body_sha256=body_sha256, verified_dense_scope=rule_sha256 if layout is None else None)
 
     @classmethod
     def from_bytes(cls, data: bytes | memoryview) -> Ending | None:
@@ -695,7 +699,15 @@ def actions_preserving_a_draw(endings: dict[tuple, Ending], family: Any, positio
 
 def checked_decisive_value(ending: Ending | None, family: Any, position: Any) -> int | None:
     """Read a decisive placement result after checking rights and draw conditions."""
-    ending = ending_for_checked_play(ending, family)
+    if ending is not None and ending.verified_dense_scope is not None:
+        from core.agency.searching_by_kind import described
+
+        if (ending.verified_dense_scope != hashlib.sha256(described(family).encode()).hexdigest()
+                or ending.rules != rules_of_the_ending(family, ending.pieces)
+                or has_speculative_movements(family, ending.pieces)):
+            return None
+    else:
+        ending = ending_for_checked_play(ending, family)
     if ending is None or not _as_it_was_worked_out(family, position):
         return None
     worth = ending.value_of(position)
