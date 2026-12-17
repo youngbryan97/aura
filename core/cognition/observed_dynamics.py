@@ -157,7 +157,7 @@ def recheck_observed_dynamics(law: dict[str, Any]) -> bool:
         if digest != canonical_request_hash({key: value for key, value in law.items() if key != "receipt_sha256"}):
             return False
 
-        def pair(rows):
+        def pair(rows: Sequence[dict[str, Any]]) -> tuple[Any, Any]:
             inputs = np.asarray([row["inputs"] for row in rows], dtype=float)
             outputs = np.asarray([row["observed"] for row in rows], dtype=float)
             if (inputs.shape != (len(rows), columns) or outputs.shape != (len(rows), width)
