@@ -167,9 +167,12 @@ async def run_attached_native_problem(said: str, supplied: list[str]) -> JSONRes
     from core.conversation.attachments import attachment_ids, attachment_note, attachments_dir
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+    from core.language.english_grammar import held as grammar_is_warm
     from core.runtime.chat_delivery_journal import canonical_request_hash
     from core.runtime.executors import run_blocking_io, run_interactive_cpu
+    from core.runtime.the_turn_clock import time_for_supporting_read
     from core.runtime.turn_outcome import current_turn
+    from interface.routes.chat_http_shapes import OperationOutput
     from interface.routes.chat_inquiry_clarification import _active_owner
 
     if len(supplied) != 1 or not (identities := attachment_ids(supplied)) or not _active_owner(said):
@@ -211,18 +214,28 @@ async def run_attached_native_problem(said: str, supplied: list[str]) -> JSONRes
                 return producer, boundary
             return None
 
-        if (requested := await run_interactive_cpu(requested_source, timeout_s=1.5)) is None:
-            return None
-        reading = await run_blocking_io(read_attached_text, timeout_s=1.5, label="attached_native_problem")
+        # A first turn may precede the shared grammar warmup, including when
+        # conversation generation is unavailable. Its load is single-flight.
+        budget = time_for_supporting_read(1.5 if grammar_is_warm() else 6.0)
+        requested = await run_interactive_cpu(requested_source, timeout_s=budget)
     except TimeoutError:
         return None
-    if reading is None:
+    if requested is None:
         return None
-    content, digest = reading
     producer, question_at = requested
-    result = await _work_observed_problem(
-        content, medium="attachment", digest=digest, budget_s=6.0, show_receipt=question_at is None,
-    )
+    try:
+        reading = await run_blocking_io(read_attached_text, timeout_s=time_for_supporting_read(1.5),
+                                       label="attached_native_problem")
+    except TimeoutError:
+        result = OperationOutput("Reading the attachment exceeded this turn's time budget.",
+                                 status="timeout", computation_deferred=True)
+    else:
+        if reading is None:
+            return None
+        content, digest = reading
+        result = await _work_observed_problem(
+            content, medium="attachment", digest=digest, budget_s=6.0, show_receipt=question_at is None,
+        )
     if result is None:
         return None
     if question_at is not None:
@@ -407,8 +420,11 @@ def _record_source_computation_for_question(
             evidence_roots=roots,
         )
     else:
+        budget_exhausted = output.status in {"timeout", FLOOR_INPUT_DEFERRED}
         record_supporting_computation_disposition(
             said, producer=f"{medium} source", source=supporting_source,
             status="deferred" if output.computation_deferred else "unresolved",
             evidence_roots=(canonical_request_hash(record),),
+            detail=output.text if budget_exhausted else "",
+            gap="source_budget_exhausted" if budget_exhausted else None,
         )

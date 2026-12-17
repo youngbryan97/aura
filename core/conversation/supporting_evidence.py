@@ -32,7 +32,7 @@ def record_supporting_reply_evidence(
 def record_supporting_computation_disposition(
     request: str, *, producer: str, source: str, status: Literal["deferred", "unresolved"],
     evidence_roots: tuple[str, ...], consumes_input: bool = False, detail: str = "",
-    gap: Literal["observation_needed", "observation_budget_exhausted"] | None = None,
+    gap: Literal["observation_needed", "observation_budget_exhausted", "source_budget_exhausted"] | None = None,
 ) -> bool:
     """Report a specialist's admission or completion gap with no claimed result."""
     observation = f"The {producer} computation in this request is {status}. The runtime has no checked result from it."
@@ -40,7 +40,7 @@ def record_supporting_computation_disposition(
         observation += f" {detail}"
     return _record_scoped_support(
         _DISPOSITION_KIND, request, producer, source, observation, "", evidence_roots, consumes_input,
-        gap=gap if detail and status == "unresolved" else None,
+        gap=gap if detail and (status == "unresolved" or gap == "source_budget_exhausted") else None,
     )
 
 
@@ -189,7 +189,8 @@ def supporting_reply_dispositions(request: str) -> str:
 def has_actionable_supporting_gap(request: str) -> bool:
     """Whether a computation established a specific requirement for continuing."""
     digest = sha256(request.encode()).hexdigest()
-    return any(item["request_sha256"] == digest and item.get("gap") in {"observation_needed", "observation_budget_exhausted"}
+    gaps = {"observation_needed", "observation_budget_exhausted", "source_budget_exhausted"}
+    return any(item["request_sha256"] == digest and item.get("gap") in gaps
                for item in _supporting_observations(_DISPOSITION_KIND))
 
 

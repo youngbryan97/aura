@@ -18681,6 +18681,12 @@ async def test_owner_receives_multiple_closed_calculations_without_generation(mo
      '{"world":{"start":"ready","states":{"ready":{"observation":"idle","transitions":{"test":"done"}},'
      '"done":{"observation":"verified","terminal":1}}},"radices":{"phase":1000}}}',
      "exact outcomes across 2000 positions", "native_problem_checked"),
+    ('{"schema":"aura.native_problem.v1","backend":"finite product game","inputs":'
+     '{"world":{"start":"ready","states":{"ready":{"observation":"idle","transitions":{"advance":"ready","test":"done"}},'
+     '"done":{"observation":"verified","terminal":1}}},"radices":{"x":1000,"y":1000},"ordinal":1001002,'
+     '"guard_moduli":{"y":4},"guards":{"ready":{"test":{"y":[0]}}},'
+     '"linear_terms":{"ready":{"advance":{"y":{"x":2,"y":1}}}}}}',
+     'The optimal local actions are ["advance"].', "native_problem_checked"),
     ('{"schema":"aura.native_problem.v1","backend":"finite history game","inputs":'
      '{"world":{"start":"ready","states":{"ready":{"observation":"idle","owner":"against",'
      '"transitions":{"test":"done"}},"done":{"observation":"verified","terminal":1}}},'
@@ -18769,6 +18775,43 @@ async def test_owner_can_solve_a_native_problem_from_an_attached_file(tmp_path, 
 def _supporting_native_problem(backend: str, inputs: dict) -> str:
     problem = json.dumps({"schema": "aura.native_problem.v1", "backend": backend, "inputs": inputs})
     return f"How should I explain this result to a new teammate?\n\n```aura-problem\n{problem}\n```"
+
+
+@pytest.mark.asyncio
+async def test_mixed_attachment_request_delivers_its_read_timeout(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime import executors
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_floor_analysis import run_attached_native_problem
+    from interface.routes.chat_no_reply import recover_runtime_answer
+
+    read_io = executors.run_blocking_io
+
+    async def read_timeout(*args, **kwargs):
+        if kwargs.get("label") == "attached_native_problem":
+            raise TimeoutError
+        return await read_io(*args, **kwargs)
+
+    monkeypatch.setattr(executors, "run_blocking_io", read_timeout)
+    monkeypatch.setattr("interface.routes.chat_no_reply._chat_preflight._log_exchange", AsyncMock())
+    monkeypatch.setattr("interface.routes.chat._emit_chat_output_receipt", AsyncMock())
+    request = "Could you solve it? How should we explain the result to a technician?"
+    turn = TurnOutcome(origin="user_chat")
+    with (bind_turn(turn), bind_shared_past_scope(SharedPastScope("attachment-timeout", "owner", "owner")),
+          bind_turn_evidence_custody(session_id="attachment-timeout", turn_id=turn.turn_id)):
+        assert await run_attached_native_problem(request, ["eaf7c2d90844bc1a"]) is None
+        recovered = await recover_runtime_answer(
+            request, lane={}, failed_status="semantic_completion_incomplete", exchange_id=None, require_findings=True,
+        )
+    assert recovered is not None
+    payload = json.loads(recovered.body)
+    assert payload["status"] == "supporting_computation_unresolved"
+    assert "Reading the attachment exceeded this turn's time budget." in payload["response"]
+    assert not payload["live_turn_contract"]["semantic_completion_satisfied"]
+    assert not payload["live_turn_contract"]["model_generation_used"]
 
 
 @pytest.mark.asyncio
