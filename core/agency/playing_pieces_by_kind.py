@@ -1727,6 +1727,20 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             search_deadline = min(began + seconds, learned_until + _the_most_a_look_may_take(
                 share, on_her_clock, time_left,
             ))
+            material = tuple(sorted(game.believed.cells.values()))
+            if proof_record and 0 < len(material) <= 8:
+                from core.agency.retained_ending_proofs import retained_endings
+                from core.agency.what_a_small_ending_comes_to import _stands
+
+                time_for_proof = min(0.08, (search_deadline - monotonic_time()) / 8)
+                if time_for_proof > 0 and _stands((endings or {}).get(material), family) is None:
+                    try:
+                        reopened = await asyncio.wait_for(asyncio.to_thread(retained_endings, family, pieces=material),
+                                                          timeout=time_for_proof)
+                    except TimeoutError:
+                        reopened = {}
+                    if reopened:
+                        endings = {**(endings or {}), **reopened}
         for _ in range(CHECKS_A_TURN):
             # A readable offer settles every destination for this piece at
             # this position, even where the learned rules still allow it.

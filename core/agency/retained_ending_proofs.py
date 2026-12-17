@@ -42,7 +42,7 @@ def _scope(family: Family) -> tuple[str, str, Path]:
     return description, digest, state_root() / "state" / "ending-proofs" / digest
 
 
-def retained_endings(family: Family) -> dict[tuple[Piece, ...], Ending]:
+def retained_endings(family: Family, *, pieces: tuple[Piece, ...] | None = None) -> dict[tuple[Piece, ...], Ending]:
     """Read scoped proof metadata and open the pages for use by search or practice."""
     from core.agency.searching_by_kind import _compiled
 
@@ -51,7 +51,9 @@ def retained_endings(family: Family) -> dict[tuple[Piece, ...], Ending]:
         return {}
     description, scope, directory = _scope(family)
     result = {}
-    for manifest in sorted(directory.glob("*.json"))[:_LIMIT]:
+    manifests = (sorted(directory.glob("*.json"))[:_LIMIT] if pieces is None
+                 else (directory / f"{canonical_request_hash(tuple(sorted(pieces)))}.json",))
+    for manifest in manifests:
         try:
             if manifest.stat().st_size > 3_000_000:
                 continue
@@ -66,6 +68,8 @@ def retained_endings(family: Family) -> dict[tuple[Piece, ...], Ending]:
                 row.pieces, family.rows, family.columns, rules_of_the_ending(family, row.pieces),
                 np.empty(0, dtype=np.int16), complete=True, paged_values=buffer,
             )
+        except FileNotFoundError:
+            continue
         except (OSError, ValueError, TypeError) as error:
             logger.info("could not open retained ending %s (%s)", manifest.stem, error)
     return result

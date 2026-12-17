@@ -729,6 +729,13 @@ def test_indexed_proofs_reopen_from_persistence_only_in_their_verified_scope(tmp
     found = search(SMALL, here, seconds=0.2, nodes=100, endings=reopened)
     assert found.move == Move((2, 3), (3, 3))
     del reopened
+    with monkeypatch.context() as bounded:
+        from core.agency import retained_ending_proofs
+
+        bounded.setattr(retained_ending_proofs, "_LIMIT", 0)
+        assert not retained_endings(SMALL)
+        assert retained_endings(SMALL, pieces=tuple(reversed(pieces)))[pieces].value_of(here) == 2
+        assert not retained_endings(different, pieces=pieces)
     corrupted = manifest.with_name(f"{digest}.i16")
     corrupted.write_bytes(bytes(len(contents)))
     assert retained_endings(SMALL)[pieces].value_of(here) is None
