@@ -19128,7 +19128,8 @@ async def test_a_deferred_specialist_is_visible_without_becoming_a_finding(monke
     with bind_turn(turn), bind_turn_evidence_custody(session_id="deferred-problem", turn_id=turn.turn_id) as custody:
         await record_computational_support(message)
         assert turn_grounding_evidence() == (
-            "The quantity computation in this request is deferred. The runtime has no checked result from it.",
+            "The quantity computation in this request is deferred. The runtime has no checked result from it. "
+            "The specialist was deferred under the current resource budget.",
         )
         assert not supporting_reply_evidence(message)
         assert not has_supporting_reply_evidence()
