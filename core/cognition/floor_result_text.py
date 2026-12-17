@@ -117,6 +117,11 @@ def floor_result_text(
             summary = (f"The placement has ordinal {ordinal} among {population} collision-free placements."
                        if len(ordinal) + len(population) <= 160
                        else "The receipt gives the exact ordinal and population of collision-free placements.")
+    elif receipt["kind"] == "preimage" and status == "proved":
+        count = receipt["retained_count"]
+        summary = (f"Exactly {count} allowed starting states lead into the specified target family."
+                   if count is not None and len(count) <= 160
+                   else "The receipt contains the symbolic family of starting states that lead into the target.")
     elif receipt["kind"] == "transition" and status == "proved":
         count = receipt["retained_count"]
         summary = (f"The transition and supplied observations leave {count} distinct possible states."

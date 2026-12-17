@@ -753,11 +753,12 @@ class IntegerPossibilities:
 
     def pullback_affine(
         self, coordinates: Mapping[str, IntegerAffineCoordinate], *, max_work: int,
+        parameter_space: Mapping[str, IntegerChoices] | None = None,
     ) -> IntegerProjection:
         """Restrict to an integer lattice described by unary affine coordinates.
 
-        Every parameter must appear through a nonzero scale. Substituting in
-        every signed product then preserves the support indicator pointwise.
+        Parameters absent from the map retain their declared domains when
+        parameter_space is supplied. Substitution preserves each indicator.
         """
         if coordinates.keys() != self.unknowns.keys():
             raise ValueError("the lattice must describe each source coordinate")
@@ -765,6 +766,10 @@ class IntegerPossibilities:
             raise ValueError("lattice pullback work must be a nonnegative integer")
         if any((coordinate.source is None) != (coordinate.scale == 0) for coordinate in coordinates.values()):
             raise ValueError("each lattice coordinate must be constant or depend injectively on one parameter")
+        if parameter_space is not None and any(
+            coordinate.source is not None and coordinate.source not in parameter_space for coordinate in coordinates.values()
+        ):
+            raise ValueError("the preimage map reads an undeclared parameter")
         work = 0
 
         def spend(cost: int) -> None:
@@ -774,7 +779,7 @@ class IntegerPossibilities:
             work += cost
 
         def pullback(domain: Domain) -> Domain | None:
-            result: dict[str, IntegerChoices] = {}
+            result = dict(parameter_space or {})
             for name, axis in domain:
                 spend(1 + _axis_work(axis))
                 coordinate = coordinates[name]
@@ -795,8 +800,11 @@ class IntegerPossibilities:
             return tuple(sorted(result.items()))
 
         try:
+            if parameter_space is not None:
+                spend(sum(1 + _axis_work(axis) for axis in parameter_space.values()))
             base = pullback(self._domain)
-            retained = IntegerPossibilities(dict(base or ()), max_terms=self._max_terms)
+            envelope = base if base is not None else (parameter_space or {})
+            retained = IntegerPossibilities(dict(envelope), max_terms=self._max_terms)
             terms: dict[Domain, int] = {}
             if base is not None:
                 for domain, weight in self._terms.items():

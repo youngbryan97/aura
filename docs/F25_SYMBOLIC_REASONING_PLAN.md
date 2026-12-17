@@ -23,6 +23,11 @@ It computes the overlap of integer progressions by congruence and retains the re
 values. A subtraction that would exceed the product budget remains deferred. Regression tests count a two-axis
 space with up to \(10^{60}\) values, and compare overlapping cuts with direct enumeration on a small space.
 Subsequent Floor evaluations skip proved-empty branches and count outcomes against the remaining worlds.
+A typed preimage request checks which starting states map into a target
+family. It substitutes the map into every signed target product and
+intersects the results with the allowed starting support. A reset or an
+unread input can leave a whole axis free. The chat regression counted an
+exact family across a free axis of size 10⁴⁴ with no model generation.
 The same signed products now support existential projection. The calculation counts predecessors by retained assignment and thresholds at one, so a reset cannot count a successor twice or discard it while another predecessor survives. It matched exhaustive projection and transition on 350 generated cases. A typed chat request can specify an affine transition and an observation of the resulting state. Its sealed receipt gives the remaining symbolic support, or reports an incompatible observation or exhausted budget.
 The offline binder can condition those worlds on observed input values and check an effect against the
 remaining correlated inputs, including observations from fields the effect program does not itself read.

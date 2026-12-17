@@ -195,6 +195,12 @@ class FloorTransitionProblem(FloorTransitionStep, _FloorState):
     result_observation: FloorObservationPlan | None = None
 
 
+class FloorPreimageProblem(_FloorState):
+    kind: Literal["preimage"]
+    target: _FloorState
+    changes: _FloorGenerator = Field(default_factory=dict)
+
+
 class FloorCoordinateAnchor(_Request):
     source: dict[_Name, int] = Field(min_length=1, max_length=16)
     target: dict[_Name, int] = Field(min_length=1, max_length=16)
@@ -259,7 +265,7 @@ class FloorProblemRequest(_Request):
     problem: Annotated[
         FloorGameProblem | FloorRegimeProblem | FloorTransitionProblem | FloorObservationProblem | FloorSymmetryProblem
         | FloorTransportProblem | FloorPositionIndexProblem | FloorDivisibilityProblem | FloorFixedDivisorProblem
-        | FloorLatticePathProblem | FloorLatticeTilesProblem | FloorDistinctPlacementProblem,
+        | FloorLatticePathProblem | FloorLatticeTilesProblem | FloorDistinctPlacementProblem | FloorPreimageProblem,
         Field(discriminator="kind"),
     ]
     fuel: int = Field(default=50_000, ge=1, le=200_000)
@@ -453,6 +459,65 @@ def _source_worlds(
         if cut.reason:
             return None, work, cut.reason
     return worlds, work, ""
+
+
+def _signed_support(worlds: IntegerPossibilities) -> dict[str, Any]:
+    domain, products = worlds.retained_worlds_key()
+    terms = [
+        {"weight": weight, "axes": {name: _domain(axis) for name, axis in product if axis != worlds.unknowns[name]}}
+        for product, weight in products
+    ]
+    terms.sort(key=lambda item: json.dumps(item, sort_keys=True, separators=(",", ":")))
+    return {"envelope": {name: _domain(axis) for name, axis in domain}, "signed_products": terms}
+
+
+def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> dict[str, Any]:
+    if problem.changes.keys() - problem.target.state_space.keys():
+        raise ValueError("each change must name a target coordinate")
+    coordinates = {}
+    for name in problem.target.state_space:
+        change = problem.changes.get(name)
+        axis = IntegerAffineCoordinate(
+            (change.source or name) if change.scale else None, change.scale, change.offset,
+        ) if change is not None else IntegerAffineCoordinate(name, 1, 0)
+        if any(value.bit_length() > _MAX_BITS for value in (axis.scale, axis.offset)):
+            raise ValueError("preimage changes exceed the Floor integer budget")
+        if axis.source is not None and axis.source not in problem.state_space:
+            raise ValueError("the preimage map reads an undeclared source axis")
+        coordinates[name] = axis
+
+    work = 0
+
+    def unresolved(reason: str) -> dict[str, Any]:
+        return {"status": "unresolved", "work": work, "reason": reason}
+
+    source, work, reason = _source_worlds(problem, fuel=request.fuel, space=request.space)
+    if source is None:
+        return unresolved(reason)
+    target, spent, reason = _source_worlds(problem.target, fuel=request.fuel - work, space=request.space)
+    work += spent
+    if target is None:
+        return unresolved(reason)
+    pulled = target.pullback_affine(coordinates, parameter_space=source.unknowns, max_work=request.fuel - work)
+    work += pulled.work
+    if pulled.worlds is None:
+        return unresolved(pulled.reason)
+    intersection = source.intersect_within(pulled.worlds, max_work=request.fuel - work)
+    work += intersection.work
+    retained = intersection.worlds
+    if retained is None:
+        return unresolved(intersection.reason)
+    cost = source.representation_work + target.representation_work + 2 * retained.representation_work
+    if work + cost > request.fuel:
+        return unresolved("the preimage exceeded the counting and receipt budget")
+    work += cost
+    support = _signed_support(retained)
+    if sum(map(len, json.JSONEncoder(separators=(",", ":")).iterencode(support))) > 96_000:
+        return unresolved("the preimage exceeded the receipt size budget")
+    return {
+        "status": "proved", "work": work, "source_count": _population(source.count()),
+        "target_count": _population(target.count()), "retained_count": _population(retained.count()), "support": support,
+    }
 
 
 def _symmetry_coordinates(generator: dict[str, FloorAffineChange]) -> dict[str, IntegerAffineCoordinate]:
@@ -1118,16 +1183,11 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem, comp
         trace.append({"transition_count": _population(after), "retained_count": _population(kept),
                       **({"applications": repeat} if repeat > 1 else {})})
 
-    domain, products = retained.retained_worlds_key()
     cost = retained.representation_work
     if work + cost > request.fuel:
         return unresolved("the resulting state exceeded the receipt budget")
     work += cost
-    terms = [
-        {"weight": weight, "axes": {name: _domain(axis) for name, axis in product if axis != retained.unknowns[name]}}
-        for product, weight in products
-    ]
-    support: dict[str, Any] = {"envelope": {name: _domain(axis) for name, axis in domain}, "signed_products": terms}
+    support = _signed_support(retained)
     conditions = linear.conditions if linear is not None else ()
     if linear is not None:
         support["schema"] = "aura.floor_affine_support.v3" if conditions else "aura.floor_affine_support.v2"
@@ -1151,7 +1211,6 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem, comp
         size += len(chunk)
         if size > 96_000:
             return unresolved("the resulting state exceeded the receipt budget")
-    terms.sort(key=lambda item: json.dumps(item, sort_keys=True, separators=(",", ":")))
     result = {"status": "proved", "source_count": _population(initial), **trace[-1],
               "completed_steps": trace, "support": support}
     if problem.result_symmetry is not None or problem.result_observation is not None:
@@ -1638,6 +1697,8 @@ def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemo
         answer = _minimax(request, problem, compiler)
     elif isinstance(problem, FloorTransitionProblem):
         answer = _advance(request, problem, compiler)
+    elif isinstance(problem, FloorPreimageProblem):
+        answer = _preimage(request, problem)
     elif isinstance(problem, FloorSymmetryProblem):
         answer = _symmetry(request, problem, compiler)
     elif isinstance(problem, FloorObservationProblem):

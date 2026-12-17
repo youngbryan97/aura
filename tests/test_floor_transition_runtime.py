@@ -40,6 +40,40 @@ async def test_native_chat_verifies_a_many_to_one_transition():
     assert outcome["kind"] == "transition" and not turn.model_generation
 
 
+async def test_floor_pulls_back_an_entire_target_family_without_expanding_untouched_axes():
+    extent = 10**44
+    raw = {"schema": "aura.floor_problem.v1", "problem": {
+        "kind": "preimage",
+        "state_space": {"x": {"start": 0, "stop": 50}, "tag": {"start": 0, "stop": extent}},
+        "refutations": [{"where": {"tag": [0], "x": [8, 12]}, "because": "excluded source pair"}],
+        "target": {
+            "state_space": {"p": {"start": 1, "stop": 30, "step": 3}, "q": {"start": -10, "stop": 30}, "flag": [5, 6]},
+            "refutations": [{"where": {"p": [10, 22]}, "because": "excluded arrivals"}],
+        },
+        "changes": {
+            "p": {"source": "x", "scale": 2, "offset": 0},
+            "q": {"source": "x", "scale": -1, "offset": 11},
+            "flag": {"scale": 0, "offset": 6},
+        },
+    }}
+    # p is one of {4, 10, 16, 22, 28}. The target excludes 10 and 22.
+    # Only one of the two source exclusions lies over an admitted x.
+    expected = 3 * extent - 1
+    with recording_turn("preimage", phases_available=()) as turn:
+        reply = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+    assert reply is not None and reply.status == "floor_proved" and str(expected) in reply.text
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
+    assert floor_receipt_matches(receipt, FloorProblemRequest.model_validate(raw))
+    assert receipt["retained_count"] == str(expected)
+    assert not turn.model_generation
+
+    limited = solve_floor_problem(FloorProblemRequest.model_validate({**raw, "fuel": 2}))
+    assert limited["status"] == "unresolved" and "support" not in limited
+    raw["problem"]["changes"]["flag"]["offset"] = 3
+    empty = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert empty["status"] == "proved" and empty["retained_count"] == "0"
+
+
 async def test_floor_addresses_distinct_groups_and_preserves_its_fuel_limit():
     problem = {"kind": "distinct_placements", "slots": 1000, "groups": {"trays": 2, "controller": 1},
                "placement": {"trays": [9, 8], "controller": [6]}}
