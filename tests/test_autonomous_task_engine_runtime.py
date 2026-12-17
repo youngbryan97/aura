@@ -724,7 +724,8 @@ async def test_a_file_observation_supplies_a_formal_problem_to_later_steps(monke
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["matching", "ambiguous", "changed_before_dispatch", "independent_sources", "ambiguous_sources"])
+@pytest.mark.parametrize("case", ["matching", "ambiguous", "changed_before_dispatch", "independent_sources",
+                                  "ambiguous_sources", "failed_independent_source", "failed_prerequisite"])
 async def test_task_chain_discovers_a_registered_calculation_from_the_observation_type(monkeypatch, tmp_path, case):
     from core.cognition import invoking_herself
     from core.skills.file_operation import FileOperationSkill
@@ -743,6 +744,8 @@ async def test_task_chain_discovers_a_registered_calculation_from_the_observatio
     async def dispatch(name, arguments, **_context):
         if name == "web_search":
             searches.append(arguments["query"])
+            if case in {"failed_independent_source", "failed_prerequisite"}:
+                return {"ok": False, "error": "Search is unavailable."}
             return {"ok": True, "verified": True, "summary": "Atmospheric measurements were recorded."}
         assert name == file_skill.name and arguments["action"] == "read"
         reads.append(arguments["path"])
@@ -753,6 +756,7 @@ async def test_task_chain_discovers_a_registered_calculation_from_the_observatio
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
     engine._persist_plan_state = AsyncCallRecorder(return_value=True)
+    engine.MAX_RETRIES = 0
 
     async def count_file(source):
         assert case != "changed_before_dispatch", "an incompatible calculation dispatched"
@@ -779,8 +783,9 @@ async def test_task_chain_discovers_a_registered_calculation_from_the_observatio
         engine._persist_plan_state = persist
 
     goal = f"Read {path} and count it."
-    if case == "independent_sources":
-        goal = f"Search the web for atmospheric measurements. Read {path}. Then count the result."
+    if case in {"independent_sources", "failed_independent_source", "failed_prerequisite"}:
+        ordering = "Then read" if case == "failed_prerequisite" else "Read"
+        goal = f"Search the web for atmospheric measurements. {ordering} {path}. Then count the result."
         engine._tool_registry["web_search"].result_ports = {
             "report": ResultPort(str, lambda result: result["summary"]),
         }
@@ -802,6 +807,13 @@ async def test_task_chain_discovers_a_registered_calculation_from_the_observatio
     elif case == "independent_sources":
         assert reads == [str(path)] and searches == ["atmospheric measurements"]
         assert "Atmospheric measurements were recorded" in result.summary and "Counted 3 entries." in result.summary
+    elif case == "failed_independent_source":
+        assert reads == [str(path)] and searches == ["atmospheric measurements"]
+        assert result.steps_completed == 2 and result.steps_total == 3
+        assert "Counted 3 entries." in result.summary and "Search is unavailable" in result.summary
+    elif case == "failed_prerequisite":
+        assert not reads and searches == ["atmospheric measurements"]
+        assert result.steps_completed == 0 and result.steps_total == 3
     elif case == "ambiguous_sources":
         assert not reads
         assert "no unique compatible output" in result.summary

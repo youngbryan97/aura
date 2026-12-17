@@ -247,6 +247,7 @@ class TaskPlan:
     completed_at: float | None = None
     status: str = "pending"
     final_result: str | None = None
+    _read_only_schedule: bool = field(default=False, init=False, repr=False, compare=False)
 
     def _dependency_order(self) -> TheOrder:
         order = TheOrder(self.plan_id)
@@ -1618,24 +1619,33 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         on_progress: Callable | None,
     ) -> None:
         """Execute all steps, respecting dependencies and handling failures."""
+        plan._read_only_schedule = False
         try:
             ordering = plan._dependency_order()
             ordering.sequence()
             prerequisites = ordering.edges()
             completed_ids = {step.step_id for step in plan.succeeded_steps}
+            read_only = True
             for step in plan.steps:
                 if step.tool in self.NON_EXECUTING_TOOLS:
                     raise ValueError("An advisory text step has no verified effect")
+                if step.bound_operation_digest and step.status == StepStatus.PENDING:
+                    scope = await asyncio.to_thread(self._verify_bound_operation, plan, step, step.args)
+                    can_continue = within_scope(scope, "read_only")
+                elif read_only and step.status == StepStatus.PENDING:
+                    can_continue = await asyncio.to_thread(self._tool_is_read_only, step.tool)
+                else:
+                    can_continue = step.read_only_at_dispatch is True
+                read_only = read_only and can_continue and not step.rollback_action
                 if step.status == StepStatus.PENDING:
                     self._resolve_step_args(step.args, plan, step, preflight=True)
-                    if step.bound_operation_digest:
-                        await asyncio.to_thread(self._verify_bound_operation, plan, step, step.args)
                 elif step.status == StepStatus.SUCCEEDED and step.verified:
                     if step.step_id not in completed_ids:
                         raise ValueError(f"Retained step {step.step_id!r} lacks a verified prerequisite")
                     self._check_retained_step_inputs(plan, step)
             if missing := self._plan_argument_errors(plan):
                 raise ValueError("Required tool fields are missing: " + "; ".join(missing))
+            plan._read_only_schedule = read_only
         except ValueError as exc:
             plan.status = "failed"
             for step in plan.steps:
@@ -1680,8 +1690,10 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             if not ready_steps:
                 for step in pending_steps:
                     step.status = StepStatus.SKIPPED
-                    step.error = "dependency cycle or unsatisfied dependency"
+                    step.error = "A prerequisite did not return a verified result."
                     await self._emit_step_progress(step, on_progress, plan)
+                if plan._read_only_schedule:
+                    break
                 plan.status = "failed"
                 await self._persist_plan_state(plan)
                 logger.error("TaskEngine: no runnable steps remain for plan %s", plan.plan_id)
@@ -1717,7 +1729,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 failed_step = next(
                     (step for step in parallel_wave if step.status == StepStatus.FAILED), None
                 )
-                if failed_step is not None:
+                if failed_step is not None and not plan._read_only_schedule:
                     await self._fail_plan(
                         plan,
                         completed_ids,
@@ -1746,7 +1758,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             if plan.status in {"deferred", "interrupted"}:
                 return
 
-            if step.status == StepStatus.FAILED:
+            if step.status == StepStatus.FAILED and not plan._read_only_schedule:
                 await self._fail_plan(
                     plan,
                     completed_ids,
@@ -2005,7 +2017,11 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     if step.bound_operation_digest != admitted_operation:
                         raise ValueError("The operation changed while its attempt was being saved.")
                     if admitted_operation:
-                        await asyncio.to_thread(self._verify_bound_operation, plan, step, step.args)
+                        scope = await asyncio.to_thread(self._verify_bound_operation, plan, step, step.args)
+                        if plan._read_only_schedule and not within_scope(scope, "read_only"):
+                            raise ValueError("The operation no longer meets this plan's read-only scope.")
+                    elif plan._read_only_schedule and not step.bound_transform_digest and not self._tool_is_read_only(step.tool):
+                        raise ValueError("The operation no longer meets this plan's read-only scope.")
                     if admitted_inputs or step.result_bindings:
                         current_inputs: dict[str, str] = {}
                         current_args = self._resolve_step_args(step.args, plan, step, input_digests=current_inputs)
