@@ -1048,10 +1048,23 @@ def _strict_comparison_order(given: Mapping[str, Any]) -> _EngineAnswer:
     return asked, "unresolved", f"The comparisons permit {len(proof['possible'])} different answers.", proof
 
 
+def _integer_list_function(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.integer_list_function import IntegerListFunction, compile_integer_list_function
+
+    asked = "construct the supplied integer list function"
+    spec = IntegerListFunction.model_validate({key: value for key, value in given.items() if key != "within_s"})
+    try:
+        code, primitive, proof = compile_integer_list_function(spec)
+    except ValueError as exc:
+        return asked, "unresolved", str(exc), {"status": "unresolved"}
+    return asked, f"```python\n{code}\n```", f"The function applies Python's {primitive} to the declared input.", proof
+
+
 _EngineAnswer = tuple[str, str, str] | tuple[str, str, str, dict[str, Any]]
 ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "mathematics": _mathematics, "inequalities": _inequalities, "logic": _logic, "together": _together,
     "strict comparison order": _strict_comparison_order,
+    "integer list function": _integer_list_function,
     "arrangement": _arrangement, "grid": _grid, "game": _game, "total": _total, "sequence": _sequence,
     "how many": _how_many, "how sure": _how_sure, "quantity": _quantity, "floor": _floor,
     "observed_procedure": _observed_procedure,

@@ -43,6 +43,7 @@ from core.cognition.finite_trace_acquisition import FiniteTraceAcquisitionSpec
 from core.cognition.finite_trace_model import FiniteTraceSpec
 from core.cognition.floor_problem import FloorProblemRequest
 from core.cognition.floor_procedure import FLOOR_PROBLEM, FLOOR_WAY, ObservedFloorProblem
+from core.cognition.integer_list_function import IntegerListFunction
 from core.cognition.invoking_herself import Concern, a_way_she_can
 from core.cognition.lattice_paths import LatticePathSpec
 from core.cognition.lattice_tiles import LatticeTilesSpec
@@ -295,6 +296,10 @@ def _problem(engine: str, form: type[BaseModel], concern: Concern) -> dict[str, 
         from core.cognition.strict_comparisons import read_strict_comparisons
 
         given = read_strict_comparisons(concern.what)
+    if given is None and engine == "integer list function":
+        from core.cognition.integer_list_function import read_integer_list_function
+
+        given = read_integer_list_function(concern.what)
     if given is None:
         return None
     try:
@@ -376,6 +381,12 @@ async def inequalities(concern: Concern) -> Worked | DeferredWork | None:
             "checks inconsistent comparisons and proves a unique greatest or least item when the clues determine one")
 async def strict_comparison_order(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("strict comparison order", StrictComparisonProblem, concern)
+
+
+@_exact_way("integer list function", IntegerListFunction, "constructing a pure Python list reduction",
+            "emits a Python function that implements a fully specified operation on a finite list of integers")
+async def integer_list_function(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("integer list function", IntegerListFunction, concern)
 
 
 @_exact_way("logic", _Logic, "checking whether it follows",
