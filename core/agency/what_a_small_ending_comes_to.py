@@ -106,6 +106,7 @@ class Ending:
     #: neither, which is no answer; an ending not wholly worked out is not used (suggestions of 23 November 2026).
     complete: bool = False
     paged_values: Any = field(default=None, repr=False)
+    page_digests: tuple[bytes, ...] = field(default=(), repr=False)
 
     def value_of(self, position: Any) -> int | None:
         """What a situation of this ending comes to for her; None where it is not of this ending."""
@@ -191,7 +192,7 @@ class Ending:
             raise ValueError("the retained ending body does not match the supplied digest")
         paged = engine.paged_ending(description, list(pieces), data.fileno(), hashes, compact_schema=schema)
         return cls(pieces, family.rows, family.columns, rules_of_the_ending(family, pieces),
-                   np.empty(0, dtype=np.int16), complete=True, paged_values=paged)
+                   np.empty(0, dtype=np.int16), complete=True, paged_values=paged, page_digests=tuple(hashes))
 
     @classmethod
     def from_bytes(cls, data: bytes) -> Ending | None:

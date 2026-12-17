@@ -677,3 +677,40 @@ def test_search_preserves_a_checked_draw_and_still_respects_a_refused_move():
     assert (checked.move, checked.score, checked.by) == (safe, 0, "checked non-loss")
     refused = search(SMALL, here, seconds=0.2, nodes=100, endings=tables, set_aside=[safe])
     assert refused.move in legal and refused.move != safe and refused.by != "checked non-loss"
+
+
+def test_indexed_proofs_reopen_from_persistence_only_in_their_verified_scope(tmp_path, monkeypatch):
+    import hashlib
+
+    import pytest
+
+    from core.agency.retained_ending_proofs import retained_endings
+    from tools.retain_verified_ending import retain_verified_ending
+    from core.agency.searching_by_kind import _compiled, described, search
+    from core.runtime import state_ownership
+
+    engine = _compiled()
+    if not getattr(engine, "BOARD_ENDING_TEACHER", False):
+        pytest.skip("requires indexed disk support")
+    monkeypatch.setattr(state_ownership, "state_root", lambda: tmp_path)
+    pieces = HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL
+    native = an_ending_worked_out(SMALL, pieces, seconds=5, compact=True, distinct=True, working_bytes=1024**2)
+    contents = memoryview(native.values).cast("B")
+    body = tmp_path / "proof.i16"
+    body.write_bytes(contents)
+    digest = hashlib.sha256(contents).hexdigest()
+    manifest = retain_verified_ending(
+        SMALL, pieces, body, layout="distinct-geometry-v2", stored_bytes=len(contents), body_sha256=digest,
+        rules_sha256=hashlib.sha256(described(SMALL).encode()).hexdigest(), verified_receipt_sha256="a" * 64,
+    )
+    different = replace(SMALL, repeats_to_draw=6)
+    assert not retained_endings(different)
+    here = Position(cells=dict(ONE_FROM_THE_END), turn=FIRST)
+    reopened = retained_endings(SMALL)
+    assert reopened[pieces].value_of(here) == 2
+    found = search(SMALL, here, seconds=0.2, nodes=100, endings=reopened)
+    assert found.move == Move((2, 3), (3, 3))
+    del reopened
+    corrupted = manifest.with_name(f"{digest}.i16")
+    corrupted.write_bytes(bytes(len(contents)))
+    assert retained_endings(SMALL)[pieces].value_of(here) is None

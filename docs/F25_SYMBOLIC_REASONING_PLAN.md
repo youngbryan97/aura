@@ -4008,8 +4008,12 @@ matched a further 490 legal sampled positions. That process peaked at
 
 The desktop's saved board record held fourteen older proofs, one
 two-piece and thirteen three-piece. None matched the current learned
-rules at the time of the read. The large tables still belong to the
-checked reference rules. Progressive practice starts from small material,
+rules at the time of the read. Both large tables were published to the
+durable indexed proof catalogue and reopened from a fresh process under
+their checked reference rules. The learned desktop record kept both out.
+Its two royal kinds had different learned move sets, including one with
+only six confirmed movement directions where the reference had eight.
+Progressive practice starts from small material,
 advances from completed tiers and prioritizes positions observed in play
 or retained as search gaps. An exhausted attempt leaves a class open
 and allows other candidates to proceed.

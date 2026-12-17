@@ -1057,6 +1057,13 @@ def _kept_under(record: str) -> dict[str, Any]:
         from core.agency.what_a_small_ending_comes_to import endings_from_bytes
 
         kept["endings"] = endings_from_bytes(ended)
+    if (rules := kept.get("rules")) is not None:
+        from core.agency.retained_ending_proofs import retained_endings
+
+        checked = retained_endings(rules.family())
+        checked.update(retained_endings(rules.family(unseen_go_every_way=True)))
+        if checked:
+            kept.setdefault("endings", {}).update(checked)
     judged = recall_beside(record, _HELD_SO)
     if judged:
         from core.cognition.how_far_her_judgement_holds import HowFarItHolds

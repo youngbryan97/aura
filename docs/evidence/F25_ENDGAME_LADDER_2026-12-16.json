@@ -312,6 +312,75 @@
       "sha256": "03d9b0f19d3019b226e5573e44900cde4b45243bd38cc278c968927d0d864210"
     }
   },
+  "durable_reference_catalogue": {
+    "admitted_by_current_desktop_rules": 0,
+    "available_to_matching_rules": 2,
+    "reopened_from_fresh_process": true,
+    "tables": [
+      {
+        "body_sha256": "ec803a726aeb06e1921ddec816ba581f3a6c410fa37156abd04562be1c870d77",
+        "event": "committed",
+        "manifest": "ac3cb6e78db75416457378f7d5cf6008c1e331d5319224777ae9ff3dffbd7950/a8eafce59ea51f97587ceec81eb275863181743fd130fdebdca4f56fe708d9f2.json",
+        "material": [
+          [
+            0,
+            "K"
+          ],
+          [
+            0,
+            "R"
+          ],
+          [
+            0,
+            "R"
+          ],
+          [
+            1,
+            "K"
+          ],
+          [
+            1,
+            "N"
+          ]
+        ],
+        "rules_sha256": "ac3cb6e78db75416457378f7d5cf6008c1e331d5319224777ae9ff3dffbd7950",
+        "stored_bytes": 671088640
+      },
+      {
+        "body_sha256": "26096acee55b1e5b5e58675448d9c24e5b175a108b5fca821a9171a21ea60dff",
+        "event": "committed",
+        "manifest": "ac3cb6e78db75416457378f7d5cf6008c1e331d5319224777ae9ff3dffbd7950/e02871a970260d6100c07c0920e26d3dbee606f9ec0f30458c9f4efb85b3dc8c.json",
+        "material": [
+          [
+            0,
+            "K"
+          ],
+          [
+            0,
+            "Q"
+          ],
+          [
+            0,
+            "Q"
+          ],
+          [
+            0,
+            "Q"
+          ],
+          [
+            0,
+            "Q"
+          ],
+          [
+            1,
+            "K"
+          ]
+        ],
+        "rules_sha256": "ac3cb6e78db75416457378f7d5cf6008c1e331d5319224777ae9ff3dffbd7950",
+        "stored_bytes": 1405769400
+      }
+    ]
+  },
   "exhaustive_reference": {
     "distance_review": [
       {
