@@ -10884,6 +10884,14 @@ needs her 27B free (her app down, or her app's own influence trials).
     less. Open: a surprise, a feeling or something left undone as a way of starting. Her episodes name two tools, and
     her outcome ledger's resolved receipts are all of one decision, so neither can yet say what surprised her about
     anything she holds.
+  - 16 December, night. Her page shows her imagining, read from the record it keeps (`imagining` in
+    `interface/what_the_panels_show.py`, drawn by `drawImagining` in `interface/static/aura.js`): how many of each way's
+    ideas held beyond chance and were borne out where tried, the same for each way of starting, the five ideas taking
+    shape strongest first, the last five that faded and after how many times imagining, and the last five she tried,
+    with what she foresaw and what came. Her record now keeps what faded, as much as there is room for. The words of a
+    spark from her knowledge are read through the same gate her imagining reads them by, and on the health route only
+    the owner sees them. Open: how she feels about an idea, since her feelings ledger keeps no times and is not read
+    while any time is not to be read; and the panel has not been seen live.
 
 ## Live session 2026-09-07: what the runtime showed
 

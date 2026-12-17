@@ -1532,6 +1532,62 @@ function drawLearning(l) {
     });
 }
 
+function sparkName(s) {
+    if (!s || !s.part) return 'something she no longer holds';
+    if (s.words) return `“${s.words}” in her knowledge`;
+    return `${s.key} in her ${s.part}`;
+}
+
+function plainTimes(n) {
+    return Number(n) === 1 ? 'once' : `${plainCount(n)} times`;
+}
+
+function outOf(held, tried) {
+    return tried ? `${plainCount(held)} of ${plainCount(tried)}` : 'not yet';
+}
+
+function drawImagining(m) {
+    if (!m) return drawReading('imagining-reading', { waiting: 'Waiting for her first time imagining…' });
+    const blocks = [{
+        title: 'Ways of putting an idea together',
+        rows: (m.ways || []).map(w => [w.way, `${outOf(w.held, w.tried)} held beyond chance`,
+            w.tried_out ? `${outOf(w.borne_out, w.tried_out)} borne out where tried` : ''])
+    }];
+    if ((m.starts || []).length) {
+        blocks.push({
+            title: 'Where she starts',
+            rows: m.starts.map(s => [`from ${s.start}`, `${outOf(s.held, s.tried)} held beyond chance`])
+        });
+    }
+    blocks.push({
+        title: 'Taking shape',
+        empty: 'Nothing has stuck yet.',
+        list: (m.taking_shape || []).map(i => ({
+            text: sparkName(i),
+            aside: `reached ${plainTimes(i.reached)} by ${(i.ways || []).join(', ')}; holds ${plainPercent(i.holds)} where chance gives ${plainPercent(i.chance)}`
+        }))
+    });
+    blocks.push({
+        title: 'Faded',
+        empty: 'Nothing has faded yet.',
+        list: (m.faded || []).map(i => ({
+            text: sparkName(i),
+            aside: `weaker than the ideas kept, after imagining ${plainTimes(i.after)}`
+        }))
+    });
+    blocks.push({
+        title: 'Tried',
+        empty: 'She has not tried an idea yet.',
+        list: (m.tried || []).map(t => ({
+            text: sparkName(t),
+            aside: t.rank == null
+                ? `nothing came of it${t.unknown ? `: ${t.unknown}` : ''}`
+                : `came above ${plainPercent(t.rank)} of what she holds; she foresaw it ${t.foresaw ? 'would' : 'would not'} hold, and it ${t.borne_out ? 'was' : 'was not'} borne out`
+        }))
+    });
+    drawReading('imagining-reading', { lead: `She has imagined ${plainTimes(m.times)}.`, blocks });
+}
+
 function renderPlainPanels(panels) {
     const p = panels || {};
     drawCarryingForward(p.carrying_forward);
@@ -1539,6 +1595,7 @@ function renderPlainPanels(panels) {
     drawPresent(p.present);
     drawWhoSheIs(p.who_she_is);
     drawLearning(p.learning);
+    drawImagining(p.imagining);
 }
 
 function formatPercent01(value, digits = 0) {

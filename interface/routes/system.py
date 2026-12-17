@@ -1604,6 +1604,17 @@ def _runtime_revision_response_projection(
                 if key not in {"aim", "conversation", "promises"}
             },
         }
+    panels = result.get("panels")
+    if isinstance(panels, dict) and isinstance(panels.get("imagining"), dict):
+        # The words her knowledge graph keeps may be what somebody told her, so they are the owner's to read.
+        result["panels"] = {
+            **panels,
+            "imagining": {
+                key: [{**item, "words": ""} if isinstance(item, dict) else item for item in value]
+                if key in {"taking_shape", "faded", "tried"} and isinstance(value, list) else value
+                for key, value in panels["imagining"].items()
+            },
+        }
     if isinstance(revision, dict):
         required = revision.get("required") is True
         verified = revision.get("verified") is True
@@ -4999,7 +5010,7 @@ async def _collect_api_health_payload_circadian_state(allow_owner_loop_reads):
     return circadian_data, substrate_data
 
 async def _collect_plain_panels(orch: Any, substrate_data: dict[str, Any], allow_owner_loop_reads: bool) -> dict[str, Any]:
-    """The records behind five inner panels, read by interface/what_the_panels_show.py. A panel whose record cannot
+    """The records behind six inner panels, read by interface/what_the_panels_show.py. A panel whose record cannot
     be read is left out, and the page says it is waiting rather than showing something else."""
     # Only what already exists is read: a health read must never build a service.
     from interface import what_the_panels_show as show
@@ -5046,6 +5057,15 @@ async def _collect_plain_panels(orch: Any, substrate_data: dict[str, Any], allow
     bridge = substrate_data.get("lora_bridge")
     if isinstance(bridge, dict) and not bridge.get("_stale"):
         panels["learning"] = show.learning(bridge)
+    try:
+        from core.agency.what_she_imagines import for_the_page
+
+        kept = await asyncio.to_thread(for_the_page)
+        if kept is not None:
+            panels["imagining"] = show.imagining(*kept)
+    except _SYSTEM_RECOVERABLE_ERRORS as exc:
+        record_degradation("system", exc)
+        logger.debug("Imagining panel failed: %s", exc)
     return panels
 
 

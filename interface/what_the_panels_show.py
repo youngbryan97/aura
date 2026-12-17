@@ -1,4 +1,4 @@
-"""What five of her inner panels show, taken from the records behind them rather than from text written for her model.
+"""What six of her inner panels show, taken from the records behind them rather than from text written for her model.
 
 The panels showed strings made for her model's context: bracketed tags, pipes, ``sig=0.6`` and ``||q||=0.62``. A
 person who had never read her code could not tell what any of it meant. Each reading here comes from the structured
@@ -18,7 +18,7 @@ from typing import Any
 from core.state.aura_state import exchanges_in_summary
 from core.state.readings_of_her import read_reading
 
-__all__ = ["carrying_forward", "inner_moment", "learning", "present_moment", "who_she_is"]
+__all__ = ["carrying_forward", "imagining", "inner_moment", "learning", "present_moment", "who_she_is"]
 
 
 def _number(value: Any) -> float | None:
@@ -202,4 +202,61 @@ def learning(bridge: Mapping[str, Any] | None) -> dict[str, Any]:
         "model": active.rsplit("/", 1)[-1] if active else "",
         "this_session": int(_number(bridge.get("capture_count")) or 0),
         "waiting_to_write": int(_number(bridge.get("buffer_size")) or 0),
+    }
+
+
+#: How many of each kind of thing the imagining panel lists.
+_LISTED = 5
+
+
+def _counted(pair: Any) -> tuple[int, int]:
+    items = _items(pair)
+    return (int(_number(items[0]) or 0), int(_number(items[1]) or 0)) if len(items) == 2 else (0, 0)
+
+
+def _spark(idea: Mapping[str, Any], words: Mapping[str, str]) -> dict[str, str]:
+    spark = _items(idea.get("spark"))
+    part, key = (_text(spark[0]), _text(spark[1])) if len(spark) == 2 else ("", "")
+    return {"part": part, "key": key, "words": _text(words.get(key, "")) if part == "knowledge" else ""}
+
+
+def imagining(record: Mapping[str, Any] | None, words: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """What her imagining has come to, from the record it keeps (core/agency/what_she_imagines.py): how each way and
+    each way of starting has done, the ideas taking shape, the last that faded and why, and what she tried and how it
+    came out against what she foresaw. ``words`` are what her knowledge graph keeps for a spark of it, read where they
+    may be; nothing else is shown in words."""
+    record = record or {}
+    words = words or {}
+    ideas = record.get("ideas") if isinstance(record.get("ideas"), Mapping) else {}
+    times = int(_number(record.get("times")) or 0)
+
+    def strength(idea: Mapping[str, Any]) -> float:
+        return sum(1.0 / (1.0 + times - (_number(at) or 0.0)) for at in _items(idea.get("reached")))
+
+    shaping = sorted((idea for idea in ideas.values() if isinstance(idea, Mapping)), key=lambda i: -strength(i))
+    trials = [t for t in _items(record.get("trials")) if isinstance(t, Mapping)]
+    borne = record.get("borne") if isinstance(record.get("borne"), Mapping) else {}
+    ways = record.get("ways") if isinstance(record.get("ways"), Mapping) else {}
+    starts = record.get("starts") if isinstance(record.get("starts"), Mapping) else {}
+    return {
+        "times": times,
+        "ways": [{"way": _text(way), "held": _counted(ways[way])[0], "tried": _counted(ways[way])[1],
+                  "borne_out": _counted(borne.get(way))[0], "tried_out": _counted(borne.get(way))[1]}
+                 for way in sorted(ways)],
+        "starts": [{"start": _text(start), "held": _counted(starts[start])[0], "tried": _counted(starts[start])[1]}
+                   for start in sorted(starts)],
+        "taking_shape": [{**_spark(idea, words), "ways": [_text(w) for w in _items(idea.get("ways"))],
+                          "reached": len(_items(idea.get("reached"))), "holds": _number(idea.get("holds")),
+                          "chance": _number(idea.get("chance")), "began": [_text(b) for b in _items(idea.get("began"))]}
+                         for idea in shaping[:_LISTED]],
+        "faded": [{**_spark(gone, words), "ways": [_text(w) for w in _items(gone.get("ways"))],
+                   "strength": _number(gone.get("strength")), "after": int(_number(gone.get("times")) or 0)}
+                  for gone in reversed([g for g in _items(record.get("faded")) if isinstance(g, Mapping)][-_LISTED:])],
+        "tried": [{**_spark(t, words),
+                   "foresaw": bool((t.get("foresaw") or {}).get("beyond chance")) if isinstance(t.get("foresaw"), Mapping) else None,
+                   "rank": _number((t.get("came") or {}).get("rank")) if isinstance(t.get("came"), Mapping) else None,
+                   "borne_out": (t.get("came") or {}).get("borne out") if isinstance(t.get("came"), Mapping) else None,
+                   "unknown": _text((t.get("came") or {}).get("unknown")) if isinstance(t.get("came"), Mapping) else "",
+                   "seconds": _number(t.get("seconds"))}
+                  for t in reversed(trials[-_LISTED:])],
     }

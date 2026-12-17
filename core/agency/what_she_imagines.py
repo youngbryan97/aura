@@ -616,6 +616,9 @@ class Imagined:
     borne: dict[str, list[int]] = field(default_factory=dict)
     #: Each way of starting (``STARTS``): how many of the ideas begun from it held beyond chance, of how many.
     starts: dict[str, list[int]] = field(default_factory=dict)
+    #: The ideas that faded last, as many as there is room for: each with its spark, its ways, its strength when it
+    #: faded, and how many times she had imagined by then.
+    faded: list[dict[str, Any]] = field(default_factory=list)
 
     def strength(self, idea_id: str) -> float:
         """Each time an idea was reached, by any way, counts for less the longer she has imagined since."""
@@ -625,9 +628,14 @@ class Imagined:
         return sorted(self.ideas, key=lambda i: (-self.strength(i), i))
 
     def fade(self, room: int) -> None:
-        """Only the strongest stay, as many as there is room to offer: the rest fade."""
+        """Only the strongest stay, as many as there is room to offer: the rest fade, and the last of those are kept
+        with how strong each was when it faded."""
         for idea_id in self.kept()[room:]:
+            idea = self.ideas[idea_id]
+            self.faded.append({"idea": idea_id, "spark": idea.get("spark"), "ways": idea.get("ways", []),
+                               "strength": round(self.strength(idea_id), 6), "times": self.times})
             del self.ideas[idea_id]
+        del self.faded[:-room or None]
 
 
 def load() -> Imagined:
@@ -644,7 +652,8 @@ def load() -> Imagined:
                         ideas=dict(raw.get("ideas", {})), times=int(raw.get("times", 0)),
                         trials=list(raw.get("trials", [])),
                         borne={k: [int(v[0]), int(v[1])] for k, v in raw.get("borne", {}).items()},
-                        starts={k: [int(v[0]), int(v[1])] for k, v in raw.get("starts", {}).items()})
+                        starts={k: [int(v[0]), int(v[1])] for k, v in raw.get("starts", {}).items()},
+                        faded=list(raw.get("faded", [])))
     except (AttributeError, TypeError, ValueError, IndexError) as why:
         record_degradation("what_she_imagines", why, severity="warning", action="she imagines as if for the first time")
         return Imagined()
@@ -654,7 +663,7 @@ def keep(imagined: Imagined) -> bool:
     from core.runtime.file_write_gateway import get_file_write_gateway
 
     payload = {"ways": imagined.ways, "ideas": imagined.ideas, "times": imagined.times, "trials": imagined.trials,
-               "borne": imagined.borne, "starts": imagined.starts}
+               "borne": imagined.borne, "starts": imagined.starts, "faded": imagined.faded}
     try:
         get_file_write_gateway().write_json(_record_path(), payload, schema_name=SCHEMA, schema_version=1,
                                             require_sync=True, source="what_she_imagines")
@@ -794,6 +803,27 @@ def imagined_once(spark: Name | None = None) -> Any:
                   what=f"{len(ideas)} ideas, {bore_out} held beyond chance{unread}",
                   seconds=time.monotonic() - began,
                   evidence=tuple(f"{idea.way}:{idea.id}" for idea, _, _ in ideas))
+
+
+def for_the_page() -> tuple[dict[str, Any], dict[str, str]] | None:
+    """What her imagining keeps, for the page, and the words her knowledge graph keeps for each spark of it there that may
+    be read. None where nothing is kept yet. Blocks; run it in a thread."""
+    from dataclasses import asdict
+
+    from core.runtime.what_is_not_to_be_read import CannotTellError
+
+    if not _record_path().is_file():
+        return None
+    record = asdict(load())
+    sparks = [*(i.get("spark") for i in record["ideas"].values()), *(g.get("spark") for g in record["faded"]),
+              *(t.get("spark") for t in record["trials"])]
+    keys = {str(s[1]) for s in sparks if isinstance(s, list) and len(s) == 2 and s[0] == "knowledge"}
+    try:
+        words = _knowledge_words(keys, _times()) if keys else {}
+    except (CannotTellError, OSError, sqlite3.Error) as why:
+        record_degradation("what_she_imagines", why, action="the page shows her ideas without their words")
+        words = {}
+    return record, words
 
 
 # ── trying an idea in the world ────────────────────────────────────────
