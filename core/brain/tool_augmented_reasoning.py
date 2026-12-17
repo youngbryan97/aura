@@ -64,6 +64,20 @@ def looks_computational(query: str) -> bool:
     return False
 
 
+def read_equation_request(query: str) -> tuple[str, str] | None:
+    """Read a directed equation request and its declared or implied unknown."""
+    text = str(query or "").strip()
+    if not 0 < len(text) <= 200:
+        return None
+    match = _SOLVE_RE.fullmatch(text)
+    if match is None or ("=" not in text and not _HAS_OP_RE.search(text)):
+        return None
+    equation = _normalize_expr(match.group(2) or "")
+    if not equation:
+        return None
+    return equation, match.group(1) or match.group(3) or _guess_symbol(equation)
+
+
 def solve_exact(query: str) -> ToolResult:
     """Solve a computational query exactly via SymbolicBridge. ToolResult.ok=False if not."""
     q = str(query or "").strip()
@@ -76,10 +90,8 @@ def solve_exact(query: str) -> ToolResult:
         return ToolResult(False, "", "none", "")
 
     # Equation solving: "solve x^2 - 5x + 6 = 0 [for x]"
-    ms = _SOLVE_RE.match(q)
-    if ms and ("=" in q or _HAS_OP_RE.search(q)):
-        eq = _normalize_expr(ms.group(2) or "")
-        sym = ms.group(1) or ms.group(3) or _guess_symbol(eq)
+    if (bound := read_equation_request(q)) is not None:
+        eq, sym = bound
         res = bridge.solve_equation(eq, sym)
         if res.ok and not res.provisional:
             return ToolResult(True, str(res.result), "solve_equation", eq, res.proof_trace)

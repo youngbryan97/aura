@@ -394,3 +394,23 @@ async def test_empty_recombination_cannot_transfer_its_verdict_to_a_subanswer():
     assert result.answer == "partial subanswer"
     assert not result.verified
     assert result.answer_verdict == VerifierOutcome.UNKNOWN
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("goal", "matched"), [
+    ("Solve (x^2 - 1)/(x - 1) = 0 for x", "[-1]"),
+    ("Solve x = x + 1 for x", "no solutions"),
+])
+async def test_goal_equation_uses_a_checked_polynomial_result_with_its_original_domain(monkeypatch, goal, matched):
+    from core.brain import tool_augmented_reasoning
+
+    def legacy(*_args, **_kwargs):
+        pytest.fail("a scoped equation should run in the mathematics worker")
+
+    monkeypatch.setattr(tool_augmented_reasoning, "solve_exact", legacy)
+    planner = GoalPlanner()
+    steps = await planner.plan(goal)
+    receipt = await executor().run(goal, steps)
+    assert receipt.completed and receipt.verification_complete
+    assert matched in planner.last.answer
+    assert "original domain" in receipt.steps[0].detail

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from dataclasses import dataclass
@@ -204,7 +205,11 @@ class GoalPlanner:
 
     def _compute_step(self, goal: str) -> Step:
         async def _act() -> StepActionResult:
+            from core.brain.tool_augmented_reasoning import read_equation_request
             from core.epistemics.checked_answer import answer_from_calculation
+
+            if (equation := read_equation_request(goal)) is not None:
+                return await self._prove_equation(goal, *equation)
 
             started = time.monotonic()
             checked = await asyncio.to_thread(answer_from_calculation, goal)
@@ -237,7 +242,26 @@ class GoalPlanner:
             except (ImportError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
                 record_degradation("goal_planner", exc)
                 return StepActionResult(False, str(exc))
-        return Step(name="compute", action=_act, verify="always_true")
+        return Step(name="compute", action=_act, max_retries=0)
+
+    async def _prove_equation(self, goal: str, expression: str, unknown: str) -> StepActionResult:
+        from hashlib import sha256
+
+        from core.capabilities.post_action_verifier import VerificationResult
+
+        request = json.dumps({"schema": "aura.native_problem.v1", "backend": "mathematics",
+                              "inputs": {"do": "solve", "expression": expression, "unknown": unknown}})
+        source = sha256(goal.encode()).hexdigest()
+        result = await work_out_native_problem(request, within_s=6.0, source_roots=(source,),
+                                               activity_task="goal_pursuit")
+        if result is None:
+            return StepActionResult(False, "The equation could not be read as a whole.")
+        if not result.complete:
+            return StepActionResult(False, result.text, deferred=result.receipt["status"] == "deferred")
+        self._emit(goal, "computational", result.text)
+        return StepActionResult(True, assessment=VerificationResult(
+            "checked_equation", result.receipt, True, evidence=result.text,
+        ))
 
     def _investigate_step(self, goal: str) -> Step:
         async def _act() -> StepActionResult:
