@@ -3994,6 +3994,15 @@ all 149,948,736 placements, exactly \(2\binom{64}{6}\), from a raw address
 space of 137,438,953,472 slots. This benchmark exercises addressing and
 terminal classification. Its rules admit zero moves.
 
+Retrograde workers now turn their own frontier indices directly into
+placements. An edge to an unlisted placement leaves the proof open. In a
+four-worker comparison on the 6×6 rooks-versus-knight class, elapsed times
+were 38.628 and 40.611 seconds before the change and 34.937 and 36.718
+seconds after it. CPU time rose from 121.764–125.958 to 124.302–131.374
+seconds while a separate proof ran on the host. All four runs produced the
+same 15,079,680-byte table, with SHA-256
+`ac68a3795fa63ec7812396768a98808cccbaecfc6ac5818b363e28e4a9fcc323`.
+
 On 16 December the six-piece run completed the full 8×8 king-and-four-queens
 against king placement class. It listed 2,352,867,384 legal states under
 its model, closed every outgoing transition and retained a 1,405,769,400-byte

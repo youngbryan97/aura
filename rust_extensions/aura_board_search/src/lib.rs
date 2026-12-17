@@ -6825,13 +6825,15 @@ impl DistinctEndingIndex {
         }
     }
 
-    fn raw_address(&self, layout: &CompactEndingIndex, slot: usize) -> usize {
+    fn placement(
+        &self, layout: &CompactEndingIndex, group_start: &[usize; PIECES_AT_MOST], slot: usize,
+    ) -> [usize; PIECES_AT_MOST] {
         let first = self.blocks.partition_point(|&at| at <= slot) - 1;
         let mut ordinal = (slot - self.blocks[first]) / 2;
         let mut ranks = [0; PIECES_AT_MOST];
         let mut group = layout.pieces;
         while group > layout.run_end[0] {
-            let start = (0..group).find(|&i| layout.run_end[i] == group).expect("a group start");
+            let start = group_start[group - 1];
             ranks[start] = ordinal % self.bases[start];
             ordinal /= self.bases[start];
             group = start;
@@ -6857,7 +6859,7 @@ impl DistinctEndingIndex {
             occupied[..end].sort_unstable();
             group = end;
         }
-        2 * position[..layout.pieces].iter().fold(0, |address, &at| address * layout.squares + at) + slot % 2
+        position
     }
 }
 
@@ -6942,9 +6944,7 @@ struct RetrogradeBatch {
     expired: bool,
 }
 
-fn next_open_batch(
-    open: &[u64], cursor: &mut usize, limit: usize, slots: &mut Vec<usize>, to_raw: impl Fn(usize) -> usize,
-) {
+fn next_open_batch(open: &[u64], cursor: &mut usize, limit: usize, slots: &mut Vec<usize>) {
     slots.clear();
     while *cursor < open.len() * 64 && slots.len() < limit {
         let word = *cursor / 64;
@@ -6953,7 +6953,7 @@ fn next_open_batch(
             *cursor = (word + 1) * 64;
         } else {
             let slot = word * 64 + available.trailing_zeros() as usize;
-            slots.push(to_raw(slot));
+            slots.push(slot);
             *cursor = slot + 1;
         }
     }
@@ -7225,9 +7225,14 @@ fn worked_back(
         decode(raw / 2, &mut placement);
         layout.at_position(&placement[..n], raw % 2)
     };
-    let raw = |slot: usize| {
-        layout.distinct.as_ref().map_or_else(|| stored_first[slot / span] * span + slot % span,
-                                             |index| index.raw_address(&layout, slot))
+    let placement_at = |slot: usize| {
+        if let Some(index) = &layout.distinct {
+            index.placement(&layout, &run_start, slot)
+        } else {
+            let mut at = [0; PIECES_AT_MOST];
+            decode((stored_first[slot / span] * span + slot % span) / 2, &mut at);
+            at
+        }
     };
     let first_frame: Vec<_> = (0..squares).map(|first| images.iter()
         .filter(|look| look.sides.is_none() && first_allowed[look.to[first]])
@@ -7314,16 +7319,15 @@ fn worked_back(
     }
     let evaluate = |slots: &[usize], values: &[i16], pass: u16| {
         let (mut board, mut place) = (b.clone(), place.clone());
-        let mut at = [0usize; PIECES_AT_MOST];
         let mut legal = Vec::new();
         let mut result = RetrogradeBatch::default();
-        for (checked, &idx) in slots.iter().enumerate() {
+        for (checked, &slot) in slots.iter().enumerate() {
             if checked % 1024 == 0 && stop() {
                 result.expired = true;
                 break;
             }
-            decode(idx / 2, &mut at);
-            let turn = idx % 2;
+            let at = placement_at(slot);
+            let turn = slot % 2;
             let occupied = place(&mut board, &at, turn);
             board.legal_from(g, &occupied[..n], &mut legal);
             let (mut best_win, mut all_lost, mut worst) = (i32::MAX, true, 0i32);
@@ -7345,9 +7349,14 @@ fn worked_back(
                         continue;
                     };
                     let v = values[cidx];
+                    if v == NEVER_LISTED {
+                        result.missing += 1;
+                        all_lost = false;
+                        continue;
+                    }
                     // A child must have been forced strictly earlier. A value found in
                     // this pass has magnitude pass + 1 and cannot influence the pass.
-                    (v != NEVER_LISTED && v.unsigned_abs() <= pass).then_some(v)
+                    (v.unsigned_abs() <= pass).then_some(v)
                 } else {
                     let u = board.make(g, m);
                     let held = held_value(g, &board);
@@ -7382,7 +7391,7 @@ fn worked_back(
             } else {
                 continue;
             };
-            result.settled.push((idx, worth));
+            result.settled.push((encode(&at) * 2 + turn, worth));
         }
         result
     };
@@ -7405,7 +7414,7 @@ fn worked_back(
         // Batches bound the amount of unpublished work even on large boards.
         let mut cursor = 0;
         loop {
-            next_open_batch(&open, &mut cursor, batch_limit, &mut batch, raw);
+            next_open_batch(&open, &mut cursor, batch_limit, &mut batch);
             if batch.is_empty() {
                 break;
             }
