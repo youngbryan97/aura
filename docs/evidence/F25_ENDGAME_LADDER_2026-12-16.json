@@ -1780,6 +1780,28 @@
       45
     ]
   },
+  "three_queens_against_knight_initial_attempt": {
+    "completed_capture_classes_retained": [
+      "KvKN",
+      "KQvKN",
+      "KQQvKN"
+    ],
+    "first_retry_failure": "Index manifest used rules_sha256, while the reader's argument is rule_sha256.",
+    "initial_budget_s": 2400,
+    "initial_execution": {
+      "complete": false,
+      "event": "solver_exit",
+      "peak_rss": 6343065600,
+      "seconds": 2400.101881292183
+    },
+    "later_retry_preflight": {
+      "budget_s": 4200,
+      "dense_dependencies_verified": 4,
+      "indexed_dependencies_reopened": 3
+    },
+    "outcome": "unresolved",
+    "scope": "8x8 placement game, three queens and king against knight and king, either side to move, cleared rights and history"
+  },
   "two_queens_against_knight_indexed": {
     "body_sha256": "ebea101bbd0913e73b583c6bd738370b14dc054d349a9f181a4118cdbc9caa1a",
     "manifest": "b4247428a515ed2bb1dd9d40f0950f33fa8a268be8fef07464ced941047573cd.json",

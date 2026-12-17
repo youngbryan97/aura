@@ -4061,6 +4061,10 @@ practice window can fund longer proof rounds and caps their deadline.
 Starting a foreground game cancels the native work before it can
 publish an answer from an incomplete pass. Complete compatible capture
 proofs survive the next refresh of the board record.
+Exhausted candidates keep their attempt counts across restarts and board
+refreshes. The native control reports its current phase, the placements
+listed and the passes begun. A threaded check observed the listing
+advance and verified that cancellation returned no partial proof.
 
 Forward search now returns the starting move selected by proof replay.
 A candidate whose replay exhausts its budget exposes no verified move.

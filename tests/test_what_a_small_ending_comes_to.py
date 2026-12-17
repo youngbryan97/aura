@@ -733,11 +733,15 @@ def test_a_foreground_game_can_stop_a_practice_proof_without_marking_it_complete
         pytest.skip("requires native cancellation control")
     material = HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL
     control = engine.EndingControl()
+    if hasattr(control, "progress"):
+        assert control.progress() == ("ready", 0, 0)
     control.cancel()
     body, listed, passes, done, missing = engine.work_out_ending(
         described(SMALL), list(material), control=control,
     )
     assert (len(body), listed, passes, done, missing) == (0, 0, 0, False, 0)
+    if hasattr(control, "progress"):
+        assert control.progress() == ("unresolved", 0, 0)
     start = {(0, 0): (FIRST, "K"), (0, 1): (FIRST, "Q"), (3, 3): (SECOND, "K")}
     kept = {"rules": _learned(4, 4, start)}
     monkeypatch.setattr(practice, "_held", lambda _name, _written: kept)

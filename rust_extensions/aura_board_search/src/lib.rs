@@ -15,7 +15,7 @@ use pyo3::types::{PyBytes, PyDict};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::mem::size_of;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
@@ -7100,11 +7100,11 @@ fn unmoved_home_row(g: &Game, side: usize, kind: usize) -> Option<i32> {
 
 fn worked_back(
     g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize, compact: bool, distinct: bool,
-    working_bytes: Option<usize>, cancelled: Option<&AtomicBool>,
+    working_bytes: Option<usize>, control: &EndingControl,
 ) -> WorkedBack {
     let started = Instant::now();
-    let stop = || cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed))
-        || started.elapsed().as_secs_f64() > seconds;
+    control.report(1, 0, 0);
+    let stop = || control.cancelled() || started.elapsed().as_secs_f64() > seconds;
     if stop() {
         return WorkedBack { values: vec![], compact_index: None, listed: 0, passes: 0, complete: false, missing: 0 };
     }
@@ -7259,6 +7259,9 @@ fn worked_back(
     // Listing: each placement that a game can reach, and the ends among them.
     let mut listing_complete = true;
     for (checked, (placement, turn)) in placements.flat_map(|row| [(row, 0), (row, 1)]).enumerate() {
+        if checked % 65_536 == 0 {
+            control.state.listed.store(listed, Ordering::Relaxed);
+        }
         if checked % 1024 == 0 && stop() {
             listing_complete = false;
             break;
@@ -7394,6 +7397,7 @@ fn worked_back(
             break;
         }
         pass += 1;
+        control.report(2, listed, pass as usize);
         let mut changed = false;
         let mut waiting = false;
         // Every worker reads the same completed distances. The current
@@ -7476,25 +7480,53 @@ fn worked_back(
     WorkedBack { values: value, compact_index: None, listed, passes: pass as u32, complete, missing }
 }
 
+#[derive(Default)]
+struct EndingProgress {
+    cancelled: AtomicBool,
+    stage: AtomicU8,
+    listed: AtomicUsize,
+    pass: AtomicUsize,
+}
+
+#[derive(Clone)]
 #[pyclass(frozen)]
 struct EndingControl {
-    flag: Arc<AtomicBool>,
+    state: Arc<EndingProgress>,
+}
+
+impl EndingControl {
+    fn report(&self, stage: u8, listed: usize, pass: usize) {
+        self.state.listed.store(listed, Ordering::Relaxed);
+        self.state.pass.store(pass, Ordering::Relaxed);
+        self.state.stage.store(stage, Ordering::Release);
+    }
 }
 
 #[pymethods]
 impl EndingControl {
     #[new]
     fn new() -> Self {
-        Self { flag: Arc::new(AtomicBool::new(false)) }
+        Self { state: Arc::new(EndingProgress::default()) }
     }
 
     fn cancel(&self) {
-        self.flag.store(true, Ordering::Relaxed);
+        self.state.cancelled.store(true, Ordering::Relaxed);
     }
 
     #[getter]
     fn cancelled(&self) -> bool {
-        self.flag.load(Ordering::Relaxed)
+        self.state.cancelled.load(Ordering::Relaxed)
+    }
+
+    fn progress(&self) -> (&'static str, usize, usize) {
+        let stage = match self.state.stage.load(Ordering::Acquire) {
+            1 => "listing",
+            2 => "solving",
+            3 => "complete",
+            4 => "unresolved",
+            _ => "ready",
+        };
+        (stage, self.state.listed.load(Ordering::Relaxed), self.state.pass.load(Ordering::Relaxed))
     }
 }
 
@@ -7697,10 +7729,11 @@ fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String
     if seconds == 0.0 {
         return Ok((PyBytes::new_bound(py, &[]).into_any().unbind(), 0, 0, false, 0));
     }
-    let flag = control.map(|this| Arc::clone(&this.flag));
+    let control = control.map_or_else(EndingControl::new, |bound| EndingControl::clone(&bound));
     let mut worked = py.allow_threads(|| {
-        worked_back(&g, &kinds, seconds, workers, compact, distinct, working_bytes, flag.as_deref())
+        worked_back(&g, &kinds, seconds, workers, compact, distinct, working_bytes, &control)
     });
+    control.report(if worked.complete { 3 } else { 4 }, worked.listed, worked.passes as usize);
     let payload = if copy_values {
         PyBytes::new_bound_with(py, 2 * worked.values.len(), |buffer| {
             for (row, value) in buffer.chunks_exact_mut(2).zip(worked.values) {
