@@ -1193,6 +1193,29 @@ def _ranked_threshold_game(given: Mapping[str, Any]) -> _EngineAnswer:
     ), result
 
 
+def _finite_subgoals(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_subgoal import FiniteSubgoal, prove_finite_subgoals
+
+    asked = "find necessary intermediate states on the way to the declared goal"
+    try:
+        spec = FiniteSubgoal.model_validate({key: value for key, value in given.items() if key != "within_s"})
+        result = prove_finite_subgoals(spec)
+    except ValueError as exc:
+        return asked, "the subgoal check is unresolved", str(exc), {"status": "unresolved"}
+    necessary = result["mandatory_intermediate_states"]
+    if not result["reaches_goal"]:
+        return asked, "no successful path", "The goal is unreachable in the declared transition graph.", result
+    explanation = f"The states common to every successful path are {json.dumps(necessary)}."
+    if (check := result.get("waypoint_check")) is not None:
+        if check["necessary_to_guarantee_goal"]:
+            explanation += " A strategy that guarantees success cannot also guarantee avoiding the proposed waypoints."
+        elif check["can_force_goal_while_avoiding"]:
+            explanation += " There is a strategy that guarantees success while avoiding the proposed waypoints."
+        else:
+            explanation += " The original start has no strategy that guarantees reaching the goal."
+    return asked, f"{len(necessary)} necessary intermediate states", explanation, result
+
+
 _EngineAnswer = tuple[str, str, str] | tuple[str, str, str, dict[str, Any]]
 ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "mathematics": _mathematics, "inequalities": _inequalities, "logic": _logic, "together": _together,
@@ -1206,6 +1229,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "finite outcome refinement": _finite_outcome_refinement,
     "finite consequence transfer": _finite_consequence_transfer,
     "ranked threshold game": _ranked_threshold_game,
+    "finite subgoals": _finite_subgoals,
     "distinct placements": _distinct_placements,
     "finite history game": _finite_history_game,
     "finite non-loss": _finite_nonloss,

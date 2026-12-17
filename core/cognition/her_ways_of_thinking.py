@@ -46,6 +46,7 @@ from core.cognition.finite_state_abstraction import (
     FiniteObservationWorld,
     FiniteOutcomeRefinement,
 )
+from core.cognition.finite_subgoal import FiniteSubgoal
 from core.cognition.finite_trace_acquisition import FiniteTraceAcquisitionSpec
 from core.cognition.finite_trace_model import FiniteTraceSpec
 from core.cognition.floor_problem import FloorProblemRequest
@@ -483,6 +484,12 @@ async def finite_nonloss(concern: Concern) -> Worked | DeferredWork | None:
             "derives an exact optimal stopping time from globally legal shifts and a linear stopping condition")
 async def ranked_threshold_game(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("ranked threshold game", RankedThresholdGame, concern)
+
+
+@_exact_way("finite subgoals", FiniteSubgoal, "discovering and checking necessary waypoints",
+            "finds intermediate states common to all successful paths and checks strategic bypasses")
+async def finite_subgoals(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite subgoals", FiniteSubgoal, concern)
 
 
 @_exact_way("distinct placements", DistinctPlacementInput, "addressing collision-free placements",

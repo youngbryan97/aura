@@ -1756,6 +1756,38 @@ def test_ranked_threshold_policies_match_explicit_games_with_signed_shifts():
 
 
 @pytest.mark.asyncio
+async def test_subgoal_discovery_separates_all_possible_paths_from_guaranteed_strategies():
+    from core.cognition.finite_subgoal import FiniteSubgoal, prove_finite_subgoals
+    from core.cognition.native_problem import work_out_native_problem
+
+    spec = FiniteSubgoal.model_validate({
+        "world": {"start": "entry", "states": {
+            "entry": {"observation": "entry", "transitions": {"risk": "crossroads", "secure": "station"}},
+            "crossroads": {"observation": "outside control", "owner": "against",
+                           "transitions": {"allow": "transfer", "block": "closed"}},
+            "station": {"observation": "station", "transitions": {"go": "transfer"}},
+            "transfer": {"observation": "transfer", "transitions": {"arrive": "destination"}},
+            "destination": {"observation": "destination", "terminal": 1},
+            "closed": {"observation": "closed", "terminal": -1},
+        }},
+        "goals": ["destination"], "waypoints": ["station"],
+    })
+    exact = prove_finite_subgoals(spec)
+    assert exact["mandatory_intermediate_states"] == ["transfer"]
+    waypoint = exact["waypoint_check"]
+    assert waypoint["necessary_to_guarantee_goal"] and not waypoint["all_successful_paths_visit"]
+    assert [edge["action"] for edge in waypoint["bypass_path"]] == ["risk", "allow", "arrive"]
+    assert waypoint["continuation_can_force_goal"] == {"station": True}
+    all_paths = prove_finite_subgoals(spec.model_copy(update={"waypoints": ["transfer"]}))["waypoint_check"]
+    assert all_paths["all_successful_paths_visit"] and all_paths["bypass_path"] is None
+    result = await work_out_native_problem(
+        json.dumps({"schema": "aura.native_problem.v1", "backend": "finite subgoals", "inputs": spec.model_dump(mode="json")}),
+        within_s=5,
+    )
+    assert result is not None and result.complete and result.receipt["worker_evidence"] == exact
+
+
+@pytest.mark.asyncio
 async def test_changed_world_only_resolves_the_transitive_dependency_region():
     from core.cognition.finite_state_abstraction import (
         FiniteObservationWorld,
