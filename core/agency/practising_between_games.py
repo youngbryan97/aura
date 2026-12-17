@@ -971,7 +971,7 @@ def _investigate_some(name: str, written: tuple[int, int]) -> int:
                 and not family.count_to_draw and not family.repeats_to_draw
                 and not has_speculative_movements(family, the_ending_of(position))):
             proof = prove_finite_board(family, position, max_positions=192, max_histories=512,
-                                       record=name, refine_material=True)
+                                       record=name, ablate_features=True)
             if proof["status"] == "proved":
                 optimal = {Move(**row) for row in proof["policy"].get("0", ()) if "start" in row}
                 if optimal <= set(legal):

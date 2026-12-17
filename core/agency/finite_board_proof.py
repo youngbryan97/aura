@@ -105,11 +105,30 @@ def _keep_policy(record: str, scope: str, witness: dict[str, Any]) -> None:
     update_beside(record, _RETAINED, revise)
 
 
+def _position_features(identity: dict[tuple, str], world: FiniteObservationWorld) -> dict[str, dict[str, str]]:
+    classes: dict[str, dict[Any, str]] = {}
+    features = {}
+    for (cells, _, unmoved, passable), name in identity.items():
+        anchor_row, anchor_col = cells[0][0] if cells else (0, 0)
+        observed = {
+            "material": tuple(sorted(piece for _, piece in cells)),
+            "mobility": len(world.states[name].transitions),
+            "move rights": (unmoved, passable),
+            "placement": cells,
+            "relative placement": tuple((row - anchor_row, col - anchor_col, piece) for (row, col), piece in cells),
+        }
+        features[name] = {}
+        for feature, value in observed.items():
+            known = classes.setdefault(feature, {})
+            features[name][feature] = known.setdefault(value, str(len(known)))
+    return features
+
+
 def prove_finite_board(
     family: Family, start: Position, *, max_positions: int = FINITE_STATE_LIMIT, max_histories: int = FINITE_STATE_LIMIT,
     claim_clock: int | None = None, claim_repetitions: int | None = None, claim_by_declaring_move: bool = False,
     certificate: dict[str, Any] | None = None, record: str = "", refine_material: bool = False,
-    replay_only: bool = False,
+    replay_only: bool = False, ablate_features: bool = False,
 ) -> dict[str, Any]:
     """Solve the reachable rule-complete board fragment or return its open boundary."""
     if type(max_positions) is not int or not 1 <= max_positions <= FINITE_STATE_LIMIT:
@@ -134,7 +153,7 @@ def prove_finite_board(
         return {"schema": _SCHEMA, **graph}
     world, actions, identity, clock_resets, repetition_resets = graph
     candidate = {}
-    if refine_material:
+    if refine_material and not ablate_features:
         candidate = {name: canonical_request_hash((key[1], sorted(piece for _, piece in key[0])))
                      for key, name in identity.items()}
     request = FiniteHistoryGame(
@@ -143,6 +162,7 @@ def prove_finite_board(
         initial_clock=start.count, history=[identity[key] for key in start.seen if key in identity],
         clock_resets=clock_resets, repetition_resets=repetition_resets,
         max_states=max_histories, certificate=certificate, candidate_classes=candidate,
+        base_features=_position_features(identity, world) if ablate_features else {},
     )
     if isinstance(retained, dict):
         try:

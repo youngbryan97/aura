@@ -51,6 +51,11 @@ def test_board_proof_lifts_an_unmoved_piece_right_and_preserves_end_precedence()
     assert [Move(**move) for move in proof["policy"]["0"]] == [Move((0, 0), (2, 0))]
     released = prove_finite_board(family, replace(start, unmoved=frozenset({(2, 2)})))
     assert released["root_outcome"] == [-1, 2]
+    ablated = prove_finite_board(family, start, ablate_features=True)
+    evidence = ablated["history"]["feature_ablation"]
+    assert evidence["status"] == "proved"
+    assert evidence["kept_features"] == ["mobility"]
+    assert ablated["policy"] == proof["policy"]
 
 
 def test_board_policy_reopens_from_durable_cache_and_replaces_a_forged_witness(monkeypatch):
@@ -122,6 +127,23 @@ def test_actual_board_positions_refine_a_material_abstraction_using_history():
         if gap["difference"] == "terminal":
             event = settled["history"]["history_by_state"]
             assert event[first]["clock"] != event[second]["clock"]
+
+
+def test_reachable_board_drops_coordinates_only_after_proving_the_remaining_features():
+    start = Position({(0, 0): (FIRST, "K"), (2, 2): (SECOND, "K")}, FIRST)
+    family = replace(CHESS, rows=3, columns=3, start={}, count_to_draw=4, repeats_to_draw=0)
+    direct = prove_finite_board(family, start)
+    ablated = prove_finite_board(family, start, ablate_features=True)
+    result = ablated["history"]
+    evidence = result["feature_ablation"]
+    assert ablated["root_outcome"] == direct["root_outcome"]
+    assert ablated["policy"] == direct["policy"]
+    assert evidence["kept_features"] == ["elapsed clock"]
+    assert result["certificate"]["classes"] < result["certificate"]["states"]
+    assert evidence["counterexamples"][0]["kept_features"] == []
+    replay = prove_finite_board(family, start, certificate=result["certificate"])
+    assert replay["history"]["certificate_rechecked"]
+    assert replay["policy"] == direct["policy"]
 
 
 def test_gameplay_replays_a_verified_move_only_at_the_retained_history(monkeypatch):

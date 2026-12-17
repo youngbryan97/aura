@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 from functools import cache
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -41,6 +41,26 @@ class FiniteHistoryGame(BaseModel):
     max_states: int = Field(default=FINITE_STATE_LIMIT, ge=2, le=FINITE_STATE_LIMIT)
     certificate: dict[str, Any] | None = None
     candidate_classes: dict[str, str] = Field(default_factory=dict, max_length=FINITE_STATE_LIMIT)
+    base_features: dict[str, Annotated[dict[str, Annotated[str, Field(max_length=128)]], Field(max_length=6)]] = Field(
+        default_factory=dict, max_length=FINITE_STATE_LIMIT,
+    )
+
+
+def _history_features(
+    spec: FiniteHistoryGame, names: dict[_State, str], *, with_claim: bool,
+) -> dict[str, dict[str, str]]:
+    occurrence_classes: dict[tuple[tuple[str, int], ...], str] = {}
+    features = {
+        index: {
+            **spec.base_features[state],
+            "elapsed clock": str(clock),
+            "prior occurrences": occurrence_classes.setdefault(seen, str(len(occurrence_classes))),
+        }
+        for (state, clock, seen), index in names.items()
+    }
+    if with_claim:
+        features[_DRAW] = dict.fromkeys(features["0"], "")
+    return features
 
 
 def solve_finite_history(spec: FiniteHistoryGame) -> dict[str, Any]:
@@ -53,6 +73,13 @@ def solve_finite_history(spec: FiniteHistoryGame) -> dict[str, Any]:
 
     if spec.candidate_classes and spec.candidate_classes.keys() != base.keys():
         raise ValueError("a proposed abstraction must name every base state")
+    if spec.base_features:
+        chosen = set(spec.base_features.get(spec.world.start, {}))
+        if (spec.candidate_classes or spec.base_features.keys() != base.keys()
+                or chosen & {"elapsed clock", "prior occurrences"}
+                or any(not key or len(key) > 128 for key in chosen)
+                or any(row.keys() != chosen for row in spec.base_features.values())):
+            raise ValueError("observed features must cover all base states and use consistent non-history names")
 
     clock_limit = max(spec.claim_clock or 0, spec.automatic_clock or 0)
     repeat_limit = max(spec.claim_repetitions or 0, spec.automatic_repetitions or 0)
@@ -123,9 +150,16 @@ def solve_finite_history(spec: FiniteHistoryGame) -> dict[str, Any]:
     world = FiniteObservationWorld(states=states, start="0")
     certificate = spec.certificate
     refinement = None
+    ablation = None
     if certificate is not None:
         if not recheck_finite_outcomes(world, certificate):
             raise ValueError("the retained certificate disagrees with the history-aware transition game")
+    elif spec.base_features:
+        features = _history_features(spec, names, with_claim=_DRAW in states)
+        ablation = refine_finite_outcomes(FiniteOutcomeRefinement(world=world, features=features))
+        certificate = ablation.get("certificate")
+        if certificate is None:
+            certificate = abstract_finite_outcomes(world)
     elif spec.candidate_classes:
         candidates = {index: spec.candidate_classes[state] for (state, _, _), index in names.items()}
         if _DRAW in states:
@@ -135,12 +169,15 @@ def solve_finite_history(spec: FiniteHistoryGame) -> dict[str, Any]:
         refinement = {key: refined[key] for key in ("rounds", "counterexamples")}
     else:
         certificate = abstract_finite_outcomes(world)
+    excluded = {"certificate"}
+    if not spec.candidate_classes:
+        excluded.add("candidate_classes")
+    if not spec.base_features:
+        excluded.add("base_features")
     result = {
         "schema": "aura.finite_history_game.v1",
         "status": "proved",
-        "request_sha256": canonical_request_hash(spec.model_dump(
-            mode="json", exclude={"certificate"} if spec.candidate_classes else {"certificate", "candidate_classes"},
-        )),
+        "request_sha256": canonical_request_hash(spec.model_dump(mode="json", exclude=excluded)),
         "world": world.model_dump(mode="json"),
         "history_by_state": {index: {"state": state, "clock": clock, "occurrences": dict(seen)}
                              for (state, clock, seen), index in names.items()},
@@ -150,4 +187,6 @@ def solve_finite_history(spec: FiniteHistoryGame) -> dict[str, Any]:
     }
     if refinement is not None:
         result["refinement"] = refinement
+    if ablation is not None:
+        result["feature_ablation"] = {key: value for key, value in ablation.items() if key != "certificate"}
     return {**result, "receipt_sha256": canonical_request_hash(result)}
