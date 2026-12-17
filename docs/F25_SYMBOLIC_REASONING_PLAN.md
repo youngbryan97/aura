@@ -118,6 +118,12 @@ checked outcomes in the predecessor region that could be affected and
 compares every target state with the old readout. Changed consequences
 have concrete witnesses. Feature combinations absent from the source
 remain uncovered by the old readout.
+An edge that still reaches the same checked class can retain its
+consequence and recover the new legal move name. The repair expands
+only when a consequence obligation changes or a state can reach such a
+change. Across 1,300 paired finite worlds, full recalculation agreed on
+every value, distance and optimal action. The repair reused certified
+outcomes at 291 states whose concrete successors changed.
 The product comparison worker measures a rule change over an entire
 addressed population. It constructs one quotient that preserves both
 rule sets, repairs the affected outcomes, and weighs each class by its

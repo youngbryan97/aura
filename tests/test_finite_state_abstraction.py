@@ -1885,6 +1885,35 @@ async def test_native_time_keeps_all_branches_and_respects_exact_vs_cumulative_h
     assert answer is not None and answer.complete and answer.receipt["worker_evidence"] == odd
 
 
+def test_outcome_repair_reuses_checked_values_when_a_move_keeps_its_successor_class():
+    from core.cognition.finite_state_abstraction import (
+        FiniteObservationWorld,
+        abstract_finite_outcomes,
+        recheck_finite_outcomes,
+        repair_finite_outcomes,
+    )
+
+    source = FiniteObservationWorld.model_validate({"start": "start", "states": {
+        "start": {"observation": "starting", "transitions": {"act": "east"}},
+        "east": {"observation": "east terminal", "terminal": 1},
+        "west": {"observation": "west terminal", "terminal": 1},
+    }})
+    baseline = abstract_finite_outcomes(source)
+    routed = source.states["start"].model_copy(update={"transitions": {"new act": "west"}})
+    target = source.model_copy(update={"states": {**source.states, "start": routed}})
+    kept = repair_finite_outcomes(source, baseline, target)
+    assert kept["changed_states"] == ["start"] and kept["affected_states"] == []
+    assert kept["resolved_classes"] == 0
+    assert kept["certificate"]["optimal_actions_by_state"]["start"] == ["new act"]
+    assert recheck_finite_outcomes(target, kept["certificate"])
+
+    west = source.states["west"].model_copy(update={"terminal": -1})
+    target = target.model_copy(update={"states": {**target.states, "west": west}})
+    repaired = repair_finite_outcomes(source, baseline, target)
+    assert repaired["affected_states"] == ["start", "west"]
+    assert repaired["certificate"]["outcomes"][repaired["certificate"]["start_class"]] == [-1, 1]
+
+
 @pytest.mark.asyncio
 async def test_changed_world_only_resolves_the_transitive_dependency_region():
     from core.cognition.finite_state_abstraction import (

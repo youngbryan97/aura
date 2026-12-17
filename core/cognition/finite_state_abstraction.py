@@ -635,18 +635,26 @@ def repair_finite_outcomes(
     states = dict(sorted(target.checked().items()))
     prior = receipt["class_by_state"]
     changed = set()
+    seeds = set()
     incoming: dict[str, list[str]] = defaultdict(list)
     for name, row in states.items():
         before = source.states.get(name)
-        if before is None or (row.owner, row.terminal, set(row.transitions.values())) != (
-            before.owner, before.terminal, set(before.transitions.values())
-        ):
+        next_names = set(row.transitions.values())
+        old_names = set(before.transitions.values()) if before is not None else set()
+        if before is None or (row.owner, row.terminal, next_names) != (before.owner, before.terminal, old_names):
             changed.add(name)
-        for child in set(row.transitions.values()):
+            # Replacing an edge with another member of its already checked
+            # class keeps the same obligations unless a successor itself
+            # has to be repaired. The target predecessor closure handles that.
+            if (before is None or (row.owner, row.terminal) != (before.owner, before.terminal)
+                    or next_names - prior.keys()
+                    or {prior[child] for child in next_names} != {prior[child] for child in old_names}):
+                seeds.add(name)
+        for child in next_names:
             incoming[child].append(name)
 
-    affected = set(changed)
-    pending = deque(sorted(changed))
+    affected = set(seeds)
+    pending = deque(sorted(seeds))
     while pending:
         for parent in incoming[pending.popleft()]:
             if parent not in affected:
