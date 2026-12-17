@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from collections import defaultdict, deque
 from itertools import product
 from typing import Annotated, Any, Literal
 
@@ -105,11 +106,15 @@ def _composed_shift(
 
 def _guarded_projection(
     spec: FiniteProductGame, axes: tuple[str, ...], effects: _ActionEffects,
-) -> tuple[FiniteObservationWorld, _ActionEffects, dict[_ProjectedState, str], dict[str, str], tuple[int, ...]]:
+) -> tuple[FiniteObservationWorld, _ActionEffects, dict[_ProjectedState, str], dict[str, str], dict[str, list[int]]]:
     """Construct the finite game that retains exactly the information used by the guards."""
     if spec.guard_moduli.keys() - spec.radices.keys():
         raise ValueError("guard moduli must name declared axes")
+    if any(spec.radices[axis] % modulus for axis, modulus in spec.guard_moduli.items()):
+        raise ValueError("every guard modulus must divide its axis size")
     axis_indices = {axis: index for index, axis in enumerate(axes)}
+    moduli = {name: [1] * len(axes) for name in effects}
+    pending = deque()
     for state, rows in spec.guards.items():
         if state not in effects or rows.keys() - effects[state].keys():
             raise ValueError("guards must belong to observed transitions")
@@ -118,24 +123,33 @@ def _guarded_projection(
                     or any(len(set(values)) != len(values) or max(values) >= spec.guard_moduli[axis]
                            for axis, values in guards.items())):
                 raise ValueError("each guard needs distinct allowed residues on a declared modulus")
+            for axis in guards:
+                index = axis_indices[axis]
+                if moduli[state][index] == 1:
+                    moduli[state][index] = spec.guard_moduli[axis]
+                    pending.append((state, index))
     # A later guard on an output coordinate requires its modulus at the
     # source coordinate too, even when the source axis has no direct guard.
-    moduli = [spec.guard_moduli.get(axis, 1) for axis in axes]
-    dependencies = {(output, source) for row in effects.values() for _, transform in row.values()
-                    for output, (source, _, _) in enumerate(transform) if output != source}
-    while True:
-        previous = tuple(moduli)
-        for output, source in dependencies:
-            moduli[source] = math.lcm(moduli[source], moduli[output])
-        if len(effects) * math.prod(moduli) > FINITE_STATE_LIMIT:
-            raise ValueError("the guard projection exceeds the finite state budget")
-        if tuple(moduli) == previous:
-            break
-    if any(spec.radices[axis] % modulus for axis, modulus in zip(axes, moduli, strict=True)):
-        raise ValueError("every guard modulus must divide its axis size")
+    predecessors: dict[tuple[str, int], set[tuple[str, int]]] = defaultdict(set)
+    for state, row in effects.items():
+        for target, transform in row.values():
+            for output, (source, _, _) in enumerate(transform):
+                predecessors[target, output].add((state, source))
+    while pending:
+        target, output = pending.popleft()
+        for state, source in predecessors[target, output]:
+            old = moduli[state][source]
+            new = math.lcm(old, moduli[target][output])
+            if old != new:
+                moduli[state][source] = new
+                pending.append((state, source))
+    if sum(math.prod(row) for row in moduli.values()) > FINITE_STATE_LIMIT:
+        raise ValueError("the guard projection exceeds the finite state budget")
 
     projected = {
-        key: str(index) for index, key in enumerate(product(sorted(effects), product(*(range(m) for m in moduli))))
+        key: str(index) for index, key in enumerate(
+            (state, residues) for state in sorted(effects) for residues in product(*(range(m) for m in moduli[state]))
+        )
     }
     state_rows = {}
     projected_effects: _ActionEffects = {}
@@ -148,7 +162,7 @@ def _guarded_projection(
                    for axis, allowed in guard_by_action.get(action, {}).items()):
                 continue
             following = tuple((sign * residues[axis] + shift) % modulus
-                              for (axis, sign, shift), modulus in zip(transform, moduli, strict=True))
+                              for (axis, sign, shift), modulus in zip(transform, moduli[target], strict=True))
             transitions[action] = projected[target, following], transform
         projected_effects[index] = transitions
         state_rows[index] = spec.world.states[name].model_copy(update={
@@ -156,7 +170,7 @@ def _guarded_projection(
         })
         base_names[index] = name
     start = projected[spec.world.start, (0,) * len(axes)]
-    return FiniteObservationWorld(states=state_rows, start=start), projected_effects, projected, base_names, tuple(moduli)
+    return FiniteObservationWorld(states=state_rows, start=start), projected_effects, projected, base_names, moduli
 
 
 def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
@@ -212,7 +226,8 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
     base_names = {name: name for name in states}
     moduli = ()
     if spec.guards or spec.guard_moduli:
-        world, effects, projected, base_names, moduli = _guarded_projection(spec, axes, effects)
+        world, effects, projected, base_names, moduli_by_state = _guarded_projection(spec, axes, effects)
+        moduli = tuple(moduli_by_state[state])
         local = projected[state, tuple(decoded[axis] % modulus for axis, modulus in zip(axes, moduli, strict=True))]
     certificate = spec.base_certificate
     if certificate is None:

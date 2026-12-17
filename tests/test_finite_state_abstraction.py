@@ -1190,7 +1190,7 @@ def test_product_residues_preserve_coordinate_dependent_choices_and_compositions
         for y in (0, 1, size - 1):
             initial = solve(ordinal=x * size + y)
             assert initial["represented_positions"] == str(2 * size**2)
-            assert initial["examined_base_states"] == 8
+            assert initial["examined_base_states"] == 5
             available = {move["action"]: move["address"] for move in initial["transitions"]}
             assert set(available) == ({"toggle", "turn"} if x % 2 else {"toggle", "release"})
             assert initial["distance"] == (2 if x % 2 else 1)
@@ -1204,8 +1204,10 @@ def test_product_residues_preserve_coordinate_dependent_choices_and_compositions
     result = solve(program={"steps": ["toggle"], "repeat": 10**43 + 1})
     assert result["program"]["address"]["numerator"] == str((10**43 + 1) * size)
     assert solve(guard_moduli={"x": 2})["projection_moduli"] == {"x": 2, "y": 2}
-    extended = solve(guard_moduli={"x": 2, "y": 5}, ordinal=8 * size)
+    extended = solve(guard_moduli={"x": 2, "y": 5}, ordinal=8 * size,
+                     guards={"calibrate": {"release": {"x": [0]}, "turn": {"x": [1], "y": [0]}}})
     assert extended["projection_moduli"] == {"x": 10, "y": 10}
+    assert extended["examined_base_states"] == 101
     assert extended["optimal_actions"] == ["release"]
     with pytest.raises(ValueError, match="divide"):
         solve(guard_moduli={"x": 3, "y": 2})
@@ -1245,3 +1247,23 @@ def test_product_guard_projection_matches_a_fully_expanded_game():
                                                                    "base_certificate": certificate}))
             assert [actual["outcome"], actual["distance"]] == expected
             assert actual["optimal_actions"] == brute_force["optimal_actions_by_state"][current]
+
+
+def test_product_keeps_only_the_residues_that_can_affect_future_choices():
+    from core.cognition.finite_product_game import FiniteProductGame, solve_finite_product
+
+    spec = FiniteProductGame.model_validate({
+        "world": {"start": "left", "states": {
+            "left": {"observation": "one phase", "transitions": {"try": "done"}},
+            "right": {"observation": "another phase", "transitions": {"try": "done"}},
+            "done": {"observation": "finished", "terminal": 1},
+        }},
+        "radices": {"x": 2**100, "y": 2**100},
+        "guard_moduli": {"x": 32, "y": 32},
+        "guards": {"left": {"try": {"x": [0]}}, "right": {"try": {"y": [0]}}},
+    })
+    result = solve_finite_product(spec)
+    assert result["examined_base_states"] == 65
+    assert result["projection_moduli"] == {"x": 32, "y": 1}
+    assert result["represented_positions"] == str(3 * 2**200)
+    assert result["optimal_actions"] == ["try"]

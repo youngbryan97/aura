@@ -3953,6 +3953,18 @@ repeated \(10^{40}+7\) times and a signed rotation repeated
 game requires proving the analogous projection for that game's actual
 legal choices.
 
+Modular guards let a coordinate affect which actions are available. The
+solver derives the smallest residue moduli within its representation that
+preserve those guards through the declared shifts, reflections and axis
+permutations. It propagates each modulus only to predecessors that can use
+it. In a calibration example, five projected states cover
+\(2\times10^{88}\) positions whose actions depend on parity. An independent
+enumeration of a smaller instance matched the projected outcomes, distances
+and policies. When separate phases read separate coordinates, the retained
+moduli stay local to each phase. This avoids multiplying all coordinates
+into every projected state. A projection above the state budget remains
+unresolved.
+
 The native `distinct placements` worker counts and reversibly addresses
 exclusive slots shared by groups of exchangeable items. It draws each
 group from the slots left by earlier groups and uses the exact binomial
