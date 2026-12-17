@@ -25,6 +25,7 @@ import time
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
+from graphlib import CycleError, TopologicalSorter
 from typing import Any
 
 import numpy as np
@@ -43,19 +44,24 @@ def the_ending_of(position: Any) -> tuple[Piece, ...]:
     return tuple(sorted(position.cells.values()))
 
 
+def _reachable_kinds(family: Any, pieces: tuple[Piece, ...]) -> dict[str, tuple[str, ...]]:
+    pending = [kind for _, kind in pieces]
+    kinds: dict[str, tuple[str, ...]] = {}
+    while pending:
+        letter = pending.pop()
+        if letter not in kinds:
+            kinds[letter] = family.kind(letter).becomes
+            pending.extend(kinds[letter])
+    return kinds
+
+
 def rules_of_the_ending(family: Any, pieces: tuple[Piece, ...]) -> str:
     """What an ending rests on, as a short name: the board, how a side with no move fares, and how its kinds go."""
     from core.agency.searching_by_kind import described
 
     held = json.loads(described(family))
     # Its kinds and every kind they may become: a piece that becomes another leads into an ending of that kind.
-    kinds = {piece[1] for piece in pieces}
-    becomes = {str(kind.get("letter")): [str(b) for b in kind.get("becomes") or []] for kind in held.get("kinds", [])}
-    grown = True
-    while grown:
-        more = {b for kind in kinds for b in becomes.get(kind, [])} - kinds
-        kinds |= more
-        grown = bool(more)
+    kinds = _reachable_kinds(family, pieces)
     rested = {key: value for key, value in held.items() if key != "kinds"}
     rested["kinds"] = [kind for kind in held.get("kinds", []) if str(kind.get("letter")) in kinds]
     rested["unmoved_home_rows"] = [row for row in rested["unmoved_home_rows"] if row[1] in kinds]
@@ -286,6 +292,13 @@ def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: flo
             held[pieces] = seen_from_the_other_side(theirs)
             return held[pieces]
     engine = _compiled()
+    if engine is not None:
+        try:
+            TopologicalSorter(_reachable_kinds(family, pieces)).prepare()
+        except CycleError:
+            # A cycle between material classes needs a joint transition
+            # graph. No member can be treated as a solved dependency.
+            engine = None
     if (engine is not None and hasattr(engine, "work_out_ending")
             and (not homes or getattr(engine, "ENDGAME_DIRECTIONAL_ORIGINS", False))):
         solved = _worked_out_compiled(engine, family, pieces, seconds, held, workers=workers)
@@ -370,7 +383,7 @@ def _an_ending_worked_out_by_listing(family: Any, pieces: tuple[Piece, ...], *, 
         return [(move, replace(after(family, position, move), count=0, seen=())) for move in legal]
 
     worked = worked_out(starts(), next_of, end_of, lambda p: HERS if p.turn == FIRST else AGAINST,
-                        name_of=name_of, most=room * 4, seconds=seconds, keep=False)
+                        name_of=name_of, most=min(room * 4, 1_000_000), seconds=seconds, keep=False)
     if not worked.complete:
         logger.info("ending %s still open after listing %d positions", pieces, len(worked))
         return Ending(pieces, rows, columns, rules_of_the_ending(family, pieces), np.empty(0, dtype=np.int16))

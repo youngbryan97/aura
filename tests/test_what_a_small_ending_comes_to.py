@@ -312,6 +312,34 @@ def test_placement_proof_preserves_multiple_directional_origins() -> None:
     assert changed.complete and expanded.complete and np.array_equal(changed.values, expanded.values)
 
 
+def test_mutually_reachable_material_classes_are_solved_together(monkeypatch) -> None:
+    from core.agency import searching_by_kind
+    from core.agency.pieces_by_their_kind import Step, after
+
+    column = (Step(((1, 0), (-1, 0))),)
+    family = replace(SMALL, rows=3, columns=2, kinds={
+        "A": Kind("A", steps=column, becomes=("B",)),
+        "B": Kind("B", steps=column, becomes=("A",)),
+        "S": Kind("S", steps=column),
+    })
+    at = Position({(1, 0): (FIRST, "A"), (0, 1): (SECOND, "S")}, FIRST)
+    pieces = the_ending_of(at)
+    made = at
+    for step in [Move((1, 0), (2, 0), becomes="B"), Move((0, 1), (1, 1)),
+                 Move((2, 0), (1, 0)), Move((1, 1), (0, 1)), Move((1, 0), (2, 0), becomes="A")]:
+        assert step in moves(family, made)
+        made = after(family, made, step)
+    assert the_ending_of(made) == pieces
+
+    class PerMaterialEngine:
+        def work_out_ending(self, *args, **kwargs):
+            raise AssertionError("A member of a dependency cycle cannot be solved from already solved members.")
+
+    monkeypatch.setattr(searching_by_kind, "_compiled", lambda: PerMaterialEngine())
+    ending = an_ending_worked_out(family, pieces, seconds=5.0)
+    assert ending.complete and ending.value_of(at) == ending.value_of(made) == 0
+
+
 def test_practice_does_not_mark_a_timed_out_ending_as_covered(monkeypatch) -> None:
     import numpy as np
 
