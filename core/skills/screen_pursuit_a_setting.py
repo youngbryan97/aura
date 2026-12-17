@@ -317,8 +317,9 @@ def _numbers_the_tree_gives(reading: dict[str, Any], *, out_of_view: bool = Fals
 
     found: dict[str, list[dict[str, Any]]] = {}
     boxes: list[list[float]] = []
+    seen: set[str] = set()
     for one in reading.get("offered") or []:
-        if not isinstance(one, dict) or one.get("enabled") is False or (one.get("shown") is False) != out_of_view:
+        if not isinstance(one, dict) or one.get("enabled") is False:
             continue
         box = one.get("box")
         name = " ".join(str(one.get("name") or "").split())
@@ -329,12 +330,19 @@ def _numbers_the_tree_gives(reading: dict[str, Any], *, out_of_view: bool = Fals
             numbers = [{"text": str(one["value"]), "x": (box[0] + box[2]) / 2, "y": (box[1] + box[3]) / 2, "at": at}]
         elif (one.get("kind") == CHOOSE and one.get("options")
               and all(_a_number(str(option)) for option in one["options"])):
-            numbers = [{"text": str(option), "x": (where[0] + where[2]) / 2, "y": (where[1] + where[3]) / 2, "at": at}
+            selected = str(one.get("value") or "")
+            numbers = [{"text": str(option), "x": (where[0] + where[2]) / 2, "y": (where[1] + where[3]) / 2,
+                        "at": at, "selected": _the_same_number(str(option), selected)}
                        for option, where in zip(one["options"], one.get("option_boxes") or (), strict=False)]
         else:
             continue
-        found.setdefault(name, numbers)
-        boxes.append([float(v) for v in box])
+        if not out_of_view and one.get("shown") is not False:
+            boxes.append([float(v) for v in box])
+        if name in seen:
+            found[name] = []
+        elif (one.get("shown") is False) == out_of_view:
+            found[name] = numbers
+        seen.add(name)
     return found, boxes
 
 
@@ -359,7 +367,11 @@ def numbers_beside_labels(reading: dict[str, Any]) -> dict[str, list[dict[str, A
                 continue
             label = max(above, key=lambda lab: lab["y"])
         found.setdefault(label["text"], []).append(number)
-    found.update(exact)
+    for label, numbers in exact.items():
+        if numbers:
+            found[label] = numbers
+        else:
+            found.pop(label, None)
     return found
 
 
@@ -450,7 +462,8 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
         # What the window holds further down is read with what it shows, where its application says it: a person
         # scrolls a form to look for a setting, and the tree has the whole form.
         further, _given = _numbers_the_tree_gives(reading, out_of_view=True)
-        labels = [label for label in [*beside, *(one for one in further if one not in beside)] if label not in not_fields]
+        labels = [label for label in [*beside, *(one for one in further if further[one] and one not in beside)]
+                  if label not in not_fields]
         chosen = await _the_label_for(window_app, name, labels) if labels else None
         if chosen is not None and labels[chosen] not in beside:
             # Out of view: brought into view by its application, and read again where it now is.
@@ -489,15 +502,18 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
         reading = await _a_reading(read_screen, target_app, from_a_window=from_a_window) or {}
     tried[name] = tried.get(name, 0) + 1
     keep["filled_in_after"] = _ways_on_answered(keep)
-    before = numbers[0]["text"] if len(numbers) == 1 else None
     held_there = False
-    if len(numbers) > 1:
+    is_choice = len(numbers) > 1 or "selected" in numbers[0]
+    before = numbers[0]["text"] if not is_choice else next((n["text"] for n in numbers if n.get("selected")), None)
+    if is_choice:
         # Choices beside one label: the one that is the goal's number is pressed.
-        same = [n for n in numbers if float(n["text"]) == float(value)]
-        if not same:
+        same = [n for n in numbers if _the_same_number(n["text"], value)]
+        if len(same) != 1:
             logger.info("%r offers %s, not %s", label, [n["text"] for n in numbers], value)
             return False
-        await click_normalized(same[0]["x"], same[0]["y"], expect_app=window_app, bounds=bounds)
+        option, = same
+        if not option.get("selected") and not await click_normalized(option["x"], option["y"], expect_app=window_app, bounds=bounds):
+            return False
     elif float(numbers[0]["text"]) != float(value):
         field = numbers[0]
         await click_normalized(field["x"], field["y"], expect_app=window_app, bounds=bounds)
@@ -537,7 +553,16 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
     await asyncio.sleep(SHOWS_IN_S)
     after = await _a_reading(read_screen, target_app, from_a_window=from_a_window) or {}
     shown = numbers_beside_labels(after).get(label, [])
-    if held_there or any(_the_same_number(n["text"], value) for n in shown):
+    if is_choice:
+        selected = [n for n in shown if n.get("selected")]
+        control = numbers[0].get("at")
+        window_number = reading.get("window_number")
+        observed = (len(selected) == 1 and bool(control) and selected[0].get("at") == control
+                    and bool(window_number) and window_number == after.get("window_number")
+                    and _the_same_number(selected[0]["text"], value))
+    else:
+        observed = len(shown) == 1 and _the_same_number(shown[0]["text"], value)
+    if held_there or observed:
         done[name] = value
         _noted(target_app, name, before, value)
         # Read back is not yet the control that sets it: that is told when what the goal asks begins, by whether this

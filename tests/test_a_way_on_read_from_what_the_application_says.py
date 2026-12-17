@@ -68,6 +68,10 @@ def test_a_number_the_tree_gives_is_read_as_it_gives_it_and_the_pixels_there_are
     further, _boxes = a_setting._numbers_the_tree_gives(reading, out_of_view=True)
     assert [(label, numbers[0]["text"], numbers[0]["at"]) for label, numbers in further.items()] == [
         ("Size of Hash", "16", [0, 13])]
+    duplicate = {**depth, "at": (1, 9), "shown": False}
+    ambiguous = _reading([depth, duplicate], _words(("Depth", 0.3, 0.425), ("24", 0.6, 0.425)))
+    assert "Depth" not in a_setting.numbers_beside_labels(ambiguous)
+    assert not a_setting._numbers_the_tree_gives(ambiguous, out_of_view=True)[0]["Depth"]
 
 
 def test_a_control_the_tree_gives_is_pressed_through_it_first_and_with_the_pointer_the_next_time(monkeypatch) -> None:

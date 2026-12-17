@@ -108,6 +108,18 @@ def test_a_form_says_what_each_field_holds_and_what_it_could_be() -> None:
     assert settings_offered([combo, field, threads, hash_size, same, book])["Number of threads"] is threads
 
 
+def test_unobserved_or_conflicting_control_values_remain_open() -> None:
+    radios = [El("AXRadioButton", (300 + 50 * i, 345, 50, 30), AXTitle=label, AXValue=1)
+              for i, label in enumerate(("1", "2"))]
+    window = window_of(
+        El("AXRadioGroup", (300, 345, 200, 30), radios, AXTitle="Level"),
+        El("AXCheckBox", (100, 430, 150, 20), AXTitle="Unavailable"),
+    )
+    choice, toggle = offered(window)
+    assert choice.options == ("1", "2") and choice.value == ""
+    assert toggle.value == ""
+
+
 def test_a_button_is_called_by_what_is_written_on_it_never_by_what_stands_beside_it() -> None:
     window = window_of(
         text("White", (100, 50, 50, 20)), El("AXButton", (200, 48, 30, 25)), text("Black", (300, 50, 50, 20)),

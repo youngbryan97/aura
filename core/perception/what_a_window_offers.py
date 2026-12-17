@@ -358,20 +358,20 @@ def _a_control(r: _Reading, element: Any, role: str, at: tuple[int, ...]) -> Off
     option_before: list[tuple[str, ...]] = []
     option_described: list[str] = []
     value = r.read(element, "AXValue")
-    chosen = ""
+    selected_names: list[str] = []
     rows: tuple[OfferedRow, ...] = ()
     if role in ROWS_OF:
         rows = _rows(r, element, at)
         for row in rows:
-            if row.selected and not chosen:
-                chosen = row.name
+            if row.selected:
+                selected_names.append(row.name)
             if row.shown is not False and row.box != _NOWHERE and row.enabled:
                 options.append(row.name)
                 option_boxes.append(row.box)
                 option_at.append(row.at)
                 option_before.append(row.before)
                 option_described.append(row.described)
-        holds = chosen
+        holds = selected_names[0] if len(selected_names) == 1 else ""
     elif role in OPTIONS_OF:
         for index, child in enumerate(r.read(element, "AXChildren") or []):
             if r.read(child, "AXRole") not in OPTIONS_OF[role]:
@@ -383,11 +383,12 @@ def _a_control(r: _Reading, element: Any, role: str, at: tuple[int, ...]) -> Off
             option_boxes.append(r.box(child))
             option_at.append((*at, index))
             option_described.append(_plain(r.read(child, "AXRoleDescription")))
-            if _plain(r.read(child, "AXValue")) in ("1", "True"):
-                chosen = option
-        holds = chosen
+            marked = r.read(child, "AXValue")
+            if marked is True or _plain(marked) in ("1", "True"):
+                selected_names.append(option)
+        holds = selected_names[0] if len(selected_names) == 1 else ""
     elif kind == TOGGLE:
-        holds = "1" if _plain(value) in ("1", "True") else "0"
+        holds = str(int(value)) if isinstance(value, bool) else {"1": "1", "True": "1", "0": "0", "False": "0"}.get(_plain(value), "")
     else:
         holds = _plain(value)
     named_by_itself = bool(name)

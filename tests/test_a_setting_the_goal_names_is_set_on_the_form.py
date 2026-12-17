@@ -176,7 +176,8 @@ def test_a_number_typed_and_not_seen_is_looked_at_again_before_the_form_is_sent(
     assert done and "the other player's strength" not in keep["settings_set"]
 
 
-def test_a_choice_beside_a_label_is_pressed_and_read_back(monkeypatch) -> None:
+@pytest.mark.parametrize("after_value,after_window,verified", [("4", 12, True), ("2", 12, False), ("4", 13, False)])
+def test_a_choice_beside_a_label_is_pressed_and_read_back(monkeypatch, after_value, after_window, verified) -> None:
     import core.capabilities.host_automation as host_automation
     import core.skills.screen_pursuit as pursuit
     import core.skills.screen_pursuit_a_way_on as way_on
@@ -184,12 +185,19 @@ def test_a_choice_beside_a_label_is_pressed_and_read_back(monkeypatch) -> None:
 
     clicks = []
 
+    def form(selected, window):
+        return {**_form("24"), "window_number": window, "offered": [{
+            "kind": "choose", "name": "Number of threads", "value": selected, "at": [0, 2],
+            "box": [0.60, 0.45, 0.95, 0.51], "options": ["1", "2", "4", "8"],
+            "option_boxes": [[x - .01, .47, x + .01, .49] for x in (.78, .83, .88, .93)],
+        }]}
+
     async def click(x, y, *, expect_app="", bounds=None):
         clicks.append((x, y))
         return True
 
     async def reading(read_screen, target_app, *, from_a_window=True):
-        return _form("24")
+        return form(after_value, after_window)
 
     async def chosen(target_app, name, labels):
         return labels.index("Number of threads")
@@ -202,8 +210,9 @@ def test_a_choice_beside_a_label_is_pressed_and_read_back(monkeypatch) -> None:
     monkeypatch.setattr(pursuit, "_tell", lambda said: None)
     keep: dict = {}
     goal = "Play a game, with the number of threads set to 4."
-    assert asyncio.run(setting.set_what_the_goal_sets("A Board App", goal, keep, _form("24"), None, True))
-    assert clicks == [(0.88, 0.48)] and keep["settings_set"] == {"the number of threads": "4"}
+    assert asyncio.run(setting.set_what_the_goal_sets("A Board App", goal, keep, form("2", 12), None, True))
+    assert clicks == [(0.88, 0.48)]
+    assert keep["settings_set"] == ({"the number of threads": "4"} if verified else {})
 
 
 class _AField:
