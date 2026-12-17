@@ -17,7 +17,6 @@ from core.science.continual_metrics import (
 )
 from core.science.developmental_campaign import Arm, DevelopmentalCampaign
 from core.science.organ_accounting import (
-    ArmKind,
     OrganMeasurement,
     hochberg,
     reset_organ_accounting_for_test,
@@ -56,6 +55,18 @@ def test_a_growing_gap_that_survives_lesioning_is_something_else():
     assert verdict.effect == "compounding"
     assert verdict.lesion_restores_baseline is False
     assert "did not restore scores to the baseline margin" in verdict.statement
+
+
+def test_opposite_lesion_shifts_across_blocks_do_not_restore_baseline():
+    campaign = DevelopmentalCampaign()
+    for index in range(8):
+        task = f"unfamiliar-{index}"
+        campaign.record(index, task, Arm.RESET, 0.5)
+        campaign.record(index, task, Arm.GROWN, 0.5 + 0.04 * index)
+        campaign.record(index, task, Arm.GROWN_LESIONED, 0.8 if index % 2 else 0.2)
+    verdict = campaign.verdict()
+    assert verdict.effect == "compounding"
+    assert verdict.lesion_complete and verdict.lesion_restores_baseline is False
 
 
 def test_repeating_answers_across_blocks_voids_the_campaign():

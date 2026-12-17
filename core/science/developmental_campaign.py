@@ -159,7 +159,8 @@ class CampaignVerdict:
             )
         return (
             f"the gap grows with experience (slope {self.slope:+.4g}); withholding the "
-            "acquired artifacts brought scores within half of the measured advantage from baseline"
+            "acquired artifacts brought scores within half of the measured advantage from baseline "
+            "across matched blocks"
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -315,15 +316,20 @@ class DevelopmentalCampaign:
             high = samples[int(0.975 * len(samples)) - 1]
 
         matched = sum(len(rows) for rows in paired.values())
-        lesions = [lesion.score - reset.score for rows in paired.values()
-                   for _, reset, lesion in rows if lesion is not None]
+        lesions = [
+            [lesion.score - reset.score for _, reset, lesion in rows if lesion is not None]
+            for rows in paired.values()
+        ]
         lesion_complete = None
         lesion_restores = None
         if Arm.GROWN_LESIONED in observed_arms:
-            lesion_complete = bool(lesions) and len(lesions) == matched
+            lesion_complete = matched > 0 and sum(map(len, lesions)) == matched
             if lesion_complete and not void:
                 grown_gap = sum(grown.score - reset.score for rows in paired.values() for grown, reset, _ in rows)
-                lesion_restores = grown_gap > 0 and abs(sum(lesions)) <= grown_gap * 0.5
+                # Overperformance on one block cannot erase a regression on
+                # another in an equivalence comparison.
+                lesion_distance = sum(abs(sum(block)) for block in lesions)
+                lesion_restores = grown_gap > 0 and lesion_distance <= grown_gap * 0.5
 
         return CampaignVerdict(
             blocks=len(blocks),
