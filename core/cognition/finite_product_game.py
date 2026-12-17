@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict, deque
+from functools import lru_cache
 from itertools import product
 from typing import Annotated, Any, Literal
 
@@ -23,13 +24,14 @@ _Shift = Annotated[int, Field(gt=-(1 << 256), lt=1 << 256)]
 _GuardModulus = Annotated[int, Field(ge=2, le=1024)]
 _Residue = Annotated[int, Field(ge=0, lt=1024)]
 _Guard = Annotated[list[_Residue], Field(min_length=1, max_length=1024)]
+_LinearRow = Annotated[dict[str, _Shift], Field(max_length=16)]
 
 
 class FiniteProductGame(BaseModel):
     """The finite game controls action availability, observation and outcome.
 
     Coordinates wind about independent bounded axes. Every declared edge acts
-    on them by an exact signed axis permutation and translation. The coordinates
+    on them by an exact modular affine map. The coordinates
     can enable or disable an edge through a declared congruence guard. The
     solver then refines the base by the residues that decide those guards.
     Legal choices and their results agree throughout each projected state.
@@ -42,6 +44,7 @@ class FiniteProductGame(BaseModel):
     shifts: dict[str, dict[str, dict[str, _Shift]]] = Field(default_factory=dict, max_length=1024)
     permutations: dict[str, dict[str, dict[str, str]]] = Field(default_factory=dict, max_length=1024)
     signs: dict[str, dict[str, dict[str, Literal[-1, 1]]]] = Field(default_factory=dict, max_length=1024)
+    linear_terms: dict[str, dict[str, dict[str, _LinearRow]]] = Field(default_factory=dict, max_length=1024)
     guard_moduli: dict[str, _GuardModulus] = Field(default_factory=dict, max_length=16)
     guards: dict[str, dict[str, dict[str, _Guard]]] = Field(default_factory=dict, max_length=1024)
     base_certificate: dict[str, Any] | None = None
@@ -54,8 +57,9 @@ def _parse_number(text: str) -> int:
     return int(text, 16 if text.startswith("0x") else 10)
 
 
-# A row of a coordinate map gives its input axis, sign and translation.
-type _CoordinateMap = tuple[tuple[int, int, int], ...]
+# A row gives its nonzero input coefficients and its translation.
+type _Coefficients = tuple[tuple[int, int], ...]
+type _CoordinateMap = tuple[tuple[_Coefficients, int], ...]
 type _Effects = dict[str, tuple[str, _CoordinateMap]]
 type _ActionEffects = dict[str, _Effects]
 type _ProjectedState = tuple[str, tuple[int, ...]]
@@ -65,11 +69,25 @@ def _coordinate_map(spec: FiniteProductGame, axes: tuple[str, ...], state: str, 
     permutation = spec.permutations.get(state, {}).get(action, {})
     signs = spec.signs.get(state, {}).get(action, {})
     shifts = spec.shifts.get(state, {}).get(action, {})
+    linear = spec.linear_terms.get(state, {}).get(action, {})
+    if linear:
+        if permutation or signs:
+            raise ValueError("an affine action must declare each coordinate map only once")
+        if any(terms.keys() - spec.radices.keys() for terms in linear.values()):
+            raise ValueError("the affine map reads an undeclared axis")
+        for target, terms in linear.items():
+            if any(coefficient * spec.radices[source] % spec.radices[target]
+                   for source, coefficient in terms.items()):
+                raise ValueError("an affine coefficient does not preserve the source axis period")
+        indices = {axis: index for index, axis in enumerate(axes)}
+        return tuple((tuple(sorted((indices[source], coefficient)
+                                  for source, coefficient in linear.get(axis, {axis: 1}).items() if coefficient)),
+                      shifts.get(axis, 0)) for axis in axes)
     sources = tuple(permutation.get(axis, axis) for axis in axes)
     if set(sources) != set(axes) or any(spec.radices[source] != spec.radices[axis]
                                        for source, axis in zip(sources, axes, strict=True)):
         raise ValueError("an axis permutation must be bijective and preserve each axis modulus")
-    return tuple((axes.index(source), signs.get(axis, 1), shifts.get(axis, 0))
+    return tuple((((axes.index(source), signs.get(axis, 1)),), shifts.get(axis, 0))
                  for source, axis in zip(sources, axes, strict=True))
 
 
@@ -77,13 +95,28 @@ def _composed_shift(
     effects: _ActionEffects, radices: tuple[int, ...], start: str, program: FiniteActionProgram,
 ) -> tuple[str, _CoordinateMap] | None:
     """Compose partial edge maps and exponentiate the coordinate action."""
-    identity_map = tuple((index, 1, 0) for index in range(len(radices)))
+    identity_map = tuple((((index, 1),), 0) for index in range(len(radices)))
     identity = {name: (name, identity_map) for name in effects}
+
+    @lru_cache(maxsize=1024)
+    def compose(left: _CoordinateMap, right: _CoordinateMap) -> _CoordinateMap:
+        rows = []
+        for (terms, shift), base in zip(right, radices, strict=True):
+            coefficients: dict[int, int] = defaultdict(int)
+            for axis, scale in terms:
+                inputs, delta = left[axis]
+                shift += scale * delta
+                for source, coefficient in inputs:
+                    coefficients[source] += scale * coefficient
+            # Keep unit signs as written for signed permutations.
+            row = tuple((source, reduced) for source, coefficient in sorted(coefficients.items())
+                        if (reduced := coefficient if abs(coefficient) == 1 else coefficient % base))
+            rows.append((row, shift % base))
+        return tuple(rows)
 
     def then(first: _Effects, second: _Effects) -> _Effects:
         return {
-            source: (target, tuple((left[axis][0], sign * left[axis][1], (sign * left[axis][2] + shift) % base)
-                                   for (axis, sign, shift), base in zip(right, radices, strict=True)))
+            source: (target, compose(left, right))
             for source, (middle, left) in first.items() if middle in second
             for target, right in (second[middle],)
         }
@@ -102,6 +135,11 @@ def _composed_shift(
         if repeats:
             power = then(power, power)
     return accumulated.get(start)
+
+
+def _apply_map(transform: _CoordinateMap, values: tuple[int, ...], moduli: tuple[int, ...] | list[int]) -> tuple[int, ...]:
+    return tuple((sum(values[axis] * coefficient for axis, coefficient in terms) + shift) % modulus
+                 for (terms, shift), modulus in zip(transform, moduli, strict=True))
 
 
 def _guarded_projection(
@@ -130,16 +168,18 @@ def _guarded_projection(
                     pending.append((state, index))
     # A later guard on an output coordinate requires its modulus at the
     # source coordinate too, even when the source axis has no direct guard.
-    predecessors: dict[tuple[str, int], set[tuple[str, int]]] = defaultdict(set)
+    predecessors: dict[tuple[str, int], set[tuple[str, int, int]]] = defaultdict(set)
     for state, row in effects.items():
         for target, transform in row.values():
-            for output, (source, _, _) in enumerate(transform):
-                predecessors[target, output].add((state, source))
+            for output, (terms, _) in enumerate(transform):
+                for source, coefficient in terms:
+                    predecessors[target, output].add((state, source, coefficient))
     while pending:
         target, output = pending.popleft()
-        for state, source in predecessors[target, output]:
+        modulus = moduli[target][output]
+        for state, source, coefficient in predecessors[target, output]:
             old = moduli[state][source]
-            new = math.lcm(old, moduli[target][output])
+            new = math.lcm(old, modulus // math.gcd(modulus, coefficient))
             if old != new:
                 moduli[state][source] = new
                 pending.append((state, source))
@@ -161,8 +201,7 @@ def _guarded_projection(
             if any(residues[axis_indices[axis]] % spec.guard_moduli[axis] not in allowed
                    for axis, allowed in guard_by_action.get(action, {}).items()):
                 continue
-            following = tuple((sign * residues[axis] + shift) % modulus
-                              for (axis, sign, shift), modulus in zip(transform, moduli[target], strict=True))
+            following = _apply_map(transform, residues, moduli[target])
             transitions[action] = projected[target, following], transform
         projected_effects[index] = transitions
         state_rows[index] = spec.world.states[name].model_copy(update={
@@ -180,17 +219,16 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
     axes = tuple(sorted(spec.radices))
     if any(not axis or len(axis) > 128 for axis in axes):
         raise ValueError("each product coordinate needs a bounded identity")
-    for field in (spec.shifts, spec.permutations, spec.signs):
+    for field in (spec.shifts, spec.permutations, spec.signs, spec.linear_terms):
         for state, actions in field.items():
             for action, values in actions.items():
                 if state not in states or action not in states[state].transitions or values.keys() - spec.radices.keys():
                     raise ValueError("coordinate maps must belong to observed transitions and declared axes")
-                _coordinate_map(spec, axes, state, action)
     if spec.address is not None and spec.ordinal is not None:
         raise ValueError("supply one address or ordinal")
 
     definition = spec.model_dump(mode="json", exclude={"ordinal", "address", "program", "base_certificate"})
-    for key in ("permutations", "signs", "guard_moduli", "guards"):
+    for key in ("permutations", "signs", "guard_moduli", "guards", "linear_terms"):
         if not definition[key]:
             definition.pop(key)
     scope = canonical_request_hash(definition)
@@ -224,9 +262,11 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
     world = spec.world
     local = state
     base_names = {name: name for name in states}
+    projection_widths = dict.fromkeys(states, width)
     moduli = ()
     if spec.guards or spec.guard_moduli:
         world, effects, projected, base_names, moduli_by_state = _guarded_projection(spec, axes, effects)
+        projection_widths = {name: width // math.prod(row) for name, row in moduli_by_state.items()}
         moduli = tuple(moduli_by_state[state])
         local = projected[state, tuple(decoded[axis] % modulus for axis, modulus in zip(axes, moduli, strict=True))]
     certificate = spec.base_certificate
@@ -235,17 +275,22 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
     elif not recheck_finite_outcomes(world, certificate):
         raise ValueError("the retained outcome certificate does not prove this base game")
     score, turns = certificate["outcomes"][certificate["class_by_state"][local]]
+    coordinates = tuple(decoded[axis] for axis in axes)
+    radices = tuple(spec.radices[axis] for axis in axes)
 
     def after_shift(target: str, transform: _CoordinateMap) -> dict[str, str]:
         ordinal_within = 0
-        for output, (axis, sign, shift) in zip(axes, transform, strict=True):
-            radix = spec.radices[output]
-            ordinal_within = ordinal_within * radix + (sign * decoded[axes[axis]] + shift) % radix
+        for coordinate, radix in zip(_apply_map(transform, coordinates, radices), radices, strict=True):
+            ordinal_within = ordinal_within * radix + coordinate
         return address_for(index_by_name[base_names[target]] * width + ordinal_within)
 
     choices = [{
         "action": action, "state": base_names[target], "address": after_shift(target, transform),
     } for action, (target, transform) in sorted(effects[local].items())]
+    outcome_counts = {-1: 0, 0: 0, 1: 0}
+    for projected_name, base_name in base_names.items():
+        outcome, _ = certificate["outcomes"][certificate["class_by_state"][projected_name]]
+        outcome_counts[outcome] += projection_widths[base_name]
     result = {
         "schema": "aura.finite_product_game.v1", "status": "proved", "scope_sha256": scope,
         "represented_positions": str(population), "positions_per_base_state": str(width),
@@ -253,6 +298,7 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
         "base_certificate_rechecked": spec.base_certificate is not None,
         "address": address_for(ordinal), "state": state,
         "coordinates": {axis: str(decoded[axis]) for axis in axes}, "outcome": score, "distance": turns,
+        "outcome_counts": {str(outcome): str(count) for outcome, count in outcome_counts.items()},
         "optimal_actions": certificate["optimal_actions_by_state"][local], "transitions": choices,
     }
     if moduli:
@@ -261,13 +307,19 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
         announced = {action for row in states.values() for action in row.transitions}
         if set(spec.program.steps) - announced:
             raise ValueError("the product program uses an undeclared action")
-        effect = _composed_shift(effects, tuple(spec.radices[axis] for axis in axes), local, spec.program)
+        effect = _composed_shift(effects, radices, local, spec.program)
         reading = {"steps": spec.program.steps, "repeat": str(spec.program.repeat), "available": effect is not None}
         if effect is not None:
             target, transform = effect
             reading.update(state=base_names[target], address=after_shift(target, transform),
-                           permutation={name: axes[axis] for name, (axis, _, _) in zip(axes, transform, strict=True)},
-                           signs={name: sign for name, (_, sign, _) in zip(axes, transform, strict=True)},
-                           translation={name: str(delta) for name, (_, _, delta) in zip(axes, transform, strict=True)})
+                           translation={name: str(delta) for name, (_, delta) in zip(axes, transform, strict=True)})
+            if (all(len(terms) == 1 and abs(terms[0][1]) == 1 for terms, _ in transform)
+                    and len({terms[0][0] for terms, _ in transform}) == len(axes)):
+                mapping = tuple(terms[0] for terms, _ in transform)
+                reading["permutation"] = {name: axes[axis] for name, (axis, _) in zip(axes, mapping, strict=True)}
+                reading["signs"] = {name: sign for name, (_, sign) in zip(axes, mapping, strict=True)}
+            else:
+                reading["linear_terms"] = {name: {axes[axis]: str(coefficient) for axis, coefficient in terms}
+                                            for name, (terms, _) in zip(axes, transform, strict=True)}
         result["program"] = reading
     return {**result, "receipt_sha256": canonical_request_hash(result)}

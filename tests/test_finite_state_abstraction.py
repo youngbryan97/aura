@@ -1267,3 +1267,32 @@ def test_product_keeps_only_the_residues_that_can_affect_future_choices():
     assert result["projection_moduli"] == {"x": 32, "y": 1}
     assert result["represented_positions"] == str(3 * 2**200)
     assert result["optimal_actions"] == ["try"]
+
+
+def test_product_uses_exact_affine_coupling_and_reduces_the_required_modulus():
+    from core.cognition.finite_product_game import FiniteProductGame, solve_finite_product
+
+    size = 2**100
+    steps = 10**40 + 1
+    raw = {
+        "world": {"start": "a", "states": {
+            "a": {"observation": "transport", "transitions": {"advance": "a", "finish": "z"}},
+            "z": {"observation": "done", "terminal": 1},
+        }},
+        "radices": {"x": size, "y": size},
+        "linear_terms": {"a": {"advance": {"y": {"x": 2, "y": 1}}}},
+        "guard_moduli": {"y": 4},
+        "guards": {"a": {"finish": {"y": [0]}}},
+        "ordinal": 7 * size + 2,
+        "program": {"steps": ["advance"], "repeat": steps},
+    }
+    spec = FiniteProductGame.model_validate(raw)
+    result = solve_finite_product(spec)
+    assert result["projection_moduli"] == {"x": 2, "y": 4}
+    assert result["examined_base_states"] == 9
+    assert result["optimal_actions"] == ["advance"] and result["distance"] == 2
+    assert result["outcome_counts"] == {"-1": "0", "0": str(5 * size**2 // 8), "1": str(11 * size**2 // 8)}
+    assert result["program"]["linear_terms"] == {"x": {"x": "1"}, "y": {"x": str(2 * steps % size), "y": "1"}}
+    assert result["program"]["address"]["numerator"] == str(7 * size + (14 * steps + 2) % size)
+    with pytest.raises(ValueError, match="source axis period"):
+        solve_finite_product(FiniteProductGame.model_validate({**raw, "radices": {"x": size // 4, "y": size}}))

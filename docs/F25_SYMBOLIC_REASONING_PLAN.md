@@ -3995,6 +3995,14 @@ moduli stay local to each phase. This avoids multiplying all coordinates
 into every projected state. A projection above the state budget remains
 unresolved.
 
+Affine moves can also scale a coordinate or mix several coordinates. The
+solver checks that each coefficient respects the periods of the input and
+output axes. A coefficient of two feeding an output guarded modulo four
+requires only parity of that input. One coupled experiment uses nine
+projected states to determine the outcomes of all \(2\times2^{200}\)
+addresses, including the exact population of each outcome. The same maps
+compose an affine move repeated \(10^{40}+1\) times into one exact map.
+
 The native `distinct placements` worker counts and reversibly addresses
 exclusive slots shared by groups of exchangeable items. It draws each
 group from the slots left by earlier groups and uses the exact binomial
