@@ -11039,6 +11039,17 @@ needs her 27B free (her app down, or her app's own influence trials).
     refused where she runs and let through in a test. With nothing kept there was no idea to offer her as an act. It is
     written in a scope now, and that is tested under the rule she runs by
     (`tests/test_what_she_keeps_is_kept_where_she_runs.py`). Open: an idea of hers tried live.
+  - 18 December, evening. An idea about a kind on her board can be tried now, by what the board shows after it
+    (core/agency/trying_on_her_board.py). A board has no library, so what her learner had seen there
+    is kept with the idea as it is kept, and once she has played and kept the board again, each thing the idea says
+    the kind could do is ranked against everything else any kind there could do and had not been shown, by whether
+    it has been shown since. Until then nothing is known, and a board kept in a time not to be read is not read. Her
+    starts from what she is doing all begin on her board, so most of what she imagines is now offered as a try. On
+    her one board, each of its 163 links hidden in turn (`tools/measure_her_imagining.py --boards`, seed 0):
+    remembered ideas came above the middle 87 times of 153, against 61 for as many links drawn at random (mean rank
+    0.540 against 0.516); ideas of it being otherwise came above it 115 times of 158 against 106, with the same mean
+    rank (0.517 against 0.515); and like it and put together made no idea there, since nothing elsewhere in what she holds has the shape of a kind
+    on the board, and no other part of her holds the board's kinds. Left: a trial seen live after a game.
 
 ## Live session 2026-09-07: what the runtime showed
 

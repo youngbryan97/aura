@@ -14,7 +14,12 @@ the seed.
 With ``--starts N``, each way of starting (``STARTS``) is measured instead: N sparks drawn by each, every way of
 imagining tried from each spark, and how many of the ideas held beyond chance and how many differed.
 
-    python tools/measure_her_imagining.py [--seed N] [--cases N] [--starts N] [--json PATH]
+With ``--boards``, her ideas about kinds on her boards are tried as the board tries them (``shown_since``): each thing a
+kind was seen to do is hidden in turn, as if the board had not yet shown it, each way imagines from that kind, and what
+it proposes is ranked against everything else any kind there could do and had not been shown. Beside each way, as many
+links drawn at random from what the board's kinds do, and the most common of those.
+
+    python tools/measure_her_imagining.py [--seed N] [--cases N] [--starts N | --boards] [--json PATH]
 """
 from __future__ import annotations
 
@@ -28,6 +33,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from core.agency import trying_on_her_board as on_her_board  # noqa: E402
 from core.agency import what_she_imagines as imagining  # noqa: E402
 
 
@@ -121,13 +127,64 @@ def measure_starts(seed: int, sparks: int) -> dict:
     return out
 
 
+def measure_boards(seed: int) -> dict:
+    holding = imagining.what_she_holds()
+    if holding is None:
+        raise SystemExit("what is not to be read could not be told: nothing was read")
+    held = holding.held
+    rng = random.Random(seed)
+    boards: dict[str, set] = collections.defaultdict(set)
+    for e in held.elements.values():
+        if e.part == "board":
+            boards[e.key.partition("/")[0]] |= {(e.key, rel, target) for rel, target in e.links}
+    ranks: dict[str, list[float]] = collections.defaultdict(list)
+    for _, seen in sorted(boards.items()):
+        ways = sorted({(rel, target) for _, rel, target in seen})
+        for hidden in sorted(seen):
+            name = ("board", hidden[0])
+            without = _without(held, name, hidden[1:])
+            spark = without.elements.get(name)
+            if spark is None:
+                continue
+            then = seen - {hidden}
+            for way, make in imagining.WAYS.items():
+                idea = make(spark, without, random.Random(rng.random()))
+                if idea is None or not idea.proposes:
+                    continue
+                size = len(idea.proposes)
+                guesses = {
+                    way: idea.proposes,
+                    f"at random, as many as {way}": set(rng.sample([w for w in ways if w not in spark.links],
+                                                                   min(size, len([w for w in ways if w not in spark.links])))),
+                    f"most common, as many as {way}": _most_common(without, spark, size),
+                }
+                for label, links in guesses.items():
+                    came = on_her_board.shown_since({(hidden[0], rel, target) for rel, target in links}, then, seen)
+                    if "rank" in came:
+                        ranks[label].append(came["rank"])
+    return {"seed": seed, "not read": holding.unread, "boards": len(boards),
+            "links": sum(len(seen) for seen in boards.values()),
+            "ranks": {label: {"tried": len(values), "mean rank": round(statistics.fmean(values), 3),
+                              "above the middle": sum(v > 0.5 for v in values)}
+                      for label, values in sorted(ranks.items())}}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--cases", type=int, default=None, help="at most this many cases from each part")
     parser.add_argument("--starts", type=int, default=None, help="measure each way of starting from this many sparks")
+    parser.add_argument("--boards", action="store_true", help="try her ideas about kinds on her boards as the board would")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
+    if args.boards:
+        result = measure_boards(args.seed)
+        if args.json:
+            args.json.write_text(json.dumps(result, indent=1, default=str) + "\n", encoding="utf-8")
+        print(f"boards: {result['boards']}, links: {result['links']}; not read: {sorted(result['not read'])}")
+        for label, row in result["ranks"].items():
+            print(f"{label:40s} {row}")
+        return 0
     if args.starts:
         result = measure_starts(args.seed, args.starts)
         if args.json:

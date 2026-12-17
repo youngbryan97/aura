@@ -36,10 +36,12 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import closing
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from core.agency import trying_on_her_board as on_her_board
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
 
@@ -765,6 +767,9 @@ def imagine(held: Held, imagined: Imagined, rng: random.Random, *, spark: Name |
             "drops": sorted(map(list, idea.drops)), "ways": [], "reached": []})
         kept["ways"] = sorted(set(kept["ways"]) | {way})
         kept["reached"].append(imagined.times)
+        trying = TRIED_IN.get(idea.spark[0])
+        if trying is not None and trying.then is not None and "then" not in kept:
+            kept["then"] = trying.then(held, idea.spark)
         if begun is not None:
             kept["began"] = sorted(set(kept.get("began", [])) | {begun})
         kept.update(holds=h, chance=c)
@@ -943,15 +948,22 @@ def can_be_tried_in_her_library(kept: Mapping[str, Any], times: tuple[tuple[floa
 
 @dataclass(frozen=True)
 class Trying:
-    """How a part of her tries an idea about one of its own things: whether it can, and the trial."""
+    """How a part of her tries an idea about one of its own things: whether it can, the trial, and, where the trial is
+    of what comes after, what the part held as the idea was kept."""
 
     can: Callable[[Mapping[str, Any], tuple[tuple[float, float], ...]], bool]
     run: Callable[[Mapping[str, Any], tuple[tuple[float, float], ...], float, random.Random], dict[str, Any]]
+    then: Callable[[Held, Name], dict[str, Any]] | None = None
 
 
 #: Each part of her that can try an idea about one of its own things. An idea from a part not here is offered only as
-#: more imagining.
-TRIED_IN: dict[str, Trying] = {"knowledge": Trying(can_be_tried_in_her_library, in_her_library)}
+#: more imagining. A board's idea waits on what the board shows after it. Started from what she is doing, all 300 sparks
+#: measured on 16 December 2026 were kinds on her board, and none of their ideas could be tried.
+TRIED_IN: dict[str, Trying] = {
+    "knowledge": Trying(can_be_tried_in_her_library, in_her_library),
+    "board": Trying(on_her_board.can_be_tried, partial(on_her_board.tried, read_board=_a_board),
+                    then=on_her_board.board_then),
+}
 
 
 def as_foreseen(imagined: Imagined) -> tuple[int, int]:
