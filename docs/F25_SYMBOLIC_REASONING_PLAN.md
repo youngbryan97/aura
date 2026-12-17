@@ -3940,6 +3940,20 @@ slots for three identical pieces. The corrected checker compares each
 piece with the lowest later identical slot and rechecked the original
 array without changing the solve.
 
+A separate 8×8 class, king and two rooks against king and knight,
+completed its five capture dependencies. Its memory watchdog stopped
+the full solve as available host memory dropped to the 8 GiB floor.
+The dependency arrays were retained with their rule identifiers and
+value hashes. The independent C checker accepted all 35,144,644 legal
+dependency placements and 461,178,416 moves, with zero missing or wrong
+recurrences. The main class remained open on that attempt.
+
+The solver now stores only the first-coordinate blocks needed by the
+checked geometric orbits during retrograde passes. It restores stable
+external addresses after solving. In a 6×6 replay the complete value
+array matched the earlier independent check byte for byte. The replay
+took 42.872 seconds at 373 MB peak process RSS with four workers.
+
 The full-space target includes all reachable positions under the full rules
 and all history distinctions that can change the result. A checked
 strategy must lift to legal moves in those positions. Exactness here
