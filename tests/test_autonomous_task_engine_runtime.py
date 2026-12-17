@@ -589,10 +589,14 @@ def test_native_chain_requires_the_requested_effect_and_source(goal):
 
 
 @pytest.mark.parametrize("limit", [2, 3])
-def test_native_chain_retains_serial_dependencies_and_never_truncates_the_goal(limit):
+@pytest.mark.parametrize("goal", [
+    "Search the web for tensile strength, save the result to strengths.tsv, and then remember the result.",
+    "Search the web for tensile strength. Save the result to strengths.tsv. Then remember the result.",
+    "Search the web for tensile strength and save the result to strengths.tsv, then remember the result.",
+])
+def test_native_chain_retains_serial_dependencies_and_never_truncates_the_goal(limit, goal):
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine.MAX_STEPS = limit
-    goal = "Search the web for tensile strength, save the result to strengths.tsv, and then remember the result."
 
     plan = engine._build_tool_chain_fallback_plan(goal, "ordered", None)
 

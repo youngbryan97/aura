@@ -27,7 +27,11 @@ class OperationClauses:
 
 
 def operation_clauses(said: str) -> OperationClauses | None:
-    """Expose complete conjuncts or the operand of one expressed prohibition."""
+    """Recover independently bound directives and explicit ordering."""
+    return _operation_clauses(said, recover_order=True)
+
+
+def _operation_clauses(said: str, *, recover_order: bool) -> OperationClauses | None:
     written = _written_in(said)
     plain, _ = _in_plain_words(said, written)
     document, ahead = _read_as_asked(plain)
@@ -43,8 +47,16 @@ def operation_clauses(said: str) -> OperationClauses | None:
         if denied or sentence_roots != requested:
             return None
         starts = [0, *(_back(written, sentence.start_char - ahead) for sentence in sentences[1:])]
-        parts = tuple(said[start:stop].strip() for start, stop in zip(starts, [*starts[1:], len(said)], strict=True))
-        return OperationClauses(parts) if all(parts) else None
+        parts = []
+        ordered_after = set()
+        for index, (sentence, start, stop) in enumerate(zip(sentences, starts, [*starts[1:], len(said)], strict=True)):
+            first = sentence[0]
+            if (index and first.lower_ == "then" and first.dep_ == "advmod" and first.head == sentence.root
+                    and first.i + 1 == sentence.root.i):
+                start = _back(written, sentence.root.idx - ahead)
+                ordered_after.add(index)
+            parts.append(said[start:stop].strip())
+        return OperationClauses(tuple(parts), ordered_after=frozenset(ordered_after)) if all(parts) else None
 
     sentence, = sentences
     root = sentence.root
@@ -55,6 +67,10 @@ def operation_clauses(said: str) -> OperationClauses | None:
         if any(word.dep_ == "neg" and word.i >= root.i for word in root.children):
             return None
         return OperationClauses((said[_back(written, root.idx - ahead):],), denied=True)
+    if recover_order and not denied and root.i in requested:
+        ordered = _read_explicit_sequence(said, document, written, ahead)
+        if ordered is not None:
+            return ordered
     if len(requested) < 2 or denied or root.i not in requested:
         return None
     acts = [document[position] for position in sorted(requested)]
@@ -87,6 +103,49 @@ def operation_clauses(said: str) -> OperationClauses | None:
     stops = [*(end for end, _ in boundaries), len(said)]
     parts = tuple(said[start:stop].strip().rstrip(",").rstrip() for start, stop in zip(starts, stops, strict=True))
     return OperationClauses(parts, ordered_after=frozenset(ordered_after))
+
+
+def _read_explicit_sequence(
+    said: str, document: Any, written: list[tuple[str, str, int, int]], ahead: int,
+) -> OperationClauses | None:
+    """Reparse full directive clauses around an unquoted comma and temporal connective."""
+    from core.language.typography import quotation_spans
+
+    boundaries = []
+    quotations = quotation_spans(said, include_unclosed=True)
+    for prior, marker, following in zip(document, document[1:], document[2:]):
+        if prior.text != "," or marker.lower_ != "then" or marker.dep_ != "advmod" or following.pos_ != "VERB":
+            continue
+        if prior.i and document[prior.i - 1].lemma_ == "and":
+            continue
+        left, middle, right = (_back(written, token.idx - ahead) for token in (prior, marker, following))
+        if left < 0 or any(start <= middle < stop for start, stop in quotations):
+            continue
+        boundaries.append((left, right))
+    if not boundaries or len(boundaries) > 7:
+        return None
+    parts: list[str] = []
+    ordered_after: set[int] = set()
+    for start, stop in zip([0, *(right for _, right in boundaries)], [*(left for left, _ in boundaries), len(said)], strict=True):
+        part = said[start:stop].strip()
+        if clauses := _operation_clauses(part, recover_order=False):
+            if clauses.denied:
+                return None
+            atoms = clauses.parts
+            ordered_after.update(len(parts) + index for index in clauses.ordered_after)
+        else:
+            literals = _written_in(part)
+            plain, _ = _in_plain_words(part, literals)
+            syntax, _ = _read_as_asked(plain)
+            if syntax is None or len(sentences := tuple(syntax.sents)) != 1:
+                return None
+            if denied_predicates(syntax) or requested_predicates(syntax) != {sentences[0].root.i}:
+                return None
+            atoms = (part,)
+        if parts:
+            ordered_after.add(len(parts))
+        parts.extend(atoms)
+    return OperationClauses(tuple(parts), ordered_after=frozenset(ordered_after))
 
 
 def question_boundary_after_operation(said: str) -> int | None:
