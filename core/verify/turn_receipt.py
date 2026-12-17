@@ -472,10 +472,12 @@ def record_floor_problem_outcome(*, kind: str, status: str, work: int | None = N
                                  subproofs: Sequence[tuple[str, str]] = ()) -> None:
     """Count the whole invocation and retain any separately checked obligation."""
     receipt = _CURRENT.get()
-    if receipt is None or kind not in (
-        "minimax", "regime", "transition", "observation", "symmetry", "transport", "divisibility",
-        "fixed_divisor", "lattice_path", "lattice_tiles",
-    ) or status not in ("proved", "refuted", "unresolved", "invalid", "unavailable"):
+    # The specialist has already checked the request discriminator against the
+    # Floor contract. Accept its bounded name as metadata without duplicating
+    # that contract here or depending on the engine this module records.
+    if (receipt is None or not isinstance(kind, str) or len(kind) > 64
+            or not kind.isascii() or not kind.isidentifier()
+            or status not in ("proved", "refuted", "unresolved", "invalid", "unavailable")):
         return
     with _RECENT_LOCK:
         if receipt.finished_at is not None:
