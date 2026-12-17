@@ -460,7 +460,9 @@ async def test_call_endpoint_prefers_generate_text_async_over_generate_for_dual_
 
 
 @pytest.mark.asyncio
-async def test_router_think_failsofts_when_client_returns_no_text():
+async def test_router_think_gives_nothing_when_client_returns_no_text():
+    """A person's reply that never came is no answer; the window shows the runtime's notice
+    (core/conversation/runtime_notice.py). Until 16 December 2026 it was a sentence in her voice."""
     router = HealthAwareLLMRouter()
     router.register(
         name="Cortex",
@@ -477,7 +479,7 @@ async def test_router_think_failsofts_when_client_returns_no_text():
         prefer_tier="primary",
     )
 
-    assert result == "I lost the reply lane for a moment. Ask that again and I'll answer cleanly."
+    assert result is None
 
 
 @pytest.mark.asyncio
@@ -678,7 +680,7 @@ async def test_router_does_not_recover_to_a_removed_remote_provider():
         origin="user",
     )
 
-    assert result == "I lost the reply lane for a moment. Ask that again and I'll answer cleanly."
+    assert result is None
 
 
 def test_missing_origin_defaults_to_background_when_purpose_is_not_user_facing():

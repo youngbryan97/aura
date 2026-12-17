@@ -305,14 +305,11 @@ def _declared_footprint_gb(model_path: str) -> float:
         return 0.0
 
 
-#: What a person waiting for a reply is told where nothing can answer, with the result saying that it is not an answer.
-NOTHING_CAN_ANSWER = "My primary neural links are currently offline. I'm operating on core reflexes."
-
-
 class ReflexClient:
     """What is registered as a model where there is none: it gives no answer.
 
-    It gave ``NOTHING_CAN_ANSWER`` as one until 30 November 2026, to whatever her code asked. Until 16 December its
+    It gave "My primary neural links are currently offline. I'm operating on core reflexes." as one until 30 November
+    2026, to whatever her code asked, and to a waiting person until 16 December. Until 16 December its
     stream gave "My cognitive pathways are stalled. Re-establishing primary links...", and a tool loop nothing called
     was given a paragraph in her voice; it streams nothing now."""
     async def think(self, prompt: str, **kwargs) -> str:
@@ -1141,16 +1138,15 @@ class AutonomousCognitiveEngine:
                 severity="degraded",
                 extra={"request": request.ref},
             )
-            reflex_text = "" if request.is_background else NOTHING_CAN_ANSWER
             # CP126 a5b9aa03: the user-facing dictionary carried the exception
             # class AND message. Provider errors routinely contain endpoint
             # names, filesystem paths, request identifiers and API detail. The
             # stable code is public; the detail stays in the log and the
             # degradation record.
+            # Nothing answered, so the content is empty. A waiting person is shown the runtime's notice
+            # (core/conversation/runtime_notice.py), never a sentence put in her mouth.
             return {
-                "content": reflex_text,
-                # A canned emergency string is not a reasoned answer, and
-                # saying so is a measurement, not a guess.
+                "content": "",
                 "confidence": 0.1,
                 "status": "reflex",
                 "route": "reflex",

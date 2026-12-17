@@ -13,7 +13,7 @@ import pytest
 
 from core.brain import llm_health_router as module
 from core.brain.generation_provenance import generation_metadata_of
-from core.brain.llm_health_router import UNANSWERED, HealthAwareLLMRouter
+from core.brain.llm_health_router import HealthAwareLLMRouter
 from core.skills.desktop_task import _is_still_coming_up
 
 pytestmark = pytest.mark.unit
@@ -59,8 +59,22 @@ def test_something_asked_for_in_a_persons_turn_to_be_read_by_code_is_not_a_reply
 
 
 @pytest.mark.parametrize("way", ["generate", "think"])
-def test_a_person_waiting_for_a_reply_is_still_told(way) -> None:
-    assert _asked(way, NOTHING[0], A_PERSON) == UNANSWERED
+@pytest.mark.parametrize("came", NOTHING)
+def test_a_person_waiting_for_a_reply_is_given_no_words_for_her(way, came) -> None:
+    """Until 16 December 2026 they were told "I lost the reply lane for a moment. Ask that again and I'll answer
+    cleanly.", as her reply, in her voice and kept as hers."""
+    assert not str(_asked(way, came, A_PERSON) or "").strip()
+
+
+def test_the_window_shows_the_runtimes_notice_where_nothing_came_back() -> None:
+    from core.conversation.runtime_notice import RUNTIME, no_reply_fields
+    from interface.routes.chat_reply_assessment import _looks_semantically_glitched
+
+    came = _asked("generate", NOTHING[0], A_PERSON)
+    assert generation_metadata_of(came)["string_surface_fallback"] is True
+    assert _looks_semantically_glitched("Is this so?", came) == (True, "empty_reply")
+    shown = no_reply_fields("No reply formed for this message. Send it again to retry.")
+    assert (shown["response"], shown["said_by"]) == ("", RUNTIME) and shown["notice"]
 
 
 @pytest.mark.parametrize("way", ["generate", "think"])
@@ -92,11 +106,13 @@ def test_her_router_has_no_error_in_words_to_give() -> None:
 
 
 def test_what_stands_in_for_her_model_gives_no_answer() -> None:
-    from core.brain.llm.autonomous_brain_integration import NOTHING_CAN_ANSWER, ReflexClient
+    from core.brain.llm import autonomous_brain_integration
+    from core.brain.llm.autonomous_brain_integration import ReflexClient
     from core.kernel.organ_fallbacks import FallbackLLM
     from core.providers.cognitive_provider import ProxyLLMRouter
 
     for stand_in in (FallbackLLM(), ProxyLLMRouter(), ReflexClient()):
         assert asyncio.run(stand_in.think("Are you drifting? Say DRIFTING or not.")) == ""
     assert asyncio.run(ProxyLLMRouter().generate("x")) == ""
-    assert NOTHING_CAN_ANSWER
+    assert not hasattr(autonomous_brain_integration, "NOTHING_CAN_ANSWER")
+    assert not hasattr(module, "UNANSWERED")

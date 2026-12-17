@@ -500,36 +500,6 @@ def desktop_background_endpoint_deferral_reasons(
     return reasons
 
 
-def _a_turn_of_hers(kwargs: dict) -> bool:
-    """Whether the generation is for a turn of hers (a remark while she watches), where nobody asked anything.
-
-    "I lost the reply lane for a moment. Ask that again and I'll answer cleanly." is said to a person whose question
-    went unanswered. LIVE 7 November 2026, dress rehearsal: her lane gave no text for a remark at 1:52 of a video, and
-    that sentence was said as her remark. A turn of hers with nothing to say says nothing
-    (core/conversation/session_scope.py)."""
-    from core.conversation.session_scope import is_her_own_turn
-
-    return bool((kwargs or {}).get("her_own_turn")) or is_her_own_turn()
-
-#: What a person who asked is told where nothing came back. It is for them, and is never what her model answered.
-UNANSWERED = "I lost the reply lane for a moment. Ask that again and I'll answer cleanly."
-
-
-def _is_a_reply_to_somebody(kwargs: Mapping[str, Any] | None) -> bool:
-    """Whether what is asked for is the reply to a person, as against something her code asks her model for.
-
-    Until 30 November 2026 anything asked for in the foreground could come back as that sentence, or as "ROUTER_ERROR:
-    ..." from ``generate``. Code that reads an answer for a word, a number or data read that as her model's answer. One
-    such sentence was the body of a document."""
-    held = kwargs or {}
-    if _a_turn_of_hers(dict(held)) or any(
-        held.get(one) for one in ("internal_inference", "_non_chat_inference", "schema", "output_shape", "choose_from")
-    ):
-        return False
-    return bool(HealthAwareLLMRouter._is_user_facing_origin(str(held.get("origin") or ""))
-                or str(held.get("purpose") or "").strip().lower() in _USER_FACING_PURPOSES)
-
-
 class _DeepLaneUnavailable(RuntimeError):
     """This host cannot admit the deep solver, so no lane is built for it."""
 
@@ -1768,8 +1738,9 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
         Try each endpoint in order. Return first valid response as a string.
         Falls back to local if all remote endpoints fail.
 
-        Where nothing answered it is "", with how it ended carried on it (core/brain/generation_provenance.py). Only a
-        person waiting for a reply is told so in words (``UNANSWERED``).
+        Where nothing answered it is "", with how it ended carried on it (core/brain/generation_provenance.py). A person
+        waiting for a reply is shown the runtime's notice by the window, never words put in her mouth
+        (core/conversation/runtime_notice.py).
         """
         if (not prompt) and "messages" in kwargs:
             prompt, inferred_system_prompt = self._coerce_prompt_from_messages(kwargs.get("messages", []))
@@ -1825,10 +1796,6 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
             # not model output — get_last_generation_metadata() carries the flag.
             res["string_surface_fallback"] = True
             self._publish_generation_metadata(res)
-            if str(error or "").strip() == "client_returned_no_text" and _is_a_reply_to_somebody(
-                {**kwargs, "schema": schema}
-            ):
-                return UNANSWERED
             return attributed_text("", res)
         
         return text
@@ -2295,9 +2262,8 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
         # "got multiple values for keyword argument '_non_chat_inference'".
         # LIVE 27 Sep, every page decision of a personality test failed that
         # way, and a bare fallback with no shape wrote prose in its place.
-        # The caller's word is kept for what follows: a failed generation it
-        # asked for comes back empty, not as the canned reply-lane line.
-        caller_non_chat = bool(kwargs.pop("_non_chat_inference", False))
+        # A failed generation comes back empty for every caller.
+        kwargs.pop("_non_chat_inference", None)
         if not prompt and "messages" in kwargs:
             prompt, inferred_system_prompt = self._coerce_prompt_from_messages(kwargs.get("messages", []))
             if not system_prompt and inferred_system_prompt:
@@ -2333,29 +2299,8 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
                             reason=deferral_reason,
                         )
             text = result.get("text", "") if isinstance(result, dict) else str(result)
-            strict_answer_request = "<answer>" in str(prompt or "").lower() or "<answer>" in str(
-                system_prompt or ""
-            ).lower()
             # GUARD: Never call .strip() on None
-            if text is None:
-                if (
-                    isinstance(result, dict)
-                    and str(result.get("error", "") or "").strip() == "client_returned_no_text"
-                    and not self._is_background_request(
-                        origin=str(kwargs.get("origin", "") or "").lower(),
-                        purpose=str(kwargs.get("purpose", "") or "").lower(),
-                        explicit_background=bool(kwargs.get("is_background", False)),
-                        explicit_foreground=bool(kwargs.get("foreground_request", False))
-                        or bool(kwargs.get("health_probe", False)),
-                    )
-                ):
-                    if strict_answer_request or caller_non_chat or not _is_a_reply_to_somebody(
-                        {**kwargs, "schema": schema}
-                    ):
-                        return None
-                    return UNANSWERED
-                return None
-            stripped = text.strip()
+            stripped = text.strip() if text is not None else ""
             if stripped:
                 metadata = (
                     result
@@ -2363,22 +2308,6 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
                     else self.get_last_generation_metadata()
                 )
                 return attributed_text(stripped, metadata)
-            if (
-                isinstance(result, dict)
-                and str(result.get("error", "") or "").strip() == "client_returned_no_text"
-                and not self._is_background_request(
-                    origin=str(kwargs.get("origin", "") or "").lower(),
-                    purpose=str(kwargs.get("purpose", "") or "").lower(),
-                    explicit_background=bool(kwargs.get("is_background", False)),
-                    explicit_foreground=bool(kwargs.get("foreground_request", False))
-                    or bool(kwargs.get("health_probe", False)),
-                )
-            ):
-                if strict_answer_request or caller_non_chat or not _is_a_reply_to_somebody(
-                    {**kwargs, "schema": schema}
-                ):
-                    return None
-                return UNANSWERED
             # [STABILITY v55] Don't mask failures with robot responses.
             # Return None so the caller can retry or fallback properly.
             return None

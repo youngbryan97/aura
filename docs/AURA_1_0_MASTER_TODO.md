@@ -7891,6 +7891,12 @@ needs her 27B free (her app down, or her app's own influence trials).
     wrote set first-person lines when it did not answer; nothing registered it, and four modules that looked it up would
     have written lines such as "I checked the constitution before acting" for her. The layer, those lookups and their
     lines are gone.
+  - 16 December, evening: the last two sentences her runtime gave a waiting person as her reply are gone. Her router
+    said "I lost the reply lane for a moment. Ask that again and I'll answer cleanly." where her model gave no text, and
+    her brain said "My primary neural links are currently offline. I'm operating on core reflexes." where every route
+    failed. Both now give no answer, with how it ended carried on it, and the window shows the runtime's notice of 18
+    November. The chat route's reply check already refused the first as runtime boilerplate; it took the second for a
+    reply. Neither was said in her logs of 6 to 16 December.
 - [ ] F07 Digital organism. Repair by selection has fitness and heredity (best
   parent, child patch, lineage). Left: variants of her that reproduce, inherit
   and are selected over generations, with fitness measured. Lane: no, for the

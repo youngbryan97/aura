@@ -128,13 +128,10 @@ def test_a_turn_of_hers_falls_to_no_other_model_and_no_second_run():
     assert 'record_response_path("her_own_turn_unsaid"' in loop
 
 
-def test_the_router_has_no_sentence_about_its_lane_for_her():
-    from core.brain.llm_health_router import _a_turn_of_hers
+def test_the_router_has_no_sentence_about_its_lane_for_anyone():
+    from core.brain import llm_health_router
 
-    assert not _a_turn_of_hers({})
-    assert _a_turn_of_hers({"her_own_turn": True})
-    with her_own_turn_scope():
-        assert _a_turn_of_hers({})
+    assert not hasattr(llm_health_router, "UNANSWERED")
 
 
 def test_machinery_is_not_said_or_kept_as_said(monkeypatch):
