@@ -479,12 +479,10 @@ def _endings_held(engine: Any, family: Family, endings: dict | None) -> str:
     handing them over the first time; "" where there are none or the build cannot hold them."""
     if not endings or not hasattr(engine, "hold_endings"):
         return ""
-    from core.agency.what_a_small_ending_comes_to import rules_of_the_ending
+    from core.agency.what_a_small_ending_comes_to import _stands
 
     # Only an ending wholly worked out: one past its cap holds neither for what it never listed.
-    valid = {pieces: ending for pieces, ending in endings.items()
-             if ending.rows == family.rows and ending.columns == family.columns and getattr(ending, "complete", False)
-             and ending.rules == rules_of_the_ending(family, pieces)}
+    valid = {pieces: ending for pieces, ending in endings.items() if _stands(ending, family) is not None}
     if not valid:
         return ""
     import hashlib

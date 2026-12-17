@@ -758,10 +758,10 @@ def _work_out_an_ending(name: str, written: tuple[int, int]) -> int:
     for its kinds (core/agency/what_a_small_ending_comes_to.py): the first of those worth working out that she has not
     worked out under those rules. How many were worked out. Blocks; run it in a thread."""
     from core.agency.what_a_small_ending_comes_to import (
+        _stands,
         an_ending_worked_out,
         endings_as_bytes,
         endings_worth_working_out,
-        rules_of_the_ending,
     )
     from core.runtime.what_she_learned import remember_beside
     from core.skills.screen_pursuit_board_of_pieces import _ENDINGS
@@ -779,13 +779,12 @@ def _work_out_an_ending(name: str, written: tuple[int, int]) -> int:
             kept.pop("endings_pending_save", None)
 
     for pieces in endings_worth_working_out(rules):
-        held = endings.get(pieces)
-        if held is not None and held.complete and held.rules == rules_of_the_ending(family, pieces):
+        if _stands(endings.get(pieces), family) is not None:
             continue
         began = time.monotonic()
         budget = float(_HELD.get("round_s") or 120.0)
         before = dict(endings)
-        ending = an_ending_worked_out(family, pieces, seconds=budget, held=endings)
+        ending = an_ending_worked_out(family, pieces, seconds=budget, held=endings, compact=True)
         changed = any(saved.complete and saved is not before.get(material) for material, saved in endings.items())
         if changed:
             kept["endings_pending_save"] = True

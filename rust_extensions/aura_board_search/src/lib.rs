@@ -1108,6 +1108,16 @@ struct EndingHeld {
     pieces: Vec<(usize, usize)>,
     squares: usize,
     values: Arc<Vec<i16>>,
+    compact_index: Option<Arc<CompactEndingIndex>>,
+}
+
+fn lookup_ending_value(values: &[i16], layout: Option<&CompactEndingIndex>, address: usize) -> Option<i16> {
+    if let Some(index) = layout {
+        let value = i16::from_le(*values.get(index.locate(address)?)?);
+        (value != NEVER_LISTED).then(|| if address % 2 == 1 { -value } else { value })
+    } else {
+        values.get(address).copied().map(i16::from_le)
+    }
 }
 
 static ENDINGS: OnceLock<Mutex<HashMap<String, Arc<Vec<EndingHeld>>>>> = OnceLock::new();
@@ -4042,7 +4052,7 @@ impl<'a> Searcher<'a> {
                 }
                 i += alike;
             }
-            let v = i16::from_le(*e.values.get(index * 2 + self.b.turn)?);
+            let v = lookup_ending_value(&e.values, e.compact_index.as_deref(), index * 2 + self.b.turn)?;
             if v == 0 {
                 return Some(0);
             }
@@ -6132,19 +6142,22 @@ fn hold_endings(
             kinds.push((side, k));
         }
         let data = bytes.bind(py);
-        let values = if let Ok(native) = data.extract::<PyRef<'_, EndingValueBuffer>>() {
-            Arc::clone(&native.values)
+        let (values, compact_index) = if let Ok(native) = data.extract::<PyRef<'_, EndingValueBuffer>>() {
+            if native.compact_index.is_some() && (native.description != description || native.kinds != kinds) {
+                return Err(PyValueError::new_err("the compact ending belongs to a different rule scope"));
+            }
+            (Arc::clone(&native.values), native.compact_index.clone())
         } else {
             let raw = data.downcast::<PyBytes>()?.as_bytes();
             if raw.len() % 2 != 0 {
                 return Err(PyValueError::new_err("an ending value needs two bytes"));
             }
-            Arc::new(raw.chunks_exact(2).map(|b| i16::from_ne_bytes([b[0], b[1]])).collect())
+            (Arc::new(raw.chunks_exact(2).map(|b| i16::from_ne_bytes([b[0], b[1]])).collect()), None)
         };
-        if values.len() != slots {
+        if compact_index.is_none() && values.len() != slots {
             return Err(PyValueError::new_err("ending values do not cover the supplied material and board"));
         }
-        held.push(EndingHeld { pieces: kinds, squares, values });
+        held.push(EndingHeld { pieces: kinds, squares, values, compact_index });
     }
     let n = held.len();
     ENDINGS.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap().insert(key.to_string(), Arc::new(held));
@@ -6581,7 +6594,7 @@ fn held_value(g: &Game, b: &Board) -> Option<i16> {
                 }
                 at += alike;
             }
-            return ending.values.get(index * 2 + b.turn).copied().map(i16::from_le);
+            return lookup_ending_value(&ending.values, ending.compact_index.as_deref(), index * 2 + b.turn);
         }
         return None;
     }
@@ -6620,7 +6633,7 @@ fn held_value(g: &Game, b: &Board) -> Option<i16> {
             }
             i += alike;
         }
-        return e.values.get(index * 2 + b.turn).copied().map(i16::from_le);
+        return lookup_ending_value(&e.values, e.compact_index.as_deref(), index * 2 + b.turn);
     }
     None
 }
@@ -6629,11 +6642,79 @@ struct WorkedBack {
     /// Per situation, from the first side's view: above nought won in that many plies less one, below lost, nought
     /// neither (or never listed).
     values: Vec<i16>,
+    compact_index: Option<CompactEndingIndex>,
     listed: usize,
     passes: u32,
     complete: bool,
     /// Acts into an ending that was not held: what they lead to is open, so the situations they leave are never lost.
     missing: usize,
+}
+
+struct CompactEndingIndex {
+    squares: usize,
+    pieces: usize,
+    span: usize,
+    prefixes: Vec<Option<usize>>,
+    run_end: [usize; PIECES_AT_MOST],
+    frames: Vec<Vec<usize>>,
+}
+
+impl CompactEndingIndex {
+    fn new(squares: usize, pieces: usize, run_end: [usize; PIECES_AT_MOST], images: &[Image]) -> Self {
+        let span = 2 * squares.pow((pieces - 1) as u32);
+        let frames: Vec<_> = images.iter().filter(|image| image.sides.is_none()).map(|image| image.to.clone()).collect();
+        let mut blocks = 0;
+        let prefixes = (0..squares).map(|first| {
+            (!frames.iter().any(|frame| frame[first] < first)).then(|| {
+                let offset = blocks * span;
+                blocks += 1;
+                offset
+            })
+        }).collect();
+        Self { squares, pieces, span, prefixes, run_end, frames }
+    }
+
+    fn stored_slots(&self) -> usize {
+        self.prefixes.iter().flatten().count() * self.span
+    }
+
+    fn locate(&self, address: usize) -> Option<usize> {
+        let first = address / self.span;
+        if let Some(block) = *self.prefixes.get(first)? {
+            return Some(block + address % self.span);
+        }
+        let mut square = [0; PIECES_AT_MOST];
+        let mut address_placement = address / 2;
+        for at in square[..self.pieces].iter_mut().rev() {
+            *at = address_placement % self.squares;
+            address_placement /= self.squares;
+        }
+        let mut piece = 0;
+        while piece < self.pieces {
+            let end = self.run_end[piece];
+            if square[piece..end].windows(2).any(|pair| pair[0] >= pair[1]) {
+                return None;
+            }
+            piece = end;
+        }
+        let mut image = [0; PIECES_AT_MOST];
+        for frame in &self.frames {
+            for (target, &source) in image[..self.pieces].iter_mut().zip(&square[..self.pieces]) {
+                *target = frame[source];
+            }
+            let mut piece = 0;
+            while piece < self.pieces {
+                let end = self.run_end[piece];
+                image[piece..end].sort_unstable();
+                piece = end;
+            }
+            if let Some(block) = self.prefixes[image[0]] {
+                return Some(image[1..self.pieces].iter().fold(0, |index, &slot| index * self.squares + slot) * 2
+                    + block + address % 2);
+            }
+        }
+        None
+    }
 }
 
 #[derive(Default)]
@@ -6800,7 +6881,7 @@ fn unmoved_home_row(g: &Game, side: usize, kind: usize) -> Option<i32> {
         .map(|&(_, _, row)| row)
 }
 
-fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize) -> WorkedBack {
+fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize, compact: bool) -> WorkedBack {
     let started = Instant::now();
     let n = kinds.len();
     let squares = (g.rows * g.cols) as usize;
@@ -6810,7 +6891,7 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
             && g.kinds[kind].steps.iter().any(|step| step.takes_in_passing)))
     {
         // These placements alone cannot address all immediate successors.
-        return WorkedBack { values: vec![], listed: 0, passes: 0, complete: false, missing: 1 };
+        return WorkedBack { values: vec![], compact_index: None, listed: 0, passes: 0, complete: false, missing: 1 };
     }
     // Pieces alike lie next to each other, their squares rising: where each one's run begins and ends.
     let mut run_start = [0usize; PIECES_AT_MOST];
@@ -6894,21 +6975,13 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
     // group. If it takes its first square below this one, the first
     // sorted square of that image is at least as early. Skip the entire
     // address prefix, including every choice of the remaining pieces.
-    let first_allowed: Vec<bool> = (0..squares).map(|first| {
-        !images.iter().any(|look| look.sides.is_none() && look.to[first] < first)
-    }).collect();
+    let layout = CompactEndingIndex::new(squares, n, run_end, &images);
+    let first_allowed: Vec<_> = layout.prefixes.iter().map(Option::is_some).collect();
     // Keep the suffix blocks of admitted prefixes during the solve. A lookup
     // outside those blocks uses an equivalent occupied placement.
-    let span = room / squares;
-    let mut stored_first = Vec::new();
-    let prefix_index: Vec<_> = first_allowed.iter().enumerate().map(|(first, &allowed)| {
-        allowed.then(|| {
-            let position = stored_first.len() * span;
-            stored_first.push(first);
-            position
-        })
-    }).collect();
-    let stored = |raw: usize| prefix_index[raw / span].map(|start| start + raw % span);
+    let span = layout.span;
+    let stored_first: Vec<_> = (0..squares).filter(|&first| first_allowed[first]).collect();
+    let stored = |raw: usize| layout.prefixes[raw / span].map(|start| start + raw % span);
     let raw = |slot: usize| stored_first[slot / span] * span + slot % span;
     let first_frame: Vec<_> = (0..squares).map(|first| images.iter()
         .filter(|look| look.sides.is_none() && first_allowed[look.to[first]])
@@ -6921,7 +6994,7 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
     // Values are from the side to move's view while working. The magnitude
     // records the proving pass. An open position and a terminal draw both
     // prevent a forced loss, so they can share zero.
-    let mut value = vec![NEVER_LISTED; stored_first.len() * span];
+    let mut value = vec![NEVER_LISTED; layout.stored_slots()];
     let mut open = vec![0u64; value.len().div_ceil(64)];
     let placements = PlacementRows {
         group_start: &run_start[..n],
@@ -7113,7 +7186,11 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
         }
     }
     if !complete || missing != 0 {
-        return WorkedBack { values: vec![], listed, passes: pass as u32, complete: false, missing };
+        return WorkedBack { values: vec![], compact_index: None, listed, passes: pass as u32, complete: false, missing };
+    }
+    if compact {
+        return WorkedBack { values: value, compact_index: Some(layout), listed, passes: pass as u32,
+                            complete, missing };
     }
     // Export the original stable address layout only after all passes settle.
     // A position absent from the proof and a drawn position are both zero in that layout.
@@ -7126,7 +7203,8 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
         for (prefix, chunk) in stored_first.into_iter().zip(value.chunks(span)) {
             for (suffix, &v) in chunk.iter().enumerate() {
                 if suffix % 65_536 == 0 && started.elapsed().as_secs_f64() > seconds {
-                    return WorkedBack { values: vec![], listed, passes: pass as u32, complete: false, missing };
+                    return WorkedBack { values: vec![], compact_index: None, listed, passes: pass as u32,
+                                        complete: false, missing };
                 }
                 if v == NEVER_LISTED || v == 0 {
                     continue;
@@ -7140,16 +7218,44 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
         }
         value = output;
     }
-    WorkedBack { values: value, listed, passes: pass as u32, complete, missing }
+    WorkedBack { values: value, compact_index: None, listed, passes: pass as u32, complete, missing }
 }
 
 #[pyclass(frozen)]
 struct EndingValueBuffer {
     values: Arc<Vec<i16>>,
+    compact_index: Option<Arc<CompactEndingIndex>>,
+    description: String,
+    kinds: Vec<(usize, usize)>,
 }
 
 #[pymethods]
 impl EndingValueBuffer {
+    #[getter]
+    fn compact(&self) -> bool {
+        self.compact_index.is_some()
+    }
+
+    fn compact_rules(&self) -> Option<&str> {
+        self.compact_index.as_ref().map(|_| self.description.as_str())
+    }
+
+    fn value_at(&self, address: usize) -> Option<i16> {
+        lookup_ending_value(&self.values, self.compact_index.as_deref(), address)
+    }
+
+    /// Read a bounded piece of the stable dense projection for an old reference checker.
+    fn dense_range(&self, py: Python<'_>, start: usize, stop: usize) -> PyResult<PyObject> {
+        let room = self.compact_index.as_ref().map_or(self.values.len(), |layout| layout.squares * layout.span);
+        if stop < start || stop > room || stop - start > 524_288 {
+            return Err(PyValueError::new_err("a dense range must be inside the ending and contain at most 524288 slots"));
+        }
+        let result: Vec<u8> = py.allow_threads(|| (start..stop).flat_map(|address| {
+            self.value_at(address).unwrap_or(0).to_le_bytes()
+        }).collect());
+        Ok(PyBytes::new_bound(py, &result).into_any().unbind())
+    }
+
     unsafe fn __getbuffer__(slf: Bound<'_, Self>, view: *mut ffi::Py_buffer, flags: std::os::raw::c_int)
                            -> PyResult<()> {
         let values = &slf.get().values;
@@ -7167,6 +7273,51 @@ impl EndingValueBuffer {
     }
 }
 
+fn ending_scope(description: &str, pieces: Vec<(usize, String)>) -> PyResult<(Game, Vec<(usize, usize)>)> {
+    let f: FamilyD = serde_json::from_str(description).map_err(|e| PyValueError::new_err(format!("description: {e}")))?;
+    let squares = usize::try_from(f.rows).ok().and_then(|rows| {
+        usize::try_from(f.columns).ok().and_then(|cols| rows.checked_mul(cols))
+    }).filter(|&size| size > 0).ok_or_else(|| PyValueError::new_err("ending dimensions must be positive"))?;
+    if pieces.is_empty() || pieces.len() > PIECES_AT_MOST || squares.checked_pow(pieces.len() as u32)
+        .is_none_or(|room| room > (1usize << 31)) {
+        return Err(PyValueError::new_err("too many situations to list"));
+    }
+    let mut kinds = Vec::with_capacity(pieces.len());
+    for (side, letter) in pieces {
+        if side > 1 {
+            return Err(PyValueError::new_err("a piece must belong to a side of the board"));
+        }
+        let kind = f.kinds.iter().position(|row| row.letter == letter)
+            .ok_or_else(|| PyValueError::new_err(format!("unknown kind {letter}")))?;
+        kinds.push((side, kind));
+    }
+    let g = Game::new(&f, &WeightsD::default()).map_err(PyValueError::new_err)?;
+    Ok((g, kinds))
+}
+
+#[pyfunction]
+fn restore_compact_ending(
+    description: &str, pieces: Vec<(usize, String)>, raw: &Bound<'_, PyBytes>,
+) -> PyResult<EndingValueBuffer> {
+    let (g, kinds) = ending_scope(description, pieces)?;
+    let n = kinds.len();
+    let mut run_end = [0; PIECES_AT_MOST];
+    for i in (0..n).rev() {
+        run_end[i] = if i + 1 < n && kinds[i] == kinds[i + 1] { run_end[i + 1] } else { i + 1 };
+    }
+    let index = CompactEndingIndex::new((g.rows * g.cols) as usize, n, run_end, &images_of(&g, &kinds));
+    let data = raw.as_bytes();
+    if data.len() != index.stored_slots() * 2 {
+        return Err(PyValueError::new_err("the compact ending body has the wrong size"));
+    }
+    Ok(EndingValueBuffer {
+        values: Arc::new(data.chunks_exact(2).map(|pair| i16::from_ne_bytes([pair[0], pair[1]])).collect()),
+        compact_index: Some(Arc::new(index)),
+        description: description.to_owned(),
+        kinds,
+    })
+}
+
 /// Every placement of ``pieces`` (side, kind letter, in the order its situations are named by) on the family's board,
 /// with either side to move, worked out back from the ends: as little-endian 16-bit numbers, one a situation numbered
 /// placement times two plus the side to move, above nought won for the first side in that many plies less one, below
@@ -7174,30 +7325,17 @@ impl EndingValueBuffer {
 /// under ``endings``. With what was listed, how many passes it took, whether it finished within ``seconds``, and how
 /// many acts led into an ending not held. Incomplete results have an empty value array.
 /// With copy_values disabled, the immutable value buffer transfers to Python without copying.
+/// With compact enabled, that buffer keeps the admitted blocks. Read legacy addresses through
+/// value_at or dense_range. Only compact reads distinguish a draw from an unlisted address.
 #[pyfunction]
-#[pyo3(signature = (description, pieces, endings="", seconds=3600.0, workers=1, copy_values=true))]
+#[pyo3(signature = (description, pieces, endings="", seconds=3600.0, workers=1, copy_values=true, compact=false))]
 fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String)>, endings: &str, seconds: f64,
-                   workers: usize, copy_values: bool)
+                   workers: usize, copy_values: bool, compact: bool)
                    -> PyResult<(PyObject, usize, u32, bool, usize)> {
-    let f: FamilyD = serde_json::from_str(description).map_err(|e| PyValueError::new_err(format!("description: {e}")))?;
-    let mut g = Game::new(&f, &WeightsD::default()).map_err(PyValueError::new_err)?;
+    let (mut g, kinds) = ending_scope(description, pieces)?;
     if !endings.is_empty() {
         g.endings = ENDINGS.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap().get(endings).cloned();
         g.endings_most = g.endings.as_ref().map_or(0, |e| e.iter().map(|x| x.pieces.len()).max().unwrap_or(0));
-    }
-    let mut kinds = Vec::new();
-    for (side, letter) in pieces {
-        if side > 1 {
-            return Err(PyValueError::new_err("a piece must belong to a side of the board"));
-        }
-        let k = f.kinds.iter().position(|k| k.letter == letter)
-            .ok_or_else(|| PyValueError::new_err(format!("unknown kind {letter}")))?;
-        kinds.push((side, k));
-    }
-    let squares = (g.rows * g.cols) as usize;
-    if kinds.is_empty() || kinds.len() > PIECES_AT_MOST || squares.checked_pow(kinds.len() as u32)
-        .map_or(true, |room| room > (1usize << 31)) {
-        return Err(PyValueError::new_err("too many situations to list"));
     }
     if !seconds.is_finite() || seconds < 0.0 {
         return Err(PyValueError::new_err("the ending needs a finite nonnegative time budget"));
@@ -7205,10 +7343,13 @@ fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String
     if !(1..=8).contains(&workers) {
         return Err(PyValueError::new_err("an ending may use between one and eight workers"));
     }
+    if compact && copy_values {
+        return Err(PyValueError::new_err("compact values need their indexed native buffer"));
+    }
     if seconds == 0.0 {
         return Ok((PyBytes::new_bound(py, &[]).into_any().unbind(), 0, 0, false, 0));
     }
-    let mut worked = py.allow_threads(|| worked_back(&g, &kinds, seconds, workers));
+    let mut worked = py.allow_threads(|| worked_back(&g, &kinds, seconds, workers, compact));
     let payload = if copy_values {
         PyBytes::new_bound_with(py, 2 * worked.values.len(), |buffer| {
             for (row, value) in buffer.chunks_exact_mut(2).zip(worked.values) {
@@ -7222,7 +7363,12 @@ fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String
                 *value = value.to_le();
             }
         }
-        Py::new(py, EndingValueBuffer { values: Arc::new(worked.values) })?.into_any()
+        Py::new(py, EndingValueBuffer {
+            values: Arc::new(worked.values),
+            description: if compact { description.to_owned() } else { String::new() },
+            kinds: if compact { kinds } else { vec![] },
+            compact_index: worked.compact_index.map(Arc::new),
+        })?.into_any()
     };
     Ok((payload, worked.listed, worked.passes, worked.complete, worked.missing))
 }
@@ -7243,6 +7389,7 @@ fn aura_board_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ENDGAME_PARALLEL", true)?;
     m.add("ENDGAME_NATIVE_VALUES", true)?;
     m.add_function(wrap_pyfunction!(work_out_ending, m)?)?;
+    m.add_function(wrap_pyfunction!(restore_compact_ending, m)?)?;
     m.add_function(wrap_pyfunction!(beyond_counts, m)?)?;
     m.add_function(wrap_pyfunction!(search, m)?)?;
     m.add_function(wrap_pyfunction!(let_go_of_the_table, m)?)?;

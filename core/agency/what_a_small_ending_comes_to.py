@@ -111,7 +111,18 @@ class Ending:
         if not self.complete or the_ending_of(position) != self.pieces:
             return None
         flat = _placed(position.cells, self.pieces, self.columns)
-        return None if flat is None else int(self.values[_index_of(flat, position.turn, self.rows * self.columns)])
+        if flat is None:
+            return None
+        address = _index_of(flat, position.turn, self.rows * self.columns)
+        if (compact := self.compact_buffer()) is not None:
+            return compact.value_at(address)
+        return int(self.values[address])
+
+    def compact_buffer(self) -> Any | None:
+        """Return the native index and values that own this compact table."""
+        base = self.values.base
+        owner = base.obj if isinstance(base, memoryview) else base
+        return owner if getattr(owner, "compact", False) is True else None
 
     def native_values(self, engine: Any) -> Any:
         """Pass a whole frozen native array by reference when the engine supports it."""
@@ -128,9 +139,14 @@ class Ending:
         """Kept packed (lzma): the royal and the strongest piece against a lone royal, 1 MB as it stands, keeps in
         64 KB, and an ending of four pieces in a few MB where it stands at 67 (measured 3 December 2026)."""
         values = np.ascontiguousarray(self.values, dtype="<i2")
-        head = json.dumps({"pieces": self.pieces, "rows": self.rows, "columns": self.columns,
-                           "rules": self.rules, "complete": self.complete, "packed": "lzma",
-                           "values_sha256": hashlib.sha256(memoryview(values)).hexdigest()}).encode()
+        info = {"pieces": self.pieces, "rows": self.rows, "columns": self.columns,
+                "rules": self.rules, "complete": self.complete, "packed": "lzma",
+                "values_sha256": hashlib.sha256(memoryview(values)).hexdigest()}
+        if (compact := self.compact_buffer()) is not None:
+            description = compact.compact_rules()
+            info.update(compact_rules=description, stored_bytes=values.nbytes, compact_schema="geometry-blocks-v1",
+                        compact_scope_sha256=hashlib.sha256(description.encode()).hexdigest())
+        head = json.dumps(info).encode()
         return len(head).to_bytes(4, "big") + head + lzma.compress(memoryview(values))
 
     @classmethod
@@ -147,6 +163,19 @@ class Ending:
             capacity = (rows * columns) ** len(pieces) * 4
             if capacity > 1 << 33:
                 return None
+            description = head.get("compact_rules")
+            if description is not None:
+                if (head.get("compact_schema") != "geometry-blocks-v1" or not complete
+                        or not isinstance(description, str) or len(description) > 100_000
+                        or hashlib.sha256(description.encode()).hexdigest() != head.get("compact_scope_sha256")):
+                    return None
+                observed = json.loads(description)
+                if (observed.get("rows"), observed.get("columns")) != (rows, columns):
+                    return None
+                stored = head.get("stored_bytes")
+                if type(stored) is not int or not 0 < stored <= capacity:
+                    return None
+                capacity = stored
             body = data[4 + size:]
             # Kept before it was packed, an ending's values stand as they are.
             if head.get("packed") == "lzma":
@@ -159,10 +188,17 @@ class Ending:
             digest = head.get("values_sha256")
             if digest is not None and digest != hashlib.sha256(body).hexdigest():
                 return None
+            if description is not None:
+                from core.agency.searching_by_kind import _compiled
+
+                engine = _compiled()
+                if digest is None or engine is None or not hasattr(engine, "restore_compact_ending"):
+                    return None
+                body = engine.restore_compact_ending(description, list(pieces), body)
             return cls(pieces=pieces, rows=rows, columns=columns, rules=str(head["rules"]),
                        values=np.frombuffer(body, dtype="<i2"), complete=complete)
         # not a failure: nothing kept, or nothing readable, is an ending not worked out.
-        except (ValueError, KeyError, TypeError, EOFError, OSError, lzma.LZMAError):
+        except (ValueError, KeyError, TypeError, AttributeError, EOFError, OSError, lzma.LZMAError):
             return None
 
 
@@ -192,6 +228,8 @@ def seen_from_the_other_side(ending: Ending) -> Ending:
     held, read from the far corner back, each piece from its image's place, with the other side to move."""
     pieces = tuple(sorted((1 - side, kind) for side, kind in ending.pieces))
     squares = ending.rows * ending.columns
+    if not ending.complete:
+        return Ending(pieces, ending.rows, ending.columns, ending.rules, np.empty(0, dtype=np.int16))
     from_place: list[int] = []
     for (side, kind), alike in itertools.groupby(pieces):
         # Pieces alike are named in rising order, and turned round the last of them is the first.
@@ -204,7 +242,7 @@ def seen_from_the_other_side(ending: Ending) -> Ending:
 
 
 def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], seconds: float | None,
-                         held: dict[tuple, Ending], *, workers: int = 1) -> Ending | None:
+                         held: dict[tuple, Ending], *, workers: int = 1, compact: bool = False) -> Ending | None:
     """The ending worked out by the compiled working-out, after every ending it leads into; None where any of them
     could not be."""
     from core.agency.searching_by_kind import described
@@ -225,7 +263,7 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
     for into in leads_into:
         available = remaining()
         if available == 0 or not an_ending_worked_out(family, into, seconds=available, held=held,
-                                                      workers=workers).complete:
+                                                      workers=workers, compact=compact).complete:
             return incomplete()
     available = remaining()
     if available == 0:
@@ -246,6 +284,8 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
             return incomplete()
         native_values = getattr(engine, "ENDGAME_NATIVE_VALUES", False)
         options: dict[str, Any] = {"copy_values": False} if native_values else {}
+        if compact and getattr(engine, "restore_compact_ending", None) is not None:
+            options["compact"] = True
         if workers > 1 and getattr(engine, "ENDGAME_PARALLEL", False):
             options["workers"] = workers
         values, listed, passes, complete, missing = engine.work_out_ending(
@@ -270,11 +310,16 @@ def _stands(ending: Ending | None, family: Any) -> Ending | None:
     """``ending`` where it was worked out whole, on this board, under the rules ``family`` holds for its kinds."""
     if ending is None or not ending.complete or (ending.rows, ending.columns) != (family.rows, family.columns):
         return None
+    if (compact := ending.compact_buffer()) is not None:
+        from core.agency.searching_by_kind import described
+
+        if compact.compact_rules() != described(family):
+            return None
     return ending if ending.rules == rules_of_the_ending(family, ending.pieces) else None
 
 
 def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: float | None = None,
-                         held: dict[tuple, Ending] | None = None, workers: int = 1) -> Ending:
+                         held: dict[tuple, Ending] | None = None, workers: int = 1, compact: bool = False) -> Ending:
     """Every placement of ``pieces`` (side, kind) under ``family``, with every ending a move from them leads into,
     worked out back from the ends.
 
@@ -299,7 +344,7 @@ def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: flo
     if (theirs := _stands(held.get(other_pieces), family)) is not None:
         their_homes = _ending_home_rows(family, other_pieces)
         mirrored = {(1 - side, kind): family.rows - 1 - row for (side, kind), row in their_homes.items()}
-        if mirrored == homes:
+        if mirrored == homes and theirs.compact_buffer() is None:
             held[pieces] = seen_from_the_other_side(theirs)
             return held[pieces]
     engine = _compiled()
@@ -310,15 +355,22 @@ def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: flo
             # A cycle between material classes needs a joint transition
             # graph. No member can be treated as a solved dependency.
             engine = None
-    if (engine is not None and hasattr(engine, "work_out_ending")
+    if (engine is not None and not _needs_passing_state(family, pieces) and hasattr(engine, "work_out_ending")
             and (not homes or getattr(engine, "ENDGAME_DIRECTIONAL_ORIGINS", False))):
-        solved = _worked_out_compiled(engine, family, pieces, seconds, held, workers=workers)
+        solved = _worked_out_compiled(engine, family, pieces, seconds, held, workers=workers, compact=compact)
         if solved is not None:
             held[pieces] = solved
             return solved
     solved = _an_ending_worked_out_by_listing(family, pieces, seconds=seconds)
     held[pieces] = solved
     return solved
+
+
+def _needs_passing_state(family: Any, pieces: tuple[Piece, ...]) -> bool:
+    """Test whether a move can supply a transient capture right to the opponent."""
+    crossings = {side for side, kind in pieces if any(step.leaves_passable for step in family.kind(kind).steps)}
+    return any(1 - side in crossings and any(step.takes_in_passing for step in family.kind(kind).steps)
+               for side, kind in pieces)
 
 
 def _ending_home_rows(family: Any, pieces: tuple[Piece, ...]) -> dict[Piece, int]:
@@ -479,8 +531,8 @@ def worked_to_the_end(endings: dict[tuple, Ending] | None, family: Any, position
     the quickest win, else the longest a loss can be put off. None where it is neither, or not worked out."""
     if not endings:
         return None
-    ending = endings.get(the_ending_of(position))
-    if ending is None or not ending.complete or ending.rules != rules_of_the_ending(family, ending.pieces):
+    ending = _stands(endings.get(the_ending_of(position)), family)
+    if ending is None:
         return None
     if not _as_it_was_worked_out(family, position):
         return None
@@ -504,8 +556,8 @@ def worked_to_the_end(endings: dict[tuple, Ending] | None, family: Any, position
     expected = worth - (1 if worth > 0 else -1)
     for move in legal:
         nxt = after(family, position, move)
-        there = endings.get(the_ending_of(nxt))
-        if (there is not None and there.complete and there.rules == rules_of_the_ending(family, there.pieces)
+        there = _stands(endings.get(the_ending_of(nxt)), family)
+        if (there is not None
                 and _as_it_was_worked_out(family, nxt) and there.value_of(nxt) == expected):
             return move
     return None

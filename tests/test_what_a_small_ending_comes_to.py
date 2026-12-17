@@ -244,6 +244,65 @@ def test_capture_dependencies_share_frozen_native_values() -> None:
         assert engine.release_endings(key)
 
 
+def test_compact_ending_stays_indexed_when_reused_as_a_capture_dependency() -> None:
+    import pytest
+
+    from core.agency.searching_by_kind import described
+
+    engine = pytest.importorskip("aura_board_search")
+    if not hasattr(getattr(engine, "EndingValueBuffer", None), "dense_range"):
+        pytest.skip("the installed engine predates compact ending exports")
+    source = described(SMALL)
+    lower = [(FIRST, "K"), (SECOND, "K")]
+    goal = list(HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL)
+    retained, _, _, complete, missing = engine.work_out_ending(source, lower, copy_values=False, compact=True)
+    assert complete and not missing and retained.compact
+    assert memoryview(retained).nbytes < 2 * 2 * 16**len(lower)
+    assert retained.value_at(0) is None
+    assert retained.value_at(2 * (0 * 16 + 15)) == 0
+
+    key = "indexed-capture-dependency-test"
+    try:
+        assert engine.hold_endings(source, key, [(lower, 4, 4, retained)]) == 1
+        with pytest.raises(ValueError, match="different rule scope"):
+            engine.hold_endings(described(replace(SMALL, no_move_unattacked="loses")),
+                                key, [(lower, 4, 4, retained)])
+        dense, *reference = engine.work_out_ending(source, goal, key, seconds=10)
+        checked, *receipt = engine.work_out_ending(source, goal, key, seconds=10, compact=True, copy_values=False)
+        assert checked.compact and memoryview(checked).nbytes < len(dense)
+        assert receipt == reference and receipt[-2:] == [True, 0]
+        assert checked.dense_range(0, len(dense) // 2) == dense
+
+        repeated = [(FIRST, "K"), (FIRST, "Q"), (FIRST, "Q"), (SECOND, "K")]
+        assert engine.hold_endings(source, key, [(goal, 4, 4, checked)]) == 1
+        old, *reference = engine.work_out_ending(source, repeated, key, seconds=10)
+        compact, *receipt = engine.work_out_ending(source, repeated, key, seconds=10, compact=True, copy_values=False)
+        assert compact.compact and receipt == reference and receipt[-2:] == [True, 0]
+        assert compact.dense_range(0, len(old) // 2) == old
+        assert compact.value_at(2 * (((15 * 16 + 12) * 16 + 2) * 16 + 0)) is None
+    finally:
+        assert engine.release_endings(key)
+
+
+def test_compact_ending_restores_its_index_and_can_supply_a_played_move() -> None:
+    import pytest
+
+    engine = pytest.importorskip("aura_board_search")
+    if not hasattr(engine, "restore_compact_ending"):
+        pytest.skip("the installed engine predates persistent compact endings")
+    material = HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL
+    restored = {}
+    saved = an_ending_worked_out(SMALL, material, compact=True, held=restored, workers=2)
+    blob = saved.as_bytes()
+    loaded = Ending.from_bytes(blob)
+    assert loaded is not None and loaded.compact_buffer() is not None
+    assert saved.compact_buffer().dense_range(0, 2 * 16**3) == loaded.compact_buffer().dense_range(0, 2 * 16**3)
+    here = Position(cells=dict(ONE_FROM_THE_END), turn=FIRST)
+    assert loaded.value_of(here) == 2
+    assert worked_to_the_end({material: loaded}, SMALL, here, moves(SMALL, here)) == Move((2, 3), (3, 3))
+    assert Ending.from_bytes(blob[:-1]) is None
+
+
 def test_interrupted_compiled_ending_discards_a_legacy_partial_array():
     from core.agency.what_a_small_ending_comes_to import _worked_out_compiled
 
@@ -384,7 +443,8 @@ def test_practice_does_not_mark_a_timed_out_ending_as_covered(monkeypatch) -> No
     monkeypatch.setattr(practice, "_PLAYING", False)
     calls, writes = [], []
 
-    def solve(family, pieces, *, seconds, held):
+    def solve(family, pieces, *, seconds, held, compact):
+        assert compact is True
         calls.append(seconds)
         outcome = Ending(pieces, 4, 4, rules_of_the_ending(family, pieces), np.zeros(2 * 16**3, dtype=np.int16),
                          complete=len(calls) > 1)
@@ -418,7 +478,8 @@ def test_timed_out_practice_checkpoints_its_completed_capture_dependencies(monke
     monkeypatch.setattr(practice, "_HELD", {"round_s": 3.0})
     monkeypatch.setattr(practice, "_PLAYING", False)
 
-    def solve(family, pieces, *, seconds, held):
+    def solve(family, pieces, *, seconds, held, compact):
+        assert compact is True
         held.setdefault(captures, Ending(captures, 4, 4, rules_of_the_ending(family, captures),
                                          np.zeros(2 * 16**2, dtype=np.int16), complete=True))
         held[pieces] = Ending(pieces, 4, 4, rules_of_the_ending(family, pieces), np.empty(0, dtype=np.int16))
