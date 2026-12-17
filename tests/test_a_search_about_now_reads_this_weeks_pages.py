@@ -102,6 +102,33 @@ async def test_timed_out_web_work_preserves_the_completed_local_read(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_a_failed_search_contract_still_delivers_available_local_evidence(monkeypatch):
+    from core.conversation import what_the_world_says as world
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, turn_world_sources
+    from interface.routes import chat_desktop_evidence as route
+
+    question = "What is known about how saffron plants grow?"
+    calls = []
+
+    async def broken(*args, **kwargs):
+        calls.append("search")
+        raise OSError("network down")
+
+    async def gather(*args, search, progress, **kwargs):
+        assert search is None
+        progress.sources.append(world.WorldSource("offline library", "Saffron", "local:1", "A local passage."))
+        return progress
+
+    monkeypatch.setattr(route, "_should_collect_desktop_required_search_evidence", lambda _: (True, question, {}))
+    monkeypatch.setattr(route, "_collect_desktop_required_search_evidence", broken)
+    monkeypatch.setattr(world, "gather_world_evidence", gather)
+    with bind_turn_evidence_custody(session_id="scope", turn_id="offline-data"):
+        await route._what_the_world_says_for_the_turn(question, question, session_id="scope")
+        assert [source["location"] for source in turn_world_sources()] == ["local:1"]
+    assert calls == ["search"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("asked", [
     "Check my unread mail and show the latest four.",
     "What is on our customer schedule?",

@@ -1384,6 +1384,7 @@ async def _what_the_world_says_for_the_turn(
         return max(0.0, evidence_deadline - time.monotonic())
 
     contracted = None
+    search_failed = False
     if should_collect and not instructed and (room := evidence_room()) > 0:
         try:
             async with asyncio.timeout(room):
@@ -1391,7 +1392,12 @@ async def _what_the_world_says_for_the_turn(
                     user_message, session_id=session_id, recent_days=7 if current else 0,
                 )
         except TimeoutError:
+            search_failed = True
             logger.info("Search evidence reached its deadline; preserved the reply budget.")
+        except _CHAT_RECOVERABLE_ERRORS as exc:
+            search_failed = True
+            record_degradation("chat.world_evidence", exc, severity="info",
+                               action="continued with available local sources")
     # Her own files are read on her disk, and the web is searched for them only when she is told to search. LIVE 20
     # November 2026, typed into her window, "Find the two largest Python files under core/brain by line count, ..."
     # was searched on the web whole, and nothing it found bore on her files.
@@ -1415,7 +1421,7 @@ async def _what_the_world_says_for_the_turn(
         async with asyncio.timeout(room):
             evidence = await gather_world_evidence(
                 user_message, previous_request=previous, fetch=already_read_or_fetch,
-                search=None if contracted or on_her_disk or not public_query else search,
+                search=None if contracted or search_failed or on_her_disk or not public_query else search,
                 outside_wanted=outside, read_since=turn_began,
                 render=_read_a_page_as_shown if current else None, now_wanted=current,
                 previous_reply=previous_reply, deadline_s=room, progress=progress,

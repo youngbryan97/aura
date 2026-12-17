@@ -738,38 +738,59 @@ async def gather_world_evidence(
     if search is not None and wanted:
         queries = searches_for(asked_for) if asked_for else [question]
 
-        async def one(index: int, query: str) -> tuple[int, list[dict[str, Any]]]:
+        held = list(evidence.sources)
+        prior_reads = list(evidence.read)
+        judged: dict[int, list[WorldSource]] = {}
+        observed: dict[int, list[str]] = {}
+        browsers = asyncio.Lock()
+
+        async def keep(index: int, candidates: list[WorldSource]) -> None:
+            relevant = await asyncio.to_thread(_judge, queries[index], candidates, solicited=True)
+            judged[index] = within_the_evidence_budget(relevant)[:_PAGES_PER_SEARCH]
+            # Round-robin in request order keeps faster sources from taking
+            # another topic's budget.
+            ranked = [pages[rank] for rank in range(_PAGES_PER_SEARCH)
+                      for _, pages in sorted(judged.items()) if rank < len(pages)]
+            evidence.sources = within_the_evidence_budget([*held, *ranked])
+
+        def readings(index: int, results: list[dict[str, Any]]) -> list[WorldSource]:
+            candidates, read = [], []
+            for result in results:
+                source = world_source_from_retrieval(result, terms)
+                if source is None:
+                    continue
+                if result.get("text") and source.evidence_kind not in {"search_snippet", "offline_reference_snapshot"}:
+                    read.append(source.location)
+                candidates.append(source)
+            observed[index] = read
+            evidence.read = list(dict.fromkeys([*prior_reads, *(page for _, pages in sorted(observed.items())
+                                                               for page in pages)]))
+            return candidates
+
+        async def one(index: int, query: str) -> None:
             try:
-                return index, await asyncio.wait_for(search(query), timeout=remaining())
+                results = await asyncio.wait_for(search(query), timeout=remaining())
             except (TimeoutError, OSError, RuntimeError, ValueError) as exc:
                 logger.info("Search could not return a reading: %s", type(exc).__name__)
-                return index, []
+                return
+            pages = [dict(result) for result in results if result.get("url") not in excluded][
+                :2 * _PAGES_PER_SEARCH]
+            fetched = readings(index, pages)
+            await keep(index, fetched)
+            if render is None:
+                return
+            # Keep fetched observations before asking browsers to enhance
+            # them. A stalled enhancement must not delay other search reads.
+            async with browsers:
+                await read_as_shown(pages, render, remaining)
+            rendered = readings(index, pages)
+            if rendered != fetched:
+                await keep(index, rendered)
 
-        held = list(evidence.sources)
-        judged: dict[int, list[WorldSource]] = {}
         evidence.searched.extend(queries)
         searches = [asyncio.create_task(one(index, query)) for index, query in enumerate(queries)]
         try:
-            for finished in asyncio.as_completed(searches):
-                index, results = await finished
-                results = [result for result in results if result.get("url") not in excluded]
-                if render is not None:
-                    await read_as_shown(results, render, remaining)
-                candidates = []
-                for result in results[: 2 * _PAGES_PER_SEARCH]:
-                    source = world_source_from_retrieval(result, terms)
-                    if source is None:
-                        continue
-                    if result.get("text") and source.evidence_kind not in {"search_snippet", "offline_reference_snapshot"}:
-                        evidence.read.append(source.location)
-                    candidates.append(source)
-                relevant = await asyncio.to_thread(_judge, queries[index], candidates, solicited=True)
-                judged[index] = within_the_evidence_budget(relevant)[:_PAGES_PER_SEARCH]
-                # Publish as each query finishes. Round-robin in request order
-                # keeps faster sources from taking the budget of another topic.
-                ranked = [pages[rank] for rank in range(_PAGES_PER_SEARCH)
-                          for _, pages in sorted(judged.items()) if rank < len(pages)]
-                evidence.sources = within_the_evidence_budget([*held, *ranked])
+            await asyncio.gather(*searches)
         finally:
             for task in searches:
                 task.cancel()

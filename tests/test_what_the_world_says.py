@@ -907,6 +907,53 @@ async def test_one_search_deadline_does_not_discard_another_completed_read(monke
 
 
 @pytest.mark.asyncio
+async def test_fetched_search_results_survive_a_stalled_browser_refresh(monkeypatch, judge):
+    from types import SimpleNamespace
+
+    from core.conversation import what_the_world_says as world
+
+    first, second = "https://example.org/miami", "https://example.org/la"
+    evidence = world.WorldEvidence()
+    browser_started = asyncio.Event()
+    browser_closed = asyncio.Event()
+    monkeypatch.setattr("core.language.search_request.read_search_request", lambda *_: SimpleNamespace(
+        about_the_world=True, query="Bam and Kobe", decided_by="instruction",
+    ))
+    monkeypatch.setattr(world, "searches_for", lambda _: ["Bam", "Kobe"])
+
+    async def search(query):
+        if query == "Bam":
+            return [{"url": first, "title": query, "text": BAM, "evidence_kind": "article_body"}]
+        await browser_started.wait()
+        return [{"url": second, "title": query, "text": KOBE, "evidence_kind": "article_body"}]
+
+    async def render(url):
+        assert url == first
+        browser_started.set()
+        try:
+            await asyncio.Future()
+        finally:
+            browser_closed.set()
+
+    task = asyncio.create_task(world.gather_world_evidence(
+        "Look up both records", store=_Corpus(), search=search, render=render, progress=evidence,
+    ))
+    try:
+        async with asyncio.timeout(5):
+            await browser_started.wait()
+            while not {first, second} <= {source.location for source in evidence.sources}:
+                await asyncio.sleep(0.005)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert browser_closed.is_set()
+    assert evidence.read == [first, second]
+    assert "scored 83 points" in evidence.render() and "scored 81 points" in evidence.render()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("finish_first", [False, True])
 async def test_supplied_documents_publish_completed_reads_before_siblings_finish(judge, finish_first):
     from core.conversation import what_the_world_says as world
