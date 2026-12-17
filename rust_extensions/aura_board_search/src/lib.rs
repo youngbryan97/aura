@@ -5956,10 +5956,7 @@ fn prove(
     table_bits: u32,
 ) -> PyResult<PyObject> {
     let (mut g, b) = parse(description, position, "")?;
-    if !endings.is_empty() {
-        g.endings = ENDINGS.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap().get(endings).cloned();
-        g.endings_most = g.endings.as_ref().map_or(0, |e| e.iter().map(|x| x.pieces.len()).max().unwrap_or(0));
-    }
+    attach_ending_proofs(&mut g, endings);
     let attacker = attacker.unwrap_or(b.turn);
     if attacker > 1 {
         return Err(PyValueError::new_err("attacker is a side, 0 or 1"));
@@ -6218,6 +6215,13 @@ fn exchange(description: &str, position: &str, weights: &str, start: (i32, i32),
     Ok(s.exchange(&m, &mut cells))
 }
 
+fn attach_ending_proofs(game: &mut Game, key: &str) {
+    if !key.is_empty() {
+        game.endings = ENDINGS.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap().get(key).cloned();
+        game.endings_most = game.endings.as_ref().map_or(0, |e| e.iter().map(|x| x.pieces.len()).max().unwrap_or(0));
+    }
+}
+
 /// The best move found in ``seconds`` (or ``nodes``, when given): a dict with the move, its score for the side to move,
 /// the depth completed, the nodes looked at, and the line expected after it. ``hash_mb`` is the room for what it finds: the
 /// table kept is made as large or as small; where it is not said, the one kept stays as it is.
@@ -6413,7 +6417,7 @@ fn place_of(g: &Game, b: &Board) -> Place {
 /// each sample came from, and each game's count of every kind where it stopped (first side less second): a game that
 /// stopped without a result can still be judged by how it stood.
 #[pyfunction]
-#[pyo3(signature = (description, start, weights_a, weights_b, games, nodes_per_move, random_plies=4, seed=1, max_plies=300, sample_every=2, deep_nodes=0, nodes_per_move_b=0, deep_quiet_only=false))]
+#[pyo3(signature = (description, start, weights_a, weights_b, games, nodes_per_move, random_plies=4, seed=1, max_plies=300, sample_every=2, deep_nodes=0, nodes_per_move_b=0, deep_quiet_only=false, endings=""))]
 #[allow(clippy::too_many_arguments)]
 fn self_play(
     py: Python<'_>,
@@ -6430,11 +6434,15 @@ fn self_play(
     deep_nodes: u64,
     nodes_per_move_b: u64,
     deep_quiet_only: bool,
+    endings: &str,
 ) -> PyResult<PyObject> {
-    let (ga, b0) = parse(description, start, weights_a)?;
-    let (gb, _) = parse(description, start, weights_b)?;
+    let (mut ga, b0) = parse(description, start, weights_a)?;
+    let (mut gb, _) = parse(description, start, weights_b)?;
+    attach_ending_proofs(&mut ga, endings);
+    gb.endings = ga.endings.clone();
+    gb.endings_most = ga.endings_most;
     let (points, results, samples, lengths, sample_games, final_counts, sample_scores, sample_cells, sample_static,
-         sample_quiet, sample_turns, sample_places) = py.allow_threads(|| {
+         sample_quiet, sample_turns, sample_places, sample_endings) = py.allow_threads(|| {
         let mut rng = Rng(seed.wrapping_mul(0x2545F4914F6CDD1D) | 1);
         let entries = (4 * 1024 * 1024) / std::mem::size_of::<Entry>();
         let mut points = 0.0f64;
@@ -6455,6 +6463,7 @@ fn self_play(
         let mut sample_turns: Vec<u8> = Vec::new();
         // Each sample whole, as a position is given to her search: so that a judge outside her can be asked of it.
         let mut sample_places: Vec<Place> = Vec::new();
+        let mut sample_endings: Vec<Option<i32>> = Vec::new();
         for game in 0..games {
             let a_is_first = game % 2 == 0;
             let (ta, tb) = (Table::new(entries), Table::new(entries));
@@ -6536,6 +6545,11 @@ fn self_play(
                     sample_quiet.push(quiet);
                     sample_turns.push(board.turn as u8);
                     sample_places.push(place_of(&ga, &board));
+                    if ga.endings.is_some() {
+                        sample_endings.push(sa.known_ending(0).map(|score| {
+                            score.signum() * if board.turn == 0 { 1 } else { -1 }
+                        }));
+                    }
                     // With ``deep_nodes``, what a much longer look of hers finds the position worth: her slow
                     // thinking, kept to teach her quick judgement what it would have found.
                     // With ``deep_quiet_only``, only a quiet position is given the longer look: what is gathered to
@@ -6572,7 +6586,7 @@ fn self_play(
             final_counts.push(sa.features()[..k].to_vec());
         }
         (points, results, samples, lengths, sample_games, final_counts, sample_scores, sample_cells, sample_static,
-         sample_quiet, sample_turns, sample_places)
+         sample_quiet, sample_turns, sample_places, sample_endings)
     });
     let d = PyDict::new_bound(py);
     d.set_item("points", points)?;
@@ -6587,6 +6601,9 @@ fn self_play(
     d.set_item("sample_quiet", sample_quiet)?;
     d.set_item("sample_turns", sample_turns)?;
     d.set_item("sample_places", sample_places)?;
+    if !sample_endings.is_empty() {
+        d.set_item("sample_endings", sample_endings)?;
+    }
     d.set_item("kind_order", ga.kinds.iter().map(|k| k.letter.clone()).collect::<Vec<_>>())?;
     Ok(d.into())
 }
@@ -7653,6 +7670,7 @@ fn aura_board_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<EndingValueBuffer>()?;
     m.add_function(wrap_pyfunction!(paged_ending, m)?)?;
     m.add("ENDING_PAGE_BYTES", ending_pages::ENDING_PAGE_BYTES)?;
+    m.add("BOARD_ENDING_TEACHER", true)?;
     m.add_function(wrap_pyfunction!(release_endings, m)?)?;
     m.add("ENDGAME_HOME_RIGHTS", true)?;
     m.add("ENDGAME_DIRECTIONAL_ORIGINS", true)?;

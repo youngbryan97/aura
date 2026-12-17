@@ -613,6 +613,7 @@ class Rehearsal:
     lengths: list[int] = field(default_factory=list)
     rounds: int = 0
     last: dict[str, Any] = field(default_factory=dict)
+    proof_labels_last_round: int = 0
     #: The kinds held to be the one the game keeps safe when these weights were fitted: what a kind is worth is worth
     #: in that game, and none where it is not known. LIVE 21 November 2026 weights fitted while she held the pawns'
     #: kind as the one kept safe valued her rooks at -16.7 and her pawns at -68.4, and were kept for every game after.
@@ -936,7 +937,7 @@ def _decided(earlier: list[float], pairs: list[float]) -> tuple[str | None, list
 
 
 def rehearse(family: Family, start: Position, rehearsal: Rehearsal, *, games: int = GAMES_A_ROUND,
-             nodes: int = NODES_A_MOVE, seed: int = 1) -> Rehearsal:
+             nodes: int = NODES_A_MOVE, seed: int = 1, endings: dict | None = None) -> Rehearsal:
     """One round: games of her search against itself in her model, their positions added to what she has, weights
     fitted on the groups earned and the next one, and kept only where they beat the weights she plays by now. Blocks
     for the round; the compiled games hold no lock of Python's, so it runs beside her in a thread."""
@@ -946,9 +947,22 @@ def rehearse(family: Family, start: Position, rehearsal: Rehearsal, *, games: in
     description = described(family)
     begin = placed(start)
     longer = LONGER_LOOK_NODES if rehearsal.teacher == HER_LONGER_LOOK else 0
-    played, looked_longer = _played(engine, description, begin, rehearsal.weights.as_json(),
-                                    rehearsal.weights.as_json(), games, nodes, longer=longer,
-                                    random_plies=RANDOM_PLIES, seed=seed, max_plies=GAME_PLIES_AT_MOST)
+    from core.agency.searching_by_kind import _endings_held
+
+    known = _endings_held(engine, family, endings) if getattr(engine, "BOARD_ENDING_TEACHER", False) else ""
+    try:
+        played, looked_longer = _played(
+            engine, description, begin, rehearsal.weights.as_json(), rehearsal.weights.as_json(),
+            games, nodes, longer=longer, random_plies=RANDOM_PLIES, seed=seed, max_plies=GAME_PLIES_AT_MOST,
+            **({"endings": known} if known else {}),
+        )
+    finally:
+        if known.startswith("paged-search:"):
+            engine.release_endings(known)
+    certified = played.get("sample_endings") or []
+    if len(certified) != len(played["samples"]):
+        certified = []
+    rehearsal.proof_labels_last_round = sum(value in (-1, 0, 1) for value in certified)
     taught = _what_her_longer_look_found(played) if looked_longer else None
     if looked_longer:
         rehearsal.looked_at_longer.add(played, rehearsal.rounds, family.rows, family.columns)
@@ -981,6 +995,8 @@ def rehearse(family: Family, start: Position, rehearsal: Rehearsal, *, games: in
         came_to.append(label)
         if taught is not None:
             label = taught[index]
+        if certified and certified[index] in (-1, 0, 1):
+            label = (certified[index] + 1) / 2
         # Kept as one compact row of numbers, not a list of Python floats: a position's features as floats took 13 KB,
         # and LIVE 21 November 2026 one game's rehearsal gathered 15,820 of them.
         rehearsal.samples_x.append(np.asarray(features, dtype=np.float32))

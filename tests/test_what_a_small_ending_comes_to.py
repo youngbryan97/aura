@@ -633,3 +633,47 @@ def test_indexed_file_reuses_the_native_proof_in_live_search_and_rejects_other_r
     assert restored.value_of(here) == ending.value_of(here) == 2
     assert search(SMALL, here, seconds=1, nodes=50, endings={pieces: restored}).move == Move((2, 3), (3, 3))
     assert worked_to_the_end({pieces: restored}, SMALL, here, moves(SMALL, here)) == Move((2, 3), (3, 3))
+
+
+def test_rehearsal_learns_a_verified_outcome_when_its_game_stops_early(monkeypatch):
+    import pytest
+
+    from core.agency import what_a_kind_is_worth as practice
+
+    engine = practice._engine()
+    if not getattr(engine, "BOARD_ENDING_TEACHER", False):
+        pytest.skip("requires native endgame labels")
+    monkeypatch.setattr(practice, "RANDOM_PLIES", 0)
+    monkeypatch.setattr(practice, "GAME_PLIES_AT_MOST", 1)
+    pieces = HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL
+    table = an_ending_worked_out(SMALL, pieces, seconds=5, compact=True)
+    assert table.complete
+    start = Position(cells=dict(ONE_FROM_THE_END), turn=FIRST)
+    held = {pieces: table}
+    exact = practice.rehearse(SMALL, start, practice.a_first_rehearsal(SMALL), games=2, nodes=200, endings=held)
+    assert exact.proof_labels_last_round == 2
+    assert exact.samples_y == [1.0, 1.0]
+    different = replace(SMALL, count_to_draw=50)
+    unproved = practice.rehearse(
+        different, start, practice.a_first_rehearsal(different), games=2, nodes=200, endings=held,
+    )
+    assert unproved.proof_labels_last_round == 0
+    assert unproved.samples_y and exact.samples_y != unproved.samples_y
+
+
+def test_search_preserves_a_checked_draw_and_still_respects_a_refused_move():
+    from core.agency.searching_by_kind import search
+    from core.agency.what_a_small_ending_comes_to import actions_preserving_a_draw
+
+    tables = {}
+    material = HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL
+    an_ending_worked_out(SMALL, material, seconds=5, held=tables, compact=True)
+    here = Position(dict(zip(((0, 0), (0, 2), (1, 2)), material, strict=True)), SECOND)
+    legal = moves(SMALL, here)
+    safe = Move((1, 2), (0, 2), taken_at=(0, 2))
+    assert len(legal) > 1
+    assert actions_preserving_a_draw(tables, SMALL, here, legal) == [safe]
+    checked = search(SMALL, here, seconds=0.2, nodes=100, endings=tables)
+    assert (checked.move, checked.score, checked.by) == (safe, 0, "checked non-loss")
+    refused = search(SMALL, here, seconds=0.2, nodes=100, endings=tables, set_aside=[safe])
+    assert refused.move in legal and refused.move != safe and refused.by != "checked non-loss"

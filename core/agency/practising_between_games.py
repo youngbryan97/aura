@@ -955,7 +955,10 @@ def _one_rehearsal(name: str, written: tuple[int, int]) -> dict[str, Any] | None
 
     rehearsal = _Rehearsing(rehearsal).fitted_to(family)
     began = time.monotonic()
-    rehearsal = rehearse(family, family.the_start(), rehearsal, seed=int(time.time()) % 100_000)
+    rehearsal = rehearse(family, family.the_start(), rehearsal, seed=int(time.time()) % 100_000,
+                         endings=kept.get("endings"))
+    if rehearsal.proof_labels_last_round:
+        rehearsal.last["verified_outcome_labels"] = rehearsal.proof_labels_last_round
     _HELD["round_s"] = time.monotonic() - began
     _HELD["rehearsal"] = rehearsal
     if _PLAYING:

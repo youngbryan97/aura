@@ -368,6 +368,15 @@ def search(family: Family, position: Position, *, seconds: float, weights: Weigh
     to: a look asked for one depth's score stops once it has it."""
     weights = weights or first_weights(family)
     aside = list(set_aside or [])
+    if endings and tuple(sorted(position.cells.values())) in endings:
+        from core.agency.what_a_small_ending_comes_to import actions_preserving_a_draw
+
+        offered = [move for move in moves(family, position) if move not in aside]
+        safe = actions_preserving_a_draw(endings, family, position, offered)
+        if len(safe) == 1:
+            return Found(safe[0], 0, 0, 0, safe, by="checked non-loss")
+        if safe:
+            aside.extend(move for move in offered if move not in safe)
     if aside:
         set_apart = {(m.start, m.end, m.becomes) for m in aside}
         left = [m for m in moves(family, position) if (m.start, m.end, m.becomes) not in set_apart]

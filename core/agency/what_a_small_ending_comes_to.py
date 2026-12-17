@@ -582,6 +582,8 @@ def endings_worth_working_out(
     family = rules.family(unseen_go_every_way=True)
     began = Counter(rules.start.values())
     required = Counter({piece: count for piece, count in began.items() if rules.royal(piece[1])})
+    if not required and family.no_move_unattacked == "draw" and not any(kind.wins_arriving for kind in family.kinds.values()):
+        return []
     extras = began - required
     merit = {kind: _reached_on_empty(family, kind) for _, kind in began}
     ordered = Counter(dict(sorted(extras.items(), key=lambda item: (-merit[item[0][1]], item[0]))))
@@ -625,6 +627,25 @@ def _as_it_was_worked_out(family: Any, position: Any) -> bool:
         if partner and any(position.cells.get(other) == (held[0], partner) for other in position.unmoved):
             return False
     return True
+
+
+def actions_preserving_a_draw(endings: dict[tuple, Ending], family: Any, position: Any, legal: list) -> list:
+    """Choose only checked successors when the current table proves a non-loss invariant."""
+    from core.agency.pieces_by_their_kind import after
+
+    ending = _stands(endings.get(the_ending_of(position)), family)
+    if ending is None or not _as_it_was_worked_out(family, position) or ending.value_of(position) != 0:
+        return []
+    safe = []
+    for move in legal:
+        child = after(family, position, move)
+        supported = _stands(endings.get(the_ending_of(child)), family)
+        # An added draw clock or repetition rule can end this strategy with a draw.
+        # It cannot turn a non-loss in the placement game into a loss.
+        if (supported is not None and _as_it_was_worked_out(family, child)
+                and supported.value_of(child) == 0):
+            safe.append(move)
+    return safe
 
 
 def worked_to_the_end(endings: dict[tuple, Ending] | None, family: Any, position: Any, legal: list) -> Any:
