@@ -27,6 +27,7 @@ MATERIAL = {
     "KRvK": ("R", ""),
     "KPvK": ("P", ""),
     "KQvKR": ("Q", "R"),
+    "KBNvK": ("BN", ""),
 }
 
 

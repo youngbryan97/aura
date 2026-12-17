@@ -3860,7 +3860,11 @@ checked the distance-to-mate recurrence on every one of 325,866,148
 legal transitions in that class, plus 9,360,880 transitions in the
 queen and rook capture subsidiaries. It found zero violations. Strictly
 decreasing mate distances rule out unsupported cyclic wins in this
-position model. [Fathom reference revision](https://github.com/jdart1/Fathom/tree/c9c6fef0dddc05d2e242c183acf5833149ab676d)
+position model. The verified partition has 15,926,448 forced White wins,
+3,107,224 forced Black wins and 699,664 draws. The longest forced mate in
+either direction takes 70 plies. From a zero clock and empty history, the
+winning strategy decreases its distance at every ply, so it finishes before
+a 50-move claim and avoids repetitions along the forced line. [Fathom reference revision](https://github.com/jdart1/Fathom/tree/c9c6fef0dddc05d2e242c183acf5833149ab676d)
 
 The reference programs are separate from the solver. Build each with
 `clang -O3 -pthread -I Fathom/src <source.c> -o <program>`. The outcome
@@ -3868,6 +3872,47 @@ program takes the Syzygy data directory and the little-endian signed
 16-bit value array for queen against rook. The distance program takes
 the same data directory followed by the arrays for king against black
 rook and king, white queen and king against king, then queen against rook.
-The receipt records each array hash. Exactness here covers the specified
-endgame material and move-rights scope. Full initial-position chess,
-five-piece scaling and general history-aware play remain open.
+For bishop and knight against king, pass `KBNvK` after the value-array
+path to the outcome program. This class finished in 347.393 seconds with
+359 MB peak RSS. A repeat produced the same value-array hash. All
+24,536,088 legal placements and sides to move matched Fathom, with no
+missing probes or cursed results. Aura's array gave 22,010,352 White wins
+and 2,525,736 draws. The longest computed mate was 66 plies. This second
+reference check verifies outcome signs. The reported mate distances
+come from Aura's array.
+
+The full-space target includes all reachable positions under the full rules
+and all history distinctions that can change the result. A checked
+strategy must lift to legal moves in those positions. Exactness here
+covers the stated endgame classes and move-rights scope. Full initial-position
+chess, five-piece scaling and general history-aware play remain open.
+
+The shared [product-game backend](../core/cognition/finite_product_game.py)
+takes a checked finite game and declares how each action transforms
+additional modular coordinates. An action can permute equal-sized axes,
+reflect them and translate them. Its availability, owner and terminal
+value are determined by the base game alone. For any starting address,
+projection maps all available actions and their successors to the same
+base game. This gives a proof over the whole product once the smaller
+game has been checked.
+
+A three-state instrument experiment proved outcomes and legal policy for
+\(3\times10^{44}\) addresses. It decoded a selected address, applied
+opposite signed shifts on two axes and checked the result at the returned
+address. A retained certificate can be rechecked without solving the base
+game again. Composed operations use squaring, including a two-action cycle
+repeated \(10^{40}+7\) times and a signed rotation repeated
+\(10^{45}+3\) times in the tests. Transferring those savings to an arbitrary
+game requires proving the analogous projection for that game's actual
+legal choices.
+
+The native `finite abstraction transfer` worker can also reuse a checked
+outcome certificate across two observed worlds, with `outcome_only` set.
+It derives common classes by refining the two graphs together, checking
+owners, terminal values and successor classes. The retained outcome proof
+supplies the result and the target transitions supply the local actions.
+An intake-and-audit workflow transferred to a navigation problem with
+different observations and different action labels. Adding an escape loop
+to the target's opposing state invalidated the correspondence. This mode
+checks outcomes and strategies. The separate operation correspondence
+still checks whether named operations compose the same way.

@@ -1,9 +1,14 @@
 #include <inttypes.h>
 #include <stdint.h>
+#include <string.h>
 #include "tbprobe.c"
 
 int main(int argc, char **argv) {
-    if (argc != 3 || !tb_init(argv[1]) || TB_LARGEST < 4) {
+    if ((argc != 3 && argc != 4) || !tb_init(argv[1]) || TB_LARGEST < 4) {
+        return 2;
+    }
+    const bool bishop_knight = argc == 4 && strcmp(argv[3], "KBNvK") == 0;
+    if (argc == 4 && !bishop_knight) {
         return 2;
     }
     FILE *file = fopen(argv[2], "rb");
@@ -19,21 +24,22 @@ int main(int argc, char **argv) {
         }
         int16_t actual = (int16_t)((uint16_t)bytes[0] | ((uint16_t)bytes[1] << 8));
         uint32_t placement = index >> 1;
-        uint64_t wk = UINT64_C(1) << (placement >> 18);
-        uint64_t wq = UINT64_C(1) << ((placement >> 12) & 63);
-        uint64_t bk = UINT64_C(1) << ((placement >> 6) & 63);
-        uint64_t br = UINT64_C(1) << (placement & 63);
-        Pos position = {
-            .white = wk | wq, .black = bk | br, .kings = wk | bk,
-            .queens = wq, .rooks = br, .turn = (index & 1) == 0,
-        };
+        uint64_t first = UINT64_C(1) << (placement >> 18);
+        uint64_t second = UINT64_C(1) << ((placement >> 12) & 63);
+        uint64_t third = UINT64_C(1) << ((placement >> 6) & 63);
+        uint64_t fourth = UINT64_C(1) << (placement & 63);
+        Pos position = bishop_knight
+            ? (Pos){.white = first | second | third, .black = fourth,
+                    .kings = second | fourth, .bishops = first, .knights = third, .turn = (index & 1) == 0}
+            : (Pos){.white = first | second, .black = third | fourth,
+                    .kings = first | third, .queens = second, .rooks = fourth, .turn = (index & 1) == 0};
         if (!is_valid(&position)) {
             continue;
         }
         ++legal;
         unsigned wdl = tb_probe_wdl(
             position.white, position.black, position.kings, position.queens,
-            position.rooks, 0, 0, 0, 0, 0, 0, position.turn
+            position.rooks, position.bishops, position.knights, 0, 0, 0, 0, position.turn
         );
         if (wdl == TB_RESULT_FAILED) {
             ++missing;

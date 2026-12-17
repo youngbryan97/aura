@@ -1,4 +1,52 @@
 {
+  "bishop_knight_against_king": {
+    "draws": 2525736,
+    "outcome_review": {
+      "compared": 24536088,
+      "cursed": 0,
+      "legal": 24536088,
+      "missing": 0,
+      "slots": 33554432,
+      "wrong": 0
+    },
+    "outcome_review_seconds": 7.91,
+    "repeat": {
+      "black_forces_win": 0,
+      "longest_forced_mate_plies": 66,
+      "rebuild_seconds": 293.416,
+      "sha256": "0d81f26c8f14f8d442d85a702864f0a4fb56adcb3570ac32b5206ad60e9f6ef2",
+      "white_forces_win": 22010352
+    },
+    "sample": {
+      "build_seconds": 347.393,
+      "compared": 73264,
+      "comparison": "sampled_addresses",
+      "complete": true,
+      "counterexamples": [],
+      "material": "KBNvK",
+      "packed_value_bytes": 5360906,
+      "peak_rss_bytes": 359383040,
+      "placement_slots": 33554432,
+      "raw_value_bytes": 67108864,
+      "reference_cursed": 0,
+      "reference_sha256": {
+        "KBNvK.rtbw": "76958da65bc243f2f0a16ceb83f1c00cbc4fb6d6e2f43d052c2f9d65bf16fee8",
+        "KBvK.rtbw": "bc0d8ab3560de9038460f0e8f61e3b7efd3e3d0327d19ae0387c0da7ddeb244d",
+        "KNvK.rtbw": "9d3518b12df3d2006441df758bce31e961346e70a11920aaad75c647003bb6e7",
+        "KPvK.rtbw": "02fd2bdcd92821c869458f019f63524def1c9e7a2862ca8d2b16dc7712b16183",
+        "KQvK.rtbw": "517667dff787162dbb1ed9d5d6484d30ee854e686ee0675c08d99ecf045d2d50",
+        "KQvKR.rtbw": "8cdbe3c8e098037875de5854c656f8afeadb8327c85b5b7b1cac81719afd3e2c",
+        "KRvK.rtbw": "386fbde73308e49a4207836922c68b30b664e83c5a37f7fa37305a15cd16f2f1"
+      },
+      "rules": "540a3a64d92603d4",
+      "sample_seed": 937,
+      "samples_requested": 100000,
+      "scope": "board placements with cleared castling and en passant rights, zero clock and empty history",
+      "values_sha256": "0d81f26c8f14f8d442d85a702864f0a4fb56adcb3570ac32b5206ad60e9f6ef2",
+      "verification_seconds": 9.02,
+      "wrong": 0
+    }
+  },
   "candidate_wheel_sha256": "538fdbcd9ed182e7642f56a98180d916215412ca2ec95e4a2292d0579f8ead98",
   "date": "2026-12-16",
   "exhaustive_reference": {
@@ -26,6 +74,12 @@
       }
     ],
     "distance_review_seconds": 7.41,
+    "outcome_partition": {
+      "black_forces_win": 3107224,
+      "draw": 699664,
+      "longest_forced_mate_plies": 70,
+      "white_forces_win": 15926448
+    },
     "outcome_review": {
       "compared": 19733336,
       "cursed": 0,
@@ -40,7 +94,7 @@
     "reference_release": "https://github.com/jdart1/Fathom/tree/c9c6fef0dddc05d2e242c183acf5833149ab676d",
     "source_sha256": {
       "check_distances.c": "abb9b72e5c43e98bcbc825c2db6b3eb646abe96ec746e1024f7a472453d4c9b9",
-      "compare_four.c": "9c1fd116b1bac8a516ff58d956dcd69a73f112d7a053fe293d95db82dd2c688c"
+      "compare_four.c": "49cd96cc5abd48383e7178484b254c18c2496639b56c64058a13aee9b157fc9b"
     },
     "verified_value_arrays": {
       "KQvK": "48d20a050bb8dede5f1a4c4d360c21bd9110969f8b9ae225e604416e464fea46",
@@ -50,6 +104,7 @@
   },
   "independent_reference": {
     "files_sha256": {
+      "KBNvK.rtbw": "76958da65bc243f2f0a16ceb83f1c00cbc4fb6d6e2f43d052c2f9d65bf16fee8",
       "KBvK.rtbw": "bc0d8ab3560de9038460f0e8f61e3b7efd3e3d0327d19ae0387c0da7ddeb244d",
       "KNvK.rtbw": "9d3518b12df3d2006441df758bce31e961346e70a11920aaad75c647003bb6e7",
       "KPvK.rtbw": "02fd2bdcd92821c869458f019f63524def1c9e7a2862ca8d2b16dc7712b16183",
