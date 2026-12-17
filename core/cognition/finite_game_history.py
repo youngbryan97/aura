@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from collections import Counter
-from functools import cache
 from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -17,6 +16,7 @@ from core.cognition.finite_state_abstraction import (
     refine_finite_outcomes,
 )
 from core.runtime.chat_delivery_journal import canonical_request_hash
+from core.utils.directed_graph import reachable_masks
 
 _CLAIM = "claim draw"
 _DRAW = "draw"
@@ -84,21 +84,16 @@ def solve_finite_history(spec: FiniteHistoryGame) -> dict[str, Any]:
     clock_limit = max(spec.claim_clock or 0, spec.automatic_clock or 0)
     repeat_limit = max(spec.claim_repetitions or 0, spec.automatic_repetitions or 0)
 
-    @cache
-    def reachable_before_reset(start: str) -> set[str]:
-        reachable = {start}
-        pending = [start]
-        for name in pending:
-            resets = spec.repetition_resets.get(name, ())
-            for action, following in base[name].transitions.items():
-                if action not in resets and following not in reachable:
-                    reachable.add(following)
-                    pending.append(following)
-        return reachable
+    bits, reachable = reachable_masks({
+        name: {following for action, following in row.transitions.items()
+               if action not in spec.repetition_resets.get(name, ())}
+        for name, row in base.items()
+    }) if repeat_limit else ({}, {})
 
     seen = Counter((*spec.history, spec.world.start)) if repeat_limit else {}
+    available = reachable.get(spec.world.start, 0)
     prior = tuple(sorted((name, min(count, repeat_limit)) for name, count in seen.items()
-                         if name in reachable_before_reset(spec.world.start)))
+                         if bits[name] & available))
     start: _State = (spec.world.start, min(spec.initial_clock, clock_limit), prior)
     names = {start: "0"}
     frontier = [start]
@@ -124,8 +119,9 @@ def solve_finite_history(spec: FiniteHistoryGame) -> dict[str, Any]:
                 clock = 0 if action in spec.clock_resets.get(name, ()) else min(elapsed + 1, clock_limit)
                 # A count survives only while the position could occur again
                 # on a path that does not itself clear repetition evidence.
+                available = reachable.get(target, 0)
                 history = ({} if action in spec.repetition_resets.get(name, ()) else
-                           {key: count for key, count in seen if key in reachable_before_reset(target)})
+                           {key: count for key, count in seen if bits[key] & available})
                 if repeat_limit:
                     history[target] = min(history.get(target, 0) + 1, repeat_limit)
                 following = (target, clock, tuple(sorted(history.items())))

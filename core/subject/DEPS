@@ -15,6 +15,7 @@ description = "core.subject: may read, restore and perturb measured organism sta
 include_rules = [
     "+core.motivation",
     "+core.subject",
+    "+core.utils.directed_graph",
 
     # What it reads to build K and to drive a life.
     "+core.interiority",

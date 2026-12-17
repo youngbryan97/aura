@@ -31,6 +31,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.utils.directed_graph import strong_components
+
 __all__ = ["GraphReport", "analyse_graph", "strongly_connected", "simple_cycles"]
 
 
@@ -43,50 +45,8 @@ def _adjacency(nodes: Sequence[str], edges: Iterable[tuple[str, str]]) -> dict[s
 
 
 def strongly_connected(nodes: Sequence[str], edges: Iterable[tuple[str, str]]) -> list[list[str]]:
-    """Tarjan, iterative, so a deep graph cannot exhaust the stack."""
-    adjacency = _adjacency(nodes, edges)
-    index: dict[str, int] = {}
-    low: dict[str, int] = {}
-    on_stack: set[str] = set()
-    stack: list[str] = []
-    counter = 0
-    components: list[list[str]] = []
-
-    for root in nodes:
-        if root in index:
-            continue
-        work: list[tuple[str, list[str]]] = [(root, sorted(adjacency[root]))]
-        index[root] = low[root] = counter
-        counter += 1
-        stack.append(root)
-        on_stack.add(root)
-        while work:
-            node, pending = work[-1]
-            if pending:
-                nxt = pending.pop()
-                if nxt not in index:
-                    index[nxt] = low[nxt] = counter
-                    counter += 1
-                    stack.append(nxt)
-                    on_stack.add(nxt)
-                    work.append((nxt, sorted(adjacency[nxt])))
-                elif nxt in on_stack:
-                    low[node] = min(low[node], index[nxt])
-            else:
-                work.pop()
-                if work:
-                    low[work[-1][0]] = min(low[work[-1][0]], low[node])
-                if low[node] == index[node]:
-                    component: list[str] = []
-                    while True:
-                        member = stack.pop()
-                        on_stack.discard(member)
-                        component.append(member)
-                        if member == node:
-                            break
-                    components.append(sorted(component))
-    # Sorted by size, then by name, so two runs of the same graph print the
-    # same report and a diff between runs means the graph changed.
+    """Report the strong components in deterministic size and name order."""
+    components = strong_components(_adjacency(nodes, edges))
     return sorted(components, key=lambda group: (-len(group), group))
 
 
