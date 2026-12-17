@@ -124,12 +124,14 @@ def infer_unmoved_home_rows(family: Family) -> dict[tuple[int, str], int]:
     if any(step.may == "swaps" for kind in family.kinds.values() for step in kind.steps):
         return {}
     promoted = {letter for kind in family.kinds.values() for letter in kind.becomes}
+    crossing = {letter for kind in family.kinds.values() if kind.crosses_with
+                for letter in (kind.letter, kind.crosses_with)}
     rows: dict[tuple[int, str], set[int]] = {}
     for (row, _), piece in family.start.items():
         rows.setdefault(piece, set()).add(row)
     return {
         piece: next(iter(home)) for piece, home in rows.items()
-        if len(home) == 1 and piece[1] not in promoted
+        if len(home) == 1 and piece[1] not in promoted and piece[1] not in crossing
         and (kind := family.kind(piece[1])).cannot_go_back
         and any(step.only_unmoved for step in kind.steps)
         and all(offset[0] > 0 for step in kind.steps for offset in step.offsets)

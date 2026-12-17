@@ -6732,7 +6732,13 @@ fn images_of(g: &Game, kinds: &[(usize, usize)]) -> Vec<Image> {
             let there = if swaps { 1 - side } else { side };
             let kind = &g.kinds[k];
             let by_row = !kind.becomes.is_empty() || kind.wins_arriving;
+            let crosses_home = match (unmoved_home_row(g, side, k), unmoved_home_row(g, there, k)) {
+                (None, None) => true,
+                (Some(row), Some(next)) => (0..g.cols).all(|c| lands(row, c).0 == next),
+                _ => false,
+            };
             ways(side, k, &go) == ways(there, k, &|down, across| (down, across))
+                && crosses_home
                 && (!by_row || (0..g.cols).all(|c| lands(g.far_row(side), c).0 == g.far_row(there)))
         });
         if !same {
@@ -6752,20 +6758,9 @@ fn images_of(g: &Game, kinds: &[(usize, usize)]) -> Vec<Image> {
     images
 }
 
-fn single_unmoved_home_row(g: &Game, kinds: &[(usize, usize)]) -> Option<(usize, i32)> {
-    let mut marked = kinds.iter().enumerate().filter_map(|(index, &(side, kind))| {
-        g.unmoved_home_rows.iter().find(|&&(owner, letter, _)| owner == side && letter == kind)
-            .map(|&(_, _, row)| (index, row))
-    });
-    let home = marked.next()?;
-    let owner = kinds[home.0].0;
-    if marked.next().is_some() || kinds.iter().any(|&(side, kind)| {
-        side != owner && (!g.kinds[kind].becomes.is_empty()
-            || g.kinds[kind].steps.iter().any(|step| step.takes_in_passing))
-    }) {
-        return None;
-    }
-    Some(home)
+fn unmoved_home_row(g: &Game, side: usize, kind: usize) -> Option<i32> {
+    g.unmoved_home_rows.iter().find(|&&(owner, letter, _)| owner == side && letter == kind)
+        .map(|&(_, _, row)| row)
 }
 
 fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize) -> WorkedBack {
@@ -6773,6 +6768,13 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
     let n = kinds.len();
     let squares = (g.rows * g.cols) as usize;
     let room = squares.pow(n as u32) * 2;
+    if kinds.iter().any(|&(side, kind)| g.kinds[kind].steps.iter().any(|step| step.leaves_passable)
+        && kinds.iter().any(|&(other, kind)| side != other
+            && g.kinds[kind].steps.iter().any(|step| step.takes_in_passing)))
+    {
+        // These placements alone cannot address all immediate successors.
+        return WorkedBack { values: vec![], listed: 0, passes: 0, complete: false, missing: 1 };
+    }
     // Pieces alike lie next to each other, their squares rising: where each one's run begins and ends.
     let mut run_start = [0usize; PIECES_AT_MOST];
     let mut run_end = [0usize; PIECES_AT_MOST];
@@ -6811,7 +6813,13 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
     // board's edge is never emptied.
     let mut last = [0usize; PIECES_AT_MOST];
     let mut filled = 0usize;
-    let home = single_unmoved_home_row(g, kinds);
+    let homes: Vec<_> = kinds.iter().map(|&(side, kind)| unmoved_home_row(g, side, kind)).collect();
+    let above_origin = |placement: &[usize]| kinds.iter().zip(&homes).zip(placement)
+        .all(|((&(side, _), &home), &slot)| home.map_or(true, |row| {
+            let actual = slot as i32 / g.cols;
+            if side == 0 { actual >= row } else { actual <= row }
+        }));
+    let homes = &homes;
     let mut place = move |b: &mut Board, at: &[usize; PIECES_AT_MOST], turn: usize| {
         for &sq in &last[..filled] {
             b.set_cell(g, sq, EMPTY);
@@ -6826,7 +6834,7 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
             let piece = code(k, side);
             b.set_cell(g, sq, piece);
             b.hash ^= g.zob_piece[piece as usize * g.size + sq];
-            b.unmoved[sq] = home == Some((i, at[i] as i32 / g.cols));
+            b.unmoved[sq] = homes[i] == Some(at[i] as i32 / g.cols);
             if b.unmoved[sq] {
                 b.hash ^= g.zob_unmoved[sq];
             }
@@ -6893,7 +6901,7 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
             break;
         }
         let idx = encode(&placement) * 2 + turn;
-        if images.iter().any(|look| image(&placement, turn, look) < idx) {
+        if !above_origin(&placement[..n]) || images.iter().any(|look| image(&placement, turn, look) < idx) {
             continue;
         }
         let occupied = place(&mut b, &placement, turn);
@@ -7184,6 +7192,7 @@ fn aura_board_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(hold_endings, m)?)?;
     m.add_function(wrap_pyfunction!(release_endings, m)?)?;
     m.add("ENDGAME_HOME_RIGHTS", true)?;
+    m.add("ENDGAME_DIRECTIONAL_ORIGINS", true)?;
     m.add("ENDGAME_PARALLEL", true)?;
     m.add("ENDGAME_NATIVE_VALUES", true)?;
     m.add_function(wrap_pyfunction!(work_out_ending, m)?)?;

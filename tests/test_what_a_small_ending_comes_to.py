@@ -277,6 +277,39 @@ def test_home_row_right_depends_on_rules_instead_of_piece_names() -> None:
     )})
     assert not infer_unmoved_home_rows(if_reversible)
     assert not _as_it_was_worked_out(if_reversible, position)
+    if_crossing = replace(family, kinds={**family.kinds, "R1": replace(family.kinds["R1"], crosses_with="Runner")})
+    assert not infer_unmoved_home_rows(if_crossing)
+    assert not _as_it_was_worked_out(if_crossing, position)
+
+
+def test_placement_proof_preserves_multiple_directional_origins() -> None:
+    import numpy as np
+
+    from core.agency.pieces_by_their_kind import Step
+    from core.agency.what_a_small_ending_comes_to import (
+        _an_ending_worked_out_by_listing,
+        _as_it_was_worked_out,
+    )
+
+    runner = Kind(
+        "R", steps=(Step(((1, 0),), may="moves"), Step(((1, 0),), rides=2, may="moves", only_unmoved=True)),
+        cannot_go_back=True, wins_arriving=True,
+    )
+    family = replace(SMALL, kinds={"R": runner}, start={(1, 0): (FIRST, "R"), (2, 3): (SECOND, "R")})
+    pieces = ((FIRST, "R"), (SECOND, "R"))
+    position = Position(family.start, FIRST, unmoved=frozenset(family.start))
+    ending = an_ending_worked_out(family, pieces, seconds=6)
+    explicit = _an_ending_worked_out_by_listing(family, pieces, seconds=6)
+    assert ending.complete and explicit.complete and np.array_equal(ending.values, explicit.values)
+    assert ending.value_of(position) == 2
+    assert worked_to_the_end({pieces: ending}, family, position, moves(family, position)) == Move((1, 0), (3, 0))
+    assert not _as_it_was_worked_out(family, replace(position, unmoved=frozenset({(1, 0)})))
+    assert not _as_it_was_worked_out(family, Position({(0, 0): (FIRST, "R"), (2, 3): (SECOND, "R")}, FIRST))
+
+    asymmetric = replace(family, start={(1, 0): (FIRST, "R"), (3, 3): (SECOND, "R")})
+    changed = an_ending_worked_out(asymmetric, pieces, seconds=6)
+    expanded = _an_ending_worked_out_by_listing(asymmetric, pieces, seconds=6)
+    assert changed.complete and expanded.complete and np.array_equal(changed.values, expanded.values)
 
 
 def test_practice_does_not_mark_a_timed_out_ending_as_covered(monkeypatch) -> None:
