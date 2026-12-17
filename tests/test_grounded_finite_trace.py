@@ -53,6 +53,7 @@ async def test_grounded_trace_replays_the_same_native_outcome_proof_and_keeps_am
         (_measurement(4, [3, 245]), "ground_trial"),
         (_measurement(4, [3, 12]), "reconcile_transition"),
         (readings[2], "capture_scope_or_order"),
+        (readings[2].model_copy(update={"sequence": 4}), "repeated_capture"),
     ):
         modified = spec.model_copy(update={"trials": [trials[0], trials[1].model_copy(update={"after": alternative})]})
         stopped = ground_finite_trace(modified)
@@ -99,6 +100,11 @@ def test_scoped_pixel_trials_feed_the_transition_model_from_measured_pixels():
     with pytest.raises(ValueError, match="changed_capture"):
         ground_pixel_transitions(start, [replace(trials[0], after=replace(trials[0].after, epoch=2))],
                                  regions=regions, anchors=_anchors())
+    replayed_press = replace(trials[0], before=replace(trials[0].before, sequence=6),
+                             after=replace(trials[0].after, sequence=7))
+    for press in (replayed_press, replace(replayed_press, schedule=trials[1].schedule)):
+        with pytest.raises(ValueError, match="independent acknowledged inputs"):
+            ground_pixel_transitions(start, [trials[0], press], regions=regions, anchors=_anchors())
 
 
 def test_window_measurements_leave_aliased_or_ocr_only_controls_unmeasured():

@@ -43,12 +43,21 @@ def ground_pixel_transitions(
             measurements[name] = [int(patch.min()), int(patch.max())]
         return CapturedMeasurement(
             surface=canonical_request_hash(start.surface), epoch=layout_hash, sequence=frame.sequence,
-            capture_sha256=frame.digest, measurements=measurements,
+            capture_sha256=canonical_request_hash({"scope": scope, "lower": float(frame.lower),
+                                                   "upper": float(frame.upper), "pixels": frame.digest}),
+            measurements=measurements,
         )
 
     measured = []
+    ordinals: set[int] = set()
+    last_release = -1.0
     for press in trials:
         if (reason := press.refusal()) is not None:
             raise ValueError(f"the pixel control trial is unresolved: {reason}")
+    for press in sorted(trials, key=lambda trial: trial.before.sequence):
+        if press.schedule.ordinal in ordinals or press.before.lower < last_release:
+            raise ValueError("the pixel control trials do not have independent acknowledged inputs")
+        ordinals.add(press.schedule.ordinal)
+        last_release = press.up_ack
         measured.append(MeasuredTrial(before=measure(press.before), after=measure(press.after), action=press.schedule.key))
     return ground_finite_trace(GroundedFiniteTrace(anchors=dict(anchors), starting_read=measure(start), trials=measured))

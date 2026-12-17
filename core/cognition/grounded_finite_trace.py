@@ -30,6 +30,8 @@ class StateAnchor(BaseModel):
 
 
 class CapturedMeasurement(BaseModel):
+    """One instrumental capture, identified independently of its sequence label."""
+
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     surface: _Name
@@ -118,6 +120,7 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
         gaps.append({"kind": "ground_start", "candidates": start_candidates,
                      "sample_axes": distinguishing_axes(spec.starting_read, start_candidates)})
     scope = spec.starting_read.surface, spec.starting_read.epoch
+    capture_sequences = {spec.starting_read.capture_sha256: spec.starting_read.sequence}
     occurrences: dict[tuple[str, str, str], set[tuple[int, int]]] = defaultdict(set)
     last_capture = -1
     for number, trial in sorted(enumerate(spec.trials), key=lambda item: item[1].before.sequence):
@@ -126,6 +129,10 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
             gaps.append({"kind": "capture_scope_or_order", "trial": number})
             continue
         last_capture = b.sequence
+        if any(capture_sequences.setdefault(sample.capture_sha256, sample.sequence) != sample.sequence
+               for sample in (a, b)):
+            gaps.append({"kind": "repeated_capture", "trial": number})
+            continue
         before, from_candidates = bound(a)
         after, to_candidates = bound(b)
         if before is None or after is None:
