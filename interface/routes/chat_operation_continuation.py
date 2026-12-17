@@ -244,6 +244,9 @@ def _group_snapshot(
             return None
         rows.append({"clause": clause, "capability": reading.name,
                      "binding": snapshot, "question": pending.question if pending else ""})
+    for row, (_, reading) in zip(rows, members, strict=True):
+        if reading.after_previous:
+            row["after_previous"] = True
     return {"session": _continuation_scope(session_id), "group": rows, "original_turn_id": original_turn_id}
 
 
@@ -272,8 +275,11 @@ def _restore_group(saved: dict[str, Any], session_id: str) -> tuple[tuple[str, _
         return None
     catalog = discoverable_skills()
     readings = []
-    for row in rows:
+    for index, row in enumerate(rows):
         name, snapshot, clause = row["capability"], row["binding"], row["clause"]
+        after_previous = row.get("after_previous", False)
+        if type(after_previous) is not bool or (after_previous and index == 0):
+            return None
         if not isinstance(clause, str) or not clause.strip() or len(clause) > 4096:
             return None
         registration = catalog.get(name)
@@ -291,7 +297,7 @@ def _restore_group(saved: dict[str, Any], session_id: str) -> tuple[tuple[str, _
             reading = _OperationReading(name, registration, "search", "read_only", arguments, "", inquiry_source=identity)
             if not _same_constant(_inquiry_snapshot(reading, session_id), snapshot):
                 return None
-            readings.append((clause, reading))
+            readings.append((clause, replace(reading, after_previous=after_previous)))
             continue
         operation, observed = snapshot["operation"], snapshot["observed"]
         missing = frozenset(snapshot["missing"])
@@ -310,6 +316,7 @@ def _restore_group(saved: dict[str, Any], session_id: str) -> tuple[tuple[str, _
                 return None
         readings.append((clause, _OperationReading(
             name, registration, operation, snapshot["scope"], arguments, "", pending, observation=observation,
+            after_previous=after_previous,
         )))
     return tuple(readings)
 

@@ -289,6 +289,7 @@ class OperationReading:
     pending: PendingArguments | None = None
     inquiry_source: str = ""
     observation: OperationObservation | None = None
+    after_previous: bool = False
 
 
 @dataclass(frozen=True, slots=True)

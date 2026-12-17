@@ -237,7 +237,7 @@ def _read_operation_group(
     catalog = dict(discoverable_skills())
     file_registration = catalog.get(FileOperationSkill.name)
     readings = []
-    for part in clauses.parts[:_MAX_GROUP_MEMBERS + 1]:
+    for index, part in enumerate(clauses.parts[:_MAX_GROUP_MEMBERS + 1]):
         identified = [item for item in _read_operations(part, catalog)
                       if (item.arguments is not None and item.effect_scope) or item.pending is not None]
         file = read_file_operation(part, file_registration) if file_registration is not None else None
@@ -269,7 +269,7 @@ def _read_operation_group(
                     return SourceComputationRequest(source_clause, source, matching[0])
         if len(identified) != 1:
             return None
-        readings.append((part, identified[0]))
+        readings.append((part, replace(identified[0], after_previous=index in clauses.ordered_after)))
     if clauses.denied and readings[0][1].arguments is None:
         return None
     return clauses.denied, tuple(readings)
@@ -382,6 +382,7 @@ async def _execute_operation_group(
         **({"original_turn_id": original_turn_id} if original_turn_id else {}),
         "members": [{"capability": reading.name, "operation": reading.operation, "effect_scope": reading.effect_scope,
                      **({"inquiry_source": reading.inquiry_source} if reading.inquiry_source else {}),
+                     **({"after_previous": True} if reading.after_previous else {}),
                      "clause_digest": sha256(clause.encode()).hexdigest()} for clause, reading in members],
     }, once=True)
 
@@ -396,15 +397,19 @@ async def _execute_operation_group(
             outputs.append(OperationOutput("The registration changed before this operation could run.",
                                            status="operation_registration_changed"))
             break
-        try:
-            async with asyncio.timeout_at(deadline):
-                output = await execute_bound_operation(clause, reading, body_limit=body_limit)
-        except TimeoutError:
-            output = OperationOutput("This operation did not return before the group deadline.", status="timeout")
-        except _CHAT_RECOVERABLE_ERRORS as exc:
-            record_degradation("chat.bound_operation_group", exc, enforce_failure_policy=False,
-                               action="retained observations from completed group members")
-            output = OperationOutput("The capability could not return an observation.", status="operation_unverified")
+        if reading.after_previous and (not outputs or not outputs[-1].complete):
+            output = OperationOutput("This operation is waiting for the previous operation to finish.",
+                                     status="operation_prerequisite_unmet")
+        else:
+            try:
+                async with asyncio.timeout_at(deadline):
+                    output = await execute_bound_operation(clause, reading, body_limit=body_limit)
+            except TimeoutError:
+                output = OperationOutput("This operation did not return before the group deadline.", status="timeout")
+            except _CHAT_RECOVERABLE_ERRORS as exc:
+                record_degradation("chat.bound_operation_group", exc, enforce_failure_policy=False,
+                                   action="retained observations from completed group members")
+                output = OperationOutput("The capability could not return an observation.", status="operation_unverified")
         if output.terminal_view is not None:
             terminal = output.terminal_view
             content = terminal["text"][:body_limit]

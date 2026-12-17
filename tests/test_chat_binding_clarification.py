@@ -4298,6 +4298,39 @@ async def test_a_proved_group_keeps_order_and_observations_across_registered_cap
 
 
 @pytest.mark.asyncio
+async def test_a_failed_observation_blocks_only_the_explicitly_dependent_chat_read(monkeypatch):
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_preflight, chat_registered_binding
+    from interface.routes.chat_http_shapes import OperationOutput
+    from tests.fixtures.binder_transfer_capabilities import DeviceEnergy, PanelGeometry
+
+    _registry(monkeypatch, *(_registration(skill, "pure_compute") for skill in (PanelGeometry, DeviceEnergy)))
+    attempted = []
+
+    async def perform(clause, reading, **_kwargs):
+        attempted.append(reading.name)
+        if len(attempted) == 1:
+            return OperationOutput("Measurement unavailable.", status="operation_unverified")
+        return OperationOutput("Measured the other panel.", complete=True, status="checked")
+
+    async def log(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(chat_registered_binding, "execute_bound_operation", perform)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", log)
+    turn = TurnOutcome()
+    with _owned_turn(turn.turn_id), bind_turn(turn):
+        answer = await chat_registered_binding.run_registered_binding(
+            "Measure 'birch panel'. Then survey 'kiln'. Measure 'cedar panel'."
+        )
+    data = json.loads(answer.body)
+    assert data["status"] == "bound_operation_group_observed"
+    assert not data["live_turn_contract"]["semantic_completion_satisfied"]
+    assert attempted == [PanelGeometry.name, PanelGeometry.name]
+    assert "waiting for the previous operation" in data["response"] and "Measured the other panel." in data["response"]
+
+
+@pytest.mark.asyncio
 async def test_a_group_preserves_an_earlier_result_when_the_next_member_needs_approval(monkeypatch):
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from interface.routes import chat_capability_inventory, chat_preflight, chat_registered_binding
@@ -4836,11 +4869,12 @@ async def test_operation_group_resumes_all_members_across_durable_followups(monk
         response = await chat.api_chat(body, request, None, None)
         return json.loads(response.body)
 
-    said = "Trim 'birch panel' and estimate 'kiln' and measure 'cedar panel'."
+    said = "Trim 'birch panel' and then estimate 'kiln' and measure 'cedar panel'."
     if with_source:
         said = said.removesuffix(".") + " and find 1 entry in your library on glaciers."
     initial = await submit(said, first)
     assert initial["status"] == "operation_group_open" and initial["binding_missing"] == ["margin_mm"]
+    assert initial["binding_continuation"]["group"][1]["after_previous"] is True
     assert initial["delivery_state"] == "completed" and not attempted
     journal_path = get_chat_delivery_journal().db_path
     monkeypatch.setattr(chat_operation_continuation, "get_chat_delivery_journal", lambda: ChatDeliveryJournal(journal_path))
