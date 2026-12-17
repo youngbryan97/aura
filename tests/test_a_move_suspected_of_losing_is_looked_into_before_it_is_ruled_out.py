@@ -92,3 +92,39 @@ def test_a_suspect_with_something_clearly_better_instead_is_ruled_out(monkeypatc
 def test_a_suspect_no_worse_than_the_rest_is_cleared(monkeypatch) -> None:
     failed = _investigated(monkeypatch, it=-50, instead=-40)
     assert not failed.ruled_out and failed.cleared and failed.next_suspect() is None
+
+
+
+def test_a_closed_board_policy_settles_a_suspect_without_heuristic_search(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.agency.pieces_by_their_kind import FIRST, SECOND, Family, Kind, Move, Step
+    from core.skills import screen_pursuit_board_of_pieces
+
+    runner = Kind("runner", steps=(Step(((1, 0),), may="moves"),
+                                   Step(((1, 0),), rides=2, may="moves", only_unmoved=True)),
+                  cannot_go_back=True, wins_arriving=True)
+    start = {(0, 0): (FIRST, "runner"), (2, 2): (SECOND, "runner")}
+    family = Family("arrival race", 3, 3, {"runner": runner}, start=start)
+    begun = family.the_start()
+    place = _a_place(begun, start, family)
+    slow = _named(Move((0, 0), (1, 0)))
+    fast = _named(Move((0, 0), (2, 0)))
+    failed = WhatFailedWhere()
+    failed.suspect(place, slow, 10)
+    failed.suspect(place, fast, 5)
+    kept = {"rules": SimpleNamespace(family=lambda **_: family, start=start), "went_wrong": failed,
+            "looks": object(), "rehearsal": None}
+    monkeypatch.setattr(practice, "_held", lambda *_: kept)
+    monkeypatch.setattr(practice, "_the_board_she_last_played", lambda: None)
+    monkeypatch.setattr(practice, "_HELD", {})
+    monkeypatch.setattr(screen_pursuit_board_of_pieces, "_keep_what_she_learned", lambda *_: None)
+
+    def unexpected_search(*args, **kwargs):
+        raise AssertionError("a complete native policy should settle this practice decision")
+
+    monkeypatch.setattr(searching, "search", unexpected_search)
+    assert practice._investigate_some("arrival race", (0, 0)) == 2
+    assert failed.already_failed_at(place) == {slow}
+    assert practice._investigate_some("arrival race", (0, 0)) == 1
+    assert failed.cleared[place] == {fast}

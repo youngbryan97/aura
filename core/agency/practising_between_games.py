@@ -938,6 +938,7 @@ def _investigate_some(name: str, written: tuple[int, int]) -> int:
         _Rehearsing,
     )
     from core.agency.searching_by_kind import search
+    from core.agency.what_a_small_ending_comes_to import has_speculative_movements, the_ending_of
     from core.skills.screen_pursuit_board_of_pieces import _keep_what_she_learned
 
     kept = _held(name, written)
@@ -957,30 +958,38 @@ def _investigate_some(name: str, written: tuple[int, int]) -> int:
     began = time.monotonic()
     worse = False
     if mine and others:
-        weights = _Rehearsing(_HELD.get("rehearsal") or kept.get("rehearsal")).weights_for(family)
-        look = INVESTIGATES_FOR_S / 3
-        threads = _cores_to_practise_with()
-        best_else = None
-        if len(position.cells) <= 8 and not _called_away():
+        checked = set()
+        # The archived place records immediate move rights. Its identity
+        # does not include the draw clock or prior occurrences.
+        if (len(position.cells) <= 8 and not _called_away()
+                and not family.count_to_draw and not family.repeats_to_draw
+                and not has_speculative_movements(family, the_ending_of(position))):
             proof = prove_finite_board(family, position, max_positions=192, max_histories=512,
                                        record=name, refine_material=True)
-            checked = proof.get("policy", {}).get("0", [])
-            best_else = next((move for move in (Move(**row) for row in checked if "start" in row)
-                              if move in others), None)
-        if best_else is None:
+            if proof["status"] == "proved":
+                optimal = {Move(**row) for row in proof["policy"].get("0", ()) if "start" in row}
+                if optimal <= set(legal):
+                    checked = optimal
+        if checked:
+            worse = checked.isdisjoint(mine)
+            logger.info("checked the suspect %s under a closed board policy: %s (%s)",
+                        act, "ruled out" if worse else "cleared", proof["receipt_sha256"])
+        else:
+            weights = _Rehearsing(_HELD.get("rehearsal") or kept.get("rehearsal")).weights_for(family)
+            look = INVESTIGATES_FOR_S / 3
+            threads = _cores_to_practise_with()
             best_else = search(family, position, seconds=look, weights=weights, set_aside=mine, threads=threads,
                                wary=FIRST).move
-        if best_else is not None:
-            # Each weighed by a look of the same length from the situation it leaves, from her side.
-            it = search(family, after(family, position, mine[0]), seconds=look, weights=weights, threads=threads,
-                        wary=FIRST)
-            instead = search(family, after(family, position, best_else), seconds=look, weights=weights,
-                             threads=threads, wary=FIRST)
-            noise = max(int(it.unsteady), int(instead.unsteady), 1)
-            worse = (-instead.score) - (-it.score) > noise
-            logger.info("looked into %s where a lost game went wrong: %s; %s instead judged %+d against it, by looks "
-                        "unsteady by %d", act, "ruled out" if worse else "cleared", _named(best_else),
-                        (-instead.score) - (-it.score), noise)
+            if best_else is not None:
+                it = search(family, after(family, position, mine[0]), seconds=look, weights=weights, threads=threads,
+                            wary=FIRST)
+                instead = search(family, after(family, position, best_else), seconds=look, weights=weights,
+                                 threads=threads, wary=FIRST)
+                noise = max(int(it.unsteady), int(instead.unsteady), 1)
+                worse = (-instead.score) - (-it.score) > noise
+                logger.info("looked into %s where a lost game went wrong: %s; %s instead judged %+d against it, by looks "
+                            "unsteady by %d", act, "ruled out" if worse else "cleared", _named(best_else),
+                            (-instead.score) - (-it.score), noise)
     went_wrong.settled(place, act, worse=worse)
     if not _PLAYING:
         _keep_what_she_learned(kept.get("app") or name, kept["looks"], rules,
