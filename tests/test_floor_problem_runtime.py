@@ -77,7 +77,7 @@ async def test_exact_worker_replies_require_one_complete_result(monkeypatch, fau
         "duplicate": f"{frame}\n{frame}",
         "untyped": worked_apart._ANSWER + '{"asked":"a problem","answer":3}',
     }
-    result = subprocess.CompletedProcess([], -signal.SIGALRM if fault == "failed" else 0, output[fault], "")
+    result = subprocess.CompletedProcess([], -signal.SIGTERM if fault == "failed" else 0, output[fault], "")
     gateway = SimpleNamespace(run_async=AsyncMock(return_value=result))
     monkeypatch.setattr("core.runtime.subprocess_gateway.get_subprocess_gateway", lambda: gateway)
     monkeypatch.setenv("AURA_TEST_WORKER_PARENT_SECRET", "test-only")
@@ -87,6 +87,27 @@ async def test_exact_worker_replies_require_one_complete_result(monkeypatch, fau
     from core.runtime.state_ownership import state_root
 
     assert child_env["AURA_STATE_ROOT"] == str(state_root())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("exit_code", "reason"), [
+    (None, "execution_budget_exhausted"),
+    (-signal.SIGALRM, "execution_budget_exhausted"),
+    (3, "worker_memory_gate"),
+])
+async def test_exact_worker_retains_execution_budget_disposition(monkeypatch, exit_code, reason):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from core.cognition.worked_apart import DeferredWork, _run_worker
+
+    run = (AsyncMock(side_effect=TimeoutError) if exit_code is None
+           else AsyncMock(return_value=subprocess.CompletedProcess([], exit_code, "", "")))
+    monkeypatch.setattr("core.runtime.subprocess_gateway.get_subprocess_gateway", lambda: SimpleNamespace(run_async=run))
+    answer = await _run_worker("mathematics", {}, within_s=5.0)
+    assert isinstance(answer, DeferredWork)
+    assert answer.admission["reason"] == reason
+    assert "before returning a checked result" in answer.explanation
 
 
 def _regime() -> dict:

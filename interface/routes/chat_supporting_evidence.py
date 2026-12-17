@@ -151,6 +151,9 @@ async def _work_typed_subproblem(request: str, problem: _FormalSubproblem) -> No
             detail = detail[:719] + "…"
         worker_evidence = result.receipt.get("worker_evidence")
         gap = None
+        if result.receipt["status"] == "deferred":
+            detail = result.text
+            gap = "source_budget_exhausted"
         if isinstance(worker_evidence, dict):
             if worker_evidence.get("next_observation"):
                 gap = "observation_needed"

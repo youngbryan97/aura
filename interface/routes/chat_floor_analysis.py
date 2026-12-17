@@ -420,7 +420,7 @@ def _record_source_computation_for_question(
             evidence_roots=roots,
         )
     else:
-        budget_exhausted = output.status in {"timeout", FLOOR_INPUT_DEFERRED}
+        budget_exhausted = output.computation_deferred
         record_supporting_computation_disposition(
             said, producer=f"{medium} source", source=supporting_source,
             status="deferred" if output.computation_deferred else "unresolved",

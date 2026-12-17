@@ -74,7 +74,7 @@ async def work_out_native_problem(
     words = "The specialist did not return a checked result."
     if isinstance(result, DeferredWork):
         payload.update(status="deferred", resource_admission=result.admission)
-        words = "The specialist was deferred under the current resource budget."
+        words = result.explanation
     elif isinstance(result, Worked) and result.engine == backend:
         payload.update(asked=result.asked, answer=result.answer, method=result.how, worker_evidence=result.evidence)
         words = f"{result.asked[:1].upper()}{result.asked[1:]} yielded {result.answer}. {result.how}"

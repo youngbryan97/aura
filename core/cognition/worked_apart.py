@@ -63,9 +63,17 @@ class Worked:
 
 @dataclass(frozen=True)
 class DeferredWork:
-    """The runtime declined to spend resources on this computation."""
+    """A computation that stopped at an admission or execution budget."""
 
     admission: dict[str, Any]
+
+    @property
+    def explanation(self) -> str:
+        if self.admission.get("reason") == "execution_budget_exhausted":
+            return "The specialist reached its time limit before returning a checked result."
+        if self.admission.get("reason") == "worker_memory_gate":
+            return "The specialist stopped at its memory gate before returning a checked result."
+        return "The specialist was deferred under the current resource budget."
 
 
 def _mathematics(given: Mapping[str, Any]) -> _EngineAnswer:
@@ -1064,7 +1072,7 @@ async def worked_apart(engine: str, given: Mapping[str, Any], *, within_s: float
     turn = current_turn()
     foreground = turn is not None and turn.origin == "user_chat"
     owner = asyncio.current_task()
-    worker: asyncio.Task[Worked | None] | None = None
+    worker: asyncio.Task[Worked | DeferredWork | None] | None = None
     preempted = ""
 
     def yield_worker(reason: str) -> None:
@@ -1132,8 +1140,9 @@ async def worked_apart(engine: str, given: Mapping[str, Any], *, within_s: float
                                     preempted=bool(preempted))
 
 
-async def _run_worker(engine: str, given: Mapping[str, Any], *, within_s: float) -> Worked | None:
+async def _run_worker(engine: str, given: Mapping[str, Any], *, within_s: float) -> Worked | DeferredWork | None:
     import logging
+    import signal
     import subprocess
 
     from core.governance_context import local_internal_governed_scope
@@ -1152,7 +1161,11 @@ async def _run_worker(engine: str, given: Mapping[str, Any], *, within_s: float)
                 timeout=within_s, input=problem, source="cognition.worked_apart", accelerator_capability="none")
     except (TimeoutError, subprocess.TimeoutExpired):
         logger.info("%s was not worked out in the %.0f s there were", engine, within_s)
-        return None
+        return DeferredWork({"outcome": "timed_out", "reason": "execution_budget_exhausted", "budget_s": within_s})
+    if done.returncode in {-signal.SIGALRM, -signal.SIGXCPU}:
+        return DeferredWork({"outcome": "timed_out", "reason": "execution_budget_exhausted", "budget_s": within_s})
+    if done.returncode == 3:
+        return DeferredWork({"outcome": "stopped", "reason": "worker_memory_gate", "limit_bytes": MOST_BYTES})
     if done.returncode:
         logger.info("%s worker exited with status %s", engine, done.returncode)
         return None
