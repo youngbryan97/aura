@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -163,6 +164,9 @@ class ExecutiveClosureEngine:
         self._last_snapshot = ExecutiveClosureSnapshot()
         self._last_self_model_sync = 0.0
         self._last_goal_sync = 0.0
+        # Each hierarchy goal her store was found to hold open, and how her store stood then
+        # (_settle_what_her_store_ended).
+        self._found_open: dict[str, tuple[float, int]] = {}
         self._last_volition_seed = 0.0
         self._last_homeostasis_pulse = 0.0
         self._cached_homeostasis_status: dict[str, float] = {}
@@ -242,6 +246,8 @@ class ExecutiveClosureEngine:
             key=lambda item: item[1],
         ) if pressures else ("stability", 0.0)
 
+        if not getattr(state.cognition, "current_objective", None):
+            await asyncio.to_thread(self._settle_what_her_store_ended)
         selected_objective = self._select_objective(
             state,
             dominant_need=dominant_need,
@@ -633,6 +639,37 @@ class ExecutiveClosureEngine:
             "social": social_drive * max(0.45, 1.0 - (stability_pressure * 0.45)),
             "growth": growth_drive * consolidation_headroom,
         }
+
+    def _settle_what_her_store_ended(self) -> None:
+        """Settle each next goal of the hierarchy whose words her goal store holds as ended and open nowhere (F24).
+
+        Her own pick is written into the hierarchy (``_maybe_sync_goal_hierarchy``) and nothing settled it there, so the
+        goal she had just put down was the next one offered. One set of words was taken up 146 times from 20 September
+        to 16 December, 96 of them put down with nothing done, each taken up again a median of 24.5 minutes after. Only
+        an ending after the goal was set settles it, and a goal found open is asked about again once her store changes.
+        Each comes out here as it came out there."""
+        hierarchy = ServiceContainer.get("goal_hierarchy", default=None)
+        store = ServiceContainer.get("goal_engine", default=None)
+        if not (hasattr(hierarchy, "get_next_goal") and hasattr(hierarchy, "ended")):
+            return
+        if not all(hasattr(store, name) for name in ("ended_and_open_nowhere", "changed_at", "get_goal")):
+            return
+        try:
+            changed = store.changed_at()
+            for _ in range(len(getattr(hierarchy, "goals", None) or {}) + 1):
+                goal = hierarchy.get_next_goal()
+                if goal is None or self._found_open.get(goal.id) == changed:
+                    return
+                ended = store.ended_and_open_nowhere([goal.description], since=float(goal.created_at or 0.0))
+                if not ended:
+                    self._found_open[goal.id] = changed
+                    return
+                by = next(iter(ended.values()))
+                hierarchy.ended(goal.id, came_out=str((store.get_goal(by) or {}).get("status") or ""), by=by)
+        except (sqlite3.Error, OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+            record_degradation(
+                "executive_closure", exc, action="offered the hierarchy's next goal without asking her goal store",
+            )
 
     def _select_objective(
         self,

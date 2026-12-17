@@ -7,6 +7,7 @@ it's ok for her to be done with a goal. generally." Every goal here is made up.
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import time
 from types import SimpleNamespace
 
@@ -609,3 +610,87 @@ def test_a_goal_whose_setter_no_longer_holds_it_is_brought_out_and_no_other(her)
     assert _how(engine, set_by_it) == ("abandoned", WORK_GONE)
     assert _how(engine, another_setter)[0] == _how(engine, other_words)[0] == "queued"
     assert engine.what_set_it_holds_no_more(words, source="what_keeps_failing_her") == []
+
+
+# ── what her hierarchy offers next ──────────────────────────────────────────
+
+
+def test_a_goal_her_store_has_ended_is_not_offered_again_by_her_hierarchy(her, monkeypatch, tmp_path) -> None:
+    """LIVE 20 September to 16 December 2026 one set of words was taken up 146 times, 96 of them put down with nothing
+    done, each a median of 24.5 minutes before it was taken up again. Executive closure wrote its pick into her goal
+    hierarchy and nothing settled it there, so what she had just put down was the next goal it was offered."""
+    from core.consciousness.executive_closure import ExecutiveClosureEngine
+    from core.motivation.goal_hierarchy import GoalHierarchy
+
+    monkeypatch.setattr(GoalHierarchy, "_save", lambda self: None)
+    engine = her.begins()
+    _made(engine, "Label the jam jars", status="abandoned")
+    _made(engine, "Oil the hinges", status="completed")
+    _made(engine, "Oil the hinges", status="queued")
+    hierarchy = GoalHierarchy(persist_path=str(tmp_path / "hierarchy.json"))
+    put_down = hierarchy.add_goal("Label the jam jars", priority=0.9)
+    still_open = hierarchy.add_goal("Oil the hinges", priority=0.6)
+    never_taken_up = hierarchy.add_goal("Water the fern", priority=0.3)
+    for goal in hierarchy.goals.values():
+        goal.created_at = time.time() - 2 * DAY
+    monkeypatch.setattr("core.consciousness.executive_closure.ServiceContainer.get", staticmethod(
+        lambda name, default=None: {"goal_hierarchy": hierarchy, "goal_engine": engine}.get(name, default)))
+    closure = ExecutiveClosureEngine()
+
+    closure._settle_what_her_store_ended()
+
+    # Put down and open nowhere: put down here too. Open somewhere, and never a goal there: still offered.
+    assert hierarchy.goals[put_down].status == "abandoned"
+    assert hierarchy.goals[still_open].status == hierarchy.goals[never_taken_up].status == "pending"
+    # Set again after it ended, it is offered: that ending was before she set it.
+    hierarchy.goals[put_down].status, hierarchy.goals[put_down].created_at = "pending", time.time()
+    closure._settle_what_her_store_ended()
+    assert hierarchy.get_next_goal().id == put_down
+    hierarchy.goals[put_down].status = "abandoned"
+    assert hierarchy.get_next_goal().id == still_open
+    # Asked again with her store as it was, the goal found open is not looked up again.
+    asked: list[list[str]] = []
+    looked_up = engine.ended_and_open_nowhere
+    monkeypatch.setattr(engine, "ended_and_open_nowhere", lambda said, since: asked.append(said) or {})
+    closure._settle_what_her_store_ended()
+    assert asked == []
+    # Once her store changes, it is.
+    _made(engine, "Oil the hinges", status="completed", days_ago=0.0)
+    closure._settle_what_her_store_ended()
+    assert asked == [["Oil the hinges"]]
+    # Done in her store and open nowhere, it comes out done here.
+    monkeypatch.setattr(engine, "ended_and_open_nowhere", looked_up)
+    engine._conn.execute("UPDATE goals SET status = 'completed', updated_at = ? WHERE objective = 'Oil the hinges'",
+                         (time.time(),))
+    engine._conn.commit()
+    closure._settle_what_her_store_ended()
+    assert hierarchy.goals[still_open].status == "completed"
+    assert hierarchy.get_next_goal().id == never_taken_up
+
+def test_where_her_store_cannot_be_read_the_hierarchy_is_left_as_it_was(her, monkeypatch, tmp_path) -> None:
+    from core.consciousness.executive_closure import ExecutiveClosureEngine
+    from core.motivation.goal_hierarchy import GoalHierarchy
+
+    monkeypatch.setattr(GoalHierarchy, "_save", lambda self: None)
+    hierarchy = GoalHierarchy(persist_path=str(tmp_path / "hierarchy.json"))
+    kept = hierarchy.add_goal("Label the jam jars", priority=0.9)
+
+    class Unreadable:
+        def changed_at(self):
+            raise sqlite3.OperationalError("database is locked")
+
+        def ended_and_open_nowhere(self, said, since):
+            raise AssertionError("not asked")
+
+        def get_goal(self, goal_id):
+            raise AssertionError("not asked")
+
+    recorded: list[str] = []
+    monkeypatch.setattr("core.consciousness.executive_closure.record_degradation",
+                        lambda subsystem, exc, **_kw: recorded.append(subsystem))
+    monkeypatch.setattr("core.consciousness.executive_closure.ServiceContainer.get", staticmethod(
+        lambda name, default=None: {"goal_hierarchy": hierarchy, "goal_engine": Unreadable()}.get(name, default)))
+
+    ExecutiveClosureEngine()._settle_what_her_store_ended()
+
+    assert hierarchy.goals[kept].status == "pending" and recorded == ["executive_closure"]

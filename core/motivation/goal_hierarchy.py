@@ -166,6 +166,17 @@ class GoalHierarchy:
         bias = self._appraisal_bias() if self._appraisal_bias is not None else {}
         return max(pending, key=lambda goal: goal.priority + bias.get(goal.id, 0.0))
 
+    def ended(self, goal_id: str, *, came_out: str, by: str = "") -> None:
+        """Her goal store holds this goal's words as ended and open nowhere, ``by`` being the goal there that ended it
+        and ``came_out`` how. It comes out the same way here and is not offered again
+        (core/consciousness/executive_closure.py)."""
+        goal = self.goals.get(goal_id)
+        if goal is None or goal.status != "pending":
+            return
+        goal.status = came_out if came_out in {"completed", "failed"} else "abandoned"
+        logger.info("Goal %s %s in her goal store (%s); it is not offered again", goal_id, goal.status, by or "unnamed")
+        self._save()
+
     def mark_complete(self, goal_id: str):
         if goal_id in self.goals:
             self.goals[goal_id].status = "completed"

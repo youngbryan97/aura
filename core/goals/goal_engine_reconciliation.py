@@ -210,10 +210,20 @@ class _GoalReconciliationMixin:
         self._left_open_was_ended = holding.all_asked
         return written
 
-    def ended_and_open_nowhere(self, said: list[str]) -> dict[str, str]:
+    def changed_at(self) -> tuple[float, int]:
+        """When a goal in her store last changed, and how many goals it holds. What it says has ended holds until this
+        changes."""
+        if self._conn is None:
+            return (0.0, 0)
+        with self._lock:
+            last, count = self._conn.execute("SELECT MAX(updated_at), COUNT(*) FROM goals").fetchone()
+        return (float(last or 0.0), int(count or 0))
+
+    def ended_and_open_nowhere(self, said: list[str], *, since: float = 0.0) -> dict[str, str]:
         """Of what was said, what her store holds as ended and nowhere open: each, as said, to a goal that ended it.
 
         Words kept short where they were restored (core/continuity.py keeps 200 characters) are matched as far as they go.
+        With ``since``, only a goal that ended at or after it counts: what was said again after it ended is not ended.
         """
         from .goal_engine import ACTIVE_GOAL_STATUSES
 
@@ -221,16 +231,16 @@ class _GoalReconciliationMixin:
         if self._conn is None or not asked:
             return {}
         with self._lock:
-            rows = self._conn.execute("SELECT id, name, objective, status FROM goals").fetchall()
+            rows = self._conn.execute("SELECT id, name, objective, status, updated_at FROM goals").fetchall()
         ended: dict[str, str] = {}
         open_now: set[str] = set()
-        for goal_id, name, objective, status in rows:
+        for goal_id, name, objective, status, updated_at in rows:
             wording = worded(objective or name)
             for text, words in asked.items():
                 if wording == words or (len(text) >= 200 and wording.startswith(words)):
                     if status in ACTIVE_GOAL_STATUSES:
                         open_now.add(text)
-                    else:
+                    elif float(updated_at or 0.0) >= since:
                         ended.setdefault(text, str(goal_id))
         return {text: goal_id for text, goal_id in ended.items() if text not in open_now}
 

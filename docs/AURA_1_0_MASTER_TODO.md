@@ -10345,6 +10345,22 @@ needs her 27B free (her app down, or her app's own influence trials).
     been taken up 146 times since 20 September, 48 finished and 96 put down; the last eleven were put down a median of
     58 minutes after they were taken up. Open: why what she has just put down is the first thing picked again, and
     whether putting it down reaches the drive that picks it.
+  - 16 December, evening. Why what she has just put down is picked again, from her goal store and her goal hierarchy
+    (`~/.aura/goals.json`). Executive closure asks the hierarchy for its next goal before anything else and writes its
+    own pick there (`_maybe_sync_goal_hierarchy`). Nothing settled a goal there, so the one she had put down was the
+    next one offered, at the need's pressure. Of the 96 put down, 72 came back through executive closure, 14 from her
+    motivation phase's integrity drive (the last on 11 December) and 10 put back by continuity (the last on 13
+    December, before that was held against her store). Every pickup since 13 December came through executive closure.
+    Her hierarchy holds two pending goals: these words, set on 11 November, and one set on 12 November and done on its
+    one pickup. Built: before it chooses, executive closure settles each next hierarchy goal that her store holds as
+    ended since the goal was set and open nowhere, the way it came out there (`_settle_what_her_store_ended`,
+    `GoalHierarchy.ended`, `ended_and_open_nowhere(since=)`); a goal found open is asked about again once her store
+    changes. Replayed over her store, the hierarchy would not have offered any of executive closure's 80 pickups of
+    those words since 11 November, each of which followed an ending with nothing open. Her records do not say whether
+    each came from the hierarchy or from her volition or her workspace, which executive closure reads after it. Now it
+    settles the goal done on 12 November; the words taken up at 08:46 are open, so that goal stays until she puts it
+    down. Left: whether putting it down reaches the drive, for her motivation phase, which has not picked those words
+    since 11 December; and a run live.
 - [ ] F25 Her whole mind answers an open question, and her model comes last. Added 30 November. Bryan: "anything lookup
   related would use internet first if available. wikipedia corpus 2nd"; "lets extend memory to mean mind"; "figure out
   what part should consult where"; and, of proposing an answer to an open question, "maybe involve the imagination side
