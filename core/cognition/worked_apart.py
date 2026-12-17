@@ -1249,6 +1249,23 @@ def _finite_strategic_progress(given: Mapping[str, Any]) -> _EngineAnswer:
     ), result
 
 
+def _finite_time(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_time import FiniteTime, advance_finite_time
+
+    asked = "find the possible destinations after composing the supplied transitions"
+    try:
+        spec = FiniteTime.model_validate({key: value for key, value in given.items() if key != "within_s"})
+        result = advance_finite_time(spec)
+    except ValueError as exc:
+        return asked, "the time calculation is unresolved", str(exc), {"status": "unresolved"}
+    if result["status"] != "proved":
+        return asked, "the time calculation is unresolved", result["reason"].capitalize() + ".", result
+    return asked, f"{result['reachable_states']} possible destinations", (
+        f"I computed the states reachable in {spec.horizon} {result['steps']} steps by composing the transition relation "
+        f"in {result['squared_relations']} rounds of squaring. The receipt names every resulting state."
+    ), result
+
+
 _EngineAnswer = tuple[str, str, str] | tuple[str, str, str, dict[str, Any]]
 ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "mathematics": _mathematics, "inequalities": _inequalities, "logic": _logic, "together": _together,
@@ -1265,6 +1282,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "finite subgoals": _finite_subgoals,
     "finite product comparison": _finite_product_comparison,
     "finite strategic progress": _finite_strategic_progress,
+    "finite time": _finite_time,
     "distinct placements": _distinct_placements,
     "finite history game": _finite_history_game,
     "finite non-loss": _finite_nonloss,

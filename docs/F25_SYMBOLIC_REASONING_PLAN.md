@@ -43,8 +43,17 @@ With an initial family, the same predecessor operation checks induction.
 It establishes that every initial state lies inside the candidate and
 that the candidate is both covered by the model and closed under its
 continuation rules. A failed proof counts the violating families and
-returns a concrete position for each failure. In the regression, one
+returns a concrete position for each failure. Its continuation witness
+shows which legal successors remain in the candidate and which escape.
+In the regression, one
 extra opposing rule invalidates exactly \(10^{44}\) continuations.
+The finite time worker takes a complete observed transition graph and
+computes all possible destinations at or within a horizon. It composes
+the relation by squaring, shares equal rows, and stops squaring if the
+relation becomes idempotent. A cyclic regression distinguishes outcomes
+at \(10^{44}+1\) steps from the next exact horizon. A separate comparison
+matched 2,800 direct traversals. Opponent choices contribute to what is
+possible, while a claim of guaranteed progress needs its own proof.
 The ranked threshold game addresses a different question. When every
 move is an additive shift available throughout play and the stopping
 condition is linear, the condition determines a scalar rank. The engine

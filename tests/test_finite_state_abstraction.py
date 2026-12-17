@@ -1860,6 +1860,32 @@ async def test_native_strategic_progress_discovers_and_replays_a_joint_rank():
 
 
 @pytest.mark.asyncio
+async def test_native_time_keeps_all_branches_and_respects_exact_vs_cumulative_horizons():
+    from core.cognition.finite_time import FiniteTime, advance_finite_time
+    from core.cognition.native_problem import work_out_native_problem
+
+    spec = FiniteTime.model_validate({
+        "world": {"start": "a", "states": {
+            "a": {"observation": "first phase", "transitions": {"stay in cycle": "b", "finish": "done"}},
+            "b": {"observation": "second phase", "owner": "against", "transitions": {"resume": "a"}},
+            "done": {"observation": "finished", "terminal": 1},
+        }},
+        "steps": 10**44 + 1,
+    })
+    odd = advance_finite_time(spec)
+    assert odd["destinations"] == ["b", "done"]
+    assert odd["squared_relations"] < spec.steps.bit_length()
+    even = spec.model_copy(update={"steps": spec.steps + 1})
+    assert advance_finite_time(even)["destinations"] == ["a"]
+    assert advance_finite_time(even.model_copy(update={"hold_terminal": True}))["destinations"] == ["a", "done"]
+    assert advance_finite_time(spec.model_copy(update={"horizon": "within"}))["destinations"] == ["a", "b", "done"]
+    assert advance_finite_time(spec.model_copy(update={"max_work": 1}))["status"] == "unresolved"
+    request = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite time", "inputs": spec.model_dump(mode="json")})
+    answer = await work_out_native_problem(request, within_s=5)
+    assert answer is not None and answer.complete and answer.receipt["worker_evidence"] == odd
+
+
+@pytest.mark.asyncio
 async def test_changed_world_only_resolves_the_transitive_dependency_region():
     from core.cognition.finite_state_abstraction import (
         FiniteObservationWorld,

@@ -159,6 +159,10 @@ async def test_symbolic_invariant_proves_all_subject_to_choice_and_finds_a_bound
     assert receipt["invariant"]["breaches"]["continuation_fails"] == {
         "count": str(extent), "counterexample": {"x": 1, "turn": 1, "tag": 0},
     }
+    assert receipt["invariant"]["continuation_witness"] == {"quantifier": "all", "legal_actions": [
+        {"action": "hold", "successor": {"x": 1, "turn": 0, "tag": 0}, "inside": True},
+        {"action": "bad friendly move", "successor": {"x": 2, "turn": 1, "tag": 0}, "inside": False},
+    ]}
     assert receipt["retained_count"] == str(3 * extent)
 
     outside = deepcopy(raw)

@@ -48,6 +48,7 @@ from core.cognition.finite_state_abstraction import (
     FiniteOutcomeRefinement,
 )
 from core.cognition.finite_subgoal import FiniteSubgoal
+from core.cognition.finite_time import FiniteTime
 from core.cognition.finite_trace_acquisition import FiniteTraceAcquisitionSpec
 from core.cognition.finite_trace_model import FiniteTraceSpec
 from core.cognition.floor_problem import FloorProblemRequest
@@ -503,6 +504,12 @@ async def finite_product_comparison(concern: Concern) -> Worked | DeferredWork |
             "tests signed combinations of state measurements and proves a strategy that strictly improves one")
 async def finite_strategic_progress(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite strategic progress", FiniteProgress, concern)
+
+
+@_exact_way("finite time", FiniteTime, "working out possibilities across many steps",
+            "composes the declared transition relation to find all possible destinations at or within a horizon")
+async def finite_time(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite time", FiniteTime, concern)
 
 
 @_exact_way("distinct placements", DistinctPlacementInput, "addressing collision-free placements",

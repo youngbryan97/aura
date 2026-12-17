@@ -578,6 +578,14 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
             item["counterexample"] = witness
         return item
 
+    def at(worlds: IntegerPossibilities, point: dict[str, int]) -> bool:
+        nonlocal work
+        value, spent = worlds.count_within(request.fuel - work, **point)
+        work += spent
+        if value is None:
+            raise OutOfFuel("the invariant action witness exceeded the verification budget")
+        return bool(value)
+
     source, work, reason = _source_worlds(problem, fuel=request.fuel, space=request.space)
     if source is None:
         return unresolved(reason)
@@ -653,6 +661,16 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
             }
             invariant = {"status": "refuted" if any("counterexample" in item for item in breaches.values()) else "proved",
                          "breaches": breaches}
+            if (point := breaches["continuation_fails"].get("counterexample")) is not None:
+                replies = at(opposing, point) if opposing is not None else problem.quantifier == "all"
+                moves = []
+                for name, (coordinates, guard) in models.items():
+                    if any(point[axis] not in values for axis, values in guard.items()):
+                        continue
+                    following = {axis: (point[change.source] * change.scale if change.source else 0) + change.offset
+                                 for axis, change in coordinates.items()}
+                    moves.append({"action": name, "successor": following, "inside": at(admitted, following)})
+                invariant["continuation_witness"] = {"quantifier": "all" if replies else "any", "legal_actions": moves}
         elif problem.closure_rounds is None:
             retained = precedes(target, target)
         else:
