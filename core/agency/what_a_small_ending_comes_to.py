@@ -144,7 +144,8 @@ class Ending:
                 "values_sha256": hashlib.sha256(memoryview(values)).hexdigest()}
         if (compact := self.compact_buffer()) is not None:
             description = compact.compact_rules()
-            info.update(compact_rules=description, stored_bytes=values.nbytes, compact_schema="geometry-blocks-v1",
+            schema = compact.compact_schema() if hasattr(compact, "compact_schema") else "geometry-blocks-v1"
+            info.update(compact_rules=description, stored_bytes=values.nbytes, compact_schema=schema,
                         compact_scope_sha256=hashlib.sha256(description.encode()).hexdigest())
         head = json.dumps(info).encode()
         return len(head).to_bytes(4, "big") + head + lzma.compress(memoryview(values))
@@ -164,8 +165,9 @@ class Ending:
             if capacity > 1 << 33:
                 return None
             description = head.get("compact_rules")
+            compact_schema = head.get("compact_schema")
             if description is not None:
-                if (head.get("compact_schema") != "geometry-blocks-v1" or not complete
+                if (compact_schema not in {"geometry-blocks-v1", "distinct-geometry-v2"} or not complete
                         or not isinstance(description, str) or len(description) > 100_000
                         or hashlib.sha256(description.encode()).hexdigest() != head.get("compact_scope_sha256")):
                     return None
@@ -194,7 +196,8 @@ class Ending:
                 engine = _compiled()
                 if digest is None or engine is None or not hasattr(engine, "restore_compact_ending"):
                     return None
-                body = engine.restore_compact_ending(description, list(pieces), body)
+                options = {"distinct": True} if compact_schema == "distinct-geometry-v2" else {}
+                body = engine.restore_compact_ending(description, list(pieces), body, **options)
             return cls(pieces=pieces, rows=rows, columns=columns, rules=str(head["rules"]),
                        values=np.frombuffer(body, dtype="<i2"), complete=complete)
         # not a failure: nothing kept, or nothing readable, is an ending not worked out.
@@ -242,7 +245,8 @@ def seen_from_the_other_side(ending: Ending) -> Ending:
 
 
 def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], seconds: float | None,
-                         held: dict[tuple, Ending], *, workers: int = 1, compact: bool = False) -> Ending | None:
+                         held: dict[tuple, Ending], *, workers: int = 1,
+                         compact: bool = False, distinct: bool = False) -> Ending | None:
     """The ending worked out by the compiled working-out, after every ending it leads into; None where any of them
     could not be."""
     from core.agency.searching_by_kind import described
@@ -263,7 +267,7 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
     for into in leads_into:
         available = remaining()
         if available == 0 or not an_ending_worked_out(family, into, seconds=available, held=held,
-                                                      workers=workers, compact=compact).complete:
+                                                      workers=workers, compact=compact, distinct=distinct).complete:
             return incomplete()
     available = remaining()
     if available == 0:
@@ -286,6 +290,8 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
         options: dict[str, Any] = {"copy_values": False} if native_values else {}
         if compact and getattr(engine, "restore_compact_ending", None) is not None:
             options["compact"] = True
+            if distinct and hasattr(engine.EndingValueBuffer, "compact_schema"):
+                options["distinct"] = True
         if workers > 1 and getattr(engine, "ENDGAME_PARALLEL", False):
             options["workers"] = workers
         values, listed, passes, complete, missing = engine.work_out_ending(
@@ -319,7 +325,8 @@ def _stands(ending: Ending | None, family: Any) -> Ending | None:
 
 
 def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: float | None = None,
-                         held: dict[tuple, Ending] | None = None, workers: int = 1, compact: bool = False) -> Ending:
+                         held: dict[tuple, Ending] | None = None, workers: int = 1,
+                         compact: bool = False, distinct: bool = False) -> Ending:
     """Every placement of ``pieces`` (side, kind) under ``family``, with every ending a move from them leads into,
     worked out back from the ends.
 
@@ -357,7 +364,8 @@ def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: flo
             engine = None
     if (engine is not None and not _needs_passing_state(family, pieces) and hasattr(engine, "work_out_ending")
             and (not homes or getattr(engine, "ENDGAME_DIRECTIONAL_ORIGINS", False))):
-        solved = _worked_out_compiled(engine, family, pieces, seconds, held, workers=workers, compact=compact)
+        solved = _worked_out_compiled(engine, family, pieces, seconds, held, workers=workers,
+                                      compact=compact or distinct, distinct=distinct)
         if solved is not None:
             held[pieces] = solved
             return solved

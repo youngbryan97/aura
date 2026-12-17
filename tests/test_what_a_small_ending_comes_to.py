@@ -280,6 +280,13 @@ def test_compact_ending_stays_indexed_when_reused_as_a_capture_dependency() -> N
         assert compact.compact and receipt == reference and receipt[-2:] == [True, 0]
         assert compact.dense_range(0, len(old) // 2) == old
         assert compact.value_at(2 * (((15 * 16 + 12) * 16 + 2) * 16 + 0)) is None
+        if hasattr(engine.EndingValueBuffer, "compact_schema"):
+            grouped, *receipt = engine.work_out_ending(
+                source, repeated, key, seconds=10, compact=True, distinct=True, copy_values=False,
+            )
+            assert grouped.compact_schema() == "distinct-geometry-v2" and receipt == reference
+            assert memoryview(grouped).nbytes < memoryview(compact).nbytes
+            assert grouped.dense_range(0, len(old) // 2) == old
     finally:
         assert engine.release_endings(key)
 
@@ -292,10 +299,13 @@ def test_compact_ending_restores_its_index_and_can_supply_a_played_move() -> Non
         pytest.skip("the installed engine predates persistent compact endings")
     material = HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL
     restored = {}
-    saved = an_ending_worked_out(SMALL, material, compact=True, held=restored, workers=2)
+    distinct = hasattr(engine.EndingValueBuffer, "compact_schema")
+    saved = an_ending_worked_out(SMALL, material, distinct=distinct, compact=True, held=restored, workers=2)
     blob = saved.as_bytes()
     loaded = Ending.from_bytes(blob)
     assert loaded is not None and loaded.compact_buffer() is not None
+    if distinct:
+        assert loaded.compact_buffer().compact_schema() == "distinct-geometry-v2"
     assert saved.compact_buffer().dense_range(0, 2 * 16**3) == loaded.compact_buffer().dense_range(0, 2 * 16**3)
     here = Position(cells=dict(ONE_FROM_THE_END), turn=FIRST)
     assert loaded.value_of(here) == 2

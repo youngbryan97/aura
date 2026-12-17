@@ -6657,6 +6657,79 @@ struct CompactEndingIndex {
     prefixes: Vec<Option<usize>>,
     run_end: [usize; PIECES_AT_MOST],
     frames: Vec<Vec<usize>>,
+    distinct: Option<DistinctEndingIndex>,
+}
+
+/// Lexicographic combination ranks on the squares left by earlier groups.
+/// The first square is fixed by the geometry block.
+struct DistinctEndingIndex {
+    bases: [usize; PIECES_AT_MOST],
+    choose: Vec<[usize; PIECES_AT_MOST + 1]>,
+    blocks: Vec<usize>,
+    slots: usize,
+}
+
+impl DistinctEndingIndex {
+    fn new(layout: &CompactEndingIndex) -> Self {
+        let n = layout.pieces;
+        let squares = layout.squares;
+        let mut choose = vec![[0; PIECES_AT_MOST + 1]; squares + 1];
+        choose[0][0] = 1;
+        for at in 1..=squares {
+            choose[at][0] = 1;
+            for count in 1..=n.min(at) {
+                choose[at][count] = choose[at - 1][count - 1] + choose[at - 1][count];
+            }
+        }
+        let first_end = layout.run_end[0];
+        let mut bases = [0; PIECES_AT_MOST];
+        let (mut group, mut tail) = (first_end, 1);
+        while group < n {
+            let end = layout.run_end[group];
+            bases[group] = choose[squares - group][end - group];
+            tail *= bases[group];
+            group = end;
+        }
+        let mut slots = 0;
+        let blocks = layout.prefixes.iter().enumerate().map(|(first, base)| {
+            let at = slots;
+            if base.is_some() {
+                slots += 2 * choose[squares - first - 1][first_end - 1] * tail;
+            }
+            at
+        }).collect();
+        Self { bases, choose, blocks, slots }
+    }
+
+    fn locate(&self, layout: &CompactEndingIndex, position: &[usize], turn: usize) -> Option<usize> {
+        let first = position[0];
+        let mut rank = 0usize;
+        let mut group = 0;
+        while group < layout.pieces {
+            let end = layout.run_end[group];
+            let width = if group == 0 { layout.squares - first - 1 } else { layout.squares - group };
+            let mut from = 0;
+            if group != 0 {
+                rank *= self.bases[group];
+            }
+            let begin = group.max(1);
+            for i in begin..end {
+                let at = position[i];
+                let relative = if group == 0 {
+                    at - first - 1
+                } else {
+                    if position[..group].contains(&at) {
+                        return None;
+                    }
+                    at - position[..group].iter().filter(|&&used| used < at).count()
+                };
+                rank += self.choose[width - from][end - i] - self.choose[width - relative][end - i];
+                from = relative + 1;
+            }
+            group = end;
+        }
+        Some(self.blocks[first] + 2 * rank + turn)
+    }
 }
 
 impl CompactEndingIndex {
@@ -6671,17 +6744,30 @@ impl CompactEndingIndex {
                 offset
             })
         }).collect();
-        Self { squares, pieces, span, prefixes, run_end, frames }
+        Self { squares, pieces, span, prefixes, run_end, frames, distinct: None }
     }
 
     fn stored_slots(&self) -> usize {
-        self.prefixes.iter().flatten().count() * self.span
+        self.distinct.as_ref().map_or_else(|| self.prefixes.iter().flatten().count() * self.span, |index| index.slots)
+    }
+
+    fn at_position(&self, position: &[usize], turn: usize) -> Option<usize> {
+        let block = self.prefixes[position[0]]?;
+        if let Some(index) = &self.distinct {
+            index.locate(self, position, turn)
+        } else {
+            Some(2 * position[1..].iter().fold(0, |index, &slot| index * self.squares + slot) + block + turn)
+        }
     }
 
     fn locate(&self, address: usize) -> Option<usize> {
         let first = address / self.span;
-        if let Some(block) = *self.prefixes.get(first)? {
-            return Some(block + address % self.span);
+        if self.distinct.is_none() {
+            if let Some(block) = *self.prefixes.get(first)? {
+                return Some(block + address % self.span);
+            }
+        } else if first >= self.squares {
+            return None;
         }
         let mut square = [0; PIECES_AT_MOST];
         let mut address_placement = address / 2;
@@ -6697,6 +6783,9 @@ impl CompactEndingIndex {
             }
             piece = end;
         }
+        if self.prefixes[first].is_some() {
+            return self.at_position(&square[..self.pieces], address % 2);
+        }
         let mut image = [0; PIECES_AT_MOST];
         for frame in &self.frames {
             for (target, &source) in image[..self.pieces].iter_mut().zip(&square[..self.pieces]) {
@@ -6708,9 +6797,8 @@ impl CompactEndingIndex {
                 image[piece..end].sort_unstable();
                 piece = end;
             }
-            if let Some(block) = self.prefixes[image[0]] {
-                return Some(image[1..self.pieces].iter().fold(0, |index, &slot| index * self.squares + slot) * 2
-                    + block + address % 2);
+            if self.prefixes[image[0]].is_some() {
+                return self.at_position(&image[..self.pieces], address % 2);
             }
         }
         None
@@ -6881,7 +6969,9 @@ fn unmoved_home_row(g: &Game, side: usize, kind: usize) -> Option<i32> {
         .map(|&(_, _, row)| row)
 }
 
-fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize, compact: bool) -> WorkedBack {
+fn worked_back(
+    g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize, compact: bool, distinct: bool,
+) -> WorkedBack {
     let started = Instant::now();
     let n = kinds.len();
     let squares = (g.rows * g.cols) as usize;
@@ -6975,7 +7065,7 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize,
     // group. If it takes its first square below this one, the first
     // sorted square of that image is at least as early. Skip the entire
     // address prefix, including every choice of the remaining pieces.
-    let layout = CompactEndingIndex::new(squares, n, run_end, &images);
+    let mut layout = CompactEndingIndex::new(squares, n, run_end, &images);
     let first_allowed: Vec<_> = layout.prefixes.iter().map(Option::is_some).collect();
     // Keep the suffix blocks of admitted prefixes during the solve. A lookup
     // outside those blocks uses an equivalent occupied placement.
@@ -7189,6 +7279,33 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize,
         return WorkedBack { values: vec![], compact_index: None, listed, passes: pass as u32, complete: false, missing };
     }
     if compact {
+        if distinct {
+            let placements = PlacementRows {
+                group_start: &run_start[..n], first_allowed: &first_allowed,
+                occupied: vec![false; squares], placed: [0; PIECES_AT_MOST],
+                next_slot: [0; PIECES_AT_MOST], depth: 0,
+            };
+            let mut filled = 0;
+            // The enumerator visits ordered, disjoint placements in their
+            // address order. Each output pair starts at or before its input.
+            for placement in placements {
+                if filled % 2048 == 0 && started.elapsed().as_secs_f64() > seconds {
+                    return WorkedBack { values: vec![], compact_index: None, listed, passes: pass as u32,
+                                        complete: false, missing };
+                }
+                let input = stored(encode(&placement) * 2).expect("an admitted prefix");
+                value.copy_within(input..input + 2, filled);
+                filled += 2;
+            }
+            let index = DistinctEndingIndex::new(&layout);
+            if index.slots != filled {
+                return WorkedBack { values: vec![], compact_index: None, listed, passes: pass as u32,
+                                    complete: false, missing: missing + 1 };
+            }
+            value.truncate(filled);
+            value.shrink_to_fit();
+            layout.distinct = Some(index);
+        }
         return WorkedBack { values: value, compact_index: Some(layout), listed, passes: pass as u32,
                             complete, missing };
     }
@@ -7238,6 +7355,12 @@ impl EndingValueBuffer {
 
     fn compact_rules(&self) -> Option<&str> {
         self.compact_index.as_ref().map(|_| self.description.as_str())
+    }
+
+    fn compact_schema(&self) -> Option<&str> {
+        self.compact_index.as_ref().map(|index| {
+            if index.distinct.is_some() { "distinct-geometry-v2" } else { "geometry-blocks-v1" }
+        })
     }
 
     fn value_at(&self, address: usize) -> Option<i16> {
@@ -7296,8 +7419,9 @@ fn ending_scope(description: &str, pieces: Vec<(usize, String)>) -> PyResult<(Ga
 }
 
 #[pyfunction]
+#[pyo3(signature = (description, pieces, raw, distinct=false))]
 fn restore_compact_ending(
-    description: &str, pieces: Vec<(usize, String)>, raw: &Bound<'_, PyBytes>,
+    description: &str, pieces: Vec<(usize, String)>, raw: &Bound<'_, PyBytes>, distinct: bool,
 ) -> PyResult<EndingValueBuffer> {
     let (g, kinds) = ending_scope(description, pieces)?;
     let n = kinds.len();
@@ -7305,7 +7429,13 @@ fn restore_compact_ending(
     for i in (0..n).rev() {
         run_end[i] = if i + 1 < n && kinds[i] == kinds[i + 1] { run_end[i + 1] } else { i + 1 };
     }
-    let index = CompactEndingIndex::new((g.rows * g.cols) as usize, n, run_end, &images_of(&g, &kinds));
+    let mut index = CompactEndingIndex::new((g.rows * g.cols) as usize, n, run_end, &images_of(&g, &kinds));
+    if distinct {
+        if n > index.squares {
+            return Err(PyValueError::new_err("distinct places need at least as many squares as pieces"));
+        }
+        index.distinct = Some(DistinctEndingIndex::new(&index));
+    }
     let data = raw.as_bytes();
     if data.len() != index.stored_slots() * 2 {
         return Err(PyValueError::new_err("the compact ending body has the wrong size"));
@@ -7328,9 +7458,10 @@ fn restore_compact_ending(
 /// With compact enabled, that buffer keeps the admitted blocks. Read legacy addresses through
 /// value_at or dense_range. Only compact reads distinguish a draw from an unlisted address.
 #[pyfunction]
-#[pyo3(signature = (description, pieces, endings="", seconds=3600.0, workers=1, copy_values=true, compact=false))]
+#[pyo3(signature = (description, pieces, endings="", seconds=3600.0, workers=1, copy_values=true, compact=false,
+                    distinct=false))]
 fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String)>, endings: &str, seconds: f64,
-                   workers: usize, copy_values: bool, compact: bool)
+                   workers: usize, copy_values: bool, compact: bool, distinct: bool)
                    -> PyResult<(PyObject, usize, u32, bool, usize)> {
     let (mut g, kinds) = ending_scope(description, pieces)?;
     if !endings.is_empty() {
@@ -7346,10 +7477,13 @@ fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String
     if compact && copy_values {
         return Err(PyValueError::new_err("compact values need their indexed native buffer"));
     }
+    if distinct && (!compact || kinds.len() > (g.rows * g.cols) as usize) {
+        return Err(PyValueError::new_err("distinct places need an indexed buffer and enough squares"));
+    }
     if seconds == 0.0 {
         return Ok((PyBytes::new_bound(py, &[]).into_any().unbind(), 0, 0, false, 0));
     }
-    let mut worked = py.allow_threads(|| worked_back(&g, &kinds, seconds, workers, compact));
+    let mut worked = py.allow_threads(|| worked_back(&g, &kinds, seconds, workers, compact, distinct));
     let payload = if copy_values {
         PyBytes::new_bound_with(py, 2 * worked.values.len(), |buffer| {
             for (row, value) in buffer.chunks_exact_mut(2).zip(worked.values) {
