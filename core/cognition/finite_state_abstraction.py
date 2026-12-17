@@ -403,23 +403,31 @@ class FiniteOutcomeRefinement(BaseModel):
         default=None, max_length=FINITE_STATE_LIMIT,
     )
     max_feature_trials: int = Field(default=128, ge=1, le=256)
+    preserve: Literal["transitions", "value", "value and distance"] = "transitions"
+
+
+def _first_disagreement(observed: dict[str, tuple], classes: dict[str, int]) -> tuple[str, str] | None:
+    prior = {}
+    for name, signature in observed.items():
+        anchor = prior.setdefault(classes[name], name)
+        if observed[anchor] != signature:
+            return anchor, name
+    return None
 
 
 def _outcome_disagreement(observed: dict[str, tuple], classes: dict[str, int]) -> dict[str, Any] | None:
-    prior = {}
-    for name, signature in observed.items():
-        group = classes[name]
-        anchor, first = prior.setdefault(group, (name, signature))
-        if first != signature:
-            reason = next(field for field, old, new in zip(
-                ("owner", "terminal", "successors"), first, signature, strict=True,
-            ) if old != new)
-            owner, terminal, successors = first
-            other_owner, other_terminal, other_successors = signature
-            return {"class": group, "first": anchor, "second": name, "difference": reason,
-                    "first_observation": [owner, terminal, list(successors)],
-                    "second_observation": [other_owner, other_terminal, list(other_successors)]}
-    return None
+    pair = _first_disagreement(observed, classes)
+    if pair is None:
+        return None
+    anchor, name = pair
+    reason = next(field for field, old, new in zip(
+        ("owner", "terminal", "successors"), observed[anchor], observed[name], strict=True,
+    ) if old != new)
+    owner, terminal, successors = observed[anchor]
+    other_owner, other_terminal, other_successors = observed[name]
+    return {"class": classes[name], "first": anchor, "second": name, "difference": reason,
+            "first_observation": [owner, terminal, list(successors)],
+            "second_observation": [other_owner, other_terminal, list(other_successors)]}
 
 
 def _outcome_split(
@@ -432,7 +440,7 @@ def _outcome_split(
 
 def _ablate_finite_outcomes(
     world: FiniteObservationWorld, states: dict[str, FiniteStateObservation], features: dict[str, dict[str, str]],
-    *, max_trials: int,
+    *, max_trials: int, preserve: str,
 ) -> dict[str, Any]:
     """Seek a smallest sufficient subset without assuming ablations are monotone."""
     if features.keys() != states.keys():
@@ -446,24 +454,45 @@ def _ablate_finite_outcomes(
     body = {"schema": "aura.finite_outcome_ablation.v1", "feature_names": names,
             "world_sha256": canonical_request_hash(world.model_dump(mode="json")),
             "feature_sha256": canonical_request_hash(features), "counterexamples": witnesses}
+    baseline = None
+    consequences = {}
+    if preserve != "transitions":
+        baseline = _solve_outcome_partition(world, states, _outcome_partition(states))
+        width = 1 if preserve == "value" else 2
+        consequences = {name: tuple(baseline["outcomes"][group][:width])
+                        for name, group in baseline["class_by_state"].items()}
+        body.update(schema="aura.finite_consequence_ablation.v1", preserves=preserve)
     for size in range(len(names) + 1):
         for subset in combinations(names, size):
             if len(witnesses) >= max_trials:
                 return {**body, "status": "unresolved", "reason": "feature trial budget exhausted",
                         "next_subset": list(subset)}
-            classes = _group({
-                name: (row.owner, row.terminal, *(features[name][key] for key in subset))
-                for name, row in states.items()
-            })
-            observed = {name: _outcome_signature(row, classes) for name, row in states.items()}
-            witness = _outcome_disagreement(observed, classes)
+            signatures = {name: tuple(features[name][key] for key in subset) for name in states}
+            if baseline is None:
+                classes = _group({name: (row.owner, row.terminal, *signatures[name]) for name, row in states.items()})
+                observed = {name: _outcome_signature(row, classes) for name, row in states.items()}
+                witness = _outcome_disagreement(observed, classes)
+            else:
+                classes = _group(signatures)
+                pair = _first_disagreement(consequences, classes)
+                witness = None
+                if pair is not None:
+                    first, second = pair
+                    witness = {"first": first, "second": second, "same_features": list(signatures[first]),
+                               "first_consequence": list(consequences[first]),
+                               "second_consequence": list(consequences[second])}
             if witness is not None:
                 witnesses.append({"kept_features": list(subset), **witness})
                 continue
-            certificate = _solve_outcome_partition(world, states, classes)
+            certificate = baseline if baseline is not None else _solve_outcome_partition(world, states, classes)
+            if baseline is not None:
+                readout = {signatures[name]: value for name, value in consequences.items()}
+                body["readout"] = [{"features": list(signature), "consequence": list(value)}
+                                   for signature, value in sorted(readout.items())]
             body.update(status="proved", kept_features=list(subset), certificate=certificate)
             return {**body, "receipt_sha256": canonical_request_hash(body)}
-    return {**body, "status": "unresolved", "reason": "no tested feature subset preserved the outcome transitions"}
+    missing = "the outcome transitions" if preserve == "transitions" else preserve
+    return {**body, "status": "unresolved", "reason": f"no tested feature subset preserved {missing}"}
 
 
 def refine_finite_outcomes(spec: FiniteOutcomeRefinement) -> dict[str, Any]:
@@ -473,7 +502,10 @@ def refine_finite_outcomes(spec: FiniteOutcomeRefinement) -> dict[str, Any]:
     if spec.features is not None:
         if spec.candidate_classes:
             raise ValueError("supply either observed features or candidate classes")
-        return _ablate_finite_outcomes(world, states, spec.features, max_trials=spec.max_feature_trials)
+        return _ablate_finite_outcomes(world, states, spec.features,
+                                      max_trials=spec.max_feature_trials, preserve=spec.preserve)
+    if spec.preserve != "transitions":
+        raise ValueError("a consequence readout requires observed features")
     if spec.candidate_classes and spec.candidate_classes.keys() != states.keys():
         raise ValueError("a proposed class must cover each observed state")
     if any(not label or len(label) > 128 for label in spec.candidate_classes.values()):

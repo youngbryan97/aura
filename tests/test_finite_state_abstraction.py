@@ -1580,6 +1580,53 @@ async def test_feature_ablation_proves_the_smallest_sufficient_projection():
 
 
 @pytest.mark.asyncio
+async def test_consequence_ablation_merges_different_dynamics_only_for_the_requested_measure():
+    from core.cognition.finite_state_abstraction import (
+        FiniteOutcomeRefinement,
+        recheck_finite_outcomes,
+        refine_finite_outcomes,
+    )
+    from core.cognition.native_problem import work_out_native_problem
+
+    spec = FiniteOutcomeRefinement.model_validate({
+        "world": {"start": "short", "states": {
+            "short": {"observation": "short road", "transitions": {"walk": "arrived"}},
+            "long": {"observation": "long road", "transitions": {"drive": "short"}},
+            "arrived": {"observation": "arrived", "terminal": 1},
+            "closed": {"observation": "road closed", "transitions": {"wait": "closed"}},
+        }},
+        "features": {
+            "short": {"destination_accessible": "yes", "remaining_segments": "one"},
+            "long": {"destination_accessible": "yes", "remaining_segments": "two"},
+            "arrived": {"destination_accessible": "yes", "remaining_segments": "zero"},
+            "closed": {"destination_accessible": "no", "remaining_segments": "one"},
+        },
+        "preserve": "value",
+    })
+    exact = refine_finite_outcomes(spec)
+    assert exact["status"] == "proved" and exact["kept_features"] == ["destination_accessible"]
+    assert exact["readout"] == [
+        {"features": ["no"], "consequence": [0]}, {"features": ["yes"], "consequence": [1]},
+    ]
+    certificate = exact["certificate"]
+    assert recheck_finite_outcomes(spec.world, certificate)
+    assert certificate["optimal_actions_by_state"]["long"] == ["drive"]
+    assert certificate["optimal_actions_by_state"]["short"] == ["walk"]
+
+    precise = spec.model_copy(update={"preserve": "value and distance"})
+    proof = refine_finite_outcomes(precise)
+    assert proof["kept_features"] == ["destination_accessible", "remaining_segments"]
+    assert any(row["kept_features"] == ["destination_accessible"] and row["first_consequence"][0] == 1
+               and row["second_consequence"][0] == 1 for row in proof["counterexamples"])
+    result = await work_out_native_problem(
+        json.dumps({"schema": "aura.native_problem.v1", "backend": "finite outcome refinement",
+                    "inputs": precise.model_dump(mode="json")}),
+        within_s=5,
+    )
+    assert result is not None and result.complete and result.receipt["worker_evidence"] == proof
+
+
+@pytest.mark.asyncio
 async def test_changed_world_only_resolves_the_transitive_dependency_region():
     from core.cognition.finite_state_abstraction import (
         FiniteObservationWorld,

@@ -52,6 +52,18 @@ declared actions and checks whether the resulting residue changes. A
 over \(2^{512}\) configurations. A two-coordinate change preserves joint
 parity while changing a local observation. A change to one coordinate
 produces a concrete counterexample to joint conservation.
+Finite games can also test equivalence for a specific consequence. The
+feature search can work backward from a checked game value, or from value
+and distance together. A feature set fails when two states agree on those
+features and have different checked results. A successful readout applies
+to the observed states and the requested consequence. Action selection
+still uses the full policy certificate and the local legal moves.
+Board practice uses the stronger transition-preserving check on closed
+fragments. It tests material, mobility, relative and absolute placement,
+move rights, elapsed clock and retained repetitions. In a bounded race,
+mobility suffices. In a bounded two-king game, the elapsed clock suffices
+and 20 reachable histories use five classes. The checked policy agrees
+with direct solving and replays against the full rules.
 The same signed products now support existential projection. The calculation counts predecessors by retained assignment and thresholds at one, so a reset cannot count a successor twice or discard it while another predecessor survives. It matched exhaustive projection and transition on 350 generated cases. A typed chat request can specify an affine transition and an observation of the resulting state. Its sealed receipt gives the remaining symbolic support, or reports an incompatible observation or exhausted budget.
 The offline binder can condition those worlds on observed input values and check an effect against the
 remaining correlated inputs, including observations from fields the effect program does not itself read.

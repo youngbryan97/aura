@@ -1136,6 +1136,11 @@ def _finite_outcome_refinement(given: Mapping[str, Any]) -> _EngineAnswer:
         if result["status"] != "proved":
             return asked, "feature ablation unresolved", result["reason"].capitalize() + ".", result
         proof = result["certificate"]
+        if spec.preserve != "transitions":
+            return asked, f"{len(result['kept_features'])} retained features", (
+                f"The retained features determine the checked {spec.preserve} across {proof['states']} observed "
+                "states. This readout establishes equivalence for that consequence alone."
+            ), result
         return asked, f"{len(result['kept_features'])} retained features", (
             f"The checked representation preserves outcomes and legal optimal actions across "
             f"{proof['states']} observed states in {proof['classes']} classes."
