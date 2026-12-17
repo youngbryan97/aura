@@ -2086,3 +2086,37 @@ def test_relative_obstruction_preserves_exact_legal_choices_under_joint_translat
     assert wide["examined_base_states"] == 18
     assert int(wide["represented_positions"]) == 3 * length**3
     assert int(wide["outcome_counts"]["1"]) == length**3 * 29 // 16
+
+
+@pytest.mark.asyncio
+async def test_native_strategy_repair_retains_safe_preferences_and_checks_adversarial_failure():
+    from core.cognition.finite_outcome_laws import FiniteStrategyRepair, repair_finite_strategy
+    from core.cognition.native_problem import work_out_native_problem
+
+    spec = FiniteStrategyRepair.model_validate({
+        "world": {"start": "dispatch", "states": {
+            "dispatch": {"observation": "dispatch", "transitions": {"fast": "review", "buffered": "reserve"}},
+            "review": {"observation": "review", "owner": "against",
+                       "transitions": {"ordinary": "reserve", "challenge": "missed"}},
+            "reserve": {"observation": "reserve", "transitions": {"back": "dispatch", "hold": "reserve"}},
+            "missed": {"observation": "missed", "terminal": -1},
+        }},
+        "targets": ["missed"], "preferred": {"dispatch": "fast", "reserve": "hold"},
+    })
+    proof = repair_finite_strategy(spec)
+    assert proof["guaranteed"] and proof["original"]["status"] == "refuted"
+    assert [edge["action"] for edge in proof["counterexample"]] == ["fast", "challenge"]
+    assert proof["policy"] == {"dispatch": "buffered", "reserve": "hold"}
+    assert proof["changes"] == {"dispatch": {"before": "fast", "after": "buffered"}}
+
+    start_review = spec.world.model_copy(update={"start": "review"})
+    impossible = repair_finite_strategy(spec.model_copy(update={"world": start_review}))
+    assert impossible["guaranteed"] is False and impossible["unrestricted"]["status"] == "refuted"
+
+    invalid = spec.model_copy(update={"preferred": {"review": "ordinary"}})
+    with pytest.raises(ValueError, match="defended side"):
+        repair_finite_strategy(invalid)
+
+    raw = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite strategy repair", "inputs": spec.model_dump(mode="json")})
+    answer = await work_out_native_problem(raw, within_s=5)
+    assert answer is not None and answer.complete and answer.receipt["worker_evidence"] == proof

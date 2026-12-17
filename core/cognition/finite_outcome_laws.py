@@ -8,7 +8,11 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.cognition.finite_nonloss import Side, outcome_attractor
-from core.cognition.finite_state_abstraction import FINITE_STATE_LIMIT, FiniteObservationWorld, FiniteStateObservation
+from core.cognition.finite_state_abstraction import (
+    FINITE_STATE_LIMIT,
+    FiniteObservationWorld,
+    FiniteStateObservation,
+)
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
 _StateNames = Annotated[list[str], Field(min_length=1, max_length=FINITE_STATE_LIMIT)]
@@ -174,6 +178,68 @@ def _possible_path(world: FiniteObservationWorld, targets: set[str]) -> list[dic
                 seen[target] = name, action
                 pending.append(target)
     return None
+
+
+class FiniteStrategyRepair(BaseModel):
+    """Test a partial defensive policy against all adverse replies, then repair it."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    world: FiniteObservationWorld
+    targets: _StateNames
+    side: Side = "hers"
+    preferred: dict[str, str] = Field(default_factory=dict, max_length=FINITE_STATE_LIMIT)
+
+
+def _with_choices(world: FiniteObservationWorld, choices: Mapping[str, str]) -> FiniteObservationWorld:
+    states = dict(world.states)
+    for name, action in choices.items():
+        state = states[name]
+        states[name] = state.model_copy(update={"transitions": {action: state.transitions[action]}})
+    return world.model_copy(update={"states": states})
+
+
+def repair_finite_strategy(spec: FiniteStrategyRepair) -> dict[str, Any]:
+    """Retain each preference that stays inside the proved safety invariant."""
+    states = spec.world.checked()
+    if any(name not in states or states[name].owner != spec.side or action not in states[name].transitions
+           for name, action in spec.preferred.items()):
+        raise ValueError("each preferred action must be legal and belong to the defended side")
+
+    claim = FiniteOutcomeLaw(world=spec.world, targets=spec.targets, question="avoid", side=spec.side)
+    candidate = _with_choices(spec.world, spec.preferred)
+    assessment = prove_finite_outcome_law(claim.model_copy(update={"world": candidate}))
+    body: dict[str, Any] = {
+        "schema": "aura.finite_strategy_repair.v1", "status": "proved",
+        "request_sha256": canonical_request_hash(spec.model_dump(mode="json")),
+        "original": assessment, "changes": {},
+    }
+    if assessment["status"] == "proved":
+        body.update(guaranteed=True, policy=assessment["defense"])
+        return {**body, "receipt_sha256": canonical_request_hash(body)}
+
+    # Fix the opposing choices to the certified counterstrategy. All remaining
+    # defended responses are allowed, so this example belongs to a forcing plan.
+    adversary = _with_choices(candidate, assessment["attractor_choices"])
+    body["counterexample"] = _possible_path(adversary, set(spec.targets))
+    unrestricted = prove_finite_outcome_law(claim)
+    if unrestricted["status"] == "refuted":
+        body.update(guaranteed=False, unrestricted=unrestricted)
+        return {**body, "receipt_sha256": canonical_request_hash(body)}
+
+    safe = set(unrestricted["passing_states"])
+    policy = dict(unrestricted["defense"])
+    policy.update({name: action for name, action in spec.preferred.items()
+                   if name in policy and states[name].transitions[action] in safe})
+    repaired_world = _with_choices(spec.world, policy)
+    repaired = prove_finite_outcome_law(claim.model_copy(update={"world": repaired_world}))
+    if repaired["status"] != "proved":
+        raise ValueError("the repaired strategy did not pass replay")
+    body.update(guaranteed=True, policy=policy, repaired=repaired, changes={
+        name: {"before": before, "after": policy[name]}
+        for name, before in spec.preferred.items() if name in policy and before != policy[name]
+    })
+    return {**body, "receipt_sha256": canonical_request_hash(body)}
 
 
 def prove_finite_impossibility(spec: FiniteImpossibility) -> dict[str, Any]:

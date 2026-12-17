@@ -38,8 +38,18 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from core.cognition.distinct_placements import DistinctPlacementInput
 from core.cognition.finite_game_history import FiniteHistoryGame
 from core.cognition.finite_nonloss import FiniteNonLoss
-from core.cognition.finite_outcome_laws import FiniteImpossibility, FiniteOutcomeBounds, FiniteOutcomeLaw, FiniteOutcomeTransfer
-from core.cognition.finite_product_game import FiniteProductBarrier, FiniteProductComparison, FiniteProductGame
+from core.cognition.finite_outcome_laws import (
+    FiniteImpossibility,
+    FiniteOutcomeBounds,
+    FiniteOutcomeLaw,
+    FiniteOutcomeTransfer,
+    FiniteStrategyRepair,
+)
+from core.cognition.finite_product_game import (
+    FiniteProductBarrier,
+    FiniteProductComparison,
+    FiniteProductGame,
+)
 from core.cognition.finite_progress import FiniteProgress
 from core.cognition.finite_state_abstraction import (
     FINITE_STATE_LIMIT,
@@ -254,7 +264,11 @@ class _FiniteAbstractionTransfer(Form):
 def _written_as_mathematics(text: str) -> dict[str, Any] | None:
     """``text`` as a problem of mathematics, where the whole of it is one and says what is to be done with it: a
     calculation to work out, or an equation in one unknown to solve. None where it is words, or leaves that open."""
-    from core.reasoning.read_as_mathematics import NonRationalExpressionError, read_expression, read_rational_expression
+    from core.reasoning.read_as_mathematics import (
+        NonRationalExpressionError,
+        read_expression,
+        read_rational_expression,
+    )
 
     left, equals, right = text.partition("=")
     terms = (left, right) if equals else (left,)
@@ -487,6 +501,12 @@ async def finite_nonloss(concern: Concern) -> Worked | DeferredWork | None:
             "proves whether an outcome is possible, inevitable, forceable or avoidable under declared rules")
 async def finite_outcome_law(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite outcome law", FiniteOutcomeLaw, concern)
+
+
+@_exact_way("finite strategy repair", FiniteStrategyRepair, "testing and repairing an adversarial strategy",
+            "finds a forcing counterstrategy and preserves preferred choices inside a checked safety invariant")
+async def finite_strategy_repair(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite strategy repair", FiniteStrategyRepair, concern)
 
 
 @_exact_way("finite impossibility", FiniteImpossibility, "checking which rules prevent an outcome",

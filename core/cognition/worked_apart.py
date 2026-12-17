@@ -1130,6 +1130,29 @@ def _finite_nonloss(given: Mapping[str, Any]) -> _EngineAnswer:
     ), proof
 
 
+def _finite_strategy_repair(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_outcome_laws import FiniteStrategyRepair, repair_finite_strategy
+
+    asked = "check whether the strategy can avoid the specified outcomes"
+    try:
+        spec = FiniteStrategyRepair.model_validate({key: value for key, value in given.items() if key != "within_s"})
+        proof = repair_finite_strategy(spec)
+    except ValueError as exc:
+        return asked, "the strategy is unresolved", str(exc), {"status": "unresolved"}
+    if not proof["guaranteed"]:
+        return asked, "no defensive strategy can guarantee avoidance from the supplied start", (
+            "The checked counterstrategy reaches one of the specified outcomes against every legal defense."
+        ), proof
+    if proof["original"]["status"] == "proved":
+        return asked, "the preferred choices admit a guaranteed defense", (
+            "The proof supplies a policy that remains safe under every declared opposing reply."
+        ), proof
+    return asked, "a revised strategy guarantees avoidance", (
+        f"I checked a counterstrategy against the initial choices and verified a revised policy with "
+        f"{len(proof['changes'])} preferred choices changed in the safe region."
+    ), proof
+
+
 def _finite_outcome_law(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.finite_outcome_laws import FiniteOutcomeLaw, prove_finite_outcome_law
 
@@ -1383,6 +1406,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "finite history game": _finite_history_game,
     "finite non-loss": _finite_nonloss,
     "finite outcome law": _finite_outcome_law,
+    "finite strategy repair": _finite_strategy_repair,
     "finite impossibility": _finite_impossibility,
     "finite outcome bounds": _finite_outcome_bounds,
     "finite outcome transfer": _finite_outcome_transfer,
