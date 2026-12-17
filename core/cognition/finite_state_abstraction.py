@@ -553,6 +553,56 @@ def transfer_finite_outcomes(
     return _outcome_certificate(target, groups, outcomes, parent=receipt["receipt_sha256"])
 
 
+def repair_finite_outcomes(
+    source: FiniteObservationWorld, receipt: Mapping[str, Any], target: FiniteObservationWorld,
+) -> dict[str, Any]:
+    """Reuse checked outcomes outside the predecessor closure of changed rules."""
+    from core.cognition.what_a_small_world_comes_to import worked_out_by_number
+
+    source = FiniteObservationWorld.model_validate(source.model_dump(mode="json"))
+    target = FiniteObservationWorld.model_validate(target.model_dump(mode="json"))
+    if not recheck_finite_outcomes(source, receipt):
+        raise ValueError("the retained outcome certificate does not verify against its source world")
+    states = dict(sorted(target.checked().items()))
+    prior = receipt["class_by_state"]
+    changed = set()
+    incoming: dict[str, list[str]] = defaultdict(list)
+    for name, row in states.items():
+        before = source.states.get(name)
+        if before is None or (row.owner, row.terminal, set(row.transitions.values())) != (
+            before.owner, before.terminal, set(before.transitions.values())
+        ):
+            changed.add(name)
+        for child in set(row.transitions.values()):
+            incoming[child].append(name)
+
+    affected = set(changed)
+    pending = deque(sorted(changed))
+    while pending:
+        for parent in incoming[pending.popleft()]:
+            if parent not in affected:
+                affected.add(parent)
+                pending.append(parent)
+
+    groups = _group({name: ("affected", name) if name in affected else ("retained", prior[name]) for name in states})
+    boundary = {groups[name]: tuple(receipt["outcomes"][prior[name]]) for name in states if name not in affected}
+    quotient = _check_outcome_partition(states, groups)
+    solved = worked_out_by_number(
+        len(quotient), quotient.__getitem__, lambda row: _outcome_signature(row, groups)[-1],
+        lambda row: row.terminal, lambda row: row.owner, checked_boundary=boundary,
+    )
+    if not solved.complete:
+        raise ValueError("the changed dependency region did not settle on the declared world")
+    outcomes = list(zip(map(int, solved.forced), map(int, solved.turns), strict=True))
+    certificate = _outcome_certificate(target, groups, outcomes, parent=receipt["receipt_sha256"])
+    body = {
+        "schema": "aura.finite_outcome_repair.v1", "status": "proved", "certificate": certificate,
+        "changed_states": sorted(changed), "affected_states": sorted(affected),
+        "reused_classes": len(boundary), "resolved_classes": len(quotient) - len(boundary),
+    }
+    return {**body, "receipt_sha256": canonical_request_hash(body)}
+
+
 def _read_certificate(
     world: FiniteObservationWorld, receipt: Mapping[str, Any],
 ) -> tuple[dict[str, int], list[Outcome], tuple[FiniteStateObservation, ...]]:

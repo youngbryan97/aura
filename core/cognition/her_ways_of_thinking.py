@@ -241,6 +241,7 @@ class _FiniteAbstractionTransfer(Form):
     discover_observations: bool = False
     composition: FiniteCompositionCheck | None = None
     outcome_only: bool = False
+    repair_changed: bool = False
     show_certificate: bool = False
 
 

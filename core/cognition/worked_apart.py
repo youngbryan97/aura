@@ -932,6 +932,7 @@ def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
         FiniteObservationWorld,
         discover_finite_action_correspondence,
         discover_finite_correspondences,
+        repair_finite_outcomes,
         transfer_finite_abstraction,
         transfer_finite_outcomes,
     )
@@ -946,9 +947,22 @@ def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
         source = FiniteObservationWorld.model_validate(given["source"])
         target = FiniteObservationWorld.model_validate(given["target"])
         states, actions = given.get("states"), given.get("actions", {})
+        repair = given.get("repair_changed") is True
+        if repair and given.get("outcome_only") is not True:
+            raise ValueError("changed dependencies can be repaired for outcome certificates")
         if given.get("outcome_only") is True:
             if states is not None or actions or observations or discover or discover_observations or given.get("composition"):
                 raise ValueError("outcome transfer compares choices and results without matching individual operations")
+            if repair:
+                result = repair_finite_outcomes(source, given["receipt"], target)
+                _, answer, method, _ = _finite_abstraction_result(
+                    result["certificate"], asked, show_certificate=given.get("show_certificate") is True,
+                    asked_start=target.start,
+                )
+                return "repair the outcome proof after a change", answer, (
+                    f"{method} Reused {result['reused_classes']} checked classes and "
+                    f"worked out {result['resolved_classes']} affected classes."
+                ), result
             receipt = transfer_finite_outcomes(source, given["receipt"], target)
             return _finite_abstraction_result(
                 receipt, asked, show_certificate=given.get("show_certificate") is True, asked_start=target.start,

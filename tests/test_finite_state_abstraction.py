@@ -1546,6 +1546,52 @@ async def test_feature_ablation_proves_the_smallest_sufficient_projection():
     assert result is not None and result.complete and result.receipt["worker_evidence"] == proof
 
 
+@pytest.mark.asyncio
+async def test_changed_world_only_resolves_the_transitive_dependency_region():
+    from core.cognition.finite_state_abstraction import (
+        FiniteObservationWorld,
+        abstract_finite_outcomes,
+        recheck_finite_outcomes,
+        repair_finite_outcomes,
+    )
+    from core.cognition.native_problem import work_out_native_problem
+
+    world = {"start": "entry", "states": {
+        "entry": {"observation": "entry", "transitions": {"take": "fork"}},
+        "fork": {"observation": "fork", "transitions": {"first": "gate", "second": "long"}},
+        "gate": {"observation": "gate", "transitions": {"wait": "gate"}},
+        "long": {"observation": "open", "transitions": {"continue": "middle"}},
+        "middle": {"observation": "open", "transitions": {"finish": "win"}},
+        "win": {"observation": "done", "terminal": 1},
+        "other": {"observation": "other", "terminal": -1},
+    }}
+    source = FiniteObservationWorld.model_validate(world)
+    before = abstract_finite_outcomes(source)
+    world["states"]["gate"]["transitions"] = {"exit": "win"}
+    world["states"]["middle"]["transitions"] = {"renamed": "win"}
+    world["states"]["long"]["transitions"] = {"continue": "middle", "same child": "middle"}
+    target = FiniteObservationWorld.model_validate(world)
+    result = repair_finite_outcomes(source, before, target)
+    proof = result["certificate"]
+    full = abstract_finite_outcomes(target)
+    assert result["changed_states"] == ["gate"]
+    assert result["affected_states"] == ["entry", "fork", "gate"]
+    assert result["reused_classes"] == 4 and result["resolved_classes"] == 3
+    assert recheck_finite_outcomes(target, proof)
+    assert proof["optimal_actions_by_state"] == full["optimal_actions_by_state"]
+    assert proof["optimal_actions_by_state"]["fork"] == ["first"]
+    assert proof["optimal_actions_by_state"]["middle"] == ["renamed"]
+    for name in target.states:
+        assert proof["outcomes"][proof["class_by_state"][name]] == full["outcomes"][full["class_by_state"][name]]
+
+    response = await work_out_native_problem(json.dumps({
+        "schema": "aura.native_problem.v1", "backend": "finite abstraction transfer",
+        "inputs": {"outcome_only": True, "repair_changed": True, "source": source.model_dump(mode="json"),
+                   "target": target.model_dump(mode="json"), "receipt": before},
+    }), within_s=5)
+    assert response is not None and response.complete and response.receipt["worker_evidence"] == result
+
+
 def test_relative_obstruction_preserves_exact_legal_choices_under_joint_translations():
     from itertools import product
 

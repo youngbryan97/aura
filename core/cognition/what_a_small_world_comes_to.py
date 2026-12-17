@@ -26,8 +26,9 @@ from __future__ import annotations
 import time
 from array import array
 from collections import deque
-from collections.abc import Callable, Hashable, Iterable
+from collections.abc import Callable, Hashable, Iterable, Mapping
 from dataclasses import dataclass, field
+from heapq import heappop, heappush
 from typing import Any
 
 import numpy as np
@@ -304,7 +305,8 @@ class WorkedByNumber:
 
 def worked_out_by_number(count: int, situation: Callable[[int], Any], next_of: Callable[[Any], Iterable[int]],
                          end_of: Callable[[Any], float | None], whose: Callable[[Any], str], *,
-                         seconds: float | None = None) -> WorkedByNumber:
+                         seconds: float | None = None,
+                         checked_boundary: Mapping[int, tuple[int, int]] | None = None) -> WorkedByNumber:
     """Every situation of a world whose situations are numbered from nought to ``count``, worked out back from the
     ends.
 
@@ -315,6 +317,10 @@ def worked_out_by_number(count: int, situation: Callable[[int], Any], next_of: C
     and a queue propagates each settled outcome along incoming edges in order of distance. Any unsettled state
     comes to neither. A world that deals by chance is worked out by
     ``worked_out``, which keeps the shares.
+
+    The caller can supply previously checked boundary results. Their
+    outgoing obligations belong to that earlier proof. Distances remain
+    ordered jointly with newly discovered outcomes.
 
     Bryan, 3 December 2026: "With each move, a set of boards becomes impossible ... if both exist, then the non-potential
     board eliminates the potential board"; "compress the information as you do the procedural math? Or immediately
@@ -330,7 +336,14 @@ def worked_out_by_number(count: int, situation: Callable[[int], Any], next_of: C
     next_incoming = array("q")
     outstanding = array("q", [0]) * count
     preferred = array("b", [0]) * count
-    frontier: deque[int] = deque()
+    boundary = checked_boundary or {}
+    if any(type(index) is not int or not 0 <= index < count
+           or type(value) is not int or type(distance) is not int
+           or value not in {-1, 0, 1} or not -1 <= distance < count
+           or (bool(value) and distance < 0) or (not value and distance not in {-1, 0})
+           for index, (value, distance) in boundary.items()):
+        raise ValueError("a boundary must supply a legal outcome and distance for each addressed state")
+    frontier = _DistanceFrontier(turns) if boundary else deque()
     complete = True
     for number in range(count):
         if seconds is not None and time.monotonic() - began > seconds:
@@ -338,8 +351,15 @@ def worked_out_by_number(count: int, situation: Callable[[int], Any], next_of: C
             break
         state = situation(number)
         if state is None:
+            if number in boundary:
+                raise ValueError("the boundary has no corresponding situation")
             continue
         listed[number] = True
+        if number in boundary:
+            forced[number], turns[number] = boundary[number]
+            if forced[number]:
+                frontier.append(number)
+            continue
         worth = end_of(state)
         if worth is not None:
             worth = float(worth)
@@ -371,8 +391,23 @@ def worked_out_by_number(count: int, situation: Callable[[int], Any], next_of: C
     return WorkedByNumber(listed=listed, forced=forced, turns=turns, complete=complete and propagated)
 
 
+class _DistanceFrontier:
+    def __init__(self, turns: np.ndarray) -> None:
+        self._turns = turns
+        self._pending: list[tuple[int, int]] = []
+
+    def __bool__(self) -> bool:
+        return bool(self._pending)
+
+    def append(self, number: int) -> None:
+        heappush(self._pending, (int(self._turns[number]), number))
+
+    def popleft(self) -> int:
+        return heappop(self._pending)[1]
+
+
 def _propagate_forced(
-    frontier: deque[int], first: array, parents: array, following: array, outstanding: array,
+    frontier: deque[int] | _DistanceFrontier, first: array, parents: array, following: array, outstanding: array,
     preferred: array | np.ndarray, forced: np.ndarray, turns: np.ndarray, *, until: float | None,
 ) -> bool:
     """Each finished child informs only the parents that can act into it."""

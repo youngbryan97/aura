@@ -4156,6 +4156,10 @@ in increasing cardinality. It keeps counterexamples to rejected
 projections and checks successor classes before solving a candidate.
 The proof recovers legal actions in the original states. The minimum
 applies to the supplied features and complete finite transition model.
+When a later observation changes a declared rule, the proof worker
+follows reverse dependencies from the change. The unaffected classes
+supply checked boundary outcomes and distances. Current legal actions
+are recovered from the revised model, including renamed actions.
 
 The distinct-placement worker can count orbits under supplied slot
 permutations. It checks preservation of an ordered anchor relation before
