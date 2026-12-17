@@ -6779,6 +6779,8 @@ impl DistinctEndingIndex {
         let first = position[0];
         let mut rank = 0usize;
         let mut group = 0;
+        let fits_mask = layout.squares <= u64::BITS as usize;
+        let mut occupied = 0u64;
         while group < layout.pieces {
             let end = layout.run_end[group];
             let width = if group == 0 { layout.squares - first - 1 } else { layout.squares - group };
@@ -6791,6 +6793,12 @@ impl DistinctEndingIndex {
                 let at = position[i];
                 let relative = if group == 0 {
                     at - first - 1
+                } else if fits_mask {
+                    let bit = 1u64 << at;
+                    if occupied & bit != 0 {
+                        return None;
+                    }
+                    at - (occupied & (bit - 1)).count_ones() as usize
                 } else {
                     if position[..group].contains(&at) {
                         return None;
@@ -6800,6 +6808,11 @@ impl DistinctEndingIndex {
                 rank += self.choose[width - from][end - i] - self.choose[width - relative][end - i];
                 from = relative + 1;
             }
+            if fits_mask && end < layout.pieces {
+                for &square in &position[group..end] {
+                    occupied |= 1u64 << square;
+                }
+            }
             group = end;
         }
         Some(self.blocks[first] + 2 * rank + turn)
@@ -6808,6 +6821,11 @@ impl DistinctEndingIndex {
     fn choose_slots(&self, remaining: usize, wanted: usize, mut rank: usize, found: &mut [usize]) {
         let mut start = 0;
         for (index, count) in (1..=wanted).rev().enumerate() {
+            if count == 1 {
+                // A one-element combination has one entry per rank.
+                found[index] = start + rank;
+                break;
+            }
             let mut low = start;
             let mut high = remaining - count;
             let total = self.choose[remaining - start][count];
