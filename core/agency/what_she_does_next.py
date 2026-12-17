@@ -202,6 +202,14 @@ def _unsure_of(feature: str) -> float:
     return UNSURE if feature.startswith("kind:") or "/" in feature or "<" in feature else SHARED
 
 
+def _valid_feedback(came: CameOf, cost_s: float) -> bool:
+    try:
+        return (math.isfinite(cost_s) and cost_s >= 0 and math.isfinite(came.seconds) and came.seconds >= 0
+                and 0 <= came.got <= 1 and (came.worth is None or -1 <= came.worth <= 1))
+    except (OverflowError, TypeError, ValueError):
+        return False
+
+
 class WhatSheDoesNext:
     """What she has learned of what acts are worth, and her choices by it. Kept, and the same after she has been closed."""
 
@@ -271,6 +279,10 @@ class WhatSheDoesNext:
         """
         with self._lock:
             self._load()
+            if not _valid_feedback(came, cost_s):
+                record_degradation("what_she_does_next", ValueError("invalid outcome measurement"),
+                                   severity="info", action="left the choice awaiting a finite outcome")
+                return None
             before = chosen.reward
             if came.put_down:
                 if before is None:
@@ -337,12 +349,15 @@ class WhatSheDoesNext:
         if not changed:
             return
         self._ways.update(now)
+        self._rebuild_from_choices()
+        logger.info("Done another way than when she last chose: %s; what came of it before counts for less.", ", ".join(changed))
+
+    def _rebuild_from_choices(self) -> None:
         self._names, self._precision, self._pulled = {}, np.zeros((0, 0)), np.zeros(0)
         for chosen in self._choices:
             if chosen.reward is not None and chosen.kind != REST and chosen.features:
                 same = self._ways.get(chosen.kind, chosen.way) == chosen.way
                 self._weigh(chosen, 1.0 if same else DONE_ANOTHER_WAY)
-        logger.info("Done another way than when she last chose: %s; what came of it before counts for less.", ", ".join(changed))
 
     # ── choosing ─────────────────────────────────────────────────────
 
@@ -438,20 +453,48 @@ class WhatSheDoesNext:
             return
         try:
             kept = json.loads(path.read_text(encoding="utf-8"))
-            names = [str(name) for name in kept["names"]]
-            precision, pulled = np.asarray(kept["precision"], dtype=float), np.asarray(kept["pulled"], dtype=float)
-            if precision.shape != (len(names), len(names)) or pulled.shape != (len(names),) or not np.isfinite(precision).all():
-                raise ValueError("what was kept does not fit together")
-            self._names, self._precision, self._pulled = {name: i for i, name in enumerate(names)}, precision, pulled
-            self._done = int(kept.get("done") or 0)
-            self._ways = {str(kind): str(way) for kind, way in dict(kept.get("ways") or {}).items()}
+            if not isinstance(kept, dict):
+                raise ValueError("the choice journal must be a record")
+            ways = kept.get("ways")
+            if isinstance(ways, dict):
+                self._ways = {kind: way for kind, way in ways.items() if isinstance(way, str)}
             for row in kept.get("choices") or []:
-                row["counted"] = [tuple(one) for one in row.get("counted") or ()]
-                self._choices.append(Chosen(**row))
-            self._weighed = int(kept.get("weighed") or 0)
-            if "outcomes" in kept:
+                try:
+                    held = dict(row)
+                    held["counted"] = [tuple(one) for one in held.get("counted") or ()]
+                    chosen = Chosen(**held)
+                    if not (
+                        all(isinstance(value, str) for value in (chosen.id, chosen.kind, chosen.what, chosen.way))
+                        and all(math.isfinite(value) for value in (chosen.at, chosen.expected, chosen.unsure,
+                                chosen.drawn, chosen.counts, *chosen.features.values()))
+                        and isinstance(chosen.came, dict)
+                        and _valid_feedback(CameOf(got=chosen.came.get("got", 0.0),
+                                                   seconds=chosen.came.get("seconds", 0.0)), 0.0)
+                        and (chosen.reward is None or -1 <= chosen.reward <= 1)
+                    ):
+                        raise ValueError("invalid retained choice")
+                except (AttributeError, OverflowError, TypeError, ValueError) as exc:
+                    record_degradation("what_she_does_next", exc, severity="info", action="skipped a damaged choice")
+                    continue
+                self._choices.append(chosen)
+            done = kept.get("done")
+            self._done = done if type(done) is int and done >= 0 else sum(
+                chosen.reward is not None and chosen.kind != REST for chosen in self._choices
+            )
+            ages = [chosen.weighed for chosen in self._choices if type(chosen.weighed) is int]
+            weighed = kept.get("weighed")
+            self._weighed = max([0, *ages, weighed] if type(weighed) is int else [0, *ages])
+            if isinstance(kept.get("outcomes"), list):
                 for row in kept["outcomes"]:
-                    done = Done(*row)
+                    try:
+                        done = Done(*row)
+                        if not isinstance(done.kind, str) or not all(
+                            math.isfinite(value) for value in (done.at, done.got, done.seconds, done.reward, done.expected)
+                        ):
+                            raise ValueError("invalid outcome")
+                    except (OverflowError, TypeError, ValueError) as exc:
+                        record_degradation("what_she_does_next", exc, severity="info", action="skipped a damaged outcome")
+                        continue
                     self._outcomes.setdefault(done.kind, deque(maxlen=OUTCOMES_KEPT)).append(done)
             else:
                 # Kept before its outcomes were kept apart: begun from the choices that are, each held beside those before it.
@@ -459,8 +502,21 @@ class WhatSheDoesNext:
                     if chosen.reward is not None and chosen.kind != REST:
                         chosen.plain = self._plain(chosen.kind)
                         self._keep_outcome(chosen)
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            record_degradation("what_she_does_next", exc, severity="warning", action="what she had learned of what is worth doing is not held; it begins again")
+            names = kept["names"]
+            precision, pulled = np.asarray(kept["precision"], dtype=float), np.asarray(kept["pulled"], dtype=float)
+            if names == [] and precision.shape == (0,):
+                precision = precision.reshape(0, 0)
+            if (not isinstance(names, list) or not all(isinstance(name, str) for name in names)
+                    or len(set(names)) != len(names) or precision.shape != (len(names), len(names))
+                    or pulled.shape != (len(names),) or not np.isfinite(pulled).all()
+                    or not np.isfinite(precision).all() or not np.array_equal(precision, precision.T)):
+                raise ValueError("invalid choice weights")
+            np.linalg.cholesky(precision)
+            self._names, self._precision, self._pulled = {name: i for i, name in enumerate(names)}, precision, pulled
+        except (AttributeError, OSError, OverflowError, ValueError, KeyError, TypeError, np.linalg.LinAlgError) as exc:
+            record_degradation("what_she_does_next", exc, severity="warning",
+                               action="rebuilt choice weights from readable retained decisions")
+            self._rebuild_from_choices()
 
     def keep(self) -> None:
         """Write what is held. Not on the event loop."""

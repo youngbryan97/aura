@@ -149,6 +149,34 @@ def test_every_choice_is_kept_with_its_grounds(tmp_path):
     assert "expected" in chosen.says() and " over " in chosen.says() and math.isfinite(chosen.drawn)
 
 
+@pytest.mark.parametrize("damage", ["nonfinite", "singular"])
+def test_damaged_choice_weights_rebuild_from_retained_measurements(tmp_path, damage):
+    chooser = _chooser(tmp_path)
+    option = _option("goal")
+    _, chosen = chooser.choose([option])
+    chooser.learn(chosen, CameOf(got=0.85))
+    chooser.keep()
+    path = tmp_path / "c.json"
+    data = json.loads(path.read_text())
+    if damage == "nonfinite":
+        data["pulled"][0] = math.nan
+    else:
+        data["precision"][0] = [0.0] * len(data["names"])
+        for row in data["precision"]:
+            row[0] = 0.0
+    data["choices"].append({"id": "incomplete"})
+    data["outcomes"].append(["incomplete"])
+    path.write_text(json.dumps(data))
+
+    restarted = _chooser(tmp_path)
+    assert restarted.expected(option) == pytest.approx(chooser.expected(option))
+    assert [one.id for one in restarted.choices()] == [chosen.id]
+    assert restarted.outcomes() == chooser.outcomes()
+    _, fresh = restarted.choose([option], can_rest=False)
+    assert restarted.learn(fresh, CameOf(got=math.nan)) is None
+    assert fresh.reward is None and restarted.outcomes() == chooser.outcomes()
+
+
 # ── her own time ─────────────────────────────────────────────────────
 
 def _hers(tmp_path) -> HerOwnTime:
