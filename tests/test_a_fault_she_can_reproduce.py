@@ -226,7 +226,7 @@ def test_the_test_written_for_a_fault_makes_the_same_call(planted):
     source = faults.test_source(heard)
     ast.parse(source)
     assert "from planted_pkg.planted import share" in source
-    assert "_complete_call(share(total=10, parts=0, rounding=2))" in source
+    assert "_complete_call(share(total=10, parts=0, rounding=2), share)" in source
 
 
 @pytest.mark.parametrize("async_call", [False, True])

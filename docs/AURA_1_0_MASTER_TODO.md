@@ -8246,6 +8246,26 @@ needs her 27B free (her app down, or her app's own influence trials).
     no test of hers makes them again as they happened: a database another writer held, an event loop held 59 s, a
     closed worker process, an unreadable state file, two faults inside a compiled model and a browser whose driver
     closed.
+  - Four of those seven were raised beneath her code, and a test now makes such a fault where her code met it
+    (17 December). Her record of a fault keeps the frames below hers (`FailedCall.below`). Where the plain test does not
+    raise what she raised, the call her code made into the library now raises once what it raised then, as it is entered
+    after her function is, and the test checks what her code does with it (core/self_modification/
+    faults_she_can_reproduce.py, `where_it_met_the_world`). A library-level fault injector works the same way (Marinescu
+    and Candea 2009). Measured on her 32 heard faults beside main (ffee3b3bd): main made 7 again, and this makes 8; the
+    other 31 came out the same. The eighth is the browser whose driver closed, and the mend of 15 December (79d7fccca)
+    does not hold for it. Playwright raises a plain Exception when its driver's connection closes (`_transport.py`,
+    "Connection closed while reading from the driver"), `close_trial_resource` catches only Playwright's Error, a
+    timeout and an AttributeError, and the close still replaces what the browser's work gave. That is a defect her
+    repair can now take up, and it is left for her. Her test of it had passed for a second reason: `_a_browser` is
+    wrapped by `asynccontextmanager`, it was heard before her record kept how a call is iterated, and its test got the
+    manager back and ran none of the function. A test now enters it, or runs it to its end, where the function's body
+    is a generator by her record or by its code now. The other three, and a fifth fault beneath her code, a config attribute, are
+    not made again, and their tests now say why instead of passing: with what the call was given, her code never reaches the
+    call. The closed worker is found in a registry of workers that a test's process does not hold; both model faults
+    are in a reader her test harness keeps from every test (tests/conftest.py, `_her_words_are_not_read_by_a_model_on_disk`);
+    and the attribute pydantic could not find is there when the config is whole. Of the seven, two were mended after
+    they were heard: the closed worker (e592f35ce) and the unreadable state file (daf4ac3f4). Open: a test that carries
+    what the function read beyond its arguments.
 - [ ] F16 She is her own senior engineer. Added 16 November, Bryan: "senior
   engineering level. literally as capable as you can possibly make it ... a
   time where i dont really have to physically maintain aura ... if she

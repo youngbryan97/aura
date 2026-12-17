@@ -5,6 +5,13 @@ every record as it is made and keeps the calls it can make again, one for each f
 is then written as a test that makes the same call with what it was given, and run in a workspace of hers under her
 test harness. A test is kept only when running it raises what she raised. That test is the defect repair works to
 (``repair_by_selection.Defect``), so a fault of her own running reaches her repair with no person writing it.
+
+A fault raised beneath her code, in a library, the standard library or a compiled model, came of what the world was
+then: a closed process, a closed browser, a model that failed inside. The same call made again meets the world as it is
+now. So where her record names the call her code made into what raised, and the same call made plainly raises nothing,
+that call raises once in the test what it raised then, as a library-level fault injector does (Marinescu and Candea
+2009, "LFI: A Practical and General Library-Level Fault Injector"), and what her own code does with it is what is
+tested. Where the plain call raises it, it came of what her code gave, and the plain test is kept.
 """
 from __future__ import annotations
 
@@ -378,8 +385,46 @@ def _recorded_since(before):
 
 _COMPLETE_CALL = '''
 
-def _complete_call(value):
-    """Wait for the replayed call to finish before checking its result."""
+ITERATION = {iteration!r}
+
+
+def _body_of(function):
+    if function is None or inspect.iscode(function):
+        return function
+    return getattr(inspect.unwrap(getattr(function, "__func__", function)), "__code__", None)
+
+
+def _complete_call(value, function=None):
+    \"\"\"Use what the replayed call gave as her code uses it. It is awaited where it is awaitable. Where the function's
+    body is a generator, as her record says or as its code is now, the body runs only as it is iterated: it is run to its
+    end, or entered and left where a context manager wraps it (contextlib.contextmanager).\"\"\"
+    flags = getattr(_body_of(function), "co_flags", 0)
+    iteration = ITERATION or ("async" if flags & inspect.CO_ASYNC_GENERATOR else
+                              "sync" if flags & inspect.CO_GENERATOR else None)
+    if iteration == "async":
+        if inspect.isasyncgen(value):
+            async def drain():
+                async for _ in value:
+                    pass
+
+            return asyncio.run(drain())
+        if hasattr(value, "__aenter__") and hasattr(value, "__aexit__"):
+            async def enter():
+                async with value:
+                    pass
+
+            return asyncio.run(enter())
+        raise TypeError("the replay no longer returns an async generator")
+    if iteration == "sync":
+        if inspect.isgenerator(value):
+            for _ in value:
+                pass
+            return None
+        if hasattr(value, "__enter__") and hasattr(value, "__exit__"):
+            with value:
+                pass
+            return None
+        raise TypeError("the replay no longer returns a generator")
     if inspect.isawaitable(value):
         async def wait():
             return await value
@@ -389,35 +434,11 @@ def _complete_call(value):
 '''
 
 
-_COMPLETE_SYNC_ITERATION = '''
-
-def _complete_call(value):
-    if not inspect.isgenerator(value):
-        raise TypeError("the replay no longer returns a generator")
-    for _ in value:
-        pass
-'''
-
-_COMPLETE_ASYNC_ITERATION = '''
-
-def _complete_call(value):
-    if not inspect.isasyncgen(value):
-        raise TypeError("the replay no longer returns an async generator")
-
-    async def drain():
-        async for _ in value:
-            pass
-
-    asyncio.run(drain())
-'''
-
-
 def _completion_source(call: FailedCall) -> str:
-    if call.iteration == "sync":
-        return _COMPLETE_SYNC_ITERATION
-    if call.iteration == "async":
-        return _COMPLETE_ASYNC_ITERATION
-    return _COMPLETE_CALL
+    """How the written test uses what the call gives, as her code used it. LIVE 17 December 2026 a fault in a function
+    a context manager wraps (building._a_browser, contextlib.asynccontextmanager) was heard before her record kept how a
+    call is iterated, and its test got the manager back, ran none of the function, and passed."""
+    return _COMPLETE_CALL.format(iteration=call.iteration)
 
 
 #: Past the five seconds Python's sqlite3 waits for a held database by default (sqlite3.connect's ``timeout``).
@@ -444,11 +465,99 @@ def _held_by_another(real=sqlite3.connect):
 '''
 
 
-def test_source(fault: HeardFault) -> str:
+def where_it_met_the_world(call: FailedCall) -> tuple[tuple[str, ...], str] | None:
+    """The call her code made into code not hers that the fault was raised in: the last two parts of its file's path and
+    its qualified name, from the frames her record keeps below hers (``FailedCall.below``); None where it was raised in
+    her own code. Two parts, so that it is found again wherever her environment's files are kept."""
+    if not call.below:
+        return None
+    place, _, qualname = call.below[0].rpartition(" ")
+    path = Path(place.rpartition(":")[0])
+    return (tuple(path.parts[-2:]), qualname) if qualname and path.name else None
+
+
+_MET_THE_WORLD = """
+
+MET_AT = {met!r}
+HERS = {hers!r}
+RAISED = {raised!r}
+CAUSES = {causes!r}
+CODES = {codes!r}
+_MET = []
+
+
+def _made(spelled, said):
+    module, _, name = spelled.rpartition(".")
+    made = importlib.import_module(module or "builtins")
+    for part in name.split("."):
+        made = getattr(made, part)
+    try:
+        return made(said)
+    except TypeError:
+        # One that takes more than words to make (UnicodeDecodeError) is made with them only.
+        error = made.__new__(made)
+        BaseException.__init__(error, said)
+        return error
+
+
+def _as_it_was_raised():
+    error = held = _made(*RAISED)
+    for cause in CAUSES:
+        held.__cause__ = held = _made(cause, "")
+    for name, value in CODES:
+        try:
+            setattr(error, name, int(value) if value.lstrip("-").isdigit() else value)
+        except (AttributeError, TypeError):
+            pass
+    return error
+
+
+def _raised_where_she_met_it(before):
+    \"\"\"The call her code made into what raised raises what it raised then, once, as it is entered after her function
+    is. After, and not beneath: her code may make it from a task of its own (asyncio.wait_for), whose frames start
+    from the event loop.\"\"\"
+    entered = []
+
+    def calls(frame, event, _arg):
+        if event != "call":
+            return None
+        code = frame.f_code
+        if code.co_qualname == HERS[1] and code.co_filename.endswith(HERS[0]):
+            entered.append(True)
+        elif entered and code.co_qualname == MET_AT[1] and Path(code.co_filename).parts[-len(MET_AT[0]):] == MET_AT[0]:
+            sys.settrace(before)
+            _MET.append(_as_it_was_raised())
+            raise _MET[0]
+        return None
+    return calls
+
+
+def _let_out(error):
+    \"\"\"Where what was raised where her code met the world came out of her function, her function raised it: the same
+    error, however many functions of hers it now passes through below the one it was heard in.\"\"\"
+    if not _MET or error is not _MET[0]:
+        return
+    from core.runtime.exception_evidence import exception_evidence
+
+    held = error.__traceback__
+    while held is not None:
+        frame = held.tb_frame
+        if frame.f_code.co_qualname == HERS[1] and frame.f_code.co_filename.endswith(HERS[0]):
+            causes, codes = exception_evidence(error)
+            evidence = {{"kind": f"{{type(error).__module__}}.{{type(error).__qualname__}}",
+                        "module": frame.f_globals.get("__name__"), "function": HERS[1], "file": HERS[0],
+                        "line": held.tb_lineno, "recorded": False, "causes": causes, "codes": codes}}
+            raise _RecordedFaultAgain("it let out what was raised where it met the world", evidence) from error
+        held = held.tb_next
+"""
+
+
+def test_source(fault: HeardFault, *, played_back: bool = False) -> str:
     """A test that makes the call again and fails if it raises what she raised, or records it again: her code catches
     and records most of its faults (CLAUDE.md, record_degradation), and a test that only waited for a raise passed on
     every one of those (LIVE 17-21 November 2026: "Not mended: its test did not raise what she raised", 5 of 12 stalls).
-    A fault SQLite named as a held database is made again with the database held.
+    A fault SQLite named as a held database is made again with the database held. With ``played_back``, one raised
+    beneath her code is raised again where her code met it (``where_it_met_the_world``).
 
     The same fault gives the same test, however often it is heard: how often is kept with what she heard. LIVE 27 November
     2026 the test was written again into her workspace at each hearing with its count changed, and a workspace with a
@@ -460,6 +569,7 @@ def test_source(fault: HeardFault) -> str:
     said = call.error_message.replace('"""', "'''")
     kind = _error_name(call)
     held = _a_held_database(call.codes)
+    met = where_it_met_the_world(call) if played_back and not held else None
     head = (
         f'"""A fault from her own running, made again: {call.module}.{call.qualname} raised {call.error_type}.\n\n'
         f"Heard from {fault.subsystem}, first at {when}: {said}\n"
@@ -468,6 +578,7 @@ def test_source(fault: HeardFault) -> str:
     )
     imports = ["import asyncio\nimport inspect\n",
                "import os\nimport sqlite3\nimport threading\n\n" if held else "",
+               "import importlib\nimport sys\nfrom pathlib import Path\n\n" if met else "",
                "try:\n    from core.runtime.errors import get_degradation_tracker\n"
                "except ImportError:  # a workspace without her runtime keeps no records\n"
                "    get_degradation_tracker = None\n"]
@@ -475,15 +586,28 @@ def test_source(fault: HeardFault) -> str:
         # A method: its instance rebuilt as it was when it raised, without its __init__ (test carving).
         root = call.receiver_class.split(".")[0]
         state = "{" + ", ".join(f"{name!r}: {value}" for name, value in call.receiver_state) + "}"
+        method = "receiver." + call.qualname.rsplit(".", 1)[-1]
         imports.append(f"from {call.receiver_module} import {root}\n")
         made = (f"    receiver = {call.receiver_class}.__new__({call.receiver_class})\n"
                 f"    receiver.__dict__.update({state})\n"
-                f"    _complete_call({call.call_source('receiver.' + call.qualname.rsplit('.', 1)[-1])})\n")
+                f"    _complete_call({call.call_source(method)}, {method})\n")
     else:
         imports.append(f"from {call.module} import {owner}\n")
-        made = f"    _complete_call({call.call_source(callee)})\n"
+        made = f"    _complete_call({call.call_source(callee)}, {callee})\n"
+    world = ""
+    if met:
+        world = _MET_THE_WORLD.format(met=met, hers=(call.file, call.qualname), raised=(call.error_type, call.error_message),
+                                      causes=tuple(call.causes), codes=tuple(call.codes))
+        # A test that never goes where her code met the world tells nothing of what her code does there, and says so.
+        made = ("    tracing = sys.gettrace()\n    sys.settrace(_raised_where_she_met_it(tracing))\n    try:\n"
+                + "".join("    " + line for line in made.splitlines(keepends=True))
+                + "    except BaseException as error:\n        _let_out(error)\n        raise\n"
+                + "    finally:\n        sys.settrace(tracing)\n"
+                + "    if not _MET:\n"
+                + "        raise AssertionError(f'with what it was given, her code never reached {MET_AT[1]}, where it met the world')\n")
     return (
-        head + "".join(imports) + _RECORDED_AGAIN + _completion_source(call) + (_HELD_BY_ANOTHER if held else "") + "\n\n"
+        head + "".join(imports) + _RECORDED_AGAIN + _completion_source(call) + (_HELD_BY_ANOTHER if held else "") + world
+        + "\n\n"
         f"def {Path(name_of(fault)).stem}({'monkeypatch' if held else ''}):\n"
         + ("    monkeypatch.setattr(sqlite3, \"connect\", _held_by_another())\n" if held else "")
         + "    before = _records()\n"
@@ -545,7 +669,7 @@ def _refuses(call, code):
     before = sys.gettrace()
     sys.settrace(calls)
     try:
-        _complete_call(call())
+        _complete_call(call(), code)
     except (Exception, _Over):
         pass
     finally:
@@ -614,7 +738,8 @@ def _error_name(call: FailedCall) -> str:
 
 
 async def reproduce(fault: HeardFault, workspace: Path) -> Reproduction:
-    """Write the fault's test in ``workspace`` and run it there; reproduced when it raises what she raised."""
+    """Write the fault's test in ``workspace`` and run it there; reproduced when it raises what she raised. Where the
+    plain call does not, and the fault was raised beneath her code, the test that plays it back there is the one kept."""
     import asyncio
 
     from core.governance_context import local_internal_governed_scope
@@ -624,12 +749,23 @@ async def reproduce(fault: HeardFault, workspace: Path) -> Reproduction:
     path = folder / name_of(fault)
     test = (FAULT_TESTS / name_of(fault)).as_posix()
     gateway = get_file_write_gateway()
-    with local_internal_governed_scope("faults_she_can_reproduce.test", domain="file_write",
-                                       receipt_prefix="her-fault-test",
-                                       constraints={"artifact": "aura.her_fault_test.v1", "operation": "write"}):
-        await gateway.ensure_directory_async(folder, source="faults_she_can_reproduce")
-        await gateway.write_text_async(path, test_source(fault), source="faults_she_can_reproduce")
-    run = await asyncio.to_thread(_run_the_test, test, Path(workspace))
+    call = fault.call
+    tries = (False,) if _a_held_database(call.codes) or where_it_met_the_world(call) is None else (False, True)
+    for played_back in tries:
+        with local_internal_governed_scope("faults_she_can_reproduce.test", domain="file_write",
+                                           receipt_prefix="her-fault-test",
+                                           constraints={"artifact": "aura.her_fault_test.v1", "operation": "write"}):
+            await gateway.ensure_directory_async(folder, source="faults_she_can_reproduce")
+            await gateway.write_text_async(path, test_source(fault, played_back=played_back),
+                                           source="faults_she_can_reproduce")
+        run = await asyncio.to_thread(_run_the_test, test, Path(workspace))
+        made = _what_the_run_made(fault, test, run)
+        if made.reproduced:
+            break
+    return made
+
+
+def _what_the_run_made(fault: HeardFault, test: str, run: _FaultTestRun) -> Reproduction:
     output, witness = run.output, run.witness
     call = fault.call
     same_call = (
@@ -745,5 +881,6 @@ __all__ = [
     "still_refuses_test",
     "test_source",
     "when_a_fault_is_first_heard",
+    "where_it_met_the_world",
     "where_heard_faults_are_kept",
 ]
