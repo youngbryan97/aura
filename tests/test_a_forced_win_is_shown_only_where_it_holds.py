@@ -44,6 +44,12 @@ def test_a_win_two_moves_away_is_proven_and_never_shorter_than_it_is() -> None:
     assert got["plies"] >= 3
 
 
+def test_a_candidate_win_carries_no_playable_move_if_replay_runs_out_of_budget() -> None:
+    position = from_fen("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1")
+    got = engine.prove(described(CHESS), placed(position, []), 50_000, verify_nodes=1)
+    assert got["shown_but_not_held"] and not got["proven"] and got["move"] is None, got
+
+
 def test_where_the_other_side_is_to_move_every_answer_must_lose() -> None:
     position = from_fen("7k/R7/8/8/8/8/8/1R4K1 b - - 0 1")
     got = _proved(CHESS, position, attacker=FIRST)

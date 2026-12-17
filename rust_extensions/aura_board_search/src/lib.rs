@@ -5398,7 +5398,9 @@ impl<'a> Searcher<'a> {
     /// other side has, to the end, with repeats and the count as they fall here. The plies left fall at every move, so
     /// the playing out cannot go round in a circle. Anything the visits allowed (``budget``) do not reach is not taken
     /// as shown.
-    fn proof_holds(&mut self, p: &Prover, ply: usize, left: u32, budget: &mut u64) -> bool {
+    fn proof_holds(
+        &mut self, p: &Prover, ply: usize, left: u32, budget: &mut u64, first_move: &mut Option<Move>,
+    ) -> bool {
         if *budget == 0 {
             return false;
         }
@@ -5407,7 +5409,7 @@ impl<'a> Searcher<'a> {
         if let Some(done) = self.settled_for(p.attacker, ply) {
             return done;
         }
-        let moves = self.b.moves_for_proof(g, ply == 0);
+        let moves = self.b.legal(g);
         let side = self.b.turn;
         if moves.is_empty() {
             return side != p.attacker && (self.b.in_check(g, side) || !g.no_move_draws);
@@ -5429,9 +5431,12 @@ impl<'a> Searcher<'a> {
             shown.sort_by_key(|x| x.0);
             for (_, m) in shown.iter().copied() {
                 let u = self.b.make(g, m);
-                let holds = self.proof_holds(p, ply + 1, left - 1, budget);
+                let holds = self.proof_holds(p, ply + 1, left - 1, budget, first_move);
                 self.b.unmake(g, u);
                 if holds {
+                    if ply == 0 {
+                        *first_move = Some(m);
+                    }
                     return true;
                 }
             }
@@ -5439,7 +5444,7 @@ impl<'a> Searcher<'a> {
         } else {
             for m in moves {
                 let u = self.b.make(g, m);
-                let holds = self.proof_holds(p, ply + 1, left - 1, budget);
+                let holds = self.proof_holds(p, ply + 1, left - 1, budget, first_move);
                 self.b.unmake(g, u);
                 if !holds {
                     return false;
@@ -5898,8 +5903,8 @@ fn legal_moves(description: &str, position: &str) -> PyResult<Vec<(i32, i32, i32
 /// Whether ``attacker`` (the side to move where not given) can force a win from the position, whatever the other side
 /// does, by depth-first proof-number search over at most ``nodes`` positions: "proven" where it can and the proof held
 /// when played out on this line, with the move that wins where it is the attacker's turn and the most plies the win
-/// takes; "disproven" where the search found no forced win, a position met again counted as drawn (this is not played
-/// out, so it is no proof of a draw); else neither.
+/// takes. "Disproven" is reserved for a checked terminal with no attacker win. An unverified search disproof remains
+/// open.
 #[pyfunction]
 #[pyo3(signature = (description, position, nodes, attacker=None, endings="", verify_nodes=0, table_bits=20))]
 #[allow(clippy::too_many_arguments)]
@@ -5924,36 +5929,30 @@ fn prove(
     }
     let g = &g;
     let started = Instant::now();
-    let (proof, disproof, found, visited, held, plies) = py.allow_threads(move || {
+    let (proof, disproof, shown_no_win, found, visited, held, plies) = py.allow_threads(move || {
         let table = Table::new(1);
         let mut s = Searcher::fresh(g, b, &table, 1e9, Instant::now(), 0);
         let mut p = Prover { shown: vec![Proving::default(); 1usize << table_bits.clamp(10, 28)], attacker, nodes: 0,
                              most: nodes.max(1), stopped: false };
         let (proof, disproof) = s.prove_from(&mut p, NEVER, NEVER, 0);
-        let mut found: Option<(u32, Move)> = None;
-        if proof == 0 && s.b.turn == attacker {
-            for m in s.b.moves_for_proof(g, true) {
-                let u = s.b.make(g, m);
-                let won = p.won_in(s.b.hash, s.settled_for(attacker, 1));
-                s.b.unmake(g, u);
-                if let Some(far) = won {
-                    if found.is_none_or(|(least, _)| far < least) {
-                        found = Some((far, m));
-                    }
-                }
-            }
-        }
+        let mut found = None;
         let plies = p.get(s.b.hash).filter(|e| e.0 == 0).map(|e| e.2);
         let held = (proof == 0).then(|| {
             let mut budget = if verify_nodes > 0 { verify_nodes } else { 4 * p.nodes.max(1000) };
-            s.proof_holds(&p, 0, plies.unwrap_or(0), &mut budget)
+            s.proof_holds(&p, 0, plies.unwrap_or(0), &mut budget, &mut found)
         });
-        (proof, disproof, found.map(|f| f.1), p.nodes, held, plies)
+        // Search disproof can come from a bounded line or an assumed
+        // repetition. Claim non-victory only for an actual terminal root.
+        let shown_no_win = disproof == 0 && (s.settled_for(attacker, 0) == Some(false)
+            || (s.b.legal(g).is_empty() && (s.b.turn == attacker
+                || (!s.b.in_check(g, s.b.turn) && g.no_move_draws))));
+        (proof, disproof, shown_no_win, found, p.nodes, held, plies)
     });
     let d = PyDict::new_bound(py);
     d.set_item("proven", proof == 0 && held == Some(true))?;
     d.set_item("shown_but_not_held", proof == 0 && held != Some(true))?;
-    d.set_item("disproven", disproof == 0)?;
+    d.set_item("disproven", shown_no_win)?;
+    d.set_item("disproof_unverified", disproof == 0 && !shown_no_win)?;
     d.set_item("proof", proof)?;
     d.set_item("disproof", disproof)?;
     d.set_item("move", found.map(|m| move_out(g, &m)))?;
