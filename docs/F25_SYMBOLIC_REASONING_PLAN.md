@@ -167,6 +167,27 @@ an isolated diagonal-moving piece supplied the allowed displacements.
 The same worker ruled out 2,048 opposite-parity origin and target pairs,
 even with an extra coordinate of size \(2^{128}\). This proof concerns
 the piece's movement. A board outcome also depends on the other rules.
+For a named control state, the same worker can account for a shift tied to
+entering or leaving that state. It derives one offset along a reachable
+path and checks that every other edge agrees modulo the invariant. A
+second route whose shift disagrees invalidates the proposed barrier. This
+let the signed runtime exclude a family with an entire 128-bit coordinate
+free, even though the changing coordinate had no global parity invariant.
+
+The native strategy repair worker accepts a finite world, forbidden outcomes
+and preferred choices. Its counterstrategy covers every remaining legal
+defense under those choices. If a defense exists in the original world, it
+checks a revised policy that preserves preferred choices within the safe
+region. It groups controls by successor and checks all opposing responses
+for closure, allowing changes among safe actions as the observed state
+changes. The result is a guarantee over the supplied rules.
+
+Four owner-ingress checks on the [signed 17 December build](evidence/F25_SIGNED_ADVERSARIAL_AND_COMPOSITE_2026-12-17.json)
+covered a control-state barrier, a strategy repair, a reply combining the
+repair with a unit conversion, and an ordinary two-part arithmetic question.
+All four returned complete checked answers, replayed identical text from
+durable delivery and used zero model generations. Source attestation and
+proof readiness passed while the conversational lane was warming.
 Finite games can also test equivalence for a specific consequence. The
 feature search can work backward from a checked game value, or from value
 and distance together. A feature set fails when two states agree on those

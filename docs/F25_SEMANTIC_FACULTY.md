@@ -278,7 +278,12 @@ but lead to different outcomes. It can stop after replaying a route that
 reaches the requested terminal state twice, even when cyclic paths leave
 the wider model open. Changing readings retain the discrepancy and stop
 the proof. The adapter still supplies the local controls and reset
-capability.
+capability. A second observation port can now be recruited when a
+history leaves the available controls open. The learned procedure uses the
+controls as candidates, tries them through the ordinary instrument, and
+meters both channels against the original acquisition budget. A simulator
+trial with hidden controls used two targeted reads and replayed its successful
+route. It left the wider model open.
 
 The [stochastic investigator](../core/cognition/stochastic_choice_acquisition.py)
 uses repeated binary outcomes under a shared budget to separate alternatives.

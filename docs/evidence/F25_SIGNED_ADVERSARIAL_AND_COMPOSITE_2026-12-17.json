@@ -1,0 +1,66 @@
+{
+  "health_before": {
+    "status": "warming",
+    "proof_readiness_healthy": true,
+    "conversation_ready": false,
+    "integrity_blockers": [],
+    "actual_commit_sha": "9a491ad92ab0fa76bf4bf7fc1fbccd1f5229062b",
+    "verified": true,
+    "source_current": true
+  },
+  "health_after": {
+    "status": "warming",
+    "proof_readiness_healthy": true,
+    "conversation_ready": false,
+    "integrity_blockers": [],
+    "actual_commit_sha": "9a491ad92ab0fa76bf4bf7fc1fbccd1f5229062b",
+    "verified": true,
+    "source_current": true
+  },
+  "cases": [
+    {
+      "case": "phase",
+      "http": 200,
+      "seconds": 1.946,
+      "status": "native_problem_checked",
+      "meets_expectations": true,
+      "model_generation": false,
+      "complete": true,
+      "durable_same_reply": true,
+      "reply_sha256": "81ca383884021406c2424cf33dc86f9e229f68584e8ca9a5cee4598f9f0f54d4"
+    },
+    {
+      "case": "strategy",
+      "http": 200,
+      "seconds": 3.374,
+      "status": "native_problem_checked",
+      "meets_expectations": true,
+      "model_generation": false,
+      "complete": true,
+      "durable_same_reply": true,
+      "reply_sha256": "68299557b58c7c20620bda950c97619eb428844c75e62259facf35c617434bbb"
+    },
+    {
+      "case": "mixed_formal",
+      "http": 200,
+      "seconds": 3.451,
+      "status": "checked_composite_calculation",
+      "meets_expectations": true,
+      "model_generation": false,
+      "complete": true,
+      "durable_same_reply": true,
+      "reply_sha256": "d1cfe97a0807a8a62399441b24bc87d8ac4d5392a2c781c365fec526e0b5ecba"
+    },
+    {
+      "case": "mixed_plain",
+      "http": 200,
+      "seconds": 0.657,
+      "status": "checked_composite_calculation",
+      "meets_expectations": true,
+      "model_generation": false,
+      "complete": true,
+      "durable_same_reply": true,
+      "reply_sha256": "a1968dfce1c73cd0170d905ee2f7e9bc732ba5165737808d03dc946b59a07af6"
+    }
+  ]
+}
