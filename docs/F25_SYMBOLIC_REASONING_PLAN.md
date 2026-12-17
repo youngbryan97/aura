@@ -4032,8 +4032,11 @@ Board practice applies the same refinement to genuine position and
 history graphs. Starting from material and side to move, it keeps the
 concrete positions and histories that force a split. Saved tactical
 policies are independently replayed against current transitions and
-history before suggesting a move during practice. The native search
-also preserves a proved draw when an available successor holds it.
+history before suggesting a move during practice or foreground play.
+The foreground path leaves fresh proof work to practice. The native
+search also preserves a proved draw when an available successor holds
+it. Proofs that assumed speculative moves stay out of gameplay and
+outcome teaching until those rules are supported.
 Verified outcome labels enter rehearsal through the same position and
 history checks. Candidate weights still need to pass the existing play
 comparison. In a paired offline test, fitting on exact outcomes from

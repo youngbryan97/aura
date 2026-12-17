@@ -772,3 +772,19 @@ def test_a_game_record_refresh_keeps_compatible_unpublished_capture_proofs(monke
     assert practice._held("board", (2, 2)) is refreshed
     assert refreshed["endings"][material] is ending
     assert refreshed["endings_pending_save"] is True
+
+
+def test_exact_result_under_speculative_movements_is_not_a_checked_play_policy():
+    from core.agency.searching_by_kind import _compiled, _endings_held
+
+    pieces = HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL
+    uncertain = replace(SMALL, kinds={
+        **SMALL.kinds, "Q": replace(SMALL.kinds["Q"], steps=tuple(replace(step, sure=False)
+                                                                for step in SMALL.kinds["Q"].steps)),
+    })
+    proof = an_ending_worked_out(uncertain, pieces, seconds=5, compact=True)
+    assert proof.complete
+    here = Position(cells=dict(ONE_FROM_THE_END), turn=FIRST)
+    assert proof.value_of(here) == 2
+    assert _endings_held(_compiled(), uncertain, {pieces: proof}) == ""
+    assert worked_to_the_end({pieces: proof}, uncertain, here, moves(uncertain, here)) is None

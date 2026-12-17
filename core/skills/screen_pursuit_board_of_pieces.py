@@ -645,7 +645,8 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                                          # A game is paced by its own time, not by the end it may run to.
                                          paced_s=time_for_a_game(), goes_on_after=goes_on_after,
                                          against=the_strength_in(keep.get("settings_set"), keep.get("settings_shown")),
-                                         practising=bool(FOR_HER_PRACTICE.get()))
+                                         practising=bool(FOR_HER_PRACTICE.get()),
+                                         proof_record=_her_record(target_app))
         if came.get("ended") == "resume unavailable":
             # Taken up unasked, a game the board no longer shows is let go, and the next look finds the one it shows.
             return None if taken_up else came

@@ -102,6 +102,7 @@ def prove_finite_board(
     family: Family, start: Position, *, max_positions: int = FINITE_STATE_LIMIT, max_histories: int = FINITE_STATE_LIMIT,
     claim_clock: int | None = None, claim_repetitions: int | None = None, claim_by_declaring_move: bool = False,
     certificate: dict[str, Any] | None = None, record: str = "", refine_material: bool = False,
+    replay_only: bool = False,
 ) -> dict[str, Any]:
     """Solve the reachable rule-complete board fragment or return its open boundary."""
     if type(max_positions) is not int or not 1 <= max_positions <= FINITE_STATE_LIMIT:
@@ -118,6 +119,9 @@ def prove_finite_board(
         "claim_clock": claim_clock, "claim_repetitions": claim_repetitions,
         "claim_by_declaring_move": claim_by_declaring_move,
     })
+    retained = _retained_policies(record).get(scope) if record and certificate is None else None
+    if replay_only and not isinstance(retained, dict):
+        return {"schema": _SCHEMA, "status": "unresolved", "reason": "no retained proof for the current rules and history"}
     graph = _board_graph(family, start, most=max_positions)
     if isinstance(graph, dict):
         return {"schema": _SCHEMA, **graph}
@@ -133,11 +137,12 @@ def prove_finite_board(
         clock_resets=clock_resets, repetition_resets=repetition_resets,
         max_states=max_histories, certificate=certificate, candidate_classes=candidate,
     )
-    retained = _retained_policies(record).get(scope) if record and certificate is None else None
     if isinstance(retained, dict):
         try:
             history = solve_finite_history(request.model_copy(update={"certificate": retained}))
         except (ValueError, TypeError):
+            if replay_only:
+                return {"schema": _SCHEMA, "status": "unresolved", "reason": "the retained proof failed replay"}
             history = solve_finite_history(request)
     else:
         history = solve_finite_history(request)

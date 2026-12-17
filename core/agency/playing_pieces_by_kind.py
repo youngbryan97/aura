@@ -441,6 +441,27 @@ def _decided_with_no_look(game: _Game, family: Family, legal: list[Move], set_as
     return None, ready
 
 
+def _move_from_retained_policy(
+    record: str, family: Family, position: Position, legal: list[Move],
+) -> Any:
+    from core.agency.finite_board_proof import prove_finite_board
+    from core.agency.searching_by_kind import Found
+    from core.agency.what_a_small_ending_comes_to import has_speculative_movements, the_ending_of
+
+    material = the_ending_of(position)
+    if has_speculative_movements(family, material):
+        return None
+    proof = prove_finite_board(family, position, max_positions=192, max_histories=512, record=record, replay_only=True)
+    if proof["status"] != "proved":
+        return None
+    policy = [Move(**row) for row in proof["policy"].get("0", []) if "start" in row]
+    chosen = next((move for move in policy if move in legal), None)
+    if chosen is None:
+        return None
+    return Found(chosen, 0, 0, 0, [chosen], by="replayed board policy",
+                 accounting={"receipt_sha256": proof["receipt_sha256"]})
+
+
 def _a_glance_at_each(family: Family, position: Position, legal: list[Move], set_aside: list[Move], weights: Any,
                       earlier: list[Position]) -> Any:
     """Her move where her turn has no time left for a look: her search held to one look at each move her rules leave
@@ -1000,7 +1021,8 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
                               screen_back: Callable[[], Awaitable[bool]] | None = None,
                               goes: Callable[..., None] | None = None,
                               paced_s: float | None = None, goes_on_after: bool = False,
-                              against: float | None = None, practising: bool = False) -> dict[str, Any]:
+                              against: float | None = None, practising: bool = False,
+                              proof_record: str = "") -> dict[str, Any]:
     """Play the game at ``seat`` for ``seconds`` or until it ends, learning its rules as it goes, and what its pieces
     are worth by rehearsing it in her model while the other side thinks. ``clock`` reads the time she has left, where
     the game shows it. Where she has learned nothing of this board, ``borrow`` is asked, once she knows who moves first,
@@ -1049,7 +1071,8 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
                                they_answered=they_answered, prepared=prepared, held=held, endings=endings,
                                map_pool=map_pool, read_end=read_end, session=session, still_hers=still_hers,
                                screen_back=screen_back, instance=this, goes=goes, paced_s=paced_s,
-                               goes_on_after=goes_on_after, against=against, practising=practising)
+                               goes_on_after=goes_on_after, against=against, practising=practising,
+                               proof_record=proof_record)
     finally:
         # Nothing worked out for this game goes on after it, however it ended.
         map_pool.stop()
@@ -1290,7 +1313,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 screen_back: Callable[[], Awaitable[bool]] | None = None, instance: str = "",
                 goes: Callable[..., None] | None = None, paced_s: float | None = None,
                 goes_on_after: bool = False, against: float | None = None,
-                practising: bool = False) -> dict[str, Any]:
+                practising: bool = False, proof_record: str = "") -> dict[str, Any]:
     from core.agency.searching_by_kind import Found
 
     tell = say or (lambda _line: None)
@@ -1723,6 +1746,14 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             if prepared is not None and not set_aside:
                 ready = await asyncio.to_thread(_worked_out_ahead, prepared, game, family, weights, legal)
             decided, ready = _decided_with_no_look(game, family, legal, set_aside, ready, endings)
+            if (decided is None and proof_record and not set_aside and 0 < len(game.believed.cells) <= 8
+                    and most > 0.15):
+                try:
+                    decided = await asyncio.wait_for(asyncio.to_thread(
+                        _move_from_retained_policy, proof_record, family, game.believed, legal,
+                    ), timeout=min(0.15, most / 4))
+                except TimeoutError:
+                    pass
             most = min(most, search_deadline - monotonic_time())
             if decided is not None:
                 found = decided

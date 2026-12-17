@@ -100,3 +100,30 @@ def test_actual_board_positions_refine_a_material_abstraction_using_history():
         if gap["difference"] == "terminal":
             event = settled["history"]["history_by_state"]
             assert event[first]["clock"] != event[second]["clock"]
+
+
+def test_gameplay_replays_a_verified_move_only_at_the_retained_history(monkeypatch):
+    from core.agency.playing_pieces_by_kind import _move_from_retained_policy
+    from core.cognition import finite_game_history
+
+    runner = Kind("runner", steps=(Step(((1, 0),), may="moves"),
+                                   Step(((1, 0),), rides=2, may="moves", only_unmoved=True)),
+                  cannot_go_back=True, wins_arriving=True)
+    family = Family("arrival race", 3, 3, {"runner": runner},
+                    start={(0, 0): (FIRST, "runner"), (2, 2): (SECOND, "runner")}, count_to_draw=6)
+    start = family.the_start()
+    legal = moves(family, start)
+    record = "Arrival race policy"
+    assert _move_from_retained_policy(record, family, start, legal) is None
+    receipt = prove_finite_board(family, start, record=record)
+
+    def must_replay(_world):
+        pytest.fail("a move cannot commission a fresh solve through the replay path")
+
+    monkeypatch.setattr(finite_game_history, "abstract_finite_outcomes", must_replay)
+    found = _move_from_retained_policy(record, family, start, legal)
+    assert found.move == Move((0, 0), (2, 0))
+    assert found.by == "replayed board policy" and found.accounting["receipt_sha256"]
+    assert _move_from_retained_policy(record, family, replace(start, count=1), legal) is None
+    assert _move_from_retained_policy(record, family, start, [move for move in legal if move != found.move]) is None
+    assert receipt["root_outcome"] == [1, 1]

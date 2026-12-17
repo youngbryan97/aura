@@ -628,6 +628,17 @@ def endings_worth_working_out(
     return tiers
 
 
+def has_speculative_movements(family: Any, material: tuple[Piece, ...]) -> bool:
+    """Inspect the move rules of every kind that can enter this material class."""
+    return any(not step.sure for kind in _reachable_kinds(family, material) for step in family.kind(kind).steps)
+
+
+def ending_for_checked_play(ending: Ending | None, family: Any) -> Ending | None:
+    """Admit a placement proof only when its reachable move rules are settled."""
+    ending = _stands(ending, family)
+    return ending if ending is not None and not has_speculative_movements(family, ending.pieces) else None
+
+
 def _as_it_was_worked_out(family: Any, position: Any) -> bool:
     """Check that cleared move rights in the table also hold in this position."""
     if position.passable:
@@ -656,13 +667,13 @@ def actions_preserving_a_draw(endings: dict[tuple, Ending], family: Any, positio
     """Choose only checked successors when the current table proves a non-loss invariant."""
     from core.agency.pieces_by_their_kind import after
 
-    ending = _stands(endings.get(the_ending_of(position)), family)
+    ending = ending_for_checked_play(endings.get(the_ending_of(position)), family)
     if ending is None or not _as_it_was_worked_out(family, position) or ending.value_of(position) != 0:
         return []
     safe = []
     for move in legal:
         child = after(family, position, move)
-        supported = _stands(endings.get(the_ending_of(child)), family)
+        supported = ending_for_checked_play(endings.get(the_ending_of(child)), family)
         # An added draw clock or repetition rule can end this strategy with a draw.
         # It cannot turn a non-loss in the placement game into a loss.
         if (supported is not None and _as_it_was_worked_out(family, child)
@@ -676,7 +687,7 @@ def worked_to_the_end(endings: dict[tuple, Ending] | None, family: Any, position
     the quickest win, else the longest a loss can be put off. None where it is neither, or not worked out."""
     if not endings:
         return None
-    ending = _stands(endings.get(the_ending_of(position)), family)
+    ending = ending_for_checked_play(endings.get(the_ending_of(position)), family)
     if ending is None:
         return None
     if not _as_it_was_worked_out(family, position):
@@ -701,7 +712,7 @@ def worked_to_the_end(endings: dict[tuple, Ending] | None, family: Any, position
     expected = worth - (1 if worth > 0 else -1)
     for move in legal:
         nxt = after(family, position, move)
-        there = _stands(endings.get(the_ending_of(nxt)), family)
+        there = ending_for_checked_play(endings.get(the_ending_of(nxt)), family)
         if (there is not None
                 and _as_it_was_worked_out(family, nxt) and there.value_of(nxt) == expected):
             return move
