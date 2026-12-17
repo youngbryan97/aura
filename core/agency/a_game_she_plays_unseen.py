@@ -49,6 +49,7 @@ class Unseen:
     seconds: float
     moves: tuple[str, ...] = ()
     past_what_she_has_seen: bool = False
+    endings_finished: dict = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass
@@ -79,11 +80,14 @@ class UnseenGames:
 
 
 def her_turn_with_nothing_to_see(game: Any, family: Any, rehearsing: Any, *, thinks: float, threads: int,
-                                 prepared: Any = None, endings: Any = None) -> Any:
+                                 prepared: Any = None, endings: Any = None, proof_record: str = "") -> Any:
     """Her move at ``game.believed`` with no board to look at nor clock to keep: the steps of her turn at a board
     (playing_pieces_by_kind._play), in their order, each as it is there. Nothing is picked up to learn from and nothing
     refused, for her rules are the game; and she does not stop to look longer, for that pause is spent from the time of
-    what somebody asked of her. Blocks; run it in a thread."""
+    what somebody asked of her. Blocks; run it in a thread.
+
+    Where ``proof_record`` names her record, a position of no more than eight pieces with a policy her record keeps
+    proved is played by it, as at a board."""
     from core.agency.pieces_by_their_kind import FIRST, moves
     from core.agency.playing_pieces_by_kind import (
         _a_place,
@@ -92,6 +96,7 @@ def her_turn_with_nothing_to_see(game: Any, family: Any, rehearsing: Any, *, thi
         _expected_with_the_areas,
         _held_to_the_areas,
         _held_to_what_can_change,
+        _move_from_retained_policy,
         _named,
         _the_areas,
         _the_most_a_look_may_take,
@@ -112,6 +117,8 @@ def her_turn_with_nothing_to_see(game: Any, family: Any, rehearsing: Any, *, thi
             set_aside = list(again)
     ready = _worked_out_ahead(prepared, game, family, weights, legal) if prepared is not None and not set_aside else None
     decided, ready = _decided_with_no_look(game, family, legal, set_aside, ready, endings)
+    if decided is None and proof_record and not set_aside and 0 < len(game.believed.cells) <= 8:
+        decided = _move_from_retained_policy(proof_record, family, game.believed, legal)
     if decided is not None:
         return decided
     areas = _the_areas(game, family, weights)
@@ -134,7 +141,7 @@ def her_turn_with_nothing_to_see(game: Any, family: Any, rehearsing: Any, *, thi
 
 
 def a_game_unseen(kept: dict[str, Any], rehearsal: Any, *, family: Any, first: int, answering: Callable[..., Any],
-                  against: str, threads: int, called_away: Callable[[], bool]) -> Unseen | None:
+                  against: str, threads: int, called_away: Callable[[], bool], proof_record: str = "") -> Unseen | None:
     """One game from the start of the board kept as ``kept``, she the first side of her model and ``first`` the side
     that moves first, against ``answering`` (from a position, the positions before it and the moves her rules allow,
     the move it answers), named ``against``. Her turns are paced by theirs, as at a board with no clock: as long as
@@ -147,17 +154,28 @@ def a_game_unseen(kept: dict[str, Any], rehearsal: Any, *, family: Any, first: i
     won a game in her head against the program at its strongest: past fifty moves of an even ending with nothing
     taken, the program held the game drawn, as the world's rules make it, and gave its rook away; her rules, which
     had not learned that draw, played on and took it. Rebuilt from her log, the program's move cost it a rook with the
-    count at nought and nothing with the count run out."""
+    count at nought and nothing with the count run out.
+
+    While the program thinks she does what she does on their time at a board: looks at the position she expects to
+    face, and works out the endings the game can still come down to (core/agency/endings_on_their_time.py). Her turns
+    in her head were measured without them, and a change to her play that shows only on their time showed nowhere. The
+    endings finished are given back on what the game came to (``endings_finished``)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from core.agency.endings_on_their_time import EndingsOnTheirTime
     from core.agency.games_against_another_player import a_game
     from core.agency.pieces_by_their_kind import FIRST, Position
     from core.agency.playing_pieces_by_kind import (
         THINKS_S,
         _a_place,
+        _expect_back,
         _Game,
         _judged,
         _named,
         _Rehearsing,
+        _reopened_for_the_board,
         _their_pace,
+        _think_on_their_time,
     )
     from core.agency.where_she_was_shown_wrong import places_shown_wrong
 
@@ -170,6 +188,8 @@ def a_game_unseen(kept: dict[str, Any], rehearsal: Any, *, family: Any, first: i
     # of games in the world prices it at.
     rehearsing.faces(game, kept.get("held"), None, False)
     prepared, endings = kept.get("prepared"), kept.get("endings")
+    ponder_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pondering")
+    on_their_time = EndingsOnTheirTime(endings if endings is not None else {})
     met: list[Position] = []
     made: list[str] = []
     began = time.monotonic()
@@ -182,17 +202,27 @@ def a_game_unseen(kept: dict[str, Any], rehearsal: Any, *, family: Any, first: i
         return past
 
     def hers(position: Position, earlier: list[Position]) -> Any:
-        nonlocal broken_off
+        nonlocal broken_off, endings
+        # Their time is over: what her look on it found is in her search's table, and the ending being worked out
+        # stops, what it finished hers to use.
+        game.pondering.settle()
+        on_their_time.stop()
+        endings = on_their_time.into(endings)
         if called_away():
             broken_off = True
             return None
         if gone_past(position):
             return None
         game.believed, game.earlier = position, list(earlier)
-        found = her_turn_with_nothing_to_see(game, family, rehearsing, thinks=_their_pace(game, THINKS_S),
-                                             threads=threads, prepared=prepared, endings=endings)
+        reopened = _reopened_for_the_board(family, position, endings, proof_record)
+        endings = {**(endings or {}), **reopened} if reopened else endings
+        thinks = _their_pace(game, THINKS_S)
+        found = her_turn_with_nothing_to_see(game, family, rehearsing, thinks=thinks, threads=threads,
+                                             prepared=prepared, endings=endings, proof_record=proof_record)
         if found is None or found.move is None:
             return None
+        game.last_share = thinks
+        _expect_back(game, family, found.move, found, prepared)
         # Kept as a judgement where it was one, as at a board: not the only move, nor one worked out to the end.
         if found.by not in ("the only move", "worked out to the end", "nothing can change after it"):
             _judged(game, _a_place(position, rules.start, family), found.move, found)
@@ -207,6 +237,12 @@ def a_game_unseen(kept: dict[str, Any], rehearsal: Any, *, family: Any, first: i
             return None
         if gone_past(position):
             return None
+        game.believed, game.earlier = position, list(met[:-1])
+        thinks = _their_pace(game, THINKS_S)
+        _think_on_their_time(game, rehearsing, ponder_pool, thinks)
+        # The game has no end of its own to bound the ending by: it may run as long as they have taken at most to
+        # answer, and her turn stops it sooner.
+        on_their_time.start(lambda: family, position, max([*game.answers_s, thinks]))
         asked = time.monotonic()
         move = answering(position, met[:-1], legal)
         game.answers_s.append(time.monotonic() - asked)
@@ -216,10 +252,15 @@ def a_game_unseen(kept: dict[str, Any], rehearsal: Any, *, family: Any, first: i
             made.append(_named(move))
         return move
 
-    points = a_game(family, start, [], hers=FIRST, her_way=hers, their_way=theirs, met=met,
-                    unfinished_points=None)
+    try:
+        points = a_game(family, start, [], hers=FIRST, her_way=hers, their_way=theirs, met=met,
+                        unfinished_points=None)
+    finally:
+        ponder_pool.shutdown(wait=False, cancel_futures=True)
+        finished = on_their_time.close()
     if broken_off:
         return None
     return Unseen(against=against, points=None if past else points, plies=len(met),
                   seconds=time.monotonic() - began, moves=tuple(made), past_what_she_has_seen=past,
-                  shown_wrong=tuple(places_shown_wrong(game.judged)) if points is not None or past else ())
+                  shown_wrong=tuple(places_shown_wrong(game.judged)) if points is not None or past else (),
+                  endings_finished=finished)

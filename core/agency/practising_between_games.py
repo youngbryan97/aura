@@ -198,8 +198,8 @@ def asked_to_practise(board: str, for_s: float, *, now: float | None = None) -> 
     """Keep a stretch of practice at ``board`` lasting ``for_s`` seconds from ``now``, in place of any stretch asked for
     before. None where ``board`` is no board she keeps, the length is no length, or it could not be kept: the asker must
     not be told she will practise when nothing holds her to it. Blocks; run it in a thread."""
-    from core.runtime.file_write_gateway import get_file_write_gateway
     from core.runtime.errors import record_degradation
+    from core.runtime.file_write_gateway import get_file_write_gateway
 
     at = time.time() if now is None else float(now)
     if board not in dict(the_boards_she_keeps()) or not math.isfinite(for_s) or for_s <= 0:
@@ -492,9 +492,14 @@ def _plays_a_game_unseen(name: str, written: tuple[int, int]) -> tuple[dict[str,
     a thread."""
     from core.agency.a_game_she_plays_unseen import UnseenGames, a_game_unseen, the_strongest_way
     from core.agency.pieces_by_their_kind import FIRST, SECOND
+    from core.agency.what_a_small_ending_comes_to import endings_as_bytes
     from core.agency.where_she_was_shown_wrong import WAITING_AT_MOST, ShownWrong
     from core.runtime.what_she_learned import recall_beside, remember_beside
-    from core.skills.screen_pursuit_board_of_pieces import _keep_what_she_learned
+    from core.skills.screen_pursuit_board_of_pieces import (
+        _ENDINGS,
+        _her_record,
+        _keep_what_she_learned,
+    )
 
     if _held(name, written) is None:
         return None
@@ -510,11 +515,18 @@ def _plays_a_game_unseen(name: str, written: tuple[int, int]) -> tuple[dict[str,
         return None
     try:
         came = a_game_unseen(kept, rehearsal, family=family, first=first, answering=answering, against=against,
-                             threads=_cores_to_practise_with(), called_away=lambda: bool(_why_not_now()))
+                             threads=_cores_to_practise_with(), called_away=lambda: bool(_why_not_now()),
+                             proof_record=_her_record(kept.get("app") or name))
     finally:
         close()
     if came is None:
         return None
+    # The endings worked out on the program's time go into her record with those she had, as from a game at a board.
+    if came.endings_finished:
+        kept["endings"] = {**(kept.get("endings") or {}), **came.endings_finished}
+        kept["endings_pending_save"] = True
+        if not _PLAYING and remember_beside(name, _ENDINGS, endings_as_bytes(kept["endings"])):
+            kept.pop("endings_pending_save", None)
     games = UnseenGames.from_memory(json.loads(recall_beside(name, _UNSEEN) or b"{}"))
     games.came(came)
     remember_beside(name, _UNSEEN, json.dumps(games.as_memory()).encode())

@@ -441,6 +441,21 @@ def _decided_with_no_look(game: _Game, family: Family, legal: list[Move], set_as
     return None, ready
 
 
+def _reopened_for_the_board(family: Family, position: Position, endings: dict | None, proof_record: str) -> dict:
+    """The ending proof kept for the pieces on a board of no more than eight, opened from its pages
+    (core/agency/retained_ending_proofs.py), where her endings hold none that stands under her rules. Empty where
+    there is none, or no record to keep one. A turn at a board and a turn in her head both begin with it."""
+    material = tuple(sorted(position.cells.values()))
+    if not proof_record or not 0 < len(material) <= 8:
+        return {}
+    from core.agency.retained_ending_proofs import retained_endings
+    from core.agency.what_a_small_ending_comes_to import _stands
+
+    if _stands((endings or {}).get(material), family) is not None:
+        return {}
+    return retained_endings(family, pieces=material)
+
+
 def _move_from_retained_policy(
     record: str, family: Family, position: Position, legal: list[Move],
 ) -> Any:
@@ -1744,16 +1759,13 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             search_deadline = min(began + seconds, learned_until + _the_most_a_look_may_take(
                 share, on_her_clock, time_left,
             ))
-            material = tuple(sorted(game.believed.cells.values()))
-            if proof_record and 0 < len(material) <= 8:
-                from core.agency.retained_ending_proofs import retained_endings
-                from core.agency.what_a_small_ending_comes_to import _stands
-
+            if proof_record and 0 < len(game.believed.cells) <= 8:
                 time_for_proof = min(0.08, (search_deadline - monotonic_time()) / 8)
-                if time_for_proof > 0 and _stands((endings or {}).get(material), family) is None:
+                if time_for_proof > 0:
                     try:
-                        reopened = await asyncio.wait_for(asyncio.to_thread(retained_endings, family, pieces=material),
-                                                          timeout=time_for_proof)
+                        reopened = await asyncio.wait_for(asyncio.to_thread(
+                            _reopened_for_the_board, family, game.believed, endings, proof_record,
+                        ), timeout=time_for_proof)
                     except TimeoutError:
                         reopened = {}
                     if reopened:
@@ -2055,6 +2067,12 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                             "past the horizon, its best move changed at %d of %d depths", game.made, found.depth,
                             looked.get("seldepth"), looked.get("tt_hits"), found.nodes, looked.get("qnodes"),
                             sum(1 for step in steps if step[2]), len(steps))
+                # Its score after each depth, the margin it measured, and the line it expects. LIVE 17 December 2026,
+                # turn 27, a level position was judged 7.6 behind; with what was logged, five replays could not say
+                # at which depth the score fell, nor down which line.
+                logger.info("her look at turn %d, depth by depth: %s; margin %s; its line: %s", game.made,
+                            " ".join(f"{step[0]}:{step[1]}{'*' if step[2] else ''}" for step in steps),
+                            looked.get("margin"), " ".join(_named(step) for step in (found.line or [])[:16]))
                 took = looked.get("took") or {}
                 if took:
                     # And what kept the machine from it: a look's searchers share the processors with whatever else

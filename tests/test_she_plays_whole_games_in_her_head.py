@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 import core.agency.a_game_she_plays_unseen as unseen
+import core.agency.endings_on_their_time as endings_on_their_time
 import core.agency.playing_pieces_by_kind as pieces
 import core.agency.practising_between_games as practice
 from core.agency.pieces_by_their_kind import FIRST, SECOND, moves
@@ -22,6 +23,8 @@ pytestmark = pytest.mark.unit
 #: The steps of her turn, in the order her turn at a board takes them (playing_pieces_by_kind._play).
 STEPS = ("_worked_out_ahead", "_decided_with_no_look", "_the_areas", "_expected_with_the_areas", "search", "_checked",
          "_held_to_what_can_change", "_held_to_the_areas")
+#: And where they stand in each turn as written, with the step taken only on a board of few pieces she has proofs for.
+WRITTEN = (*STEPS[:2], "_move_from_retained_policy", *STEPS[2:])
 
 
 def _rules() -> SimpleNamespace:
@@ -41,6 +44,25 @@ class _Rehearsing:
 
 def _found(move, by: str = "a look", score: int = 10) -> SimpleNamespace:
     return SimpleNamespace(move=move, by=by, score=score, mate=False)
+
+
+class _NoEndings:
+    """Endings worked out on the other side's time, with none to work out."""
+
+    def __init__(self, kept) -> None:
+        self.kept = dict(kept)
+
+    def start(self, family_of, position, seconds) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
+
+    def into(self, endings):
+        return endings
+
+    def close(self) -> dict:
+        return {}
 
 
 def test_her_turn_in_her_head_takes_the_steps_of_her_turn_at_a_board_in_their_order(monkeypatch) -> None:
@@ -79,7 +101,7 @@ def test_the_steps_stand_in_the_same_order_in_both_turns() -> None:
         # From where her turn begins: what comes before it is how the function is set up, not a step.
         code = code[code.index("rehearsing.plays_on(game)"):]
         at = [re.search(r"\bsearch\s*[(,]\s*family" if name == "search" else rf"\b{name}\s*[(,]", code).start()
-              for name in STEPS]
+              for name in WRITTEN]
         assert at == sorted(at), turn.__name__
 
 
@@ -98,11 +120,14 @@ def _a_game(monkeypatch, *, called_away=lambda: False, by: str = "a look", first
     """A whole game in her head, her turn her first legal move judged as ``by`` and theirs their first legal move."""
     paces: list[float] = []
 
-    def her_turn(game, family, rehearsing, *, thinks, threads, prepared=None, endings=None):
+    def her_turn(game, family, rehearsing, *, thinks, threads, prepared=None, endings=None, proof_record=""):
         paces.append(thinks)
         return _found(moves(family, game.believed)[0], by=by, score=len(game.judged))
 
     monkeypatch.setattr(unseen, "her_turn_with_nothing_to_see", her_turn)
+    # What she does on their time is held to its own tests below; here it does nothing.
+    monkeypatch.setattr(pieces, "_think_on_their_time", lambda *args: None)
+    monkeypatch.setattr(endings_on_their_time, "EndingsOnTheirTime", _NoEndings)
     asked: list[int] = []
 
     def answering(position, earlier, legal):
@@ -218,3 +243,114 @@ def test_it_is_a_round_of_practice_that_gathers_for_looking_back() -> None:
     assert "plays a game unseen" in practice._ROUNDS
     assert practice._A_ROUND_OF["plays a game unseen"] is practice._plays_a_game_unseen
     assert "plays a game unseen" in practice._GATHER_FOR_A_REHEARSAL
+
+
+def test_while_the_program_thinks_she_does_what_she_does_on_their_time_at_a_board(monkeypatch) -> None:
+    """As at a board: on their time she looks at what she expects to face and works out an ending the game can come to;
+    her turn stops the ending, and what it finished is hers to search with and is given back when the game ends."""
+    happened: list[str] = []
+    finished = {("an", "ending"): "worked out"}
+
+    class Endings(_NoEndings):
+        def start(self, family_of, position, seconds) -> None:
+            assert family_of() is CHESS and seconds >= pieces.THINKS_S
+            happened.append("endings begun")
+
+        def stop(self) -> None:
+            happened.append("endings stopped")
+
+        def into(self, endings):
+            return {**(endings or {}), **finished}
+
+        def close(self) -> dict:
+            return dict(finished)
+
+    searched_with: list = []
+
+    def her_turn(game, family, rehearsing, *, thinks, threads, prepared=None, endings=None, proof_record=""):
+        happened.append("her turn")
+        searched_with.append(endings)
+        return _found(moves(family, game.believed)[0])
+
+    def answering(position, earlier, legal):
+        happened.append("their answer")
+        return legal[0] if len(happened) < 40 else None
+
+    monkeypatch.setattr(unseen, "her_turn_with_nothing_to_see", her_turn)
+    monkeypatch.setattr(pieces, "_think_on_their_time",
+                        lambda game, rehearsing, pool, thinks: happened.append("looks ahead"))
+    monkeypatch.setattr(endings_on_their_time, "EndingsOnTheirTime", Endings)
+    came = unseen.a_game_unseen({"rules": _rules()}, None, family=CHESS, first=FIRST, answering=answering,
+                                against="a program", threads=1, called_away=lambda: False)
+    assert happened[:4] == ["endings stopped", "her turn", "looks ahead", "endings begun"]
+    assert happened[4:8] == ["their answer", "endings stopped", "her turn", "looks ahead"]
+    assert all(found == finished for found in searched_with)
+    assert came is not None and came.endings_finished == finished
+
+
+def test_a_board_of_few_pieces_is_played_by_a_policy_she_proved(monkeypatch) -> None:
+    """In her head as at a board, a position of no more than eight pieces with a policy her record keeps proved is
+    played by it, without a look; with no record of hers to keep one, it is not asked."""
+    import core.agency.searching_by_kind as searching
+
+    few = {square: piece for square, piece in CHESS.the_start().cells.items() if piece[1] == "K"}
+    few.update(dict([kv for kv in CHESS.the_start().cells.items() if kv[1][1] == "P"][:2]))
+    few.update(dict([kv for kv in CHESS.the_start().cells.items() if kv[1][1] == "P"][-2:]))
+    position = pieces.Position(cells=few, turn=FIRST, unmoved=frozenset())
+    legal = moves(CHESS, position)
+    assert legal and len(few) <= 8
+    monkeypatch.setattr(pieces, "_decided_with_no_look", lambda *args: (None, None))
+    asked: list = []
+    monkeypatch.setattr(pieces, "_move_from_retained_policy", lambda record, family, at, moves_left: asked.append(
+        record) or _found(moves_left[1], by="replayed board policy"))
+    monkeypatch.setattr(searching, "search", lambda *args, **kwargs: pytest.fail("looked at a proved position"))
+    game = pieces._Game(learned=_rules(), believed=position)
+    found = unseen.her_turn_with_nothing_to_see(game, CHESS, _Rehearsing(), thinks=1.0, threads=1,
+                                                proof_record="a board of pieces")
+    assert found.move == legal[1] and asked == ["a board of pieces"]
+    monkeypatch.setattr(pieces, "_move_from_retained_policy", lambda *args: pytest.fail("asked with no record"))
+    monkeypatch.setattr(searching, "search", lambda *args, **kwargs: _found(legal[0]))
+    monkeypatch.setattr(pieces, "_held_to_what_can_change", lambda *args: args[4])
+    monkeypatch.setattr(pieces, "_held_to_the_areas", lambda *args: args[2])
+    assert unseen.her_turn_with_nothing_to_see(game, CHESS, _Rehearsing(), thinks=1.0, threads=1).move == legal[0]
+
+
+def test_both_turns_open_an_ending_proof_kept_for_the_board_only_where_one_can_serve(monkeypatch) -> None:
+    import core.agency.retained_ending_proofs as retained
+    import core.agency.what_a_small_ending_comes_to as small
+
+    opened: list = []
+    monkeypatch.setattr(retained, "retained_endings",
+                        lambda family, pieces=None: opened.append(pieces) or {pieces: "a proof"})
+    monkeypatch.setattr(small, "_stands", lambda ending, family: ending if ending == "standing" else None)
+    start = CHESS.the_start()
+    few = pieces.Position(cells={s: p for s, p in start.cells.items() if p[1] == "K"}, turn=FIRST, unmoved=frozenset())
+    material = tuple(sorted(few.cells.values()))
+    assert pieces._reopened_for_the_board(CHESS, few, None, "") == {}
+    assert pieces._reopened_for_the_board(CHESS, start, None, "a record") == {}
+    assert pieces._reopened_for_the_board(CHESS, few, {material: "standing"}, "a record") == {}
+    assert not opened
+    assert pieces._reopened_for_the_board(CHESS, few, {}, "a record") == {material: "a proof"}
+    assert opened == [material]
+
+
+def test_a_round_keeps_the_endings_a_game_in_her_head_worked_out(a_board_she_keeps, monkeypatch) -> None:
+    import core.agency.what_a_small_ending_comes_to as small
+    import core.skills.screen_pursuit_board_of_pieces as board
+
+    _rehearsal, beside, _kept_again = a_board_she_keeps
+    monkeypatch.setattr(practice, "_the_other_side_as_the_world_runs_it",
+                        lambda kept, name, family, first, way=None: (lambda *a: None, "a program", lambda: None))
+    given: dict = {}
+
+    def a_game(*args, **kwargs):
+        given.update(kwargs)
+        return unseen.Unseen("a program", 0.5, 90, (), 300.0, endings_finished={("an", "ending"): "worked out"})
+
+    monkeypatch.setattr(unseen, "a_game_unseen", a_game)
+    monkeypatch.setattr(small, "endings_as_bytes", lambda endings: repr(sorted(endings)).encode())
+    practice._plays_a_game_unseen("a-board", (1, 1))
+    assert given["proof_record"] == board._her_record("an app")
+    kept = practice._HELD["kept"]
+    assert kept["endings"] == {("an", "ending"): "worked out"}
+    assert beside[("a-board", board._ENDINGS)] == repr([("an", "ending")]).encode()

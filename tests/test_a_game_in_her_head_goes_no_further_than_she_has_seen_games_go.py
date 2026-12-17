@@ -37,10 +37,32 @@ def _quiet(family, position):
 
 
 def _a_game(monkeypatch, family, went_on_count):
-    def her_turn(game, family, rehearsing, *, thinks, threads, prepared=None, endings=None):
+    import core.agency.endings_on_their_time as endings_on_their_time
+    import core.agency.playing_pieces_by_kind as pieces
+
+    def her_turn(game, family, rehearsing, *, thinks, threads, prepared=None, endings=None, proof_record=""):
         return SimpleNamespace(move=_quiet(family, game.believed), by="a look", score=0, mate=False)
 
+    class NoEndings:
+        def __init__(self, kept) -> None:
+            pass
+
+        def start(self, family_of, position, seconds) -> None:
+            pass
+
+        def stop(self) -> None:
+            pass
+
+        def into(self, endings):
+            return endings
+
+        def close(self) -> dict:
+            return {}
+
     monkeypatch.setattr(unseen, "her_turn_with_nothing_to_see", her_turn)
+    # What she does on their time is held to its own tests (test_she_plays_whole_games_in_her_head.py).
+    monkeypatch.setattr(pieces, "_think_on_their_time", lambda *args: None)
+    monkeypatch.setattr(endings_on_their_time, "EndingsOnTheirTime", NoEndings)
     rules = SimpleNamespace(start=dict(CHESS.the_start().cells), went_on_count=went_on_count)
     return unseen.a_game_unseen({"rules": rules}, None, family=family, first=FIRST,
                                 answering=lambda position, earlier, legal: _quiet(family, position),
