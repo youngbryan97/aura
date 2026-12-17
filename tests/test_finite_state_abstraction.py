@@ -2098,7 +2098,7 @@ async def test_native_strategy_repair_retains_safe_preferences_and_checks_advers
             "dispatch": {"observation": "dispatch", "transitions": {"fast": "review", "buffered": "reserve"}},
             "review": {"observation": "review", "owner": "against",
                        "transitions": {"ordinary": "reserve", "challenge": "missed"}},
-            "reserve": {"observation": "reserve", "transitions": {"back": "dispatch", "hold": "reserve"}},
+            "reserve": {"observation": "reserve", "transitions": {"back": "dispatch", "hold": "reserve", "wait": "reserve"}},
             "missed": {"observation": "missed", "terminal": -1},
         }},
         "targets": ["missed"], "preferred": {"dispatch": "fast", "reserve": "hold"},
@@ -2108,6 +2108,11 @@ async def test_native_strategy_repair_retains_safe_preferences_and_checks_advers
     assert [edge["action"] for edge in proof["counterexample"]] == ["fast", "challenge"]
     assert proof["policy"] == {"dispatch": "buffered", "reserve": "hold"}
     assert proof["changes"] == {"dispatch": {"before": "fast", "after": "buffered"}}
+    assert proof["response_classes"] == {
+        "dispatch": {"reserve": ["buffered"]},
+        "reserve": {"dispatch": ["back"], "reserve": ["hold", "wait"]},
+    }
+    assert proof["coverage"]["action_count"] == 4 and proof["coverage"]["distinct_successors"] == 3
 
     start_review = spec.world.model_copy(update={"start": "review"})
     impossible = repair_finite_strategy(spec.model_copy(update={"world": start_review}))

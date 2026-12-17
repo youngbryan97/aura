@@ -1139,17 +1139,31 @@ def _finite_strategy_repair(given: Mapping[str, Any]) -> _EngineAnswer:
         proof = repair_finite_strategy(spec)
     except ValueError as exc:
         return asked, "the strategy is unresolved", str(exc), {"status": "unresolved"}
+    path = proof.get("counterexample")
+    example = ""
+    if path:
+        steps = " → ".join(json.dumps(edge["action"]) for edge in path[:5])
+        example = f" One route to a forbidden outcome begins {steps}." if len(path) > 5 else (
+            f" One route to a forbidden outcome is {steps}."
+        )
     if not proof["guaranteed"]:
         return asked, "no defensive strategy can guarantee avoidance from the supplied start", (
-            "The checked counterstrategy reaches one of the specified outcomes against every legal defense."
+            "The checked counterstrategy reaches one of the specified outcomes against every legal defense." + example
         ), proof
+    coverage = proof["coverage"]
+    guarantee = (
+        f"The checked safe region covers {coverage['state_count']} states and "
+        f"{coverage['action_count']} allowed actions grouped by successor."
+    )
     if proof["original"]["status"] == "proved":
-        return asked, "the preferred choices admit a guaranteed defense", (
-            "The proof supplies a policy that remains safe under every declared opposing reply."
-        ), proof
+        return asked, "the preferred choices admit a guaranteed defense", guarantee, proof
+    count = len(proof["changes"])
+    change = next(iter(proof["changes"].values()))
+    revision = f"I changed {json.dumps(change['before'])} to {json.dumps(change['after'])}"
+    if count > 1:
+        revision += f" and changed {count - 1} other preferred choices"
     return asked, "a revised strategy guarantees avoidance", (
-        f"I checked a counterstrategy against the initial choices and verified a revised policy with "
-        f"{len(proof['changes'])} preferred choices changed in the safe region."
+        f"{revision}. {guarantee}{example}"
     ), proof
 
 

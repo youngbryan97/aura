@@ -199,6 +199,37 @@ def _with_choices(world: FiniteObservationWorld, choices: Mapping[str, str]) -> 
     return world.model_copy(update={"states": states})
 
 
+def _safe_choice_classes(
+    claim: FiniteOutcomeLaw, proof: Mapping[str, Any],
+) -> tuple[dict[str, dict[str, list[str]]], dict[str, Any]]:
+    """Group choices by resulting state and prove any combination stays safe."""
+    safe = set(proof["passing_states"])
+    if safe.intersection(claim.targets):
+        raise ValueError("the adaptive strategy includes a forbidden state")
+    classes: dict[str, dict[str, list[str]]] = {}
+    for name in sorted(safe):
+        row = claim.world.states[name]
+        grouped: dict[str, list[str]] = {}
+        for action, successor in sorted(row.transitions.items()):
+            if successor not in safe:
+                if row.owner != claim.side:
+                    raise ValueError("an opposing response can escape the adaptive strategy")
+                continue
+            grouped.setdefault(successor, []).append(action)
+        if grouped:
+            classes[name] = grouped
+        elif row.transitions:
+            raise ValueError("the adaptive strategy leaves a nonterminal state without a choice")
+    # The unrestricted certificate checks the maximal viable region. The
+    # literal grouping is enough to replay closure for any future selection.
+    return classes, {
+        "law_receipt_sha256": proof["receipt_sha256"],
+        "state_count": len(safe),
+        "action_count": sum(len(actions) for groups in classes.values() for actions in groups.values()),
+        "distinct_successors": sum(len(groups) for groups in classes.values()),
+    }
+
+
 def repair_finite_strategy(spec: FiniteStrategyRepair) -> dict[str, Any]:
     """Retain each preference that stays inside the proved safety invariant."""
     states = spec.world.checked()
@@ -215,7 +246,8 @@ def repair_finite_strategy(spec: FiniteStrategyRepair) -> dict[str, Any]:
         "original": assessment, "changes": {},
     }
     if assessment["status"] == "proved":
-        body.update(guaranteed=True, policy=assessment["defense"])
+        classes, coverage = _safe_choice_classes(claim.model_copy(update={"world": candidate}), assessment)
+        body.update(guaranteed=True, policy=assessment["defense"], response_classes=classes, coverage=coverage)
         return {**body, "receipt_sha256": canonical_request_hash(body)}
 
     # Fix the opposing choices to the certified counterstrategy. All remaining
@@ -235,7 +267,9 @@ def repair_finite_strategy(spec: FiniteStrategyRepair) -> dict[str, Any]:
     repaired = prove_finite_outcome_law(claim.model_copy(update={"world": repaired_world}))
     if repaired["status"] != "proved":
         raise ValueError("the repaired strategy did not pass replay")
-    body.update(guaranteed=True, policy=policy, repaired=repaired, changes={
+    classes, coverage = _safe_choice_classes(claim, unrestricted)
+    body.update(guaranteed=True, policy=policy, repaired=repaired, unrestricted=unrestricted,
+                response_classes=classes, coverage=coverage, changes={
         name: {"before": before, "after": policy[name]}
         for name, before in spec.preferred.items() if name in policy and before != policy[name]
     })
