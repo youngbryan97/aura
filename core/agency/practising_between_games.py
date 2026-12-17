@@ -756,6 +756,26 @@ def _look_again_some(name: str, written: tuple[int, int]) -> int:
     return looked
 
 
+_ENDING_ATTEMPTS = "ending-proof-attempts"
+_ENDING_ATTEMPTS_MAX = 2048
+
+
+def _ending_attempts(record: str) -> dict[str, int]:
+    from core.runtime.what_she_learned import recall_beside
+
+    stored = recall_beside(record, _ENDING_ATTEMPTS)
+    if not stored or len(stored) > 200_000:
+        return {}
+    try:
+        attempts = json.loads(stored)
+    except (ValueError, RecursionError):
+        return {}
+    if not isinstance(attempts, dict):
+        return {}
+    return {key: value for key, value in list(attempts.items())[-_ENDING_ATTEMPTS_MAX:]
+            if len(key) == 64 and type(value) is int and 0 < value <= (1 << 31) - 1}
+
+
 def _ending_practice_room() -> int:
     """Use a bounded share of current headroom for the solver and book retention."""
     from core.runtime.resource_observation import get_resource_observer
@@ -789,6 +809,7 @@ def _work_out_an_ending(name: str, written: tuple[int, int]) -> int:
         rules_of_the_ending,
         the_ending_of,
     )
+    from core.runtime.chat_delivery_journal import canonical_request_hash
     from core.runtime.what_she_learned import remember_beside
     from core.skills.screen_pursuit_board_of_pieces import _ENDINGS
 
@@ -818,9 +839,12 @@ def _work_out_an_ending(name: str, written: tuple[int, int]) -> int:
     candidates = [pieces for pieces in endings_worth_working_out(rules, through=through, demand=demand)
                   if pieces not in completed]
     if candidates and not _called_away():
-        attempts = kept.setdefault("ending_attempts", {})
-        scoped = {pieces: (pieces, rules_of_the_ending(family, pieces)) for pieces in candidates}
+        attempts = kept.get("ending_attempts")
+        if attempts is None:
+            kept["ending_attempts"] = attempts = _ending_attempts(name)
+        scoped = {pieces: canonical_request_hash((pieces, rules_of_the_ending(family, pieces))) for pieces in candidates}
         pieces = min(candidates, key=lambda material: (attempts.get(scoped[material], 0), len(material)))
+        attempt = scoped[pieces]
         began = time.monotonic()
         budget = float(_HELD.get("round_s") or 120.0)
         before = dict(endings)
@@ -848,16 +872,18 @@ def _work_out_an_ending(name: str, written: tuple[int, int]) -> int:
                 kept["endings_pending_save"] = True
             keep_completed_endings()
             if ending.complete:
-                attempts.pop(scoped[pieces], None)
+                if attempts.pop(attempt, None) is not None:
+                    remember_beside(name, _ENDING_ATTEMPTS, json.dumps(attempts, separators=(",", ":")).encode())
                 logger.info("worked out the ending %s of %s between games in %.0f s", pieces, name, time.monotonic() - began)
                 return 1
             if control is not None and control.cancelled:
                 logger.info("paused proving ending %s of %s because a game began", pieces, name)
                 return 0
-            attempts[scoped[pieces]] = attempts.get(scoped[pieces], 0) + 1
-            # The number kept tracks pending attempts, not any claim about these outcomes.
-            if len(attempts) > 2048:
+            attempts[attempt] = min(attempts.pop(attempt, 0) + 1, (1 << 31) - 1)
+            if len(attempts) > _ENDING_ATTEMPTS_MAX:
                 del attempts[next(iter(attempts))]
+            if not _PLAYING:
+                remember_beside(name, _ENDING_ATTEMPTS, json.dumps(attempts, separators=(",", ":")).encode())
             logger.info("ending %s of %s is still open after %.0f s", pieces, name, time.monotonic() - began)
             return 0
     keep_completed_endings()

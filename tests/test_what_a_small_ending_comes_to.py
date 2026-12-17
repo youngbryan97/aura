@@ -519,7 +519,8 @@ def test_practice_does_not_mark_a_timed_out_ending_as_covered(monkeypatch) -> No
         return outcome
 
     monkeypatch.setattr(ending_module, "an_ending_worked_out", solve)
-    monkeypatch.setattr(memory, "remember_beside", lambda *args: writes.append(args))
+    monkeypatch.setattr(memory, "remember_beside",
+                        lambda *args: writes.append(args) if args[1] == "worked-to-the-end" else True)
     assert practice._work_out_an_ending("Practice", (0, 0)) == 0
     incomplete, = kept["endings"].values()
     assert incomplete.value_of(Position(cells=start, turn=FIRST)) is None
@@ -554,6 +555,8 @@ def test_timed_out_practice_checkpoints_its_completed_capture_dependencies(monke
 
     monkeypatch.setattr(ending_module, "an_ending_worked_out", solve)
     def remember(*args):
+        if args[1] != "worked-to-the-end":
+            return True
         writes.append(args)
         return len(writes) == 2
 
@@ -598,7 +601,8 @@ def test_practice_material_uses_distinct_observations_and_does_not_retry_the_sam
 
     monkeypatch.setattr(endings, "an_ending_worked_out", fail_this_budget)
     assert practice._work_out_an_ending("A Board", (0, 0)) == 0
-    assert practice._work_out_an_ending("A Board", (0, 0)) == 0
+    assert kept.pop("ending_attempts")
+    assert practice._work_out_an_ending("A Board", (1, 0)) == 0
     assert calls[0] == preferred and calls[1] != preferred
 
 
