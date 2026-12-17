@@ -1479,8 +1479,12 @@ def test_collective_modular_observations_preserve_or_refute_across_a_large_produ
     assert result["examined_base_states"] == 4
     assert collective["conserved"] and collective["residue"] == 0
     assert collective["populations"] == dict.fromkeys(("0", "1"), str(radix**len(names) // 2))
+    assert collective["checked_projected_edges"] == 8
+    assert collective["changing_state_action_pairs"] == "0"
+    assert collective["legal_state_action_pairs"] == str(2 * radix**len(names))
     local = result["collective_observations"]["local parity"]
     assert not local["conserved"] and local["counterexample"]["action"] == "paired change"
+    assert local["changing_state_action_pairs"] == str(radix**len(names))
     raw["shifts"]["running"]["paired change"].pop(second)
     result = solve_finite_product(FiniteProductGame.model_validate(raw))
     witness = result["collective_observations"]["collective parity"]["counterexample"]

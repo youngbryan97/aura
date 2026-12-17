@@ -403,22 +403,27 @@ def _linear_projection(
     width = math.prod(radices)
     checked = {}
     if observed_forms:
-        transitions = {
-            index: {action: target for action, (target, _) in actions.items()}
-            for index, actions in projected_effects.items()
-        }
+        weights = {index: width // sizes[base_name] for index, base_name in base_names.items()}
+        edges = [(index, action, target) for index, actions in projected_effects.items()
+                 for action, (target, _) in sorted(actions.items())]
+        opportunities = sum(weights[index] for index, _, _ in edges)
         for label, (form, scale) in observed_forms.items():
             values = {index: observes(form, point) // scale for index, (_, point) in witnesses.items()}
             populations: dict[int, int] = defaultdict(int)
             for index, value in values.items():
-                populations[value] += width // sizes[base_names[index]]
-            witness = next(
-                ((index, action, target) for index, actions in transitions.items() for action, target in actions.items()
-                 if values[index] != values[target]), None,
-            )
+                populations[value] += weights[index]
+            changed = 0
+            witness = None
+            for index, action, target in edges:
+                if values[index] != values[target]:
+                    changed += weights[index]
+                    if witness is None:
+                        witness = index, action, target
             observation = {
                 "modulus": spec.observables[label].modulus, "residue": values[local], "conserved": witness is None,
                 "populations": {str(value): str(count) for value, count in sorted(populations.items())},
+                "checked_projected_edges": len(edges), "changing_state_action_pairs": str(changed),
+                "legal_state_action_pairs": str(opportunities),
             }
             if witness is not None:
                 index, action, target = witness

@@ -739,7 +739,9 @@ def _finite_product_game(given: Mapping[str, Any]) -> _EngineAnswer:
             method += " The composed program meets an unavailable action from this address."
     for name, observation in receipt.get("collective_observations", {}).items():
         label = json.dumps(name)
-        if observation["conserved"]:
+        if observation["checked_projected_edges"] == 0:
+            method += f" {label} is {observation['residue']} at this address. The declared scope has no legal transitions."
+        elif observation["conserved"]:
             method += f" Every legal action preserves {label} at its current residue {observation['residue']}."
         else:
             action = json.dumps(observation["counterexample"]["action"])
