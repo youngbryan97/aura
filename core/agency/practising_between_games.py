@@ -936,7 +936,7 @@ def _investigate_some(name: str, written: tuple[int, int]) -> int:
     more than the looks' own unsteadiness, it is ruled out there; otherwise it is cleared, and the next suspect, which
     may come earlier in the game, is looked into next round. Nought where there was nothing to look into, 1 where the
     suspect was cleared, 2 where it was ruled out. Blocks; run it in a thread."""
-    from core.agency.finite_board_proof import prove_finite_board
+    from core.agency.finite_board_proof import prove_board_win_by_deadline, prove_finite_board
     from core.agency.pieces_by_their_kind import FIRST, Move, after, moves
     from core.agency.playing_pieces_by_kind import (
         _named,
@@ -976,6 +976,12 @@ def _investigate_some(name: str, written: tuple[int, int]) -> int:
                 optimal = {Move(**row) for row in proof["policy"].get("0", ()) if "start" in row}
                 if optimal <= set(legal):
                     checked = optimal
+            elif not _called_away():
+                deadline = prove_board_win_by_deadline(family, position, plies=3, max_positions=512)
+                if deadline.get("can_force_win"):
+                    optimal = {Move(**row) for row in deadline["optimal_moves"]}
+                    if optimal <= set(legal):
+                        proof, checked = deadline, optimal
         if checked:
             worse = checked.isdisjoint(mine)
             logger.info("checked the suspect %s under a closed board policy: %s (%s)",

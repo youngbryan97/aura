@@ -13,6 +13,7 @@ from core.cognition.finite_state_abstraction import (
     FiniteObservationWorld,
     FiniteStateObservation,
 )
+from core.cognition.finite_subgoal import FiniteSubgoal, prove_finite_subgoals
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
 _SCHEMA = "aura.finite_board_proof.v1"
@@ -124,13 +125,7 @@ def _position_features(identity: dict[tuple, str], world: FiniteObservationWorld
     return features
 
 
-def prove_finite_board(
-    family: Family, start: Position, *, max_positions: int = FINITE_STATE_LIMIT, max_histories: int = FINITE_STATE_LIMIT,
-    claim_clock: int | None = None, claim_repetitions: int | None = None, claim_by_declaring_move: bool = False,
-    certificate: dict[str, Any] | None = None, record: str = "", refine_material: bool = False,
-    replay_only: bool = False, ablate_features: bool = False,
-) -> dict[str, Any]:
-    """Solve the reachable rule-complete board fragment or return its open boundary."""
+def _validate_board_start(family: Family, start: Position, max_positions: int) -> None:
     if type(max_positions) is not int or not 1 <= max_positions <= FINITE_STATE_LIMIT:
         raise ValueError("a board proof requires a finite position budget")
     if start.turn not in (0, 1) or start.count < 0 or any(
@@ -138,6 +133,75 @@ def prove_finite_board(
         for (row, col), (side, kind) in start.cells.items()
     ) or start.unmoved - start.cells.keys():
         raise ValueError("the starting position does not belong to the board")
+
+
+def prove_board_win_by_deadline(
+    family: Family, start: Position, *, plies: int, max_positions: int = FINITE_STATE_LIMIT,
+) -> dict[str, Any]:
+    """Prove whether the mover can force an actual board win by a fixed deadline."""
+    from core.agency.searching_by_kind import described
+
+    _validate_board_start(family, start, max_positions)
+    if type(plies) is not int or not 0 <= plies <= 16:
+        raise ValueError("a bounded board win needs a deadline of at most 16 plies")
+
+    def identity(position: Position, depth: int) -> tuple:
+        return (position.key(), depth, position.count if family.count_to_draw else 0,
+                position.seen if family.repeats_to_draw else ())
+
+    names = {identity(start, 0): "0"}
+    pending = [(start, 0)]
+    states = {}
+    goals = []
+    moves_at_start = []
+    for position, depth in pending:
+        name = names[identity(position, depth)]
+        legal = moves(family, position)
+        end = outcome(family, position, legal)
+        terminal = 1 if end == f"won:{start.turn}" else 0 if end or depth == plies else None
+        transitions = {}
+        if terminal == 1:
+            goals.append(name)
+        if terminal is None:
+            for index, move in enumerate(legal):
+                if index >= 32:
+                    return {"status": "unresolved", "reason": "the deadline proof exceeded its legal action budget"}
+                following = after(family, position, move)
+                key = identity(following, depth + 1)
+                if key not in names:
+                    if len(names) >= max_positions:
+                        return {"status": "unresolved", "reason": "the deadline proof exceeded its position budget"}
+                    names[key] = str(len(names))
+                    pending.append((following, depth + 1))
+                transitions[str(index)] = names[key]
+            if name == "0":
+                moves_at_start = legal
+        states[name] = FiniteStateObservation(observation="board state at the declared depth", terminal=terminal,
+                                              owner="hers" if position.turn == start.turn else "against",
+                                              transitions=transitions)
+    scope = canonical_request_hash({"rules": described(family), "initial": identity(start, 0), "plies": plies})
+    body = {"schema": "aura.board_win_by_deadline.v1", "status": "proved", "scope_sha256": scope,
+            "deadline": plies, "positions": len(states), "can_force_win": False}
+    if goals:
+        problem = FiniteSubgoal(world=FiniteObservationWorld(states=states, start="0"), goals=goals)
+        proof = prove_finite_subgoals(problem)
+        certificate = proof["baseline"]
+        body.update(can_force_win=proof["can_force_goal"], goal_proof=proof)
+        if proof["can_force_goal"]:
+            body["win_in_plies"] = certificate["outcomes"][certificate["start_class"]][1]
+            body["optimal_moves"] = [asdict(moves_at_start[int(action)])
+                                     for action in certificate["optimal_actions_by_state"]["0"]]
+    return {**body, "receipt_sha256": canonical_request_hash(body)}
+
+
+def prove_finite_board(
+    family: Family, start: Position, *, max_positions: int = FINITE_STATE_LIMIT, max_histories: int = FINITE_STATE_LIMIT,
+    claim_clock: int | None = None, claim_repetitions: int | None = None, claim_by_declaring_move: bool = False,
+    certificate: dict[str, Any] | None = None, record: str = "", refine_material: bool = False,
+    replay_only: bool = False, ablate_features: bool = False,
+) -> dict[str, Any]:
+    """Solve the reachable rule-complete board fragment or return its open boundary."""
+    _validate_board_start(family, start, max_positions)
     from core.agency.searching_by_kind import described
 
     scope = canonical_request_hash({

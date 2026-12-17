@@ -60,6 +60,12 @@ excluding it and proving whether a successful strategy still exists.
 A bypass trajectory can exist even when an opponent can prevent it.
 The receipt distinguishes that trajectory from an actual guarantee and
 checks whether successful progress can continue from the waypoint.
+Between-game analysis can apply the same proof to the actual legal
+moves of a bounded board fragment. On a standard 8×8 king-and-rook
+ending, the deadline check closed 353 states and proved six first moves
+that force mate in three plies. A two-ply deadline refutes a faster
+win from that start. A separate enumeration checked the legal move
+sets with the native board engine and agreed on those six moves.
 
 The binary interaction worker reduces repeated powers of each component
 to its on/off value. It extracts the exact additive interaction terms,

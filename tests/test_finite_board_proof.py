@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from core.agency.finite_board_proof import prove_finite_board
+from core.agency.finite_board_proof import prove_board_win_by_deadline, prove_finite_board
 from core.agency.pieces_by_their_kind import (
     FIRST,
     SECOND,
@@ -171,3 +171,23 @@ def test_gameplay_replays_a_verified_move_only_at_the_retained_history(monkeypat
     assert _move_from_retained_policy(record, family, replace(start, count=1), legal) is None
     assert _move_from_retained_policy(record, family, start, [move for move in legal if move != found.move]) is None
     assert receipt["root_outcome"] == [1, 1]
+
+
+def test_exact_deadline_proof_uses_actual_standard_board_moves_and_terminals():
+    from core.agency.pieces_by_their_kind import after, outcome
+
+    start = Position({(5, 5): (FIRST, "K"), (5, 6): (FIRST, "Q"), (7, 7): (SECOND, "K")}, FIRST)
+    proof = prove_board_win_by_deadline(CHESS, start, plies=1)
+    assert proof["status"] == "proved" and proof["can_force_win"] and proof["win_in_plies"] == 1
+    winning = {move for move in moves(CHESS, start) if outcome(CHESS, after(CHESS, start, move)) == f"won:{FIRST}"}
+    assert winning == {Move((5, 6), (6, 6))}
+    assert {Move(**record) for record in proof["optimal_moves"]} == winning
+    assert prove_board_win_by_deadline(CHESS, start, plies=0)["can_force_win"] is False
+    assert prove_board_win_by_deadline(CHESS, start, plies=1, max_positions=2)["status"] == "unresolved"
+
+    rook = Position({(6, 5): (FIRST, "K"), (6, 3): (FIRST, "R"), (7, 7): (SECOND, "K")}, FIRST)
+    assert prove_board_win_by_deadline(CHESS, rook, plies=2)["can_force_win"] is False
+    proof = prove_board_win_by_deadline(CHESS, rook, plies=3, max_positions=512)
+    assert proof["can_force_win"] and proof["win_in_plies"] == 3
+    assert len(proof["optimal_moves"]) == 6
+    assert Move((6, 5), (5, 6)) in {Move(**record) for record in proof["optimal_moves"]}
