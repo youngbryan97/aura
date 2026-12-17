@@ -91,6 +91,12 @@ checked outcomes in the predecessor region that could be affected and
 compares every target state with the old readout. Changed consequences
 have concrete witnesses. Feature combinations absent from the source
 remain uncovered by the old readout.
+The product comparison worker measures a rule change over an entire
+addressed population. It constructs one quotient that preserves both
+rule sets, repairs the affected outcomes, and weighs each class by its
+exact size. A guard change in a two-coordinate regression changes
+\(2^{129}\) of \(2^{131}\) positions. Five classes suffice to count
+the changes and recover concrete examples in each direction.
 Board practice uses the stronger transition-preserving check on closed
 fragments. It tests material, mobility, relative and absolute placement,
 move rights, elapsed clock and retained repetitions. In a bounded race,

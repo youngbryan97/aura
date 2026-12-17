@@ -1216,6 +1216,22 @@ def _finite_subgoals(given: Mapping[str, Any]) -> _EngineAnswer:
     return asked, f"{len(necessary)} necessary intermediate states", explanation, result
 
 
+def _finite_product_comparison(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_product_game import FiniteProductComparison, compare_finite_products
+
+    asked = "measure the effect of a rule change on the declared population"
+    try:
+        spec = FiniteProductComparison.model_validate({key: value for key, value in given.items() if key != "within_s"})
+        result = compare_finite_products(spec)
+    except ValueError as exc:
+        return asked, "the population comparison is unresolved", str(exc), {"status": "unresolved"}
+    population = result["represented_positions"]
+    return asked, f"{result['changed_positions']} positions changed", (
+        f"Compared the exact {spec.consequence} across {population} positions by checking "
+        f"{result['examined_classes']} shared classes. Each kind of change has a concrete example in the receipt."
+    ), result
+
+
 _EngineAnswer = tuple[str, str, str] | tuple[str, str, str, dict[str, Any]]
 ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "mathematics": _mathematics, "inequalities": _inequalities, "logic": _logic, "together": _together,
@@ -1230,6 +1246,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "finite consequence transfer": _finite_consequence_transfer,
     "ranked threshold game": _ranked_threshold_game,
     "finite subgoals": _finite_subgoals,
+    "finite product comparison": _finite_product_comparison,
     "distinct placements": _distinct_placements,
     "finite history game": _finite_history_game,
     "finite non-loss": _finite_nonloss,

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict, deque
+from dataclasses import dataclass
 from functools import lru_cache
 from itertools import product
 from typing import Annotated, Any, Literal
@@ -16,6 +17,7 @@ from core.cognition.finite_state_abstraction import (
     FiniteObservationWorld,
     abstract_finite_outcomes,
     recheck_finite_outcomes,
+    repair_finite_outcomes,
 )
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
@@ -86,6 +88,16 @@ class FiniteProductGame(BaseModel):
     ordinal: int | None = Field(default=None, ge=0, lt=1 << 4112)
 
 
+class FiniteProductComparison(BaseModel):
+    """Compare two rule sets on the same addressed population."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    before: FiniteProductGame
+    after: FiniteProductGame
+    consequence: Literal["value", "value and distance"] = "value"
+
+
 def _parse_number(text: str) -> int:
     return int(text, 16 if text.startswith("0x") else 10)
 
@@ -96,6 +108,16 @@ type _CoordinateMap = tuple[tuple[_Coefficients, int], ...]
 type _Effects = dict[str, tuple[str, _CoordinateMap]]
 type _ActionEffects = dict[str, _Effects]
 type _ProjectedState = tuple[str, tuple[int, ...]]
+
+
+@dataclass(frozen=True, slots=True)
+class _LinearProductProjection:
+    start: str
+    effects: _ActionEffects
+    witnesses: dict[str, _ProjectedState]
+    sizes: dict[str, int]
+    local: str
+    observations: dict[str, Any]
 
 
 def _coordinate_map(spec: FiniteProductGame, axes: tuple[str, ...], state: str, action: str) -> _CoordinateMap:
@@ -247,7 +269,7 @@ def _guarded_projection(
 
 def _linear_projection(
     spec: FiniteProductGame, axes: tuple[str, ...], effects: _ActionEffects, state: str, coordinates: tuple[int, ...],
-) -> tuple[FiniteObservationWorld, _ActionEffects, dict[str, str], dict[str, int], str, dict[str, Any]]:
+) -> _LinearProductProjection:
     """Close the subgroup of observable linear forms under transition pullback.
 
     The dual subgroup determines equality of observations. Its size is the
@@ -383,7 +405,6 @@ def _linear_projection(
             projected[name, residue] = index
             witnesses[index] = name, point
 
-    state_rows = {}
     projected_effects = {}
     for index, (name, point) in witnesses.items():
         transitions = {}
@@ -393,12 +414,9 @@ def _linear_projection(
                 following = key(target, _apply_map(transform, point, radices))
                 transitions[action] = projected[target, following], transform
         projected_effects[index] = transitions
-        state_rows[index] = spec.world.states[name].model_copy(update={
-            "transitions": {action: target for action, (target, _) in transitions.items()},
-        })
     base_names = {index: name for index, (name, _) in witnesses.items()}
     local = projected[state, key(state, coordinates)]
-    world = FiniteObservationWorld(states=state_rows, start=projected[spec.world.start, key(spec.world.start, zero)])
+    start = projected[spec.world.start, key(spec.world.start, zero)]
     sizes = {name: len(group) for name, group in groups.items()}
     width = math.prod(radices)
     checked = {}
@@ -433,14 +451,11 @@ def _linear_projection(
                     "before_residue": values[index], "after_residue": values[target],
                 }
             checked[label] = observation
-    return world, projected_effects, base_names, sizes, local, checked
+    return _LinearProductProjection(start, projected_effects, witnesses, sizes, local, checked)
 
 
-def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
+def _checked_effects(spec: FiniteProductGame, axes: tuple[str, ...]) -> _ActionEffects:
     states = spec.world.checked()
-    names = tuple(sorted(states))
-    index_by_name = dict(zip(names, range(len(names)), strict=True))
-    axes = tuple(sorted(spec.radices))
     if any(not axis or len(axis) > 128 for axis in axes):
         raise ValueError("each product coordinate needs a bounded identity")
     for field in (spec.shifts, spec.permutations, spec.signs, spec.linear_terms):
@@ -448,6 +463,16 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
             for action, values in actions.items():
                 if state not in states or action not in states[state].transitions or values.keys() - spec.radices.keys():
                     raise ValueError("coordinate maps must belong to observed transitions and declared axes")
+    return {name: {action: (target, _coordinate_map(spec, axes, name, action))
+                   for action, target in row.transitions.items()} for name, row in states.items()}
+
+
+def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
+    states = spec.world.states
+    axes = tuple(sorted(spec.radices))
+    effects = _checked_effects(spec, axes)
+    names = tuple(sorted(states))
+    index_by_name = dict(zip(names, range(len(names)), strict=True))
     if spec.address is not None and spec.ordinal is not None:
         raise ValueError("supply one address or ordinal")
 
@@ -478,11 +503,6 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
     decoded = {}
     for axis in reversed(axes):
         remainder, decoded[axis] = divmod(remainder, spec.radices[axis])
-    effects = {
-        name: {action: (target, _coordinate_map(spec, axes, name, action))
-               for action, target in row.transitions.items()}
-        for name, row in states.items()
-    }
     world = spec.world
     local = state
     base_names = {name: name for name in states}
@@ -492,7 +512,14 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
     collective = {}
     linear = bool(spec.linear_guards or spec.relation_guards or spec.observables)
     if linear:
-        world, effects, base_names, sizes, local, collective = _linear_projection(spec, axes, effects, state, coordinates)
+        projection = _linear_projection(spec, axes, effects, state, coordinates)
+        effects, sizes = projection.effects, projection.sizes
+        local, collective = projection.local, projection.observations
+        base_names = {index: name for index, (name, _) in projection.witnesses.items()}
+        world = FiniteObservationWorld(start=projection.start, states={
+            index: states[name].model_copy(update={"transitions": {action: target for action, (target, _) in effects[index].items()}})
+            for index, name in base_names.items()
+        })
         projection_widths = {name: width // size for name, size in sizes.items()}
     elif spec.guards or spec.guard_moduli:
         world, effects, projected, base_names, moduli_by_state = _guarded_projection(spec, axes, effects)
@@ -565,3 +592,77 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
                                             for name, (terms, _) in zip(axes, transform, strict=True)}
         result["program"] = reading
     return {**result, "receipt_sha256": canonical_request_hash(result)}
+
+
+def compare_finite_products(spec: FiniteProductComparison) -> dict[str, Any]:
+    before, after = spec.before, spec.after
+    if (before.radices != after.radices or before.world.states.keys() != after.world.states.keys()
+            or before.world.start != after.world.start):
+        raise ValueError("product comparison requires the same coordinates, base state identities and start")
+    axes = tuple(sorted(before.radices))
+    shared: _ActionEffects = {name: {} for name in before.world.states}
+    linear = defaultdict(dict)
+    relations = defaultdict(dict)
+    action_names: dict[str, tuple[int, str]] = {}
+    # Use both rules' guard forms and pullbacks in one coordinate quotient.
+    # Its classes preserve both consequences on exactly the same points.
+    for side, scenario in enumerate((before, after)):
+        if any(item is not None for item in (scenario.address, scenario.ordinal, scenario.program,
+                                             scenario.base_certificate, scenario.defend)) or scenario.observables:
+            raise ValueError("a product comparison takes complete transition rules without separate local queries")
+        effects = _checked_effects(scenario, axes)
+        if any(axis not in scenario.radices or scenario.radices[axis] % modulus
+               for axis, modulus in scenario.guard_moduli.items()):
+            raise ValueError("every guard modulus must describe a declared coordinate period")
+        for field in (scenario.guards, scenario.linear_guards, scenario.relation_guards):
+            if any(name not in effects or rules.keys() - effects[name].keys() for name, rules in field.items()):
+                raise ValueError("guards must belong to observed transitions")
+        for name, actions in sorted(effects.items()):
+            for action, effect in sorted(actions.items()):
+                tagged = str(len(action_names))
+                action_names[tagged] = side, action
+                shared[name][tagged] = effect
+                unary = scenario.guards.get(name, {}).get(action, {})
+                if unary.keys() - scenario.guard_moduli.keys():
+                    raise ValueError("guards need a declared modulus")
+                linear[name][tagged] = [
+                    LinearGuard(terms={axis: 1}, modulus=scenario.guard_moduli[axis], residues=residues)
+                    for axis, residues in unary.items()
+                ] + scenario.linear_guards.get(name, {}).get(action, [])
+                relations[name][tagged] = scenario.relation_guards.get(name, {}).get(action, [])
+    merged = before.model_copy(update={"guard_moduli": {}, "guards": {}, "linear_guards": linear,
+                                      "relation_guards": relations})
+    quotient = _linear_projection(merged, axes, shared, before.world.start, (0,) * len(axes))
+    views = [{}, {}]
+    for index, (base, _) in quotient.witnesses.items():
+        transitions = [{}, {}]
+        for tagged, (target, _) in quotient.effects[index].items():
+            side, action = action_names[tagged]
+            transitions[side][action] = target
+        for side, scenario in enumerate((before, after)):
+            views[side][index] = scenario.world.states[base].model_copy(update={"transitions": transitions[side]})
+    source, target = (FiniteObservationWorld(start=quotient.start, states=view) for view in views)
+    base_proof = abstract_finite_outcomes(source)
+    repaired = repair_finite_outcomes(source, base_proof, target)
+    compared = repaired["certificate"]
+    population = math.prod(before.radices.values())
+    width = 1 if spec.consequence == "value" else 2
+    changes: dict[tuple[tuple[int, ...], tuple[int, ...]], int] = defaultdict(int)
+    witnesses = {}
+    for index, (base, point) in quotient.witnesses.items():
+        earlier = tuple(base_proof["outcomes"][base_proof["class_by_state"][index]][:width])
+        later = tuple(compared["outcomes"][compared["class_by_state"][index]][:width])
+        changes[earlier, later] += population // quotient.sizes[base]
+        if earlier != later:
+            witnesses.setdefault((earlier, later), {"state": base, "coordinates": dict(zip(axes, map(str, point), strict=True))})
+    body = {
+        "schema": "aura.finite_product_comparison.v1", "status": "proved",
+        "request_sha256": canonical_request_hash(spec.model_dump(mode="json")), "compared_consequence": spec.consequence,
+        "represented_positions": str(population * len(shared)),
+        "changed_positions": str(sum(count for (earlier, later), count in changes.items() if earlier != later)),
+        "examined_classes": len(quotient.witnesses),
+        "consequences": [{"before": list(earlier), "after": list(later), "count": str(count),
+                          "counterexample": witnesses.get((earlier, later))} for (earlier, later), count in sorted(changes.items())],
+        "before_certificate": base_proof, "outcome_repair": repaired,
+    }
+    return {**body, "receipt_sha256": canonical_request_hash(body)}

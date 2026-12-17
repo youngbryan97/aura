@@ -1495,6 +1495,38 @@ def test_collective_modular_observations_preserve_or_refute_across_a_large_produ
 
 
 @pytest.mark.asyncio
+async def test_population_intervention_compares_both_rule_sets_on_the_same_coordinates():
+    from core.cognition.finite_product_game import FiniteProductComparison, compare_finite_products
+    from core.cognition.native_problem import work_out_native_problem
+
+    size = 2**128
+    case = {
+        "world": {"start": "waiting", "states": {
+            "waiting": {"observation": "waiting", "transitions": {"exit": "done", "hold": "waiting"}},
+            "done": {"observation": "done", "terminal": 1},
+        }},
+        "radices": {"x": 4, "other": size},
+        "guard_moduli": {"x": 4},
+        "guards": {"waiting": {"exit": {"x": [0, 2]}}},
+    }
+    revised = {**case, "guards": {"waiting": {"exit": {"x": [0, 3]}}}}
+    spec = FiniteProductComparison.model_validate({"before": case, "after": revised})
+    result = compare_finite_products(spec)
+    assert result["represented_positions"] == str(8 * size)
+    assert result["changed_positions"] == str(2 * size)
+    assert result["examined_classes"] == 5
+    changed = {tuple(row["before"] + row["after"]): row for row in result["consequences"] if row["counterexample"]}
+    assert changed[0, 1]["counterexample"] == {"state": "waiting", "coordinates": {"x": "3", "other": "0"}}
+    assert changed[1, 0]["counterexample"] == {"state": "waiting", "coordinates": {"x": "2", "other": "0"}}
+    assert all(row["count"] == str(size) for row in changed.values())
+    response = await work_out_native_problem(
+        json.dumps({"schema": "aura.native_problem.v1", "backend": "finite product comparison",
+                    "inputs": spec.model_dump(mode="json")}), within_s=5,
+    )
+    assert response is not None and response.complete and response.receipt["worker_evidence"] == result
+
+
+@pytest.mark.asyncio
 async def test_counterexamples_refine_terminal_and_successor_classes_before_proving():
     from core.cognition.finite_state_abstraction import (
         FiniteOutcomeRefinement,

@@ -38,7 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from core.cognition.distinct_placements import DistinctPlacementInput
 from core.cognition.finite_game_history import FiniteHistoryGame
 from core.cognition.finite_nonloss import FiniteNonLoss
-from core.cognition.finite_product_game import FiniteProductGame
+from core.cognition.finite_product_game import FiniteProductComparison, FiniteProductGame
 from core.cognition.finite_state_abstraction import (
     FINITE_STATE_LIMIT,
     FiniteCompositionCheck,
@@ -490,6 +490,12 @@ async def ranked_threshold_game(concern: Concern) -> Worked | DeferredWork | Non
             "finds intermediate states common to all successful paths and checks strategic bypasses")
 async def finite_subgoals(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite subgoals", FiniteSubgoal, concern)
+
+
+@_exact_way("finite product comparison", FiniteProductComparison, "comparing changed rules across a population",
+            "counts exactly where the same starting positions get different outcomes under two rule sets")
+async def finite_product_comparison(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite product comparison", FiniteProductComparison, concern)
 
 
 @_exact_way("distinct placements", DistinctPlacementInput, "addressing collision-free placements",
