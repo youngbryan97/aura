@@ -675,7 +675,11 @@ def _finite_state_abstraction(given: Mapping[str, Any]) -> _EngineAnswer:
 
 
 def _distinct_placements(given: Mapping[str, Any]) -> _EngineAnswer:
-    from core.cognition.distinct_placements import DistinctPlacementInput, address_distinct_placement
+    from core.cognition.distinct_placements import (
+        DistinctPlacementInput,
+        address_distinct_placement,
+    )
+    from core.cognition.the_floor_she_stands_on import OutOfFuel
 
     asked = "address a placement of distinct groups in exclusive slots"
     try:
@@ -683,6 +687,15 @@ def _distinct_placements(given: Mapping[str, Any]) -> _EngineAnswer:
         result = address_distinct_placement(spec)
     except ValueError as exc:
         return asked, "the placement is unresolved", str(exc), {"status": "unresolved"}
+    except OutOfFuel as exc:
+        return asked, "the placement count is unresolved", str(exc), {"status": "unresolved"}
+    if "orbits" in result:
+        return (
+            "count classes of distinct placements under the checked symmetry",
+            f"{result['orbits']} exact equivalence classes",
+            f"Counted {result['position_count']} placements through {result['group_order']} slot permutations.",
+            result,
+        )
     method = f"The checked address has ordinal {result['address']['numerator']}. Its placement is {result['placement']}."
     return asked, f"{result['position_count']} exact placements", method, result
 

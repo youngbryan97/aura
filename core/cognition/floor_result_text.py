@@ -108,11 +108,15 @@ def floor_result_text(
     elif receipt["kind"] == "position_index" and status == "refuted":
         summary = receipt["reason"].capitalize() + "."
     elif receipt["kind"] == "distinct_placements" and status == "proved":
-        address = receipt["address"]
-        ordinal, population = address["numerator"], address["denominator"]
-        summary = (f"The placement has ordinal {ordinal} among {population} collision-free placements."
-                   if len(ordinal) + len(population) <= 160
-                   else "The receipt gives the exact ordinal and population of collision-free placements.")
+        if "orbits" in receipt:
+            summary = (f"The {receipt['position_count']} allowed placements form {receipt['orbits']} exact "
+                       f"equivalence classes under the {receipt['group_order']} checked slot permutations.")
+        else:
+            address = receipt["address"]
+            ordinal, population = address["numerator"], address["denominator"]
+            summary = (f"The placement has ordinal {ordinal} among {population} collision-free placements."
+                       if len(ordinal) + len(population) <= 160
+                       else "The receipt gives the exact ordinal and population of collision-free placements.")
     elif receipt["kind"] == "transition" and status == "proved":
         count = receipt["retained_count"]
         summary = (f"The transition and supplied observations leave {count} distinct possible states."

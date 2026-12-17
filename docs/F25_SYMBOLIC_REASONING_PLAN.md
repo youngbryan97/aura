@@ -4142,6 +4142,15 @@ position keys, carries real moves through the history solver, and returns
 the covered actions in board coordinates. It leaves a concrete open move
 when the position budget is exhausted.
 
+The distinct-placement worker can count orbits under supplied slot
+permutations. It checks preservation of an ordered anchor relation before
+counting fixed placements by cycle length. The six-piece example with three
+exchangeable pieces and two separated royal anchors has 462 anchor classes
+and 2,014,955,040 placement classes when either side may move. This is a
+count for the stated geometry and separation rule. The remaining legality,
+history, and strategic predicates require their own checks. The native
+board solver still uses its existing address layout.
+
 The full-space target includes all reachable positions under the full rules
 and all history distinctions that can change the result. A checked
 strategy must lift to legal moves in those positions. Exactness here

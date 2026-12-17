@@ -28,6 +28,66 @@ def test_each_small_index_matches_explicit_collision_free_placements():
         })) == encoded
 
 
+def test_slot_orbits_match_explicit_rotation_with_ordered_anchors():
+    slots = tuple(range(6))
+    rotation = [(slot + 1) % len(slots) for slot in slots]
+    allowed = {(a, (a + 2) % len(slots)) for a in slots}
+    placements = [
+        (a, b, group, other) for a, b, *tail in distinct_placements(slots, (1, 1, 2, 1))
+        if (a, b) in allowed for group, other in [(tuple(tail[:2]), tail[2])]
+    ]
+    classes = {
+        min(((a + shift) % 6, (b + shift) % 6, tuple(sorted((p + shift) % 6 for p in group)),
+             (other + shift) % 6) for shift in slots)
+        for a, b, group, other in placements
+    }
+    given = {"slots": 6, "groups": {"left": 1, "right": 1, "paired": 2, "marked": 1},
+             "symmetry_generators": [rotation],
+             "anchor_pair": {"groups": ["left", "right"], "allowed": [list(pair) for pair in allowed]}}
+    result = address_distinct_placement(DistinctPlacementInput.model_validate(given))
+    assert result["orbits"] == str(len(classes))
+    assert result["position_count"] == str(len(placements))
+    given["anchor_pair"]["allowed"].pop()
+    with pytest.raises(ValueError, match="changes the allowed anchor relation"):
+        address_distinct_placement(DistinctPlacementInput.model_validate(given))
+
+
+@pytest.mark.asyncio
+async def test_native_slot_symmetry_counts_geometric_orbits_of_ordered_anchors():
+    size = 8
+    cells = [(row, column) for row in range(size) for column in range(size)]
+    rotation = [column * size + (size - 1 - row) for row, column in cells]
+    reflection = [row * size + (size - 1 - column) for row, column in cells]
+    excluded = [
+        [a, b]
+        for a, (ar, ac) in enumerate(cells)
+        for b, (br, bc) in enumerate(cells)
+        if a != b and max(abs(ar - br), abs(ac - bc)) <= 1
+    ]
+    inputs = {
+        "slots": len(cells), "groups": {"anchor_a": 1, "anchor_b": 1, "same": 3, "single": 1},
+        "symmetry_generators": [rotation, reflection],
+        "anchor_pair": {"groups": ["anchor_a", "anchor_b"], "excluded": excluded},
+    }
+    result = await work_out_native_problem(json.dumps({
+        "schema": "aura.native_problem.v1", "backend": "distinct placements", "inputs": inputs,
+    }, separators=(",", ":")), within_s=4)
+    assert result is not None and result.complete
+    evidence = result.receipt["worker_evidence"]
+    assert evidence["group_order"] == 8
+    assert evidence["anchor_orbits"] == 462
+    assert int(evidence["position_count"]) * 2 == 16_119_489_120
+    assert int(evidence["orbits"]) * 2 == 2_014_955_040
+
+
+def test_symmetry_can_fix_exchangeable_occupants_without_fixing_the_slot():
+    result = address_distinct_placement(DistinctPlacementInput.model_validate({
+        "slots": 5, "groups": {"pair_a": 2, "pair_b": 2}, "symmetry_generators": [[1, 0, 3, 2, 4]],
+    }))
+    assert result["fixed_counts"] == ["30", "2"]
+    assert result["orbits"] == "16"
+
+
 @pytest.mark.asyncio
 async def test_native_address_uses_a_big_exact_binomial_without_enumerating_positions():
     slots = 10**44

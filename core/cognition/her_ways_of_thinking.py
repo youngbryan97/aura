@@ -471,7 +471,7 @@ async def finite_nonloss(concern: Concern) -> Worked | DeferredWork | None:
 
 
 @_exact_way("distinct placements", DistinctPlacementInput, "addressing collision-free placements",
-            "counts and addresses placements without enumerating groups of exchangeable items")
+            "counts and addresses placements of exchangeable items and counts classes under checked slot symmetries")
 async def distinct_placements(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("distinct placements", DistinctPlacementInput, concern)
 
