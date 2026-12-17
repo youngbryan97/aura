@@ -39,6 +39,12 @@ against the reached union. A budget stop retains the proved lower count.
 Specifying the opposing states makes the calculation alternate its
 quantifier by whoever can choose. Layout, timing, and other input axes
 stay in the source support even when the consequence ignores them.
+With an initial family, the same predecessor operation checks induction.
+It establishes that every initial state lies inside the candidate and
+that the candidate is both covered by the model and closed under its
+continuation rules. A failed proof counts the violating families and
+returns a concrete position for each failure. In the regression, one
+extra opposing rule invalidates exactly \(10^{44}\) continuations.
 The ranked threshold game addresses a different question. When every
 move is an additive shift available throughout play and the stopping
 condition is linear, the condition determines a scalar rank. The engine

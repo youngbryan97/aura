@@ -120,6 +120,13 @@ def floor_result_text(
     elif receipt["kind"] == "interactions" and status == "proved":
         summary = (f"The exact additive decomposition covers {receipt['configurations']} on/off configurations "
                    f"with {len(receipt['independent_components'])} independent groups.")
+    elif receipt["kind"] == "preimage" and (invariant := receipt.get("invariant")) is not None:
+        if invariant["status"] == "proved":
+            summary = ("Every declared initial state is in the invariant. The candidate family can stay closed "
+                       "under the declared choices and replies for any number of steps.")
+        else:
+            summary = ("The proposed invariant fails within the declared scope. The receipt identifies initial "
+                       "or candidate states outside the scope and states where continuation fails.")
     elif receipt["kind"] == "preimage" and status == "proved":
         count = receipt["retained_count"]
         scope = ("have a legal action and reach the target under every legal action" if receipt.get("quantifier") == "all"

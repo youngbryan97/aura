@@ -209,6 +209,7 @@ class FloorPreimageProblem(_FloorState):
     quantifier: Literal["any", "all"] = "any"
     closure_rounds: int | None = Field(default=None, ge=0, le=256)
     opposing_states: _FloorState | None = None
+    initial: _FloorState | None = None
 
 
 class FloorCoordinateAnchor(_Request):
@@ -525,9 +526,15 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
         problem.quantifier != "any" or problem.opposing_states.state_space.keys() != problem.state_space.keys()
     ):
         raise ValueError("opposing states require the source axes and a separate existential choice region")
+    if problem.initial is not None and (
+        problem.closure_rounds is not None or problem.initial.state_space.keys() != problem.state_space.keys()
+        or problem.target.state_space.keys() != problem.state_space.keys()
+    ):
+        raise ValueError("an invariant check needs matching source, initial and target axes without a closure request")
 
     work = 0
     strata: list[int] = []
+    invariant = None
 
     def unresolved(reason: str) -> dict[str, Any]:
         receipt: dict[str, Any] = {"status": "unresolved", "work": work, "reason": reason}
@@ -553,6 +560,23 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
         if value is None:
             raise OutOfFuel("the reachable population exceeded the counting budget")
         return value
+
+    def difference(left: IntegerPossibilities, right: IntegerPossibilities) -> IntegerPossibilities:
+        if left.unknowns != right.unknowns:
+            right = keep(left.intersect_within(right, max_work=request.fuel - work))
+        return keep(left.combine_within(right, union=False, max_work=request.fuel - work))
+
+    def evidence(worlds: IntegerPossibilities) -> dict[str, Any]:
+        nonlocal work
+        population = count(worlds)
+        item: dict[str, Any] = {"count": _population(population)}
+        if population:
+            witness, spent = worlds.witness_product_within((), max_work=request.fuel - work)
+            work += spent
+            if witness is None:
+                raise OutOfFuel("the invariant counterexample exceeded the witness budget")
+            item["counterexample"] = witness
+        return item
 
     source, work, reason = _source_worlds(problem, fuel=request.fuel, space=request.space)
     if source is None:
@@ -613,7 +637,23 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
             if replies is not None:
                 all_replies = add(all_replies, replies)
             checked.append((coordinates, choices, replies))
-        if problem.closure_rounds is None:
+        if problem.initial is not None:
+            initial, spent, reason = _source_worlds(problem.initial, fuel=request.fuel - work, space=request.space)
+            work += spent
+            if initial is None:
+                return unresolved(reason)
+            if not count(initial):
+                return unresolved("the invariant needs a nonempty initial population")
+            admitted = keep(source.intersect_within(target, max_work=request.fuel - work))
+            retained = keep(admitted.intersect_within(precedes(admitted, admitted), max_work=request.fuel - work))
+            breaches = {
+                "initial_outside": evidence(difference(initial, admitted)),
+                "candidate_outside_scope": evidence(difference(target, admitted)),
+                "continuation_fails": evidence(difference(admitted, retained)),
+            }
+            invariant = {"status": "refuted" if any("counterexample" in item for item in breaches.values()) else "proved",
+                         "breaches": breaches}
+        elif problem.closure_rounds is None:
             retained = precedes(target, target)
         else:
             retained = keep(source.intersect_within(target, max_work=request.fuel - work))
@@ -650,6 +690,8 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
     }
     if strata:
         result["newly_reached_by_round"] = [_population(value) for value in strata]
+    if invariant is not None:
+        result["invariant"] = invariant
     return result
 
 
@@ -1671,6 +1713,8 @@ def _digest(value: Any) -> str:
 
 def _request_digest(request: FloorProblemRequest) -> str:
     body = request.model_dump(mode="json", by_alias=True)
+    if isinstance(request.problem, FloorPreimageProblem) and request.problem.initial is None:
+        body["problem"].pop("initial", None)
     if isinstance(request.problem, FloorObservationProblem):
         if not request.problem.readings:
             body["problem"].pop("readings", None)

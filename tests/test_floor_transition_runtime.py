@@ -125,6 +125,47 @@ def test_symbolic_reachability_closes_a_large_family_and_preserves_partial_bound
     assert "retained_count" not in partial
 
 
+async def test_symbolic_invariant_proves_all_subject_to_choice_and_finds_a_boundary_witness():
+    from copy import deepcopy
+
+    extent = 10**44
+    tag = {"start": 0, "stop": extent}
+    raw = {"schema": "aura.floor_problem.v1", "problem": {
+        "kind": "preimage",
+        "state_space": {"x": [0, 1, 2], "turn": [0, 1], "tag": tag},
+        "target": {"state_space": {"x": [0, 1], "turn": [0, 1], "tag": tag}},
+        "initial": {"state_space": {"x": [0], "turn": [0], "tag": tag}},
+        "opposing_states": {"state_space": {"x": [0, 1, 2], "turn": [1], "tag": tag}},
+        "actions": {
+            "hold": {"changes": {"turn": {"scale": -1, "offset": 1}}},
+            "bad friendly move": {"where": {"x": [1], "turn": [0]}, "changes": {"x": {"scale": 1, "offset": 1}}},
+        },
+    }}
+    with recording_turn("symbolic invariant", phases_available=()) as turn:
+        reply = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+    assert reply is not None and reply.status == "floor_proved" and "any number of steps" in reply.text
+    assert not turn.model_generation
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
+    assert receipt["invariant"]["status"] == "proved"
+    assert receipt["retained_count"] == str(4 * extent)
+
+    adverse = deepcopy(raw)
+    adverse["problem"]["actions"]["bad friendly move"]["where"]["turn"] = [1]
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(adverse))
+    assert receipt["invariant"]["status"] == "refuted"
+    assert receipt["invariant"]["breaches"]["continuation_fails"] == {
+        "count": str(extent), "counterexample": {"x": 1, "turn": 1, "tag": 0},
+    }
+    assert receipt["retained_count"] == str(3 * extent)
+
+    outside = deepcopy(raw)
+    outside["problem"]["target"]["state_space"]["x"] = [0, 1, 3]
+    outside["problem"]["initial"]["state_space"]["x"] = [3]
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(outside))
+    assert receipt["invariant"]["breaches"]["initial_outside"]["count"] == str(extent)
+    assert receipt["invariant"]["breaches"]["candidate_outside_scope"]["count"] == str(2 * extent)
+
+
 def test_symbolic_attractor_agrees_with_alternating_choices_on_every_position():
     from itertools import product
 
