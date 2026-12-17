@@ -28,10 +28,12 @@ MATERIAL = {
     "KPvK": ("P", ""),
     "KQvKR": ("Q", "R"),
     "KBNvK": ("BN", ""),
+    "KQQvK": ("QQ", ""),
+    "KQQQvK": ("QQQ", ""),
 }
 
 
-def audit(material: str, tables: Path, *, seconds: float, samples: int, seed: int) -> dict:
+def audit(material: str, tables: Path, *, seconds: float, samples: int, seed: int, workers: int = 1) -> dict:
     import chess
     import chess.syzygy
 
@@ -44,7 +46,7 @@ def audit(material: str, tables: Path, *, seconds: float, samples: int, seed: in
     types = tuple((chess.WHITE if side == FIRST else chess.BLACK, chess.PIECE_SYMBOLS.index(kind.lower()))
                   for side, kind in pieces)
     began = time.perf_counter()
-    result = an_ending_worked_out(CHESS, pieces, seconds=seconds)
+    result = an_ending_worked_out(CHESS, pieces, seconds=seconds, workers=workers)
     build_seconds = time.perf_counter() - began
     receipt = {
         "material": material,
@@ -53,6 +55,7 @@ def audit(material: str, tables: Path, *, seconds: float, samples: int, seed: in
         "placement_slots": len(result.values),
         "raw_value_bytes": result.values.nbytes,
         "build_seconds": round(build_seconds, 3),
+        "workers_requested": workers,
         "reference_sha256": reference_files,
         "scope": "board placements with cleared castling and en passant rights, zero clock and empty history",
     }
@@ -67,7 +70,9 @@ def audit(material: str, tables: Path, *, seconds: float, samples: int, seed: in
             for address in addresses:
                 placement, turn = divmod(int(address), 2)
                 squares = [(placement >> (6 * i)) & 63 for i in reversed(range(len(types)))]
-                if len(set(squares)) != len(types):
+                if len(set(squares)) != len(types) or any(
+                    types[i] == types[i - 1] and squares[i] < squares[i - 1] for i in range(1, len(types))
+                ):
                     continue
                 board.clear_board()
                 board.turn = chess.WHITE if turn == FIRST else chess.BLACK
@@ -87,8 +92,9 @@ def audit(material: str, tables: Path, *, seconds: float, samples: int, seed: in
                     if len(counterexamples) < 8:
                         counterexamples.append({"fen": board.fen(), "computed": predicted, "syzygy_wdl": reference})
         receipt["verification_seconds"] = round(time.perf_counter() - began, 3)
-        receipt["packed_value_bytes"] = len(result.as_bytes())
-        receipt["values_sha256"] = hashlib.sha256(result.values.astype("<i2").tobytes()).hexdigest()
+        if result.values.nbytes <= 128 * 1024**2:
+            receipt["packed_value_bytes"] = len(result.as_bytes())
+        receipt["values_sha256"] = hashlib.sha256(memoryview(result.values.astype("<i2", copy=False))).hexdigest()
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return {**receipt, "comparison": "all_placements" if not samples else "sampled_addresses",
             "samples_requested": samples, "sample_seed": seed, "compared": compared, "wrong": mismatches,
@@ -103,11 +109,14 @@ def main() -> None:
     parser.add_argument("--seconds", type=float, default=45)
     parser.add_argument("--samples", type=int, default=0, help="Address sample size. Zero checks every address.")
     parser.add_argument("--seed", type=int, default=163)
+    parser.add_argument("--workers", type=int, choices=range(1, 9), default=1)
     args = parser.parse_args()
-    if not 0 < args.seconds <= 600 or not 0 <= args.samples <= 1_000_000 or args.seed < 0:
-        parser.error("Supply a positive budget up to 600 seconds and a sample count from zero to one million.")
+    if not 0 < args.seconds <= 3600 or not 0 <= args.samples <= 1_000_000 or args.seed < 0:
+        parser.error("Supply a positive budget up to 3600 seconds and a sample count from zero to one million.")
+    if args.material == "KQQQvK" and args.samples == 0:
+        parser.error("Choose a finite address sample for this material. The C checker exhausts its legal placements.")
     print(json.dumps(audit(args.material, args.tables, seconds=args.seconds,
-                           samples=args.samples, seed=args.seed), sort_keys=True), flush=True)
+                           samples=args.samples, seed=args.seed, workers=args.workers), sort_keys=True), flush=True)
 
 
 if __name__ == "__main__":

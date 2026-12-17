@@ -46,7 +46,8 @@ static bool place(Table *table, uint64_t address, Pos *pos) {
         if (!of_kind || mask & (pos->white | pos->black)) {
             return false;
         }
-        if (offset < table->count && table->name[offset] == piece && mask >= (*of_kind & *side)) {
+        uint64_t later = *of_kind & *side;
+        if (offset < table->count && table->name[offset] == piece && mask >= (later & -later)) {
             return false;
         }
         *side |= mask;

@@ -3903,6 +3903,25 @@ legal moves. In an interleaved repeat of the 5×5 solve, the two earlier
 build runs took 16.153 and 13.867 seconds. The two revised build runs took
 9.749 and 9.171 seconds. All four value arrays were byte-identical.
 
+A timed-out 7×7 repeat preserved five solved capture dependencies and
+returned the requested class as open. The independent checker verified
+every placement and move in those dependencies. Peak process RSS was
+1.39 GB on that attempt. The next run started from the verified dependency
+arrays after checking their sizes, rule identifiers and hashes.
+That run finished the 7×7 five-piece class at 549.914 seconds and
+1.41 GB peak process RSS. The independent checker verified outcomes and
+mate distances at all 146,880,032 legal placements through all
+1,896,112,912 moves in the class, plus every move in its capture closure.
+There were zero missing transitions or recurrence violations.
+
+Parallel batches read completed distances and then install their results.
+Answers found in the current pass cannot influence another decision in
+that pass. The solver took 173.754 seconds with one worker and 84.865
+seconds with four workers on the measured 6×6 run. Both reproduced the
+independently checked value-array hash. Completed values can also pass
+directly from Rust to Python in a read-only buffer, without a second
+full-sized allocation.
+
 Run the checker as `check_board_family SYZYGY_DIR WIDTH HEIGHT MATERIAL ARRAY ...`
 with one material and array pair for the main class and for each class in
 its capture closure. The material string spells each side's pieces in
@@ -3910,12 +3929,23 @@ address order. For example, bishop, king and knight against king is
 `BKNvK`. Arrays use little-endian signed 16-bit values on the host used
 for these runs.
 
+On the full 8×8 board, king and three queens against king finished in
+196.608 seconds with 4.69 GB peak solver RSS. The checker verified every
+outcome and distance recurrence across 172,709,168 legal placements and
+2,563,595,720 moves in the class, plus its capture closure. It found zero
+missing transitions or recurrence violations. A separate Syzygy comparison
+matched the outcome in all 23,206 legal placements from a seeded sample
+of 300,000 raw addresses. The first C checker run counted out-of-order
+slots for three identical pieces. The corrected checker compares each
+piece with the lowest later identical slot and rechecked the original
+array without changing the solve.
+
 The full-space target includes all reachable positions under the full rules
 and all history distinctions that can change the result. A checked
 strategy must lift to legal moves in those positions. Exactness here
 covers the stated endgame classes and move-rights scope. Full initial-position
-chess, full-size five-piece scaling and all-position history-aware play
-remain open.
+chess, the remaining full-size material classes and all-position
+history-aware play remain open.
 
 The native `finite history game` worker includes an exact move clock and
 an occurrence count for each still-relevant position. The supplied rule

@@ -129,7 +129,7 @@
     "rebuilt_four_piece_seconds": 162.833,
     "reference_release": "https://github.com/jdart1/Fathom/tree/c9c6fef0dddc05d2e242c183acf5833149ab676d",
     "source_sha256": {
-      "check_board_family.c": "0abfb2e9b31bc3176855aae2d494b596aeab777cb75b05ff76f99fa521612054",
+      "check_board_family.c": "be283205edf6c46c120de16f290b44735a14881d719954dc3214cdb4320af257",
       "check_distances.c": "abb9b72e5c43e98bcbc825c2db6b3eb646abe96ec746e1024f7a472453d4c9b9",
       "compare_four.c": "49cd96cc5abd48383e7178484b254c18c2496639b56c64058a13aee9b157fc9b"
     },
@@ -138,6 +138,170 @@
       "KQvKR": "8d2b393f2dcae43cde03a6519333efb042d516df75c12ee57c74e147f6ae2e97",
       "KvKR": "1203dc4dababc269a0f1afde8abeacb519f547388d61b6e558bd6c0a78590175"
     }
+  },
+  "five_piece_eight_by_eight_three_queens": {
+    "arrays": [
+      {
+        "event": "checkpoint",
+        "material": "KvK",
+        "pieces": [
+          [
+            0,
+            "K"
+          ],
+          [
+            1,
+            "K"
+          ]
+        ],
+        "rules": "cf32d7fe19a57b00",
+        "sha256": "4fe7b59af6de3b665b67788cc2f99892ab827efae3a467342b3bb4e3bc8e5bfe",
+        "slots": 8192
+      },
+      {
+        "event": "checkpoint",
+        "material": "KQvK",
+        "pieces": [
+          [
+            0,
+            "K"
+          ],
+          [
+            0,
+            "Q"
+          ],
+          [
+            1,
+            "K"
+          ]
+        ],
+        "rules": "f01eff970ef18b41",
+        "sha256": "48d20a050bb8dede5f1a4c4d360c21bd9110969f8b9ae225e604416e464fea46",
+        "slots": 524288
+      },
+      {
+        "event": "checkpoint",
+        "material": "KQQvK",
+        "pieces": [
+          [
+            0,
+            "K"
+          ],
+          [
+            0,
+            "Q"
+          ],
+          [
+            0,
+            "Q"
+          ],
+          [
+            1,
+            "K"
+          ]
+        ],
+        "rules": "f01eff970ef18b41",
+        "sha256": "23139c4616c8e7b89b352e39b13ddc820972645200d4254e260ae9b87978801d",
+        "slots": 33554432
+      },
+      {
+        "event": "checkpoint",
+        "material": "KQQQvK",
+        "pieces": [
+          [
+            0,
+            "K"
+          ],
+          [
+            0,
+            "Q"
+          ],
+          [
+            0,
+            "Q"
+          ],
+          [
+            0,
+            "Q"
+          ],
+          [
+            1,
+            "K"
+          ]
+        ],
+        "rules": "f01eff970ef18b41",
+        "sha256": "4ac1f6e71f796b98b20046be4a4b113a79e469027ddd89730875c99c5d2c95d2",
+        "slots": 2147483648
+      }
+    ],
+    "distance_review": [
+      {
+        "edges": 44352,
+        "material": "KvK",
+        "missing": 0,
+        "positions": 7224,
+        "wrong": 0
+      },
+      {
+        "edges": 4891672,
+        "material": "KQvK",
+        "missing": 0,
+        "positions": 368452,
+        "wrong": 0
+      },
+      {
+        "edges": 150999524,
+        "material": "KQQvK",
+        "missing": 0,
+        "positions": 9658852,
+        "wrong": 0
+      },
+      {
+        "edges": 2563595720,
+        "material": "KQQQvK",
+        "missing": 0,
+        "positions": 172709168,
+        "wrong": 0
+      }
+    ],
+    "distance_review_wall_s": 505.79,
+    "initial_checker_invalid_ordering": {
+      "edges": 5127191440,
+      "material": "KQQQvK",
+      "missing": 0,
+      "positions": 345418336,
+      "wrong": 167293420
+    },
+    "outcome_partition": {
+      "black_forces_win": 0,
+      "draw": 5415748,
+      "longest_forced_mate_plies": 8,
+      "white_forces_win": 167293420
+    },
+    "run": {
+      "complete": true,
+      "event": "solver_exit",
+      "peak_rss_bytes": 4688756736,
+      "wall_s": 196.608
+    },
+    "sampled_wdl_review": {
+      "cursed": 0,
+      "examples": [],
+      "legal": 23206,
+      "references": {
+        "KQQQvK.rtbw": "88ff04a0d31b18725b64ae13498beb52bef45e103fa815f657af43243dd675a7",
+        "KQQvK.rtbw": "b1c0d3eabf1226440b950fd468c4f30a13ea69ce38194bc65e07bd6b617226e0",
+        "KQvK.rtbw": "517667dff787162dbb1ed9d5d6484d30ee854e686ee0675c08d99ecf045d2d50"
+      },
+      "samples_requested": 300000,
+      "seed": 2718,
+      "time_s": 4.215,
+      "wrong": 0
+    },
+    "scope": "8x8 board, castling and en passant cleared, initial clock zero and empty history",
+    "solver_budget_s": 1200,
+    "solver_source": "39ad5ba27",
+    "workers": 4
   },
   "five_piece_five_by_five": {
     "arrays": [
@@ -234,6 +398,125 @@
     "scope": "5x5 board, castling and en passant cleared, initial clock zero and empty history",
     "wall_s": 11.132
   },
+  "five_piece_seven_by_seven_completed": {
+    "checked_array": {
+      "event": "checkpoint",
+      "material": "KRRvKN",
+      "pieces": [
+        [
+          0,
+          "K"
+        ],
+        [
+          0,
+          "R"
+        ],
+        [
+          0,
+          "R"
+        ],
+        [
+          1,
+          "K"
+        ],
+        [
+          1,
+          "N"
+        ]
+      ],
+      "rules": "c6ff9ad74c99d1a8",
+      "sha256": "760a52720349dd1c45d5294fd354f730bb93ab64785c6e982995d3e2b33fe721",
+      "slots": 564950498
+    },
+    "checker_sha256": "0abfb2e9b31bc3176855aae2d494b596aeab777cb75b05ff76f99fa521612054",
+    "distance_review": [
+      {
+        "edges": 23760,
+        "material": "KvK",
+        "missing": 0,
+        "positions": 4080,
+        "wrong": 0
+      },
+      {
+        "edges": 1396904,
+        "material": "KvKN",
+        "missing": 0,
+        "positions": 182144,
+        "wrong": 0
+      },
+      {
+        "edges": 1654800,
+        "material": "KRvK",
+        "missing": 0,
+        "positions": 168260,
+        "wrong": 0
+      },
+      {
+        "edges": 82044192,
+        "material": "KRvKN",
+        "missing": 0,
+        "positions": 7335864,
+        "wrong": 0
+      },
+      {
+        "edges": 40783112,
+        "material": "KRRvK",
+        "missing": 0,
+        "positions": 3454320,
+        "wrong": 0
+      },
+      {
+        "edges": 1896112912,
+        "material": "KRRvKN",
+        "missing": 0,
+        "positions": 146880032,
+        "wrong": 0
+      }
+    ],
+    "distance_review_wall_s": 402.87,
+    "outcome_partition": {
+      "black_forces_win": 1296,
+      "draw": 15253012,
+      "longest_forced_mate_plies": 86,
+      "white_forces_win": 131625724
+    },
+    "resumed_dependencies": [
+      {
+        "event": "verified_checkpoint",
+        "material": "KRvKN",
+        "sha256": "5d3610bfcb06f689b2749878d3f584166dcb3396ff455711a5d627127143cf95"
+      },
+      {
+        "event": "verified_checkpoint",
+        "material": "KvKN",
+        "sha256": "fc2c5ca2a60169074a68dc7aa8eada08892b327ce081568b0036ff4dbb83daaa"
+      },
+      {
+        "event": "verified_checkpoint",
+        "material": "KvK",
+        "sha256": "857d4c00c5bc7ad54d965ea4db4707de902aa4afcb00f5e22351a45b1b02457d"
+      },
+      {
+        "event": "verified_checkpoint",
+        "material": "KRvK",
+        "sha256": "464d5dc708c6adab5885e8b5fef497de95e9e9fad1f1b86b65a3040593f80313"
+      },
+      {
+        "event": "verified_checkpoint",
+        "material": "KRRvK",
+        "sha256": "17ba7e8981a168241b86cc9629fcd473a55f7e8aa2293db65ff7660e3bd1d70c"
+      }
+    ],
+    "run": {
+      "complete": true,
+      "event": "solver_exit",
+      "peak_rss_bytes": 1407270912,
+      "wall_s": 549.914
+    },
+    "scope": "7x7 board, castling and en passant cleared, initial clock zero and empty history",
+    "solver_budget_s": 750,
+    "workers": 4
+  },
   "five_piece_seven_by_seven_incomplete": {
     "complete": false,
     "material": "KRRvKN",
@@ -241,6 +524,81 @@
     "solver_seconds": 600,
     "verified_positions": 0,
     "wall_s": 601.514
+  },
+  "five_piece_seven_by_seven_occupied_cells_run": {
+    "complete": false,
+    "dependencies": [
+      {
+        "material": "KRRvK",
+        "rules": "10665897b5c552a8",
+        "sha256": "17ba7e8981a168241b86cc9629fcd473a55f7e8aa2293db65ff7660e3bd1d70c",
+        "slots": 11529602
+      },
+      {
+        "material": "KRvK",
+        "rules": "10665897b5c552a8",
+        "sha256": "464d5dc708c6adab5885e8b5fef497de95e9e9fad1f1b86b65a3040593f80313",
+        "slots": 235298
+      },
+      {
+        "material": "KRvKN",
+        "rules": "c6ff9ad74c99d1a8",
+        "sha256": "5d3610bfcb06f689b2749878d3f584166dcb3396ff455711a5d627127143cf95",
+        "slots": 11529602
+      },
+      {
+        "material": "KvK",
+        "rules": "881f894d6208171d",
+        "sha256": "857d4c00c5bc7ad54d965ea4db4707de902aa4afcb00f5e22351a45b1b02457d",
+        "slots": 4802
+      },
+      {
+        "material": "KvKN",
+        "rules": "2b03a41904ac77dd",
+        "sha256": "fc2c5ca2a60169074a68dc7aa8eada08892b327ce081568b0036ff4dbb83daaa",
+        "slots": 235298
+      }
+    ],
+    "dependency_distance_review": [
+      {
+        "edges": 23760,
+        "material": "KvK",
+        "missing": 0,
+        "positions": 4080,
+        "wrong": 0
+      },
+      {
+        "edges": 1396904,
+        "material": "KvKN",
+        "missing": 0,
+        "positions": 182144,
+        "wrong": 0
+      },
+      {
+        "edges": 1654800,
+        "material": "KRvK",
+        "missing": 0,
+        "positions": 168260,
+        "wrong": 0
+      },
+      {
+        "edges": 82044192,
+        "material": "KRvKN",
+        "missing": 0,
+        "positions": 7335864,
+        "wrong": 0
+      },
+      {
+        "edges": 40783112,
+        "material": "KRRvK",
+        "missing": 0,
+        "positions": 3454320,
+        "wrong": 0
+      }
+    ],
+    "peak_rss_bytes": 1387413504,
+    "solver_seconds": 600,
+    "wall_s": 600.008
   },
   "five_piece_six_by_six": {
     "arrays": [
@@ -380,6 +738,22 @@
         "seconds": 13.867,
         "sha256": "2f2303704b5da8c656b1f1ae3fd7aa18c2aad42a911210bce705bf05f04e2836",
         "wheel": "scoped"
+      }
+    ]
+  },
+  "parallel_workers_six_by_six": {
+    "run_sequence": [
+      {
+        "peak_rss_bytes": 499597312,
+        "seconds": 173.754,
+        "sha256": "03d9b0f19d3019b226e5573e44900cde4b45243bd38cc278c968927d0d864210",
+        "workers": 1
+      },
+      {
+        "peak_rss_bytes": 541065216,
+        "seconds": 84.865,
+        "sha256": "03d9b0f19d3019b226e5573e44900cde4b45243bd38cc278c968927d0d864210",
+        "workers": 4
       }
     ]
   },
