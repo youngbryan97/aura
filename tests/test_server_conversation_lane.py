@@ -18702,6 +18702,52 @@ async def test_owner_receives_checked_equations_without_generation(monkeypatch, 
 
 
 @pytest.mark.asyncio
+async def test_owner_composes_independent_fenced_specialists_without_generation(monkeypatch):
+    from core.conversation.supporting_evidence import complete_supported_reply
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface import server as server_module
+    from interface.routes.chat_supporting_evidence import record_computational_support
+
+    def formal(backend, inputs):
+        source = {"schema": "aura.native_problem.v1", "backend": backend, "inputs": inputs}
+        return "```aura-problem\n" + json.dumps(source) + "\n```"
+
+    quantity = formal("quantity", {"value": 3.6, "unit": "km/h", "to": "m/s"})
+    game = formal("ranked threshold game", {
+        "start": {"remaining": 6}, "coefficients": {"remaining": 1},
+        "hers": {"close two": {"remaining": -2}}, "against": {"reopen one": {"remaining": 1}},
+    })
+    message = f"{quantity}\n\n{game}"
+
+    async def forbidden(*_args, **_kwargs):
+        pytest.fail("The full request consists of checked formal problems.")
+
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", forbidden)
+    patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", forbidden)
+    response = await server_module.api_chat(
+        server_module.ChatRequest(message=message, session_id="checked-formal-problems"),
+        SimpleNamespace(
+            headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
+            client=SimpleNamespace(host="test"),
+        ),
+        None,
+        None,
+    )
+    payload = json.loads(response.body)
+    assert payload["status"] == "checked_composite_calculation", payload
+    assert "yielded 1 m/s" in payload["response"] and "9 actions under optimal play" in payload["response"]
+    assert payload["live_turn_contract"]["model_generation_used"] is False
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is True
+
+    with_question = message + "\n\nWhich design would you choose, and why?"
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="checked-formal-mixed", turn_id=turn.turn_id):
+        await record_computational_support(with_question)
+        assert not complete_supported_reply(with_question)
+
+
+@pytest.mark.asyncio
 async def test_written_equation_in_conversation_keeps_its_full_source_and_leaves_context_open():
     from hashlib import sha256
 

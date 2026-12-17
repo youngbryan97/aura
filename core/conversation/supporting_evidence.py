@@ -121,6 +121,27 @@ def remaining_composition_budget(request: str) -> int | None:
     return answer_surface_planning_tokens(text)
 
 
+def _literal_reply_parts(request: str) -> tuple[str, ...]:
+    """Partition fenced problems and adjacent prose without dropping any words."""
+    from core.conversation.request_coverage import markdown_fences
+    from core.runtime.structured_input import literal_question_segments, literal_sentence_segments
+
+    blocks = markdown_fences(request)
+    if not blocks or any(not block.closed or block.info != "aura-problem" for block in blocks):
+        return ()
+    def prose_parts(text: str) -> tuple[str, ...]:
+        return tuple(part.rstrip(" .!?") for part in literal_question_segments(text) or literal_sentence_segments(text))
+
+    cursor = 0
+    parts = []
+    for block in blocks:
+        parts.extend(prose_parts(request[cursor:block.start]))
+        parts.append(request[block.start:block.end])
+        cursor = block.end
+    parts.extend(prose_parts(request[cursor:]))
+    return tuple(parts)
+
+
 def complete_supported_reply(request: str) -> str:
     """Render a whole response only when checked findings answer every written clause."""
     from core.runtime.structured_input import literal_question_segments, literal_sentence_segments
@@ -138,10 +159,12 @@ def complete_supported_reply(request: str) -> str:
             answered.setdefault(item["source_sha256"], set()).add((item["observation"], item["scope"]))
     if not answered:
         return ""
-    for segments in ((request.strip(),), literal_question_segments(request), literal_sentence_segments(request)):
+    prose = ((request.strip(),), literal_question_segments(request), literal_sentence_segments(request))
+    partitions = (_literal_reply_parts(request), *(tuple(part.rstrip(" .!?") for part in parts) for parts in prose))
+    for segments in partitions:
         if not segments:
             continue
-        matches = [answered.get(sha256(segment.rstrip(" .!?").encode()).hexdigest(), set()) for segment in segments]
+        matches = [answered.get(sha256(segment.encode()).hexdigest(), set()) for segment in segments]
         if all(len(match) == 1 for match in matches):
             ordered = list(dict.fromkeys(next(iter(match)) for match in matches))
             break
