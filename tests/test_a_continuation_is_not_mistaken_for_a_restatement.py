@@ -24,6 +24,18 @@ def test_a_fragment_of_the_answers_words_continues_it():
     assert merged.startswith(ANSWER) and merged.endswith(FRAGMENT)
 
 
+def test_overlapping_letters_within_distinct_words_keep_the_continuation():
+    head = "The catalogue found three matches"
+    tail = "hesitation affected selection in the final comparison."
+    assert _merge_reply_continuation(head, tail) == f"{head} {tail}"
+
+
+def test_exact_overlap_on_a_whole_word_preserves_adjacent_punctuation():
+    assert _merge_reply_continuation("The catalogue found three matches", "matches, all dated.") == (
+        "The catalogue found three matches, all dated."
+    )
+
+
 def test_an_answer_said_again_in_other_words_still_replaces_one_left_unfinished():
     """LIVE 2026-09-19: the same answer, started again, went to the person twice."""
     head = "**240 minutes (4 hours).** Net drain is 8 − 3 = 5 L/min, so 1,200 ÷ 5 = 240"  # cut before its stop

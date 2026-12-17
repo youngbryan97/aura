@@ -39,6 +39,12 @@ def _continuation_restates(head: str, tail: str) -> bool:
     return numbers(tail) <= numbers(head)
 
 
+def _inside_word(text: str, at: int) -> bool:
+    if not 0 < at < len(text):
+        return False
+    return all(character.isalnum() or character == "_" for character in text[at - 1:at + 1])
+
+
 def _merge_reply_continuation(partial: object, continuation: object) -> str:
     """Join a same-model continuation without repeating its overlap.
 
@@ -75,7 +81,9 @@ def _merge_reply_continuation(partial: object, continuation: object) -> str:
     max_overlap = min(len(head), len(tail), 1200)
     overlap = 0
     for size in range(max_overlap, 2, -1):
-        if head[-size:] == tail[:size]:
+        if (head[-size:] == tail[:size]
+                and not _inside_word(head, len(head) - size)
+                and not _inside_word(tail, size)):
             overlap = size
             break
     if overlap:
