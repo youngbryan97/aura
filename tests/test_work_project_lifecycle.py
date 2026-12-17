@@ -722,3 +722,24 @@ async def test_autonomous_variants_own_the_workspace_through_the_last_write(ledg
     await projects.expire(ledger)
     assert not folder.exists() and request.removed_at
     assert await building.what_else_it_could_be(request, within_s=1) is None
+
+
+@pytest.mark.asyncio
+async def test_periodic_work_snapshot_copies_the_ledger_off_the_event_loop(tmp_path, monkeypatch):
+    from threading import get_ident
+
+    ledger = RequestsOfHer(tmp_path / "requests.json")
+    request = ledger.asked("Keep the working notes.", effect="record", conversation="work")
+    thread_ids = []
+    snapshot = ledger._snapshot
+
+    def capture(*args, **kwargs):
+        thread_ids.append(get_ident())
+        return snapshot(*args, **kwargs)
+
+    monkeypatch.setattr(ledger, "_snapshot", capture)
+    event_loop_thread = get_ident()
+    await ledger.keep()
+    assert len(thread_ids) == 1 and thread_ids[0] != event_loop_thread
+    restored = RequestsOfHer(tmp_path / "requests.json").get(request.id)
+    assert restored is not None and restored.said == request.said

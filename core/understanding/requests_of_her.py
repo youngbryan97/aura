@@ -399,11 +399,14 @@ class RequestsOfHer:
                 self._where(), payload, source="understanding.requests",
             )
 
+    def _snapshot_current(self) -> dict[str, Any]:
+        with self._lock:
+            return self._snapshot()
+
     async def keep(self) -> None:
-        """Write what is held."""
+        """Write a consistent Work snapshot without copying the ledger on the event loop."""
         async with self._writing:
-            with self._lock:
-                kept = self._snapshot()
+            kept = await asyncio.to_thread(self._snapshot_current)
             await self._commit_snapshot(kept)
 
     async def _commit_snapshot(
