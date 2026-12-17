@@ -27,8 +27,10 @@ import asyncio
 import hashlib
 import json
 import math
+import os
 import random
 import sqlite3
+import sys
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping
@@ -387,6 +389,108 @@ def memory(times: tuple[tuple[float, float], ...]) -> list[Element]:
     return [Element("memory", tool, "tool", frozenset(held), ("episodes", tool, last[tool])) for tool, held in links.items()]
 
 
+def _code_graph_db() -> Path:
+    from core.introspection.code_graph import CodeGraph
+
+    return Path(CodeGraph().db_path)
+
+
+def _module_of(file_path: str) -> str:
+    return str(file_path).removesuffix(".py").replace("/", ".").removesuffix(".__init__")
+
+
+def _imported(target: str, importer: str, modules: Mapping[str, Any]) -> str:
+    """The module of hers an import names, the longest part of it that is one, from the top; or from the importer's
+    package, as a graph built before 16 December 2026 kept a relative import, though never the package itself; or,
+    where it names none of hers, the outside module it is from."""
+    parts = str(target).split(".")
+    package = importer.split(".")[:-1]
+    for prefix, shortest in ((parts, 1), ([*package, *parts], len(package) + 1)):
+        for end in range(len(prefix), shortest - 1, -1):
+            name = ".".join(prefix[:end])
+            if name in modules:
+                return name
+    return parts[0]
+
+
+_SOURCE_READ: dict[tuple[str, float, tuple[tuple[float, float], ...]], list[Element]] = {}
+#: The program building her code graph again, where one was started and may still run.
+_BUILDING: dict[str, Any] = {}
+
+
+def _source_changed_since(root: Path, built: float) -> bool:
+    """Whether any Python file under ``root`` that her code graph reads was changed after ``built``."""
+    from core.introspection.code_graph import _DEFAULT_EXCLUDED_PARTS
+
+    for folder, folders, files in os.walk(root):
+        folders[:] = [name for name in folders if name not in _DEFAULT_EXCLUDED_PARTS]
+        for name in files:
+            if name.endswith(".py"):
+                try:
+                    if os.stat(os.path.join(folder, name)).st_mtime > built:
+                        return True
+                except OSError:
+                    continue
+    return False
+
+
+def _build_again_where_behind(path: Path) -> None:
+    """Start her code graph's building again, as a program of its own at the lowest priority, where her source has
+    changed since it was last built and no build is running. The graph read now is the one built last."""
+    import subprocess
+
+    from core.governance_context import GovernanceViolation, local_internal_governed_scope
+    from core.runtime.subprocess_gateway import get_subprocess_gateway
+
+    running = _BUILDING.get(str(path))
+    if running is not None and running.poll() is None:
+        return
+    root = path.parent.parent
+    built = path.stat().st_mtime if path.exists() else 0.0
+    if not _source_changed_since(root, built):
+        return
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, (str(root), os.environ.get("PYTHONPATH", ""))))}
+    command = [sys.executable, "-m", "core.introspection.code_graph", "--root", str(root)]
+    try:
+        with local_internal_governed_scope("what_she_imagines.code_graph", domain="tool_execution",
+                                           constraints={"argv": command}):
+            _BUILDING[str(path)] = get_subprocess_gateway().spawn(
+                command, cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, start_new_session=False, source="what_she_imagines.code_graph",
+                accelerator_capability="none")
+    except (OSError, ValueError, GovernanceViolation) as why:
+        record_degradation("what_she_imagines", why, action="her source was read as her code graph was last built")
+
+
+def source(times: tuple[tuple[float, float], ...]) -> list[Element]:
+    """Her own source: each module of hers with what it imports, read off her code graph
+    (core/introspection/code_graph.py) as it was last built. A module changed in a time not to be read is not read."""
+    path = _code_graph_db()
+    _build_again_where_behind(path)
+    if not path.exists():
+        return []
+    key = (str(path), path.stat().st_mtime, times)
+    if key in _SOURCE_READ:
+        return _SOURCE_READ[key]
+    with closing(_read_only(path)) as conn:
+        files = conn.execute("SELECT file_path, last_modified FROM file_index").fetchall()
+        imports = conn.execute("SELECT source_file, target_name FROM relationships WHERE rel_type = 'imports'").fetchall()
+    modules = {_module_of(file_path): (str(file_path), float(at)) for file_path, at in files
+               if at is not None and _readable(times, at)}
+    links: dict[str, set[Link]] = defaultdict(set)
+    for file_path, target in imports:
+        importer = _module_of(file_path)
+        if importer in modules and target:
+            to = _imported(str(target), importer, modules)
+            if to != importer:
+                links[importer].add(("imports", to))
+    read = [Element("source", module, "module", frozenset(held), ("code_graph", *modules[module]))
+            for module, held in links.items()]
+    _SOURCE_READ.clear()
+    _SOURCE_READ[key] = read
+    return read
+
+
 class TimesNotKeptError(RuntimeError):
     """A part keeps no time for what it holds, while some time is not to be read."""
 
@@ -411,7 +515,7 @@ def feelings(times: tuple[tuple[float, float], ...]) -> list[Element]:
 
 
 READERS: dict[str, Callable[[tuple[tuple[float, float], ...]], list[Element]]] = {
-    "knowledge": knowledge, "worlds": worlds, "memory": memory, "feelings": feelings,
+    "knowledge": knowledge, "worlds": worlds, "memory": memory, "feelings": feelings, "source": source,
 }
 
 

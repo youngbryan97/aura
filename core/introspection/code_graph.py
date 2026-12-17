@@ -70,6 +70,16 @@ _DEFAULT_EXCLUDED_PARTS = frozenset(
 )
 
 
+def _imported_from(module_name: str, node: ast.ImportFrom) -> str:
+    """The module an import-from names, by its whole name: one relative to the importing module's package is named from
+    the top, as Python resolves it. A module's own name here ends in ``__init__`` where it is its package."""
+    if not node.level:
+        return node.module or ""
+    package = module_name.split(".")[:-1]
+    base = package[:len(package) - (node.level - 1)] if node.level - 1 <= len(package) else []
+    return ".".join([*base, *([node.module] if node.module else [])])
+
+
 class CodeGraph:
     """AST-based code graph for codebase self-knowledge."""
 
@@ -282,8 +292,8 @@ class CodeGraph:
                     elif isinstance(node, (ast.Import, ast.ImportFrom)):
                         for alias in node.names:
                             import_name = alias.name
-                            if isinstance(node, ast.ImportFrom) and node.module:
-                                import_name = f"{node.module}.{alias.name}"
+                            if isinstance(node, ast.ImportFrom):
+                                import_name = ".".join(filter(None, (_imported_from(module_name, node), alias.name)))
                             relationship_rows.append(
                                 (module_name, import_name, REL_IMPORTS, rel_path, node.lineno)
                             )
@@ -496,3 +506,25 @@ def get_code_graph() -> CodeGraph:
     if _instance is None:
         _instance = CodeGraph()
     return _instance
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Build the graph of a source tree again, as a program of its own and at the lowest priority, so that reading every
+    file does not hold the interpreter of whoever asked (core/agency/what_she_imagines.py starts it)."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description=main.__doc__.splitlines()[0] if main.__doc__ else None)
+    parser.add_argument("--root", type=Path, default=None)
+    args = parser.parse_args(argv)
+    os.nice(19)
+    graph = CodeGraph(root=args.root)
+    try:
+        stats = asyncio.run(graph.build())
+    finally:
+        graph.close()
+    logger.info("CodeGraph built again in its own process: %s", stats)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

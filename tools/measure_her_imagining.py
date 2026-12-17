@@ -7,9 +7,11 @@ stand two others that guess the same number of links:
 - paired at random, as ontological_play pairs two concepts: another element drawn with no reason, and its links;
 - the most common: the links most of her elements carry.
 
-Nothing is written. The stores are read as her runtime reads them, through what_is_not_to_be_read.
+Nothing is written. The stores are read as her runtime reads them, through what_is_not_to_be_read. Where a part holds
+more elements than ``--cases`` (her source holds one for each of some 12,000 modules), that many are drawn from it with
+the seed.
 
-    python tools/measure_her_imagining.py [--seed N] [--json PATH]
+    python tools/measure_her_imagining.py [--seed N] [--cases N] [--json PATH]
 """
 from __future__ import annotations
 
@@ -44,13 +46,19 @@ def _paired_at_random(held: imagining.Held, spark: imagining.Element, size: int,
     return set(offered[:size])
 
 
-def measure(seed: int) -> dict:
+def measure(seed: int, cases_per_part: int | None = None) -> dict:
     holding = imagining.what_she_holds()
     if holding is None:
         raise SystemExit("what is not to be read could not be told: nothing was read")
     held = holding.held
     rng = random.Random(seed)
     cases = [(name, rng.choice(sorted(e.links))) for name, e in sorted(held.elements.items()) if len(e.links) >= 2]
+    if cases_per_part is not None:
+        by_part: dict[str, list] = collections.defaultdict(list)
+        for case in cases:
+            by_part[case[0][0]].append(case)
+        cases = [case for part in sorted(by_part) for case in
+                 (by_part[part] if len(by_part[part]) <= cases_per_part else rng.sample(by_part[part], cases_per_part))]
     rows: dict[tuple[str, str], dict[str, list]] = collections.defaultdict(lambda: collections.defaultdict(list))
     for name, hidden in cases:
         without = _without(held, name, hidden)
@@ -67,7 +75,8 @@ def measure(seed: int) -> dict:
             row["common"].append(hidden in _most_common(without, spark, size))
             row["random"].append(hidden in _paired_at_random(without, spark, size, random.Random(rng.random())))
             row["beyond chance"].append(imagining.holds(idea, without) > imagining.chance(idea, without))
-    out = {"seed": seed, "cases": collections.Counter(n[0] for n, _ in cases), "not read": holding.unread, "ways": {}}
+    out = {"seed": seed, "cases": collections.Counter(n[0] for n, _ in cases), "not read": holding.unread, "ways": {},
+           "cases drawn per part": cases_per_part}
     for (part, way), row in sorted(rows.items()):
         ideas = len(row["hit"])
         out["ways"][f"{part} / {way}"] = {
@@ -82,9 +91,10 @@ def measure(seed: int) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--cases", type=int, default=None, help="at most this many cases from each part")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
-    result = measure(args.seed)
+    result = measure(args.seed, args.cases)
     if args.json:
         args.json.write_text(json.dumps(result, indent=1, default=str) + "\n", encoding="utf-8")
     print(f"cases by part: {dict(result['cases'])}; not read: {sorted(result['not read'])}")

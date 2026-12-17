@@ -10853,6 +10853,18 @@ needs her 27B free (her app down, or her app's own influence trials).
     than chance. Two of the 40 held beyond chance in what she holds, and 21 came out as she foresaw. Her library holds
     176 of the 225 things her graph links. Open: no part tries an idea about a world, a tool or a feeling yet; an idea
     offered to be tried has not been chosen live.
+  - 16 December, late. Her own source is a part she imagines from: each module of hers with what it imports, read off
+    her code graph (`source` in `core/agency/what_she_imagines.py`). The graph had last been built on 18 September. It is
+    now built again as a program of its own, at the lowest priority and through the subprocess gateway, whenever a file
+    of hers is newer than it; that took 57 s for 12,637 files. An import relative to its package is now kept by its
+    whole name (`_imported_from` in `core/introspection/code_graph.py`). 12,502 modules are read, with a median of 7
+    imports each. Reading every part now takes 2.0 s for 13,933 elements, and imagining from one module took at most
+    1.35 s in five. Measured on 600 modules drawn with seed 0, one import hidden from each
+    (`tools/measure_her_imagining.py --cases 600`): what she holds with it found the hidden import 180 times, one import
+    exchanged for another 183, and what is like it 24 of 133. Pairing at random found 87, 136 and 15; proposing the
+    imports most modules carry found 258, 409 and 47. On her source her ways do better than chance and worse than the
+    most common imports, because a few are carried by most modules (`__future__` by 10,249). Open: putting the same
+    thing together from two parts finds nothing here, since no other part names a module.
 
 ## Live session 2026-09-07: what the runtime showed
 
