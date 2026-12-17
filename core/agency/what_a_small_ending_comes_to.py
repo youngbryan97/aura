@@ -107,6 +107,7 @@ class Ending:
     complete: bool = False
     paged_values: Any = field(default=None, repr=False)
     page_digests: tuple[bytes, ...] = field(default=(), repr=False)
+    verified_body_sha256: str | None = None
 
     def value_of(self, position: Any) -> int | None:
         """What a situation of this ending comes to for her; None where it is not of this ending."""
@@ -692,18 +693,13 @@ def actions_preserving_a_draw(endings: dict[tuple, Ending], family: Any, positio
     return safe
 
 
-def worked_to_the_end(endings: dict[tuple, Ending] | None, family: Any, position: Any, legal: list) -> Any:
-    """Her move in a situation of an ending she has worked out under the rules she plays by, where it is won or lost:
-    the quickest win, else the longest a loss can be put off. None where it is neither, or not worked out."""
-    if not endings:
-        return None
-    ending = ending_for_checked_play(endings.get(the_ending_of(position)), family)
-    if ending is None:
-        return None
-    if not _as_it_was_worked_out(family, position):
+def checked_decisive_value(ending: Ending | None, family: Any, position: Any) -> int | None:
+    """Read a decisive placement result after checking rights and draw conditions."""
+    ending = ending_for_checked_play(ending, family)
+    if ending is None or not _as_it_was_worked_out(family, position):
         return None
     worth = ending.value_of(position)
-    if worth is None or abs(worth) <= 1:
+    if not worth:
         return None
     # A win or loss that takes more turns than the count toward a draw has left is a draw: each situation before the
     # last of its ``abs(worth) - 1`` turns is one the count may draw, and the last is decided before the count is read.
@@ -717,6 +713,17 @@ def worked_to_the_end(endings: dict[tuple, Ending] | None, family: Any, position
         if (previous[position.key()] >= limit - 1
                 or (abs(worth) > 2 and any(count >= limit - 1 for count in previous.values()))):
             return None
+    return worth
+
+
+def worked_to_the_end(endings: dict[tuple, Ending] | None, family: Any, position: Any, legal: list) -> Any:
+    """Her move in a situation of an ending she has worked out under the rules she plays by, where it is won or lost:
+    the quickest win, else the longest a loss can be put off. None where it is neither, or not worked out."""
+    if not endings:
+        return None
+    worth = checked_decisive_value(endings.get(the_ending_of(position)), family, position)
+    if worth is None or abs(worth) <= 1:
+        return None
     from core.agency.pieces_by_their_kind import after
 
     expected = worth - (1 if worth > 0 else -1)

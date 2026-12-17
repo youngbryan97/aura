@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import asdict, replace
 from typing import Any
 
 from core.agency.pieces_by_their_kind import FIRST, Family, Move, Position, after, moves, outcome
+from core.agency.what_a_small_ending_comes_to import Ending, Piece, checked_decisive_value, the_ending_of
 from core.cognition.finite_game_history import FiniteHistoryGame, solve_finite_history
 from core.cognition.finite_outcome_laws import FiniteOutcomeLaw, prove_finite_outcome_law
 from core.cognition.finite_state_abstraction import (
@@ -138,13 +140,16 @@ def _validate_board_start(family: Family, start: Position, max_positions: int) -
 
 def prove_board_win_by_deadline(
     family: Family, start: Position, *, plies: int, max_positions: int = FINITE_STATE_LIMIT, include_distance: bool = True,
+    boundaries: Mapping[tuple[Piece, ...], Ending] | None = None,
 ) -> dict[str, Any]:
-    """Prove whether the mover can force an actual board win by a fixed deadline."""
+    """Check for a win by a deadline, optionally allowing entry into a checked winning subgame."""
     from core.agency.searching_by_kind import described
 
     _validate_board_start(family, start, max_positions)
     if type(plies) is not int or not 0 <= plies <= 16:
         raise ValueError("a bounded board win needs a deadline of at most 16 plies")
+    if boundaries and include_distance:
+        raise ValueError("a continuation proof measures the deadline to enter a winning subgame")
 
     def identity(position: Position, depth: int) -> tuple:
         return (position.key(), depth, position.count if family.count_to_draw else 0,
@@ -154,12 +159,20 @@ def prove_board_win_by_deadline(
     pending = [(start, 0)]
     states = {}
     goals = []
+    checked_boundaries = {}
     moves_at_start = []
     for position, depth in pending:
         name = names[identity(position, depth)]
         legal = moves(family, position)
         end = outcome(family, position, legal)
-        terminal = 1 if end == f"won:{start.turn}" else 0 if end or depth == plies else None
+        boundary = boundaries.get(the_ending_of(position)) if boundaries and not end else None
+        value = checked_decisive_value(boundary, family, position) if boundary is not None else None
+        won_later = value is not None and (value > 0) == (start.turn == FIRST)
+        terminal = 1 if end == f"won:{start.turn}" or won_later else 0 if end or depth == plies else None
+        if won_later:
+            checked_boundaries[name] = {"position": identity(position, depth), "table_value": value,
+                                        "pieces": boundary.pieces, "table_rules": boundary.rules,
+                                        "body_sha256": boundary.verified_body_sha256}
         transitions = {}
         if terminal == 1:
             goals.append(name)
@@ -180,9 +193,14 @@ def prove_board_win_by_deadline(
         states[name] = FiniteStateObservation(observation="board state at the declared depth", terminal=terminal,
                                               owner="hers" if position.turn == start.turn else "against",
                                               transitions=transitions)
-    scope = canonical_request_hash({"rules": described(family), "initial": identity(start, 0), "plies": plies})
+    definition = {"rules": described(family), "initial": identity(start, 0), "plies": plies}
+    if boundaries:
+        definition["checked_boundaries"] = checked_boundaries
+    scope = canonical_request_hash(definition)
     body = {"schema": "aura.board_win_by_deadline.v1", "status": "proved", "scope_sha256": scope,
             "deadline": plies, "positions": len(states), "can_force_win": False}
+    if boundaries:
+        body.update(deadline_applies_to="win or certified winning subgame", checked_boundaries=checked_boundaries)
     if goals:
         world = FiniteObservationWorld(states=states, start="0")
         if include_distance:

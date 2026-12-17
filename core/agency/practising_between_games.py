@@ -977,7 +977,8 @@ def _investigate_some(name: str, written: tuple[int, int]) -> int:
                 if optimal <= set(legal):
                     checked = optimal
             elif not _called_away():
-                deadline = prove_board_win_by_deadline(family, position, plies=3, max_positions=512, include_distance=False)
+                deadline = prove_board_win_by_deadline(family, position, plies=3, max_positions=512, include_distance=False,
+                                                       boundaries=kept.get("endings"))
                 if deadline.get("can_force_win"):
                     forcing = {Move(**row) for row in deadline["forcing_moves"]}
                     if forcing <= set(legal):

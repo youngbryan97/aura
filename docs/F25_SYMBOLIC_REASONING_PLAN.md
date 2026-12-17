@@ -102,6 +102,13 @@ ending, the deadline check closed 353 states and proved six first moves
 that force mate in three plies. A two-ply deadline refutes a faster
 win from that start. A separate enumeration checked the legal move
 sets with the native board engine and agreed on those six moves.
+An outcome-only check can also stop at a verified winning subgame. The
+adapter checks the entry position's immediate rights, clock and repetition
+history before using the retained result. The deadline then bounds entry
+into a winning region. On 3,493 legal positions sampled from a standard
+8×8 queen-versus-rook ending, entry into a verified lower-material ending
+added 1,382 winning proofs to the 33 direct one-move proofs. All 1,415
+agreed with an independent tablebase on the starting position's value.
 Native board legality can check a quiet move by changing only the occupied
 squares in the attack query. Captures and compound moves use the full state
 transition. The check agreed with both the prior native solver and the

@@ -66,7 +66,7 @@ def retained_endings(family: Family, *, pieces: tuple[Piece, ...] | None = None)
                                              [bytes.fromhex(page) for page in row.pages], compact_schema=row.layout)
             result[row.pieces] = Ending(
                 row.pieces, family.rows, family.columns, rules_of_the_ending(family, row.pieces),
-                np.empty(0, dtype=np.int16), complete=True, paged_values=buffer,
+                np.empty(0, dtype=np.int16), complete=True, paged_values=buffer, verified_body_sha256=row.body_sha256,
             )
         except FileNotFoundError:
             continue

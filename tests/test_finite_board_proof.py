@@ -194,3 +194,25 @@ def test_exact_deadline_proof_uses_actual_standard_board_moves_and_terminals():
     outcome_only = prove_board_win_by_deadline(CHESS, rook, plies=3, max_positions=512, include_distance=False)
     assert outcome_only["can_force_win"] and "win_in_plies" not in outcome_only
     assert {Move(**row) for row in outcome_only["forcing_moves"]} == {Move(**row) for row in proof["optimal_moves"]}
+
+
+def test_winning_subgame_boundary_settles_a_parent_before_the_terminal_deadline():
+    from core.agency.what_a_small_ending_comes_to import an_ending_worked_out
+
+    family = replace(CHESS, rows=4, columns=4, start={}, count_to_draw=0, repeats_to_draw=0)
+    lower = ((FIRST, "K"), (FIRST, "Q"), (SECOND, "K"))
+    held = {}
+    an_ending_worked_out(family, lower, held=held)
+    start = Position({(0, 0): (FIRST, "K"), (0, 1): (FIRST, "Q"), (1, 3): (SECOND, "K"), (1, 0): (SECOND, "R")}, FIRST)
+    direct = prove_board_win_by_deadline(family, start, plies=1, include_distance=False)
+    certified = prove_board_win_by_deadline(family, start, plies=1, include_distance=False, boundaries=held)
+    assert not direct["can_force_win"] and certified["can_force_win"]
+    assert certified["scope_sha256"] != direct["scope_sha256"]
+    assert {Move(**row) for row in certified["forcing_moves"]} == {
+        Move((0, 0), (1, 0), taken_at=(1, 0)), Move((0, 1), (1, 0), taken_at=(1, 0)),
+    }
+    assert {row["table_value"] for row in certified["checked_boundaries"].values()} == {7, 9}
+    assert "win_in_plies" not in certified
+    changed = replace(family, no_move_unattacked="loses")
+    under_changed_rules = prove_board_win_by_deadline(changed, start, plies=1, include_distance=False, boundaries=held)
+    assert not under_changed_rules["checked_boundaries"]
