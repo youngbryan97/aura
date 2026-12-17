@@ -41,6 +41,26 @@ impl EndingPages {
         self.length / 2
     }
 
+    pub fn verified_values(&self, cancelled: impl Fn() -> bool) -> Option<Vec<i16>> {
+        let mut values = Vec::new();
+        values.try_reserve_exact(self.slots()).ok()?;
+        for index in 0..self.hashes.len() {
+            if cancelled() {
+                return None;
+            }
+            let bytes = self.read_verified(index)?;
+            values.extend(bytes.chunks_exact(2).map(|row| i16::from_ne_bytes([row[0], row[1]])));
+        }
+        Some(values)
+    }
+
+    fn read_verified(&self, index: usize) -> Option<Vec<u8>> {
+        let at = index * PAGE_BYTES;
+        let mut bytes = vec![0; PAGE_BYTES.min(self.length - at)];
+        self.file.read_exact_at(&mut bytes, at as u64).ok()?;
+        (Sha256::digest(&bytes)[..] == self.hashes[index]).then_some(bytes)
+    }
+
     pub fn get(&self, slot: usize) -> Option<i16> {
         let byte = slot.checked_mul(2)?;
         if byte >= self.length {
@@ -63,13 +83,7 @@ impl EndingPages {
         }
         // I/O and hashing run outside the cache mutex. Every page is
         // authenticated before any worker can use its values.
-        let at = index * PAGE_BYTES;
-        let mut incoming = vec![0; PAGE_BYTES.min(self.length - at)];
-        self.file.read_exact_at(&mut incoming, at as u64).ok()?;
-        if Sha256::digest(&incoming)[..] != self.hashes[index] {
-            return None;
-        }
-        let block: Page = incoming.into();
+        let block: Page = self.read_verified(index)?.into();
         let mut cache = self.cache.lock().ok()?;
         if let Some((_, kept)) = cache.iter().find(|(at, _)| *at == index) {
             return Some(Arc::clone(kept));

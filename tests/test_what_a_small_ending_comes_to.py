@@ -741,6 +741,56 @@ def test_indexed_proofs_reopen_from_persistence_only_in_their_verified_scope(tmp
     assert retained_endings(SMALL)[pieces].value_of(here) is None
 
 
+def test_native_solver_warms_only_verified_dependency_bytes_that_fit(tmp_path):
+    from hashlib import sha256
+
+    import pytest
+
+    from core.agency.searching_by_kind import _compiled, described
+
+    native = _compiled()
+    if not hasattr(getattr(native, "EndingControl", None), "warmed_dependency_bytes"):
+        pytest.skip("requires native budgeted dependency warming")
+    rules = described(SMALL)
+    lower = [(FIRST, "K"), (SECOND, "K")]
+    upper = list(HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL)
+    key = "verified-warming-test"
+    data, _, _, complete, missing = native.work_out_ending(rules, lower)
+    assert complete and not missing
+    block = native.ENDING_PAGE_BYTES
+    digests = [sha256(data[index:index + block]).digest() for index in range(0, len(data), block)]
+    file = tmp_path / "dependency.i16"
+    file.write_bytes(data)
+    with file.open("rb") as handle:
+        paged = native.paged_ending(rules, lower, handle.fileno(), digests)
+    assert native.hold_endings(rules, key, [(lower, 4, 4, paged)]) == 1
+    try:
+        hot = native.EndingControl()
+        warmed, *proof = native.work_out_ending(rules, upper, key, compact=True, distinct=True, copy_values=False,
+                                               working_bytes=1024**2, control=hot)
+        assert proof[-2:] == [True, 0] and hot.warmed_dependency_bytes() == len(data)
+        cold = native.EndingControl()
+        stored = memoryview(warmed).nbytes
+        minimum_budget = stored + 8 * ((stored // 2 + 63) // 64)
+        kept_on_disk, *proof_on_disk = native.work_out_ending(
+            rules, upper, key, compact=True, distinct=True, copy_values=False, working_bytes=minimum_budget, control=cold,
+        )
+        assert proof == proof_on_disk and cold.warmed_dependency_bytes() == 0
+        assert bytes(memoryview(warmed)) == bytes(memoryview(kept_on_disk))
+        file.write_bytes(bytes([data[0] ^ 1]) + data[1:])
+        # Use a fresh page handle to ensure an already verified snapshot
+        # from the cold solve cannot mask the corrupt file on the cold path.
+        with file.open("rb") as handle:
+            corrupt = native.paged_ending(rules, lower, handle.fileno(), digests)
+        assert native.hold_endings(rules, key, [(lower, 4, 4, corrupt)]) == 1
+        _, _, _, complete, missing = native.work_out_ending(
+            rules, upper, key, compact=True, distinct=True, copy_values=False, working_bytes=1024**2, control=hot,
+        )
+        assert not complete and missing and hot.warmed_dependency_bytes() == 0
+    finally:
+        native.release_endings(key)
+
+
 def test_a_completed_native_pass_reports_the_checked_frontier():
     import pytest
 

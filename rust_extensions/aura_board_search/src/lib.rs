@@ -1106,6 +1106,7 @@ struct Game {
 /// One ending worked out to the end (core/agency/what_a_small_ending_comes_to.py): its pieces by side and kind in the
 /// order its situations are named by, and for each situation what it comes to for the first side, above nought won in
 /// that many plies less one, below nought lost so, nought neither.
+#[derive(Clone)]
 struct EndingHeld {
     pieces: Vec<(usize, usize)>,
     squares: usize,
@@ -1113,6 +1114,7 @@ struct EndingHeld {
     compact_index: Option<Arc<CompactEndingIndex>>,
 }
 
+#[derive(Clone)]
 enum EndingStorage {
     Memory(Arc<Vec<i16>>),
     Disk(Arc<ending_pages::EndingPages>),
@@ -7130,11 +7132,42 @@ fn unmoved_home_row(g: &Game, side: usize, kind: usize) -> Option<i32> {
         .map(|&(_, _, row)| row)
 }
 
+fn warm_ending_dependencies(g: &mut Game, pieces: usize, mut available: usize, stop: impl Fn() -> bool) -> usize {
+    let Some(held) = g.endings.as_ref() else { return 0 };
+    let budget = available;
+    // Simple captures make the closest material classes the usual hot
+    // reads. Warm only whole checked files that fit the solver's spare room.
+    let mut candidates: Vec<_> = held.iter().enumerate().filter_map(|(index, ending)| {
+        if let EndingStorage::Disk(file) = &ending.values {
+            let bytes = 2 * file.slots();
+            (ending.pieces.len() <= pieces && bytes <= available).then_some((index, ending.pieces.len(), bytes))
+        } else { None }
+    }).collect();
+    candidates.sort_unstable_by_key(|&(index, count, bytes)| (pieces.abs_diff(count + 1), bytes, index));
+    let mut warmed = None;
+    for (index, _, bytes) in candidates {
+        if bytes > available || stop() {
+            continue;
+        }
+        if let EndingStorage::Disk(file) = &held[index].values {
+            if let Some(values) = file.verified_values(&stop) {
+                warmed.get_or_insert_with(|| held.as_ref().clone())[index].values = EndingStorage::Memory(Arc::new(values));
+                available -= bytes;
+            }
+        }
+    }
+    if let Some(warmed) = warmed {
+        g.endings = Some(Arc::new(warmed));
+    }
+    budget - available
+}
+
 fn worked_back(
-    g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize, compact: bool, distinct: bool,
+    g: &mut Game, kinds: &[(usize, usize)], seconds: f64, workers: usize, compact: bool, distinct: bool,
     working_bytes: Option<usize>, control: &EndingControl,
 ) -> WorkedBack {
     let started = Instant::now();
+    control.state.warmed_dependency_bytes.store(0, Ordering::Relaxed);
     control.report(1, 0, 0);
     let stop = || control.cancelled() || started.elapsed().as_secs_f64() > seconds;
     if stop() {
@@ -7169,6 +7202,24 @@ fn worked_back(
     // One situation is worked out for all its images, and what it comes to is written to each: from the side to move's
     // view it is the same in every one.
     let images = images_of(g, kinds);
+    let mut layout = CompactEndingIndex::new(squares, n, run_end, &images);
+    if distinct {
+        layout.distinct = Some(DistinctEndingIndex::new(&layout));
+    }
+    let slots = layout.stored_slots();
+    let bitmap_words = slots.div_ceil(64);
+    let bytes_needed = slots.saturating_mul(size_of::<i16>()).saturating_add(bitmap_words * size_of::<u64>());
+    if let Some(limit) = working_bytes {
+        if limit < bytes_needed {
+            return WorkedBack { values: vec![], compact_index: None, listed: 0, passes: 0, complete: false, missing: 0 };
+        }
+        let warmed = warm_ending_dependencies(g, n, limit - bytes_needed, stop);
+        control.state.warmed_dependency_bytes.store(warmed, Ordering::Relaxed);
+    }
+    if stop() {
+        return WorkedBack { values: vec![], compact_index: None, listed: 0, passes: 0, complete: false, missing: 0 };
+    }
+    let g: &Game = g;
     // The first sorted square determines the address block. A transformed
     // position in another block needs no full coordinate transform to order it.
     let image_first_group: Vec<Vec<usize>> = images.iter().map(|look| {
@@ -7239,10 +7290,6 @@ fn worked_back(
     // group. If it takes its first square below this one, the first
     // sorted square of that image is at least as early. Skip the entire
     // address prefix, including every choice of the remaining pieces.
-    let mut layout = CompactEndingIndex::new(squares, n, run_end, &images);
-    if distinct {
-        layout.distinct = Some(DistinctEndingIndex::new(&layout));
-    }
     let first_allowed: Vec<_> = layout.prefixes.iter().map(Option::is_some).collect();
     // Keep the suffix blocks of admitted prefixes during the solve. A lookup
     // outside those blocks uses an equivalent occupied placement.
@@ -7278,12 +7325,6 @@ fn worked_back(
     // Values are from the side to move's view while working. The magnitude
     // records the proving pass. An open position and a terminal draw both
     // prevent a forced loss, so they can share zero.
-    let slots = layout.stored_slots();
-    let bitmap_words = slots.div_ceil(64);
-    let bytes_needed = slots.saturating_mul(size_of::<i16>()).saturating_add(bitmap_words * size_of::<u64>());
-    if working_bytes.is_some_and(|limit| limit < bytes_needed) {
-        return WorkedBack { values: vec![], compact_index: None, listed: 0, passes: 0, complete: false, missing: 0 };
-    }
     let mut value = vec![NEVER_LISTED; slots];
     let mut open = vec![0u64; bitmap_words];
     let placements = PlacementRows {
@@ -7550,6 +7591,7 @@ struct EndingProgress {
     pass: AtomicUsize,
     frontier_checked: AtomicUsize,
     frontier_size: AtomicUsize,
+    warmed_dependency_bytes: AtomicUsize,
 }
 
 #[derive(Clone)]
@@ -7587,6 +7629,10 @@ impl EndingControl {
         let checked = self.state.frontier_checked.load(Ordering::Relaxed);
         let total = self.state.frontier_size.load(Ordering::Relaxed);
         (checked.min(total), total)
+    }
+
+    fn warmed_dependency_bytes(&self) -> usize {
+        self.state.warmed_dependency_bytes.load(Ordering::Relaxed)
     }
 
     fn progress(&self) -> (&'static str, usize, usize) {
@@ -7802,7 +7848,7 @@ fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String
     }
     let control = control.map_or_else(EndingControl::new, |bound| EndingControl::clone(&bound));
     let mut worked = py.allow_threads(|| {
-        worked_back(&g, &kinds, seconds, workers, compact, distinct, working_bytes, &control)
+        worked_back(&mut g, &kinds, seconds, workers, compact, distinct, working_bytes, &control)
     });
     control.report(if worked.complete { 3 } else { 4 }, worked.listed, worked.passes as usize);
     let payload = if copy_values {

@@ -79,6 +79,11 @@ transition. The check agreed with both the prior native solver and the
 Python move generator on 4,239 played positions across three board shapes.
 On one single-worker 7×7 four-piece solve, time fell from 1.217 to 0.690
 seconds and all 2,998,480 legal placements produced the same packed proof.
+A retrograde solve with spare room in its declared memory budget can now
+authenticate a capture dependency once and use its immutable values in
+memory. Proofs outside that room stay paged. The native regression compares
+the resulting bytes across both paths and confirms that a corrupted
+dependency cannot complete the proof.
 
 The binary interaction worker reduces repeated powers of each component
 to its on/off value. It extracts the exact additive interaction terms,
