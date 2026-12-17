@@ -1326,6 +1326,10 @@ def test_product_solves_a_relative_alignment_without_expanding_both_axes():
     assert result["outcome_counts"] == {"-1": "0", "0": str(size**2), "1": str(2 * size**2)}
     assert result["outcome"] == 0
     assert result["program"]["address"]["numerator"] == str(2 * size**2 + 28 * size + 21)
+    defended = solve_finite_product(spec.model_copy(update={"defend": "hers"}))
+    assert defended["scope_sha256"] == result["scope_sha256"]
+    assert defended["defense"]["certificate"]["status"] == "proved"
+    assert int(defended["defense"]["represented_positions"]) >= size**2 // 64
     assert not solve_finite_product(spec.model_copy(update={
         "ordinal": 2 * size**2 + 28 * size + 21,
         "base_certificate": result["base_certificate"],

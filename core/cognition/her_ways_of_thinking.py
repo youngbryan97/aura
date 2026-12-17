@@ -37,6 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.cognition.distinct_placements import DistinctPlacementInput
 from core.cognition.finite_game_history import FiniteHistoryGame
+from core.cognition.finite_nonloss import FiniteNonLoss
 from core.cognition.finite_product_game import FiniteProductGame
 from core.cognition.finite_state_abstraction import FINITE_STATE_LIMIT, FiniteCompositionCheck, FiniteObservationWorld
 from core.cognition.finite_trace_acquisition import FiniteTraceAcquisitionSpec
@@ -450,6 +451,12 @@ async def finite_state_abstraction(concern: Concern) -> Worked | DeferredWork | 
             "checks outcomes with optional or automatic draws based on move clocks and repeated states")
 async def finite_history_game(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite history game", FiniteHistoryGame, concern)
+
+
+@_exact_way("finite non-loss", FiniteNonLoss, "proving a defensive strategy",
+            "checks that a legal strategy avoids defeat against every response in a supplied finite game")
+async def finite_nonloss(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite non-loss", FiniteNonLoss, concern)
 
 
 @_exact_way("distinct placements", DistinctPlacementInput, "addressing collision-free placements",

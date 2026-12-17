@@ -61,6 +61,7 @@ class FiniteProductGame(BaseModel):
         default_factory=dict, max_length=1024,
     )
     base_certificate: dict[str, Any] | None = None
+    defend: Literal["hers", "against"] | None = None
     program: FiniteActionProgram | None = None
     address: FloorPositionAddress | None = None
     ordinal: int | None = Field(default=None, ge=0, lt=1 << 4112)
@@ -367,7 +368,7 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
     if spec.address is not None and spec.ordinal is not None:
         raise ValueError("supply one address or ordinal")
 
-    definition = spec.model_dump(mode="json", exclude={"ordinal", "address", "program", "base_certificate"})
+    definition = spec.model_dump(mode="json", exclude={"ordinal", "address", "program", "base_certificate", "defend"})
     for key in ("permutations", "signs", "guard_moduli", "guards", "linear_terms", "linear_guards"):
         if not definition[key]:
             definition.pop(key)
@@ -448,6 +449,15 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
         result["projection_moduli"] = dict(zip(axes, moduli, strict=True))
     if spec.linear_guards:
         result["projection_classes_per_base_state"] = sizes
+    if spec.defend is not None:
+        from core.cognition.finite_nonloss import FiniteNonLoss, prove_finite_nonloss
+
+        defended = FiniteNonLoss(world=world.model_copy(update={"start": local}), side=spec.defend)
+        proof = prove_finite_nonloss(defended)
+        result["defense"] = {"certificate": proof}
+        if proof["status"] == "proved":
+            represented = sum(projection_widths[base_names[name]] for name in proof["invariant"])
+            result["defense"].update(represented_positions=str(represented), local_action=proof["policy"].get(local))
     if spec.program is not None:
         announced = {action for row in states.values() for action in row.transitions}
         if set(spec.program.steps) - announced:

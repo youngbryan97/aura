@@ -1060,6 +1060,20 @@ def _integer_list_function(given: Mapping[str, Any]) -> _EngineAnswer:
     return asked, f"```python\n{code}\n```", f"The function applies Python's {primitive} to the declared input.", proof
 
 
+def _finite_nonloss(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_nonloss import FiniteNonLoss, prove_finite_nonloss
+
+    spec = FiniteNonLoss.model_validate({key: value for key, value in given.items() if key != "within_s"})
+    asked = "prove a defensive strategy in the supplied finite game"
+    proof = prove_finite_nonloss(spec)
+    if proof["status"] != "proved":
+        return asked, "non-loss unresolved", proof["reason"], proof
+    direction = "at least" if spec.side == "hers" else "at most"
+    return asked, f"a checked guarantee of a value {direction} zero", (
+        f"The strategy stays within {len(proof['invariant'])} observed states against every permitted response."
+    ), proof
+
+
 _EngineAnswer = tuple[str, str, str] | tuple[str, str, str, dict[str, Any]]
 ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "mathematics": _mathematics, "inequalities": _inequalities, "logic": _logic, "together": _together,
@@ -1072,6 +1086,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "finite state abstraction": _finite_state_abstraction,
     "distinct placements": _distinct_placements,
     "finite history game": _finite_history_game,
+    "finite non-loss": _finite_nonloss,
     "finite product game": _finite_product_game, "finite trace model": _finite_trace_model, "finite trace acquisition": _finite_trace_acquisition,
     "stochastic choice acquisition": _stochastic_choice_acquisition,
     "motion investigation": _motion_investigation,
