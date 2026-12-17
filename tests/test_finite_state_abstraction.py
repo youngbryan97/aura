@@ -1296,3 +1296,69 @@ def test_product_uses_exact_affine_coupling_and_reduces_the_required_modulus():
     assert result["program"]["address"]["numerator"] == str(7 * size + (14 * steps + 2) % size)
     with pytest.raises(ValueError, match="source axis period"):
         solve_finite_product(FiniteProductGame.model_validate({**raw, "radices": {"x": size // 4, "y": size}}))
+
+
+def test_product_solves_a_relative_alignment_without_expanding_both_axes():
+    from core.cognition.finite_product_game import FiniteProductGame, solve_finite_product
+
+    size = 2**150
+    spec = FiniteProductGame.model_validate({
+        "world": {"start": "approach", "states": {
+            "approach": {"observation": "outside", "transitions": {"enter": "ready"}},
+            "ready": {"observation": "inside", "transitions": {"shift": "ready", "swap": "ready", "check": "done"}},
+            "done": {"observation": "aligned", "terminal": 1},
+        }},
+        "radices": {"x": size, "y": size},
+        "linear_terms": {"approach": {"enter": {"x": {"x": 1, "y": 1}}}},
+        "shifts": {"ready": {"shift": {"x": 2}}},
+        "permutations": {"ready": {"swap": {"x": "y", "y": "x"}}},
+        "linear_guards": {"ready": {"check": [
+            {"terms": {"x": 1, "y": -1}, "modulus": 64, "residues": [0]},
+            {"terms": {"x": 1, "y": -1}, "modulus": 2, "residues": [0]},
+        ]}},
+        "ordinal": 7 * size + 21,
+        "program": {"steps": ["enter"], "repeat": 1},
+    })
+    result = solve_finite_product(spec)
+    assert result["examined_base_states"] == 129
+    assert result["projection_classes_per_base_state"] == {"approach": 64, "ready": 64, "done": 1}
+    assert result["represented_positions"] == str(3 * size**2)
+    assert result["outcome_counts"] == {"-1": "0", "0": str(size**2), "1": str(2 * size**2)}
+    assert result["outcome"] == 0
+    assert result["program"]["address"]["numerator"] == str(2 * size**2 + 28 * size + 21)
+    assert not solve_finite_product(spec.model_copy(update={
+        "ordinal": 2 * size**2 + 28 * size + 21,
+        "base_certificate": result["base_certificate"],
+        "program": None,
+    }))["outcome"]
+    with pytest.raises(ValueError, match="preserve each source axis period"):
+        solve_finite_product(spec.model_copy(update={"radices": {"x": 16, "y": 16}, "ordinal": 0}))
+
+
+def test_correlated_congruences_match_all_positions_in_the_expanded_game():
+    from core.cognition.finite_product_game import FiniteProductGame, solve_finite_product
+
+    size = 6
+    spec = FiniteProductGame.model_validate({
+        "world": {"start": "a", "states": {
+            "a": {"observation": "queued", "transitions": {"advance": "a", "release": "z"}},
+            "z": {"observation": "released", "terminal": 1},
+        }},
+        "radices": {"x": size, "y": size},
+        "shifts": {"a": {"advance": {"x": 1, "y": 2}}},
+        "guard_moduli": {"x": 2},
+        "guards": {"a": {"release": {"x": [0]}}},
+        "linear_guards": {"a": {"release": [
+            {"terms": {"x": 1, "y": -1}, "modulus": 3, "residues": [0]},
+        ]}},
+    })
+    result = solve_finite_product(spec)
+    assert result["projection_classes_per_base_state"] == {"a": 6, "z": 1}
+    for x in range(size):
+        for y in range(size):
+            waits = next(t for t in range(size) if (x + t) % 2 == 0 and (x - y - t) % 3 == 0)
+            seen = solve_finite_product(spec.model_copy(update={
+                "ordinal": x * size + y, "base_certificate": result["base_certificate"],
+            }))
+            assert seen["distance"] == 1 + waits
+            assert seen["optimal_actions"] == ["advance" if waits else "release"]

@@ -27,6 +27,16 @@ _Guard = Annotated[list[_Residue], Field(min_length=1, max_length=1024)]
 _LinearRow = Annotated[dict[str, _Shift], Field(max_length=16)]
 
 
+class LinearGuard(BaseModel):
+    """Admit an action when a modular linear observation has an allowed residue."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    terms: _LinearRow
+    modulus: _GuardModulus
+    residues: _Guard
+
+
 class FiniteProductGame(BaseModel):
     """The finite game controls action availability, observation and outcome.
 
@@ -47,6 +57,9 @@ class FiniteProductGame(BaseModel):
     linear_terms: dict[str, dict[str, dict[str, _LinearRow]]] = Field(default_factory=dict, max_length=1024)
     guard_moduli: dict[str, _GuardModulus] = Field(default_factory=dict, max_length=16)
     guards: dict[str, dict[str, dict[str, _Guard]]] = Field(default_factory=dict, max_length=1024)
+    linear_guards: dict[str, dict[str, Annotated[list[LinearGuard], Field(max_length=16)]]] = Field(
+        default_factory=dict, max_length=1024,
+    )
     base_certificate: dict[str, Any] | None = None
     program: FiniteActionProgram | None = None
     address: FloorPositionAddress | None = None
@@ -212,6 +225,133 @@ def _guarded_projection(
     return FiniteObservationWorld(states=state_rows, start=start), projected_effects, projected, base_names, moduli
 
 
+def _linear_projection(
+    spec: FiniteProductGame, axes: tuple[str, ...], effects: _ActionEffects, state: str, coordinates: tuple[int, ...],
+) -> tuple[FiniteObservationWorld, _ActionEffects, dict[str, str], dict[str, int], str]:
+    """Close the subgroup of observable linear forms under transition pullback.
+
+    The dual subgroup determines equality of observations. Its size is the
+    index of the common kernel, so every class represents the same number
+    of coordinates at a given base state.
+    """
+    if spec.guard_moduli.keys() - spec.radices.keys():
+        raise ValueError("guard moduli must name declared axes")
+    if any(spec.radices[axis] % modulus for axis, modulus in spec.guard_moduli.items()):
+        raise ValueError("every guard modulus must divide its axis size")
+
+    radices = tuple(spec.radices[axis] for axis in axes)
+    common = math.lcm(*spec.guard_moduli.values(), *(
+        guard.modulus for actions in spec.linear_guards.values() for guards in actions.values() for guard in guards
+    ))
+    zero = (0,) * len(axes)
+    groups = {name: {zero} for name in effects}
+    generators: dict[str, list[tuple[int, ...]]] = {name: [] for name in effects}
+    pending: deque[tuple[str, tuple[int, ...]]] = deque()
+    size = len(effects)
+
+    def add_form(name: str, form: tuple[int, ...]) -> None:
+        nonlocal size
+        prior = groups[name]
+        if form in prior:
+            return
+        added = set()
+        offset = form
+        while offset not in prior:
+            if size + len(added) + len(prior) > FINITE_STATE_LIMIT:
+                raise ValueError("the linear guard projection exceeds the finite state budget")
+            added.update(tuple((x + y) % common for x, y in zip(row, offset, strict=True)) for row in prior)
+            offset = tuple((x + y) % common for x, y in zip(offset, form, strict=True))
+        prior.update(added)
+        size += len(added)
+        generators[name].append(form)
+        pending.append((name, form))
+
+    conditions = defaultdict(list)
+    for name in sorted(spec.guards.keys() | spec.linear_guards.keys()):
+        unary = spec.guards.get(name, {})
+        linear = spec.linear_guards.get(name, {})
+        if name not in effects or (unary.keys() | linear.keys()) - effects[name].keys():
+            raise ValueError("guards must belong to observed transitions")
+        for action in sorted(unary.keys() | linear.keys()):
+            if unary.get(action, {}).keys() - spec.guard_moduli.keys():
+                raise ValueError("guards need a declared modulus")
+            guards = [
+                LinearGuard(terms={axis: 1}, modulus=spec.guard_moduli[axis], residues=residues)
+                for axis, residues in sorted(unary.get(action, {}).items())
+            ] + linear.get(action, [])
+            for guard in guards:
+                scale = common // guard.modulus
+                if (guard.terms.keys() - spec.radices.keys() or len(set(guard.residues)) != len(guard.residues)
+                        or max(guard.residues) >= guard.modulus):
+                    raise ValueError("linear guards need declared axes and distinct residues within their modulus")
+                form = tuple(guard.terms.get(axis, 0) * scale % common for axis in axes)
+                if any(coefficient * radix % common for coefficient, radix in zip(form, radices, strict=True)):
+                    raise ValueError("a linear guard must preserve each source axis period")
+                add_form(name, form)
+                conditions[name, action].append((form, frozenset(value * scale for value in guard.residues)))
+
+    incoming = defaultdict(list)
+    for name, actions in sorted(effects.items()):
+        for _, (target, transform) in sorted(actions.items()):
+            incoming[target].append((name, transform))
+    while pending:
+        target, form = pending.popleft()
+        for source, transform in incoming[target]:
+            pulled = [0] * len(axes)
+            for coefficient, (terms, _) in zip(form, transform, strict=True):
+                for axis, factor in terms:
+                    pulled[axis] += coefficient * factor
+            add_form(source, tuple(value % common for value in pulled))
+
+    def observes(form: tuple[int, ...], point: tuple[int, ...]) -> int:
+        return sum(x * y for x, y in zip(form, point, strict=True)) % common
+
+    def key(name: str, point: tuple[int, ...]) -> tuple[int, ...]:
+        return tuple(observes(form, point) for form in generators[name])
+
+    projected: dict[_ProjectedState, str] = {}
+    witnesses = {}
+    for name in sorted(effects):
+        at_zero = key(name, zero)
+        representatives = {at_zero: zero}
+        # Each axis generates one cyclic subgroup of the observation image.
+        # Add its distinct cosets and keep one concrete point in each class.
+        for axis, radix in enumerate(radices):
+            step = tuple(form[axis] for form in generators[name])
+            prior = tuple(representatives.items())
+            shift = step
+            offset = 1
+            while shift not in representatives:
+                for residue, point in prior:
+                    image = tuple((x + y) % common for x, y in zip(residue, shift, strict=True))
+                    representatives[image] = (*point[:axis], offset % radix, *point[axis + 1:])
+                offset += 1
+                shift = tuple((x + y) % common for x, y in zip(shift, step, strict=True))
+        if len(representatives) != len(groups[name]):
+            raise ValueError("the linear guard quotient does not match its checked index")
+        for residue, point in representatives.items():
+            index = str(len(projected))
+            projected[name, residue] = index
+            witnesses[index] = name, point
+
+    state_rows = {}
+    projected_effects = {}
+    for index, (name, point) in witnesses.items():
+        transitions = {}
+        for action, (target, transform) in effects[name].items():
+            if all(observes(form, point) in allowed for form, allowed in conditions.get((name, action), ())):
+                following = key(target, _apply_map(transform, point, radices))
+                transitions[action] = projected[target, following], transform
+        projected_effects[index] = transitions
+        state_rows[index] = spec.world.states[name].model_copy(update={
+            "transitions": {action: target for action, (target, _) in transitions.items()},
+        })
+    base_names = {index: name for index, (name, _) in witnesses.items()}
+    local = projected[state, key(state, coordinates)]
+    world = FiniteObservationWorld(states=state_rows, start=projected[spec.world.start, key(spec.world.start, zero)])
+    return world, projected_effects, base_names, {name: len(group) for name, group in groups.items()}, local
+
+
 def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
     states = spec.world.checked()
     names = tuple(sorted(states))
@@ -228,7 +368,7 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
         raise ValueError("supply one address or ordinal")
 
     definition = spec.model_dump(mode="json", exclude={"ordinal", "address", "program", "base_certificate"})
-    for key in ("permutations", "signs", "guard_moduli", "guards", "linear_terms"):
+    for key in ("permutations", "signs", "guard_moduli", "guards", "linear_terms", "linear_guards"):
         if not definition[key]:
             definition.pop(key)
     scope = canonical_request_hash(definition)
@@ -263,8 +403,12 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
     local = state
     base_names = {name: name for name in states}
     projection_widths = dict.fromkeys(states, width)
+    coordinates = tuple(decoded[axis] for axis in axes)
     moduli = ()
-    if spec.guards or spec.guard_moduli:
+    if spec.linear_guards:
+        world, effects, base_names, sizes, local = _linear_projection(spec, axes, effects, state, coordinates)
+        projection_widths = {name: width // size for name, size in sizes.items()}
+    elif spec.guards or spec.guard_moduli:
         world, effects, projected, base_names, moduli_by_state = _guarded_projection(spec, axes, effects)
         projection_widths = {name: width // math.prod(row) for name, row in moduli_by_state.items()}
         moduli = tuple(moduli_by_state[state])
@@ -275,7 +419,6 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
     elif not recheck_finite_outcomes(world, certificate):
         raise ValueError("the retained outcome certificate does not prove this base game")
     score, turns = certificate["outcomes"][certificate["class_by_state"][local]]
-    coordinates = tuple(decoded[axis] for axis in axes)
     radices = tuple(spec.radices[axis] for axis in axes)
 
     def after_shift(target: str, transform: _CoordinateMap) -> dict[str, str]:
@@ -303,6 +446,8 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
     }
     if moduli:
         result["projection_moduli"] = dict(zip(axes, moduli, strict=True))
+    if spec.linear_guards:
+        result["projection_classes_per_base_state"] = sizes
     if spec.program is not None:
         announced = {action for row in states.values() for action in row.transitions}
         if set(spec.program.steps) - announced:
