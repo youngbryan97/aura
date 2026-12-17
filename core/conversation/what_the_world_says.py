@@ -51,7 +51,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlparse
 
 from core.intent.opaque_spans import NAMED_URL_RE, named_web_addresses
-from core.runtime.lockdep import checked_semaphore
+from core.runtime.lockdep import checked_async_lock, checked_semaphore
 from core.utils.readable_text import SENTENCE_END as _SENTENCE_END
 from core.utils.readable_text import prose_paragraphs as _prose_paragraphs
 
@@ -742,7 +742,7 @@ async def gather_world_evidence(
         prior_reads = list(evidence.read)
         judged: dict[int, list[WorldSource]] = {}
         observed: dict[int, list[str]] = {}
-        browsers = asyncio.Lock()
+        browsers = checked_async_lock("conversation.world_evidence.browser")
 
         async def keep(index: int, candidates: list[WorldSource]) -> None:
             relevant = await asyncio.to_thread(_judge, queries[index], candidates, solicited=True)
