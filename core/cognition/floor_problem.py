@@ -195,10 +195,17 @@ class FloorTransitionProblem(FloorTransitionStep, _FloorState):
     result_observation: FloorObservationPlan | None = None
 
 
+class FloorPreimageAction(_Request):
+    changes: _FloorGenerator = Field(default_factory=dict)
+    where: dict[_Name, _Choices] = Field(default_factory=dict, max_length=16)
+
+
 class FloorPreimageProblem(_FloorState):
     kind: Literal["preimage"]
     target: _FloorState
     changes: _FloorGenerator = Field(default_factory=dict)
+    actions: dict[_Name, FloorPreimageAction] | None = Field(default=None, min_length=1, max_length=32)
+    quantifier: Literal["any", "all"] = "any"
 
 
 class FloorCoordinateAnchor(_Request):
@@ -471,12 +478,14 @@ def _signed_support(worlds: IntegerPossibilities) -> dict[str, Any]:
     return {"envelope": {name: _domain(axis) for name, axis in domain}, "signed_products": terms}
 
 
-def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> dict[str, Any]:
-    if problem.changes.keys() - problem.target.state_space.keys():
+def _preimage_coordinates(
+    problem: FloorPreimageProblem, changes: dict[str, FloorAffineChange],
+) -> dict[str, IntegerAffineCoordinate]:
+    if changes.keys() - problem.target.state_space.keys():
         raise ValueError("each change must name a target coordinate")
     coordinates = {}
     for name in problem.target.state_space:
-        change = problem.changes.get(name)
+        change = changes.get(name)
         axis = IntegerAffineCoordinate(
             (change.source or name) if change.scale else None, change.scale, change.offset,
         ) if change is not None else IntegerAffineCoordinate(name, 1, 0)
@@ -485,11 +494,36 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
         if axis.source is not None and axis.source not in problem.state_space:
             raise ValueError("the preimage map reads an undeclared source axis")
         coordinates[name] = axis
+    return coordinates
+
+
+def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> dict[str, Any]:
+    from core.cognition.integer_possibilities import IntegerProjection
+
+    if problem.actions is not None and problem.changes:
+        raise ValueError("supply a single map or named actions")
+    actions = problem.actions or {"transition": FloorPreimageAction(changes=problem.changes)}
+    models = {
+        name: (_preimage_coordinates(problem, action.changes), {axis: _choices(values) for axis, values in action.where.items()})
+        for name, action in actions.items()
+    }
+    if any(guard.keys() - problem.state_space.keys() for _, guard in models.values()):
+        raise ValueError("preimage conditions must name a source coordinate")
 
     work = 0
 
     def unresolved(reason: str) -> dict[str, Any]:
         return {"status": "unresolved", "work": work, "reason": reason}
+
+    def keep(projection: IntegerProjection) -> IntegerPossibilities:
+        nonlocal work
+        work += projection.work
+        if projection.worlds is None:
+            raise OutOfFuel(projection.reason)
+        return projection.worlds
+
+    def add(left: IntegerPossibilities | None, right: IntegerPossibilities) -> IntegerPossibilities:
+        return right if left is None else keep(left.combine_within(right, union=True, max_work=request.fuel - work))
 
     source, work, reason = _source_worlds(problem, fuel=request.fuel, space=request.space)
     if source is None:
@@ -498,15 +532,25 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
     work += spent
     if target is None:
         return unresolved(reason)
-    pulled = target.pullback_affine(coordinates, parameter_space=source.unknowns, max_work=request.fuel - work)
-    work += pulled.work
-    if pulled.worlds is None:
-        return unresolved(pulled.reason)
-    intersection = source.intersect_within(pulled.worlds, max_work=request.fuel - work)
-    work += intersection.work
-    retained = intersection.worlds
-    if retained is None:
-        return unresolved(intersection.reason)
+    retained = None
+    rejected = None
+    try:
+        for coordinates, guard in models.values():
+            enabled = (keep(source.restrict_product_within(guard, max_work=request.fuel - work, keep_envelope=True))
+                       if guard else source)
+            pulled = keep(target.pullback_affine(coordinates, parameter_space=source.unknowns, max_work=request.fuel - work))
+            arriving = keep(enabled.intersect_within(pulled, max_work=request.fuel - work))
+            if problem.quantifier == "any":
+                retained = add(retained, arriving)
+            else:
+                retained = add(retained, enabled)
+                refused = keep(enabled.combine_within(arriving, union=False, max_work=request.fuel - work))
+                rejected = add(rejected, refused)
+        assert retained is not None
+        if rejected is not None:
+            retained = keep(retained.combine_within(rejected, union=False, max_work=request.fuel - work))
+    except OutOfFuel as exc:
+        return unresolved(str(exc))
     cost = source.representation_work + target.representation_work + 2 * retained.representation_work
     if work + cost > request.fuel:
         return unresolved("the preimage exceeded the counting and receipt budget")
@@ -516,7 +560,8 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
         return unresolved("the preimage exceeded the receipt size budget")
     return {
         "status": "proved", "work": work, "source_count": _population(source.count()),
-        "target_count": _population(target.count()), "retained_count": _population(retained.count()), "support": support,
+        "target_count": _population(target.count()), "retained_count": _population(retained.count()),
+        "quantifier": problem.quantifier, "actions": list(models), "support": support,
     }
 
 

@@ -119,7 +119,9 @@ def floor_result_text(
                        else "The receipt gives the exact ordinal and population of collision-free placements.")
     elif receipt["kind"] == "preimage" and status == "proved":
         count = receipt["retained_count"]
-        summary = (f"Exactly {count} allowed starting states lead into the specified target family."
+        scope = ("have a legal action and reach the target under every legal action" if receipt.get("quantifier") == "all"
+                 else "can reach the target under a legal action")
+        summary = (f"Exactly {count} allowed starting states {scope}."
                    if count is not None and len(count) <= 160
                    else "The receipt contains the symbolic family of starting states that lead into the target.")
     elif receipt["kind"] == "transition" and status == "proved":

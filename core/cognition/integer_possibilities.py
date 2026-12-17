@@ -510,6 +510,36 @@ class IntegerPossibilities:
         retained._terms = terms
         return IntegerProjection(retained, work)
 
+    def combine_within(self, other: IntegerPossibilities, *, union: bool, max_work: int) -> IntegerProjection:
+        """Form a union or subtract another support using their shared indicator."""
+        if self._domain != other._domain:
+            raise ValueError("support combination requires the same enclosing product")
+        if self._terms == other._terms and union:
+            return IntegerProjection(self, 0)
+        overlap = self.intersect_within(other, max_work=max_work)
+        if overlap.worlds is None:
+            return overlap
+        work = overlap.work + self.representation_work + overlap.worlds.representation_work
+        if union:
+            work += other.representation_work
+        if work > max_work:
+            return IntegerProjection(None, overlap.work, "support combination exceeded its work budget")
+
+        terms = self._terms.copy()
+        if union:
+            for domain, weight in other._terms.items():
+                terms[domain] = terms.get(domain, 0) + weight
+        for domain, weight in overlap.worlds._terms.items():
+            terms[domain] = terms.get(domain, 0) - weight
+        terms = {domain: weight for domain, weight in terms.items() if weight}
+        max_terms = min(self._max_terms, other._max_terms)
+        if len(terms) > max_terms:
+            return IntegerProjection(None, work, "support combination exceeded its term budget")
+        retained = IntegerPossibilities.__new__(IntegerPossibilities)
+        retained._initialize(self._domain, max_terms)
+        retained._terms = terms
+        return IntegerProjection(retained, work)
+
     def conditioned(self, bindings: Mapping[str, int]) -> IntegerPossibilities:
         """Read a new exact possibility space conditioned on observed values."""
         if bindings.keys() - self.unknowns.keys():
@@ -550,7 +580,7 @@ class IntegerPossibilities:
         return self.conditioned(bindings), work
 
     def restrict_product_within(
-        self, axes: Mapping[str, IntegerChoices], *, max_work: int,
+        self, axes: Mapping[str, IntegerChoices], *, max_work: int, keep_envelope: bool = False,
     ) -> IntegerProjection:
         """Restrict the signed support and the evaluator's enclosing product together."""
         if axes.keys() - self.unknowns.keys():
@@ -562,7 +592,7 @@ class IntegerPossibilities:
         base = _intersect(self._domain, axes)
         cells = () if base is None else (tuple(axes.items()),)
         result = self._retain_disjoint_products(cells, max_work=max_work - cost)
-        if result.worlds is not None and base is not None:
+        if result.worlds is not None and base is not None and not keep_envelope:
             result.worlds._domain = base
             result.worlds.unknowns = MappingProxyType(dict(base))
         return IntegerProjection(result.worlds, cost + result.work, result.reason)

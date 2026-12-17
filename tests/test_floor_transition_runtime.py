@@ -74,6 +74,29 @@ async def test_floor_pulls_back_an_entire_target_family_without_expanding_untouc
     assert empty["status"] == "proved" and empty["retained_count"] == "0"
 
 
+def test_preimage_distinguishes_any_legal_choice_from_every_legal_reply():
+    raw = {"schema": "aura.floor_problem.v1", "problem": {
+        "kind": "preimage",
+        "state_space": {"x": {"start": 0, "stop": 20}},
+        "target": {"state_space": {"x": [4, 5, 6, 7, 10]}},
+        "actions": {
+            "walk": {"where": {"x": {"start": 1, "stop": 8}},
+                     "changes": {"x": {"scale": 1, "offset": 2}}},
+            "slide": {"where": {"x": {"start": 4, "stop": 11}},
+                      "changes": {"x": {"scale": 1, "offset": -1}}},
+        },
+    }}
+    allowed = [4, 5, 6, 7, 10]
+    moves = {x: [value for enabled, value in ((1 <= x < 8, x + 2), (4 <= x < 11, x - 1)) if enabled]
+             for x in range(20)}
+    for quantifier, test in (("any", any), ("all", all)):
+        raw["problem"]["quantifier"] = quantifier
+        expected = [x for x, successors in moves.items() if successors and test(out in allowed for out in successors)]
+        proof = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+        assert proof["status"] == "proved" and proof["quantifier"] == quantifier
+        assert proof["retained_count"] == str(len(expected))
+
+
 async def test_floor_addresses_distinct_groups_and_preserves_its_fuel_limit():
     problem = {"kind": "distinct_placements", "slots": 1000, "groups": {"trays": 2, "controller": 1},
                "placement": {"trays": [9, 8], "controller": [6]}}

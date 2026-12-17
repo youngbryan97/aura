@@ -28,6 +28,10 @@ family. It substitutes the map into every signed target product and
 intersects the results with the allowed starting support. A reset or an
 unread input can leave a whole axis free. The chat regression counted an
 exact family across a free axis of size 10⁴⁴ with no model generation.
+Guarded alternatives can then share that calculation. One quantifier
+retains a state when any legal action enters the target. The other
+requires at least one legal action and removes any state where a legal
+reply leaves the target. Overlapping action preimages are counted once.
 The same signed products now support existential projection. The calculation counts predecessors by retained assignment and thresholds at one, so a reset cannot count a successor twice or discard it while another predecessor survives. It matched exhaustive projection and transition on 350 generated cases. A typed chat request can specify an affine transition and an observation of the resulting state. Its sealed receipt gives the remaining symbolic support, or reports an incompatible observation or exhausted budget.
 The offline binder can condition those worlds on observed input values and check an effect against the
 remaining correlated inputs, including observations from fields the effect program does not itself read.
