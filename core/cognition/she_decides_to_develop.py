@@ -48,6 +48,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Sequence
 
 from core.cognition.the_record_of_her_own_work import (
+    candidate_steps_in_context,
     how_often,
     note_an_episode,
     the_record,
@@ -449,24 +450,27 @@ def _carry_it_out(
     # was empty, put_it_back returned None every time, and the promotion
     # module's claim that anything can go back was false of everything.
     stood = as_it_stands()
+    started_at = candidate_steps_in_context()
     try:
         with fitting_development_to(family):
             came_of_it = decided.action.do_it(situation)
     except Exception as exc:  # noqa: BLE001 - a failed action is a result
         logger.info("%s raised: %s", decided.action.name, exc)
         came_of_it = None
+    walked = candidate_steps_in_context() - started_at
     _note(
         "evaluation",
         started_by,
         f"{decided.action.name} gave {came_of_it!r}",
     )
-    if isinstance(came_of_it, DevelopmentalProposal):
+    staged = isinstance(came_of_it, DevelopmentalProposal)
+    waiting = isinstance(came_of_it, ChangesNothing)
+    kept = bool(came_of_it) and not staged and not waiting
+    if staged:
         _note("proposal", started_by, str(came_of_it))
-        return came_of_it
-    if isinstance(came_of_it, ChangesNothing):
+    elif waiting:
         _note("observation needed", started_by, str(came_of_it))
-        return came_of_it
-    if came_of_it:
+    elif kept:
         _note("installation", started_by, decided.action.kind)
         promote(
             f"{decided.action.over}/{decided.action.name}",
@@ -476,22 +480,15 @@ def _carry_it_out(
             replaced=stood,
             asked_from_outside=asked_for,
         )
-    note_what_it_did(
-        decided.action.name,
-        kept=bool(came_of_it),
-        gained=int(decided.worth.saving or 0) if decided.worth else 0,
-    )
-    what_actually_happened(
-        decided.action.name,
-        cost=decided.worth.cost if decided.worth else costs_now,
-        kept=bool(came_of_it),
-        gained=int(decided.worth.saving or 0) if decided.worth else 0,
-    )
+    if not staged and not waiting:
+        note_what_it_did(decided.action.name, kept=kept)
+    what_actually_happened(decided.action.name, cost=walked or None, kept=kept)
     note_an_episode(
         family,
-        route=decided.action.name if came_of_it else None,
-        walked=decided.worth.cost if decided.worth else 0,
-        admitted=decided.action.kind if came_of_it else None,
+        route=decided.action.name if kept else None,
+        walked=walked,
+        work_observed=walked > 0,
+        admitted=decided.action.kind if kept else None,
         # Named whether or not it worked. Without this a family where
         # everything she has was tried and nothing held reads the same as one
         # she never tried, and only the first calls for a new operator.
@@ -513,7 +510,7 @@ def she_decides_to_develop(
             return _occupied(), None
         decided = what_to_do_next(family, costs_now=costs_now, asked_for=asked_for)
         if decided.action is None:
-            note_an_episode(family, route=None, walked=0, admitted=None)
+            note_an_episode(family, route=None, walked=0, admitted=None, work_observed=False)
             return decided, None
         came_of_it = _carry_it_out(
             decided, family=family, costs_now=costs_now, situation=situation,
@@ -554,7 +551,12 @@ def what_is_worth_doing_now() -> Decision:
         )
     spent: dict[str, list[int]] = {}
     for one in kept:
-        spent.setdefault(one.family, []).append(one.walked)
+        if one.work_observed:
+            spent.setdefault(one.family, []).append(one.walked)
+    if not spent:
+        reason = "the record has no measured work to price an action"
+        _note("refusal", "she", reason)
+        return Decision(action=None, worth=None, because="refused", grounds=reason)
 
     # What the readings turned up, strongest first. The target is whichever
     # opportunity has the most evidence behind it and is about something she

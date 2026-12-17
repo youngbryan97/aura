@@ -69,7 +69,10 @@ class WhatSheExpected:
                 f"{self.will_be_kept:.2f} to keep, {self.will_gain:,} to gain"
             )
         return (
-            f"{self.about}: cost {self.did_cost:,} against {self.will_cost:,}, "
+            f"{self.about}: " + (
+                f"cost {self.did_cost:,} against {self.will_cost:,}, "
+                if self.did_cost is not None else "cost unmeasured, "
+            ) +
             f"{'kept' if self.was_kept else 'not kept'} against "
             f"{self.will_be_kept:.2f}"
         )
@@ -114,14 +117,14 @@ def what_she_expects(name: str, *, costs_now: int) -> WhatSheExpected:
 
 
 def what_actually_happened(
-    name: str, *, cost: int, kept: bool, gained: int = 0
+    name: str, *, cost: int | None, kept: bool, gained: int | None = None
 ) -> WhatSheExpected | None:
     """Fill in the outcome beside the most recent unsettled prediction."""
     for one in reversed(_EXPECTED):
         if one.about == str(name) and not one.settled:
-            one.did_cost = int(cost)
+            one.did_cost = int(cost) if cost is not None else None
             one.was_kept = bool(kept)
-            one.did_gain = int(gained)
+            one.did_gain = int(gained) if gained is not None else None
             return one
     return None
 
@@ -143,30 +146,28 @@ def how_well_she_knows_herself() -> dict[str, Any]:
     if not settled:
         return {"predictions": 0}
     cost_out = [
-        abs((one.did_cost or 0) - one.will_cost) / max(1, one.will_cost)
-        for one in settled
+        abs(one.did_cost - one.will_cost) / max(1, one.will_cost)
+        for one in settled if one.did_cost is not None
     ]
     right_side = sum(
         1
         for one in settled
         if (one.will_be_kept > 0.5) == bool(one.was_kept)
     )
-    gains = [(one.will_gain, one.did_gain or 0) for one in settled if one.will_gain]
-    together = 0.0
+    gains = [(one.will_gain, one.did_gain) for one in settled if one.will_gain and one.did_gain is not None]
+    together = None
     if len(gains) > 2:
         try:
             together = statistics.correlation(
                 [one for one, _ in gains], [other for _, other in gains]
             )
-        # not a failure: two gains with no variance have no correlation, and 0.0 is the
-        # reading for that.
         except (statistics.StatisticsError, ValueError):
-            together = 0.0
+            pass
     return {
         "predictions": len(settled),
-        "cost out by": round(sum(cost_out) / len(cost_out), 3),
+        "cost out by": round(statistics.fmean(cost_out), 3) if cost_out else None,
         "keep on the right side": round(right_side / len(settled), 3),
-        "gain tracks outcome": round(together, 3),
+        "gain tracks outcome": round(together, 3) if together is not None else None,
     }
 
 

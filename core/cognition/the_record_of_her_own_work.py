@@ -37,7 +37,8 @@ import logging
 import threading
 import time
 from collections import Counter
-from dataclasses import dataclass, field
+from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -48,6 +49,7 @@ __all__ = [
     "HOW_MANY_CASES_ARE_KEPT",
     "HOW_MANY_EPISODES_ARE_KEPT",
     "attribution",
+    "candidate_steps_in_context",
     "episodes",
     "forget_the_record",
     "how_long_since",
@@ -142,10 +144,12 @@ class Episode:
     #: only honest answer, and holding them out means keeping some.
     about: tuple[tuple[tuple[Any, ...], tuple[Any, ...]], ...] = ()
     when: float = field(default_factory=time.monotonic)
+    work_observed: bool = True
 
     def describes(self) -> str:
         said = self.route or "nothing"
-        return f"{self.family}: {said} after {self.walked:,}"
+        cost = f"after {self.walked:,}" if self.work_observed else "with work unmeasured"
+        return f"{self.family}: {said} {cost}"
 
 
 @dataclass
@@ -183,20 +187,7 @@ class Record:
             place for place, one in enumerate(self.kept) if one.about
         ]
         for place in holding[:-HOW_MANY_CASES_ARE_KEPT]:
-            old = self.kept[place]
-            self.kept[place] = Episode(
-                family=old.family,
-                route=old.route,
-                walked=old.walked,
-                used=old.used,
-                admitted=old.admitted,
-                # Dropped here once, which turned every compacted episode
-                # from "everything was tried and nothing held" into "nothing
-                # was ever tried" — the two states this field exists to keep
-                # apart, and they call for opposite actions.
-                tried=old.tried,
-                when=old.when,
-            )
+            self.kept[place] = replace(self.kept[place], about=())
         if len(self.kept) > HOW_MANY_EPISODES_ARE_KEPT:
             # The instance goes, the counts stay. That is what finite memory
             # forces, and it is why the counts are kept beside the ring rather
@@ -248,22 +239,30 @@ _RECORD = Record()
 #: reported none, so every answer it gave priced at nothing, the ceiling was
 #: nothing, and no change was ever worth making on the path that answers most
 #: questions.
-_WALKED = [0]
+_WALKED: ContextVar[int] = ContextVar("developmental_search_steps", default=0)
+_TOTAL_WALKED: ContextVar[int] = ContextVar("developmental_total_steps", default=0)
 
 
 def note_a_step(how_many: int = 1) -> None:
     """One more candidate walked. Called from inside a search, not around it."""
-    _WALKED[0] += max(0, int(how_many))
+    count = max(0, int(how_many))
+    _WALKED.set(_WALKED.get() + count)
+    _TOTAL_WALKED.set(_TOTAL_WALKED.get() + count)
 
 
 def steps_walked() -> int:
-    return _WALKED[0]
+    return _WALKED.get()
+
+
+def candidate_steps_in_context() -> int:
+    """Include nested searches even when they reset their local counters."""
+    return _TOTAL_WALKED.get()
 
 
 def start_counting_again() -> int:
     """Reset the counter and give back what it held."""
-    was = _WALKED[0]
-    _WALKED[0] = 0
+    was = _WALKED.get()
+    _WALKED.set(0)
     return was
 
 
@@ -287,6 +286,7 @@ def note_an_episode(
     admitted: str | None = None,
     tried: str | None = None,
     about: Sequence[Any] = (),
+    work_observed: bool = True,
 ) -> Episode:
     """Write down one occasion. Called from the answering path, not from a test."""
     made = Episode(
@@ -296,6 +296,7 @@ def note_an_episode(
         used=tuple(str(one) for one in used),
         admitted=admitted,
         tried=tried if tried is not None else route,
+        work_observed=work_observed,
         about=tuple(
             (tuple(before), tuple(after)) for before, after in (about or ())
         ),
@@ -337,7 +338,8 @@ def what_it_has_cost(route: str) -> int | None:
     what has already been observed.
     """
     _remember_what_she_had()
-    spent = [one.walked for one in _RECORD.kept if one.route == route]
+    spent = [one.walked for one in _RECORD.kept
+             if one.work_observed and (one.route == route or (one.route is None and one.tried == route))]
     return int(round(sum(spent) / len(spent))) if spent else None
 
 
@@ -397,6 +399,7 @@ def keep_the_record() -> bool:
                 "family": one.family,
                 "route": one.route,
                 "walked": one.walked,
+                "work_observed": one.work_observed,
                 "used": list(one.used),
                 "admitted": one.admitted,
                 "tried": one.tried,
@@ -465,6 +468,7 @@ def recall_the_record() -> int:
                 family=str(row.get("family") or ""),
                 route=row.get("route"),
                 walked=int(row.get("walked") or 0),
+                work_observed=row.get("work_observed", True) is True,
                 used=tuple(str(one) for one in row.get("used") or ()),
                 admitted=row.get("admitted"),
                 tried=row.get("tried"),

@@ -237,7 +237,7 @@ def what_each_occasion_would_save(
         return None, "nothing of this kind has been admitted before"
     for at, one in enumerate(the_record().kept):
         when = admitted_at.get(one.family)
-        if when is None or at == when:
+        if when is None or at == when or not one.work_observed:
             # The occasion the change was admitted on is what admitting it
             # cost, and counting that as an occasion afterwards makes every
             # change look like it saved less than it did.
@@ -280,12 +280,12 @@ def what_it_risks(kind: str, *, cost: int, entries: int) -> int:
         was = [
             one.walked
             for at, one in enumerate(the_record().kept)
-            if one.family == family and at < when
+            if one.family == family and at < when and one.work_observed
         ]
         now = [
             one.walked
             for at, one in enumerate(the_record().kept)
-            if one.family == family and at > when
+            if one.family == family and at > when and one.work_observed
         ]
         if not was or not now:
             continue
@@ -313,12 +313,12 @@ def how_often_a_change_has_paid() -> float:
         was = [
             one.walked
             for at, one in enumerate(the_record().kept)
-            if one.family == family and at < when
+            if one.family == family and at < when and one.work_observed
         ]
         now = [
             one.walked
             for at, one in enumerate(the_record().kept)
-            if one.family == family and at > when
+            if one.family == family and at > when and one.work_observed
         ]
         if not was or not now:
             continue

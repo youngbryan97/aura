@@ -642,7 +642,7 @@ def what_it_has_done(name: str) -> WhatItHasDone:
     return WHAT_THEY_HAVE_DONE.setdefault(str(name), WhatItHasDone())
 
 
-def note_what_it_did(name: str, *, kept: bool, gained: int = 0) -> WhatItHasDone:
+def note_what_it_did(name: str, *, kept: bool, gained: int | None = None) -> WhatItHasDone:
     """Write down what happened, which is what makes the next estimate honest.
 
     An estimate never checked against an outcome is a rule for producing
@@ -652,6 +652,7 @@ def note_what_it_did(name: str, *, kept: bool, gained: int = 0) -> WhatItHasDone
     held.taken += 1
     if kept:
         held.kept += 1
+    if kept and gained is not None:
         held.gained.append(int(gained))
         if len(held.gained) > 64:
             del held.gained[:-64]

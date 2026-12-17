@@ -400,6 +400,32 @@ def test_a_choice_she_made_is_recorded_as_hers(monkeypatch):
     ]
 
 
+def test_a_developmental_prediction_only_records_observed_cost_and_gain(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from core.cognition.the_record_of_her_own_work import note_a_step, start_counting_again
+    from core.cognition.what_she_could_do_next import what_it_has_done
+    from core.cognition.what_she_expects_of_herself import what_she_expected
+
+    with ThreadPoolExecutor(max_workers=1) as other:
+        def develop(_):
+            note_a_step(3)
+            assert start_counting_again() >= 3
+            other.submit(note_a_step, 40).result(timeout=5)
+            note_a_step(4)
+            return "candidate held"
+
+        what_she_could_do("observed action", over="the words", kind="a word", do_it=develop, price=40)
+        monkeypatch.setattr("core.cognition.what_she_could_do_next._held_out_says_it_paid", lambda *_: True)
+        decided, _ = she_decides_to_develop("f", costs_now=1000, asked_for="observed action")
+
+    prediction = what_she_expected()[-1]
+    assert decided.worth.cost != 7
+    assert prediction.was_kept and prediction.did_cost == 7
+    assert prediction.did_gain is None and not what_it_has_done("observed action").gained
+    assert what_it_has_cost("observed action") == 7
+
+
 def test_an_episode_is_written_down_whatever_happened():
     what_she_could_do(
         "gives nothing", over="the words", kind="a word", do_it=lambda s: None, price=1
