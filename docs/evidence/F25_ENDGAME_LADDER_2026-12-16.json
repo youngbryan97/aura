@@ -93,6 +93,116 @@
     "solver_source": "258e66946"
   },
   "candidate_wheel_sha256": "538fdbcd9ed182e7642f56a98180d916215412ca2ec95e4a2292d0579f8ead98",
+  "checked_outcome_distillation": {
+    "candidate_promotion": false,
+    "choice_sensitive_sample": [
+      {
+        "admission": "one legal move preserves the best outcome and at least one worsens it",
+        "groups": [
+          "worth",
+          "moves",
+          "turn and safety",
+          "where each stands"
+        ],
+        "held_out_material": "KRRvKN",
+        "held_out_per_side": 80,
+        "node_budget": 512,
+        "samples_per_training_material": 160,
+        "test_seed": 202612167872,
+        "train_seed": 202612167871,
+        "training_material": [
+          "KQvK",
+          "KRvK",
+          "KQvKR",
+          "KQvKN",
+          "KQQvKN"
+        ]
+      },
+      {
+        "positions_examined": 103,
+        "selected": 80,
+        "side": "first"
+      },
+      {
+        "positions_examined": 668,
+        "selected": 80,
+        "side": "second"
+      },
+      {
+        "first": {
+          "preserved": 80,
+          "tested": 80
+        },
+        "second": {
+          "preserved": 79,
+          "tested": 80
+        },
+        "training": "current_prior"
+      },
+      {
+        "first": {
+          "preserved": 80,
+          "tested": 80
+        },
+        "second": {
+          "preserved": 77,
+          "tested": 80
+        },
+        "training": "shallow_labels"
+      },
+      {
+        "first": {
+          "preserved": 80,
+          "tested": 80
+        },
+        "second": {
+          "preserved": 80,
+          "tested": 80
+        },
+        "training": "exact_labels"
+      }
+    ],
+    "control_labels": "same positions scored by a 512-node native search, mapped through a logistic curve",
+    "exact_labels": "Syzygy position outcomes from five material classes",
+    "held_out_judge": "independently checked 8x8 Fathom closure arrays for KRRvKN and capture successors",
+    "uniform_sample": [
+      {
+        "groups": [
+          "worth",
+          "moves",
+          "turn and safety",
+          "where each stands"
+        ],
+        "held_out_material": "KRRvKN",
+        "held_out_samples": 240,
+        "node_budget": 512,
+        "samples_per_training_material": 160,
+        "seed": 202612167871,
+        "training_material": [
+          "KQvK",
+          "KRvK",
+          "KQvKR",
+          "KQvKN",
+          "KQQvKN"
+        ]
+      },
+      {
+        "missed": 0,
+        "preserved": 240,
+        "training": "current_prior"
+      },
+      {
+        "missed": 0,
+        "preserved": 240,
+        "training": "shallow_labels"
+      },
+      {
+        "missed": 0,
+        "preserved": 240,
+        "training": "exact_labels"
+      }
+    ]
+  },
   "compact_eight_by_eight_rooks_and_knight_attempt": {
     "complete": false,
     "resumed_dependencies": [

@@ -4036,7 +4036,14 @@ history before suggesting a move during practice. The native search
 also preserves a proved draw when an available successor holds it.
 Verified outcome labels enter rehearsal through the same position and
 history checks. Candidate weights still need to pass the existing play
-comparison.
+comparison. In a paired offline test, fitting on exact outcomes from
+five material classes preserved the optimal outcome on 160 of 160
+choice-sensitive positions in a held-out class. The existing prior
+preserved 159, and a fit using shallow-search labels preserved 157. All
+three preserved 240 of 240 in a uniform sample. The result establishes
+that verified outcomes can teach the approximate evaluator. The small
+gap on the choice-sensitive sample does not establish a general strength
+gain. No experimental weights were promoted.
 
 Forward search now returns the starting move selected by proof replay.
 A candidate whose replay exhausts its budget exposes no verified move.
