@@ -1511,6 +1511,9 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 beside = _a_move_beside_marks(game.believed, shown, game.learned.family())
                 if beside is not None:
                     seen_moves, shown = beside
+            seen_moves, shown = _what_she_did_and_the_sides_read(
+                game, seat.as_rules(seen), shown, seen_moves,
+                session.confirmed_move if session is not None and game.believed.turn == FIRST else None)
             if seen_moves is None:
                 misread += 1
                 settled = unexplained is not None and shown == unexplained
@@ -2188,20 +2191,26 @@ async def _resume_from_the_visible_board(seat: Seat, look: Look, still: tuple[An
 
 def _matches_position(seat: Seat, seen: PiecesSeen, game: _Game, position: Position, *, reply: bool = True) -> bool:
     sure = _held_by_each(game.learned)
-    shown = _read_against(seat.as_rules(seen), position.cells, _only_the_others(game.learned), sure)
-    # A kind she holds a piece as that its side has never surely held may be a mark she took for a kind: the piece is
-    # matched by its side alone there, and read as it is shown once the game goes on (_Game._held_as_shown_again).
-    shown = {square: (held[0], None) if square in position.cells and position.cells[square][0] == held[0]
-             and position.cells[square][1] not in sure.get(held[0], set()) else held
-             for square, held in shown.items()}
-    if _agrees(_without_marks_where_nothing_stood(shown, position.cells), position.cells):
+    others = _only_the_others(game.learned)
+    read = seat.as_rules(seen)
+
+    def fits(cells: dict) -> bool:
+        # Read against the board it is matched with: read against another, a piece that took there has the side of
+        # the piece it took (_with_the_sides_read).
+        shown = _read_against(read, cells, others, sure)
+        # A kind she holds a piece as that its side has never surely held may be a mark she took for a kind: the piece
+        # is matched by its side alone there, and read as it is shown once the game goes on (_Game._held_as_shown_again).
+        shown = {square: (held[0], None) if square in cells and cells[square][0] == held[0]
+                 and cells[square][1] not in sure.get(held[0], set()) else held
+                 for square, held in shown.items()}
+        return _agrees(_without_marks_where_nothing_stood(shown, cells), cells)
+
+    if fits(position.cells):
         return True
     if not reply or position.turn != SECOND:
         return False
     family = game.learned.family()
-    successors = (after(family, position, move) for move in moves(family, position))
-    return sum(_agrees(_without_marks_where_nothing_stood(shown, next_position.cells), next_position.cells)
-               for next_position in successors) == 1
+    return sum(fits(after(family, position, move).cells) for move in moves(family, position)) == 1
 
 
 async def _reconcile_interrupted_move(seat: Seat, seen: PiecesSeen, session: BoardSession) -> bool:
@@ -2811,6 +2820,66 @@ def _from_her_move_shown(seat: Seat, seen: PiecesSeen, game: _Game, session: Boa
     return [confirmed, *answer], shown
 
 
+def _with_the_sides_read(read: dict, shown: dict) -> dict | None:
+    """``shown``, the board read against the board she holds, with the side read kept on every square where a look she
+    could not read took its side from her board instead: None where there is no such square.
+
+    A piece that takes another stands where the piece it took stood, so the side on that square changes, and the
+    piece that took it is drawn on whatever marks the game puts on a square a move came to. Its look unread there,
+    its side taken from her board, the piece that took is the piece it took. LIVE 17 December 2026, move 74 against
+    Stockfish at full strength in En Croissant: their queen took her pawn beside her king, which stood in check under
+    the game's glow. Read on the square the move came to, the queen's look was unread and her side was dark, and
+    against her board it read as her pawn. She waited six minutes for an answer already on the board."""
+    differs = {square: (side, None) for square, (side, kind) in read.items()
+               if kind is None and square in shown and shown[square][0] != side}
+    return {**shown, **differs} if differs else None
+
+
+def _allowed_in_turn(family: Family, position: Position, made: list[Move]) -> bool:
+    """Whether her rules allow each of ``made``, each from where the one before it left the board."""
+    for move in made:
+        if not a_move_her_rules_allow(family, position, move):
+            return False
+        position = after(family, position, move)
+    return True
+
+
+def _the_same_act(one: Move, other: Move) -> bool:
+    """Whether two moves are one act: the same piece from the same square to the same square, taking on the same
+    square, with the same partner. What a piece became is read from the board, so it is not compared."""
+    return (one.start, one.end, one.taken_at, one.partner, one.via, one.also_taken) == (
+        other.start, other.end, other.taken_at, other.partner, other.via, other.also_taken)
+
+
+def _what_she_did_and_the_sides_read(game: _Game, read: dict, shown: dict, seen_moves: list[Move] | None,
+                                     sent: Move | None) -> tuple[list[Move] | None, dict]:
+    """The moves that explain the board, and the board as read, checked against what she knows of her own move and
+    against the sides she read.
+
+    A move of hers that the board showed made (``sent``) is what she did. A board explained with a different move of
+    hers is explained wrongly, whatever else it fits: it is not explained.
+
+    Where no move her rules allow explains the board as read against hers, the board with the sides she read
+    (``_with_the_sides_read``) is explained instead, where moves her rules allow explain it, each in turn. Her board's
+    side stays first, so a piece under a mark that colours it (the glow round a piece under attack) keeps its side
+    wherever her board explains what is seen. LIVE 17 December 2026 her move and their answer landed between two of her
+    looks; the answer took on a square she held, and read against her board the square was hers still. "Her royal
+    piece stepped and took a queen three squares away" was the only explanation, it went into her record, and from then
+    on her board held no queen of theirs and the board as read agreed with it."""
+    family = game.learned.family()
+    if seen_moves and sent is not None and not _the_same_act(seen_moves[0], sent):
+        seen_moves = None
+    if seen_moves is not None and _allowed_in_turn(family, game.believed, seen_moves):
+        return seen_moves, shown
+    with_sides = _with_the_sides_read(read, shown)
+    if with_sides is not None:
+        found = moves_seen(game.believed, with_sides, game.believed.turn, family)
+        if (found and _allowed_in_turn(family, game.believed, found)
+                and (sent is None or _the_same_act(found[0], sent))):
+            return found, with_sides
+    return seen_moves, shown
+
+
 def _where_it_may_have_become(game: _Game, landed: tuple[int, int] | None) -> tuple[int, int] | None:
     """Where the last move she followed came to, if a piece can have become another kind there: on its far row, the
     only row her rules make one another kind on (how_the_pieces_move.becomings); else None."""
@@ -3005,7 +3074,8 @@ async def _comes_to_show(seat: Seat, look: Look, game: _Game, move: Move) -> boo
                                   _held_by_each(game.learned), move.end)
             shown = _without_marks_where_nothing_stood(shown, expected.cells | game.believed.cells)
             if not _agrees(shown, game.believed.cells):
-                seen_moves = moves_seen(game.believed, shown, FIRST, family)
+                seen_moves, _shown = _what_she_did_and_the_sides_read(
+                    game, seat.as_rules(seen), shown, moves_seen(game.believed, shown, FIRST, family), move)
                 if seen_moves and seen_moves[0] == move:
                     return True
         still = await _seen_still(seat, look, within_s=MOVE_SHOWS_S)
@@ -3016,7 +3086,8 @@ async def _comes_to_show(seat: Seat, look: Look, game: _Game, move: Move) -> boo
                               _held_by_each(game.learned), move.end)
         shown = _without_marks_where_nothing_stood(shown, expected.cells | game.believed.cells)
         if not _agrees(shown, game.believed.cells):
-            seen_moves = moves_seen(game.believed, shown, FIRST, family)
+            seen_moves, _shown = _what_she_did_and_the_sides_read(
+                game, seat.as_rules(still[1]), shown, moves_seen(game.believed, shown, FIRST, family), move)
             if seen_moves and seen_moves[0] == move:
                 return True
         await asyncio.sleep(0.15)
