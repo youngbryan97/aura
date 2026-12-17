@@ -877,6 +877,11 @@ def literal_question_segments(text: str) -> tuple[str, ...]:
     return segments
 
 
+def literal_sentence_segments(text: str) -> tuple[str, ...]:
+    """Split at written sentence endings while preserving each part's words."""
+    return tuple(re.split(r"(?<=[.!?])\s+", text.strip())) if text.strip() else ()
+
+
 def analyze_prompt_shape(text: str) -> PromptShape:
     raw = str(text or "").strip()
     if not raw:

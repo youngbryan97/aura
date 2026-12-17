@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -20,6 +21,19 @@ class NativeProblemAnswer:
     backend: str
     complete: bool
     receipt: dict[str, Any]
+
+
+async def work_out_directed_equation(
+    source: str, equation: tuple[str, str], *, within_s: float, activity_task: str,
+) -> NativeProblemAnswer | None:
+    """Run a bound equation while retaining the exact directive as a proof root."""
+    expression, unknown = equation
+    text = json.dumps({"schema": "aura.native_problem.v1", "backend": "mathematics",
+                       "inputs": {"do": "solve", "expression": expression, "unknown": unknown}})
+    return await work_out_native_problem(
+        text, within_s=within_s, source_roots=(hashlib.sha256(source.encode()).hexdigest(),),
+        activity_task=activity_task,
+    )
 
 
 def read_native_problem(text: str, *, max_chars: int = INLINE_PROBLEM_CHARS) -> tuple[str, str, dict[str, Any]] | None:

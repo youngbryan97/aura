@@ -18673,6 +18673,55 @@ async def test_owner_receives_multiple_closed_calculations_without_generation(mo
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("message", "expected"), [
+    ("Solve (x^2 - 1)/(x - 1) = 0 for x.", "yielded [-1]"),
+    ("Solve 3*length = 12. Calculate 17 times 23.", "17 * 23 = 391."),
+])
+async def test_owner_receives_checked_equations_without_generation(monkeypatch, message, expected):
+    from interface import server as server_module
+
+    async def forbidden(*_args, **_kwargs):
+        pytest.fail("A checked equation reached model generation.")
+
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", forbidden)
+    patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", forbidden)
+    response = await server_module.api_chat(
+        server_module.ChatRequest(message=message, session_id="checked-equation"),
+        SimpleNamespace(
+            headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
+            client=SimpleNamespace(host="test"),
+        ),
+        None,
+        None,
+    )
+    payload = json.loads(response.body)
+    assert payload["status"] == "checked_composite_calculation", payload
+    assert expected in payload["response"]
+    contract = payload["live_turn_contract"]
+    assert contract["semantic_completion_satisfied"] and not contract["model_generation_used"]
+
+
+@pytest.mark.asyncio
+async def test_written_equation_in_conversation_keeps_its_full_source_and_leaves_context_open():
+    from hashlib import sha256
+
+    from core.conversation.supporting_evidence import checked_specialist_observations, complete_supported_reply
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_supporting_evidence import record_computational_support
+
+    equation = "Solve (length^2 - 1)/(length - 1) = 0 for length"
+    message = f'The draft says "Solve x = 99". {equation}. How should I interpret this for a physical length?'
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="mixed-equation", turn_id=turn.turn_id):
+        await record_computational_support(message)
+        finding, = checked_specialist_observations()
+        assert finding["source_sha256"] == sha256(equation.encode()).hexdigest()
+        assert "yielded [-1]" in finding["observation"]
+        assert complete_supported_reply(message) == ""
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("practical", [False, True])
 @pytest.mark.parametrize(("contents", "answer", "status"), [
     ('{"schema":"aura.native_problem.v1","backend":"quantity",'

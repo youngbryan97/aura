@@ -32,6 +32,7 @@ class _FormalSubproblem:
     source: str
     notation: str
     marked: bool = False
+    equation: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,8 +80,10 @@ def _marked_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _W
 
 
 def _written_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _WrittenSubproblems:
+    from core.brain.tool_augmented_reasoning import read_equation_request
     from core.cognition.operation_requests import operation_clauses
     from core.language.what_she_is_asked_to_do import the_questions_put_to_her
+    from core.runtime.structured_input import literal_sentence_segments
 
     observations = []
     formal: list[_FormalSubproblem] = []
@@ -92,21 +95,29 @@ def _written_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _
     plain = "".join(prose)
     if not any(mark in plain for mark in "+-*/%×÷−^=") and not contains_arithmetic_notation(plain):
         return _WrittenSubproblems(tuple(observations), tuple(formal))
+    if not quoted and (equation := read_equation_request(plain)) is not None:
+        return _WrittenSubproblems(formal=(_FormalSubproblem(plain.strip().rstrip(" .!?"), plain, equation=equation),))
     questions = the_questions_put_to_her(plain, separate_clauses=True) or ()
     split = operation_clauses(plain)
     requested = split.parts if split is not None and not split.denied and len(split.parts) > 1 else ()
-    for clause in dict.fromkeys((*questions, *requested)):
-        source = clause.rstrip(" .!?")
+    retained: list[tuple[int, int]] = []
+    for clause in dict.fromkeys((*literal_sentence_segments(plain), *requested, *questions)):
+        source = clause.strip().rstrip(" .!?")
         start = request.find(source)
-        if (start < 0 or request.find(source, start + 1) >= 0
-                or any(start < right and left < start + len(source) for left, right in quoted)):
+        end = start + len(source)
+        if (not source or start < 0 or request.find(source, start + 1) >= 0
+                or any(start < right and left < end for left, right in (*quoted, *retained))):
             continue
         term = complete_arithmetic_term(clause)
-        if term is None:
+        if (equation := read_equation_request(clause)) is not None:
+            formal.append(_FormalSubproblem(source, clause, equation=equation))
+            retained.append((start, end))
+        elif term is not None:
+            expression, value = term
+            observations.append((source, f"{expression} = {value}."))
+            retained.append((start, end))
+        elif clause in requested or clause in questions:
             formal.append(_FormalSubproblem(source, clause))
-            continue
-        expression, value = term
-        observations.append((source, f"{expression} = {value}."))
     return _WrittenSubproblems(tuple(observations), tuple(formal))
 
 
@@ -175,6 +186,27 @@ async def _work_typed_subproblem(request: str, problem: _FormalSubproblem) -> No
 
 
 async def _prove_written_subproblem(request: str, problem: _FormalSubproblem) -> None:
+    if problem.equation is not None:
+        from core.cognition.native_problem import work_out_directed_equation
+
+        result = await work_out_directed_equation(
+            problem.source, problem.equation, within_s=time_for_supporting_read(3.0), activity_task="conversation",
+        )
+        if result is None:
+            return
+        roots = (result.receipt["receipt_sha256"],)
+        if result.complete:
+            record_supporting_reply_evidence(
+                request, producer=result.backend, source=problem.source, observed=result.text,
+                scope="The solutions respect the domain of the written equation.",
+                evidence_roots=roots, completes_clause=True,
+            )
+        else:
+            record_supporting_computation_disposition(
+                request, producer=result.backend, source=problem.source, status=result.receipt["status"], evidence_roots=roots,
+            )
+        return
+
     from core.cognition.floor_execution import read_floor_input, work_out_floor_problem
     from core.cognition.her_ways_of_thinking import mathematics
     from core.cognition.invoking_herself import Concern

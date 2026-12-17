@@ -123,12 +123,10 @@ def remaining_composition_budget(request: str) -> int | None:
 
 def complete_supported_reply(request: str) -> str:
     """Render a whole response only when checked findings answer every written clause."""
-    from core.runtime.structured_input import literal_question_segments
+    from core.runtime.structured_input import literal_question_segments, literal_sentence_segments
 
     findings = checked_specialist_observations()
-    if len(findings) < 2:
-        return ""
-    if not (segments := literal_question_segments(request)):
+    if not findings:
         return ""
     digest = sha256(request.encode()).hexdigest()
     if any(item["request_sha256"] == digest for item in _supporting_observations(_DISPOSITION_KIND)):
@@ -138,13 +136,17 @@ def complete_supported_reply(request: str) -> str:
     for item in findings:
         if item["request_sha256"] == digest and item.get("clause_completed_by_specialist") is True:
             answered.setdefault(item["source_sha256"], set()).add((item["observation"], item["scope"]))
-    ordered = []
-    for segment in segments:
-        matches = answered.get(sha256(segment.rstrip(" .!?").encode()).hexdigest())
-        if matches is None or len(matches) != 1:
-            return ""
-        ordered.append(next(iter(matches)))
-    ordered = list(dict.fromkeys(ordered))
+    if not answered:
+        return ""
+    for segments in ((request.strip(),), literal_question_segments(request), literal_sentence_segments(request)):
+        if not segments:
+            continue
+        matches = [answered.get(sha256(segment.rstrip(" .!?").encode()).hexdigest(), set()) for segment in segments]
+        if all(len(match) == 1 for match in matches):
+            ordered = list(dict.fromkeys(next(iter(match)) for match in matches))
+            break
+    else:
+        return ""
     scopes = {scope for _, scope in ordered}
     if len(scopes) == 1:
         scope, = scopes

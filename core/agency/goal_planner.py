@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import time
 from dataclasses import dataclass
@@ -10,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 from core.cognition.floor_execution import FloorInputDeferred, read_floor_input, work_out_floor_problem
 from core.cognition.floor_source import FloorTurnInput
-from core.cognition.native_problem import read_native_problem, work_out_native_problem
+from core.cognition.native_problem import read_native_problem, work_out_directed_equation, work_out_native_problem
 from core.runtime.errors import record_degradation
 from core.runtime.service_registry import get_runtime_service
 from core.skills.fluid_executor import Step, StepActionResult
@@ -209,7 +208,7 @@ class GoalPlanner:
             from core.epistemics.checked_answer import answer_from_calculation
 
             if (equation := read_equation_request(goal)) is not None:
-                return await self._prove_equation(goal, *equation)
+                return await self._prove_equation(goal, equation)
 
             started = time.monotonic()
             checked = await asyncio.to_thread(answer_from_calculation, goal)
@@ -244,16 +243,10 @@ class GoalPlanner:
                 return StepActionResult(False, str(exc))
         return Step(name="compute", action=_act, max_retries=0)
 
-    async def _prove_equation(self, goal: str, expression: str, unknown: str) -> StepActionResult:
-        from hashlib import sha256
-
+    async def _prove_equation(self, goal: str, equation: tuple[str, str]) -> StepActionResult:
         from core.capabilities.post_action_verifier import VerificationResult
 
-        request = json.dumps({"schema": "aura.native_problem.v1", "backend": "mathematics",
-                              "inputs": {"do": "solve", "expression": expression, "unknown": unknown}})
-        source = sha256(goal.encode()).hexdigest()
-        result = await work_out_native_problem(request, within_s=6.0, source_roots=(source,),
-                                               activity_task="goal_pursuit")
+        result = await work_out_directed_equation(goal, equation, within_s=6.0, activity_task="goal_pursuit")
         if result is None:
             return StepActionResult(False, "The equation could not be read as a whole.")
         if not result.complete:

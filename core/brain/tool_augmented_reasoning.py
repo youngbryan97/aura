@@ -14,6 +14,7 @@ a computational turn is grounded in the tool, not a guess.
 """
 from __future__ import annotations
 
+import ast
 import logging
 import re
 from dataclasses import dataclass
@@ -30,7 +31,6 @@ _CALC_RE = re.compile(
 _SOLVE_RE = re.compile(r"^\s*solve\s+(?:for\s+(\w+)\s+(?:in|when|where)?\s*)?(.+?)(?:\s+for\s+(\w+))?\s*\??\s*$", re.IGNORECASE)
 _BARE_ARITH_RE = re.compile(r"^[\s\d+\-*/().^%]+=?\s*\??$")
 _HAS_OP_RE = re.compile(r"[\d)]\s*[-+*/^%]\s*[\d(]")
-_VAR_RE = re.compile(r"\b([a-zA-Z])\b")
 
 
 @dataclass
@@ -66,16 +66,35 @@ def looks_computational(query: str) -> bool:
 
 def read_equation_request(query: str) -> tuple[str, str] | None:
     """Read a directed equation request and its declared or implied unknown."""
-    text = str(query or "").strip()
+    text = str(query or "").strip().rstrip(".!?").rstrip()
     if not 0 < len(text) <= 200:
         return None
     match = _SOLVE_RE.fullmatch(text)
     if match is None or ("=" not in text and not _HAS_OP_RE.search(text)):
         return None
-    equation = _normalize_expr(match.group(2) or "")
-    if not equation:
+    before, written, after = match.groups()
+    if before and after and before != after:
         return None
-    return equation, match.group(1) or match.group(3) or _guess_symbol(equation)
+    equation = written.replace("^", "**").strip()
+    if "#" in equation:
+        return None
+    # Admitting the clause must account for its whole text. The worker still
+    # validates the mathematical language, domain and solution.
+    try:
+        terms = [ast.parse(side.strip(), mode="eval") for side in equation.split("=")]
+    except (SyntaxError, ValueError):
+        return None
+    nodes = [node for term in terms for node in ast.walk(term)]
+    if len(terms) > 2 or any(not isinstance(node, (
+        ast.Expression, ast.Name, ast.Load, ast.Constant, ast.UnaryOp, ast.unaryop, ast.BinOp, ast.operator, ast.Call,
+    )) or isinstance(node, ast.Constant) and type(node.value) not in (int, float) for node in nodes):
+        return None
+    functions = {node.func for node in nodes if isinstance(node, ast.Call)}
+    names = {node.id for node in nodes if isinstance(node, ast.Name) and node not in functions} - {"pi", "E", "I", "oo"}
+    explicit = before or after
+    if explicit is None and len(names) > 1:
+        return None
+    return equation, explicit or next(iter(names), "x")
 
 
 def solve_exact(query: str) -> ToolResult:
@@ -109,13 +128,6 @@ def solve_exact(query: str) -> ToolResult:
             return ToolResult(True, str(res.result), "evaluate", _normalize_expr(expr), res.proof_trace)
 
     return ToolResult(False, "", "none", "")
-
-
-def _guess_symbol(expr: str) -> str:
-    for m in _VAR_RE.finditer(expr):
-        if m.group(1).lower() not in ("e",):
-            return m.group(1)
-    return "x"
 
 
 def tool_augmented_answer(query: str) -> ToolResult | None:
