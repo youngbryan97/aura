@@ -1,0 +1,66 @@
+{
+  "before": {
+    "revision": "4c7a7248a526560ccbc3c0e4bb9e4fdd9a5ad273",
+    "attested": true,
+    "proof_ready": true,
+    "status": "warming",
+    "blockers": []
+  },
+  "after": {
+    "revision": "4c7a7248a526560ccbc3c0e4bb9e4fdd9a5ad273",
+    "attested": true,
+    "proof_ready": true,
+    "status": "warming",
+    "blockers": []
+  },
+  "cases": [
+    {
+      "case": "grounded",
+      "http": 200,
+      "elapsed_s": 0.704,
+      "status": "native_problem_checked",
+      "expected_text": true,
+      "complete": true,
+      "expected_complete": true,
+      "generation": false,
+      "durable": true,
+      "reply_sha256": "b2719b487901a6c3f089d0bc53f28edcaf2f978ef400d7647084b71b6f7cd86a"
+    },
+    {
+      "case": "uncertain",
+      "http": 200,
+      "elapsed_s": 0.31,
+      "status": "native_problem_unresolved",
+      "expected_text": true,
+      "complete": false,
+      "expected_complete": false,
+      "generation": false,
+      "durable": true,
+      "reply_sha256": "6418d82157de7cb28b144c42dded9dfa9c9b325f901eefb918138faf80b45e9c"
+    },
+    {
+      "case": "cost_from_attachment",
+      "http": 200,
+      "elapsed_s": 0.252,
+      "status": "native_problem_checked",
+      "expected_text": true,
+      "complete": true,
+      "expected_complete": true,
+      "generation": false,
+      "durable": true,
+      "reply_sha256": "4a39398ccd4019c7448bb5dc88c97d560c7e78c63cb849bdfee705d042eacea6"
+    },
+    {
+      "case": "ordinary",
+      "http": 200,
+      "elapsed_s": 0.381,
+      "status": "checked_composite_calculation",
+      "expected_text": true,
+      "complete": true,
+      "expected_complete": true,
+      "generation": false,
+      "durable": true,
+      "reply_sha256": "8d99d074da70d24728c850977ac813f1b9a04fae6dc507f6c8d6e73d902837c7"
+    }
+  ]
+}
