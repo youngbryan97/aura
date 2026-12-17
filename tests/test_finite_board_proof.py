@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+
+from core.agency.finite_board_proof import prove_finite_board
+from core.agency.pieces_by_their_kind import (
+    FIRST,
+    SECOND,
+    Family,
+    Kind,
+    Move,
+    Position,
+    Step,
+    moves,
+)
+from tests.fixtures.a_game_of_pieces_to_learn import CHESS
+
+
+def test_history_aware_board_proof_covers_reachable_play_and_rechecks_its_policy():
+    start = Position({(0, 0): (FIRST, "K"), (2, 2): (SECOND, "K")}, FIRST)
+    family = replace(CHESS, rows=3, columns=3, start={}, count_to_draw=4, repeats_to_draw=0)
+    proof = prove_finite_board(family, start)
+    assert proof["status"] == "proved" and proof["root_outcome"][0] == 0
+    assert proof["positions"] > 1
+    legal = set(moves(family, start))
+    assert {Move(**move) for move in proof["policy"]["0"]} == legal
+    certified = proof["history"]["certificate"]
+    replay = prove_finite_board(family, start, certificate=certified)
+    assert replay["history"]["certificate_rechecked"] and replay["policy"] == proof["policy"]
+
+    differently_timed = replace(start, count=3)
+    changed = prove_finite_board(family, differently_timed)
+    assert changed["scope_sha256"] != proof["scope_sha256"]
+    with pytest.raises(ValueError, match="disagrees with the history-aware transition game"):
+        prove_finite_board(family, differently_timed, certificate=certified)
+    short = prove_finite_board(family, start, max_positions=1)
+    assert short["status"] == "unresolved" and short["open_move"] and "policy" not in short
+
+
+def test_board_proof_lifts_an_unmoved_piece_right_and_preserves_end_precedence():
+    runner = Kind("runner", steps=(Step(((1, 0),), may="moves"),
+                                   Step(((1, 0),), rides=2, may="moves", only_unmoved=True)),
+                  cannot_go_back=True, wins_arriving=True)
+    start_cells = {(0, 0): (FIRST, "runner"), (2, 2): (SECOND, "runner")}
+    family = Family("arrival race", 3, 3, {"runner": runner}, start=start_cells)
+    start = family.the_start()
+    proof = prove_finite_board(family, start)
+    assert proof["status"] == "proved" and proof["root_outcome"] == [1, 1]
+    assert [Move(**move) for move in proof["policy"]["0"]] == [Move((0, 0), (2, 0))]
+    released = prove_finite_board(family, replace(start, unmoved=frozenset({(2, 2)})))
+    assert released["root_outcome"] == [-1, 2]
