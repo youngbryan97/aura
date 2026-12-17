@@ -18746,6 +18746,12 @@ async def test_written_equation_in_conversation_keeps_its_full_source_and_leaves
      '"hers":{"process one":{"pending":-1},"process two":{"pending":-2}},'
      '"against":{"unchanged":{},"add one":{"pending":1}}}}',
      f"{2 * 10**44 - 3} actions under optimal play", "native_problem_checked"),
+    ('{"schema":"aura.native_problem.v1","backend":"finite product barrier","inputs":'
+     '{"product":{"world":{"start":"ready","states":{"ready":{"observation":"ready",'
+     '"transitions":{"adjust":"ready"}}}},"radices":{"x":1024,"y":1024},'
+     '"shifts":{"ready":{"adjust":{"x":2,"y":1}}},"invariant_moduli":[2]},'
+     '"origin":{"x":0,"y":0},"target_fixed":{"x":1}}}',
+     "the target family is unreachable", "native_problem_checked"),
     ("max x in [0, 19]: x*(19-x)", "exact maximum is 90", "floor_proved"),
 ])
 async def test_owner_can_solve_a_native_problem_from_an_attached_file(tmp_path, monkeypatch, practical, contents, answer, status):
