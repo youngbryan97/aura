@@ -390,9 +390,10 @@ def memory(times: tuple[tuple[float, float], ...]) -> list[Element]:
 
 
 def _code_graph_db() -> Path:
-    from core.introspection.code_graph import CodeGraph
-
-    return Path(CodeGraph().db_path)
+    """Where her code graph keeps what it read of her source: data/code_graph.db under the folder her source is in, where
+    ``CodeGraph`` keeps it when it is given no other (core/introspection/code_graph.py). Nothing of that module is
+    imported here: it would join her largest import cycle by this one edge."""
+    return Path(__file__).resolve().parents[2] / "data" / "code_graph.db"
 
 
 def _module_of(file_path: str) -> str:
@@ -413,30 +414,29 @@ def _imported(target: str, importer: str, modules: Mapping[str, Any]) -> str:
     return parts[0]
 
 
-_SOURCE_READ: dict[tuple[str, float, tuple[tuple[float, float], ...]], list[Element]] = {}
+#: What was read of her code graph: its file and when it was changed, the times not to be read, the elements read, and
+#: each file it read with when that was changed as it read it.
+_SOURCE_READ: dict[tuple[str, float, tuple[tuple[float, float], ...]],
+                   tuple[list[Element], list[tuple[str, float]]]] = {}
 #: The program building her code graph again, where one was started and may still run.
 _BUILDING: dict[str, Any] = {}
 
 
-def _source_changed_since(root: Path, built: float) -> bool:
-    """Whether any Python file under ``root`` that her code graph reads was changed after ``built``."""
-    from core.introspection.code_graph import _DEFAULT_EXCLUDED_PARTS
-
-    for folder, folders, files in os.walk(root):
-        folders[:] = [name for name in folders if name not in _DEFAULT_EXCLUDED_PARTS]
-        for name in files:
-            if name.endswith(".py"):
-                try:
-                    if os.stat(os.path.join(folder, name)).st_mtime > built:
-                        return True
-                except OSError:
-                    continue
+def _behind(root: Path, files: Iterable[tuple[str, float]]) -> bool:
+    """Whether a file her code graph read has been changed, or is gone, since it read it. A file it has never read is
+    found by the next building of it that any change starts."""
+    for file_path, at in files:
+        try:
+            if os.stat(root / file_path).st_mtime > at:
+                return True
+        except OSError:
+            return True
     return False
 
 
-def _build_again_where_behind(path: Path) -> None:
-    """Start her code graph's building again, as a program of its own at the lowest priority, where her source has
-    changed since it was last built and no build is running. The graph read now is the one built last."""
+def _build_again(path: Path) -> None:
+    """Start her code graph's building again, as a program of its own at the lowest priority, where none is running. It
+    reads again only the files changed since it last read them. The graph read meanwhile is the one built last."""
     import subprocess
 
     from core.governance_context import GovernanceViolation, local_internal_governed_scope
@@ -446,9 +446,6 @@ def _build_again_where_behind(path: Path) -> None:
     if running is not None and running.poll() is None:
         return
     root = path.parent.parent
-    built = path.stat().st_mtime if path.exists() else 0.0
-    if not _source_changed_since(root, built):
-        return
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, (str(root), os.environ.get("PYTHONPATH", ""))))}
     command = [sys.executable, "-m", "core.introspection.code_graph", "--root", str(root)]
     try:
@@ -464,30 +461,34 @@ def _build_again_where_behind(path: Path) -> None:
 
 def source(times: tuple[tuple[float, float], ...]) -> list[Element]:
     """Her own source: each module of hers with what it imports, read off her code graph
-    (core/introspection/code_graph.py) as it was last built. A module changed in a time not to be read is not read."""
+    (core/introspection/code_graph.py) as it was last built. A module changed in a time not to be read is not read.
+    Where a file the graph read has changed since, it is built again in a program of its own."""
     path = _code_graph_db()
-    _build_again_where_behind(path)
     if not path.exists():
+        _build_again(path)
         return []
     key = (str(path), path.stat().st_mtime, times)
-    if key in _SOURCE_READ:
-        return _SOURCE_READ[key]
-    with closing(_read_only(path)) as conn:
-        files = conn.execute("SELECT file_path, last_modified FROM file_index").fetchall()
-        imports = conn.execute("SELECT source_file, target_name FROM relationships WHERE rel_type = 'imports'").fetchall()
-    modules = {_module_of(file_path): (str(file_path), float(at)) for file_path, at in files
-               if at is not None and _readable(times, at)}
-    links: dict[str, set[Link]] = defaultdict(set)
-    for file_path, target in imports:
-        importer = _module_of(file_path)
-        if importer in modules and target:
-            to = _imported(str(target), importer, modules)
-            if to != importer:
-                links[importer].add(("imports", to))
-    read = [Element("source", module, "module", frozenset(held), ("code_graph", *modules[module]))
-            for module, held in links.items()]
-    _SOURCE_READ.clear()
-    _SOURCE_READ[key] = read
+    if key not in _SOURCE_READ:
+        with closing(_read_only(path)) as conn:
+            files = [(str(f), float(at)) for f, at in conn.execute("SELECT file_path, last_modified FROM file_index")
+                     if at is not None]
+            imports = conn.execute(
+                "SELECT source_file, target_name FROM relationships WHERE rel_type = 'imports'").fetchall()
+        modules = {_module_of(file_path): (file_path, at) for file_path, at in files if _readable(times, at)}
+        links: dict[str, set[Link]] = defaultdict(set)
+        for file_path, target in imports:
+            importer = _module_of(file_path)
+            if importer in modules and target:
+                to = _imported(str(target), importer, modules)
+                if to != importer:
+                    links[importer].add(("imports", to))
+        read = [Element("source", module, "module", frozenset(held), ("code_graph", *modules[module]))
+                for module, held in links.items()]
+        _SOURCE_READ.clear()
+        _SOURCE_READ[key] = (read, files)
+    read, files = _SOURCE_READ[key]
+    if _behind(path.parent.parent, files):
+        _build_again(path)
     return read
 
 

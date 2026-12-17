@@ -48,7 +48,7 @@ def graph_of(monkeypatch):
         _tree(root, **kw)
         db = _built(root)
         monkeypatch.setattr(imagining, "_code_graph_db", lambda: db)
-        monkeypatch.setattr(imagining, "_build_again_where_behind", lambda path: None)
+        monkeypatch.setattr(imagining, "_build_again", lambda path: None)
         return db
     return made
 
@@ -78,14 +78,12 @@ def test_a_module_changed_in_a_time_not_to_be_read_is_not_read(tmp_path, graph_o
     assert ("imports", "pkg") in read["pkg.a"].links and ("imports", "pkg.c") not in read["pkg.a"].links
 
 
-def test_her_graph_is_built_again_where_her_source_has_changed_and_not_while_it_is_being_built(tmp_path, monkeypatch):
-    _tree(tmp_path)
-    db = _built(tmp_path)
+def _builder(monkeypatch, root):
     started: list[list[str]] = []
 
     class Building:
         def __init__(self, args, **kw):
-            assert kw["source"] == "what_she_imagines.code_graph" and kw["cwd"] == tmp_path
+            assert kw["source"] == "what_she_imagines.code_graph" and kw["cwd"] == root
             started.append(list(args))
             self.done = None
 
@@ -97,16 +95,46 @@ def test_her_graph_is_built_again_where_her_source_has_changed_and_not_while_it_
     monkeypatch.setattr(subprocess_gateway, "get_subprocess_gateway", lambda: type("Gateway", (), {
         "spawn": staticmethod(lambda args, **kw: Building(args, **kw))})())
     monkeypatch.setattr(imagining, "_BUILDING", {})
-    os.utime(db, (6_000.0, 6_000.0))
-    imagining._build_again_where_behind(db)
-    assert started == []
+    monkeypatch.setattr(imagining, "_SOURCE_READ", {})
+    return started
+
+
+def test_her_graph_is_built_again_where_a_file_it_read_has_changed_and_not_while_it_is_being_built(tmp_path,
+                                                                                                    monkeypatch):
+    _tree(tmp_path)
+    db = _built(tmp_path)
+    monkeypatch.setattr(imagining, "_code_graph_db", lambda: db)
+    started = _builder(monkeypatch, tmp_path)
+    assert imagining.source(()) and started == []
     os.utime(tmp_path / "pkg" / "b.py", (7_000.0, 7_000.0))
-    imagining._build_again_where_behind(db)
-    imagining._build_again_where_behind(db)
+    imagining.source(())
+    imagining.source(())
     assert started == [[sys.executable, "-m", "core.introspection.code_graph", "--root", str(tmp_path)]]
     imagining._BUILDING[str(db)].done = 0
-    imagining._build_again_where_behind(db)
+    imagining.source(())
     assert len(started) == 2
+    # A file it read that is gone is a change too.
+    imagining._BUILDING[str(db)].done = 0
+    os.utime(tmp_path / "pkg" / "b.py", (5_000.0, 5_000.0))
+    (tmp_path / "pkg" / "c.py").unlink()
+    imagining.source(())
+    assert len(started) == 3
+
+
+def test_where_no_graph_has_been_built_one_is_begun_and_nothing_is_read(tmp_path, monkeypatch):
+    db = tmp_path / "data" / "code_graph.db"
+    monkeypatch.setattr(imagining, "_code_graph_db", lambda: db)
+    started = _builder(monkeypatch, tmp_path)
+    assert imagining.source(()) == []
+    assert started == [[sys.executable, "-m", "core.introspection.code_graph", "--root", str(tmp_path)]]
+
+
+def test_her_graph_is_where_its_builder_keeps_it_without_her_imagination_importing_it():
+    import inspect
+
+    assert imagining._code_graph_db() == Path(CodeGraph().db_path)
+    assert "core.introspection" not in "".join(
+        line for line in inspect.getsource(imagining).splitlines() if line.lstrip().startswith(("import", "from")))
 
 
 def test_the_graph_is_built_by_a_program_of_its_own(tmp_path):

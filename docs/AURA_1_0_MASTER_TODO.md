@@ -10856,7 +10856,7 @@ needs her 27B free (her app down, or her app's own influence trials).
   - 16 December, late. Her own source is a part she imagines from: each module of hers with what it imports, read off
     her code graph (`source` in `core/agency/what_she_imagines.py`). The graph had last been built on 18 September. It is
     now built again as a program of its own, at the lowest priority and through the subprocess gateway, whenever a file
-    of hers is newer than it; that took 57 s for 12,637 files. An import relative to its package is now kept by its
+    it read has changed since; that took 57 s for 12,637 files. An import relative to its package is now kept by its
     whole name (`_imported_from` in `core/introspection/code_graph.py`). 12,502 modules are read, with a median of 7
     imports each. Reading every part now takes 2.0 s for 13,933 elements, and imagining from one module took at most
     1.35 s in five. Measured on 600 modules drawn with seed 0, one import hidden from each

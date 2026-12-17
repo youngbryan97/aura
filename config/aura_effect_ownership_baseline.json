@@ -15598,7 +15598,7 @@
       "category": "subprocess_gateway",
       "count": 1,
       "path": "core/agency/what_she_imagines.py",
-      "scope": "<module>._build_again_where_behind"
+      "scope": "<module>._build_again"
     },
     {
       "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().spawn",
@@ -17626,6 +17626,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "2abbfdd37264acdb503acae8717e200aab015055476df40a35e5418c4e234c91",
+  "inventory_sha256": "e3b7c84b4725d3a4db47658ec344e6d629ece961e5d1be326639322635fc47a8",
   "schema_version": 1
 }
