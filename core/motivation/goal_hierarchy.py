@@ -1,7 +1,7 @@
 from core.runtime.errors import record_degradation
 import json
 import logging
-import os
+import math
 import time
 import uuid
 from collections.abc import Callable, Mapping
@@ -19,6 +19,14 @@ _LEGACY_ROOTS = frozenset({
     "Improve Code Quality",
     "Serve the User",
 })
+_GOAL_STATUSES = frozenset({"pending", "active", "completed", "failed", "abandoned"})
+
+
+def _finite(value: object) -> bool:
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 @dataclass
@@ -26,10 +34,29 @@ class Goal:
     id: str
     description: str
     parent_id: Optional[str]
-    status: str  # "pending", "active", "completed", "failed"
+    status: str
     priority: float
     created_at: float
     subgoals: List[str]  # List of IDs
+
+
+def _read_goal(key: str, row: object) -> Goal | None:
+    if not isinstance(row, dict):
+        return None
+    description = row.get("description")
+    parent = row.get("parent_id")
+    status = row.get("status", "pending")
+    priority = row.get("priority", 0.5)
+    created_at = row.get("created_at", time.time())
+    subgoals = row.get("subgoals", [])
+    if (not key or row.get("id") != key or not isinstance(description, str) or not description.strip()
+            or parent is not None and (not isinstance(parent, str) or not parent or parent == key)
+            or not isinstance(status, str) or status not in _GOAL_STATUSES
+            or not _finite(priority) or not _finite(created_at)
+            or not isinstance(subgoals, list) or any(not isinstance(child, str) or not child for child in subgoals)):
+        return None
+    return Goal(key, description, parent, status, priority, created_at, subgoals)
+
 
 class GoalHierarchy:
     """Manages the hierarchy of goals from Abstract Values to Concrete Tasks.
@@ -44,6 +71,8 @@ class GoalHierarchy:
         self.goals: Dict[str, Goal] = {}
         self._persist_path = persist_path or str(config.paths.home_dir / "goals.json")
         self._appraisal_bias = appraisal_bias
+        self._rejected_rows: dict[str, Any] = {}
+        self._unreadable = False
         self._load()
 
     def add_goal(self, description: str, parent_id: Optional[str] = None, priority: float = 0.5) -> str:
@@ -51,6 +80,10 @@ class GoalHierarchy:
         # "Affective state: dread" so, and kept as one it was offered to her as work she owed.
         from core.state.readings_of_her import is_a_reading_of_her
 
+        if not isinstance(description, str) or not description.strip() or not _finite(priority):
+            return ""
+        if parent_id is not None and (not isinstance(parent_id, str) or not parent_id):
+            return ""
         if is_a_reading_of_her(description):
             return ""
         # vZenith: Duplicate Prevention (BUG-052)
@@ -121,6 +154,8 @@ class GoalHierarchy:
             logger.error("GoalHierarchy executive gate failed: %s", exc, exc_info=True)
 
         goal_id = str(uuid.uuid4())[:8]
+        while goal_id in self.goals or goal_id in self._rejected_rows:
+            goal_id = str(uuid.uuid4())[:8]
         goal = Goal(
             id=goal_id,
             description=description,
@@ -164,7 +199,13 @@ class GoalHierarchy:
         # Apply a transient preference by goal identity. Progress and the
         # stored priority remain owned by the goal hierarchy.
         bias = self._appraisal_bias() if self._appraisal_bias is not None else {}
-        return max(pending, key=lambda goal: goal.priority + bias.get(goal.id, 0.0))
+
+        def priority(goal: Goal) -> float:
+            adjustment = bias.get(goal.id, 0.0)
+            weighted = goal.priority + adjustment if _finite(adjustment) else goal.priority
+            return weighted if _finite(weighted) else goal.priority
+
+        return max(pending, key=priority)
 
     def ended(self, goal_id: str, *, came_out: str, by: str = "") -> None:
         """Her goal store holds this goal's words as ended and open nowhere, ``by`` being the goal there that ended it
@@ -247,8 +288,11 @@ class GoalHierarchy:
         from core.governance_context import local_internal_governed_scope
         from core.runtime.file_write_gateway import write_text_behind
 
+        if self._unreadable:
+            logger.warning("Kept in-memory goal changes while the persisted hierarchy needs recovery")
+            return
         try:
-            data = {gid: asdict(goal) for gid, goal in tuple(self.goals.items())}
+            data = {**self._rejected_rows, **{gid: asdict(goal) for gid, goal in tuple(self.goals.items())}}
             # Goal changes can arrive on the presence loop. Authorize the
             # replacement here and leave durable I/O to the deferred writer.
             with local_internal_governed_scope(
@@ -260,22 +304,27 @@ class GoalHierarchy:
             record_degradation("goal_hierarchy", exc)
             logger.error("Failed to save goals: %s", exc)
 
-    def _load(self):
+    def _load(self) -> None:
         try:
-            if os.path.exists(self._persist_path):
-                with open(self._persist_path, "r") as f:
-                    data = json.load(f)
-                for gid, gdata in data.items():
-                    self.goals[gid] = Goal(
-                        id=gdata["id"],
-                        description=gdata["description"],
-                        parent_id=gdata.get("parent_id"),
-                        status=gdata.get("status", "pending"),
-                        priority=gdata.get("priority", 0.5),
-                        created_at=gdata.get("created_at", time.time()),
-                        subgoals=gdata.get("subgoals", []),
-                    )
-                logger.info("Loaded %d goals from disk", len(self.goals))
-        except (OSError, ConnectionError, TimeoutError) as e:
-            record_degradation('goal_hierarchy', e)
-            logger.warning("Failed to load goals: %s", e)
+            with open(self._persist_path, encoding="utf-8") as stream:
+                data = json.load(stream)
+            if not isinstance(data, dict):
+                raise ValueError("the hierarchy must map identities to goal records")
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError, RecursionError) as exc:
+            self._unreadable = True
+            record_degradation("goal_hierarchy", exc, action="preserved the unreadable hierarchy for recovery")
+            return
+        for key, row in data.items():
+            goal = _read_goal(key, row)
+            if goal is None:
+                self._rejected_rows[key] = row
+            else:
+                self.goals[key] = goal
+        if self._rejected_rows:
+            record_degradation(
+                "goal_hierarchy", ValueError(f"{len(self._rejected_rows)} malformed goal records"),
+                action="kept damaged rows on disk and restored valid goals",
+            )
+        logger.info("Loaded %d goals from disk", len(self.goals))

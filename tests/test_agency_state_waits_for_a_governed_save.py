@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import math
 import stat
 import threading
 from pathlib import Path
@@ -51,6 +53,42 @@ def _assert_reloaded(kind, target):
     else:
         preference = restored.recall_item_preference(domain="materials", item_id="cedar")
         assert preference is not None and preference.label == "Cedar" and preference.strength == 0.84
+
+
+def test_goal_reload_keeps_good_rows_executable_and_survives_a_damaged_row(tmp_path):
+    target = tmp_path / "goals.json"
+    target.write_text(json.dumps({
+        "broken": {"id": "broken", "description": "Damaged priority", "priority": math.inf},
+        "inconsistent": {"id": "other", "description": "Mismatched identity", "priority": 1.0},
+        "ready": {"id": "ready", "description": "Continue reading the notebook.", "priority": 0.7},
+        "ended": {"id": "ended", "description": "Already settled", "status": "abandoned", "priority": 1.0},
+        "later": {"id": "later", "description": "Find the other notebook.", "priority": 0.4},
+    }))
+    baseline = target.read_bytes()
+    hierarchy = GoalHierarchy(persist_path=str(target), appraisal_bias=lambda: {"later": math.inf})
+    assert hierarchy.get_next_goal().id == "ready"
+    assert target.read_bytes() == baseline
+    assert hierarchy.add_goal("New work with corrupt priority", priority=math.nan) == ""
+    hierarchy.mark_complete("ready")
+
+    restored = GoalHierarchy(persist_path=str(target))
+    assert restored.goals["ready"].status == "completed"
+    assert restored.goals["ended"].status == "abandoned"
+    assert restored.get_next_goal().id == "later"
+    stored = json.loads(target.read_text())
+    assert stored["broken"]["priority"] == math.inf
+    assert stored["inconsistent"]["id"] == "other"
+
+
+@pytest.mark.parametrize("damaged", [b'{"incomplete":', b'["wrong table shape"]', b"\xff"])
+def test_unreadable_goals_survive_startup_without_an_overwrite(tmp_path, damaged):
+    target = tmp_path / "goals.json"
+    target.write_bytes(damaged)
+    hierarchy = GoalHierarchy(persist_path=str(target))
+    assert hierarchy.get_next_goal() is None
+    _update("goal", hierarchy)
+    assert hierarchy.get_next_goal() is not None
+    assert target.read_bytes() == damaged
 
 
 @pytest.mark.parametrize("kind", ["tension", "choice", "goal", "preference evidence"])
