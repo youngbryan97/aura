@@ -56,6 +56,7 @@ DOES: dict[str, tuple[str, ...]] = {
     "objective": ("core/agency/her_objectives.py", "core/agency/her_inquiries.py", "core/agency/her_goal_at_work.py",
                   "core/understanding/carriers/building.py", _JOINED),
     "make": ("core/understanding/carriers/building.py", "core/making/*.py", "core/making/*.js", _JOINED),
+    "try": ("core/agency/what_she_imagines.py", "core/knowledge/local_corpus.py"),
     "imagine": ("core/understanding/carriers/building.py", "core/making/*.py", "core/making/*.js", "core/agency/*.py"),
     "act": ("core/understanding/carriers/turning_to_herself.py", "core/understanding/steps_of_a_promise.py",
             "core/cognition/invoking_herself.py", _JOINED),

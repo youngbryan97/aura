@@ -491,6 +491,29 @@ class LocalCorpusStore:
             conn.set_progress_handler(None, 0)
             conn.close()
 
+    def holding_every(self, phrases: Sequence[str], *, deadline_s: float = SEARCH_DEADLINE_S) -> int | None:
+        """How many documents hold every one of ``phrases``, each with its words in that order. None where a phrase has
+        no words, the count did not finish in time, or the library cannot be read."""
+        matches = [self._fts_query(phrase, as_written=True) for phrase in phrases]
+        if not matches or not all(matches):
+            return None
+        budget = max(0.01, float(deadline_s))
+        try:
+            conn = self._connect_ro(timeout_s=budget)
+        except sqlite3.DatabaseError:
+            return None
+        expires_at = time.monotonic() + budget
+        conn.set_progress_handler(lambda: 1 if time.monotonic() > expires_at else 0, 2000)
+        try:
+            row = conn.execute("SELECT count(*) FROM docs_fts WHERE docs_fts MATCH ?", (" AND ".join(matches),)).fetchone()
+            return int(row[0]) if row else 0
+        except sqlite3.DatabaseError as exc:
+            logger.debug("a count in the corpus did not finish (%s)", exc)
+            return None
+        finally:
+            conn.set_progress_handler(None, 0)
+            conn.close()
+
     def _search_conn(
         self, conn: sqlite3.Connection, match: str, limit: int,
         *, source: str = "", not_source: str = "", witness_documents: bool = False, opening_chars: int | None = None,

@@ -10838,6 +10838,21 @@ needs her 27B free (her app down, or her app's own influence trials).
     in her worlds it found it 808 times in 1,193 in both, below the 874 and 862 of the most common links. Open: what has
     its shape and the same thing in another part found nothing; her source is not read; an idea is offered only as more
     imagining, not yet as an act that takes it up; it has not run live.
+  - 16 December, night. An idea of hers is now offered as an act that tries it, where the part it is about can try it
+    (`TRIED_IN` in `core/agency/what_she_imagines.py`). Ideas from her knowledge graph are tried in her library on this
+    computer. Each thing an idea joins to the spark is scored by how much more often her library writes of the two
+    together than apart would give (normalised pointwise mutual information). It is ranked against every other thing
+    her graph holds that is not linked to the spark already, for as long as the act takes. Nothing is searched outside
+    this computer and no words are kept. What she foresaw, how far the idea held in what she holds against chance, is
+    kept before the trial and what came of it after, and a way is tried as often as its ideas held in what she holds
+    and were borne out where they were tried. Three measures were set beside each other on half of her graph's links
+    and held out on the other half: normalised PMI ranked a link of hers at 0.663 of the rest (91 of 136 above half),
+    Dice at 0.645 (89) and how often it is written of with the spark against how often at all at 0.642 (84). Tried as
+    the act tries them, her graph's own links came to a mean rank of 0.614 (22 tried), pairs drawn at random 0.489
+    (25), and her ideas 0.511 (40): her library bears out what her graph links, and what she imagines from it no better
+    than chance. Two of the 40 held beyond chance in what she holds, and 21 came out as she foresaw. Her library holds
+    176 of the 225 things her graph links. Open: no part tries an idea about a world, a tool or a feeling yet; an idea
+    offered to be tried has not been chosen live.
 
 ## Live session 2026-09-07: what the runtime showed
 

@@ -288,6 +288,17 @@ def _episodes_db() -> Path:
     return Path(config.paths.home_dir) / "episodic.db"
 
 
+def _a_node_may_be_read(times: tuple[tuple[float, float], ...], created: object, metadata: object) -> bool:
+    """Whether a node of her knowledge graph may be read: every time it keeps, when it was kept and when what it came
+    from was made, must be readable."""
+    try:
+        provenance = (json.loads(str(metadata or "{}")) or {}).get("provenance") or {}
+    except (TypeError, ValueError, AttributeError):
+        return False
+    made = provenance.get("when_created") if isinstance(provenance, dict) else None
+    return _readable(times, created, *([made] if made is not None else []))
+
+
 def knowledge(times: tuple[tuple[float, float], ...]) -> list[Element]:
     """Her knowledge graph: each node with the relations it has, both ways."""
     path = _knowledge_db()
@@ -297,12 +308,7 @@ def knowledge(times: tuple[tuple[float, float], ...]) -> list[Element]:
     links: dict[str, set[Link]] = defaultdict(set)
     with closing(_read_only(path)) as conn:
         for node, kind, created, metadata in conn.execute("SELECT id, type, created_at, metadata FROM knowledge"):
-            try:
-                provenance = (json.loads(metadata or "{}") or {}).get("provenance") or {}
-            except (TypeError, ValueError, AttributeError):
-                continue
-            made = provenance.get("when_created") if isinstance(provenance, dict) else None
-            if _readable(times, created, *([made] if made is not None else [])):
+            if _a_node_may_be_read(times, created, metadata):
                 nodes[str(node)] = (str(kind or ""), float(created or 0.0))
         for a, rel, b, created in conn.execute("SELECT from_id, relation_type, to_id, created_at FROM relationships"):
             a, b = str(a), str(b)
@@ -454,6 +460,10 @@ class Imagined:
     ways: dict[str, list[int]] = field(default_factory=dict)
     ideas: dict[str, dict[str, Any]] = field(default_factory=dict)
     times: int = 0
+    #: Each idea tried in the world: what she foresaw of it, kept before it was tried, and what came of it after.
+    trials: list[dict[str, Any]] = field(default_factory=list)
+    #: Each way: how many of its ideas were borne out where they were tried, of how many were tried.
+    borne: dict[str, list[int]] = field(default_factory=dict)
 
     def strength(self, idea_id: str) -> float:
         """Each time an idea was reached, by any way, counts for less the longer she has imagined since."""
@@ -479,7 +489,9 @@ def load() -> Imagined:
     raw = raw.get("payload", raw) if isinstance(raw, dict) and raw.get("schema_name") == SCHEMA else raw
     try:
         return Imagined(ways={k: [int(v[0]), int(v[1])] for k, v in raw.get("ways", {}).items()},
-                        ideas=dict(raw.get("ideas", {})), times=int(raw.get("times", 0)))
+                        ideas=dict(raw.get("ideas", {})), times=int(raw.get("times", 0)),
+                        trials=list(raw.get("trials", [])),
+                        borne={k: [int(v[0]), int(v[1])] for k, v in raw.get("borne", {}).items()})
     except (AttributeError, TypeError, ValueError, IndexError) as why:
         record_degradation("what_she_imagines", why, severity="warning", action="she imagines as if for the first time")
         return Imagined()
@@ -488,7 +500,8 @@ def load() -> Imagined:
 def keep(imagined: Imagined) -> None:
     from core.runtime.file_write_gateway import get_file_write_gateway
 
-    payload = {"ways": imagined.ways, "ideas": imagined.ideas, "times": imagined.times}
+    payload = {"ways": imagined.ways, "ideas": imagined.ideas, "times": imagined.times, "trials": imagined.trials,
+               "borne": imagined.borne}
     try:
         get_file_write_gateway().write_json(_record_path(), payload, schema_name=SCHEMA, schema_version=1,
                                             require_sync=True, source="what_she_imagines")
@@ -508,8 +521,8 @@ def a_spark(held: Held, rng: random.Random) -> Element | None:
 
 def imagine(held: Held, imagined: Imagined, rng: random.Random, *, spark: Name | None = None,
             room: int) -> list[tuple[Idea, float, float]]:
-    """One time of imagining: each way tried with the chance drawn from how its ideas came out, from one spark. Each
-    idea comes back with how far it holds and what chance would give."""
+    """One time of imagining: each way tried with the chance drawn from how its ideas came out, in what she holds and
+    where they were tried, from one spark. Each idea comes back with how far it holds and what chance would give."""
     start = held.elements.get(spark) if spark is not None else a_spark(held, rng)
     if start is None:
         return []
@@ -517,7 +530,8 @@ def imagine(held: Held, imagined: Imagined, rng: random.Random, *, spark: Name |
     out = []
     for way, make in WAYS.items():
         held_n, tried_n = imagined.ways.get(way, [0, 0])
-        if rng.random() >= rng.betavariate(held_n + 1, tried_n - held_n + 1):
+        borne_n, out_n = imagined.borne.get(way, [0, 0])
+        if rng.random() >= rng.betavariate(held_n + borne_n + 1, tried_n - held_n + out_n - borne_n + 1):
             continue
         idea = make(start, held, rng)
         h, c = (holds(idea, held), chance(idea, held)) if idea is not None else (0.0, 0.0)
@@ -561,11 +575,191 @@ def imagined_once(spark: Name | None = None) -> Any:
                   evidence=tuple(f"{idea.way}:{idea.id}" for idea, _, _ in ideas))
 
 
+# ── trying an idea in the world ────────────────────────────────────────
+
+
+def _knowledge_words(keys: Iterable[str], times: tuple[tuple[float, float], ...]) -> dict[str, str]:
+    """The words her knowledge graph keeps for each of ``keys`` that may be read, by the gate its reader reads by."""
+    wanted = sorted(set(keys))
+    path = _knowledge_db()
+    if not wanted or not path.exists():
+        return {}
+    out: dict[str, str] = {}
+    with closing(_read_only(path)) as conn:
+        for at in range(0, len(wanted), 500):
+            some = wanted[at:at + 500]
+            rows = conn.execute(f"SELECT id, content, created_at, metadata FROM knowledge WHERE id IN "
+                                f"({','.join('?' * len(some))})", some)
+            for node, content, created, metadata in rows:
+                if str(content or "").strip() and _a_node_may_be_read(times, created, metadata):
+                    out[str(node)] = str(content)
+    return out
+
+
+def _library() -> Any:
+    from core.knowledge.local_corpus import get_local_corpus_store
+
+    library = get_local_corpus_store()
+    return library if library.has_documents() else None
+
+
+def _npmi(both: int, one: int, other: int, documents: int) -> float:
+    """How much more often two things are written of together than apart would give, on a scale from -1, never
+    together, through 0, as often as chance, to 1, only ever together: pointwise mutual information over what it is
+    at most (Bouma 2009, "Normalized (pointwise) mutual information in collocation extraction")."""
+    if both <= 0:
+        return -1.0
+    if both >= documents:
+        return 1.0
+    return math.log(both * documents / (one * other)) / -math.log(both / documents)
+
+
+def in_her_library(kept: Mapping[str, Any], times: tuple[tuple[float, float], ...], budget_s: float,
+                   rng: random.Random) -> dict[str, Any]:
+    """How far up what goes with the spark in her library each thing the idea joins to it comes. Each is scored by how
+    much more often her library writes of it with the spark than apart would give (``_npmi``), and ranked against
+    every other thing her knowledge graph holds that is not linked to the spark already, counted in a random order
+    for as long as the act takes: the part of those it scores above, ties counting half. Nothing is searched outside
+    this computer, and no words are kept: only keys and counts.
+
+    Scored on her graph's own links, half of them held out, this ranked a link at 0.663 of the rest where how often
+    it is written of with the spark, against how often it is written of at all, ranked it at 0.642 (16 December 2026)."""
+    library = _library()
+    if library is None:
+        return {"unknown": "her library holds nothing"}
+    spark = str(kept["spark"][1])
+    joined = sorted({str(target) for _rel, target in kept.get("proposes", ())} - {spark})
+    holding = {element.key: element for element in knowledge(times)}
+    linked = {target for _rel, target in holding[spark].links} if spark in holding else set()
+    words = _knowledge_words([spark, *joined, *holding], times)
+    joined = [key for key in joined if key in words]
+    if spark not in words or not joined:
+        return {"unknown": "what the idea joins cannot be read in her knowledge graph"}
+    ends = time.monotonic() + max(0.0, float(budget_s))
+    documents = library.document_count()
+    with_spark = library.holding_every([words[spark]], deadline_s=max(0.0, ends - time.monotonic()))
+    if not with_spark or not documents:
+        return {"unknown": "her library does not hold the spark"}
+
+    def scored(key: str) -> float | None:
+        left = ends - time.monotonic()
+        alone = library.holding_every([words[key]], deadline_s=left) if left > 0 else None
+        if not alone:
+            return None
+        left = ends - time.monotonic()
+        both = library.holding_every([words[spark], words[key]], deadline_s=left) if left > 0 else None
+        return None if both is None else _npmi(both, with_spark, alone, documents)
+
+    ranks: dict[str, float] = {}
+    for key in joined:
+        score = scored(key)
+        if score is not None:
+            ranks[key] = score
+    if not ranks:
+        return {"unknown": "her library does not hold what the idea joins"}
+    others = [key for key in sorted(set(holding) & set(words)) if key != spark and key not in ranks and key not in linked]
+    rng.shuffle(others)
+    against: list[float] = []
+    for key in others:
+        if time.monotonic() >= ends:
+            break
+        score = scored(key)
+        if score is not None:
+            against.append(score)
+    if not against:
+        return {"unknown": "nothing else she holds could be counted against it in time"}
+    rank = {key: (sum(s < score for s in against) + 0.5 * sum(s == score for s in against)) / len(against)
+            for key, score in ranks.items()}
+    mean = sum(rank.values()) / len(rank)
+    return {"rank": mean, "borne out": mean > 0.5, "each": rank, "against": len(against)}
+
+
+def can_be_tried_in_her_library(kept: Mapping[str, Any], times: tuple[tuple[float, float], ...]) -> bool:
+    """Whether her library is there and the spark and something the idea joins to it can be read."""
+    spark = str(kept["spark"][1])
+    joined = {str(target) for _rel, target in kept.get("proposes", ())} - {spark}
+    if not joined or _library() is None:
+        return False
+    words = _knowledge_words([spark, *joined], times)
+    return spark in words and any(key in words for key in joined)
+
+
+@dataclass(frozen=True)
+class Trying:
+    """How a part of her tries an idea about one of its own things: whether it can, and the trial."""
+
+    can: Callable[[Mapping[str, Any], tuple[tuple[float, float], ...]], bool]
+    run: Callable[[Mapping[str, Any], tuple[tuple[float, float], ...], float, random.Random], dict[str, Any]]
+
+
+#: Each part of her that can try an idea about one of its own things. An idea from a part not here is offered only as
+#: more imagining.
+TRIED_IN: dict[str, Trying] = {"knowledge": Trying(can_be_tried_in_her_library, in_her_library)}
+
+
+def as_foreseen(imagined: Imagined) -> tuple[int, int]:
+    """Of the ideas tried, how many came out as she foresaw: borne out where they held beyond chance in what she
+    holds, and not where they did not."""
+    came = [t for t in imagined.trials if isinstance(t.get("came"), dict) and "borne out" in t["came"]]
+    return sum(bool(t["came"]["borne out"]) == bool(t["foresaw"]["beyond chance"]) for t in came), len(came)
+
+
+def tried_once(idea_id: str, budget_s: float) -> Any:
+    """Try an idea of hers where the part it is about can. What she foresaw of it is kept before anything is tried,
+    and what came of it after. Blocks; run it in a thread."""
+    from core.agency.what_she_does_next import CameOf
+    from core.runtime.what_is_not_to_be_read import CannotTellError
+
+    began = time.monotonic()
+    imagined = load()
+    kept = imagined.ideas.get(idea_id)
+    if kept is None:
+        return CameOf(put_down=True, what="the idea faded before it was tried", seconds=time.monotonic() - began)
+    try_it = TRIED_IN.get(str(kept["spark"][0]))
+    if try_it is None:
+        return CameOf(put_down=True, what=f"nothing in her {kept['spark'][0]} can try it", seconds=0.0)
+    try:
+        times = _times()
+    except CannotTellError as why:
+        record_degradation("what_she_imagines", why, severity="warning", action="the idea was not tried")
+        return CameOf(what="what is not to be read could not be told", seconds=time.monotonic() - began)
+    holds_, chance_ = float(kept.get("holds", 0.0)), float(kept.get("chance", 0.0))
+    trial: dict[str, Any] = {"idea": idea_id, "spark": list(kept["spark"]), "ways": list(kept.get("ways", [])),
+                             "proposes": [list(link) for link in kept.get("proposes", [])], "at": time.time(),
+                             "foresaw": {"holds": holds_, "chance": chance_, "beyond chance": holds_ > chance_}}
+    imagined.trials.append(trial)
+    keep(imagined)
+    try:
+        came = try_it.run(kept, times, budget_s, random.Random())
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, RuntimeError) as why:
+        # Only what kind of failure it was is kept: what it says may hold what was being counted.
+        record_degradation("what_she_imagines", why, action="the idea was tried and nothing came of it")
+        came = {"unknown": type(why).__name__}
+    imagined = load()
+    for kept_trial in reversed(imagined.trials):
+        if kept_trial.get("idea") == idea_id and kept_trial.get("at") == trial["at"]:
+            kept_trial["came"], kept_trial["seconds"] = came, time.monotonic() - began
+            break
+    if "borne out" in came:
+        for way in trial["ways"]:
+            borne_n, out_n = imagined.borne.get(way, [0, 0])
+            imagined.borne[way] = [borne_n + int(came["borne out"]), out_n + 1]
+    keep(imagined)
+    if "rank" not in came:
+        return CameOf(what=str(came.get("unknown", "")), seconds=time.monotonic() - began)
+    return CameOf(got=float(came["rank"]), seconds=time.monotonic() - began,
+                  what=f"tried against {came['against']} other things she holds; it came above "
+                       f"{came['rank']:.0%} of them, {'as' if came['borne out'] == trial['foresaw']['beyond chance'] else 'not as'} "
+                       f"she foresaw", evidence=(f"tried:{idea_id}",))
+
+
 def ideas_to_take_up() -> list[Any]:
     """Imagining offered beside everything else she could do: once from wherever she starts, and once more from each
-    idea that has stuck, strongest first. No threshold makes either an act."""
+    idea that has stuck, strongest first; and each of those tried, where the part it is about can try it. No
+    threshold makes any of them an act."""
     from core.agency.what_she_could_do import GOING_ON_S, OF_A_SORT, _asking
     from core.agency.what_she_does_next import Option
+    from core.runtime.what_is_not_to_be_read import CannotTellError
 
     imagined = load()
     tried = sum(t for _, t in imagined.ways.values())
@@ -575,6 +769,11 @@ def ideas_to_take_up() -> list[Any]:
     async def once(spark: Name | None = None) -> Any:
         return await asyncio.to_thread(imagined_once, spark)
 
+    try:
+        times: tuple[tuple[float, float], ...] | None = _times()
+    except CannotTellError:
+        times = None
+    agreed, tried_out = as_foreseen(imagined)
     out = [Option("imagine:from what she holds", "imagine", "imagine from what she holds",
                   "she holds things that can be put together in ways that differ in kind",
                   known={"tried": tried / (tried + 2.0), "held": (held + 1.0) / (tried + 2.0)},
@@ -589,4 +788,21 @@ def ideas_to_take_up() -> list[Any]:
                               kept.get("holds", 0.0) > kept.get("chance", 0.0)), "strength": strength / (strength + 1.0)},
                           drives={"curiosity": curiosity}, cost_s=GOING_ON_S / OF_A_SORT,
                           does=lambda spark=spark: once(spark)))
+        # The idea tried, where the part it is about can try it.
+        trying = TRIED_IN.get(spark[0])
+        try:
+            triable = trying is not None and times is not None and trying.can(kept, times)
+        except (OSError, sqlite3.Error, ValueError, TypeError, KeyError) as why:
+            record_degradation("what_she_imagines", why, action="an idea of hers was not offered to be tried")
+            triable = False
+        if triable:
+            borne_n, out_n = (sum(imagined.borne.get(way, [0, 0])[i] for way in kept.get("ways", [])) for i in (0, 1))
+            out.append(Option(f"try:{idea_id}", "try", f"try her idea about {spark[1]} in her {spark[0]}",
+                              f"an idea of hers from {spark[0]} that her {spark[0]} can try",
+                              known={"holds": float(kept.get("holds", 0.0)), "beyond chance": float(
+                                  kept.get("holds", 0.0) > kept.get("chance", 0.0)),
+                                  "borne out before": (borne_n + 1.0) / (out_n + 2.0),
+                                  "as foreseen": (agreed + 1.0) / (tried_out + 2.0)},
+                              drives={"curiosity": curiosity}, cost_s=GOING_ON_S / OF_A_SORT,
+                              does=lambda idea_id=idea_id: asyncio.to_thread(tried_once, idea_id, GOING_ON_S / OF_A_SORT)))
     return out
