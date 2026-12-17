@@ -78,6 +78,7 @@ class FiniteProductGame(BaseModel):
     relation_guards: dict[str, dict[str, Annotated[list[RelationGuard], Field(max_length=16)]]] = Field(
         default_factory=dict, max_length=1024,
     )
+    observables: dict[str, LinearObservation] = Field(default_factory=dict, max_length=16)
     base_certificate: dict[str, Any] | None = None
     defend: Literal["hers", "against"] | None = None
     program: FiniteActionProgram | None = None
@@ -246,7 +247,7 @@ def _guarded_projection(
 
 def _linear_projection(
     spec: FiniteProductGame, axes: tuple[str, ...], effects: _ActionEffects, state: str, coordinates: tuple[int, ...],
-) -> tuple[FiniteObservationWorld, _ActionEffects, dict[str, str], dict[str, int], str]:
+) -> tuple[FiniteObservationWorld, _ActionEffects, dict[str, str], dict[str, int], str, dict[str, Any]]:
     """Close the subgroup of observable linear forms under transition pullback.
 
     The dual subgroup determines equality of observations. Its size is the
@@ -264,6 +265,7 @@ def _linear_projection(
         *(guard.modulus for actions in spec.linear_guards.values() for guards in actions.values() for guard in guards),
         *(obs.modulus for actions in spec.relation_guards.values() for guards in actions.values()
           for guard in guards for obs in guard.observations),
+        *(observation.modulus for observation in spec.observables.values()),
     )
     zero = (0,) * len(axes)
     groups = {name: {zero} for name in effects}
@@ -294,9 +296,16 @@ def _linear_projection(
         scale = common // observation.modulus
         form = tuple(observation.terms.get(axis, 0) * scale % common for axis in axes)
         if any(coefficient * radix % common for coefficient, radix in zip(form, radices, strict=True)):
-            raise ValueError("a linear guard must preserve each source axis period")
+            raise ValueError("a linear observation must preserve each source axis period")
         add_form(name, form)
         return form, scale
+
+    observed_forms: dict[str, tuple[tuple[int, ...], int]] = {}
+    for label, observation in sorted(spec.observables.items()):
+        if not label or len(label) > 128:
+            raise ValueError("each collective observation needs a bounded identity")
+        for name in sorted(effects):
+            observed_forms[label] = register(name, observation)
 
     conditions = defaultdict(list)
     for name in sorted(spec.guards.keys() | spec.linear_guards.keys() | spec.relation_guards.keys()):
@@ -390,7 +399,36 @@ def _linear_projection(
     base_names = {index: name for index, (name, _) in witnesses.items()}
     local = projected[state, key(state, coordinates)]
     world = FiniteObservationWorld(states=state_rows, start=projected[spec.world.start, key(spec.world.start, zero)])
-    return world, projected_effects, base_names, {name: len(group) for name, group in groups.items()}, local
+    sizes = {name: len(group) for name, group in groups.items()}
+    width = math.prod(radices)
+    checked = {}
+    if observed_forms:
+        transitions = {
+            index: {action: target for action, (target, _) in actions.items()}
+            for index, actions in projected_effects.items()
+        }
+        for label, (form, scale) in observed_forms.items():
+            values = {index: observes(form, point) // scale for index, (_, point) in witnesses.items()}
+            populations: dict[int, int] = defaultdict(int)
+            for index, value in values.items():
+                populations[value] += width // sizes[base_names[index]]
+            witness = next(
+                ((index, action, target) for index, actions in transitions.items() for action, target in actions.items()
+                 if values[index] != values[target]), None,
+            )
+            observation = {
+                "modulus": spec.observables[label].modulus, "residue": values[local], "conserved": witness is None,
+                "populations": {str(value): str(count) for value, count in sorted(populations.items())},
+            }
+            if witness is not None:
+                index, action, target = witness
+                observation["counterexample"] = {
+                    "before_state": base_names[index], "after_state": base_names[target], "action": action,
+                    "coordinates": dict(zip(axes, map(str, witnesses[index][1]), strict=True)),
+                    "before_residue": values[index], "after_residue": values[target],
+                }
+            checked[label] = observation
+    return world, projected_effects, base_names, sizes, local, checked
 
 
 def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
@@ -409,7 +447,7 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
         raise ValueError("supply one address or ordinal")
 
     definition = spec.model_dump(mode="json", exclude={"ordinal", "address", "program", "base_certificate", "defend"})
-    for key in ("permutations", "signs", "guard_moduli", "guards", "linear_terms", "linear_guards", "relation_guards"):
+    for key in ("permutations", "signs", "guard_moduli", "guards", "linear_terms", "linear_guards", "relation_guards", "observables"):
         if not definition[key]:
             definition.pop(key)
     scope = canonical_request_hash(definition)
@@ -446,8 +484,10 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
     projection_widths = dict.fromkeys(states, width)
     coordinates = tuple(decoded[axis] for axis in axes)
     moduli = ()
-    if spec.linear_guards or spec.relation_guards:
-        world, effects, base_names, sizes, local = _linear_projection(spec, axes, effects, state, coordinates)
+    collective = {}
+    linear = bool(spec.linear_guards or spec.relation_guards or spec.observables)
+    if linear:
+        world, effects, base_names, sizes, local, collective = _linear_projection(spec, axes, effects, state, coordinates)
         projection_widths = {name: width // size for name, size in sizes.items()}
     elif spec.guards or spec.guard_moduli:
         world, effects, projected, base_names, moduli_by_state = _guarded_projection(spec, axes, effects)
@@ -487,8 +527,10 @@ def solve_finite_product(spec: FiniteProductGame) -> dict[str, Any]:
     }
     if moduli:
         result["projection_moduli"] = dict(zip(axes, moduli, strict=True))
-    if spec.linear_guards or spec.relation_guards:
+    if linear:
         result["projection_classes_per_base_state"] = sizes
+    if collective:
+        result["collective_observations"] = collective
     if spec.defend is not None:
         from core.cognition.finite_nonloss import FiniteNonLoss, prove_finite_nonloss
 

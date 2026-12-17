@@ -1457,6 +1457,39 @@ def test_correlated_congruences_match_all_positions_in_the_expanded_game():
             assert seen["optimal_actions"] == ["advance" if waits else "release"]
 
 
+def test_collective_modular_observations_preserve_or_refute_across_a_large_product():
+    from core.cognition.finite_product_game import FiniteProductGame, solve_finite_product
+
+    radix = 2**32
+    names = [f"part_{i:02d}" for i in range(16)]
+    first, second, *rest = names
+    raw = {
+        "world": {"start": "running", "states": {
+            "running": {"observation": "running", "transitions": {"paired change": "running", "other pair": "running"}},
+        }},
+        "radices": dict.fromkeys(names, radix),
+        "shifts": {"running": {"paired change": {first: 1, second: 1}, "other pair": {rest[-1]: 1, rest[-2]: 1}}},
+        "observables": {
+            "collective parity": {"terms": dict.fromkeys(names, 1), "modulus": 2},
+            "local parity": {"terms": {first: 1}, "modulus": 2},
+        },
+    }
+    result = solve_finite_product(FiniteProductGame.model_validate(raw))
+    collective = result["collective_observations"]["collective parity"]
+    assert result["examined_base_states"] == 4
+    assert collective["conserved"] and collective["residue"] == 0
+    assert collective["populations"] == dict.fromkeys(("0", "1"), str(radix**len(names) // 2))
+    local = result["collective_observations"]["local parity"]
+    assert not local["conserved"] and local["counterexample"]["action"] == "paired change"
+    raw["shifts"]["running"]["paired change"].pop(second)
+    result = solve_finite_product(FiniteProductGame.model_validate(raw))
+    witness = result["collective_observations"]["collective parity"]["counterexample"]
+    point = {name: int(value) for name, value in witness["coordinates"].items()}
+    assert sum(point.values()) % 2 == witness["before_residue"]
+    point[first] = (point[first] + 1) % radix
+    assert sum(point.values()) % 2 == witness["after_residue"] != witness["before_residue"]
+
+
 @pytest.mark.asyncio
 async def test_counterexamples_refine_terminal_and_successor_classes_before_proving():
     from core.cognition.finite_state_abstraction import (

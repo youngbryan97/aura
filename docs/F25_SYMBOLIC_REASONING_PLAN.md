@@ -45,6 +45,13 @@ to its on/off value. It extracts the exact additive interaction terms,
 checks a proposed partition against crossing terms, and computes the
 effect of removing selected components. A 48-component test recovers
 its two active groups and agrees with expansion of all active settings.
+Finite product transitions also support exact modular observations of a
+whole configuration. The solver pulls each observation back through the
+declared actions and checks whether the resulting residue changes. A
+16-axis regression counts all four classes of two parity observations
+over \(2^{512}\) configurations. A two-coordinate change preserves joint
+parity while changing a local observation. A change to one coordinate
+produces a concrete counterexample to joint conservation.
 The same signed products now support existential projection. The calculation counts predecessors by retained assignment and thresholds at one, so a reset cannot count a successor twice or discard it while another predecessor survives. It matched exhaustive projection and transition on 350 generated cases. A typed chat request can specify an affine transition and an observation of the resulting state. Its sealed receipt gives the remaining symbolic support, or reports an incompatible observation or exhausted budget.
 The offline binder can condition those worlds on observed input values and check an effect against the
 remaining correlated inputs, including observations from fields the effect program does not itself read.

@@ -737,6 +737,13 @@ def _finite_product_game(given: Mapping[str, Any]) -> _EngineAnswer:
             method += f" The composed program reaches address {program['address']['numerator']}/{program['address']['denominator']}."
         else:
             method += " The composed program meets an unavailable action from this address."
+    for name, observation in receipt.get("collective_observations", {}).items():
+        label = json.dumps(name)
+        if observation["conserved"]:
+            method += f" Every legal action preserves {label} at its current residue {observation['residue']}."
+        else:
+            action = json.dumps(observation["counterexample"]["action"])
+            method += f" The checked counterexample changes {label} by taking {action}."
     return asked, f"exact outcomes across {receipt['represented_positions']} positions", (
         f"I solved {receipt['examined_base_states']} states in the projected game."
         " Each projected state preserves the available choices and successors for all the positions it represents."
