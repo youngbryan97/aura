@@ -3892,7 +3892,16 @@ move generator on the stated rectangle, excluding moves outside it.
 On a 6×6 board the same material finished in 115.587 seconds using
 629 MB peak process RSS. The checker verified all 26,251,752 legal
 placements and 270,892,096 moves, plus the capture subsidiaries. It found
-zero missing or wrong edges.
+zero missing or wrong edges. The longest forced mate in either direction
+took 44 plies on 5×5 and 58 on 6×6. A deliberately changed rook-table
+entry produced a failed recurrence check. The first 7×7 run reached its
+600-second solver budget in 601.514 seconds at 2.89 GB peak RSS. It
+produced no verified result for the requested material class.
+The compiled solver now restores royal locations and position hashes
+while installing occupied cells, and reuses that same list to generate
+legal moves. In an interleaved repeat of the 5×5 solve, the two earlier
+build runs took 16.153 and 13.867 seconds. The two revised build runs took
+9.749 and 9.171 seconds. All four value arrays were byte-identical.
 
 Run the checker as `check_board_family SYZYGY_DIR WIDTH HEIGHT MATERIAL ARRAY ...`
 with one material and array pair for the main class and for each class in

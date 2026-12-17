@@ -224,9 +224,23 @@
       }
     ],
     "distance_review_seconds": 3.66,
+    "outcome_partition": {
+      "black_forces_win": 464,
+      "draw": 409520,
+      "longest_forced_mate_plies": 44,
+      "white_forces_win": 2766612
+    },
     "peak_rss_bytes": 149258240,
     "scope": "5x5 board, castling and en passant cleared, initial clock zero and empty history",
     "wall_s": 11.132
+  },
+  "five_piece_seven_by_seven_incomplete": {
+    "complete": false,
+    "material": "KRRvKN",
+    "peak_rss_bytes": 2891759616,
+    "solver_seconds": 600,
+    "verified_positions": 0,
+    "wall_s": 601.514
   },
   "five_piece_six_by_six": {
     "arrays": [
@@ -313,6 +327,12 @@
       }
     ],
     "distance_review_seconds": 21.49,
+    "outcome_partition": {
+      "black_forces_win": 840,
+      "draw": 3189372,
+      "longest_forced_mate_plies": 58,
+      "white_forces_win": 23061540
+    },
     "peak_rss_bytes": 628899840,
     "scope": "6x6 board, castling and en passant cleared, initial clock zero and empty history",
     "wall_s": 115.587
@@ -330,6 +350,39 @@
     "package": "chess 1.11.2"
   },
   "interpreter": "CPython 3.12 arm64 macOS",
+  "negative_control": {
+    "board": "5x5",
+    "distance_violations": 1,
+    "exit_status": 1,
+    "material": "KRvK",
+    "modified_ordinal": 55
+  },
+  "occupied_cells_reuse": {
+    "board": "5x5",
+    "material": "KRRvKN",
+    "run_sequence": [
+      {
+        "seconds": 16.153,
+        "sha256": "2f2303704b5da8c656b1f1ae3fd7aa18c2aad42a911210bce705bf05f04e2836",
+        "wheel": "scoped"
+      },
+      {
+        "seconds": 9.749,
+        "sha256": "2f2303704b5da8c656b1f1ae3fd7aa18c2aad42a911210bce705bf05f04e2836",
+        "wheel": "occupied"
+      },
+      {
+        "seconds": 9.171,
+        "sha256": "2f2303704b5da8c656b1f1ae3fd7aa18c2aad42a911210bce705bf05f04e2836",
+        "wheel": "occupied"
+      },
+      {
+        "seconds": 13.867,
+        "sha256": "2f2303704b5da8c656b1f1ae3fd7aa18c2aad42a911210bce705bf05f04e2836",
+        "wheel": "scoped"
+      }
+    ]
+  },
   "runs": {
     "candidate": [
       {
