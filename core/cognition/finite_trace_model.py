@@ -62,6 +62,7 @@ class FiniteTraceSpec(BaseModel):
     observations: list[TransitionObservation] = Field(max_length=4096)
     action_inventories: list[ActionInventoryObservation] = Field(default_factory=list, max_length=4096)
     action_candidates: list[str] | None = Field(default=None, max_length=32)
+    action_hints: dict[str, list[str]] = Field(default_factory=dict, max_length=FINITE_STATE_LIMIT)
     unavailable_actions: list[ActionRejectionObservation] = Field(default_factory=list, max_length=4096)
     coverage: Literal["inventory", "reachable"] = "inventory"
     prior_certificate: dict[str, Any] | None = None
@@ -90,35 +91,40 @@ def _next_observation(
 ) -> dict[str, Any] | None:
     """Find the nearest open choice along transitions with a single observed successor."""
     route: dict[str, tuple[str, str] | None] = {start: None}
+
+    def describe(state: str, kind: str, action: str | None = None) -> dict[str, Any]:
+        path = []
+        cursor = state
+        while (preceding := route[cursor]) is not None:
+            before, step = preceding
+            path.append({"before": before, "action": step, "after": cursor})
+            cursor = before
+        gap: dict[str, Any] = {"state": state, "path": list(reversed(path)), "kind": kind}
+        if action is not None:
+            gap["action"] = action
+        return gap
+
     pending = deque([start])
+    unclosed_inventory = None
     while pending:
         state = pending.popleft()
-        action = None
         kind = inventory_gaps.get(state)
-        if kind == "observe_actions" and state in untested:
-            action, kind = min(untested[state]), "probe_action"
-        elif kind is None:
-            for option in sorted(choices[state]):
-                outcomes = successors.get((state, option), set())
-                if len(outcomes) != 1:
-                    action, kind = option, "reconcile" if outcomes else "observe"
-                    break
-                following = next(iter(outcomes))
-                if following not in route:
-                    route[following] = (state, option)
-                    pending.append(following)
-        if kind is not None:
-            path = []
-            cursor = state
-            while (preceding := route[cursor]) is not None:
-                before, step = preceding
-                path.append({"before": before, "action": step, "after": cursor})
-                cursor = before
-            gap: dict[str, Any] = {"state": state, "path": list(reversed(path)), "kind": kind}
-            if action is not None:
-                gap["action"] = action
-            return gap
-    return None
+        if kind == "observe_actions":
+            if state in untested:
+                return describe(state, "probe_action", min(untested[state]))
+            if unclosed_inventory is None:
+                unclosed_inventory = describe(state, kind)
+        elif kind is not None:
+            return describe(state, kind)
+        for option in sorted(choices[state]):
+            outcomes = successors.get((state, option), set())
+            if len(outcomes) != 1:
+                return describe(state, "reconcile" if outcomes else "observe", option)
+            following = next(iter(outcomes))
+            if following not in route:
+                route[following] = (state, option)
+                pending.append(following)
+    return unclosed_inventory
 
 
 def _action_set(actions: list[str]) -> frozenset[str]:
@@ -133,6 +139,7 @@ def _action_evidence(
     inventories: dict[str, set[frozenset[str]]], tried: Mapping[str, set[str]],
 ) -> tuple[dict[str, str], dict[str, dict[str, Any]], dict[str, frozenset[str]]]:
     candidates = _action_set(spec.action_candidates) if spec.action_candidates is not None else None
+    hints = {name: _action_set(actions) for name, actions in spec.action_hints.items()}
     unavailable: dict[str, set[str]] = {}
     for row in spec.unavailable_actions:
         unavailable.setdefault(row.state, set()).add(row.action)
@@ -161,8 +168,9 @@ def _action_evidence(
                 readings.add(frozenset(accepted))
             else:
                 gaps[name] = "observe_actions"
-                if remaining:
-                    untested[name] = remaining
+                probes = remaining if remaining is not None else hints.get(name, frozenset()) - accepted - rejected
+                if probes:
+                    untested[name] = probes
     return gaps, disagreements, untested
 
 
@@ -174,6 +182,8 @@ def learn_finite_trace(spec: FiniteTraceSpec) -> dict[str, Any]:
         hidden_fields.add("action_inventories")
     if spec.action_candidates is None:
         hidden_fields.add("action_candidates")
+    if not spec.action_hints:
+        hidden_fields.add("action_hints")
     if not spec.unavailable_actions:
         hidden_fields.add("unavailable_actions")
     if spec.coverage == "inventory":
@@ -182,6 +192,8 @@ def learn_finite_trace(spec: FiniteTraceSpec) -> dict[str, Any]:
     spec = FiniteTraceSpec.model_validate(body)
     state_ids = {spec.start, *spec.states, *(reading.state for reading in spec.action_inventories),
                  *(reading.state for reading in spec.unavailable_actions)}
+    if not spec.action_hints.keys() <= spec.states.keys():
+        raise ValueError("action hints must belong to observed states")
     for trial in spec.observations:
         state_ids.update((trial.before, trial.after))
     if len(state_ids) > FINITE_STATE_LIMIT:

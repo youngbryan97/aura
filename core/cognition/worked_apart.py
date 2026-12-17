@@ -810,7 +810,13 @@ def _finite_trace_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
         _, answer, method, _ = _finite_abstraction_result(result["model"]["abstraction"], asked, show_certificate=False)
     else:
         answer = "model unresolved"
-        method = f"Acquisition stopped with {result['termination'].replace('_', ' ')}."
+        if result["termination"] == "control_inventory_needed":
+            path = result["next_observation"]["path"]
+            route = " → ".join(json.dumps(step["action"]) for step in path)
+            location = f"after {route}" if route else "at the starting state"
+            method = f"A complete reading of the available controls is still needed {location}."
+        else:
+            method = f"Acquisition stopped with {result['termination'].replace('_', ' ')}."
     source = (
         " using action histories and the controls each visit exposed"
         if result.get("state_representation") == "public_action_history" else ""

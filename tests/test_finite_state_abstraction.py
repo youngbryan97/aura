@@ -956,6 +956,57 @@ async def test_acquisition_can_finish_a_goal_before_a_cyclic_world_is_exhausted(
     assert not uncontrolled.complete and "replayed_success" not in receipt
 
 
+def test_public_acquisition_can_follow_unverified_control_hints_without_closing_the_inventory():
+    from core.cognition.finite_trace_acquisition import PublicTraceRead, acquire_public_history
+    from core.cognition.finite_trace_model import StateObservation
+
+    landing = StateObservation(observation="workstation")
+    open_panel = StateObservation(observation="settings panel")
+    exported = StateObservation(observation="artifact present", terminal=1)
+
+    def read(steps):
+        if not steps:
+            return PublicTraceRead((landing,), ("advanced menu", "open settings"))
+        if steps == ("advanced menu",):
+            return PublicTraceRead((landing,), rejected_action="advanced menu")
+        if steps == ("open settings",):
+            return PublicTraceRead((landing, open_panel), ("export",))
+        assert steps == ("open settings", "export")
+        return PublicTraceRead((landing, open_panel, exported))
+
+    result = acquire_public_history(read, observation_budget=8, transition_budget=8, history_depth=2, stop_at_success=True)
+    assert result["status"] == "proved" and result["termination"] == "success_repeated"
+    assert result["replayed_success"]["actions"] == ["open settings", "export"]
+    assert result["model"]["status"] == "unresolved" and "abstraction" not in result["model"]
+    assert result["trace"]["action_candidates"] is None
+    assert [row["action"] for row in result["trace"]["unavailable_actions"]] == ["advanced menu"]
+
+    full = acquire_public_history(read, observation_budget=8, transition_budget=8, history_depth=2)
+    assert full["termination"] == "control_inventory_needed"
+    assert full["next_observation"]["path"] == []
+    assert len(full["trace"]["observations"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_native_public_acquisition_distinguishes_a_route_from_complete_controls():
+    from core.cognition.native_problem import work_out_native_problem
+
+    request = {"schema": "aura.native_problem.v1", "backend": "finite trace acquisition",
+               "inputs": {
+                   "world": {"start": "bench", "states": {
+                       "bench": {"observation": "tray", "transitions": {"slide": "latch"}},
+                       "latch": {"observation": "fitting", "transitions": {"lock": "done"}},
+                       "done": {"observation": "fitting locked", "terminal": 1},
+                   }},
+                   "history_depth": 2, "reveal_action_inventories": False, "stop_at_success": True,
+               }}
+    answer = await work_out_native_problem(json.dumps(request), within_s=8)
+    assert answer is not None and answer.complete
+    evidence = answer.receipt["worker_evidence"]
+    assert evidence["replayed_success"]["actions"] == ["slide", "lock"]
+    assert evidence["model"]["status"] == "unresolved"
+
+
 def test_public_acquisition_retains_the_readings_that_break_a_history_model():
     from core.cognition.finite_trace_acquisition import acquire_public_history
     from core.cognition.finite_trace_model import StateObservation

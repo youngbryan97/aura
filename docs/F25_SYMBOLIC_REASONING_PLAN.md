@@ -3786,6 +3786,16 @@ leaves the available set. The native per-move decision still uses current
 forecasts and action authority. Retained prose cannot restore an executable
 strategy on a fresh pursuit.
 
+A resettable observation port can also report a partial set of visible
+controls and explicitly reject a proposed action. Aura tests the local
+candidates, follows measured transitions and can replay a successful
+route even when the complete vocabulary is unknown. The route receipt
+and the unresolved model remain distinct. Tests cover a rejected control,
+a second control discovered at a later state, and a goal reached twice.
+A separate native-ingress test exercises the same path in a simulator.
+A live instrument still needs an independently scoped observation and
+action adapter.
+
 ### Verified outcome classes and endgame scaling
 
 An address recovers a state within the domain it describes. An outcome
