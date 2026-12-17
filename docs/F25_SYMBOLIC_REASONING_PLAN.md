@@ -3994,6 +3994,35 @@ all 149,948,736 placements, exactly \(2\binom{64}{6}\), from a raw address
 space of 137,438,953,472 slots. This benchmark exercises addressing and
 terminal classification. Its rules admit zero moves.
 
+On 16 December the six-piece run completed the full 8×8 king-and-four-queens
+against king placement class. It listed 2,352,867,384 legal states under
+its model, closed every outgoing transition and retained a 1,405,769,400-byte
+indexed proof. It took 436.263 seconds and peaked at 1.57 GB of process
+RSS. Four capture dependencies were read from checksummed disk pages.
+Independent Syzygy comparison agreed at all 14,273 legal sampled positions.
+Independent move generation and distance recurrence agreed across the
+48,549 outgoing edges in its separate subset of that sample. The fresh
+gameplay loader reopened the file, admitted it to the board search and
+matched a further 490 legal sampled positions. That process peaked at
+52.35 MB. See the [receipts](evidence/F25_ENDGAME_LADDER_2026-12-16.json).
+
+The desktop's saved board record held fourteen older proofs, one
+two-piece and thirteen three-piece. None matched the current learned
+rules at the time of the read. The large tables still belong to the
+checked reference rules. Progressive practice starts from small material,
+advances from completed tiers and prioritizes positions observed in play
+or retained as search gaps. An exhausted attempt leaves a class open
+and allows other candidates to proceed.
+
+For symbolic state spaces, guarded affine transitions can test a joint
+relationship between several relative coordinates. Pullback under each move
+retains exactly the observations needed to decide those guards. In the
+obstruction test only eighteen states represent all three position layers
+with coordinates as large as \(4\cdot 2^{180}\). The result agrees with an
+exhaustive small board. Counterexample-guided outcome refinement also
+checks a supplied partition, splits it on terminal, owner or successor
+differences, and records the open witness if it stops before closure.
+
 Forward search now returns the starting move selected by proof replay.
 A candidate whose replay exhausts its budget exposes no verified move.
 A search disproof without checked terminal evidence stays open.

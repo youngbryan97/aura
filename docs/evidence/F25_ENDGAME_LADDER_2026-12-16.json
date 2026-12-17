@@ -1082,6 +1082,86 @@
     "scope": "6x6 board, castling and en passant cleared, initial clock zero and empty history",
     "wall_s": 115.587
   },
+  "four_queens_against_king_indexed": {
+    "capture_tables": [
+      {
+        "event": "paged_capture",
+        "material": "KQQQvK",
+        "pages": 16384,
+        "sha256": "4ac1f6e71f796b98b20046be4a4b113a79e469027ddd89730875c99c5d2c95d2"
+      },
+      {
+        "event": "paged_capture",
+        "material": "KQQvK",
+        "pages": 256,
+        "sha256": "23139c4616c8e7b89b352e39b13ddc820972645200d4254e260ae9b87978801d"
+      },
+      {
+        "event": "paged_capture",
+        "material": "KQvK",
+        "pages": 4,
+        "sha256": "48d20a050bb8dede5f1a4c4d360c21bd9110969f8b9ae225e604416e464fea46"
+      },
+      {
+        "event": "paged_capture",
+        "material": "KvK",
+        "pages": 1,
+        "sha256": "4fe7b59af6de3b665b67788cc2f99892ab827efae3a467342b3bb4e3bc8e5bfe"
+      }
+    ],
+    "checkpoint": {
+      "body_sha256": "26096acee55b1e5b5e58675448d9c24e5b175a108b5fca821a9171a21ea60dff",
+      "event": "checkpoint",
+      "stored_bytes": 1405769400
+    },
+    "desktop_persistence": {
+      "as_of_local_date": "2026-12-16",
+      "large_reference_imported": false,
+      "matching_current_learned_rule_digests": 0,
+      "record": "En Croissant board of pieces",
+      "retained": {
+        "2": 1,
+        "3": 13
+      }
+    },
+    "disk_gameplay_revision": "15b4471ec",
+    "gameplay_reopen": [
+      {
+        "event": "reopened_and_admitted",
+        "rss": 40091648,
+        "seconds": 0.8876294586807489,
+        "stored_bytes": 1405769400
+      },
+      {
+        "cases": 490,
+        "event": "gameplay_lookup",
+        "rss": 52346880,
+        "seconds": 1.1597705418244004,
+        "wrong": 0
+      }
+    ],
+    "independent_sample": {
+      "compared": 14273,
+      "event": "independent_sample",
+      "legal": 14273,
+      "recurrence_edges": 48549,
+      "recurrence_wrong": 0,
+      "seed": 773501,
+      "wrong": 0
+    },
+    "independent_wdl_reference": "https://tablebase.lichess.ovh/tables/standard/6-wdl/KQQQQvK.rtbw",
+    "scope": "8x8 placement game, four queens and king versus king, either side to move, transient rights and draw history cleared",
+    "solve": {
+      "complete": true,
+      "event": "solver_exit",
+      "listed": 2352867384,
+      "missing": 0,
+      "passes": 7,
+      "peak_rss_bytes": 1566900224,
+      "seconds": 436.263
+    },
+    "solver_revision": "8acb4c9e1f4fdc1c7d54bf6a64c993b141688867"
+  },
   "independent_reference": {
     "files_sha256": {
       "KBNvK.rtbw": "76958da65bc243f2f0a16ceb83f1c00cbc4fb6d6e2f43d052c2f9d65bf16fee8",
