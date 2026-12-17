@@ -838,6 +838,8 @@ def _finite_trace_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
         method = f"The route {route} reached the goal in two reset trials." if route else "The starting point was the goal in two reset visits."
         if result["model"]["status"] != "proved":
             method += " The rest of the world model remains open."
+        if visits := result.get("control_visits"):
+            method += f" I used {visits} separate control readings to find actions the ordinary observations did not expose."
         return asked, "a replayed route to the goal", method, result
     if result["status"] == "proved":
         _, answer, method, _ = _finite_abstraction_result(result["model"]["abstraction"], asked, show_certificate=False)

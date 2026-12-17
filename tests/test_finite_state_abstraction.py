@@ -1045,6 +1045,34 @@ async def test_native_public_acquisition_distinguishes_a_route_from_complete_con
     assert evidence["model"]["status"] == "unresolved"
 
 
+@pytest.mark.asyncio
+async def test_native_acquisition_recruits_independent_control_reads_at_an_observation_gap():
+    from core.cognition.native_problem import work_out_native_problem
+
+    request = {"schema": "aura.native_problem.v1", "backend": "finite trace acquisition",
+               "inputs": {
+                   "world": {"start": "bench", "states": {
+                       "bench": {"observation": "tray", "transitions": {"slide": "latch"}},
+                       "latch": {"observation": "fitting", "transitions": {"lock": "done"}},
+                       "done": {"observation": "fitting locked", "terminal": 1},
+                   }},
+                   "history_depth": 2, "reveal_action_inventories": False, "stop_at_success": True,
+                   "separate_control_reads": True, "transition_budget": 6,
+               }}
+    answer = await work_out_native_problem(json.dumps(request), within_s=8)
+    assert answer is not None and answer.complete
+    evidence = answer.receipt["worker_evidence"]
+    assert evidence["replayed_success"]["actions"] == ["slide", "lock"]
+    assert evidence["control_visits"] == 2 and evidence["transitions_requested"] == 6
+    assert evidence["model"]["status"] == "unresolved" and "abstraction" not in evidence["model"]
+
+    request["inputs"]["transition_budget"] = 5
+    limited = await work_out_native_problem(json.dumps(request), within_s=8)
+    assert limited is not None and not limited.complete
+    assert limited.receipt["worker_evidence"]["termination"] == "success_replay_budget"
+
+
+
 def test_public_acquisition_retains_the_readings_that_break_a_history_model():
     from core.cognition.finite_trace_acquisition import acquire_public_history
     from core.cognition.finite_trace_model import StateObservation

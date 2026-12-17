@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -26,6 +27,7 @@ class FiniteTraceAcquisitionSpec(BaseModel):
 
     world: FiniteObservationWorld
     reveal_action_inventories: bool = True
+    separate_control_reads: bool = False
     history_depth: int | None = Field(default=None, ge=0, le=32)
     stop_at_success: bool = False
     observation_budget: int = Field(default=32, ge=1, le=128)
@@ -65,6 +67,7 @@ def acquire_finite_trace(
     observation_budget: int,
     transition_budget: int,
     action_candidates: list[str] | None = None,
+    discover_controls: Callable[[tuple[str, ...]], TraceVisit] | None = None,
     history_depth: int | None = None,
     stop_at_success: bool = False,
 ) -> dict[str, Any]:
@@ -79,11 +82,12 @@ def acquire_finite_trace(
                            action_candidates=action_candidates)
     cost = 0
     count = 0
+    inspected_controls: set[str] = set()
     reason = "observation_budget"
     stopped_read = None
     reached = None
     for _ in range(observation_budget):
-        model = learn_finite_trace(spec)
+        model = learn_finite_trace(spec, inspected_controls=inspected_controls)
         if model["status"] == "proved":
             reason = "verified"
             break
@@ -91,7 +95,9 @@ def acquire_finite_trace(
         if gap is None or gap["kind"] in {"reconcile", "reconcile_actions"}:
             reason = "conflicting_or_unreachable_observations"
             break
-        if gap["kind"] == "observe_actions":
+        inspect_controls = gap["kind"] == "observe_actions"
+        reader = discover_controls if inspect_controls else visit
+        if reader is None or inspect_controls and gap["state"] in inspected_controls:
             reason = "control_inventory_needed"
             break
         route = tuple(edge["action"] for edge in gap["path"])
@@ -104,9 +110,11 @@ def acquire_finite_trace(
             reason = "transition_budget"
             break
         count += 1
+        if inspect_controls:
+            inspected_controls.add(gap["state"])
         cost += len(steps)
         try:
-            reading = visit(steps)
+            reading = reader(steps)
         except TraceReadStopped as stop:
             reason, stopped_read = str(stop), stop.evidence
             break
@@ -173,7 +181,7 @@ def acquire_finite_trace(
             reached = {"actions": list(steps), "terminal_observation": reading.reading.observation, "reset_visits": 2}
             reason = "success_repeated"
             break
-    model = learn_finite_trace(spec)
+    model = learn_finite_trace(spec, inspected_controls=inspected_controls)
     if reason == "observation_budget" and model["status"] == "proved":
         reason = "verified"
     body = {
@@ -184,6 +192,8 @@ def acquire_finite_trace(
         "observation_budget": observation_budget, "transition_budget": transition_budget,
         "trace": spec.model_dump(mode="json", exclude=set() if spec.action_hints else {"action_hints"}), "model": model,
     }
+    if discover_controls is not None:
+        body["control_visits"] = len(inspected_controls)
     if reached is not None:
         body["replayed_success"] = reached
     elif model["status"] == "unresolved" and (gap := model.get("next_observation")) is not None:
@@ -196,6 +206,8 @@ def acquire_finite_trace(
 def explore_finite_snapshot(spec: FiniteTraceAcquisitionSpec) -> dict[str, Any]:
     """Expose a static simulator through observations rather than its transition table."""
     states = spec.world.checked()
+    if spec.separate_control_reads and (spec.reveal_action_inventories or spec.history_depth is None):
+        raise ValueError("separate control reads require hidden inventories and a declared public history limit")
     if spec.stop_at_success and spec.history_depth is None:
         raise ValueError("replaying a successful route requires a declared public history limit")
     if spec.history_depth is not None:
@@ -236,15 +248,20 @@ def explore_finite_snapshot(spec: FiniteTraceAcquisitionSpec) -> dict[str, Any]:
 def acquire_public_history(
     read: Callable[[tuple[str, ...]], tuple[StateObservation, ...] | PublicTraceRead],
     *, observation_budget: int, transition_budget: int, history_depth: int, stop_at_success: bool = False,
+    read_controls: Callable[[tuple[str, ...]], PublicTraceRead] | None = None,
 ) -> dict[str, Any]:
-    """Construct states from observable action histories within a reset episode."""
+    """Construct states from observable action histories within a reset episode.
+
+    A separate read can supply newly observed control candidates at a typed
+    inventory gap. Its suggestions have to survive actual action trials.
+    """
     histories: dict[tuple[str, ...], StateObservation] = {}
 
     def name(path: tuple[str, ...]) -> str:
         return canonical_request_hash(path)
 
-    def visit(steps: tuple[str, ...]) -> TraceVisit:
-        observed = read(steps)
+    def visit(steps: tuple[str, ...], *, controls: bool = False) -> TraceVisit:
+        observed = read_controls(steps) if controls and read_controls is not None else read(steps)
         if not isinstance(observed, PublicTraceRead):
             observed = PublicTraceRead(observed)
         readings = observed.readings
@@ -274,7 +291,8 @@ def acquire_public_history(
 
     result = acquire_finite_trace(name(()), visit, observation_budget=observation_budget,
                                   transition_budget=transition_budget, history_depth=history_depth,
-                                  stop_at_success=stop_at_success)
+                                  stop_at_success=stop_at_success,
+                                  discover_controls=partial(visit, controls=True) if read_controls is not None else None)
     body = {key: value for key, value in result.items() if key != "receipt_sha256"}
     body.update(state_representation="public_action_history", history_depth=history_depth,
                 histories={name(path): list(path) for path in histories})
@@ -284,7 +302,7 @@ def acquire_public_history(
 def _explore_public_snapshot(
     spec: FiniteTraceAcquisitionSpec, states: dict[str, FiniteStateObservation],
 ) -> dict[str, Any]:
-    def read(steps: tuple[str, ...]) -> PublicTraceRead:
+    def read(steps: tuple[str, ...], *, controls: bool = False) -> PublicTraceRead:
         state = spec.world.start
         seen = []
         rejected = None
@@ -298,10 +316,13 @@ def _explore_public_snapshot(
                 rejected = step
                 break
             state = following
-        hints = () if spec.reveal_action_inventories else tuple(sorted(row.transitions))
+        hints = tuple(sorted(row.transitions)) if not spec.reveal_action_inventories and (
+            controls or not spec.separate_control_reads
+        ) else ()
         return PublicTraceRead(tuple(seen), hints, rejected)
 
     assert spec.history_depth is not None
     return acquire_public_history(read, observation_budget=spec.observation_budget,
                                   transition_budget=spec.transition_budget, history_depth=spec.history_depth,
-                                  stop_at_success=spec.stop_at_success)
+                                  stop_at_success=spec.stop_at_success,
+                                  read_controls=partial(read, controls=True) if spec.separate_control_reads else None)

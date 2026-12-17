@@ -87,7 +87,7 @@ def _reachable_states(
 
 def _next_observation(
     start: str, choices: Mapping[str, set[str]], successors: Mapping[tuple[str, str], set[str]],
-    inventory_gaps: Mapping[str, str], untested: Mapping[str, frozenset[str]],
+    inventory_gaps: Mapping[str, str], untested: Mapping[str, frozenset[str]], inspected_controls: Collection[str],
 ) -> dict[str, Any] | None:
     """Find the nearest open choice along transitions with a single observed successor."""
     route: dict[str, tuple[str, str] | None] = {start: None}
@@ -106,13 +106,17 @@ def _next_observation(
 
     pending = deque([start])
     unclosed_inventory = None
+    inspected_inventory = None
     while pending:
         state = pending.popleft()
         kind = inventory_gaps.get(state)
         if kind == "observe_actions":
             if state in untested:
                 return describe(state, "probe_action", min(untested[state]))
-            if unclosed_inventory is None:
+            if state in inspected_controls:
+                if inspected_inventory is None:
+                    inspected_inventory = describe(state, kind)
+            elif unclosed_inventory is None:
                 unclosed_inventory = describe(state, kind)
         elif kind is not None:
             return describe(state, kind)
@@ -124,7 +128,7 @@ def _next_observation(
             if following not in route:
                 route[following] = (state, option)
                 pending.append(following)
-    return unclosed_inventory
+    return unclosed_inventory or inspected_inventory
 
 
 def _action_set(actions: list[str]) -> frozenset[str]:
@@ -174,7 +178,7 @@ def _action_evidence(
     return gaps, disagreements, untested
 
 
-def learn_finite_trace(spec: FiniteTraceSpec) -> dict[str, Any]:
+def learn_finite_trace(spec: FiniteTraceSpec, *, inspected_controls: Collection[str] = ()) -> dict[str, Any]:
     """Compile a model when every choice in the requested scope has one observed successor."""
     retained = spec.prior_certificate
     hidden_fields = {"show_certificate", "prior_certificate"}
@@ -251,7 +255,7 @@ def learn_finite_trace(spec: FiniteTraceSpec) -> dict[str, Any]:
         if undescribed:
             result["missing_state_observations"] = sorted(undescribed)
         gaps = {**inventory_gaps, **dict.fromkeys(undescribed, "observe_state")}
-        if (next_observation := _next_observation(spec.start, choices, seen, gaps, untested)) is not None:
+        if (next_observation := _next_observation(spec.start, choices, seen, gaps, untested, inspected_controls)) is not None:
             result["next_observation"] = next_observation
     else:
         graph = {name: {**spec.states[name].model_dump(exclude={"legal_actions"}), "transitions": {}}
