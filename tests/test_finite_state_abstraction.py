@@ -1495,6 +1495,57 @@ async def test_counterexamples_refine_terminal_and_successor_classes_before_prov
         assert result.receipt["worker_evidence"] == (exact if complete else short)
 
 
+@pytest.mark.asyncio
+async def test_feature_ablation_proves_the_smallest_sufficient_projection():
+    from core.cognition.finite_state_abstraction import (
+        FiniteOutcomeRefinement,
+        recheck_finite_outcomes,
+        refine_finite_outcomes,
+    )
+    from core.cognition.native_problem import work_out_native_problem
+
+    spec = FiniteOutcomeRefinement.model_validate({
+        "world": {"start": "crossing", "states": {
+            "crossing": {"observation": "street", "transitions": {"walk": "won"}},
+            "platform": {"observation": "station", "transitions": {"board": "won"}},
+            "blocked": {"observation": "street", "transitions": {"wait": "lost"}},
+            "fork": {"observation": "street", "transitions": {"left": "won", "right": "lost"}},
+            "stalled": {"observation": "street"},
+            "won": {"observation": "arrived", "terminal": 1},
+            "lost": {"observation": "missed", "terminal": -1},
+        }},
+        "features": {
+            "crossing": {"direction": "east", "surface": "solid", "colour": "green"},
+            "platform": {"direction": "east", "surface": "solid", "colour": "gray"},
+            "blocked": {"direction": "east", "surface": "soft", "colour": "gray"},
+            "fork": {"direction": "west", "surface": "solid", "colour": "gray"},
+            "stalled": {"direction": "west", "surface": "soft", "colour": "green"},
+            "won": {"direction": "", "surface": "", "colour": ""},
+            "lost": {"direction": "", "surface": "", "colour": ""},
+        },
+    })
+    proof = refine_finite_outcomes(spec)
+    assert proof["status"] == "proved" and proof["kept_features"] == ["direction", "surface"]
+    assert [row["kept_features"] for row in proof["counterexamples"]] == [
+        [], ["colour"], ["direction"], ["surface"], ["colour", "direction"], ["colour", "surface"],
+    ]
+    certificate = proof["certificate"]
+    assert recheck_finite_outcomes(spec.world, certificate)
+    assert certificate["class_by_state"]["crossing"] == certificate["class_by_state"]["platform"]
+    assert certificate["optimal_actions_by_state"]["crossing"] == ["walk"]
+    assert certificate["optimal_actions_by_state"]["platform"] == ["board"]
+    short = refine_finite_outcomes(spec.model_copy(update={"max_feature_trials": 2}))
+    assert short["status"] == "unresolved" and short["next_subset"] == ["direction"]
+    assert "certificate" not in short
+
+    result = await work_out_native_problem(
+        json.dumps({"schema": "aura.native_problem.v1", "backend": "finite outcome refinement",
+                    "inputs": spec.model_dump(mode="json")}),
+        within_s=5,
+    )
+    assert result is not None and result.complete and result.receipt["worker_evidence"] == proof
+
+
 def test_relative_obstruction_preserves_exact_legal_choices_under_joint_translations():
     from itertools import product
 

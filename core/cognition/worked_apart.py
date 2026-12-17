@@ -1110,6 +1110,15 @@ def _finite_outcome_refinement(given: Mapping[str, Any]) -> _EngineAnswer:
     spec = FiniteOutcomeRefinement.model_validate({key: value for key, value in given.items() if key != "within_s"})
     asked = "test and refine the proposed outcome classes"
     result = refine_finite_outcomes(spec)
+    if spec.features is not None:
+        asked = "find the smallest sufficient set of declared features"
+        if result["status"] != "proved":
+            return asked, "feature ablation unresolved", result["reason"].capitalize() + ".", result
+        proof = result["certificate"]
+        return asked, f"{len(result['kept_features'])} retained features", (
+            f"The checked representation preserves outcomes and legal optimal actions across "
+            f"{proof['states']} observed states in {proof['classes']} classes."
+        ), result
     if result["status"] == "proved":
         proof = result["certificate"]
         return asked, f"{proof['classes']} independently checkable classes", (

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from collections.abc import Mapping
-from typing import Any, Literal
+from itertools import combinations
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -398,34 +399,81 @@ class FiniteOutcomeRefinement(BaseModel):
     world: FiniteObservationWorld
     candidate_classes: dict[str, str] = Field(default_factory=dict, max_length=FINITE_STATE_LIMIT)
     max_rounds: int = Field(default=FINITE_STATE_LIMIT, ge=0, le=FINITE_STATE_LIMIT)
+    features: dict[str, Annotated[dict[str, Annotated[str, Field(max_length=128)]], Field(max_length=12)]] | None = Field(
+        default=None, max_length=FINITE_STATE_LIMIT,
+    )
+    max_feature_trials: int = Field(default=128, ge=1, le=256)
+
+
+def _outcome_disagreement(observed: dict[str, tuple], classes: dict[str, int]) -> dict[str, Any] | None:
+    prior = {}
+    for name, signature in observed.items():
+        group = classes[name]
+        anchor, first = prior.setdefault(group, (name, signature))
+        if first != signature:
+            reason = next(field for field, old, new in zip(
+                ("owner", "terminal", "successors"), first, signature, strict=True,
+            ) if old != new)
+            owner, terminal, successors = first
+            other_owner, other_terminal, other_successors = signature
+            return {"class": group, "first": anchor, "second": name, "difference": reason,
+                    "first_observation": [owner, terminal, list(successors)],
+                    "second_observation": [other_owner, other_terminal, list(other_successors)]}
+    return None
 
 
 def _outcome_split(
     states: dict[str, FiniteStateObservation], classes: dict[str, int],
 ) -> tuple[dict[str, int], dict[str, Any] | None]:
     observed = {name: _outcome_signature(row, classes) for name, row in states.items()}
-    prior = {}
-    witness = None
-    for name in states:
-        group = classes[name]
-        anchor, first = prior.setdefault(group, (name, observed[name]))
-        if witness is None and first != observed[name]:
-            reason = next(field for field, old, new in zip(
-                ("owner", "terminal", "successors"), first, observed[name], strict=True,
-            ) if old != new)
-            owner, terminal, successors = first
-            other_owner, other_terminal, other_successors = observed[name]
-            witness = {"class": group, "first": anchor, "second": name, "difference": reason,
-                       "first_observation": [owner, terminal, list(successors)],
-                       "second_observation": [other_owner, other_terminal, list(other_successors)]}
     refined = _group({name: (classes[name], *seen) for name, seen in observed.items()})
-    return refined, witness
+    return refined, _outcome_disagreement(observed, classes)
+
+
+def _ablate_finite_outcomes(
+    world: FiniteObservationWorld, states: dict[str, FiniteStateObservation], features: dict[str, dict[str, str]],
+    *, max_trials: int,
+) -> dict[str, Any]:
+    """Seek a smallest sufficient subset without assuming ablations are monotone."""
+    if features.keys() != states.keys():
+        raise ValueError("feature observations must cover the whole supplied world")
+    names = sorted(features[world.start])
+    if any(not name or len(name) > 128 for name in names) or any(
+        sorted(row) != names for row in features.values()
+    ):
+        raise ValueError("each state must supply the same bounded feature names")
+    witnesses: list[dict[str, Any]] = []
+    body = {"schema": "aura.finite_outcome_ablation.v1", "feature_names": names,
+            "world_sha256": canonical_request_hash(world.model_dump(mode="json")),
+            "feature_sha256": canonical_request_hash(features), "counterexamples": witnesses}
+    for size in range(len(names) + 1):
+        for subset in combinations(names, size):
+            if len(witnesses) >= max_trials:
+                return {**body, "status": "unresolved", "reason": "feature trial budget exhausted",
+                        "next_subset": list(subset)}
+            classes = _group({
+                name: (row.owner, row.terminal, *(features[name][key] for key in subset))
+                for name, row in states.items()
+            })
+            observed = {name: _outcome_signature(row, classes) for name, row in states.items()}
+            witness = _outcome_disagreement(observed, classes)
+            if witness is not None:
+                witnesses.append({"kept_features": list(subset), **witness})
+                continue
+            certificate = _solve_outcome_partition(world, states, classes)
+            body.update(status="proved", kept_features=list(subset), certificate=certificate)
+            return {**body, "receipt_sha256": canonical_request_hash(body)}
+    return {**body, "status": "unresolved", "reason": "no tested feature subset preserved the outcome transitions"}
 
 
 def refine_finite_outcomes(spec: FiniteOutcomeRefinement) -> dict[str, Any]:
     """Check or split a coarse proposal and keep counterexamples to earlier versions."""
     world = FiniteObservationWorld.model_validate(spec.world.model_dump(mode="json"))
     states = dict(sorted(world.checked().items()))
+    if spec.features is not None:
+        if spec.candidate_classes:
+            raise ValueError("supply either observed features or candidate classes")
+        return _ablate_finite_outcomes(world, states, spec.features, max_trials=spec.max_feature_trials)
     if spec.candidate_classes and spec.candidate_classes.keys() != states.keys():
         raise ValueError("a proposed class must cover each observed state")
     if any(not label or len(label) > 128 for label in spec.candidate_classes.values()):

@@ -4142,6 +4142,12 @@ position keys, carries real moves through the history solver, and returns
 the covered actions in board coordinates. It leaves a concrete open move
 when the position budget is exhausted.
 
+The finite outcome worker can test subsets of supplied observed features
+in increasing cardinality. It keeps counterexamples to rejected
+projections and checks successor classes before solving a candidate.
+The proof recovers legal actions in the original states. The minimum
+applies to the supplied features and complete finite transition model.
+
 The distinct-placement worker can count orbits under supplied slot
 permutations. It checks preservation of an ordered anchor relation before
 counting fixed placements by cycle length. The six-piece example with three
