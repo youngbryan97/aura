@@ -1174,6 +1174,25 @@ def _finite_consequence_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
     ), result
 
 
+def _ranked_threshold_game(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.ranked_threshold_game import RankedThresholdGame, solve_ranked_threshold_game
+
+    asked = "solve the alternating game with the declared linear stopping condition"
+    try:
+        spec = RankedThresholdGame.model_validate({key: value for key, value in given.items() if key != "within_s"})
+        result = solve_ranked_threshold_game(spec)
+    except ValueError as exc:
+        return asked, "ranked game unresolved", str(exc), {"status": "unresolved"}
+    distance = result["distance"]
+    answer = "the opponent can keep the target out of reach" if distance is None else f"{distance} actions under optimal play"
+    change = -int(result["rank_decrease_per_round"])
+    return asked, answer, (
+        f"The starting amount above the threshold is {result['initial_rank']}. "
+        f"The signed change over one full round of optimal play is {change}. "
+        "I checked for the first crossing after either player's action."
+    ), result
+
+
 _EngineAnswer = tuple[str, str, str] | tuple[str, str, str, dict[str, Any]]
 ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "mathematics": _mathematics, "inequalities": _inequalities, "logic": _logic, "together": _together,
@@ -1186,6 +1205,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "finite state abstraction": _finite_state_abstraction,
     "finite outcome refinement": _finite_outcome_refinement,
     "finite consequence transfer": _finite_consequence_transfer,
+    "ranked threshold game": _ranked_threshold_game,
     "distinct placements": _distinct_placements,
     "finite history game": _finite_history_game,
     "finite non-loss": _finite_nonloss,

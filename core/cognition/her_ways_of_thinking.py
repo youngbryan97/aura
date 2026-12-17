@@ -56,6 +56,7 @@ from core.cognition.lattice_paths import LatticePathSpec
 from core.cognition.lattice_tiles import LatticeTilesSpec
 from core.cognition.observed_dynamics import MotionInvestigation
 from core.cognition.plot_integer_function import IntegerFunctionPlot
+from core.cognition.ranked_threshold_game import RankedThresholdGame
 from core.cognition.stochastic_choice_acquisition import StochasticChoiceWorld
 from core.cognition.strict_comparisons import StrictComparisonProblem
 from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
@@ -476,6 +477,12 @@ async def finite_history_game(concern: Concern) -> Worked | DeferredWork | None:
             "checks that a legal strategy avoids defeat against every response in a supplied finite game")
 async def finite_nonloss(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite non-loss", FiniteNonLoss, concern)
+
+
+@_exact_way("ranked threshold game", RankedThresholdGame, "solving alternating progress toward a linear target",
+            "derives an exact optimal stopping time from globally legal shifts and a linear stopping condition")
+async def ranked_threshold_game(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("ranked threshold game", RankedThresholdGame, concern)
 
 
 @_exact_way("distinct placements", DistinctPlacementInput, "addressing collision-free placements",

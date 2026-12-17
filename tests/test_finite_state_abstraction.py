@@ -1694,6 +1694,68 @@ def test_outcome_refinement_revisits_choices_that_reach_both_halves_of_a_split()
 
 
 @pytest.mark.asyncio
+async def test_ranked_threshold_game_solves_large_adversarial_time_by_projection():
+    from core.cognition.native_problem import work_out_native_problem
+    from core.cognition.ranked_threshold_game import RankedThresholdGame, solve_ranked_threshold_game
+
+    scale = 10**44
+    spec = RankedThresholdGame(start={"added": scale, "consumed": 0, "irrelevant": scale},
+                               coefficients={"added": 1, "consumed": -1},
+                               hers={"consume one": {"consumed": 1}, "consume two": {"consumed": 2}},
+                               against={"wait": {"irrelevant": 1}, "add one": {"added": 1}})
+    answer = solve_ranked_threshold_game(spec)
+    assert answer["distance"] == str(2 * scale - 3)
+    assert answer["rank_decrease_per_round"] == "1"
+    assert answer["optimal_actions"] == ["consume two"]
+    assert answer["extremal_actions"]["against"] == ["add one"]
+
+    slower = spec.model_copy(update={"against": {"add two": {"added": 2}}})
+    assert solve_ranked_threshold_game(slower)["distance"] is None
+    result = await work_out_native_problem(
+        json.dumps({"schema": "aura.native_problem.v1", "backend": "ranked threshold game",
+                    "inputs": spec.model_dump(mode="json")}),
+        within_s=5,
+    )
+    assert result is not None and result.complete and result.receipt["worker_evidence"] == answer
+
+
+def test_ranked_threshold_policies_match_explicit_games_with_signed_shifts():
+    from core.cognition.finite_state_abstraction import (
+        FiniteObservationWorld,
+        FiniteStateObservation,
+        abstract_finite_outcomes,
+    )
+    from core.cognition.ranked_threshold_game import RankedThresholdGame, solve_ranked_threshold_game
+
+    rng = random.Random(551)
+    for _ in range(100):
+        shifts = {side: {str(index): rng.randint(-4, 4) for index in range(3)} for side in ("hers", "against")}
+        first = rng.choice(("hers", "against"))
+        initial = rng.randint(1, 12)
+        spec = RankedThresholdGame(start={"x": initial}, coefficients={"x": 1}, first=first,
+                                   hers={name: {"x": value} for name, value in shifts["hers"].items()},
+                                   against={name: {"x": value} for name, value in shifts["against"].items()})
+        # Optimal monotone play cannot exceed this boundary before winning.
+        # Beyond it the reference gives the opposing side a draw.
+        limit = initial + 8
+        states = {"finished": FiniteStateObservation(observation="done", terminal=1),
+                  "outside": FiniteStateObservation(observation="outside", terminal=0)}
+        for side, other in (("hers", "against"), ("against", "hers")):
+            for rank in range(1, limit + 1):
+                states[f"{side} {rank}"] = FiniteStateObservation(observation="playing", owner=side, transitions={
+                    name: "finished" if (target := rank + shift) <= 0 else "outside" if target > limit else f"{other} {target}"
+                    for name, shift in shifts[side].items()
+                })
+        start = f"{first} {initial}"
+        reference = abstract_finite_outcomes(FiniteObservationWorld(states=states, start=start))
+        value, distance = reference["outcomes"][reference["start_class"]]
+        exact = solve_ranked_threshold_game(spec)
+        assert exact["game_value"] == value
+        assert exact["distance"] == (str(distance) if value else None)
+        assert exact["optimal_actions"] == reference["optimal_actions_by_state"][start]
+
+
+@pytest.mark.asyncio
 async def test_changed_world_only_resolves_the_transitive_dependency_region():
     from core.cognition.finite_state_abstraction import (
         FiniteObservationWorld,

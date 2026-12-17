@@ -39,6 +39,15 @@ against the reached union. A budget stop retains the proved lower count.
 Specifying the opposing states makes the calculation alternate its
 quantifier by whoever can choose. Layout, timing, and other input axes
 stay in the source support even when the consequence ignores them.
+The ranked threshold game addresses a different question. When every
+move is an additive shift available throughout play and the stopping
+condition is linear, the condition determines a scalar rank. The engine
+derives each actor's extremal shift, without a supplied strategy. It
+checks for a terminal after either actor's move by solving the two
+arithmetic progressions. This gives the minimax duration even when it
+would take \(2\times 10^{44}-3\) individual actions. Legal choices that
+depend on configuration or history need a scoped proof of those
+conditions before any such shortcut can apply.
 
 The binary interaction worker reduces repeated powers of each component
 to its on/off value. It extracts the exact additive interaction terms,
