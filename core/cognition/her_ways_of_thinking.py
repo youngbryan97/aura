@@ -35,6 +35,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from core.cognition.distinct_placements import DistinctPlacementInput
 from core.cognition.finite_game_history import FiniteHistoryGame
 from core.cognition.finite_product_game import FiniteProductGame
 from core.cognition.finite_state_abstraction import FINITE_STATE_LIMIT, FiniteCompositionCheck, FiniteObservationWorld
@@ -407,6 +408,12 @@ async def finite_state_abstraction(concern: Concern) -> Worked | DeferredWork | 
             "checks outcomes with optional or automatic draws based on move clocks and repeated states")
 async def finite_history_game(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite history game", FiniteHistoryGame, concern)
+
+
+@_exact_way("distinct placements", DistinctPlacementInput, "addressing collision-free placements",
+            "counts and addresses placements without enumerating groups of exchangeable items")
+async def distinct_placements(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("distinct placements", DistinctPlacementInput, concern)
 
 
 @_exact_way("finite product game", FiniteProductGame, "solving an addressed product game",

@@ -658,6 +658,19 @@ def _finite_state_abstraction(given: Mapping[str, Any]) -> _EngineAnswer:
     )
 
 
+def _distinct_placements(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.distinct_placements import DistinctPlacementInput, address_distinct_placement
+
+    asked = "address a placement of distinct groups in exclusive slots"
+    try:
+        spec = DistinctPlacementInput.model_validate({key: value for key, value in given.items() if key != "within_s"})
+        result = address_distinct_placement(spec)
+    except ValueError as exc:
+        return asked, "the placement is unresolved", str(exc), {"status": "unresolved"}
+    method = f"The checked address has ordinal {result['address']['numerator']}. Its placement is {result['placement']}."
+    return asked, f"{result['position_count']} exact placements", method, result
+
+
 def _finite_history_game(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.finite_game_history import FiniteHistoryGame, solve_finite_history
 
@@ -1022,6 +1035,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "observed_procedure": _observed_procedure,
     "procedure observation": _procedure_observation,
     "finite state abstraction": _finite_state_abstraction,
+    "distinct placements": _distinct_placements,
     "finite history game": _finite_history_game,
     "finite product game": _finite_product_game, "finite trace model": _finite_trace_model, "finite trace acquisition": _finite_trace_acquisition,
     "stochastic choice acquisition": _stochastic_choice_acquisition,

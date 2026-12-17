@@ -285,25 +285,19 @@ def _an_ending_worked_out_by_listing(family: Any, pieces: tuple[Piece, ...], *, 
         outcome,
         with_turn,
     )
+    from core.cognition.distinct_placements import distinct_placements
     from core.cognition.what_a_small_world_comes_to import AGAINST, HERS, worked_out
 
     rows, columns = family.rows, family.columns
     squares = rows * columns
     pieces = tuple(sorted(pieces))
     every = [(r, c) for r in range(rows) for c in range(columns)]
-    groups = [len(list(alike)) for _piece, alike in itertools.groupby(pieces)]
+    groups = tuple(len(list(alike)) for _piece, alike in itertools.groupby(pieces))
     legal_of: dict[int, list] = {}
     home = _single_unmoved_home_row(family, pieces)
 
     def starts() -> Iterator[Position]:
-        for placed in itertools.permutations(range(squares), len(pieces)):
-            at, ordered = 0, True
-            for size in groups:
-                run = placed[at:at + size]
-                ordered = ordered and all(a < b for a, b in zip(run, run[1:], strict=False))
-                at += size
-            if not ordered:
-                continue
+        for placed in distinct_placements(tuple(range(squares)), groups):
             cells = {every[at]: piece for at, piece in zip(placed, pieces, strict=True)}
             if len({side for (row, _), (side, kind) in cells.items()
                     if family.kinds[kind].wins_arriving and row == (rows - 1 if side == FIRST else 0)}) == 2:
