@@ -1074,6 +1074,23 @@ def _finite_nonloss(given: Mapping[str, Any]) -> _EngineAnswer:
     ), proof
 
 
+def _finite_outcome_refinement(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_state_abstraction import FiniteOutcomeRefinement, refine_finite_outcomes
+
+    spec = FiniteOutcomeRefinement.model_validate({key: value for key, value in given.items() if key != "within_s"})
+    asked = "test and refine the proposed outcome classes"
+    result = refine_finite_outcomes(spec)
+    if result["status"] == "proved":
+        proof = result["certificate"]
+        return asked, f"{proof['classes']} independently checkable classes", (
+            f"I checked {proof['states']} observed states. The initial abstraction required {result['rounds']} refinements."
+        ), result
+    gap = result["counterexamples"][-1]
+    return asked, "abstraction unresolved", (
+        f"The refinement budget ended with {gap['first']} and {gap['second']} disagreeing on {gap['difference']}."
+    ), result
+
+
 _EngineAnswer = tuple[str, str, str] | tuple[str, str, str, dict[str, Any]]
 ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "mathematics": _mathematics, "inequalities": _inequalities, "logic": _logic, "together": _together,
@@ -1084,6 +1101,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "observed_procedure": _observed_procedure,
     "procedure observation": _procedure_observation,
     "finite state abstraction": _finite_state_abstraction,
+    "finite outcome refinement": _finite_outcome_refinement,
     "distinct placements": _distinct_placements,
     "finite history game": _finite_history_game,
     "finite non-loss": _finite_nonloss,

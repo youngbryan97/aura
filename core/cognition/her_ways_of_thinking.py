@@ -39,7 +39,12 @@ from core.cognition.distinct_placements import DistinctPlacementInput
 from core.cognition.finite_game_history import FiniteHistoryGame
 from core.cognition.finite_nonloss import FiniteNonLoss
 from core.cognition.finite_product_game import FiniteProductGame
-from core.cognition.finite_state_abstraction import FINITE_STATE_LIMIT, FiniteCompositionCheck, FiniteObservationWorld
+from core.cognition.finite_state_abstraction import (
+    FINITE_STATE_LIMIT,
+    FiniteCompositionCheck,
+    FiniteObservationWorld,
+    FiniteOutcomeRefinement,
+)
 from core.cognition.finite_trace_acquisition import FiniteTraceAcquisitionSpec
 from core.cognition.finite_trace_model import FiniteTraceSpec
 from core.cognition.floor_problem import FloorProblemRequest
@@ -445,6 +450,12 @@ async def procedure_observation(concern: Concern) -> Worked | DeferredWork | Non
             "finds exactly interchangeable states from a complete observed transition model")
 async def finite_state_abstraction(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite state abstraction", _FiniteAbstractionInput, concern)
+
+
+@_exact_way("finite outcome refinement", FiniteOutcomeRefinement, "refining a proposed game abstraction",
+            "finds counterexamples to a coarse state model and proves the resulting outcome and policy classes")
+async def finite_outcome_refinement(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite outcome refinement", FiniteOutcomeRefinement, concern)
 
 
 @_exact_way("finite history game", FiniteHistoryGame, "solving a history-dependent game",

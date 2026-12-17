@@ -1366,3 +1366,41 @@ def test_correlated_congruences_match_all_positions_in_the_expanded_game():
             }))
             assert seen["distance"] == 1 + waits
             assert seen["optimal_actions"] == ["advance" if waits else "release"]
+
+
+@pytest.mark.asyncio
+async def test_counterexamples_refine_terminal_and_successor_classes_before_proving():
+    from core.cognition.finite_state_abstraction import (
+        FiniteOutcomeRefinement,
+        recheck_finite_outcomes,
+        refine_finite_outcomes,
+    )
+
+    spec = FiniteOutcomeRefinement.model_validate({
+        "world": {"start": "entry", "states": {
+            "entry": {"observation": "unknown", "transitions": {"take": "left", "leave": "right"}},
+            "left": {"observation": "unknown", "transitions": {"next": "yes"}},
+            "right": {"observation": "unknown", "transitions": {"next": "no"}},
+            "yes": {"observation": "settled", "terminal": 1},
+            "no": {"observation": "settled", "terminal": -1},
+        }},
+    })
+    exact = refine_finite_outcomes(spec)
+    assert exact["status"] == "proved" and exact["rounds"] >= 2
+    assert {witness["difference"] for witness in exact["counterexamples"]} == {"terminal", "successors"}
+    assert recheck_finite_outcomes(spec.world, exact["certificate"])
+    assert exact["certificate"]["optimal_actions_by_state"]["entry"] == ["take"]
+    short = refine_finite_outcomes(spec.model_copy(update={"max_rounds": 1}))
+    assert short["status"] == "unresolved" and "certificate" not in short
+    assert short["counterexamples"][-1]["difference"] == "successors"
+
+    from core.cognition.native_problem import work_out_native_problem
+
+    for candidate, complete in ((spec, True), (spec.model_copy(update={"max_rounds": 1}), False)):
+        result = await work_out_native_problem(
+            json.dumps({"schema": "aura.native_problem.v1", "backend": "finite outcome refinement",
+                        "inputs": candidate.model_dump(mode="json")}),
+            within_s=5,
+        )
+        assert result is not None and result.complete is complete
+        assert result.receipt["worker_evidence"] == (exact if complete else short)

@@ -329,11 +329,17 @@ def _outcome_certificate(
 
 def abstract_finite_outcomes(world: FiniteObservationWorld) -> dict[str, Any]:
     """Solve a behavioral quotient while recovering legal choices in every original state."""
-    from core.cognition.what_a_small_world_comes_to import worked_out_by_number
-
     snapshot = FiniteObservationWorld.model_validate(world.model_dump(mode="json"))
     states = dict(sorted(snapshot.checked().items()))
     groups = _outcome_partition(states)
+    return _solve_outcome_partition(snapshot, states, groups)
+
+
+def _solve_outcome_partition(
+    world: FiniteObservationWorld, states: dict[str, FiniteStateObservation], groups: dict[str, int],
+) -> dict[str, Any]:
+    from core.cognition.what_a_small_world_comes_to import worked_out_by_number
+
     quotient = _check_outcome_partition(states, groups)
     solved = worked_out_by_number(
         len(quotient), quotient.__getitem__, lambda row: _outcome_signature(row, groups)[-1],
@@ -342,7 +348,64 @@ def abstract_finite_outcomes(world: FiniteObservationWorld) -> dict[str, Any]:
     if not solved.complete:
         raise ValueError("the outcome quotient is incomplete")
     outcomes = list(zip(map(int, solved.forced), map(int, solved.turns), strict=True))
-    return _outcome_certificate(snapshot, groups, outcomes)
+    return _outcome_certificate(world, groups, outcomes)
+
+
+class FiniteOutcomeRefinement(BaseModel):
+    """Ask which observed differences a proposed state abstraction must retain."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    world: FiniteObservationWorld
+    candidate_classes: dict[str, str] = Field(default_factory=dict, max_length=FINITE_STATE_LIMIT)
+    max_rounds: int = Field(default=FINITE_STATE_LIMIT, ge=0, le=FINITE_STATE_LIMIT)
+
+
+def _outcome_split(
+    states: dict[str, FiniteStateObservation], classes: dict[str, int],
+) -> tuple[dict[str, int], dict[str, Any] | None]:
+    observed = {name: _outcome_signature(row, classes) for name, row in states.items()}
+    prior = {}
+    witness = None
+    for name in states:
+        group = classes[name]
+        anchor, first = prior.setdefault(group, (name, observed[name]))
+        if witness is None and first != observed[name]:
+            reason = next(field for field, old, new in zip(
+                ("owner", "terminal", "successors"), first, observed[name], strict=True,
+            ) if old != new)
+            owner, terminal, successors = first
+            other_owner, other_terminal, other_successors = observed[name]
+            witness = {"class": group, "first": anchor, "second": name, "difference": reason,
+                       "first_observation": [owner, terminal, list(successors)],
+                       "second_observation": [other_owner, other_terminal, list(other_successors)]}
+    refined = _group({name: (classes[name], *seen) for name, seen in observed.items()})
+    return refined, witness
+
+
+def refine_finite_outcomes(spec: FiniteOutcomeRefinement) -> dict[str, Any]:
+    """Check or split a coarse proposal and keep counterexamples to earlier versions."""
+    world = FiniteObservationWorld.model_validate(spec.world.model_dump(mode="json"))
+    states = dict(sorted(world.checked().items()))
+    if spec.candidate_classes and spec.candidate_classes.keys() != states.keys():
+        raise ValueError("a proposed class must cover each observed state")
+    if any(not label or len(label) > 128 for label in spec.candidate_classes.values()):
+        raise ValueError("every proposed class needs a bounded identity")
+    classes = _group({name: (spec.candidate_classes.get(name, ""),) for name in states})
+    witnesses = []
+    for round_index in range(spec.max_rounds + 1):
+        refined, witness = _outcome_split(states, classes)
+        if witness is None:
+            certificate = _solve_outcome_partition(world, states, classes)
+            body = {"schema": "aura.finite_outcome_refinement.v1", "status": "proved",
+                    "rounds": round_index, "counterexamples": witnesses, "certificate": certificate}
+            return {**body, "receipt_sha256": canonical_request_hash(body)}
+        witnesses.append(witness)
+        if round_index == spec.max_rounds:
+            return {"schema": "aura.finite_outcome_refinement.v1", "status": "unresolved",
+                    "rounds": round_index, "counterexamples": witnesses, "class_by_state": classes}
+        classes = refined
+    raise AssertionError("each refinement must either settle or reach its round limit")
 
 
 def recheck_finite_outcomes(world: FiniteObservationWorld, certificate: Mapping[str, Any]) -> bool:
