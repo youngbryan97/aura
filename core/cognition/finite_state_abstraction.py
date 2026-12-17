@@ -310,7 +310,9 @@ def _check_outcome_partition(
     return tuple(witnesses[index] for index in range(len(witnesses)))
 
 
-def _outcome_certificate(world: FiniteObservationWorld, groups: dict[str, int], outcomes: list[Outcome]) -> dict[str, Any]:
+def _outcome_certificate(
+    world: FiniteObservationWorld, groups: dict[str, int], outcomes: list[Outcome], *, parent: str | None = None,
+) -> dict[str, Any]:
     states = world.checked()
     actions = _checked_policy(tuple(states.values()), groups, outcomes, row_classes=tuple(groups[name] for name in states))
     body = {
@@ -320,6 +322,8 @@ def _outcome_certificate(world: FiniteObservationWorld, groups: dict[str, int], 
         "outcomes": [list(outcome) for outcome in outcomes],
         "start_class": groups[world.start], "optimal_actions_by_state": dict(zip(states, actions, strict=True)),
     }
+    if parent is not None:
+        body["reused_from"] = parent
     return {**body, "receipt_sha256": canonical_request_hash(body)}
 
 
@@ -354,9 +358,49 @@ def recheck_finite_outcomes(world: FiniteObservationWorld, certificate: Mapping[
         if any(not isinstance(row, list) or len(row) != 2 or any(type(x) is not int for x in row)
                or row[0] not in (-1, 0, 1) or not -1 <= row[1] < len(quotient) for row in rows):
             return False
-        return certificate == _outcome_certificate(world, groups, [tuple(row) for row in rows])
+        parent = certificate.get("reused_from")
+        if parent is not None and (not isinstance(parent, str) or len(parent) != 64
+                                   or any(char not in "0123456789abcdef" for char in parent)):
+            return False
+        return certificate == _outcome_certificate(world, groups, [tuple(row) for row in rows], parent=parent)
     except (KeyError, TypeError, ValueError):
         return False
+
+
+def transfer_finite_outcomes(
+    source: FiniteObservationWorld, receipt: Mapping[str, Any], target: FiniteObservationWorld,
+) -> dict[str, Any]:
+    """Transfer a checked outcome policy without assuming any shared names or actions."""
+    source = FiniteObservationWorld.model_validate(source.model_dump(mode="json"))
+    target = FiniteObservationWorld.model_validate(target.model_dump(mode="json"))
+    if not recheck_finite_outcomes(source, receipt):
+        raise ValueError("the retained outcome certificate does not verify against its source world")
+    states = target.checked()
+    # The two graphs are disjoint even when both use the same state names.
+    joined = {
+        prefix + name: row.model_copy(update={"transitions": {
+            action: prefix + successor for action, successor in row.transitions.items()
+        }})
+        for prefix, world in (("source:", source), ("target:", target))
+        for name, row in sorted(world.states.items())
+    }
+    classes = _outcome_partition(joined)
+    _check_outcome_partition(joined, classes)
+    known: dict[int, Outcome] = {}
+    for name, group in receipt["class_by_state"].items():
+        outcome = tuple(receipt["outcomes"][group])
+        if known.setdefault(classes["source:" + name], outcome) != outcome:
+            raise ValueError("equivalent source states disagree about their checked outcome")
+    groups: dict[str, int] = {}
+    renumbered: dict[int, int] = {}
+    for name in sorted(states):
+        group = classes["target:" + name]
+        if group not in known:
+            raise ValueError(f"no equivalent source outcome class was established for {name!r}")
+        groups[name] = renumbered.setdefault(group, len(renumbered))
+    _check_outcome_partition(states, groups)
+    outcomes = [known[group] for group in renumbered]
+    return _outcome_certificate(target, groups, outcomes, parent=receipt["receipt_sha256"])
 
 
 def _read_certificate(

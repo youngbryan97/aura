@@ -9,10 +9,13 @@ from core.cognition.finite_state_abstraction import (
     AmbiguousActionCorrespondence,
     FiniteCompositionCheck,
     FiniteObservationWorld,
+    abstract_finite_outcomes,
     abstract_finite_world,
     discover_finite_action_correspondence,
     recheck_finite_abstraction,
+    recheck_finite_outcomes,
     transfer_finite_abstraction,
+    transfer_finite_outcomes,
 )
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
@@ -31,6 +34,69 @@ def _model():
             "failure": {"observation": "settled", "terminal": -1},
         },
     }
+
+
+@pytest.mark.asyncio
+async def test_native_outcome_transfer_reconstructs_local_actions_without_solving_again(monkeypatch):
+    from core.cognition import what_a_small_world_comes_to
+    from core.cognition.native_problem import work_out_native_problem
+
+    source = FiniteObservationWorld.model_validate({
+        "start": "intake",
+        "states": {
+            "intake": {"observation": "waiting", "transitions": {"process": "audit", "reject": "lost"}},
+            "audit": {"observation": "in review", "owner": "against", "transitions": {"ack": "sent"}},
+            "sent": {"observation": "accepted", "terminal": 1},
+            "lost": {"observation": "discarded", "terminal": -1},
+        },
+    })
+    target = FiniteObservationWorld.model_validate({
+        "start": "landing",
+        "states": {
+            "landing": {"observation": "sand", "transitions": {"climb": "ridge", "jump": "ridge", "dive": "cave"}},
+            "ridge": {"observation": "wind", "owner": "against", "transitions": {"push": "shelter"}},
+            "shelter": {"observation": "roof", "terminal": 1},
+            "cave": {"observation": "flooded", "terminal": -1},
+        },
+    })
+    prior = abstract_finite_outcomes(source)
+
+    def fail_on_search(*args, **kwargs):
+        pytest.fail("a verified outcome must transfer without a second game search")
+
+    monkeypatch.setattr(what_a_small_world_comes_to, "worked_out_by_number", fail_on_search)
+    direct = transfer_finite_outcomes(source, prior, target)
+    assert recheck_finite_outcomes(target, direct)
+    assert direct["reused_from"] == prior["receipt_sha256"]
+    assert direct["outcomes"][direct["start_class"]] == [1, 2]
+    assert direct["optimal_actions_by_state"]["landing"] == ["climb", "jump"]
+
+    async def answer(world, **options):
+        return await work_out_native_problem(json.dumps({
+            "schema": "aura.native_problem.v1", "backend": "finite abstraction transfer",
+            "inputs": {"source": source.model_dump(), "receipt": prior, "target": world,
+                       "outcome_only": True, **options},
+        }), within_s=5)
+
+    result = await answer(target.model_dump())
+    assert result is not None and result.complete
+    assert result.receipt["worker_evidence"] == direct
+    assert 'The optimal first actions are ["climb", "jump"].' in result.text
+
+    changed = target.model_dump()
+    changed["states"]["ridge"]["transitions"]["idle"] = "ridge"
+    reply = await answer(changed)
+    assert reply is not None and not reply.complete
+    assert "no equivalent source outcome class" in reply.text
+    assert not recheck_finite_outcomes(FiniteObservationWorld.model_validate(changed), direct)
+
+    invalid = await answer(target.model_dump(), actions={"jump": "process"})
+    assert invalid is not None and not invalid.complete
+    assert "without matching individual operations" in invalid.text
+
+    forged = {**prior, "optimal_actions_by_state": {**prior["optimal_actions_by_state"], "intake": ["reject"]}}
+    with pytest.raises(ValueError, match="does not verify"):
+        transfer_finite_outcomes(source, forged, target)
 
 
 @pytest.mark.asyncio

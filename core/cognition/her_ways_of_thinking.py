@@ -230,6 +230,7 @@ class _FiniteAbstractionTransfer(Form):
     discover_actions: bool = False
     discover_observations: bool = False
     composition: FiniteCompositionCheck | None = None
+    outcome_only: bool = False
     show_certificate: bool = False
 
 

@@ -862,8 +862,13 @@ def _stochastic_choice_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
 
 def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.finite_state_abstraction import (
-        AmbiguousActionCorrespondence, FiniteCompositionCheck, FiniteObservationWorld, discover_finite_action_correspondence,
-        discover_finite_correspondences, transfer_finite_abstraction,
+        AmbiguousActionCorrespondence,
+        FiniteCompositionCheck,
+        FiniteObservationWorld,
+        discover_finite_action_correspondence,
+        discover_finite_correspondences,
+        transfer_finite_abstraction,
+        transfer_finite_outcomes,
     )
     from core.runtime.chat_delivery_journal import canonical_request_hash
 
@@ -876,6 +881,13 @@ def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
         source = FiniteObservationWorld.model_validate(given["source"])
         target = FiniteObservationWorld.model_validate(given["target"])
         states, actions = given.get("states"), given.get("actions", {})
+        if given.get("outcome_only") is True:
+            if states is not None or actions or observations or discover or discover_observations or given.get("composition"):
+                raise ValueError("outcome transfer compares choices and results without matching individual operations")
+            receipt = transfer_finite_outcomes(source, given["receipt"], target)
+            return _finite_abstraction_result(
+                receipt, asked, show_certificate=given.get("show_certificate") is True, asked_start=target.start,
+            )
         if discover or discover_observations:
             if states is not None:
                 raise ValueError("symbol discovery derives the state correspondence from the two observed worlds")
