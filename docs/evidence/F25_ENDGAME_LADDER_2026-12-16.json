@@ -153,6 +153,99 @@
     "watchdog_available_memory_floor_bytes": 8589934592,
     "workers": 4
   },
+  "compact_eight_by_eight_rooks_and_knight_completed": {
+    "capture_dependencies": {
+      "KRRvK": "7cdb770670bb9056e6760968461564e38dd99658cef2b452f93c2d3f9aafbe86",
+      "KRvK": "2acf2bb03e4d367ff23e539640e8eae469102b9046988ef6989bc42b349b1d71",
+      "KRvKN": "a06df26059d75db511fa9c4a31070494b24b61202fd8bd365ef88d5fcc4bbd1e",
+      "KvK": "4fe7b59af6de3b665b67788cc2f99892ab827efae3a467342b3bb4e3bc8e5bfe",
+      "KvKN": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58"
+    },
+    "main_array": {
+      "event": "checkpoint",
+      "material": "KRRvKN",
+      "pieces": [
+        [
+          0,
+          "K"
+        ],
+        [
+          0,
+          "R"
+        ],
+        [
+          0,
+          "R"
+        ],
+        [
+          1,
+          "K"
+        ],
+        [
+          1,
+          "N"
+        ]
+      ],
+      "rules": "efa33c055e71bd5b",
+      "sha256": "395665f3b73e2295b845c8b4476a0eba35c1a5f34e2641a8c30a4ff5137ba840",
+      "slots": 2147483648
+    },
+    "peak_rss_includes_dense_export": true,
+    "recurrence_review": [
+      {
+        "edges": 9711368576,
+        "material": "KRRvKN",
+        "missing": 0,
+        "positions": 630545256,
+        "wrong": 0
+      },
+      {
+        "edges": 44352,
+        "material": "KvK",
+        "missing": 0,
+        "positions": 7224,
+        "wrong": 0
+      },
+      {
+        "edges": 3543432,
+        "material": "KvKN",
+        "missing": 0,
+        "positions": 429440,
+        "wrong": 0
+      },
+      {
+        "edges": 4469208,
+        "material": "KRvK",
+        "missing": 0,
+        "positions": 399112,
+        "wrong": 0
+      },
+      {
+        "edges": 297720328,
+        "material": "KRvKN",
+        "missing": 0,
+        "positions": 23315984,
+        "wrong": 0
+      },
+      {
+        "edges": 155401096,
+        "material": "KRRvK",
+        "missing": 0,
+        "positions": 10992884,
+        "wrong": 0
+      }
+    ],
+    "scope": "8x8 board, castling and en passant cleared, initial clock zero and empty history",
+    "solver_budget_s": 1500,
+    "solver_exit": {
+      "complete": true,
+      "event": "solver_exit",
+      "peak_rss_bytes": 5656854528,
+      "wall_s": 1381.667
+    },
+    "solver_source": "093b3d863",
+    "workers": 4
+  },
   "compact_prefix_run": {
     "board": "6x6",
     "run": {

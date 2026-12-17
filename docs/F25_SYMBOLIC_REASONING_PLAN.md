@@ -3957,6 +3957,13 @@ The compact 8×8 replay resumed from the same five checked dependencies.
 The host crossed the memory floor again, at 532 MB worker RSS at the
 time of the stop. The replay produced no main-class array.
 
+The next guarded replay finished the 8×8 rooks-versus-knight class.
+It took 1,381.667 seconds with four workers and peaked at 5.66 GB RSS,
+including the dense export. The independent checker verified 630,545,256
+legal placements through 9,711,368,576 legal moves in the main class.
+The five capture dependencies also passed, yielding zero missing
+transitions or recurrence violations across the complete checked closure.
+
 The full-space target includes all reachable positions under the full rules
 and all history distinctions that can change the result. A checked
 strategy must lift to legal moves in those positions. Exactness here
