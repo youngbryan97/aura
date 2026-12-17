@@ -1953,14 +1953,6 @@
       "scope": "<module>._atomic_write_json"
     },
     {
-      "callee": "core.runtime.atomic_writer.atomic_write_text_behind",
-      "canonical_owner": false,
-      "category": "direct_atomic_file_write",
-      "count": 1,
-      "path": "core/motivation/goal_hierarchy.py",
-      "scope": "<module>.GoalHierarchy._save"
-    },
-    {
       "callee": "core.runtime.atomic_writer.async_atomic_write_text",
       "canonical_owner": false,
       "category": "direct_atomic_file_write",
@@ -5335,6 +5327,14 @@
       "count": 1,
       "path": "core/meta/metacognitive_monitor.py",
       "scope": "<module>.MetaCognitiveMonitor._log_reflection"
+    },
+    {
+      "callee": "core.runtime.file_write_gateway.write_text_behind",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/motivation/goal_hierarchy.py",
+      "scope": "<module>.GoalHierarchy._save"
     },
     {
       "callee": "<file_write_gateway>.write_text_async",
@@ -12481,14 +12481,6 @@
       "scope": "<module>._atomic_write_json"
     },
     {
-      "callee": "os.makedirs",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/motivation/goal_hierarchy.py",
-      "scope": "<module>.GoalHierarchy._save"
-    },
-    {
       "callee": "db_path.parent.mkdir",
       "canonical_owner": false,
       "category": "raw_file_mutation",
@@ -17626,6 +17618,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "0ac98c1067db8d957d0d62305c2166f1fdfff0860fc2c1b6a576cccc5b0ee16f",
+  "inventory_sha256": "fd04dc15762e29018158581884d7cfc439ff9829eb776769a6405acce361a4bc",
   "schema_version": 1
 }

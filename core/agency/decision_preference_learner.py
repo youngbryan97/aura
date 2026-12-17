@@ -255,9 +255,8 @@ class DecisionPreferenceLearner:
                 "decision_preference_learner.save", domain="state_mutation", receipt_prefix="preferences",
                 constraints={"artifact": "aura.decision_preferences.v1", "operation": "replace"},
             ):
-                if not write_text_behind(self._state_path, json.dumps(payload, indent=2, allow_nan=False),
-                                         source="decision_preference_learner.save"):
-                    raise OSError("the preference snapshot was not admitted to persistence")
+                write_text_behind(self._state_path, json.dumps(payload, indent=2, allow_nan=False),
+                                  source="decision_preference_learner.save")
         except (OSError, TypeError, ValueError, RuntimeError) as exc:
             record_degradation("decision_preference_learner", exc, severity="debug")
 

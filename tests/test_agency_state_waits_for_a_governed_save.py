@@ -8,15 +8,21 @@ from pathlib import Path
 
 import pytest
 
+from core.agency.decision_preference_learner import DecisionPreferenceLearner
 from core.agency.subjective_choice import SubjectiveChoiceEngine
 from core.agency.tension_engine import Tension, TensionCategory, TensionEngine
 from core.governance_context import get_active_governance
+from core.motivation.goal_hierarchy import GoalHierarchy
 from core.runtime import atomic_writer, file_write_gateway
 
 
 def _engine(kind, target):
     if kind == "tension":
         return TensionEngine(persist_path=target)
+    if kind == "goal":
+        return GoalHierarchy(persist_path=str(target))
+    if kind == "preference evidence":
+        return DecisionPreferenceLearner(state_path=target)
     return SubjectiveChoiceEngine(state_path=target, mirror_identity=False)
 
 
@@ -26,6 +32,10 @@ def _update(kind, engine):
             id="question", category=TensionCategory.OPEN_QUESTION,
             description="Which material lasts longest outdoors?", severity=0.4,
         ))
+    elif kind == "goal":
+        assert engine.add_goal("Compare the outdoor lifetimes of three materials.")
+    elif kind == "preference evidence":
+        assert engine.record_choice(chosen_scores={"continuity": 0.9}, pool_scores=[{"continuity": 0.2}])
     else:
         engine.set_item_preference(domain="materials", item_id="cedar", label="Cedar", strength=0.84)
 
@@ -34,12 +44,16 @@ def _assert_reloaded(kind, target):
     restored = _engine(kind, target)
     if kind == "tension":
         assert [t.id for t in restored.get_active_tensions()] == ["question"]
+    elif kind == "goal":
+        assert restored.get_next_goal().description == "Compare the outdoor lifetimes of three materials."
+    elif kind == "preference evidence":
+        assert restored.stats()["pending_choices"] == 1
     else:
         preference = restored.recall_item_preference(domain="materials", item_id="cedar")
         assert preference is not None and preference.label == "Cedar" and preference.strength == 0.84
 
 
-@pytest.mark.parametrize("kind", ["tension", "choice"])
+@pytest.mark.parametrize("kind", ["tension", "choice", "goal", "preference evidence"])
 def test_an_empty_store_creates_no_directory_until_it_is_saved(tmp_path, monkeypatch, kind):
     monkeypatch.setenv("AURA_GOVERNANCE_MODE", "enforce")
     target = tmp_path / "private" / "state.json"
@@ -79,7 +93,7 @@ def test_a_choice_save_uses_the_governed_writer_and_preserves_a_refused_file(tmp
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["tension", "choice"])
+@pytest.mark.parametrize("kind", ["tension", "choice", "goal", "preference evidence"])
 async def test_a_first_save_creates_private_state_off_the_loop(tmp_path, monkeypatch, kind):
     monkeypatch.setenv("AURA_GOVERNANCE_MODE", "enforce")
     target = tmp_path / "private" / "state.json"
@@ -92,6 +106,8 @@ async def test_a_first_save_creates_private_state_off_the_loop(tmp_path, monkeyp
     admitted, written_on = [], []
 
     def observe(path, text, **kwargs):
+        if Path(path) != target:
+            return write(path, text, **kwargs)
         assert threading.get_ident() == loop_thread
         assert get_active_governance() is not None
         result = write(path, text, **kwargs)

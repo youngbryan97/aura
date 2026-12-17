@@ -232,19 +232,22 @@ class GoalHierarchy:
 
     # ---- Persistence --------------------------------------------------------
 
-    def _save(self):
+    def _save(self) -> None:
+        from core.governance_context import local_internal_governed_scope
+        from core.runtime.file_write_gateway import write_text_behind
+
         try:
-            os.makedirs(os.path.dirname(self._persist_path), exist_ok=True)
-            data = {gid: asdict(g) for gid, g in tuple(self.goals.items())}
-            # Behind the loop: goals are saved as they change, and they change
-            # from the presence loop's coroutines. LIVE 2026-09-27, an fsync on
-            # the event loop thread from here, reached from
-            # `proactive_presence._goal_update`.
-            from core.runtime.atomic_writer import atomic_write_text_behind
-            atomic_write_text_behind(self._persist_path, json.dumps(data, indent=2))
-        except (ImportError, AttributeError, RuntimeError) as e:
-            record_degradation('goal_hierarchy', e)
-            logger.error("Failed to save goals: %s", e)
+            data = {gid: asdict(goal) for gid, goal in tuple(self.goals.items())}
+            # Goal changes can arrive on the presence loop. Authorize the
+            # replacement here and leave durable I/O to the deferred writer.
+            with local_internal_governed_scope(
+                "goal_hierarchy.save", domain="state_mutation", receipt_prefix="goal-hierarchy",
+                constraints={"artifact": "aura.goal_hierarchy.v1", "operation": "replace"},
+            ):
+                write_text_behind(self._persist_path, json.dumps(data, indent=2), source="goal_hierarchy.save")
+        except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+            record_degradation("goal_hierarchy", exc)
+            logger.error("Failed to save goals: %s", exc)
 
     def _load(self):
         try:
