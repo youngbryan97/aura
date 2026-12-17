@@ -2974,6 +2974,30 @@ impl Board {
         });
     }
 
+    /// Test for a terminal position without validating every possible reply.
+    fn has_legal_from(&mut self, g: &Game, squares: &[usize], scratch: &mut Vec<Move>) -> bool {
+        if g.takes_first {
+            // A capture can exclude quiet moves before either is checked.
+            self.legal_from(g, squares, scratch);
+            return !scratch.is_empty();
+        }
+        let was = self.at_root;
+        let side = self.turn;
+        let checked = self.in_check(g, side);
+        squares.iter().any(|square| {
+            scratch.clear();
+            self.at_root = true;
+            self.possible_from(g, std::slice::from_ref(square), scratch, false);
+            self.at_root = was;
+            scratch.iter().any(|&m| {
+                let undo = self.make(g, m);
+                let legal = !self.attacked_after(g, side, &m, checked, undo.royal);
+                self.unmake(g, undo);
+                legal
+            })
+        })
+    }
+
     /// Whether the side to move can go back, by one move it could make back again, to a position met on this line after
     /// the position the look began from: a draw it can have whatever the other side does.
     fn could_go_back(&self, g: &Game) -> bool {
@@ -7108,6 +7132,11 @@ fn worked_back(
     // One situation is worked out for all its images, and what it comes to is written to each: from the side to move's
     // view it is the same in every one.
     let images = images_of(g, kinds);
+    // The first sorted square determines the address block. A transformed
+    // position in another block needs no full coordinate transform to order it.
+    let image_first_group: Vec<Vec<usize>> = images.iter().map(|look| {
+        (0..n).filter(|&slot| look.sides.as_ref().map_or(slot, |map| map[slot]) < run_end[0]).collect()
+    }).collect();
     let image = |at: &[usize; PIECES_AT_MOST], turn: usize, look: &Image| -> usize {
         let mut there = [0usize; PIECES_AT_MOST];
         for i in 0..n {
@@ -7128,6 +7157,7 @@ fn worked_back(
     let mut last = [0usize; PIECES_AT_MOST];
     let mut filled = 0usize;
     let homes: Vec<_> = kinds.iter().map(|&(side, kind)| unmoved_home_row(g, side, kind)).collect();
+    let has_homes = homes.iter().any(Option::is_some);
     let above_origin = |placement: &[usize]| kinds.iter().zip(&homes).zip(placement)
         .all(|((&(side, _), &home), &slot)| home.map_or(true, |row| {
             let actual = slot as i32 / g.cols;
@@ -7229,7 +7259,13 @@ fn worked_back(
             break;
         }
         let idx = encode(&placement) * 2 + turn;
-        if !above_origin(&placement[..n]) || images.iter().any(|look| image(&placement, turn, look) < idx) {
+        if has_homes && !above_origin(&placement[..n]) {
+            continue;
+        }
+        if images.iter().zip(&image_first_group).any(|(look, sources)| {
+            let first = sources.iter().map(|&slot| look.to[placement[slot]]).min().expect("an occupied first group");
+            first < placement[0] || (first == placement[0] && image(&placement, turn, look) < idx)
+        }) {
             continue;
         }
         let occupied = place(&mut b, &placement, turn);
@@ -7245,8 +7281,7 @@ fn worked_back(
         let worth = if let Some(side) = arrived {
             if side == turn { 1 } else { -1 }
         } else {
-            b.legal_from(g, &occupied[..n], &mut legal);
-            if legal.is_empty() {
+            if !b.has_legal_from(g, &occupied[..n], &mut legal) {
                 if b.in_check(g, turn) || !g.no_move_draws { -1 } else { 0 }
             } else {
                 let active = stored(idx).expect("a listed placement has an admitted address");

@@ -4045,6 +4045,13 @@ that verified outcomes can teach the approximate evaluator. The small
 gap on the choice-sensitive sample does not establish a general strength
 gain. No experimental weights were promoted.
 
+Terminal listing can stop at the first legal move when the rules do not
+make captures mandatory. Retrograde passes still check every legal
+successor. In a paired fixed-time listing test, throughput rose from
+5.57–5.67 million to 10.33–10.71 million positions per CPU second. Both
+implementations produced the same completed table hash in a separate
+5×5 replay. The throughput comparison measures listing alone.
+
 Forward search now returns the starting move selected by proof replay.
 A candidate whose replay exhausts its budget exposes no verified move.
 A search disproof without checked terminal evidence stays open.

@@ -491,6 +491,74 @@
       }
     ]
   },
+  "early_terminal_listing": {
+    "complete_5x5_control": [
+      {
+        "bytes": 3060288,
+        "cpu_s": 7.450198,
+        "mode": "ending-teacher",
+        "rss": 39780352,
+        "sha256": "5a17dbe424f3db096388be84ac68ab471b7edf42f5989f71c08224e08ed4dc8b",
+        "wall_s": 7.509005084168166
+      },
+      {
+        "bytes": 3060288,
+        "cpu_s": 7.990084,
+        "mode": "early-legal",
+        "rss": 39550976,
+        "sha256": "5a17dbe424f3db096388be84ac68ab471b7edf42f5989f71c08224e08ed4dc8b",
+        "wall_s": 8.893271917011589
+      },
+      {
+        "bytes": 3060288,
+        "cpu_s": 8.331568,
+        "mode": "early-legal",
+        "rss": 39976960,
+        "sha256": "5a17dbe424f3db096388be84ac68ab471b7edf42f5989f71c08224e08ed4dc8b",
+        "wall_s": 9.07684791693464
+      },
+      {
+        "bytes": 3060288,
+        "cpu_s": 8.78451,
+        "mode": "ending-teacher",
+        "rss": 39976960,
+        "sha256": "5a17dbe424f3db096388be84ac68ab471b7edf42f5989f71c08224e08ed4dc8b",
+        "wall_s": 9.552191208582371
+      }
+    ],
+    "listing_budget_s": 1.75,
+    "listing_scope": "6x6 placement listing with six pieces split across both sides",
+    "paired_listing": [
+      {
+        "cpu_s": 1.609682,
+        "mode": "ending-teacher",
+        "positions_listed": 9129240,
+        "positions_per_cpu_s": 5671455.604274633,
+        "wall_s": 1.7508576670661569
+      },
+      {
+        "cpu_s": 1.624584,
+        "mode": "early-legal",
+        "positions_listed": 16781596,
+        "positions_per_cpu_s": 10329780.42378849,
+        "wall_s": 1.7522566658444703
+      },
+      {
+        "cpu_s": 1.614174,
+        "mode": "early-legal",
+        "positions_listed": 17280580,
+        "positions_per_cpu_s": 10705524.93101735,
+        "wall_s": 1.7506733750924468
+      },
+      {
+        "cpu_s": 1.620795,
+        "mode": "ending-teacher",
+        "positions_listed": 9032400,
+        "positions_per_cpu_s": 5572820.745374955,
+        "wall_s": 1.7508149594068527
+      }
+    ]
+  },
   "exhaustive_reference": {
     "distance_review": [
       {
