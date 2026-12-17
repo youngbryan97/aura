@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict, replace
 from typing import Any
 
@@ -15,6 +16,9 @@ from core.cognition.finite_state_abstraction import (
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
 _SCHEMA = "aura.finite_board_proof.v1"
+_RETAINED = "checked-board-policies"
+_RETAINED_BYTES = 512 * 1024
+_RETAINED_SCOPES = 8
 
 
 def _board_graph(
@@ -66,10 +70,38 @@ def _board_graph(
     return FiniteObservationWorld(start="0", states=states), actions, identity, clock_resets, repetition_resets
 
 
+def _retained_policies(record: str) -> dict[str, Any]:
+    from core.runtime.what_she_learned import recall_beside
+
+    data = recall_beside(record, _RETAINED)
+    if not data or len(data) > _RETAINED_BYTES:
+        return {}
+    try:
+        kept = json.loads(data)
+    except (ValueError, RecursionError):
+        return {}
+    return kept if isinstance(kept, dict) else {}
+
+
+def _keep_policy(record: str, scope: str, witness: dict[str, Any]) -> None:
+    from core.runtime.what_she_learned import remember_beside
+
+    kept = _retained_policies(record)
+    if kept.pop(scope, None) == witness:
+        return
+    kept[scope] = witness
+    while kept:
+        body = json.dumps(dict(list(kept.items())[-_RETAINED_SCOPES:]), separators=(",", ":")).encode()
+        if len(body) <= _RETAINED_BYTES:
+            remember_beside(record, _RETAINED, body)
+            return
+        kept.pop(next(iter(kept)))
+
+
 def prove_finite_board(
     family: Family, start: Position, *, max_positions: int = FINITE_STATE_LIMIT, max_histories: int = FINITE_STATE_LIMIT,
     claim_clock: int | None = None, claim_repetitions: int | None = None, claim_by_declaring_move: bool = False,
-    certificate: dict[str, Any] | None = None,
+    certificate: dict[str, Any] | None = None, record: str = "",
 ) -> dict[str, Any]:
     """Solve the reachable rule-complete board fragment or return its open boundary."""
     if type(max_positions) is not int or not 1 <= max_positions <= FINITE_STATE_LIMIT:
@@ -81,20 +113,35 @@ def prove_finite_board(
         raise ValueError("the starting position does not belong to the board")
     from core.agency.searching_by_kind import described
 
+    scope = canonical_request_hash({
+        "rules": described(family), "start": start.key(), "clock": start.count, "history": start.seen,
+        "claim_clock": claim_clock, "claim_repetitions": claim_repetitions,
+        "claim_by_declaring_move": claim_by_declaring_move,
+    })
     graph = _board_graph(family, start, most=max_positions)
     if isinstance(graph, dict):
         return {"schema": _SCHEMA, **graph}
     world, actions, identity, clock_resets, repetition_resets = graph
-    history = solve_finite_history(FiniteHistoryGame(
+    request = FiniteHistoryGame(
         world=world, automatic_clock=family.count_to_draw or None, automatic_repetitions=family.repeats_to_draw or None,
         claim_clock=claim_clock, claim_repetitions=claim_repetitions, claim_by_declaring_move=claim_by_declaring_move,
         initial_clock=start.count, history=[identity[key] for key in start.seen if key in identity],
         clock_resets=clock_resets, repetition_resets=repetition_resets,
         max_states=max_histories, certificate=certificate,
-    ))
+    )
+    retained = _retained_policies(record).get(scope) if record and certificate is None else None
+    if isinstance(retained, dict):
+        try:
+            history = solve_finite_history(request.model_copy(update={"certificate": retained}))
+        except (ValueError, TypeError):
+            history = solve_finite_history(request)
+    else:
+        history = solve_finite_history(request)
     if history["status"] != "proved":
         return {"schema": _SCHEMA, "status": "unresolved", "positions": len(identity), "history": history}
     result = history["certificate"]
+    if record and result != retained:
+        _keep_policy(record, scope, result)
     policy = {}
     for index, available in result["optimal_actions_by_state"].items():
         if index in history["history_by_state"]:
@@ -103,11 +150,7 @@ def prove_finite_board(
                              else {"declared": action} for action in available]
     body = {
         "schema": _SCHEMA, "status": "proved", "positions": len(identity),
-        "scope_sha256": canonical_request_hash({
-            "rules": described(family), "start": start.key(), "clock": start.count, "history": start.seen,
-            "claim_clock": claim_clock, "claim_repetitions": claim_repetitions,
-            "claim_by_declaring_move": claim_by_declaring_move,
-        }),
+        "scope_sha256": scope,
         "history": history, "root_outcome": result["outcomes"][result["start_class"]], "policy": policy,
     }
     return {**body, "receipt_sha256": canonical_request_hash(body)}

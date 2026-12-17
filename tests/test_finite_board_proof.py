@@ -51,3 +51,33 @@ def test_board_proof_lifts_an_unmoved_piece_right_and_preserves_end_precedence()
     assert [Move(**move) for move in proof["policy"]["0"]] == [Move((0, 0), (2, 0))]
     released = prove_finite_board(family, replace(start, unmoved=frozenset({(2, 2)})))
     assert released["root_outcome"] == [-1, 2]
+
+
+def test_board_policy_reopens_from_durable_cache_and_replaces_a_forged_witness(monkeypatch):
+    import json
+
+    from core.cognition import finite_game_history
+    from core.runtime.what_she_learned import recall_beside, remember_beside
+
+    start = Position({(0, 0): (FIRST, "K"), (2, 2): (SECOND, "K")}, FIRST)
+    family = replace(CHESS, rows=3, columns=3, start={}, count_to_draw=4, repeats_to_draw=0)
+    world = "A proof record"
+    proof = prove_finite_board(family, start, record=world)
+    assert proof["status"] == "proved"
+    calls = []
+    solve = finite_game_history.abstract_finite_outcomes
+
+    def solved(world):
+        calls.append(world.start)
+        return solve(world)
+
+    monkeypatch.setattr(finite_game_history, "abstract_finite_outcomes", solved)
+    replay = prove_finite_board(family, start, record=world)
+    assert calls == [] and replay["history"]["certificate_rechecked"]
+    assert replay["policy"] == proof["policy"]
+    meta = json.loads(recall_beside(world, "checked-board-policies"))
+    meta[proof["scope_sha256"]]["optimal_actions_by_state"]["0"] = ["forged"]
+    assert remember_beside(world, "checked-board-policies", json.dumps(meta).encode())
+    replaced = prove_finite_board(family, start, record=world)
+    assert calls == ["0"] and replaced["policy"] == replay["policy"]
+    assert prove_finite_board(family, start, record=world)["history"]["certificate_rechecked"]

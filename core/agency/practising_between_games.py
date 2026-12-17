@@ -852,7 +852,8 @@ def _investigate_some(name: str, written: tuple[int, int]) -> int:
     more than the looks' own unsteadiness, it is ruled out there; otherwise it is cleared, and the next suspect, which
     may come earlier in the game, is looked into next round. Nought where there was nothing to look into, 1 where the
     suspect was cleared, 2 where it was ruled out. Blocks; run it in a thread."""
-    from core.agency.pieces_by_their_kind import FIRST, after, moves
+    from core.agency.finite_board_proof import prove_finite_board
+    from core.agency.pieces_by_their_kind import FIRST, Move, after, moves
     from core.agency.playing_pieces_by_kind import (
         _named,
         _position_from_place,
@@ -881,8 +882,15 @@ def _investigate_some(name: str, written: tuple[int, int]) -> int:
         weights = _Rehearsing(_HELD.get("rehearsal") or kept.get("rehearsal")).weights_for(family)
         look = INVESTIGATES_FOR_S / 3
         threads = _cores_to_practise_with()
-        best_else = search(family, position, seconds=look, weights=weights, set_aside=mine, threads=threads,
-                           wary=FIRST).move
+        best_else = None
+        if len(position.cells) <= 8 and not _called_away():
+            proof = prove_finite_board(family, position, max_positions=192, max_histories=512, record=name)
+            checked = proof.get("policy", {}).get("0", [])
+            best_else = next((move for move in (Move(**row) for row in checked if "start" in row)
+                              if move in others), None)
+        if best_else is None:
+            best_else = search(family, position, seconds=look, weights=weights, set_aside=mine, threads=threads,
+                               wary=FIRST).move
         if best_else is not None:
             # Each weighed by a look of the same length from the situation it leaves, from her side.
             it = search(family, after(family, position, mine[0]), seconds=look, weights=weights, threads=threads,
