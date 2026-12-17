@@ -537,9 +537,8 @@ async def compute_knowledge_batch(requests: tuple[Any, ...], context: Any) -> An
     return await off_the_loop(lambda: tuple(compute_knowledge(request, context) for request in requests))
 
 
-@invariant("reasoning.computation_does_not_promote_estimates", scope="reasoning",
-           owner="core/reasoning/computational_knowledge.py", observational=False)
-def _estimate_is_not_exact() -> Any:
+def estimated_computation_receipt() -> dict[str, Any]:
+    """Replay the same estimate for invariant and organism checks."""
     context = KnowledgeContext("request", 0., (
         ScopedPremise("speed", "request", QuantityBounds.of(9, 11, "m/s"), "sensor", "speed:1", "estimate"),
         ScopedPremise("time", "request", QuantityBounds.of(2, unit="s"), "clock", "time:1"),
@@ -549,3 +548,10 @@ def _estimate_is_not_exact() -> Any:
     measured = compute_knowledge(ComputationRequest("distance", model, (("v", "speed"), ("t", "time"))), context)
     assert measured.result == QuantityBounds.of(18, 22, "m") and not measured.hard_constraint
     return measured.to_dict()
+
+
+@invariant("reasoning.computation_does_not_promote_estimates", scope="reasoning",
+           owner="core/reasoning/computational_knowledge.py", observational=False)
+def _estimate_is_not_exact() -> tuple:
+    estimated_computation_receipt()
+    return ()

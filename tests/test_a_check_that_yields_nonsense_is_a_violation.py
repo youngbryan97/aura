@@ -41,8 +41,9 @@ def test_one_bad_yield_is_its_own_violation_and_the_rest_are_still_checked(monke
     ("core.learning.semantic_program_feature_materialization", "learning.stop_contrast_selection_keeps_both_sides"),
     ("core.learning.semantic_native_fit_sampling", "learning.native_pilot_donors_stay_in_fit"),
     ("core.learning.semantic_candidate_union", "learning.mixed_candidate_agreement_is_not_truth"),
+    ("core.reasoning.computational_knowledge", "reasoning.computation_does_not_promote_estimates"),
 ])
-def test_the_three_that_returned_a_dict_are_clean_by_yielding_nothing(module, name):
+def test_checks_that_returned_dicts_are_clean_by_yielding_nothing(module, name):
     """Each returned a dict when it held, which verify read as its keys: one breach per key, and before that change a
     crash of the whole pass (test_the_ledger_hears_from_all_of_her, after test_train_semantic_native_program)."""
     import importlib

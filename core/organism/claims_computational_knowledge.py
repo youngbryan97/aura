@@ -3,8 +3,8 @@ from typing import Any
 
 
 def _scoped_computation_estimates_stay_conditional() -> bool:
-    from core.reasoning.computational_knowledge import _estimate_is_not_exact
-    receipt = _estimate_is_not_exact()
+    from core.reasoning.computational_knowledge import estimated_computation_receipt
+    receipt = estimated_computation_receipt()
     return (receipt["hard_constraint"] is False
             and receipt["source_interpretation_proven"] is False
             and receipt["general_transfer_proven"] is False)

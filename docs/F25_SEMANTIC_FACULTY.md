@@ -247,6 +247,14 @@ current state. Future triggers can come from prediction errors, disputed
 memory, G03 relations, G09 transfer observations, Floor formalization gaps,
 Making requirements, unidentified percepts, self-knowledge, and valuation.
 
+Spoken operation sequences now preserve explicit ordering across sentences
+and comma-separated directives. A registered read sequence binds each
+complete clause through its own contract. The task executor checks those
+contracts again before dispatch and records the order as dependencies.
+Declared result consumers still have to bind a unique typed output from an
+earlier step. Indirect objectives, unspecified effects and environments
+with no usable operation or observation remain open.
+
 The planner now retains compatible providers outside the admitted scope
 separately from providers whose backend is unavailable. It can report a
 shared missing provider after every terminal path requires the same
@@ -284,6 +292,17 @@ controls as candidates, tries them through the ordinary instrument, and
 meters both channels against the original acquisition budget. A simulator
 trial with hidden controls used two targeted reads and replayed its successful
 route. It left the wider model open.
+
+A [measurement bridge](../core/cognition/grounded_finite_trace.py) can
+ground observations expressed as intervals in a declared set of state
+anchors. It requires a unique covering anchor, scoped captures and repeated
+action results. A conflicting successor, overlapping trial, missing
+inventory or ambiguous anchor leaves a gap. The
+[pixel adapter](../core/agency/measure_pixel_transitions.py) measures regions
+in frozen framebuffer captures from acknowledged control trials. The same
+finite checking path uses the resulting state and action observations.
+The port still needs declared measurement regions and anchors, and the
+camera and audio paths do not yet supply those automatically.
 
 The [stochastic investigator](../core/cognition/stochastic_choice_acquisition.py)
 uses repeated binary outcomes under a shared budget to separate alternatives.
