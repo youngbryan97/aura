@@ -11,7 +11,10 @@ Nothing is written. The stores are read as her runtime reads them, through what_
 more elements than ``--cases`` (her source holds one for each of some 12,000 modules), that many are drawn from it with
 the seed.
 
-    python tools/measure_her_imagining.py [--seed N] [--cases N] [--json PATH]
+With ``--starts N``, each way of starting (``STARTS``) is measured instead: N sparks drawn by each, every way of
+imagining tried from each spark, and how many of the ideas held beyond chance and how many differed.
+
+    python tools/measure_her_imagining.py [--seed N] [--cases N] [--starts N] [--json PATH]
 """
 from __future__ import annotations
 
@@ -88,12 +91,51 @@ def measure(seed: int, cases_per_part: int | None = None) -> dict:
     return out
 
 
+def measure_starts(seed: int, sparks: int) -> dict:
+    holding = imagining.what_she_holds()
+    if holding is None:
+        raise SystemExit("what is not to be read could not be told: nothing was read")
+    held = holding.held
+    doing = imagining.what_she_is_doing(held, holding.times)
+    out: dict = {"seed": seed, "not read": holding.unread, "named by her acts": len(doing), "starts": {}}
+    for way, start in imagining.STARTS.items():
+        rng = random.Random(seed)
+        row: collections.Counter = collections.Counter()
+        parts: collections.Counter = collections.Counter()
+        distinct = set()
+        for _ in range(sparks):
+            spark = start(held, rng, doing)
+            if spark is None:
+                row["no spark"] += 1
+                continue
+            parts[spark.part] += 1
+            for make in imagining.WAYS.values():
+                idea = make(spark, held, random.Random(rng.random()))
+                if idea is not None:
+                    row["ideas"] += 1
+                    row["held beyond chance"] += imagining.holds(idea, held) > imagining.chance(idea, held)
+                    distinct.add(idea.id)
+        out["starts"][way] = {"sparks by part": dict(parts), "ideas": row["ideas"],
+                              "held beyond chance": row["held beyond chance"], "distinct ideas": len(distinct),
+                              "no spark": row["no spark"]}
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--cases", type=int, default=None, help="at most this many cases from each part")
+    parser.add_argument("--starts", type=int, default=None, help="measure each way of starting from this many sparks")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
+    if args.starts:
+        result = measure_starts(args.seed, args.starts)
+        if args.json:
+            args.json.write_text(json.dumps(result, indent=1, default=str) + "\n", encoding="utf-8")
+        print(f"named by her acts: {result['named by her acts']}; not read: {sorted(result['not read'])}")
+        for way, row in result["starts"].items():
+            print(f"{way:18s} {row}")
+        return 0
     result = measure(args.seed, args.cases)
     if args.json:
         args.json.write_text(json.dumps(result, indent=1, default=str) + "\n", encoding="utf-8")

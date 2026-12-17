@@ -333,7 +333,7 @@ def knowledge(times: tuple[tuple[float, float], ...]) -> list[Element]:
             for key, held in links.items()]
 
 
-_WORLDS_READ: dict[Path, tuple[float, Element | None]] = {}
+_WORLDS_READ: dict[Path, tuple[float, tuple[Element, ...]]] = {}
 
 
 def worlds(times: tuple[tuple[float, float], ...]) -> list[Element]:
@@ -353,18 +353,19 @@ def worlds(times: tuple[tuple[float, float], ...]) -> list[Element]:
         if kept is None or kept[0] != at:
             kept = (at, _a_world(path, at))
             _WORLDS_READ[path] = kept
-        if kept[1] is not None:
-            out.append(kept[1])
+        out.extend(kept[1])
     return out
 
 
-def _a_world(path: Path, at: float) -> Element | None:
+def _a_world(path: Path, at: float) -> tuple[Element, ...]:
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None
+        return ()
+    if isinstance(record, dict) and "rules" in record:
+        return _a_board(path.stem, at)
     if not isinstance(record, dict) or "world" not in record or "acts" not in record:
-        return None
+        return ()
     links: set[Link] = set()
     for act, answers in (record.get("moves") or {}).items():
         # "tried" is every act's record together, beside each act's own.
@@ -373,7 +374,37 @@ def _a_world(path: Path, at: float) -> Element | None:
     opens = record.get("opens") or {}
     if isinstance(opens, dict) and isinstance(opens.get("with_it"), dict):
         links |= {("opens with", act) for act in opens["with_it"]}
-    return Element("world", path.stem, "world", frozenset(links), ("worlds", path.name, at)) if links else None
+    return (Element("world", path.stem, "world", frozenset(links), ("worlds", path.stem, at)),) if links else ()
+
+
+def _a_board(world: str, at: float) -> tuple[Element, ...]:
+    """Each kind of piece she has learned on a board of hers, read off the rules her board learner keeps of it, with
+    the parts kept beside put back (core/runtime/what_she_learned.py): each step she saw it offered or take, whether
+    it went on past the first square, what it became, and what else it was seen to do. A kind is named by its number
+    on that board, as her learner names it."""
+    from core.runtime.what_she_learned import recall
+
+    rules = recall(world).get("rules")
+    if not isinstance(rules, dict) or not isinstance(rules.get("seen"), dict):
+        return ()
+    links: dict[str, set[Link]] = defaultdict(set)
+    for kind, steps in rules["seen"].items():
+        for step, seen in (steps.items() if isinstance(steps, dict) else ()):
+            if not isinstance(seen, dict):
+                continue
+            far = [n for n in (*seen.get("offered", ()), *seen.get("withheld", ())) if isinstance(n, (int, float))]
+            if far or (seen.get("took") or 0) > 0:
+                links[str(kind)].add(("steps", str(step)))
+            if any(n > 1 for n in far):
+                links[str(kind)].add(("goes on", str(step)))
+    for kind, into in (rules.get("becomes") or {}).items():
+        links[str(kind)] |= {("becomes", f"{world}/{other}") for other in into}
+    for what in ("crosses", "passes", "takes_passing", "takes_again"):
+        held = rules.get(what) or ()
+        for kind in (held if isinstance(held, (list, dict)) else ()):
+            links[str(kind)].add(("does", what))
+    return tuple(Element("board", f"{world}/{kind}", "kind", frozenset(held), ("worlds", world, at))
+                 for kind, held in sorted(links.items()) if held)
 
 
 def memory(times: tuple[tuple[float, float], ...]) -> list[Element]:
@@ -537,6 +568,8 @@ class WhatSheHolds:
     held: Held
     #: Each part that could not say what it holds, and why.
     unread: dict[str, str] = field(default_factory=dict)
+    #: The times not to be read, as they were when it was read.
+    times: tuple[tuple[float, float], ...] = ()
 
 
 def what_she_holds(readers: Mapping[str, Callable[[tuple[tuple[float, float], ...]], list[Element]]] | None = None,
@@ -557,7 +590,7 @@ def what_she_holds(readers: Mapping[str, Callable[[tuple[tuple[float, float], ..
             elements.extend(read(times))
         except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, RuntimeError) as why:
             unread[part] = f"{type(why).__name__}: {why}"
-    return WhatSheHolds(Held(elements), unread)
+    return WhatSheHolds(Held(elements), unread, times)
 
 
 # ── what she keeps of it ───────────────────────────────────────────────
@@ -581,6 +614,8 @@ class Imagined:
     trials: list[dict[str, Any]] = field(default_factory=list)
     #: Each way: how many of its ideas were borne out where they were tried, of how many were tried.
     borne: dict[str, list[int]] = field(default_factory=dict)
+    #: Each way of starting (``STARTS``): how many of the ideas begun from it held beyond chance, of how many.
+    starts: dict[str, list[int]] = field(default_factory=dict)
 
     def strength(self, idea_id: str) -> float:
         """Each time an idea was reached, by any way, counts for less the longer she has imagined since."""
@@ -608,7 +643,8 @@ def load() -> Imagined:
         return Imagined(ways={k: [int(v[0]), int(v[1])] for k, v in raw.get("ways", {}).items()},
                         ideas=dict(raw.get("ideas", {})), times=int(raw.get("times", 0)),
                         trials=list(raw.get("trials", [])),
-                        borne={k: [int(v[0]), int(v[1])] for k, v in raw.get("borne", {}).items()})
+                        borne={k: [int(v[0]), int(v[1])] for k, v in raw.get("borne", {}).items()},
+                        starts={k: [int(v[0]), int(v[1])] for k, v in raw.get("starts", {}).items()})
     except (AttributeError, TypeError, ValueError, IndexError) as why:
         record_degradation("what_she_imagines", why, severity="warning", action="she imagines as if for the first time")
         return Imagined()
@@ -618,7 +654,7 @@ def keep(imagined: Imagined) -> bool:
     from core.runtime.file_write_gateway import get_file_write_gateway
 
     payload = {"ways": imagined.ways, "ideas": imagined.ideas, "times": imagined.times, "trials": imagined.trials,
-               "borne": imagined.borne}
+               "borne": imagined.borne, "starts": imagined.starts}
     try:
         get_file_write_gateway().write_json(_record_path(), payload, schema_name=SCHEMA, schema_version=1,
                                             require_sync=True, source="what_she_imagines")
@@ -638,11 +674,65 @@ def a_spark(held: Held, rng: random.Random) -> Element | None:
     return None if name is None else held.elements[name]
 
 
+def what_she_is_doing(held: Held, times: tuple[tuple[float, float], ...]) -> dict[Name, float]:
+    """What her acts of late were about, as far as one names something she holds: the element an act names by its
+    key, or by the record it was read from, counted the less the further back the act is among her choices
+    (core/agency/what_she_does_next.py). An act in a time not to be read is not read."""
+    from core.agency.what_she_does_next import KEPT, get_what_she_does_next
+
+    named: dict[str, list[Name]] = defaultdict(list)
+    for element in held.elements.values():
+        named[element.key].append(element.name)
+        if len(element.came_from) > 1 and str(element.came_from[1]) != element.key:
+            named[str(element.came_from[1])].append(element.name)
+    chosen = sorted((c for c in get_what_she_does_next().choices(last=KEPT) if _readable(times, c.at)),
+                    key=lambda c: -c.at)
+    out: dict[Name, float] = defaultdict(float)
+    for rank, act in enumerate(chosen):
+        for name in named.get(str(act.id).split(":", 1)[-1], ()):
+            out[name] += 1.0 / (1.0 + rank)
+    return dict(out)
+
+
+def _from_what_she_is_doing(held: Held, rng: random.Random, doing: Mapping[Name, float]) -> Element | None:
+    name = _drawn({name: weight for name, weight in doing.items() if name in held.elements}, rng)
+    return None if name is None else held.elements[name]
+
+
+#: The ways she can start from where she is not given a spark, each drawn as often as the ideas begun from it held.
+STARTS: dict[str, Callable[[Held, random.Random, Mapping[Name, float]], Element | None]] = {
+    "the newest": lambda held, rng, doing: a_spark(held, rng),
+    "what she is doing": _from_what_she_is_doing,
+}
+
+
+def _started(held: Held, imagined: Imagined, rng: random.Random,
+             doing: Mapping[Name, float]) -> tuple[str, Element] | None:
+    """A way of starting, drawn from a Beta over how many of the ideas begun from it held beyond chance, among those
+    that have somewhere to start; and where it starts."""
+    drawn = []
+    for way, start in STARTS.items():
+        element = start(held, rng, doing)
+        if element is not None:
+            h, t = imagined.starts.get(way, [0, 0])
+            drawn.append((rng.betavariate(h + 1, t - h + 1), way, element))
+    if not drawn:
+        return None
+    _, way, element = max(drawn, key=lambda d: d[0])
+    return way, element
+
+
 def imagine(held: Held, imagined: Imagined, rng: random.Random, *, spark: Name | None = None,
-            room: int) -> list[tuple[Idea, float, float]]:
+            room: int, doing: Mapping[Name, float] | None = None) -> list[tuple[Idea, float, float]]:
     """One time of imagining: each way tried with the chance drawn from how its ideas came out, in what she holds and
-    where they were tried, from one spark. Each idea comes back with how far it holds and what chance would give."""
-    start = held.elements.get(spark) if spark is not None else a_spark(held, rng)
+    where they were tried, from one spark. Without one, where it starts is drawn as the ways are (``STARTS``). Each idea
+    comes back with how far it holds and what chance would give."""
+    begun = None
+    if spark is not None:
+        start = held.elements.get(spark)
+    else:
+        began = _started(held, imagined, rng, doing or {})
+        begun, start = began if began is not None else (None, None)
     if start is None:
         return []
     imagined.times += 1
@@ -662,8 +752,13 @@ def imagine(held: Held, imagined: Imagined, rng: random.Random, *, spark: Name |
             "drops": sorted(map(list, idea.drops)), "ways": [], "reached": []})
         kept["ways"] = sorted(set(kept["ways"]) | {way})
         kept["reached"].append(imagined.times)
+        if begun is not None:
+            kept["began"] = sorted(set(kept.get("began", [])) | {begun})
         kept.update(holds=h, chance=c)
         out.append((idea, h, c))
+    if begun is not None and out:
+        h_n, t_n = imagined.starts.get(begun, [0, 0])
+        imagined.starts[begun] = [h_n + sum(h > c for _, h, c in out), t_n + len(out)]
     imagined.fade(room)
     return out
 
@@ -685,7 +780,12 @@ def imagined_once(spark: Name | None = None) -> Any:
         return CameOf(got=0.0, what="what is not to be read could not be told", seconds=time.monotonic() - began)
     with _JOURNAL_WRITER:
         imagined = load()
-        ideas = imagine(holding.held, imagined, random.Random(), spark=spark, room=_room())
+        try:
+            doing = what_she_is_doing(holding.held, holding.times) if spark is None else {}
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError) as why:
+            record_degradation("what_she_imagines", why, action="she started from what she holds, not from what she is doing")
+            doing = {}
+        ideas = imagine(holding.held, imagined, random.Random(), spark=spark, room=_room(), doing=doing)
         if not keep(imagined):
             return CameOf(put_down=True, what="the ideas could not be retained", seconds=time.monotonic() - began)
     bore_out = sum(h > c for _, h, c in ideas)

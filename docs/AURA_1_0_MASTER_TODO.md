@@ -10865,6 +10865,20 @@ needs her 27B free (her app down, or her app's own influence trials).
     imports most modules carry found 258, 409 and 47. On her source her ways do better than chance and worse than the
     most common imports, because a few are carried by most modules (`__future__` by 10,249). Open: putting the same
     thing together from two parts finds nothing here, since no other part names a module.
+  - 16 December, late. Where she starts imagining is now drawn the way her ways are, from how the ideas begun from
+    each way of starting have held (`STARTS` in `core/agency/what_she_imagines.py`): the newest of what she holds, or
+    what her acts of late were about. An act is about what it names by the key of something she holds, or by the
+    record that thing was read from, and a later act counts for more. The one board she has learned is now part of
+    what she holds: each kind of piece on it, with the steps she saw it offered or take, whether it went past the first
+    square, what it became and what else it was seen to do, as her board learner keeps them. Of her last 400 choices,
+    the 23 to practise name that board, and no other names anything she holds. Measured on her stores with seed 0,
+    300 sparks from each way of starting and every way of imagining tried from each
+    (`tools/measure_her_imagining.py --starts 300`): from the newest, 296 sparks were modules of her source, and of 681
+    ideas 514 held beyond chance and 669 differed; from what she is doing, all 300 were kinds on her board, and of 581
+    ideas 506 held beyond chance and 258 differed. Begun from what she is doing, her ideas hold more often and differ
+    less. Open: a surprise, a feeling or something left undone as a way of starting. Her episodes name two tools, and
+    her outcome ledger's resolved receipts are all of one decision, so neither can yet say what surprised her about
+    anything she holds.
 
 ## Live session 2026-09-07: what the runtime showed
 
