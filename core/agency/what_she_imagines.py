@@ -92,26 +92,35 @@ class Held:
             self.by_key[element.key].add(name)
             for link in element.links:
                 self.carrying[link].add(name)
-        self._shapes: dict[Name, Counter] = {}
+        self._labels: dict[str, tuple[str, ...]] = {}
+        self._refinements: dict[str, int] = {}
+        self._classes: dict[tuple[tuple[str, ...], tuple[tuple[str, tuple[str, ...]], ...]], int] = {}
+        self._shapes: dict[Name, Counter[tuple[str, int]]] = {}
 
     def rarity(self, link: Link) -> float:
         """How much carrying a link says of what carries it: the log of how many elements there are over how many
         carry it. A link every element carries says nothing."""
         return math.log((len(self.elements) + 1) / (len(self.carrying.get(link, ())) + 1))
 
-    def _label(self, key: str) -> str:
+    def _label(self, key: str) -> tuple[str, ...]:
         """What a linked-to thing is: the kinds of the elements that are it, or the thing itself where it is none."""
-        kinds = sorted({self.elements[name].about for name in self.by_key.get(key, ())})
-        return "|".join(kinds) if kinds else key
+        if key not in self._labels:
+            kinds = sorted({self.elements[name].about for name in self.by_key.get(key, ())})
+            self._labels[key] = ("kinds", *kinds) if kinds else ("literal", key)
+        return self._labels[key]
 
-    def shape(self, name: Name) -> Counter:
+    def _refined(self, key: str) -> int:
+        if key not in self._refinements:
+            around = tuple(sorted((relation, self._label(target)) for name in self.by_key.get(key, ())
+                                  for relation, target in self.elements[name].links))
+            signature = (self._label(key), around)
+            self._refinements[key] = self._classes.setdefault(signature, len(self._classes))
+        return self._refinements[key]
+
+    def shape(self, name: Name) -> Counter[tuple[str, int]]:
         """Each of an element's relations, with the kind of what it relates to and the relations that has in turn."""
         if name not in self._shapes:
-            def refined(key: str) -> str:
-                around = sorted((rel, self._label(target)) for n in self.by_key.get(key, ())
-                                for rel, target in self.elements[n].links)
-                return self._label(key) + json.dumps(around)
-            self._shapes[name] = Counter((rel, refined(target)) for rel, target in self.elements[name].links)
+            self._shapes[name] = Counter((relation, self._refined(target)) for relation, target in self.elements[name].links)
         return self._shapes[name]
 
     def sharing(self, links: Iterable[Link], *, besides: Iterable[Name] = ()) -> Counter:

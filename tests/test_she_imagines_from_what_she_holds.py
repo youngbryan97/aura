@@ -107,6 +107,22 @@ def test_what_is_like_it_shares_no_link_with_it():
             assert not partner.links & held.elements[("knowledge", "k1")].links
 
 
+def test_shared_refinements_preserve_relations_types_and_multiplicity():
+    held = Held([
+        _element("a", ("uses", "one")),
+        _element("b", ("uses", "two")),
+        _element("c", ("uses", "three")),
+        _element("d", ("uses", "four")),
+        _element("one", ("needs", "world")),
+        _element("two", ("needs", "world")),
+        _element("three", ("needs", "world"), ("needs", "one")),
+        _element("four", ("needs", "one")),
+    ])
+    a, b, c, d = (held.shape(("world", key)) for key in "abcd")
+    assert a == b
+    assert len({next(iter(shape)) for shape in (a, c, d)}) == 3
+
+
 def test_put_together_joins_the_same_thing_as_another_part_holds_it():
     held = Held([_element("search", ("came out", "as meant"), part="memory"),
                  _element("search", ("feels", "interest"), part="feelings")])
