@@ -173,6 +173,12 @@ SANCTIONED_BLOCKING_LOCKS: dict[str, str] = {
         "state lock that is released before writes. Both live paths use workers "
         "and the save entry point rejects a running event loop."
     ),
+    "agency.what_she_imagines.journal": (
+        "Serializes the imagination workers' read-modify-write updates. A "
+        "trial must durably keep its own prediction before it runs and update "
+        "that same prediction afterward. Both callers run in worker threads. "
+        "The journal lock is released during the trial."
+    ),
     "core.autonomy.research_history": (
         "The same commit step as audit_chain.lock, for the research cycle's "
         "hash-chained history: read the head, compute the record's digest "

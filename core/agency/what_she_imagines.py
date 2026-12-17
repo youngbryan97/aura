@@ -38,13 +38,16 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from core.runtime.errors import record_degradation
+from core.runtime.lockdep import checked_lock
 
 Link = tuple[str, str]
 Name = tuple[str, str]
 
 SCHEMA = "what_she_imagined"
+_JOURNAL_WRITER = checked_lock("agency.what_she_imagines.journal")
 
 
 @dataclass(frozen=True)
@@ -611,7 +614,7 @@ def load() -> Imagined:
         return Imagined()
 
 
-def keep(imagined: Imagined) -> None:
+def keep(imagined: Imagined) -> bool:
     from core.runtime.file_write_gateway import get_file_write_gateway
 
     payload = {"ways": imagined.ways, "ideas": imagined.ideas, "times": imagined.times, "trials": imagined.trials,
@@ -621,6 +624,8 @@ def keep(imagined: Imagined) -> None:
                                             require_sync=True, source="what_she_imagines")
     except (OSError, RuntimeError, TypeError, ValueError) as why:
         record_degradation("what_she_imagines", why, severity="warning", action="what she imagined was not kept")
+        return False
+    return True
 
 
 # ── imagining ──────────────────────────────────────────────────────────
@@ -678,9 +683,11 @@ def imagined_once(spark: Name | None = None) -> Any:
     holding = what_she_holds()
     if holding is None:
         return CameOf(got=0.0, what="what is not to be read could not be told", seconds=time.monotonic() - began)
-    imagined = load()
-    ideas = imagine(holding.held, imagined, random.Random(), spark=spark, room=_room())
-    keep(imagined)
+    with _JOURNAL_WRITER:
+        imagined = load()
+        ideas = imagine(holding.held, imagined, random.Random(), spark=spark, room=_room())
+        if not keep(imagined):
+            return CameOf(put_down=True, what="the ideas could not be retained", seconds=time.monotonic() - began)
     bore_out = sum(h > c for _, h, c in ideas)
     unread = f"; not read: {', '.join(sorted(holding.unread))}" if holding.unread else ""
     return CameOf(got=bore_out / len(ideas) if ideas else 0.0,
@@ -825,40 +832,47 @@ def tried_once(idea_id: str, budget_s: float) -> Any:
     from core.runtime.what_is_not_to_be_read import CannotTellError
 
     began = time.monotonic()
-    imagined = load()
-    kept = imagined.ideas.get(idea_id)
-    if kept is None:
-        return CameOf(put_down=True, what="the idea faded before it was tried", seconds=time.monotonic() - began)
-    try_it = TRIED_IN.get(str(kept["spark"][0]))
-    if try_it is None:
-        return CameOf(put_down=True, what=f"nothing in her {kept['spark'][0]} can try it", seconds=0.0)
     try:
         times = _times()
     except CannotTellError as why:
         record_degradation("what_she_imagines", why, severity="warning", action="the idea was not tried")
         return CameOf(what="what is not to be read could not be told", seconds=time.monotonic() - began)
-    holds_, chance_ = float(kept.get("holds", 0.0)), float(kept.get("chance", 0.0))
-    trial: dict[str, Any] = {"idea": idea_id, "spark": list(kept["spark"]), "ways": list(kept.get("ways", [])),
-                             "proposes": [list(link) for link in kept.get("proposes", [])], "at": time.time(),
-                             "foresaw": {"holds": holds_, "chance": chance_, "beyond chance": holds_ > chance_}}
-    imagined.trials.append(trial)
-    keep(imagined)
+    with _JOURNAL_WRITER:
+        imagined = load()
+        kept = imagined.ideas.get(idea_id)
+        if kept is None:
+            return CameOf(put_down=True, what="the idea faded before it was tried", seconds=time.monotonic() - began)
+        try_it = TRIED_IN.get(str(kept["spark"][0]))
+        if try_it is None:
+            return CameOf(put_down=True, what=f"nothing in her {kept['spark'][0]} can try it", seconds=0.0)
+        holds_, chance_ = float(kept.get("holds", 0.0)), float(kept.get("chance", 0.0))
+        trial_id = uuid4().hex
+        trial: dict[str, Any] = {
+            "id": trial_id, "idea": idea_id, "spark": list(kept["spark"]), "ways": list(kept.get("ways", [])),
+            "proposes": [list(link) for link in kept.get("proposes", [])], "at": time.time(),
+            "foresaw": {"holds": holds_, "chance": chance_, "beyond chance": holds_ > chance_},
+        }
+        imagined.trials.append(trial)
+        if not keep(imagined):
+            return CameOf(put_down=True, what="the prediction could not be retained", seconds=time.monotonic() - began)
     try:
         came = try_it.run(kept, times, budget_s, random.Random())
     except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, RuntimeError) as why:
         # Only what kind of failure it was is kept: what it says may hold what was being counted.
         record_degradation("what_she_imagines", why, action="the idea was tried and nothing came of it")
         came = {"unknown": type(why).__name__}
-    imagined = load()
-    for kept_trial in reversed(imagined.trials):
-        if kept_trial.get("idea") == idea_id and kept_trial.get("at") == trial["at"]:
-            kept_trial["came"], kept_trial["seconds"] = came, time.monotonic() - began
-            break
-    if "borne out" in came:
-        for way in trial["ways"]:
-            borne_n, out_n = imagined.borne.get(way, [0, 0])
-            imagined.borne[way] = [borne_n + int(came["borne out"]), out_n + 1]
-    keep(imagined)
+    with _JOURNAL_WRITER:
+        imagined = load()
+        kept_trial = next((row for row in reversed(imagined.trials) if row.get("id") == trial_id), None)
+        if kept_trial is None:
+            return CameOf(put_down=True, what="the trial record could not be recovered", seconds=time.monotonic() - began)
+        kept_trial["came"], kept_trial["seconds"] = came, time.monotonic() - began
+        if "borne out" in came:
+            for way in trial["ways"]:
+                borne_n, out_n = imagined.borne.get(way, [0, 0])
+                imagined.borne[way] = [borne_n + int(came["borne out"]), out_n + 1]
+        if not keep(imagined):
+            return CameOf(put_down=True, what="the trial result could not be retained", seconds=time.monotonic() - began)
     if "rank" not in came:
         return CameOf(what=str(came.get("unknown", "")), seconds=time.monotonic() - began)
     return CameOf(got=float(came["rank"]), seconds=time.monotonic() - began,

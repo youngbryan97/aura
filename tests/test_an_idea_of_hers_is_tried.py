@@ -125,6 +125,36 @@ def test_what_she_foresaw_is_kept_before_it_is_tried_and_what_came_of_it_after(h
     assert came.got == 0.9 and came.evidence == ("tried:i1",)
 
 
+@pytest.mark.parametrize("fail_at", [1, 2])
+def test_a_trial_requires_durable_prediction_and_outcome(hers, monkeypatch, fail_at):
+    from core.runtime.file_write_gateway import get_file_write_gateway
+
+    assert imagining.keep(Imagined(ideas={"i1": _kept()}, times=1))
+    gateway_type = type(get_file_write_gateway())
+    write_json = gateway_type.write_json
+    writes = 0
+    calls = []
+
+    def fail_one(self, *args, **kwargs):
+        nonlocal writes
+        writes += 1
+        if writes == fail_at:
+            raise OSError("disk unavailable")
+        return write_json(self, *args, **kwargs)
+
+    def run(*args):
+        calls.append(1)
+        return {"rank": 0.9, "borne out": True, "against": 6}
+
+    monkeypatch.setattr(gateway_type, "write_json", fail_one)
+    monkeypatch.setitem(imagining.TRIED_IN, "knowledge", Trying(lambda kept, times: True, run))
+    came = imagining.tried_once("i1", 30.0)
+    row = imagining.load()
+    assert came.put_down and not came.evidence and not row.borne
+    assert len(calls) == len(row.trials) == fail_at - 1
+    assert all("came" not in trial for trial in row.trials)
+
+
 def test_an_idea_its_part_cannot_try_is_not_tried(hers):
     imagining.keep(Imagined(ideas={"w1": _kept(part="world")}, times=1))
     came = imagining.tried_once("w1", 30.0)
