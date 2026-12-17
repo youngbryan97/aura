@@ -6624,6 +6624,47 @@ struct RetrogradeBatch {
     expired: bool,
 }
 
+/// Ordered, collision-free placements, with equal pieces in increasing slots.
+struct PlacementRows<'a> {
+    group_start: &'a [usize],
+    first_allowed: &'a [bool],
+    occupied: Vec<bool>,
+    placed: [usize; PIECES_AT_MOST],
+    next_slot: [usize; PIECES_AT_MOST],
+    depth: usize,
+}
+
+impl Iterator for PlacementRows<'_> {
+    type Item = [usize; PIECES_AT_MOST];
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            let depth = self.depth;
+            let slot = self.next_slot[depth];
+            if slot == self.occupied.len() {
+                if depth == 0 {
+                    return None;
+                }
+                self.depth -= 1;
+                self.occupied[self.placed[self.depth]] = false;
+                continue;
+            }
+            self.next_slot[depth] += 1;
+            if self.occupied[slot] || (depth == 0 && !self.first_allowed[slot]) {
+                continue;
+            }
+            self.placed[depth] = slot;
+            let following = depth + 1;
+            if following == self.group_start.len() {
+                return Some(self.placed);
+            }
+            self.occupied[slot] = true;
+            self.depth = following;
+            self.next_slot[following] = if self.group_start[following] == following { 0 } else { slot + 1 };
+        }
+    }
+}
+
 /// A way of looking at the board in which an ending's rules are the same: where each of the board's squares goes, and
 /// the place each piece takes among them where the two sides change places too (none where they do not).
 struct Image {
@@ -6748,9 +6789,6 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
         }
     };
     let encode = |at: &[usize; PIECES_AT_MOST]| -> usize { at[..n].iter().fold(0, |p, &s| p * squares + s) };
-    let canonical = |at: &[usize; PIECES_AT_MOST]| -> bool {
-        (0..n).all(|i| (0..i).all(|j| at[i] != at[j]) && (run_start[i] == i || at[i - 1] < at[i]))
-    };
     // One situation is worked out for all its images, and what it comes to is written to each: from the side to move's
     // view it is the same in every one.
     let images = images_of(g, kinds);
@@ -6816,27 +6854,29 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
     // group. If it takes its first square below this one, the first
     // sorted square of that image is at least as early. Skip the entire
     // address prefix, including every choice of the remaining pieces.
-    let span = room / squares;
-    let prefixes = (0..squares).filter(|&first| {
+    let first_allowed: Vec<bool> = (0..squares).map(|first| {
         !images.iter().any(|look| look.sides.is_none() && look.to[first] < first)
-    });
-    let addresses = prefixes.flat_map(|first| first * span..(first + 1) * span);
+    }).collect();
+    let placements = PlacementRows {
+        group_start: &run_start[..n],
+        first_allowed: &first_allowed,
+        occupied: vec![false; squares],
+        placed: [0; PIECES_AT_MOST],
+        next_slot: [0; PIECES_AT_MOST],
+        depth: 0,
+    };
     // Listing: each placement that a game can reach, and the ends among them.
     let mut listing_complete = true;
-    for (checked, idx) in addresses.enumerate() {
+    for (checked, (placement, turn)) in placements.flat_map(|row| [(row, 0), (row, 1)]).enumerate() {
         if checked % 1024 == 0 && started.elapsed().as_secs_f64() > seconds {
             listing_complete = false;
             break;
         }
-        decode(idx / 2, &mut at);
-        if !canonical(&at) {
+        let idx = encode(&placement) * 2 + turn;
+        if images.iter().any(|look| image(&placement, turn, look) < idx) {
             continue;
         }
-        let turn = idx % 2;
-        if images.iter().any(|look| image(&at, turn, look) < idx) {
-            continue;
-        }
-        let occupied = place(&mut b, &at, turn);
+        let occupied = place(&mut b, &placement, turn);
         // A side whose royal piece stands attacked on the other side's turn: no game reaches it.
         if b.in_check(g, 1 - turn) {
             continue;
@@ -6859,7 +6899,7 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
             }
         };
         // Counted one by one: a situation that is its own image in some looks has fewer of them.
-        for there in std::iter::once(idx).chain(images.iter().map(|look| image(&at, turn, look))) {
+        for there in std::iter::once(idx).chain(images.iter().map(|look| image(&placement, turn, look))) {
             listed += (value[there] == NEVER_LISTED) as usize;
             value[there] = worth;
         }
