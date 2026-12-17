@@ -325,14 +325,41 @@ def _outcome_signature(row: FiniteStateObservation, groups: Mapping[str, int]) -
 
 
 def _outcome_partition(states: dict[str, FiniteStateObservation]) -> dict[str, int]:
-    # These groups preserve what either side can force. The local spelling
-    # of an action and repeated ways of reaching one group are immaterial.
+    """Refine only the states whose option sets can have changed after a split."""
     groups = _group({name: (row.owner, row.terminal) for name, row in states.items()})
-    while True:
-        refined = _group({name: (groups[name], _outcome_signature(row, groups)) for name, row in states.items()})
-        if refined == groups:
-            return groups
-        groups = refined
+    incoming: dict[str, list[str]] = defaultdict(list)
+    population = [0] * len(set(groups.values()))
+    signatures: list[tuple | None] = [None] * len(population)
+    for name, row in states.items():
+        population[groups[name]] += 1
+        for target in set(row.transitions.values()):
+            incoming[target].append(name)
+
+    dirty = set(states)
+    while dirty:
+        # Read all dirty signatures in the same partition before creating
+        # new classes. An unchanged member still has its previous signature.
+        touched: dict[int, dict[tuple, list[str]]] = defaultdict(dict)
+        for name in dirty:
+            options = _outcome_signature(states[name], groups)
+            touched[groups[name]].setdefault(options, []).append(name)
+        dirty.clear()
+        for group, buckets in touched.items():
+            keep = signatures[group]
+            if sum(map(len, buckets.values())) == population[group]:
+                keep = max(buckets, key=lambda key: len(buckets[key]))
+                signatures[group] = keep
+            buckets.pop(keep, None)
+            for signature, moved in buckets.items():
+                new_group = len(population)
+                population.append(len(moved))
+                population[group] -= len(moved)
+                signatures.append(signature)
+                for name in moved:
+                    groups[name] = new_group
+                    dirty.update(incoming.get(name, ()))
+    stable: dict[int, int] = {}
+    return {name: stable.setdefault(group, len(stable)) for name, group in groups.items()}
 
 
 def _check_outcome_partition(

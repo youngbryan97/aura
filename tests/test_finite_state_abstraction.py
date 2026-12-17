@@ -1626,6 +1626,26 @@ async def test_consequence_ablation_merges_different_dynamics_only_for_the_reque
     assert result is not None and result.complete and result.receipt["worker_evidence"] == proof
 
 
+def test_outcome_refinement_revisits_choices_that_reach_both_halves_of_a_split():
+    from core.cognition.finite_state_abstraction import FiniteObservationWorld, abstract_finite_outcomes
+
+    world = FiniteObservationWorld.model_validate({
+        "start": "fork", "states": {
+            "fork": {"observation": "junction", "transitions": {"left": "quick", "right": "loop"}},
+            "direct": {"observation": "junction", "transitions": {"go": "quick", "also go": "quick"}},
+            "quick": {"observation": "route", "transitions": {"finish": "done"}},
+            "loop": {"observation": "route", "transitions": {"again": "loop"}},
+            "done": {"observation": "arrived", "terminal": 1},
+        },
+    })
+    proof = abstract_finite_outcomes(world)
+    groups = proof["class_by_state"]
+    assert groups["fork"] != groups["direct"]
+    assert proof["outcomes"][groups["fork"]] == proof["outcomes"][groups["direct"]] == [1, 2]
+    assert proof["optimal_actions_by_state"]["fork"] == ["left"]
+    assert proof["optimal_actions_by_state"]["direct"] == ["also go", "go"]
+
+
 @pytest.mark.asyncio
 async def test_changed_world_only_resolves_the_transitive_dependency_region():
     from core.cognition.finite_state_abstraction import (
