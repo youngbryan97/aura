@@ -212,3 +212,13 @@ def test_numbered_frontier_preserves_forced_distances_and_unknown_successors() -
         (1, 1), (1, 0), (1, 2), (1, 1), (0, -1), (0, -1), (0, 0), None,
         (1, 2), (-1, 2), (-1, 0), (-1, 1),
     ]
+
+    named = worked_out(
+        (state for state in range(12) if state != 7),
+        lambda state: ((f"path-{i}", child) for i, child in enumerate(transitions.get(state, ()))),
+        terminals.get, lambda state: owners.get(state, HERS), most=11,
+    )
+    assert not named.complete
+    assert [named.what_it_comes_to(state) for state in range(12)] == [
+        result.what_it_comes_to(state) for state in range(12)
+    ]

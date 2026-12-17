@@ -158,6 +158,7 @@ def worked_out(starts: Iterable[Any], next_of: Callable[[Any], Iterable[tuple]],
     # Each situation's acts as the situations they lead to, end to end, with where each situation's begin.
     leads, begins, counts = array("q"), array("q"), array("q")
     dealt = array("d")
+    has_chance = False
     waiting: deque[tuple[int, Any]] = deque()
     complete = True
 
@@ -201,13 +202,17 @@ def worked_out(starts: Iterable[Any], next_of: Callable[[Any], Iterable[tuple]],
             ends[index] = float(worth)
             continue
         who[index] = _WHO[whose(state)]
+        if who[index] == _WHO[CHANCE] and not has_chance:
+            has_chance = True
+            dealt = array("d", [0.0]) * len(leads)
         begins[index] = len(leads)
         for step in next_of(state):
             act, after = step[0], step[1]
             child = listed(after)
             share = float(step[2]) if len(step) > 2 and step[2] is not None else 0.0
             leads.append(child)
-            dealt.append(share)
+            if has_chance:
+                dealt.append(share)
             counts[index] += 1
             if keep:
                 acts[index].append((act, child))
@@ -222,7 +227,8 @@ def worked_out(starts: Iterable[Any], next_of: Callable[[Any], Iterable[tuple]],
     many = np.frombuffer(counts, dtype=np.int64) if count else np.zeros(0, dtype=np.int64)
     # A situation that goes on and offers no act is an end worth nothing to either side.
     owners = np.flatnonzero(np.isnan(end) & (many > 0)).astype(np.int64)
-    if len(owners):
+    chance, upper, settled = None, None, True
+    if len(owners) and has_chance:
         # Situations were taken up in the order they were listed and their acts kept as they came, so the acts of
         # those that go on lie end to end in that order, each run beginning where ``begins`` says.
         first = np.frombuffer(begins, dtype=np.int64)[owners].copy()
@@ -232,12 +238,39 @@ def worked_out(starts: Iterable[Any], next_of: Callable[[Any], Iterable[tuple]],
         kind = deciding[owners]
         for side in (1, -1):
             _forced_by(side, forced, turns, owners, first, safe, listed_child, kind)
-    chance, upper, settled = None, None, True
-    if (deciding == _WHO[CHANCE]).any() and len(owners):
         chance, upper, settled = _chance_of_a_good_end(end, owners, first, safe, listed_child, kind,
                                                        np.frombuffer(dealt, dtype=np.float64),
                                                        None if seconds is None else began + seconds,
                                                        evaluated_count=count - len(waiting))
+    elif len(owners):
+        until = None if seconds is None else began + seconds
+        # For a deterministic game the forward array has served its purpose.
+        # Reuse it for the reverse links instead of keeping two edge lists.
+        first_incoming = array("q", [-1]) * count
+        incoming_source = array("q", [0]) * len(leads)
+        for parent in map(int, owners):
+            if until is not None and time.monotonic() > until:
+                complete = False
+                break
+            start = begins[parent]
+            for edge in range(start, start + counts[parent]):
+                if until is not None and (edge - start) % 1024 == 0 and time.monotonic() > until:
+                    complete = False
+                    break
+                child = leads[edge]
+                if child >= 0:
+                    incoming_source[edge] = parent
+                    leads[edge] = first_incoming[child]
+                    first_incoming[child] = edge
+            else:
+                continue
+            break
+        frontier = deque(map(int, np.flatnonzero(forced)))
+        preferred = 1 - deciding * 2
+        propagated = _propagate_forced(
+            frontier, first_incoming, incoming_source, leads, counts, preferred, forced, turns, until=until,
+        )
+        complete = complete and propagated
     return Worked(names=names, states=states, acts=acts, who=deciding, forced=forced, turns=turns, chance=chance,
                   chance_upper=upper, chance_settled=settled,
                   shares=shares, complete=complete, name_of=name_of)
@@ -331,13 +364,32 @@ def worked_out_by_number(count: int, situation: Callable[[int], Any], next_of: C
             first_incoming[child] = len(incoming_source) - 1
 
     complete = complete and all(edge < 0 or listed[child] for child, edge in enumerate(first_incoming))
+    propagated = _propagate_forced(
+        frontier, first_incoming, incoming_source, next_incoming, outstanding, preferred, forced, turns,
+        until=None if seconds is None else began + seconds,
+    )
+    return WorkedByNumber(listed=listed, forced=forced, turns=turns, complete=complete and propagated)
+
+
+def _propagate_forced(
+    frontier: deque[int], first: array, parents: array, following: array, outstanding: array,
+    preferred: array | np.ndarray, forced: np.ndarray, turns: np.ndarray, *, until: float | None,
+) -> bool:
+    """Each finished child informs only the parents that can act into it."""
+    notified = 0
     while frontier:
+        if until is not None and time.monotonic() > until:
+            return False
         child = frontier.popleft()
         side, distance = int(forced[child]), int(turns[child])
-        edge = first_incoming[child]
+        edge = first[child]
         while edge >= 0:
-            parent = incoming_source[edge]
-            edge = next_incoming[edge]
+            if until is not None:
+                notified += 1
+                if notified % 1024 == 0 and time.monotonic() > until:
+                    return False
+            parent = parents[edge]
+            edge = following[edge]
             if forced[parent]:
                 continue
             outstanding[parent] -= 1
@@ -348,7 +400,7 @@ def worked_out_by_number(count: int, situation: Callable[[int], Any], next_of: C
                 forced[parent] = side
                 turns[parent] = distance + 1
                 frontier.append(parent)
-    return WorkedByNumber(listed=listed, forced=forced, turns=turns, complete=complete)
+    return True
 
 
 def _forced_by(side: int, forced: np.ndarray, turns: np.ndarray, owners: np.ndarray, first: np.ndarray,
