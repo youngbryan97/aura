@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from dataclasses import replace
 
 import pytest
@@ -48,6 +49,8 @@ async def test_grounded_trace_replays_the_same_native_outcome_proof_and_keeps_am
                           "inputs": spec.model_dump(mode="json")})
     result = await work_out_native_problem(request, within_s=8)
     assert result is not None and result.complete and result.receipt["worker_evidence"] == json.loads(json.dumps(proof))
+    retimed = spec.model_copy(update={"starting_read": _measurement(5, [0, 7])})
+    assert ground_finite_trace(retimed)["next_observation"]["kind"] == "capture_scope_or_order"
 
     for alternative, expected in (
         (_measurement(4, [3, 245]), "ground_trial"),
@@ -140,10 +143,11 @@ def test_window_measurements_leave_aliased_or_ocr_only_controls_unmeasured():
                              value=value, before=(before,), in_view=True)
 
     readings = ElementInventory(elements=(
-        element("a", "Input", "23"), element("b", "Output", "60"), element("c", "System", "90", "ocr"),
+        element("a", "Input", "23.0"), element("b", "Output", "60.5"), element("c", "System", "90", "ocr"),
     ), app="Synthetic mixer", window="Controls")
     features = {
         "input": WindowMeasurement("slider", "Volume", under=("Input",)),
+        "fractional_output": WindowMeasurement("slider", "Volume", under=("Output",)),
         "visible": WindowMeasurement("slider", "Volume", "visible", under=("Output",)),
         "ambiguous": WindowMeasurement("slider", "Volume"),
         "ocr": WindowMeasurement("slider", "Volume", under=("System",)),
@@ -152,6 +156,8 @@ def test_window_measurements_leave_aliased_or_ocr_only_controls_unmeasured():
     assert measured is not None and measured.measurements == {"input": [23, 23], "visible": [1, 1]}
     assert measured.controls is None
     assert measure_window(replace(readings, captured_at=0), features, window_scope="scoped-owner", sequence=3) is None
+    assert measure_window(replace(readings, captured_at=time.time() + 60), features,
+                          window_scope="scoped-owner", sequence=3) is None
 
 
 def test_a_grounded_adversary_claim_checks_all_observed_choices():

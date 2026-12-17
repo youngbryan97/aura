@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
@@ -10,7 +11,7 @@ from core.cognition.grounded_finite_trace import CapturedMeasurement
 from core.perception.element_inventory import ElementInventory
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
-_INTEGER = re.compile(r"[+-]?[0-9]{1,19}")
+_INTEGER = re.compile(r"[+-]?[0-9]{1,19}(?:\.0{1,16})?")
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,7 +30,7 @@ def measure_window(
     sequence: int,
 ) -> CapturedMeasurement | None:
     """Measure uniquely named controls from a fresh, caller-owned window read."""
-    if not inventory.is_fresh() or not window_scope or not 1 <= len(features) <= 16:
+    if not inventory.is_fresh() or not 0 < inventory.captured_at <= time.time() or not window_scope or not 1 <= len(features) <= 16:
         return None
     readings = {}
     witnesses = {}
@@ -44,7 +45,7 @@ def measure_window(
             value = int(element.in_view) if type(element.in_view) is bool else None
         elif feature.property == "value":
             raw = element.value.strip()
-            value = int(raw) if element.kind in {"slide", "toggle"} and _INTEGER.fullmatch(raw) else None
+            value = int(raw.partition(".")[0]) if element.kind in {"slide", "toggle"} and _INTEGER.fullmatch(raw) else None
             if value is not None and not -(1 << 63) <= value < 1 << 63:
                 value = None
         else:

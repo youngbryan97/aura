@@ -147,7 +147,8 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
     last_capture = -1
     for number, trial in sorted(enumerate(spec.trials), key=lambda item: item[1].before.sequence):
         a, b = trial.before, trial.after
-        if (not last_capture < a.sequence < b.sequence or (a.surface, a.epoch) != scope or (b.surface, b.epoch) != scope):
+        if (a.sequence < spec.starting_read.sequence or not last_capture < a.sequence < b.sequence
+                or (a.surface, a.epoch) != scope or (b.surface, b.epoch) != scope):
             gaps.append({"kind": "capture_scope_or_order", "trial": number})
             continue
         last_capture = b.sequence
