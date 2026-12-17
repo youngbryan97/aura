@@ -1244,14 +1244,19 @@ def _finite_outcome_refinement(given: Mapping[str, Any]) -> _EngineAnswer:
     asked = "test and refine the proposed outcome classes"
     result = refine_finite_outcomes(spec)
     if spec.features is not None:
-        asked = "find the smallest sufficient set of declared features"
+        asked = ("find the least costly sufficient readout" if spec.feature_costs is not None
+                 else "find the smallest sufficient set of declared features")
         if result["status"] != "proved":
             return asked, "feature ablation unresolved", result["reason"].capitalize() + ".", result
         proof = result["certificate"]
         if spec.preserve != "transitions":
+            cost = (
+                f" The verified minimum under the supplied costs is {result['realized_cost']}."
+                if "realized_cost" in result else ""
+            )
             return asked, f"{len(result['kept_features'])} retained features", (
                 f"The retained features determine the checked {spec.preserve} across {proof['states']} observed "
-                "states. This readout establishes equivalence for that consequence alone."
+                f"states. This readout establishes equivalence for that consequence alone.{cost}"
             ), result
         return asked, f"{len(result['kept_features'])} retained features", (
             f"The checked representation preserves outcomes and legal optimal actions across "

@@ -433,6 +433,7 @@ class FiniteOutcomeRefinement(BaseModel):
     candidate_classes: dict[str, str] = Field(default_factory=dict, max_length=FINITE_STATE_LIMIT)
     max_rounds: int = Field(default=FINITE_STATE_LIMIT, ge=0, le=FINITE_STATE_LIMIT)
     features: _FeatureRows | None = None
+    feature_costs: dict[str, Annotated[int, Field(ge=1, le=1_000_000_000)]] | None = Field(default=None, max_length=12)
     max_feature_trials: int = Field(default=128, ge=1, le=256)
     preserve: Literal["transitions", "value", "value and distance"] = "transitions"
 
@@ -485,9 +486,9 @@ def _consequences(certificate: Mapping[str, Any], preserve: str) -> dict[str, tu
 
 def _ablate_finite_outcomes(
     world: FiniteObservationWorld, states: dict[str, FiniteStateObservation], features: dict[str, dict[str, str]],
-    *, max_trials: int, preserve: str,
+    *, max_trials: int, preserve: str, feature_costs: Mapping[str, int] | None,
 ) -> dict[str, Any]:
-    """Seek a smallest sufficient subset without assuming ablations are monotone."""
+    """Find a sufficient representation in order of count or declared cost."""
     names = _feature_names(world, features)
     witnesses: list[dict[str, Any]] = []
     body = {"schema": "aura.finite_outcome_ablation.v1", "feature_names": names,
@@ -499,37 +500,107 @@ def _ablate_finite_outcomes(
         baseline = _solve_outcome_partition(world, states, _outcome_partition(states))
         consequences = _consequences(baseline, preserve)
         body.update(schema="aura.finite_consequence_ablation.v1", preserves=preserve)
-    for size in range(len(names) + 1):
-        for subset in combinations(names, size):
-            if len(witnesses) >= max_trials:
-                return {**body, "status": "unresolved", "reason": "feature trial budget exhausted",
-                        "next_subset": list(subset)}
-            signatures = {name: tuple(features[name][key] for key in subset) for name in states}
-            if baseline is None:
-                classes = _group({name: (row.owner, row.terminal, *signatures[name]) for name, row in states.items()})
-                observed = {name: _outcome_signature(row, classes) for name, row in states.items()}
-                witness = _outcome_disagreement(observed, classes)
-            else:
-                classes = _group(signatures)
-                pair = _first_disagreement(consequences, classes)
-                witness = None
-                if pair is not None:
-                    first, second = pair
-                    witness = {"first": first, "second": second, "same_features": list(signatures[first]),
-                               "first_consequence": list(consequences[first]),
-                               "second_consequence": list(consequences[second])}
-            if witness is not None:
-                witnesses.append({"kept_features": list(subset), **witness})
-                continue
-            certificate = baseline if baseline is not None else _solve_outcome_partition(world, states, classes)
-            if baseline is not None:
-                readout = {signatures[name]: value for name, value in consequences.items()}
-                body["readout"] = [{"features": list(signature), "consequence": list(value)}
-                                   for signature, value in sorted(readout.items())]
-            body.update(status="proved", kept_features=list(subset), certificate=certificate)
-            return {**body, "receipt_sha256": canonical_request_hash(body)}
+    subsets = (subset for size in range(len(names) + 1) for subset in combinations(names, size))
+    cheaper_witnesses: list[frozenset[str]] = []
+    excluded_by_witness = 0
+    if feature_costs is not None:
+        if feature_costs.keys() != set(names) or baseline is None:
+            raise ValueError("every feature in a consequence readout needs one positive observation cost")
+        subsets = iter(sorted(subsets, key=lambda subset: (sum(feature_costs[key] for key in subset), len(subset), subset)))
+        body["feature_costs"] = dict(feature_costs)
+    for subset in subsets:
+        cost = sum(feature_costs[key] for key in subset) if feature_costs is not None else None
+        if any(discriminators.isdisjoint(subset) for discriminators in cheaper_witnesses):
+            excluded_by_witness += 1
+            continue
+        if len(witnesses) >= max_trials:
+            if cost is not None:
+                body.update(cost_lower_bound=cost, subsets_excluded_by_retained_counterexample=excluded_by_witness)
+            return {**body, "status": "unresolved", "reason": "feature trial budget exhausted",
+                    "next_subset": list(subset)}
+        signatures = {name: tuple(features[name][key] for key in subset) for name in states}
+        if baseline is None:
+            classes = _group({name: (row.owner, row.terminal, *signatures[name]) for name, row in states.items()})
+            observed = {name: _outcome_signature(row, classes) for name, row in states.items()}
+            witness = _outcome_disagreement(observed, classes)
+        else:
+            classes = _group(signatures)
+            pair = _first_disagreement(consequences, classes)
+            witness = None
+            if pair is not None:
+                first, second = pair
+                witness = {"first": first, "second": second, "same_features": list(signatures[first]),
+                           "first_consequence": list(consequences[first]), "second_consequence": list(consequences[second])}
+                if cost is not None:
+                    discriminators = frozenset(key for key in names if features[first][key] != features[second][key])
+                    cheaper_witnesses.append(discriminators)
+                    witness["distinguishing_features"] = sorted(discriminators)
+        if witness is not None:
+            witnesses.append({"kept_features": list(subset), **witness})
+            continue
+        certificate = baseline if baseline is not None else _solve_outcome_partition(world, states, classes)
+        if baseline is not None:
+            readout = {signatures[name]: value for name, value in consequences.items()}
+            body["readout"] = [{"features": list(signature), "consequence": list(value)}
+                               for signature, value in sorted(readout.items())]
+        if cost is not None:
+            body.update(cost_lower_bound=cost, realized_cost=cost,
+                        subsets_excluded_by_retained_counterexample=excluded_by_witness)
+        body.update(status="proved", kept_features=list(subset), certificate=certificate)
+        return {**body, "receipt_sha256": canonical_request_hash(body)}
     missing = "the outcome transitions" if preserve == "transitions" else preserve
     return {**body, "status": "unresolved", "reason": f"no tested feature subset preserved {missing}"}
+
+
+def recheck_finite_feature_cost(spec: FiniteOutcomeRefinement, receipt: Mapping[str, Any]) -> bool:
+    """Replay sufficiency and the lower bound without searching for counterexamples."""
+    costs, features = spec.feature_costs, spec.features
+    if costs is None or features is None or spec.preserve == "transitions":
+        return False
+    names = _feature_names(spec.world, features)
+    body = dict(receipt)
+    digest = body.pop("receipt_sha256", None)
+    kept = body.get("kept_features")
+    certificate = body.get("certificate")
+    if (body.get("schema") != "aura.finite_consequence_ablation.v1" or body.get("status") != "proved"
+            or body.get("preserves") != spec.preserve or costs.keys() != set(names) or body.get("feature_costs") != costs
+            or body.get("feature_sha256") != canonical_request_hash(features)
+            or body.get("world_sha256") != canonical_request_hash(spec.world.model_dump(mode="json"))
+            or digest != canonical_request_hash(body)
+            or not isinstance(kept, list) or any(type(key) is not str or key not in costs for key in kept)
+            or kept != sorted(set(kept)) or not isinstance(certificate, dict)
+            or not recheck_finite_outcomes(spec.world, certificate)):
+        return False
+    cost = sum(costs[key] for key in kept)
+    if cost != body.get("cost_lower_bound") or cost != body.get("realized_cost"):
+        return False
+    consequences = _consequences(certificate, spec.preserve)
+    readout: dict[tuple[str, ...], tuple[int, ...]] = {}
+    for name, value in consequences.items():
+        signature = tuple(features[name][key] for key in kept)
+        if readout.setdefault(signature, value) != value:
+            return False
+    if body.get("readout") != [{"features": list(signature), "consequence": list(value)}
+                               for signature, value in sorted(readout.items())]:
+        return False
+    rows = body.get("counterexamples")
+    if not isinstance(rows, list) or len(rows) > 256:
+        return False
+    discriminators = []
+    for row in rows:
+        if not isinstance(row, dict):
+            return False
+        first, second = row.get("first"), row.get("second")
+        if (type(first) is not str or type(second) is not str or first not in consequences or second not in consequences
+                or consequences[first] == consequences[second]):
+            return False
+        separates = {key for key in names if features[first][key] != features[second][key]}
+        if row.get("distinguishing_features") != sorted(separates):
+            return False
+        discriminators.append(separates)
+    return all(any(pair.isdisjoint(subset) for pair in discriminators)
+               for size in range(len(names) + 1) for subset in combinations(names, size)
+               if sum(costs[key] for key in subset) < cost)
 
 
 def refine_finite_outcomes(spec: FiniteOutcomeRefinement) -> dict[str, Any]:
@@ -539,9 +610,13 @@ def refine_finite_outcomes(spec: FiniteOutcomeRefinement) -> dict[str, Any]:
     if spec.features is not None:
         if spec.candidate_classes:
             raise ValueError("supply either observed features or candidate classes")
-        return _ablate_finite_outcomes(world, states, spec.features,
-                                      max_trials=spec.max_feature_trials, preserve=spec.preserve)
-    if spec.preserve != "transitions":
+        result = _ablate_finite_outcomes(world, states, spec.features,
+                                        max_trials=spec.max_feature_trials, preserve=spec.preserve,
+                                        feature_costs=spec.feature_costs)
+        if spec.feature_costs is not None and result["status"] == "proved" and not recheck_finite_feature_cost(spec, result):
+            raise ValueError("the minimum observation cost did not pass replay")
+        return result
+    if spec.preserve != "transitions" or spec.feature_costs is not None:
         raise ValueError("a consequence readout requires observed features")
     if spec.candidate_classes and spec.candidate_classes.keys() != states.keys():
         raise ValueError("a proposed class must cover each observed state")

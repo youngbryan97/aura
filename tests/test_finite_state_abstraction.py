@@ -1782,6 +1782,42 @@ async def test_consequence_ablation_merges_different_dynamics_only_for_the_reque
 
 
 @pytest.mark.asyncio
+async def test_least_cost_readout_replays_witnesses_for_all_cheaper_subsets():
+    from core.cognition.finite_state_abstraction import (
+        FiniteOutcomeRefinement,
+        recheck_finite_feature_cost,
+        refine_finite_outcomes,
+    )
+    from core.cognition.native_problem import work_out_native_problem
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    rows = {f"{left}{right}": (left, right) for left in (0, 1) for right in (0, 1)}
+    spec = FiniteOutcomeRefinement.model_validate({
+        "world": {"start": "00", "states": {key: {"observation": key, "terminal": left ^ right}
+                                            for key, (left, right) in rows.items()}},
+        "features": {key: {"left": str(left), "right": str(right), "direct": str(left ^ right), "decoration": "red"}
+                     for key, (left, right) in rows.items()},
+        "feature_costs": {"left": 2, "right": 3, "direct": 10, "decoration": 1},
+        "preserve": "value",
+    })
+    proof = refine_finite_outcomes(spec)
+    assert proof["kept_features"] == ["left", "right"]
+    assert proof["cost_lower_bound"] == proof["realized_cost"] == 5
+    assert len(proof["counterexamples"]) == 2 and proof["subsets_excluded_by_retained_counterexample"] >= 1
+    assert recheck_finite_feature_cost(spec, proof)
+
+    forged = {key: value for key, value in proof.items() if key != "receipt_sha256"}
+    forged["counterexamples"] = forged["counterexamples"][:1]
+    assert not recheck_finite_feature_cost(spec, {**forged, "receipt_sha256": canonical_request_hash(forged)})
+
+    limited = refine_finite_outcomes(spec.model_copy(update={"max_feature_trials": 1}))
+    assert limited["status"] == "unresolved" and limited["cost_lower_bound"] <= 5
+    raw = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite outcome refinement", "inputs": spec.model_dump(mode="json")})
+    answer = await work_out_native_problem(raw, within_s=5)
+    assert answer is not None and answer.complete and answer.receipt["worker_evidence"] == proof
+
+
+@pytest.mark.asyncio
 async def test_consequence_transfer_distinguishes_changed_from_unseen_feature_combinations():
     from core.cognition.finite_state_abstraction import (
         FiniteConsequenceTransfer,
