@@ -83,6 +83,15 @@
       "wrong": 0
     }
   },
+  "bitmap_shared_capture_six_by_six": {
+    "run": {
+      "peak_rss_bytes": 364740608,
+      "seconds": 38.418,
+      "sha256": "03d9b0f19d3019b226e5573e44900cde4b45243bd38cc278c968927d0d864210",
+      "workers": 4
+    },
+    "solver_source": "258e66946"
+  },
   "candidate_wheel_sha256": "538fdbcd9ed182e7642f56a98180d916215412ca2ec95e4a2292d0579f8ead98",
   "compact_eight_by_eight_rooks_and_knight_attempt": {
     "complete": false,

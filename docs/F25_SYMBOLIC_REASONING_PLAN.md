@@ -3964,6 +3964,17 @@ legal placements through 9,711,368,576 legal moves in the main class.
 The five capture dependencies also passed, yielding zero missing
 transitions or recurrence violations across the complete checked closure.
 
+The solver now stores unsettled positions as bits over its admitted
+blocks. A batch reconstructs addresses as needed. Native dependency buffers
+share the same backing allocation across solves and live lookups. A 6×6
+replay with both changes produced the previously verified array hash in
+38.418 seconds at 365 MB peak RSS. The two measurements ran under
+different host loads.
+
+Forward search now returns the starting move selected by proof replay.
+A candidate whose replay exhausts its budget exposes no verified move.
+A search disproof without checked terminal evidence stays open.
+
 The full-space target includes all reachable positions under the full rules
 and all history distinctions that can change the result. A checked
 strategy must lift to legal moves in those positions. Exactness here
@@ -3981,6 +3992,14 @@ explicitly unresolved. The owner-chat regression delivered the checked
 draw claim through a native problem attachment. The same result also
 passed as supporting evidence for a practical question. This proof covers
 the histories reachable in the supplied transition graph.
+
+The whole-mind curriculum path now reads strict comparisons on a shared
+dimension and proves an extreme by checking the resulting partial order.
+Cycles and multiple admissible extremes stay open. A fresh seeded batch
+of 64 age-ordering requests was exactly correct on every case in the
+isolated runtime. This batch varied the items and comparison order within
+one task family. Function construction and fact retrieval still require
+their own evidence.
 
 Repetition counts are retained only for states reachable before a
 repetition reset. In a 16-stage routing problem with 65,536 complete
