@@ -214,6 +214,36 @@ def test_a_native_ending_buffer_outlives_its_first_python_reference() -> None:
         view[0] = 1
 
 
+def test_capture_dependencies_share_frozen_native_values() -> None:
+    import numpy as np
+    import pytest
+
+    from core.agency.searching_by_kind import described
+
+    engine = pytest.importorskip("aura_board_search")
+    if not hasattr(engine, "EndingValueBuffer"):
+        pytest.skip("the installed engine predates shared ending buffers")
+    pieces = ((FIRST, "K"), (SECOND, "K"))
+    lower = an_ending_worked_out(SMALL, pieces)
+    owner = lower.native_values(engine)
+    assert isinstance(owner, engine.EndingValueBuffer)
+    assert np.shares_memory(np.frombuffer(owner, dtype="<i2"), lower.values)
+
+    key = "shared-capture-buffer-test"
+    description = described(SMALL)
+    goal = HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL
+    expected = an_ending_worked_out(SMALL, goal).values.tobytes()
+    assert engine.hold_endings(description, key, [(list(pieces), 4, 4, owner)]) == 1
+    with pytest.raises(ValueError, match="ending values do not cover"):
+        engine.hold_endings(description, key, [(list(pieces), 4, 4, b"")])
+    del lower, owner
+    try:
+        values, _, _, complete, missing = engine.work_out_ending(description, list(goal), key, seconds=10)
+        assert complete and not missing and values == expected
+    finally:
+        assert engine.release_endings(key)
+
+
 def test_interrupted_compiled_ending_discards_a_legacy_partial_array():
     from core.agency.what_a_small_ending_comes_to import _worked_out_compiled
 

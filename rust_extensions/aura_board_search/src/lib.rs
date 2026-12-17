@@ -1107,7 +1107,7 @@ struct Game {
 struct EndingHeld {
     pieces: Vec<(usize, usize)>,
     squares: usize,
-    values: Vec<i16>,
+    values: Arc<Vec<i16>>,
 }
 
 static ENDINGS: OnceLock<Mutex<HashMap<String, Arc<Vec<EndingHeld>>>>> = OnceLock::new();
@@ -4042,7 +4042,7 @@ impl<'a> Searcher<'a> {
                 }
                 i += alike;
             }
-            let v = *e.values.get(index * 2 + self.b.turn)?;
+            let v = i16::from_le(*e.values.get(index * 2 + self.b.turn)?);
             if v == 0 {
                 return Some(0);
             }
@@ -6110,10 +6110,19 @@ fn habits_as_set() -> PyResult<String> {
 /// letter) in the order its situations are named by, its board's rows and columns, and its values as little-endian
 /// 16-bit numbers. Held once and kept, so a game's searches do not pass them again.
 #[pyfunction]
-fn hold_endings(description: &str, key: &str, endings: Vec<(Vec<(usize, String)>, i32, i32, Vec<u8>)>) -> PyResult<usize> {
+fn hold_endings(
+    py: Python<'_>, description: &str, key: &str, endings: Vec<(Vec<(usize, String)>, i32, i32, PyObject)>,
+) -> PyResult<usize> {
     let f: FamilyD = serde_json::from_str(description).map_err(|e| PyValueError::new_err(format!("description: {e}")))?;
     let mut held = Vec::new();
     for (pieces, rows, cols, bytes) in endings {
+        if rows != f.rows || cols != f.columns || rows <= 0 || cols <= 0 || pieces.len() > PIECES_AT_MOST {
+            return Err(PyValueError::new_err("ending dimensions or material do not match the game"));
+        }
+        let squares = (rows as usize).checked_mul(cols as usize)
+            .ok_or_else(|| PyValueError::new_err("ending dimensions overflow"))?;
+        let slots = squares.checked_pow(pieces.len() as u32).and_then(|n| n.checked_mul(2))
+            .ok_or_else(|| PyValueError::new_err("the ending address space overflows"))?;
         let mut kinds = Vec::new();
         for (side, letter) in pieces {
             if side > 1 {
@@ -6123,8 +6132,20 @@ fn hold_endings(description: &str, key: &str, endings: Vec<(Vec<(usize, String)>
                 .ok_or_else(|| PyValueError::new_err(format!("unknown kind {letter}")))?;
             kinds.push((side, k));
         }
-        let values = bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
-        held.push(EndingHeld { pieces: kinds, squares: (rows * cols) as usize, values });
+        let data = bytes.bind(py);
+        let values = if let Ok(native) = data.extract::<PyRef<'_, EndingValueBuffer>>() {
+            Arc::clone(&native.values)
+        } else {
+            let raw = data.downcast::<PyBytes>()?.as_bytes();
+            if raw.len() % 2 != 0 {
+                return Err(PyValueError::new_err("an ending value needs two bytes"));
+            }
+            Arc::new(raw.chunks_exact(2).map(|b| i16::from_ne_bytes([b[0], b[1]])).collect())
+        };
+        if values.len() != slots {
+            return Err(PyValueError::new_err("ending values do not cover the supplied material and board"));
+        }
+        held.push(EndingHeld { pieces: kinds, squares, values });
     }
     let n = held.len();
     ENDINGS.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap().insert(key.to_string(), Arc::new(held));
@@ -6561,7 +6582,7 @@ fn held_value(g: &Game, b: &Board) -> Option<i16> {
                 }
                 at += alike;
             }
-            return ending.values.get(index * 2 + b.turn).copied();
+            return ending.values.get(index * 2 + b.turn).copied().map(i16::from_le);
         }
         return None;
     }
@@ -6600,7 +6621,7 @@ fn held_value(g: &Game, b: &Board) -> Option<i16> {
             }
             i += alike;
         }
-        return e.values.get(index * 2 + b.turn).copied();
+        return e.values.get(index * 2 + b.turn).copied().map(i16::from_le);
     }
     None
 }
@@ -6622,6 +6643,23 @@ struct RetrogradeBatch {
     missing: usize,
     waiting: bool,
     expired: bool,
+}
+
+fn next_open_batch(
+    open: &[u64], cursor: &mut usize, limit: usize, slots: &mut Vec<u32>, to_raw: impl Fn(usize) -> usize,
+) {
+    slots.clear();
+    while *cursor < open.len() * 64 && slots.len() < limit {
+        let word = *cursor / 64;
+        let available = open[word] & (u64::MAX << (*cursor % 64));
+        if available == 0 {
+            *cursor = (word + 1) * 64;
+        } else {
+            let slot = word * 64 + available.trailing_zeros() as usize;
+            slots.push(to_raw(slot) as u32);
+            *cursor = slot + 1;
+        }
+    }
 }
 
 /// Ordered, collision-free placements, with equal pieces in increasing slots.
@@ -6853,7 +6891,6 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
     let mut at = [0usize; PIECES_AT_MOST];
     let mut legal = Vec::new();
     let mut listed = 0usize;
-    let mut open: Vec<u32> = Vec::new();
     // A geometry that does not exchange sides keeps the first coordinate
     // group. If it takes its first square below this one, the first
     // sorted square of that image is at least as early. Skip the entire
@@ -6873,6 +6910,7 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
         })
     }).collect();
     let stored = |raw: usize| prefix_index[raw / span].map(|start| start + raw % span);
+    let raw = |slot: usize| stored_first[slot / span] * span + slot % span;
     let first_frame: Vec<_> = (0..squares).map(|first| images.iter()
         .filter(|look| look.sides.is_none() && first_allowed[look.to[first]])
         .min_by_key(|look| look.to[first])).collect();
@@ -6885,6 +6923,7 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
     // records the proving pass. An open position and a terminal draw both
     // prevent a forced loss, so they can share zero.
     let mut value = vec![NEVER_LISTED; stored_first.len() * span];
+    let mut open = vec![0u64; value.len().div_ceil(64)];
     let placements = PlacementRows {
         group_start: &run_start[..n],
         first_allowed: &first_allowed,
@@ -6921,8 +6960,8 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
             if legal.is_empty() {
                 if b.in_check(g, turn) || !g.no_move_draws { -1 } else { 0 }
             } else {
-                // The admitted room has at most 2^32 slots.
-                open.push(idx as u32);
+                let active = stored(idx).expect("a listed placement has an admitted address");
+                open[active / 64] |= 1u64 << (active % 64);
                 0
             }
         };
@@ -7019,6 +7058,8 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
     let mut pass = 0u16;
     let mut complete = listing_complete;
     let mut missing = 0usize;
+    let batch_limit = workers * 32_768;
+    let mut batch = Vec::with_capacity(batch_limit);
     'passes: while listing_complete {
         if pass >= (i16::MAX - 1) as u16 || started.elapsed().as_secs_f64() > seconds {
             complete = false;
@@ -7030,9 +7071,14 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
         // Every worker reads the same completed distances. The current
         // pass's answers cannot change any other decision in that pass.
         // Batches bound the amount of unpublished work even on large boards.
-        for batch in open.chunks(workers * 32_768) {
+        let mut cursor = 0;
+        loop {
+            next_open_batch(&open, &mut cursor, batch_limit, &mut batch, raw);
+            if batch.is_empty() {
+                break;
+            }
             let results = if workers == 1 || batch.len() < 8192 {
-                vec![evaluate(batch, &value, pass)]
+                vec![evaluate(&batch, &value, pass)]
             } else {
                 let prior = &value;
                 std::thread::scope(|scope| {
@@ -7052,6 +7098,8 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
                 changed |= !result.settled.is_empty();
                 for (slot, worth) in result.settled {
                     let idx = slot as usize;
+                    let active = stored(idx).expect("a settled placement has an admitted address");
+                    open[active / 64] &= !(1u64 << (active % 64));
                     decode(idx / 2, &mut at);
                     for there in std::iter::once(idx).chain(images.iter().map(|look| image(&at, idx % 2, look))) {
                         if let Some(index) = stored(there) {
@@ -7064,7 +7112,6 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
         if !changed && !waiting {
             break;
         }
-        open.retain(|&idx| value[stored(idx as usize).expect("an admitted placement prefix")] == 0);
     }
     if !complete || missing != 0 {
         return WorkedBack { values: vec![], listed, passes: pass as u32, complete: false, missing };
@@ -7099,7 +7146,7 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64, workers: usize)
 
 #[pyclass(frozen)]
 struct EndingValueBuffer {
-    values: Vec<i16>,
+    values: Arc<Vec<i16>>,
 }
 
 #[pymethods]
@@ -7176,7 +7223,7 @@ fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String
                 *value = value.to_le();
             }
         }
-        Py::new(py, EndingValueBuffer { values: worked.values })?.into_any()
+        Py::new(py, EndingValueBuffer { values: Arc::new(worked.values) })?.into_any()
     };
     Ok((payload, worked.listed, worked.passes, worked.complete, worked.missing))
 }
@@ -7190,6 +7237,7 @@ fn aura_board_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Judgement>()?;
     m.add_function(wrap_pyfunction!(exchange, m)?)?;
     m.add_function(wrap_pyfunction!(hold_endings, m)?)?;
+    m.add_class::<EndingValueBuffer>()?;
     m.add_function(wrap_pyfunction!(release_endings, m)?)?;
     m.add("ENDGAME_HOME_RIGHTS", true)?;
     m.add("ENDGAME_DIRECTIONAL_ORIGINS", true)?;

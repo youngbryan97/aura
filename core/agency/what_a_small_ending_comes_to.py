@@ -113,6 +113,17 @@ class Ending:
         flat = _placed(position.cells, self.pieces, self.columns)
         return None if flat is None else int(self.values[_index_of(flat, position.turn, self.rows * self.columns)])
 
+    def native_values(self, engine: Any) -> Any:
+        """Pass a whole frozen native array by reference when the engine supports it."""
+        base = self.values.base
+        owner = base.obj if isinstance(base, memoryview) else base
+        if isinstance(owner, getattr(engine, "EndingValueBuffer", ())):
+            original = np.frombuffer(owner, dtype="<i2")
+            if (original.shape == self.values.shape and original.strides == self.values.strides
+                    and original.dtype == self.values.dtype and np.shares_memory(original, self.values)):
+                return owner
+        return np.ascontiguousarray(self.values, dtype="<i2").tobytes()
+
     def as_bytes(self) -> bytes:
         """Kept packed (lzma): the royal and the strongest piece against a lone royal, 1 MB as it stands, keeps in
         64 KB, and an ending of four pieces in a few MB where it stands at 67 (measured 3 December 2026)."""
@@ -228,7 +239,7 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
         if release is not None:
             key = f"retrograde:{next(_ENDING_SOLVES)}:{key}"
         engine.hold_endings(description, key, [([(int(side), str(kind)) for side, kind in e.pieces], e.rows, e.columns,
-                                                np.ascontiguousarray(e.values, dtype="<i2").tobytes()) for e in into])
+                                            e.native_values(engine)) for e in into])
     try:
         available = remaining()
         if available == 0:

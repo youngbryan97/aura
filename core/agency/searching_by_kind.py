@@ -492,7 +492,7 @@ def _endings_held(engine: Any, family: Family, endings: dict | None) -> str:
     key = hashlib.sha1(json.dumps(sorted((list(map(list, p)), e.rules) for p, e in valid.items())).encode()).hexdigest()
     if key not in _HELD_ENDINGS:
         engine.hold_endings(described(family), key, [([(int(side), str(kind)) for side, kind in pieces], ending.rows,
-                                                       ending.columns, ending.values.astype("<i2").tobytes())
+                                                       ending.columns, ending.native_values(engine))
                                                       for pieces, ending in valid.items()])
         _HELD_ENDINGS.add(key)
     return key
