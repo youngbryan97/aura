@@ -4044,6 +4044,25 @@ impl<'a> Searcher<'a> {
             {
                 return None;
             }
+            if distance > 0 && g.repeats_to_draw > 0 {
+                let threshold = (g.repeats_to_draw - 1) as usize;
+                if threshold == 0 {
+                    return None;
+                }
+                let history = &self.b.history[self.b.history.len().saturating_sub(self.b.count as usize)..];
+                if history.len() >= threshold {
+                    // The winning policy strictly decreases distance. Only repetition
+                    // against the history already on the board can draw that line.
+                    let mut occurrences = HashMap::new();
+                    for &position in history {
+                        if (distance > 1 || position == self.b.hash)
+                            && *occurrences.entry(position).and_modify(|count| *count += 1).or_insert(1) >= threshold
+                        {
+                            return None;
+                        }
+                    }
+                }
+            }
             let plies = distance + ply as i32;
             let winner = if v > 0 { 0 } else { 1 };
             return Some(if winner == self.b.turn { MATE - plies } else { -(MATE - plies) });
@@ -6496,10 +6515,8 @@ fn self_play(
 // reaches is never listed; no act between situations is kept; each pass settles what is one ply further from an end than
 // the last, from what the passes before it settled; and what no pass settles comes to neither.
 
-/// A situation whose end is still open.
-const OPEN: u16 = u16::MAX;
 /// A placement no game reaches, never listed.
-const NEVER_LISTED: u16 = u16::MAX - 1;
+const NEVER_LISTED: i16 = i16::MIN;
 /// The most pieces an ending worked out here may have.
 const PIECES_AT_MOST: usize = 8;
 
@@ -6692,9 +6709,10 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
         }
         encode(&there) * 2 + if look.sides.is_some() { 1 - turn } else { turn }
     };
-    let mut when = vec![NEVER_LISTED; room];
     // From the side to move's view while working: above nought it wins in that many plies less one.
-    let mut value = vec![0i16; room];
+    // The magnitude also records when a nonzero outcome was established. An open position
+    // and a terminal draw both prevent a forced loss, so they can share zero.
+    let mut value = vec![NEVER_LISTED; room];
     let empty = PosD { cells: vec![], turn: 0, unmoved: vec![], passable: None, count: 0, history: vec![], wary: None,
                        expected: vec![] };
     let mut b = Board::from(g, &empty).expect("an empty board of the family");
@@ -6725,7 +6743,7 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
     };
     let mut at = [0usize; PIECES_AT_MOST];
     let mut listed = 0usize;
-    let mut open: Vec<usize> = Vec::new();
+    let mut open: Vec<u32> = Vec::new();
     // A geometry that does not exchange sides keeps the first coordinate
     // group. If it takes its first square below this one, the first
     // sorted square of that image is at least as early. Skip the entire
@@ -6760,26 +6778,26 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
         if arrived == Some(0) && b.arrived(g, 1) {
             continue;
         }
-        let (settled, worth) = if let Some(side) = arrived {
-            (0, if side == turn { 1 } else { -1 })
+        let worth = if let Some(side) = arrived {
+            if side == turn { 1 } else { -1 }
         } else if b.legal(g).is_empty() {
-            (0, if b.in_check(g, turn) || !g.no_move_draws { -1 } else { 0 })
+            if b.in_check(g, turn) || !g.no_move_draws { -1 } else { 0 }
         } else {
-            open.push(idx);
-            (OPEN, 0)
+            // The admitted room has at most 2^32 slots.
+            open.push(idx as u32);
+            0
         };
         // Counted one by one: a situation that is its own image in some looks has fewer of them.
         for there in std::iter::once(idx).chain(images.iter().map(|look| image(&at, turn, look))) {
-            listed += (when[there] == NEVER_LISTED) as usize;
-            when[there] = settled;
+            listed += (value[there] == NEVER_LISTED) as usize;
             value[there] = worth;
         }
     }
     let mut pass: u16 = 0;
     let mut complete = listing_complete;
     let mut missing = 0usize;
-    while listing_complete {
-        if pass >= NEVER_LISTED - 1 || started.elapsed().as_secs_f64() > seconds {
+    'passes: while listing_complete {
+        if pass >= (i16::MAX - 1) as u16 || started.elapsed().as_secs_f64() > seconds {
             complete = false;
             break;
         }
@@ -6787,7 +6805,12 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
         let mut changed = false;
         // A held ending's situation settled further from its end than this pass has come: worth waiting for.
         let mut waiting = false;
-        for &idx in &open {
+        for (checked, &slot) in open.iter().enumerate() {
+            if checked % 1024 == 0 && started.elapsed().as_secs_f64() > seconds {
+                complete = false;
+                break 'passes;
+            }
+            let idx = slot as usize;
             decode(idx / 2, &mut at);
             let turn = idx % 2;
             place(&mut b, &at, turn);
@@ -6805,8 +6828,10 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
                     c[i] = to;
                     c[run_start[i]..run_end[i]].sort_unstable();
                     let cidx = encode(&c) * 2 + (1 - turn);
-                    let cw = when[cidx];
-                    if cw < pass { Some(value[cidx]) } else { None }
+                    let v = value[cidx];
+                    // A child must have been forced strictly earlier. A value found in
+                    // this pass has magnitude pass + 1 and cannot influence the pass.
+                    (v != NEVER_LISTED && v.unsigned_abs() <= pass).then_some(v)
                 } else {
                     let u = b.make(g, m);
                     let held = held_value(g, &b);
@@ -6843,18 +6868,17 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
             };
             for there in std::iter::once(idx).chain(images.iter().map(|look| image(&at, turn, look))) {
                 value[there] = worth;
-                when[there] = pass;
             }
             changed = true;
         }
         if !changed && !waiting {
             break;
         }
-        open.retain(|&idx| when[idx] == OPEN);
+        open.retain(|&idx| value[idx as usize] == 0);
     }
     // From the first side's view, as an ending is kept; what no pass settled comes to neither.
     for idx in 0..room {
-        if when[idx] == OPEN || when[idx] == NEVER_LISTED {
+        if value[idx] == NEVER_LISTED {
             value[idx] = 0;
         } else if idx % 2 == 1 {
             value[idx] = -value[idx];

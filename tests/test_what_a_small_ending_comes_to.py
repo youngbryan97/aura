@@ -122,6 +122,23 @@ def test_an_ending_rests_on_what_its_pieces_may_become() -> None:
     assert rules_of_the_ending(weaker, pawn_ending) != rules_of_the_ending(SMALL, pawn_ending)
 
 
+def test_a_decisive_table_lookup_respects_repetition_history() -> None:
+    repeated = replace(SMALL, repeats_to_draw=3)
+    ending = an_ending_worked_out(repeated, HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL)
+    endings = {ending.pieces: ending}
+    here = Position(cells=dict(ONE_FROM_THE_END), turn=FIRST)
+    legal = moves(repeated, here)
+    earlier = replace(here, cells={**here.cells, (1, 1): (SECOND, "R")}).key()
+    assert worked_to_the_end(endings, repeated, replace(here, seen=(earlier, earlier)), legal)
+    assert worked_to_the_end(endings, repeated, replace(here, seen=(here.key(), here.key())), legal) is None
+
+    long_win = Position(cells={(0, 0): (FIRST, "K"), (1, 2): (FIRST, "Q"), (3, 3): (SECOND, "K")}, turn=FIRST)
+    assert ending.value_of(long_win) > 2
+    legal = moves(repeated, long_win)
+    assert worked_to_the_end(endings, repeated, replace(long_win, seen=(here.key(),)), legal)
+    assert worked_to_the_end(endings, repeated, replace(long_win, seen=(here.key(), here.key())), legal) is None
+
+
 def test_a_table_does_not_erase_an_unmoved_pieces_additional_choices() -> None:
     from core.agency.what_a_small_ending_comes_to import _as_it_was_worked_out
 

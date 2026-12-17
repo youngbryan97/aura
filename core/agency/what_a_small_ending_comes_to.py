@@ -22,6 +22,7 @@ import json
 import logging
 import lzma
 import time
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -108,7 +109,8 @@ class Ending:
         64 KB, and an ending of four pieces in a few MB where it stands at 67 (measured 3 December 2026)."""
         head = json.dumps({"pieces": self.pieces, "rows": self.rows, "columns": self.columns,
                            "rules": self.rules, "complete": self.complete, "packed": "lzma"}).encode()
-        return len(head).to_bytes(4, "big") + head + lzma.compress(self.values.astype("<i2").tobytes())
+        values = np.ascontiguousarray(self.values, dtype="<i2")
+        return len(head).to_bytes(4, "big") + head + lzma.compress(memoryview(values))
 
     @classmethod
     def from_bytes(cls, data: bytes) -> Ending | None:
@@ -202,7 +204,7 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
         description, [(int(side), str(kind)) for side, kind in pieces], key,
         available if available is not None else 3600.0)
     solved = Ending(pieces=pieces, rows=rows, columns=columns, rules=rules_of_the_ending(family, pieces),
-                    values=np.frombuffer(bytes(values), dtype="<i2").astype(np.int16),
+                    values=np.frombuffer(bytes(values), dtype="<i2"),
                     complete=bool(complete) and not missing)
     logger.info("worked out the ending %s back from its ends: %d situations listed in %d passes%s; %d won for her, "
                 "%d lost", pieces, listed, passes, "" if solved.complete else " (not all)",
@@ -431,6 +433,14 @@ def worked_to_the_end(endings: dict[tuple, Ending] | None, family: Any, position
     # last of its ``abs(worth) - 1`` turns is one the count may draw, and the last is decided before the count is read.
     if family.count_to_draw and position.count + abs(worth) - 2 >= family.count_to_draw:
         return None
+    # Certified decisive lines decrease distance and cannot repeat a
+    # position within the line. Existing occurrences can still draw it.
+    limit = family.repeats_to_draw
+    if limit and len(position.seen) >= limit - 1:
+        previous = Counter(position.seen)
+        if (previous[position.key()] >= limit - 1
+                or (abs(worth) > 2 and any(count >= limit - 1 for count in previous.values()))):
+            return None
     from core.agency.pieces_by_their_kind import after
 
     def comes_to(move: Any) -> int:
@@ -440,9 +450,11 @@ def worked_to_the_end(endings: dict[tuple, Ending] | None, family: Any, position
             and there.rules == rules_of_the_ending(family, there.pieces) else None
         return 0 if held is None else held
 
-    # For her (the first side): a win soonest, else neither, else a loss as late as it can come.
+    # For the mover: a win soonest, else neither, else a loss as late as it can come.
     def preference(move: Any) -> tuple:
         value = comes_to(move)
+        if position.turn != 0:
+            value = -value
         return (0, value) if value > 0 else (1, 0) if value == 0 else (2, value)
 
     return min(legal, key=preference) if legal else None
