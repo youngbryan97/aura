@@ -22,6 +22,7 @@ from core.cognition.floor_domain_discovery import (
     discover_action_domain, discover_action_witnesses, discover_decision_choices, discover_regime_domain,
 )
 from core.cognition.floor_policy_memory import FloorPolicyMemory
+from core.cognition.floor_polynomial import polynomial_floor_form
 from core.cognition.floor_polynomial_congruence import fixed_polynomial_divisor, prove_polynomial_divisibility
 from core.cognition.floor_transport import affine_arguments, next_calibration_position, prove_floor_transport
 from core.cognition.floor_regime import (
@@ -207,6 +208,7 @@ class FloorPreimageProblem(_FloorState):
     actions: dict[_Name, FloorPreimageAction] | None = Field(default=None, min_length=1, max_length=32)
     quantifier: Literal["any", "all"] = "any"
     closure_rounds: int | None = Field(default=None, ge=0, le=256)
+    opposing_states: _FloorState | None = None
 
 
 class FloorCoordinateAnchor(_Request):
@@ -260,6 +262,12 @@ class FloorFixedDivisorProblem(_FloorIntegerPolynomial):
     lattice: FloorDivisorLattice | None = None
 
 
+class FloorInteractionsProblem(_FloorIntegerPolynomial):
+    kind: Literal["interactions"]
+    removed: list[_Name] = Field(default_factory=list, max_length=48)
+    partition: list[Annotated[list[_Name], Field(min_length=1, max_length=48)]] | None = Field(default=None, max_length=48)
+
+
 class FloorLatticePathProblem(LatticePathSpec):
     kind: Literal["lattice_path"]
 
@@ -273,7 +281,8 @@ class FloorProblemRequest(_Request):
     problem: Annotated[
         FloorGameProblem | FloorRegimeProblem | FloorTransitionProblem | FloorObservationProblem | FloorSymmetryProblem
         | FloorTransportProblem | FloorPositionIndexProblem | FloorDivisibilityProblem | FloorFixedDivisorProblem
-        | FloorLatticePathProblem | FloorLatticeTilesProblem | FloorDistinctPlacementProblem | FloorPreimageProblem,
+        | FloorLatticePathProblem | FloorLatticeTilesProblem | FloorDistinctPlacementProblem | FloorPreimageProblem
+        | FloorInteractionsProblem,
         Field(discriminator="kind"),
     ]
     fuel: int = Field(default=50_000, ge=1, le=200_000)
@@ -512,6 +521,10 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
         raise ValueError("preimage conditions must name a source coordinate")
     if problem.closure_rounds is not None and problem.target.state_space.keys() != problem.state_space.keys():
         raise ValueError("repeated reachability requires source and target to name the same axes")
+    if problem.opposing_states is not None and (
+        problem.quantifier != "any" or problem.opposing_states.state_space.keys() != problem.state_space.keys()
+    ):
+        raise ValueError("opposing states require the source axes and a separate existential choice region")
 
     work = 0
     strata: list[int] = []
@@ -548,36 +561,60 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
     work += spent
     if target is None:
         return unresolved(reason)
-    def precedes(destination: IntegerPossibilities) -> IntegerPossibilities:
-        retained = None
+    def precedes(
+        choice_target: IntegerPossibilities, reply_target: IntegerPossibilities,
+    ) -> IntegerPossibilities:
+        reached = None
         rejected = None
         pullbacks = {}
-        for coordinates, enabled in checked:
-            key = tuple(sorted(coordinates.items()))
+
+        def pulling(coordinates: dict[str, IntegerAffineCoordinate], destination: IntegerPossibilities) -> IntegerPossibilities:
+            key = (id(destination), tuple(sorted(coordinates.items())))
             if key not in pullbacks:
                 pullbacks[key] = keep(destination.pullback_affine(
                     coordinates, parameter_space=source.unknowns, max_work=request.fuel - work,
                 ))
-            arriving = keep(enabled.intersect_within(pullbacks[key], max_work=request.fuel - work))
-            if problem.quantifier == "any":
-                retained = add(retained, arriving)
-            else:
-                retained = add(retained, enabled)
-                refused = keep(enabled.combine_within(arriving, union=False, max_work=request.fuel - work))
+            return pullbacks[key]
+
+        for coordinates, choices, replies in checked:
+            if choices is not None:
+                arriving = keep(choices.intersect_within(pulling(coordinates, choice_target), max_work=request.fuel - work))
+                reached = add(reached, arriving)
+            if replies is not None:
+                arriving = keep(replies.intersect_within(pulling(coordinates, reply_target), max_work=request.fuel - work))
+                refused = keep(replies.combine_within(arriving, union=False, max_work=request.fuel - work))
                 rejected = add(rejected, refused)
-        assert retained is not None
-        if rejected is not None:
-            retained = keep(retained.combine_within(rejected, union=False, max_work=request.fuel - work))
-        return retained
+        if all_replies is not None and rejected is not None:
+            accepted = keep(all_replies.combine_within(rejected, union=False, max_work=request.fuel - work))
+            reached = add(reached, accepted)
+        assert reached is not None
+        return reached
 
     try:
-        checked = [
-            (coordinates, keep(source.restrict_product_within(guard, max_work=request.fuel - work, keep_envelope=True))
-             if guard else source)
-            for coordinates, guard in models.values()
-        ]
+        opposing = None
+        if problem.opposing_states is not None:
+            proposed, spent, reason = _source_worlds(problem.opposing_states, fuel=request.fuel - work, space=request.space)
+            work += spent
+            if proposed is None:
+                return unresolved(reason)
+            opposing = keep(source.intersect_within(proposed, max_work=request.fuel - work))
+        checked = []
+        all_replies = None
+        for coordinates, guard in models.values():
+            enabled = (keep(source.restrict_product_within(guard, max_work=request.fuel - work, keep_envelope=True))
+                       if guard else source)
+            if opposing is not None:
+                replies = keep(enabled.intersect_within(opposing, max_work=request.fuel - work))
+                choices = keep(enabled.combine_within(replies, union=False, max_work=request.fuel - work))
+            elif problem.quantifier == "all":
+                choices, replies = None, enabled
+            else:
+                choices, replies = enabled, None
+            if replies is not None:
+                all_replies = add(all_replies, replies)
+            checked.append((coordinates, choices, replies))
         if problem.closure_rounds is None:
-            retained = precedes(target)
+            retained = precedes(target, target)
         else:
             retained = keep(source.intersect_within(target, max_work=request.fuel - work))
             delta = retained
@@ -587,7 +624,7 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
                 for _ in range(problem.closure_rounds):
                     # Existential preimages distribute over union. Universal
                     # replies must instead be checked against the whole set.
-                    earlier = precedes(delta if problem.quantifier == "any" else retained)
+                    earlier = precedes(delta, retained)
                     delta = keep(earlier.combine_within(retained, union=False, max_work=request.fuel - work))
                     population = count(delta)
                     if not population:
@@ -608,7 +645,8 @@ def _preimage(request: FloorProblemRequest, problem: FloorPreimageProblem) -> di
     result = {
         "status": "proved", "work": work, "source_count": _population(source.count()),
         "target_count": _population(target.count()), "retained_count": _population(retained.count()),
-        "quantifier": problem.quantifier, "actions": list(models), "support": support,
+        "quantifier": "by_owner" if problem.opposing_states is not None else problem.quantifier,
+        "actions": list(models), "support": support,
     }
     if strata:
         result["newly_reached_by_round"] = [_population(value) for value in strata]
@@ -1744,6 +1782,80 @@ def _divisibility(
     return answer
 
 
+def _interactions(
+    request: FloorProblemRequest, problem: FloorInteractionsProblem, compiler: _Compiler,
+) -> dict[str, Any]:
+    names = tuple(problem.variables)
+    name_set = set(names)
+    removed = set(problem.removed)
+    if len(name_set) != len(names) or removed - name_set:
+        raise ValueError("interventions require distinct declared components")
+    assignment: dict[str, int] = {}
+    if problem.partition is not None:
+        assignment = {name: group for group, members in enumerate(problem.partition) for name in members}
+        if assignment.keys() != name_set or sum(map(len, problem.partition)) != len(names):
+            raise ValueError("the proposed partition must assign each component once")
+
+    program = compiler.program(problem.polynomial, names)
+    meter = _Meter(request.fuel, integer_bits=_MAX_BITS)
+    try:
+        form = polynomial_floor_form(program.code, (None,) * len(names), meter=meter, boolean=True)
+        if form is None or len(form) > request.space:
+            return {"status": "unresolved", "reason": "the Boolean interaction form could not be represented",
+                    "work": meter.used}
+        meter.step((1 + len(names)) * len(form))
+    except OutOfFuel as exc:
+        return {"status": "unresolved", "reason": str(exc), "work": meter.used}
+    interactions = {
+        tuple(name for name, power in zip(names, powers, strict=True) if power): coefficient
+        for powers, coefficient in form.items()
+    }
+    linked: dict[str, set[str]] = {}
+    crossing = None
+    baseline = interactions.pop((), 0)
+    total = remaining = baseline
+    for support, coefficient in interactions.items():
+        first, *rest = support
+        linked.setdefault(first, set()).update(rest)
+        for other in rest:
+            linked.setdefault(other, set()).add(first)
+        total += coefficient
+        if removed.isdisjoint(support):
+            remaining += coefficient
+        if crossing is None and assignment and len({assignment[name] for name in support}) > 1:
+            crossing = {"components": list(support), "coefficient": str(coefficient)}
+    active = set(linked)
+    components = []
+    while active:
+        name = min(active)
+        pending = [name]
+        active.remove(name)
+        for member in pending:
+            added = linked[member] & active
+            active.difference_update(added)
+            pending.extend(added)
+        components.append(sorted(pending))
+    answer = {
+        "status": "proved", "work": meter.used, "configurations": str(1 << len(names)),
+        "baseline": str(baseline), "full_value": str(total), "after_removal": str(remaining),
+        "removal_effect": str(total - remaining), "independent_components": components,
+        "irrelevant_components": sorted(name_set - linked.keys()),
+        "terms": [{"components": list(support), "coefficient": str(coefficient)}
+                  for support, coefficient in sorted(interactions.items())],
+    }
+    if problem.partition is not None:
+        answer["partition_preserves_additive_output"] = crossing is None
+        if crossing is not None:
+            answer["crossing_interaction"] = crossing
+    size = 0
+    for part in json.JSONEncoder(separators=(",", ":")).iterencode(answer):
+        size += len(part)
+        if size > 96_000:
+            return {"status": "unresolved", "reason": "the interactions exceeded the receipt size budget",
+                    "work": meter.used}
+    return answer
+
+
 def _fixed_divisor(
     request: FloorProblemRequest, problem: FloorFixedDivisorProblem, compiler: _Compiler,
 ) -> dict[str, Any]:
@@ -1816,6 +1928,8 @@ def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemo
         answer["work"] = answer["proof_steps"]
     elif isinstance(problem, FloorDivisibilityProblem):
         answer = _divisibility(request, problem, compiler)
+    elif isinstance(problem, FloorInteractionsProblem):
+        answer = _interactions(request, problem, compiler)
     elif isinstance(problem, FloorFixedDivisorProblem):
         answer = _fixed_divisor(request, problem, compiler)
     else:

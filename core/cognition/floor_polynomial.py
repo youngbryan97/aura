@@ -68,6 +68,7 @@ class _Polynomial:
 class _PolynomialAlgebra:
     meter: _Meter
     constant: Monomial
+    boolean: bool = False
 
     def terms(self, value: object) -> dict[Monomial, int]:
         if type(value) is int:
@@ -92,7 +93,10 @@ class _PolynomialAlgebra:
             terms: dict[Monomial, int] = {}
             for alpha, x in a.items():
                 for beta, y in b.items():
-                    key = tuple(self.meter.check_value(i + j) for i, j in zip(alpha, beta, strict=True))
+                    if self.boolean:
+                        key = tuple(i | j for i, j in zip(alpha, beta, strict=True))
+                    else:
+                        key = tuple(self.meter.check_value(i + j) for i, j in zip(alpha, beta, strict=True))
                     term = self.meter.check_value(x * y)
                     terms[key] = self.meter.check_value(terms.get(key, 0) + term)
             return self._reduced(terms)
@@ -126,14 +130,16 @@ class _PolynomialAlgebra:
 
 
 def polynomial_floor_form(
-    code: Code, values: Sequence[int | None], *, meter: _Meter, origins: Sequence[int] = (),
+    code: Code, values: Sequence[int | None], *, meter: _Meter, origins: Sequence[int] = (), boolean: bool = False,
 ) -> dict[Monomial, int] | None:
     """Compute exact coefficients in coordinates displaced from the supplied origins."""
     width = values.count(None)
     if origins and len(origins) != width:
         raise ValueError("each varying input needs one polynomial origin")
+    if boolean and any(origins):
+        raise ValueError("Boolean interactions require unshifted binary coordinates")
     meter.step(len(values) + width * width)
-    algebra = _PolynomialAlgebra(meter, (0,) * width)
+    algebra = _PolynomialAlgebra(meter, (0,) * width, boolean)
     basis = []
     for i in range(width):
         terms = {tuple(int(i == j) for j in range(width)): 1}

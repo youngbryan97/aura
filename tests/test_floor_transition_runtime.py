@@ -125,6 +125,100 @@ def test_symbolic_reachability_closes_a_large_family_and_preserves_partial_bound
     assert "retained_count" not in partial
 
 
+def test_symbolic_attractor_agrees_with_alternating_choices_on_every_position():
+    from itertools import product
+
+    world = {"x": list(range(7)), "turn": [0, 1]}
+    raw = {"schema": "aura.floor_problem.v1", "problem": {
+        "kind": "preimage", "closure_rounds": 14, "state_space": world,
+        "target": {"state_space": {"x": [5], "turn": [0, 1]}},
+        "opposing_states": {"state_space": {"x": list(range(7)), "turn": [1]}},
+        "actions": {
+            "advance": {"where": {"x": list(range(5))}, "changes": {
+                "x": {"scale": 1, "offset": 1}, "turn": {"scale": -1, "offset": 1},
+            }},
+            "stall": {"where": {"x": [2], "turn": [1]}},
+            "jump": {"where": {"x": [1], "turn": [0]}, "changes": {
+                "x": {"scale": 1, "offset": 2}, "turn": {"scale": -1, "offset": 1},
+            }},
+            "reset": {"where": {"x": [3], "turn": [1]}, "changes": {
+                "x": {"scale": 0, "offset": 0}, "turn": {"scale": 0, "offset": 0},
+            }},
+        },
+    }}
+    positions = list(product(range(7), [0, 1]))
+    target = {(5, 0), (5, 1)}
+
+    def replies(x, turn):
+        if x < 5:
+            yield x + 1, 1 - turn
+        if (x, turn) == (2, 1):
+            yield x, turn
+        if (x, turn) == (1, 0):
+            yield x + 2, 1 - turn
+        if (x, turn) == (3, 1):
+            yield 0, 0
+
+    while True:
+        grown = target | {state for state in positions if (moves := tuple(replies(*state)))
+                          and (all if state[1] else any)(move in target for move in moves)}
+        if grown == target:
+            break
+        target = grown
+    result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert result["status"] == "proved" and result["quantifier"] == "by_owner"
+    assert result["retained_count"] == str(len(target))
+    terms = result["support"]["signed_products"]
+    for state in positions:
+        matches = sum(term["weight"] for term in terms if all(
+            name not in term["axes"] or value in term["axes"][name]["values"]
+            for name, value in zip(("x", "turn"), state, strict=True)
+        ))
+        assert matches == int(state in target)
+
+
+async def test_floor_interaction_decomposition_separates_binary_component_groups():
+    from itertools import product
+
+    names = [*("a", "b", "c", "d", "e"), *(f"idle{i}" for i in range(43))]
+    axes = [{"head": "the one it was given", "value": i} for i in range(5)]
+    a, b, c, d, e = axes
+
+    def number(value):
+        return {"head": "a number", "value": value}
+
+    def op(head, left, right):
+        return {"head": head, "parts": [left, right]}
+
+    ab = op("times", a, b)
+    abc = op("times", ab, c)
+    de = op("times", d, e)
+    polynomial = op("plus", number(2), op("plus", op("times", number(3), a), op("plus",
+        op("times", number(5), ab), op("plus", op("times", number(7), abc),
+        op("plus", op("times", number(11), de), op("minus", op("times", d, d), d))))))
+    raw = {"schema": "aura.floor_problem.v1", "problem": {
+        "kind": "interactions", "variables": names, "polynomial": polynomial, "removed": ["b"],
+        "partition": [["a", "b"], ["c"], ["d", "e"], names[5:]],
+    }}
+    with recording_turn("collective interaction", phases_available=()) as turn:
+        reply = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+    assert reply is not None and reply.status == "floor_proved" and not turn.model_generation
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
+    assert receipt["configurations"] == str(2**48)
+    assert receipt["independent_components"] == [["a", "b", "c"], ["d", "e"]]
+    assert receipt["irrelevant_components"] == sorted(names[5:])
+    assert receipt["baseline"] == "2" and receipt["full_value"] == "28" and receipt["removal_effect"] == "12"
+    assert receipt["partition_preserves_additive_output"] is False
+    assert receipt["crossing_interaction"] == {"components": ["a", "b", "c"], "coefficient": "7"}
+    for state in product((0, 1), repeat=5):
+        x, y, z, u, v = state
+        enabled = {name for name, bit in zip(names[:5], state, strict=True) if bit}
+        represented = int(receipt["baseline"]) + sum(
+            int(row["coefficient"]) for row in receipt["terms"] if enabled.issuperset(row["components"])
+        )
+        assert represented == 2 + 3*x + 5*x*y + 7*x*y*z + 11*u*v
+
+
 async def test_floor_addresses_distinct_groups_and_preserves_its_fuel_limit():
     problem = {"kind": "distinct_placements", "slots": 1000, "groups": {"trays": 2, "controller": 1},
                "placement": {"trays": [9, 8], "controller": [6]}}

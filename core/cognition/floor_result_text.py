@@ -117,6 +117,9 @@ def floor_result_text(
             summary = (f"The placement has ordinal {ordinal} among {population} collision-free placements."
                        if len(ordinal) + len(population) <= 160
                        else "The receipt gives the exact ordinal and population of collision-free placements.")
+    elif receipt["kind"] == "interactions" and status == "proved":
+        summary = (f"The exact additive decomposition covers {receipt['configurations']} on/off configurations "
+                   f"with {len(receipt['independent_components'])} independent groups.")
     elif receipt["kind"] == "preimage" and status == "proved":
         count = receipt["retained_count"]
         scope = ("have a legal action and reach the target under every legal action" if receipt.get("quantifier") == "all"
@@ -124,6 +127,9 @@ def floor_result_text(
         if receipt.get("newly_reached_by_round"):
             scope = ("must eventually reach the target" if receipt.get("quantifier") == "all"
                      else "can eventually reach the target")
+        if receipt.get("quantifier") == "by_owner":
+            scope = ("can force eventual arrival in the target family" if receipt.get("newly_reached_by_round")
+                     else "can force arrival in the target family on the next move")
         summary = (f"Exactly {count} allowed starting states {scope}."
                    if count is not None and len(count) <= 160
                    else "The receipt contains the symbolic family of starting states that lead into the target.")
