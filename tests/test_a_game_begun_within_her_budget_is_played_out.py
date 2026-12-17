@@ -131,7 +131,8 @@ async def test_a_paced_game_shares_one_pursuits_time_not_the_end_it_may_run_to()
 @pytest.mark.asyncio
 async def test_a_paced_game_keeps_its_pace_when_it_runs_longer_than_she_expected() -> None:
     """LIVE 5 December 2026 her share fell from 47 s to 0.3 s as the hour ran out, and she played her last forty
-    moves on 0.3 s each. Paced, the share at her 59th move is the share at her first, less what a move costs."""
+    moves on 0.3 s each. Paced, the share at her 59th move is the share at her first, less what handling a move costs
+    her: their answers are their time."""
     game = _a_game()
     far = time.monotonic() + time_until_met()
     rehearsing = _Expecting(60)
@@ -139,7 +140,7 @@ async def test_a_paced_game_keeps_its_pace_when_it_runs_longer_than_she_expected
     game.answers_s[:] = [1.0, 1.0]
     game.handling_s[:] = [9.0, 9.0]
     late, _ = await playing._time_for_a_move(None, rehearsing, 59, 4.0, game, ends_at=far, paced_s=3600.0)
-    assert late == pytest.approx((3600.0 - 60 * 10.0) / 60, rel=0.01)
+    assert late == pytest.approx((3600.0 - 60 * 9.0) / 60, rel=0.01)
     assert late > 0.8 * first
 
 

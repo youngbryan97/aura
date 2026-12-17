@@ -331,7 +331,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     from core.perception.what_the_pixels_show import _the_pixels_of
     from core.runtime.errors import record_degradation
     from core.runtime.process_identity import capture_identity
-    from core.runtime.watched_goal import time_for_a_game
+    from core.runtime.watched_goal import a_stretch_of_play_took, time_for_a_game
 
     from . import retained_board_session as checkpoints
     from .screen_pursuit import _tell
@@ -635,6 +635,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         if retained is None:
             # This is a freshly admitted board. A previous game on the same window no longer owns it.
             await save(None)
+        stretch_began = time.monotonic()
         came = await play_pieces_by_kind(seat, look, click, seconds=max(0.0, game_ends_at - time.monotonic()), say=tell,
                                          learned=learned, rehearsal=rehearsal, clock=clock, borrow=borrow,
                                          went_wrong=keep.get("pieces_went_wrong") or kept.get("went_wrong"),
@@ -647,6 +648,8 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                                          against=the_strength_in(keep.get("settings_set"), keep.get("settings_shown")),
                                          practising=bool(FOR_HER_PRACTICE.get()),
                                          proof_record=_her_record(target_app))
+        moved = int(came.get("moves") or 0) - moves_before_resume
+        await asyncio.to_thread(a_stretch_of_play_took, time.monotonic() - stretch_began, moved)
         if came.get("ended") == "resume unavailable":
             # Taken up unasked, a game the board no longer shows is let go, and the next look finds the one it shows.
             return None if taken_up else came

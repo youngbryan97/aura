@@ -123,9 +123,10 @@ def test_a_game_kept_to_go_on_with_keeps_its_pace_with_no_end(monkeypatch) -> No
     monkeypatch.setattr(playing, "monotonic_time", lambda: 1000.0)
     game = _game([10.0, 12.0, 11.0])
     game.handling_s = [4.0, 5.0, 6.0]
-    # 80 plies a game: 40 of hers expected, each costing 16 s besides thinking, in a pursuit paced at 1200 s.
+    # 80 plies a game: 40 of hers expected, each costing her 5 s of handling besides thinking, in a pursuit paced at
+    # 1200 s. Their answers, 11 s a move, are their time and are not taken from hers.
     share, on_clock = asyncio.run(playing._time_for_a_move(None, _rehearsed(80), 0, 4.0, game, paced_s=1200.0))
-    assert on_clock and share == pytest.approx((1200.0 - 40 * 16.0) / 40)
+    assert on_clock and share == pytest.approx((1200.0 - 40 * 5.0) / 40)
     # Later in the game, with no end given, the share holds where an end close by would have squeezed it.
     later, _ = asyncio.run(playing._time_for_a_move(None, _rehearsed(80), 36, 4.0, game, paced_s=1200.0))
     assert later == pytest.approx(share)

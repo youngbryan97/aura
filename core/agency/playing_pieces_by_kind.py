@@ -1492,7 +1492,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             unsettled_s = monotonic_time() - unread_since
             # A move she sent and could not see shown is a game under way as much as one she saw made: the board that
             # hid it is watched on, not given up.
-            if (unsettled_s < max(NO_ANSWER_AFTER_S, 10 * game.longest_answer_s)
+            if (unsettled_s < _longer_than_any_answer(game)
                     and (game.made or game.theirs or game.untaken or await look() is not None)):
                 if unsettled_s >= SETTLES_WITHIN_S:
                     logger.debug("the board has not been readable for %.0f s; she watches on", unsettled_s)
@@ -1586,7 +1586,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                         # moves into a level game against Stockfish at full strength, a piece of theirs was read on a
                         # square that stood empty, and 44 s later the game was given up as out of sight.
                         more_since = monotonic_time() if more_since is None else more_since
-                        if monotonic_time() - more_since >= max(NO_ANSWER_AFTER_S, 10 * game.longest_answer_s):
+                        if monotonic_time() - more_since >= _longer_than_any_answer(game):
                             return {"ended": "the board went out of sight", "moves": game.made, "theirs": game.theirs}
                         await asyncio.sleep(0.3)
                         continue
@@ -1688,6 +1688,14 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             if over is not None:
                 ended, observed = over
                 return _the_end(ended, game, tell, observed=observed)
+            if _they_stopped_answering(game, monotonic_time()):
+                # A game ends at its own end, or where it stops going on: a side that has answered before and is
+                # silent for longer than any answer of theirs could take has left it. The game is kept as it stands.
+                logger.info("their silence of %.0f s is longer than any answer of theirs could take; the game is kept "
+                            "where it stands", monotonic_time() - game.waiting_since)
+                return {"ended": "they stopped answering", "moves": game.made, "theirs": game.theirs,
+                        "learned": game.learned, "foresaw": (game.foreseen, game.foreseeable),
+                        "acts": game.did.as_record()}
             await asyncio.sleep(0.2)
             continue
         rehearsing.collect()
@@ -2708,11 +2716,14 @@ async def _time_for_a_move(clock: Callable[[], Awaitable[float | None]] | None, 
     ``otherwise``, to think for, where it does not. Where the task the game is played in must end by ``ends_at``, that
     end gives her time too (core/cognition/the_time_she_is_given.py), and the tighter of the two is kept.
 
-    Where the game is paced (``paced_s``), that time is shared over the moves she expected the game to take when it
-    began, less what waiting and handling have cost a move, and the tighter of that and the rest is kept. The share
-    holds steady when the game runs longer than she expected. LIVE 5 December 2026 an untimed game against Stockfish
-    was paced against the hour its task had left: her share went from 47 s at move 15 to 0.3 s at move 61, and she
-    played her last forty moves on 0.3 s of thought each. With no end given, the pace is kept on its own.
+    Where the game is paced (``paced_s``), that time is hers: it is shared over the moves she expected the game to
+    take when it began, less what handling a move has cost her, and the tighter of that and the rest is kept. The time
+    the other side takes to answer is theirs and is not taken from it. The share holds steady when the game runs longer
+    than she expected. LIVE 5 December 2026 an untimed game against Stockfish was paced against the hour its task had
+    left: her share went from 47 s at move 15 to 0.3 s at move 61, and she played her last forty moves on 0.3 s of
+    thought each. With no end given, the pace is kept on its own. LIVE 17 December 2026 Stockfish at full strength took
+    15 s a move, and each was taken from her pace: an hour over the 57 moves she expected gave her 45 s a move where
+    the same hour of her own gives her a minute.
 
     The time she has left is her own count of her clock, where she keeps one: the clock is read on her turn only where
     she has no count yet, or her count may be off by more than a turn's share and their answers came too fast to read
@@ -2729,7 +2740,7 @@ async def _time_for_a_move(clock: Callable[[], Awaitable[float | None]] | None, 
     if paced_s is not None:
         if not game.expected_moves:
             game.expected_moves = made + moves_left
-        paced = a_share_of_what_is_left(paced_s, game.expected_moves, game.answers_s, game.handling_s)
+        paced = a_share_of_what_is_left(paced_s, game.expected_moves, (), game.handling_s)
         if paced is not None and (before_the_end is None or paced < before_the_end):
             before_the_end = paced
     if before_the_end is not None and (not read[1] or before_the_end < read[0]):
@@ -3483,6 +3494,19 @@ async def _when_the_game_offers_no_move(game: _Game) -> str:
     heard = await _the_end_as_her_mind_reads_it(game, {
         "offers": 0, "by_her_rules": outcome(family, game.believed, []) if attacked else None})
     return _as_her_rules_say(heard.chosen) if heard.chosen in ENDINGS else "no move"
+
+
+def _longer_than_any_answer(game: _Game) -> float:
+    """Longer than any answer of theirs could take, judged by the longest they have taken this game: ten times it, and
+    never less than NO_ANSWER_AFTER_S."""
+    return max(NO_ANSWER_AFTER_S, 10 * game.longest_answer_s)
+
+
+def _they_stopped_answering(game: _Game, now: float) -> bool:
+    """Whether the other side, who has answered before, has been silent for longer than any answer of theirs could
+    take. LIVE 17 December 2026 the only end a game under way had was its task's hour; with that end where a game's
+    moves put it, the game ends at its own end or where it stops going on."""
+    return bool(game.theirs) and now - game.waiting_since >= _longer_than_any_answer(game)
 
 
 async def _how_the_game_stands_while_they_are_silent(game: _Game, read_end: EndReading | None,

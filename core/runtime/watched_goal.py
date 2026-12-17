@@ -106,6 +106,12 @@ UNTIL_IT_IS_MET_CYCLES = 2000
 _A_CYCLE: dict[str, float] = {"seconds": 0.0}
 _CYCLE_MEASUREMENT = "completed_action_cycle"
 
+#: What one move of a game played within a pursuit has been measured taking: her turn and the other side's answer.
+#: A game is played inside one cycle of its pursuit and is not counted among them (a_cycle_took); its moves are its
+#: own cycles, and what it may take to come to its end is that many of them.
+_A_MOVE: dict[str, float] = {"seconds": 0.0}
+_MOVE_KEPT_AS = "a_move_of_a_game"
+
 
 #: Where what a cycle costs is kept between runs.
 #:
@@ -132,29 +138,65 @@ def a_cycle_took(seconds: float) -> None:
         return
     before = _remembered()
     _A_CYCLE["seconds"] = spent if before <= 0.0 else before * 0.7 + spent * 0.3
-    _write_down(_A_CYCLE["seconds"])
+    _write_down()
+
+
+def a_move_of_a_game_took(seconds: float) -> None:
+    """Record what a move of a game took, her turn and their answer together, as measured over a stretch of play."""
+    spent = float(seconds or 0.0)
+    if not math.isfinite(spent) or spent <= 0.0:
+        return
+    before = seconds_a_move_of_a_game()
+    _A_MOVE["seconds"] = spent if before <= 0.0 else before * 0.7 + spent * 0.3
+    _write_down()
+
+
+def a_stretch_of_play_took(seconds: float, moves: int) -> None:
+    """Record what a move of a game took over a stretch of it: her turns and their answers together, shared over the
+    moves she made in it. What a game may take to come to its own end is counted in its moves (time_until_met)."""
+    if moves > 0:
+        a_move_of_a_game_took(float(seconds) / moves)
+
+
+def _held() -> dict[str, Any]:
+    """What was kept by this run or the last one, or nothing."""
+    try:
+        held = json.loads(_measured_at().read_text())
+    # not a failure: nothing measured yet, in this process or the last one.
+    except (OSError, ValueError, TypeError):
+        return {}
+    return held if isinstance(held, dict) else {}
+
+
+def _kept(held: dict[str, Any], key: str) -> float:
+    try:
+        kept = float(held.get(key) or 0.0)
+    # not a failure: a value that is not a number was never a measurement, and 0.0 says nothing was measured.
+    except (TypeError, ValueError):
+        return 0.0
+    return kept if math.isfinite(kept) and kept > 0.0 else 0.0
 
 
 def _remembered() -> float:
     """What a cycle cost, from this process or from the last one."""
     if _A_CYCLE["seconds"] > 0.0:
         return _A_CYCLE["seconds"]
-    try:
-        held = json.loads(_measured_at().read_text())
-        if held.get("measurement") != _CYCLE_MEASUREMENT:
-            return 0.0
-        kept = float(held.get("seconds") or 0.0)
-    # not a failure: nothing measured yet, in this process or the last one,
-    # and 0.0 is how that is reported.
-    except (OSError, ValueError, TypeError, AttributeError):
-        return 0.0
-    if math.isfinite(kept) and kept > 0.0:
-        _A_CYCLE["seconds"] = kept
+    held = _held()
+    if held.get("measurement") == _CYCLE_MEASUREMENT:
+        _A_CYCLE["seconds"] = _kept(held, "seconds")
     return _A_CYCLE["seconds"]
 
 
-def _write_down(seconds: float) -> None:
-    """Keep it where the next run can read it."""
+def seconds_a_move_of_a_game() -> float:
+    """What a move of a game took, as measured, from this process or the last one; 0.0 where never measured."""
+    if _A_MOVE["seconds"] <= 0.0:
+        _A_MOVE["seconds"] = _kept(_held(), _MOVE_KEPT_AS)
+    return _A_MOVE["seconds"]
+
+
+def _write_down() -> None:
+    """Keep both measurements where the next run can read them."""
+    cycle, move = _remembered(), seconds_a_move_of_a_game()
     try:
         from core.governance_context import local_internal_governed_scope
         from core.runtime.file_write_gateway import get_file_write_gateway
@@ -169,7 +211,7 @@ def _write_down(seconds: float) -> None:
             )
             get_file_write_gateway().write_text(
                 _measured_at(),
-                json.dumps({"measurement": _CYCLE_MEASUREMENT, "seconds": seconds}),
+                json.dumps({"measurement": _CYCLE_MEASUREMENT, "seconds": cycle, _MOVE_KEPT_AS: move}),
                 source="watched_goal.cycle_cost",
             )
     except Exception as exc:  # noqa: BLE001 - measuring is not the task
@@ -224,8 +266,15 @@ def time_until_met() -> float:
     tile" ended out of time an hour in, 794 moves and two new games later,
     while every move was landing. A game that reaches 2048 is about a
     thousand moves, which at her pace is more than an hour on its own.
+
+    A game played within a pursuit counts its moves as its cycles, and the
+    longer of the two measured is what a cycle is taken to cost. LIVE 17
+    December 2026 a game against Stockfish at full strength ran with no
+    cycle measured, so its end was an hour away; her turns were shared out
+    of what was left of that hour, fell from 45 s to 0.3 s, and the move
+    that lost the game was made on one second.
     """
-    measured = seconds_a_cycle()
+    measured = max(seconds_a_cycle(), seconds_a_move_of_a_game())
     if measured <= 0.0:
         return PURSUIT_CEILING_S
     return max(PURSUIT_CEILING_S, float(UNTIL_IT_IS_MET_CYCLES) * measured)
