@@ -1845,6 +1845,14 @@ async def test_native_strategic_progress_discovers_and_replays_a_joint_rank():
     forged = {**mutated, "receipt_sha256": canonical_request_hash(mutated)}
     assert not recheck_finite_progress(spec, forged)
     assert discover_finite_progress(spec.model_copy(update={"max_terms": 1}))["status"] == "unresolved"
+    reuse = spec.model_copy(update={"proposed_rank": exact["coefficients"]})
+    transferred = discover_finite_progress(reuse)
+    assert transferred["trials"] == 1 and recheck_finite_progress(reuse, transferred)
+    branch = reuse.world.states["branch"]
+    world = reuse.world.model_copy(update={"states": {**reuse.world.states, "branch": branch.model_copy(
+        update={"transitions": {**branch.transitions, "stall": "branch"}},
+    )}})
+    assert discover_finite_progress(reuse.model_copy(update={"world": world}))["status"] == "unresolved"
     raw = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite strategic progress",
                       "inputs": spec.model_dump(mode="json")})
     native = await work_out_native_problem(raw, within_s=5)

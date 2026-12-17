@@ -27,6 +27,7 @@ class FiniteProgress(BaseModel):
     max_terms: int = Field(default=3, ge=1, le=4)
     max_coefficient: int = Field(default=2, ge=1, le=4)
     max_trials: int = Field(default=128, ge=1, le=512)
+    proposed_rank: dict[str, Annotated[int, Field(ge=-4, le=4)]] | None = Field(default=None, min_length=1, max_length=4)
 
 
 def _potential(row: dict[str, int], coefficients: dict[str, int]) -> int:
@@ -74,12 +75,26 @@ def _candidate_ranks(names: list[str], terms: int, maximum: int) -> Iterator[dic
                 yield dict(zip(subset, coefficients, strict=True))
 
 
+def _admitted_rank(spec: FiniteProgress, names: list[str], coefficients: Mapping[str, int]) -> bool:
+    return (1 <= len(coefficients) <= spec.max_terms and not coefficients.keys() - set(names)
+            and all(type(value) is int and 0 < abs(value) <= spec.max_coefficient for value in coefficients.values()))
+
+
+def _digest(spec: FiniteProgress) -> str:
+    return canonical_request_hash(spec.model_dump(mode="json", exclude={"proposed_rank"} if spec.proposed_rank is None else set()))
+
+
 def discover_finite_progress(spec: FiniteProgress) -> dict[str, Any]:
     states, names = _check_signals(spec)
-    request_sha256 = canonical_request_hash(spec.model_dump(mode="json"))
+    request_sha256 = _digest(spec)
     body: dict[str, Any] = {"schema": "aura.finite_progress.v1", "request_sha256": request_sha256}
+    rankings = _candidate_ranks(names, spec.max_terms, spec.max_coefficient)
+    if spec.proposed_rank is not None:
+        if not _admitted_rank(spec, names, spec.proposed_rank):
+            raise ValueError("the proposed rank needs bounded nonzero weights on the supplied measurements")
+        rankings = iter((spec.proposed_rank,))
     checked = 0
-    for coefficients in _candidate_ranks(names, spec.max_terms, spec.max_coefficient):
+    for coefficients in rankings:
         if checked == spec.max_trials:
             return {**body, "status": "unresolved", "reason": "rank discovery exhausted its trial budget", "trials": checked}
         checked += 1
@@ -94,7 +109,9 @@ def discover_finite_progress(spec: FiniteProgress) -> dict[str, Any]:
         if not recheck_finite_progress(spec, certificate):
             raise ValueError("the discovered progress certificate did not pass replay")
         return certificate
-    return {**body, "status": "unresolved", "reason": "no tested rank establishes the objective", "trials": checked}
+    reason = ("the proposed rank does not establish the objective in this scope" if spec.proposed_rank is not None
+              else "no tested rank establishes the objective")
+    return {**body, "status": "unresolved", "reason": reason, "trials": checked}
 
 
 def recheck_finite_progress(spec: FiniteProgress, certificate: Mapping[str, Any]) -> bool:
@@ -104,10 +121,9 @@ def recheck_finite_progress(spec: FiniteProgress, certificate: Mapping[str, Any]
     digest = body.pop("receipt_sha256", None)
     coefficients, policy, bounds = (body.get(key) for key in ("coefficients", "policy", "bounds"))
     if (body.get("schema") != "aura.finite_progress.v1" or body.get("status") != "proved"
-            or body.get("request_sha256") != canonical_request_hash(spec.model_dump(mode="json"))
-            or not isinstance(coefficients, dict) or not 1 <= len(coefficients) <= spec.max_terms
-            or coefficients.keys() - set(names)
-            or any(type(value) is not int or not 0 < abs(value) <= spec.max_coefficient for value in coefficients.values())
+            or body.get("request_sha256") != _digest(spec)
+            or not isinstance(coefficients, dict) or not _admitted_rank(spec, names, coefficients)
+            or (spec.proposed_rank is not None and coefficients != spec.proposed_rank)
             or not isinstance(policy, dict) or not isinstance(bounds, dict) or bounds.keys() - states.keys()
             or spec.world.start not in bounds or body.get("upper_bound") != bounds[spec.world.start]
             or body.get("proved_region") != sorted(bounds)
