@@ -325,7 +325,9 @@ worst case. A [signed-app trial](evidence/F25_SIGNED_MEASUREMENT_CHOICE_2026-12-
 named the reading while leaving the state unresolved. A second
 [signed-app trial](evidence/F25_SIGNED_CAPTURE_INDEPENDENCE_2026-12-17.json)
 accepted independent captures and rejected an earlier capture relabeled
-as a new one. The window pursuit checks the selected value in the same
+as a new one. A [chronology check](evidence/F25_SIGNED_CAPTURE_ORDER_2026-12-17.json)
+kept the model open when every trial preceded its claimed starting reading.
+The window pursuit checks the selected value in the same
 control and window before crediting a numeric choice. Option labels give
 the available values. The application's selected value supplies the result.
 
