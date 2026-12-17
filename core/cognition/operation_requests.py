@@ -14,7 +14,7 @@ from core.cognition.what_each_input_is import (
     _written_in,
     requested_predicates,
 )
-from core.language.what_she_is_asked_to_do import denied_predicates, the_verbs_asked_of_her
+from core.language.what_she_is_asked_to_do import denied_predicates, directed_predicates, the_verbs_asked_of_her
 from core.runtime.argument_types import OperationObservation
 from core.runtime.pending_arguments import PendingArguments
 
@@ -24,6 +24,13 @@ class OperationClauses:
     parts: tuple[str, ...]
     denied: bool = False
     ordered_after: frozenset[int] = frozenset()
+
+
+def admits_direct_operation_fallback(said: str) -> bool:
+    """Keep undirected speech and unresolved exclusions out of legacy plans."""
+    plain, _ = _in_plain_words(said, _written_in(said))
+    document, _ = _read_as_asked(plain)
+    return document is not None and bool(directed_predicates(document)) and not denied_predicates(document)
 
 
 def operation_clauses(said: str) -> OperationClauses | None:
@@ -150,7 +157,7 @@ def _read_explicit_sequence(
 
 def question_boundary_after_operation(said: str) -> int | None:
     """Find a complete opening operation followed by requests for a verbal answer."""
-    from core.language.what_she_is_asked_to_do import directed_predicates, the_questions_put_to_her
+    from core.language.what_she_is_asked_to_do import the_questions_put_to_her
     from core.language.typography import quotation_spans
 
     written = _written_in(said)

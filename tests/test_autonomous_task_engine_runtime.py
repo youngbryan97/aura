@@ -186,6 +186,21 @@ async def test_task_engine_grounded_goal_fallback_avoids_think_only_plan():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("goal", "matched"), [
+    ("Please do not open the Terminal app on my computer.", "computer_use"),
+    ("Do not open https://example.org/measurements.", "sovereign_browser"),
+    ("I opened the tab to https://example.org/measurements.", "sovereign_browser"),
+    ("Check my unread emails and show the latest 5.", "web_search"),
+    ("Search my inbox for freight claims.", "sovereign_browser"),
+    ("Use the browser to look up my unread emails.", "sovereign_browser"),
+])
+async def test_task_fallback_needs_a_directive_and_cannot_supply_public_source_authority(goal, matched):
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    plan = await engine._decompose_goal(goal, "scoped-action", {"matched_skills": [matched]})
+    assert not plan.steps
+
+
+@pytest.mark.asyncio
 async def test_task_engine_learning_bundle_uses_deterministic_remember_plan():
     llm = SimpleNamespace(think=AsyncCallRecorder(return_value="[]"))
     kernel = SimpleNamespace(organs={"llm": SimpleNamespace(get_instance=lambda: llm)})

@@ -344,25 +344,32 @@ class _BuildsAPlanWithoutTheModel:
 
     @staticmethod
     def _extract_search_query(goal: str) -> str:
-        text = " ".join(str(goal or "").split())
-        text = re.sub(
-            r"\b(?:please\s+)?(?:search(?:\s+the\s+web)?|look\s+up|find\s+online|research)\b",
-            " ",
-            text,
-            flags=re.IGNORECASE,
-        )
-        text = re.split(
-            r"(?:,|\band\s+then\b|\bthen\b|\band\b)\s*(?:save|export|remember|store|email|send)\b"
-            r"|(?:,|\band\s+then\b|\bthen\b|\band\b)\s*write\s+(?:the\s+)?(?:result|results|summary|findings|notes?|it|them|this|that)\b"
-            r"|\bsave\s+(?:the\s+)?(?:result|results|summary|findings|content)\b"
-            r"|\bwrite\s+(?:the\s+)?(?:result|results|summary|findings|notes?)\b",
-            text,
-            maxsplit=1,
-            flags=re.IGNORECASE,
-        )[0]
-        text = re.sub(r"^\s*(?:the\s+)?(?:web\s+)?(?:for|about|on)\s+", "", text, flags=re.I)
-        text = re.sub(r"\b(?:and|then)\s*$", "", text, flags=re.I)
-        return text.strip(" :-,.;") or str(goal or "").strip()
+        from core.language.concepts import mentions_object_class
+        from core.language.english_grammar import parse
+        from core.language.search_request import read_search_request
+        from core.language.what_she_is_asked_to_do import denied_predicates, directed_predicates
+
+        reading = read_search_request(goal, grammar_only=True)
+        if reading.asked:
+            return reading.query if reading.explicit_web_source and reading.about_the_world else ""
+        document = parse(goal)
+        if document is None or len(sentences := tuple(document.sents)) != 1 or denied_predicates(document):
+            return ""
+        root = sentences[0].root
+        if root.lemma_ != "use" or directed_predicates(document) != {root.i}:
+            return ""
+        instruments = [word for word in root.children if word.dep_ in {"obj", "dobj"}]
+        purposes = [word for word in root.children if word.dep_ in {"xcomp", "advcl"} and word.pos_ == "VERB"
+                    and any(child.lemma_ == "to" and child.dep_ in {"aux", "mark"} for child in word.children)]
+        if len(instruments) != 1 or len(purposes) != 1:
+            return ""
+        instrument, = instruments
+        if not mentions_object_class(instrument.text, "web"):
+            return ""
+        purpose, = purposes
+        start, stop = purpose.idx, purpose.right_edge.idx + len(purpose.right_edge.text)
+        reading = read_search_request(goal[start:stop], grammar_only=True)
+        return reading.query if reading.about_the_world else ""
 
     def _observed_chain_producer(self, clause: str) -> tuple[dict[str, dict[str, Any]], str]:
         """Bind the producer from registered readers that expose attributable text."""
@@ -702,10 +709,13 @@ class _BuildsAPlanWithoutTheModel:
         plan_id: str,
         context: dict[str, Any] | None,
     ) -> TaskPlan | None:
+        from core.cognition.operation_requests import admits_direct_operation_fallback
 
         chain = self._build_tool_chain_fallback_plan(goal, plan_id, context)
         if chain is not None:
             return chain
+        if not admits_direct_operation_fallback(goal):
+            return None
         if self._looks_like_desktop_goal(goal):
             desktop = self._build_desktop_fallback_plan(goal, plan_id, context)
             if desktop is not None:
