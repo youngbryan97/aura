@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import threading
 import time
 import uuid
@@ -45,7 +46,6 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from core.runtime.atomic_writer import atomic_write_text_behind
 from core.runtime.errors import record_degradation
 from core.runtime.state_ownership import state_root
 
@@ -108,7 +108,6 @@ class DecisionPreferenceLearner:
                 record_degradation("decision_preference_learner", exc, severity="debug")
                 state_path = state_root() / "data" / "cognitive" / "decision_preferences.json"
         self._state_path = Path(state_path)
-        self._state_path.parent.mkdir(parents=True, exist_ok=True)
         self._load()
 
     # ── feed-forward: the weights her choices are actually made with ─────────
@@ -157,6 +156,8 @@ class DecisionPreferenceLearner:
             goal=str(goal or "")[:160],
             weights_used=dict(weights_used or {}),
         )
+        if not all(math.isfinite(score) for score in (*pending.chosen_scores.values(), *pool_mean.values())):
+            return ""
         pending.receipt_id = self._open_receipt(pending, expected_value)
         with self._lock:
             self._pending[choice_id] = pending
@@ -195,8 +196,11 @@ class DecisionPreferenceLearner:
         those are what the choice actually expressed. Reinforce them on a positive outcome,
         attenuate them on a negative one — bounded and rate-limited.
         """
-        reward = _clamp(float(reward), -1.0, 1.0)
+        reward = float(reward)
         with self._lock:
+            if not math.isfinite(reward):
+                return dict(self._multipliers)
+            reward = _clamp(reward, -1.0, 1.0)
             pending = self._pending.pop(choice_id, None)
             if pending is None:
                 # Already credited, or forgotten: either way never twice, and counted.
@@ -235,6 +239,9 @@ class DecisionPreferenceLearner:
 
     # ── persistence ──────────────────────────────────────────────────────────
     def _save(self) -> None:
+        from core.governance_context import local_internal_governed_scope
+        from core.runtime.file_write_gateway import write_text_behind
+
         try:
             payload = {
                 "multipliers": self._multipliers,
@@ -244,12 +251,14 @@ class DecisionPreferenceLearner:
             }
             # Behind the loop: a choice is resolved from the affect phase, and
             # this save's fsync would otherwise sit on the event loop.
-            atomic_write_text_behind(
-                self._state_path,
-                json.dumps(payload, indent=2),
-                encoding="utf-8",
-            )
-        except (OSError, TypeError, ValueError) as exc:
+            with local_internal_governed_scope(
+                "decision_preference_learner.save", domain="state_mutation", receipt_prefix="preferences",
+                constraints={"artifact": "aura.decision_preferences.v1", "operation": "replace"},
+            ):
+                if not write_text_behind(self._state_path, json.dumps(payload, indent=2, allow_nan=False),
+                                         source="decision_preference_learner.save"):
+                    raise OSError("the preference snapshot was not admitted to persistence")
+        except (OSError, TypeError, ValueError, RuntimeError) as exc:
             record_degradation("decision_preference_learner", exc, severity="debug")
 
     def _load(self) -> None:
@@ -259,13 +268,16 @@ class DecisionPreferenceLearner:
             data = json.loads(self._state_path.read_text(encoding="utf-8"))
             stored = data.get("multipliers", {})
             for dim in DIMENSIONS:
-                if dim in stored:
-                    self._multipliers[dim] = _clamp(float(stored[dim]), W_MIN, W_MAX)
+                if dim in stored and math.isfinite(value := float(stored[dim])):
+                    self._multipliers[dim] = _clamp(value, W_MIN, W_MAX)
             self._resolved_count = int(data.get("resolved_count", 0) or 0)
             for raw in data.get("pending", []) or []:
                 choice = PendingChoice(**raw)
-                self._pending[choice.choice_id] = choice
-        except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+                if (choice.chosen_scores.keys() >= set(DIMENSIONS)
+                        and all(isinstance(score, (int, float)) and math.isfinite(score)
+                                for score in (*choice.chosen_scores.values(), *choice.pool_mean.values()))):
+                    self._pending[choice.choice_id] = choice
+        except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as exc:
             record_degradation("decision_preference_learner", exc, severity="debug")
 
     # ── introspection ─────────────────────────────────────────────────────────

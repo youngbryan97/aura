@@ -297,14 +297,6 @@
       "scope": "<module>.CanvasManager._write_text"
     },
     {
-      "callee": "core.runtime.atomic_writer.atomic_write_text_behind",
-      "canonical_owner": false,
-      "category": "direct_atomic_file_write",
-      "count": 1,
-      "path": "core/agency/decision_preference_learner.py",
-      "scope": "<module>.DecisionPreferenceLearner._save"
-    },
-    {
       "callee": "core.runtime.atomic_writer.atomic_write_text",
       "canonical_owner": false,
       "category": "direct_atomic_file_write",
@@ -3295,6 +3287,14 @@
       "count": 1,
       "path": "core/agency/commitment_engine.py",
       "scope": "<module>.CommitmentEngine._save"
+    },
+    {
+      "callee": "core.runtime.file_write_gateway.write_text_behind",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/agency/decision_preference_learner.py",
+      "scope": "<module>.DecisionPreferenceLearner._save"
     },
     {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text",
@@ -9735,14 +9735,6 @@
       "count": 1,
       "path": "core/agency/canvas_manager.py",
       "scope": "<module>.CanvasManager.__init__"
-    },
-    {
-      "callee": "self._state_path.parent.mkdir",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/agency/decision_preference_learner.py",
-      "scope": "<module>.DecisionPreferenceLearner.__init__"
     },
     {
       "callee": "ledger.open",
@@ -17634,6 +17626,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "b5af619bc3adaf53ad23133156379ed7255c5984d2a55001aabe26f7ff2ead2b",
+  "inventory_sha256": "0ac98c1067db8d957d0d62305c2166f1fdfff0860fc2c1b6a576cccc5b0ee16f",
   "schema_version": 1
 }

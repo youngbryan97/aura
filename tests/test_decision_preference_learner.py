@@ -152,3 +152,21 @@ def test_a_choice_awaiting_its_outcome_survives_a_restart_and_is_credited_once(t
     # A second delivery of the same outcome changes nothing and is counted.
     assert after.resolve_choice(cid, reward=1.0)["continuity"] == credited
     assert after.stats()["outcomes_for_unknown_choices"] == 1
+
+
+def test_nonfinite_outcomes_leave_the_durable_choice_open(tmp_path):
+    from core.runtime.atomic_writer import flush_writes_behind
+
+    path = tmp_path / "preferences" / "p.json"
+    learner = DecisionPreferenceLearner(state_path=path)
+    choice = learner.record_choice(
+        chosen_scores=_scores(continuity=0.9), pool_scores=[_scores(continuity=0.1)],
+    )
+    neutral = learner.multipliers()
+    assert learner.resolve_choice(choice, float("nan")) == neutral
+    assert learner.stats()["resolved_count"] == 0
+    assert learner.record_choice(chosen_scores=_scores(continuity=float("inf")), pool_scores=[]) == ""
+    flush_writes_behind()
+    reopened = DecisionPreferenceLearner(state_path=path)
+    assert reopened.stats()["pending_choices"] == 1
+    assert reopened.resolve_choice(choice, 1.0)["continuity"] > neutral["continuity"]
