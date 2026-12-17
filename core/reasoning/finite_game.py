@@ -27,6 +27,7 @@ from array import array
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from math import gcd
 
 from core.reasoning.pile_games import ByTheory, Pile, Take, decided_by_theory
 
@@ -100,11 +101,13 @@ class GameSpec:
 
     def to_go_through(self) -> int:
         """How much there is to go through: the positions, times the sizes the moves come in."""
-        return self.size() * sum(len(_steps(self, move)) for move in self.moves)
+        steps = (_steps(self, move) for move in self.moves)
+        return self.size() * sum(max(0, span.stop - span.start) for span in steps)
 
     def is_too_large(self) -> bool:
         """Whether it is more than may be gone through. A theorem may still decide it."""
-        return self.size() > _MAX_STATES or self.to_go_through() > _MOST_GONE_THROUGH
+        reduced, _ = _reachable_coordinates(self)
+        return _too_large(reduced)
 
     def problems(self) -> tuple[str, ...]:
         """What makes no sense in it, and none where it is a game, however large."""
@@ -112,6 +115,8 @@ class GameSpec:
         names = {item.name for item in self.variables}
         if not self.variables:
             found.append("the game has no position to describe")
+        if len(names) != len(self.variables):
+            found.append("position variables need distinct names")
         for item in self.variables:
             if not item.low <= item.initial <= item.high:
                 found.append(f"{item.name} starts outside its own bounds")
@@ -153,13 +158,22 @@ def _legal_moves(spec: GameSpec, state: tuple[int, ...]) -> list[tuple[str, int,
     bounds = spec.bounds()
     out: list[tuple[str, int, tuple[int, ...]]] = []
     for move in spec.moves:
-        for step in _steps(spec, move):
+        low, high = move.steps
+        for name, delta in move.deltas.items():
+            axis = index[name]
+            floor, ceiling = bounds[axis]
+            if delta > 0:
+                high = min(high, (ceiling - state[axis]) // delta)
+            elif delta < 0:
+                high = min(high, (state[axis] - floor) // -delta)
+        # A zero change has the same one legal step as in _steps.
+        if not any(move.deltas.values()):
+            high = low
+        for step in range(low, high + 1):
             after = list(state)
             for name, delta in move.deltas.items():
                 after[index[name]] += delta * step
-            if all(low_bound <= value <= high_bound
-                   for value, (low_bound, high_bound) in zip(after, bounds)):
-                out.append((move.name, step, tuple(after)))
+            out.append((move.name, step, tuple(after)))
     return out
 
 
@@ -169,6 +183,60 @@ def _steps(spec: GameSpec, move: Move) -> range:
     widths = {item.name: item.high - item.low for item in spec.variables}
     most = min((widths[name] // abs(delta) for name, delta in move.deltas.items() if delta), default=low)
     return range(low, min(high, most) + 1)
+
+
+def _reachable_coordinates(spec: GameSpec) -> tuple[GameSpec, tuple[tuple[int | None, int], ...]]:
+    """Use only coordinate differences the moves can produce from the start."""
+    moves = []
+    for move in spec.moves:
+        steps = _steps(spec, move)
+        if steps.start >= steps.stop:
+            continue
+        factor = steps.start if steps.start + 1 == steps.stop else 1
+        moves.append(Move(move.name, {name: by * factor for name, by in move.deltas.items()},
+                          (steps.start, steps.stop - 1) if factor == 1 else (1, 1)))
+
+    domains: list[tuple[int, int]] = []
+    profiles: dict[tuple[int, ...], int] = {}
+    lift = []
+    for variable in spec.variables:
+        signature = tuple(move.deltas.get(variable.name, 0) for move in moves)
+        scale = gcd(*signature)
+        if scale == 0:
+            lift.append((None, 0))
+            continue
+        # Co-moving coordinates share one normalized displacement. Reversing
+        # the sign lets coupled axes increase and decrease together as well.
+        opposite = next(by for by in signature if by) < 0
+        if opposite:
+            scale = -scale
+        profile = tuple(by // scale for by in signature)
+        low, high = variable.low - variable.initial, variable.high - variable.initial
+        if opposite:
+            low, high = -high, -low
+        low, high = -(-low // abs(scale)), high // abs(scale)
+        if min(profile) >= 0:
+            low = 0
+        if max(profile) <= 0:
+            high = 0
+        axis = profiles.setdefault(profile, len(profiles))
+        if axis == len(domains):
+            domains.append((low, high))
+        else:
+            prior_low, prior_high = domains[axis]
+            domains[axis] = max(low, prior_low), min(high, prior_high)
+        lift.append((axis, scale))
+
+    variables = tuple(Variable(str(axis), 0, low, high) for axis, (low, high) in enumerate(domains))
+    reduced = tuple(
+        Move(move.name, {str(axis): profile[i] for profile, axis in profiles.items() if profile[i]}, move.steps)
+        for i, move in enumerate(moves)
+    )
+    return GameSpec(spec.title, variables, reduced, spec.stuck_loses), tuple(lift)
+
+
+def _too_large(spec: GameSpec) -> bool:
+    return spec.size() > _MAX_STATES or spec.to_go_through() > _MOST_GONE_THROUGH
 
 
 def _outcomes(spec: GameSpec) -> tuple[dict[tuple[int, ...], bool], int]:
@@ -187,13 +255,13 @@ def _outcomes(spec: GameSpec) -> tuple[dict[tuple[int, ...], bool], int]:
         strides.append(size)
         size *= high - low + 1
     index = {item.name: place for place, item in enumerate(spec.variables)}
-    changes = []
+    changes = set()
     for move in spec.moves:
         for step in _steps(spec, move):
             change = [0] * len(bounds)
             for name, delta in move.deltas.items():
                 change[index[name]] += delta * step
-            changes.append((tuple(change), sum(c * stride for c, stride in zip(change, strides, strict=True))))
+            changes.add((tuple(change), sum(c * stride for c, stride in zip(change, strides, strict=True))))
 
     def position(code: int) -> tuple[int, ...]:
         return tuple(low + code // stride % (high - low + 1) for (low, high), stride in zip(bounds, strides, strict=True))
@@ -268,14 +336,20 @@ def solve_game(spec: GameSpec) -> Solution | None:
     neither can be done, or where both were and they disagree."""
     if spec.problems():
         return None
+    reduced, lift = _reachable_coordinates(spec)
     piles = _piles(spec)
     theory = decided_by_theory(piles, stuck_loses=spec.stuck_loses) if piles is not None else None
-    if theory is not None and spec.to_go_through() > _CHECKED_BOTH_WAYS:
+    if theory is not None and reduced.to_go_through() > _CHECKED_BOTH_WAYS:
         return Solution(theory.first_player_wins, tuple((name, fewest) for name, fewest, _ in theory.winning), by_theory=theory)
-    if spec.is_too_large():
+    if _too_large(reduced):
         return None
-    wins, reached = _outcomes(spec)
+    called, reached = _outcomes(reduced)
     start = spec.start()
+    wins = {
+        tuple(origin if axis is None else origin + scale * state[axis]
+              for origin, (axis, scale) in zip(start, lift, strict=True)): won
+        for state, won in called.items()
+    }
     winning = tuple((name, step) for name, step, after in _legal_moves(spec, start) if wins.get(after) is False)
     if theory is not None:
         said = {(name, step) for name, fewest, most in theory.winning for step in range(fewest, most + 1)}

@@ -124,6 +124,37 @@ def test_a_game_too_big_to_enumerate_is_refused_where_no_theorem_decides_it():
     assert "Sprague and Grundy" in describe_solution(apart, solution)
 
 
+def test_relative_lattice_removes_unreachable_dimensions_and_keeps_opening_actions():
+    wide = 10**30
+    spec = GameSpec(
+        "coupled travel",
+        (Variable("a", 12, 0, 12), Variable("b", -18, -18, 0), Variable("clock", 83, 0, wide)),
+        (Move("slide", {"a": -2, "b": 3}, (1, 3)),
+         Move("different leap", {"a": -1, "b": 1}, (3, 3)),
+         Move("same displacement", {"a": -4, "b": 6})),
+    )
+    assert spec.is_too_large() is False
+    expected = by_hand(spec)
+    solution = solve_game(spec)
+    assert solution is not None and solution.positions_examined == len(expected)
+    assert set(solution.losing_positions) == {state for state, value in expected.items() if value == "lost"}
+
+
+def test_proportional_signed_moves_share_one_axis_and_keep_aliases():
+    wide, unit = 10**40, 10**13
+    spec = GameSpec(
+        "composed motion",
+        (Variable("a", 7 * unit, 0, wide), Variable("b", -14 * unit, -wide, 0), Variable("fixed", 2, 0, wide)),
+        (Move("slide", {"a": -unit, "b": 2 * unit}, (1, 3)),
+         Move("jump", {"a": -3 * unit, "b": 6 * unit})),
+    )
+    assert spec.size() > 10**120 and not spec.is_too_large()
+    solution = solve_game(spec)
+    assert solution is not None and solution.positions_examined == 8
+    assert solution.winning_moves == (("slide", 3), ("jump", 1))
+    assert solution.losing_positions == ((0, 0, 2), (4 * unit, -8 * unit, 2))
+
+
 def test_the_description_states_the_move_and_the_rule():
     spec = row_game(9, 3)
     described = describe_solution(spec, solve_game(spec))
