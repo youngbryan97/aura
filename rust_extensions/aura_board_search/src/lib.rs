@@ -2912,21 +2912,28 @@ impl Board {
 
     fn legal(&mut self, g: &Game) -> Vec<Move> {
         let mut out = Vec::new();
+        self.legal_from(g, &g.on_board, &mut out);
+        out
+    }
+
+    fn legal_from(&mut self, g: &Game, squares: &[usize], out: &mut Vec<Move>) {
+        out.clear();
         // The moves of the position asked about: a first move, checked in the world before it is made.
         let was = self.at_root;
         self.at_root = true;
-        self.possible(g, &mut out, false);
+        self.possible_from(g, squares, out, false);
         self.at_root = was;
+        if g.takes_first && out.iter().any(|m| m.taken_at != NONE) {
+            out.retain(|m| m.taken_at != NONE);
+        }
         let side = self.turn;
         let checked = self.in_check(g, side);
-        out.into_iter()
-            .filter(|&m| {
-                let u = self.make(g, m);
-                let ok = !self.attacked_after(g, side, &m, checked, u.royal);
-                self.unmake(g, u);
-                ok
-            })
-            .collect()
+        out.retain(|&m| {
+            let u = self.make(g, m);
+            let ok = !self.attacked_after(g, side, &m, checked, u.royal);
+            self.unmake(g, u);
+            ok
+        });
     }
 
     /// Whether the side to move can go back, by one move it could make back again, to a position met on this line after
@@ -6531,14 +6538,17 @@ const PIECES_AT_MOST: usize = 8;
 /// one), where the pieces on the board are one of them.
 fn held_value(g: &Game, b: &Board) -> Option<i16> {
     let held = g.endings.as_ref()?;
-    let mut here: Vec<(usize, usize, usize)> = Vec::with_capacity(PIECES_AT_MOST);
+    let mut pieces = [(0usize, 0usize, 0usize); PIECES_AT_MOST];
+    let mut count = 0;
     for &sq in &g.on_board {
         let c = b.cells[sq];
         if c != EMPTY {
             let (r, col) = g.rc(sq);
-            here.push((side_of(c), kind_of(c), (r * g.cols + col) as usize));
+            *pieces.get_mut(count)? = (side_of(c), kind_of(c), (r * g.cols + col) as usize);
+            count += 1;
         }
     }
+    let here = &pieces[..count];
     'endings: for e in held.iter() {
         if e.pieces.len() != here.len() {
             continue;
@@ -6548,12 +6558,17 @@ fn held_value(g: &Game, b: &Board) -> Option<i16> {
         while i < e.pieces.len() {
             let piece = e.pieces[i];
             let alike = e.pieces[i..].iter().take_while(|p| **p == piece).count();
-            let mut at: Vec<usize> = here.iter().filter(|h| (h.0, h.1) == piece).map(|h| h.2).collect();
-            if at.len() != alike {
+            let mut squares = [0usize; PIECES_AT_MOST];
+            let mut matching = 0;
+            for &(_, _, sq) in here.iter().filter(|h| (h.0, h.1) == piece) {
+                squares[matching] = sq;
+                matching += 1;
+            }
+            if matching != alike {
                 continue 'endings;
             }
-            at.sort_unstable();
-            for sq in at {
+            squares[..matching].sort_unstable();
+            for &sq in &squares[..matching] {
                 index = index * e.squares + sq;
             }
             i += alike;
@@ -6734,10 +6749,21 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
             b.unmoved[sq] = false;
         }
         filled = n;
+        b.hash = if turn == 1 { g.zob_turn } else { 0 };
+        b.royal[0].clear();
+        b.royal[1].clear();
         for (i, &(side, k)) in kinds.iter().enumerate() {
             let sq = g.sq(at[i] as i32 / g.cols, at[i] as i32 % g.cols);
-            b.set_cell(g, sq, code(k, side));
+            let piece = code(k, side);
+            b.set_cell(g, sq, piece);
+            b.hash ^= g.zob_piece[piece as usize * g.size + sq];
             b.unmoved[sq] = home == Some((i, at[i] as i32 / g.cols));
+            if b.unmoved[sq] {
+                b.hash ^= g.zob_unmoved[sq];
+            }
+            if g.is_royal(piece) {
+                b.royal[side].push(sq as u16);
+            }
             last[i] = sq;
         }
         b.turn = turn;
@@ -6745,10 +6771,10 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
         b.passable = None;
         b.count = 0;
         b.history.clear();
-        b.hash = b.full_hash(g);
-        b.find_royals(g);
+        last
     };
     let mut at = [0usize; PIECES_AT_MOST];
+    let mut legal = Vec::new();
     let mut listed = 0usize;
     let mut open: Vec<u32> = Vec::new();
     // A geometry that does not exchange sides keeps the first coordinate
@@ -6775,7 +6801,7 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
         if images.iter().any(|look| image(&at, turn, look) < idx) {
             continue;
         }
-        place(&mut b, &at, turn);
+        let occupied = place(&mut b, &at, turn);
         // A side whose royal piece stands attacked on the other side's turn: no game reaches it.
         if b.in_check(g, 1 - turn) {
             continue;
@@ -6787,12 +6813,15 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
         }
         let worth = if let Some(side) = arrived {
             if side == turn { 1 } else { -1 }
-        } else if b.legal(g).is_empty() {
-            if b.in_check(g, turn) || !g.no_move_draws { -1 } else { 0 }
         } else {
-            // The admitted room has at most 2^32 slots.
-            open.push(idx as u32);
-            0
+            b.legal_from(g, &occupied[..n], &mut legal);
+            if legal.is_empty() {
+                if b.in_check(g, turn) || !g.no_move_draws { -1 } else { 0 }
+            } else {
+                // The admitted room has at most 2^32 slots.
+                open.push(idx as u32);
+                0
+            }
         };
         // Counted one by one: a situation that is its own image in some looks has fewer of them.
         for there in std::iter::once(idx).chain(images.iter().map(|look| image(&at, turn, look))) {
@@ -6820,9 +6849,10 @@ fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
             let idx = slot as usize;
             decode(idx / 2, &mut at);
             let turn = idx % 2;
-            place(&mut b, &at, turn);
+            let occupied = place(&mut b, &at, turn);
+            b.legal_from(g, &occupied[..n], &mut legal);
             let (mut best_win, mut all_lost, mut worst) = (i32::MAX, true, 0i32);
-            for m in b.legal(g) {
+            for &m in &legal {
                 // What the act leads to, from its own mover's view, where it was settled before this pass.
                 let child: Option<i16> = if m.taken_at == NONE && m.becomes == 0 && m.partner_from == NONE
                     && m.n_more == 0

@@ -772,20 +772,30 @@ def _work_out_an_ending(name: str, written: tuple[int, int]) -> int:
     rules = kept["rules"]
     family = rules.family(unseen_go_every_way=True)
     endings = kept.setdefault("endings", {})
+
+    def keep_completed_endings() -> None:
+        if (kept.get("endings_pending_save") and not _PLAYING
+                and remember_beside(name, _ENDINGS, endings_as_bytes(endings))):
+            kept.pop("endings_pending_save", None)
+
     for pieces in endings_worth_working_out(rules):
         held = endings.get(pieces)
         if held is not None and held.complete and held.rules == rules_of_the_ending(family, pieces):
             continue
         began = time.monotonic()
         budget = float(_HELD.get("round_s") or 120.0)
+        before = dict(endings)
         ending = an_ending_worked_out(family, pieces, seconds=budget, held=endings)
+        changed = any(saved.complete and saved is not before.get(material) for material, saved in endings.items())
+        if changed:
+            kept["endings_pending_save"] = True
+        keep_completed_endings()
         if not ending.complete:
             logger.info("ending %s of %s is still open after %.0f s", pieces, name, time.monotonic() - began)
             return 0
-        if not _PLAYING:
-            remember_beside(name, _ENDINGS, endings_as_bytes(endings))
         logger.info("worked out the ending %s of %s between games in %.0f s", pieces, name, time.monotonic() - began)
         return 1
+    keep_completed_endings()
     return 0
 
 

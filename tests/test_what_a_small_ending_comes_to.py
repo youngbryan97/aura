@@ -280,3 +280,38 @@ def test_practice_does_not_mark_a_timed_out_ending_as_covered(monkeypatch) -> No
     assert practice._work_out_an_ending("Practice", (0, 0)) == 1
     assert calls == [3.0, 3.0]
     assert len(writes) == 1
+
+
+def test_timed_out_practice_checkpoints_its_completed_capture_dependencies(monkeypatch) -> None:
+    import numpy as np
+
+    import core.agency.practising_between_games as practice
+    import core.agency.what_a_small_ending_comes_to as ending_module
+    import core.runtime.what_she_learned as memory
+
+    start = {(0, 0): (FIRST, "K"), (0, 1): (FIRST, "Q"), (3, 3): (SECOND, "K")}
+    kept = {"rules": _learned(4, 4, start)}
+    captures = ((FIRST, "K"), (SECOND, "K"))
+    writes = []
+    monkeypatch.setattr(practice, "_held", lambda _name, _written: kept)
+    monkeypatch.setattr(practice, "_HELD", {"round_s": 3.0})
+    monkeypatch.setattr(practice, "_PLAYING", False)
+
+    def solve(family, pieces, *, seconds, held):
+        held.setdefault(captures, Ending(captures, 4, 4, rules_of_the_ending(family, captures),
+                                         np.zeros(2 * 16**2, dtype=np.int16), complete=True))
+        held[pieces] = Ending(pieces, 4, 4, rules_of_the_ending(family, pieces), np.empty(0, dtype=np.int16))
+        return held[pieces]
+
+    monkeypatch.setattr(ending_module, "an_ending_worked_out", solve)
+    def remember(*args):
+        writes.append(args)
+        return len(writes) == 2
+
+    monkeypatch.setattr(memory, "remember_beside", remember)
+    assert practice._work_out_an_ending("Practice", (0, 0)) == 0
+    assert practice._work_out_an_ending("Practice", (0, 0)) == 0
+    assert practice._work_out_an_ending("Practice", (0, 0)) == 0
+    assert len(writes) == 2
+    assert writes[0] == writes[1]
+    assert set(ending_module.endings_from_bytes(writes[0][-1])) == {captures}
