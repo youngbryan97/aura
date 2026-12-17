@@ -346,6 +346,36 @@ def test_rejected_future_law_withdraws_the_shared_registry_binding(tmp_path):
     assert restored.registry.resolve(Substrate.FORMED, identity) is None
 
 
+def test_compaction_does_not_keep_phantom_bindings_or_forget_counterevidence(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setattr("core.cognition.semantic_development._MAX_PRIMITIVES", 1)
+    engine = _engine(tmp_path)
+
+    def measured(outcome, prefix):
+        groups = tuple(tuple(replace(case, outcome_name=outcome) for case in group)
+                       for group in _groups(prefix))
+        return engine.test(outcome, cohorts=groups)["primitive"]["identity"]
+
+    displaced = measured("unrelated", "unrelated")
+    identity = measured("transfer", "first")
+    assert engine.registry.resolve(Substrate.FORMED, displaced) is None
+    fresh = tuple(SemanticCase(
+        f"reversal-{index}", "later", "transfer", index % 2 != 0,
+        {"signal": index % 2 == 0}) for index in range(40))
+    reversal = engine.retest(identity, fresh)
+    assert reversal["status"] == "revoked"
+    measured("another domain", "other")
+    assert identity not in engine.primitives
+
+    engine.save()
+    restarted = _engine(tmp_path)
+    attempt = restarted.test("transfer", cohorts=_groups("future"))
+    assert attempt["status"] == "recovery_candidate" and not attempt["serving_authority"]
+    assert attempt["counterevidence_sha256"] == reversal["receipt_sha256"]
+    assert restarted.registry.resolve(Substrate.FORMED, identity) is None
+
+
 def test_observation_slot_and_prediction_cannot_be_rewritten(tmp_path):
     engine = _engine(tmp_path)
     proposal = engine.theorize(CandidateLaw((Predicate("signal", "==", True),), "transfer"),

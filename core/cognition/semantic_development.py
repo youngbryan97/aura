@@ -302,6 +302,7 @@ class SemanticDevelopment(_ReadsSensesInContext):
         self.trials: list[dict[str, Any]] = []
         self._validation_sources: set[str] = set()
         self._revision_cases: dict[str, list[SemanticCase]] = {}
+        self._revoked_laws: dict[str, str] = {}
         self.failed: list[dict[str, Any]] = []
         if self.state_path.exists():
             self.load()
@@ -938,14 +939,14 @@ class SemanticDevelopment(_ReadsSensesInContext):
         dependencies = tuple(dict.fromkeys(dep for proposal in matching
                                            for dep in proposal.dependencies))
         identity = _digest({"law": _law_dict(law), "parents": dependencies})
-        prior_primitive = self.primitives.get(identity)
-        if prior_primitive is not None:
-            if prior_primitive.status != "measured":
-                self.failed.append({"scope": identity, "reason": "revoked_law_reappeared",
-                                    "receipt_sha256": receipt["receipt_sha256"]})
-                self.failed = self.failed[-_MAX_PROPOSALS:]
-                return {"status": "recovery_candidate", "receipt": receipt,
-                        "serving_authority": False}
+        if counterevidence := self._revoked_laws.get(_digest(_law_dict(law))):
+            self.failed.append({"scope": identity, "reason": "revoked_law_reappeared",
+                                "receipt_sha256": receipt["receipt_sha256"],
+                                "counterevidence_sha256": counterevidence})
+            self.failed = self.failed[-_MAX_PROPOSALS:]
+            return {"status": "recovery_candidate", "receipt": receipt,
+                    "counterevidence_sha256": counterevidence, "serving_authority": False}
+        if (prior_primitive := self.primitives.get(identity)) is not None:
             replicated = replace(
                 prior_primitive,
                 source_ids=tuple(dict.fromkeys((*prior_primitive.source_ids,
@@ -979,8 +980,10 @@ class SemanticDevelopment(_ReadsSensesInContext):
                 concept_ids.append(concept["concept_id"])
         primitive = replace(primitive, concept_ids=tuple(concept_ids))
         if len(self.primitives) >= _MAX_PRIMITIVES and identity not in self.primitives:
-            oldest = next(iter(self.primitives))
+            oldest = next((key for key, held in self.primitives.items() if held.status == "revoked"),
+                          next(iter(self.primitives)))
             del self.primitives[oldest]
+            self.registry.unbind(Substrate.FORMED, oldest)
         self.primitives[identity] = primitive
         self._bind_primitive(primitive)
         return {"status": "measured", "primitive": primitive.to_dict(), "receipt": receipt}
@@ -1045,12 +1048,17 @@ class SemanticDevelopment(_ReadsSensesInContext):
                                             *(case.source_id for case in fresh)))),
             revisions=(*primitive.revisions, receipt))
         if status == "revoked":
-            self.registry.unbind(Substrate.FORMED, identity)
-            if self.concept_engine is not None:
-                for concept_id in primitive.concept_ids:
-                    self.concept_engine.revoke_certification(
-                        concept_id, primitive.receipt["provenance"],
-                        counterevidence=receipt)
+            self._revoked_laws[_digest(_law_dict(primitive.law))] = receipt
+            for key, held in self.primitives.items():
+                if held.law != primitive.law:
+                    continue
+                if held.status != "revoked":
+                    self.primitives[key] = replace(held, status="revoked", revisions=(*held.revisions, receipt))
+                self.registry.unbind(Substrate.FORMED, key)
+                if self.concept_engine is not None:
+                    for concept_id in held.concept_ids:
+                        self.concept_engine.revoke_certification(
+                            concept_id, held.receipt["provenance"], counterevidence=receipt)
             self.failed.append({"scope": identity, "reason": "fresh_counterevidence",
                                 "receipt_sha256": receipt})
             self.failed = self.failed[-_MAX_PROPOSALS:]
@@ -1118,6 +1126,7 @@ class SemanticDevelopment(_ReadsSensesInContext):
                         "trials": list(self.trials),
                         "revision_cases": {identity: [case.to_dict() for case in cases]
                                            for identity, cases in self._revision_cases.items()},
+                        "revoked_laws": self._revoked_laws.copy(),
                         "failed": list(self.failed)}
             payload = json.dumps({**body, "receipt_sha256": _digest(body)}, sort_keys=True)
             with local_internal_governed_scope("semantic_development.save", domain="state_mutation"):
@@ -1166,6 +1175,7 @@ class SemanticDevelopment(_ReadsSensesInContext):
                              raw.get("expected_outcome", True),
                              raw.get("exposure_audited", False))
             for raw in body["proposals"])}
+        previous_primitives = self.primitives
         self.primitives = {item.identity: item for item in (
             SemanticPrimitive(raw["identity"], _law_from_dict(raw["law"]), raw["receipt"],
                               tuple(raw["source_ids"]), tuple(raw["contexts"]),
@@ -1176,7 +1186,16 @@ class SemanticDevelopment(_ReadsSensesInContext):
                               raw.get("trial_receipt_sha256", ""),
                               tuple(raw.get("replication_receipts", ())))
             for raw in body["primitives"])}
-        for primitive in self.primitives.values():
+        self._revoked_laws = dict(body.get("revoked_laws", {}))
+        for held in self.primitives.values():
+            if held.status == "revoked" and held.revisions:
+                self._revoked_laws.setdefault(_digest(_law_dict(held.law)), held.revisions[-1])
+        for identity in previous_primitives.keys() - self.primitives.keys():
+            self.registry.unbind(Substrate.FORMED, identity)
+        for identity, primitive in self.primitives.items():
+            if (counterevidence := self._revoked_laws.get(_digest(_law_dict(primitive.law)))) and primitive.status == "measured":
+                primitive = replace(primitive, status="revoked", revisions=(*primitive.revisions, counterevidence))
+                self.primitives[identity] = primitive
             if (primitive.status == "measured" and primitive.validation_sources
                     and primitive.trial_receipt_sha256):
                 self._bind_primitive(primitive)
