@@ -81,6 +81,34 @@ def test_target_pursuit_stops_after_a_prediction_error():
     assert len(outcome["trials"]) == 1 and outcome["trials"][0]["error"] > law["tolerance"]
 
 
+def test_pursuit_rechecks_retained_dynamics_before_any_control_is_used():
+    from copy import deepcopy
+
+    from core.cognition.observed_dynamics import investigate_dynamics, pursue_observed_target, recheck_observed_dynamics
+    from core.embodiment.simulator_bridge import LocalPhysics2DSimulator
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    simulator = LocalPhysics2DSimulator()
+    law = investigate_dynamics(
+        lambda seed: simulator.reset(seed).to_vector()[:4],
+        lambda action: simulator.step(action).to_vector()[:4], controls=2, seed=5, tolerance=1e-5,
+    )
+    retained = json.loads(json.dumps(law))
+    assert recheck_observed_dynamics(retained)
+
+    def no_action(_):
+        pytest.fail("Rejected proof cannot issue a control")
+
+    tampered = deepcopy(retained)
+    tampered["coefficients"][0][0] = 0.0
+    tampered["receipt_sha256"] = canonical_request_hash({
+        key: value for key, value in tampered.items() if key != "receipt_sha256"
+    })
+    assert not recheck_observed_dynamics(tampered)
+    with pytest.raises(ValueError, match="checked law"):
+        pursue_observed_target(tampered, [0.0] * 4, [1.0, 1.0], no_action, steps=1, arrival_error=.02)
+
+
 @pytest.mark.asyncio
 async def test_native_investigation_reaches_a_goal_without_a_velocity_channel():
     from core.cognition.native_problem import work_out_native_problem
