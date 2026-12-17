@@ -1,0 +1,40 @@
+{
+  "before": {
+    "revision": "ab2e96594431b3ffd1dd9a43d4c6da048a84fe52",
+    "verified": true,
+    "proof_ready": true,
+    "conversation_ready": true,
+    "busy": false,
+    "integrity_blockers": []
+  },
+  "after": {
+    "revision": "ab2e96594431b3ffd1dd9a43d4c6da048a84fe52",
+    "verified": true,
+    "proof_ready": true,
+    "conversation_ready": true,
+    "busy": false,
+    "integrity_blockers": []
+  },
+  "cases": [
+    {
+      "case": "independent_captures",
+      "http": 200,
+      "elapsed_s": 0.206,
+      "status": "native_problem_checked",
+      "model_generation": false,
+      "expected_gap": null,
+      "durable": true,
+      "reply_sha256": "b2719b487901a6c3f089d0bc53f28edcaf2f978ef400d7647084b71b6f7cd86a"
+    },
+    {
+      "case": "relabeled_capture",
+      "http": 200,
+      "elapsed_s": 0.34,
+      "status": "native_problem_unresolved",
+      "model_generation": false,
+      "expected_gap": true,
+      "durable": true,
+      "reply_sha256": "b1fc8dd2ef369002dd4ebf44209c387903a06b359019a256aa15c438b0c69e94"
+    }
+  ]
+}
