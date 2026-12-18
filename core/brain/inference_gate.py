@@ -9464,6 +9464,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             messages, system_prompt = self._generate_with_metadata_sink_messages(context, deep_probe_context, foreground_profile, is_background, messages, visible_user_prompt)
         messages, system_prompt = self._generate_with_metadata_sink_volatile_grounding_rides(ambient_grounding_blocks, context, contract_grounding_blocks, messages, morpho_kwargs, system_prompt, task_grounding_blocks, isolated_generation_contract)
 
+        source_reply_cap = None
         if messages and visible_user_prompt and not context.get("her_own_turn") and not isolated_generation_contract:
             from core.conversation.supporting_evidence import (
                 source_question_messages,
@@ -9472,7 +9473,11 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
 
             request = str(initial_visible_user_prompt or visible_user_prompt)
             messages, source_question_bound = source_question_messages(request, messages)
-            if not source_question_bound:
+            if source_question_bound:
+                # Chat priced the unserved question before the gate made its
+                # own estimates. A long clock does not add more work to it.
+                source_reply_cap = explicit_max_tokens_cap
+            else:
                 final_user = next((index for index in reversed(range(len(messages)))
                                    if messages[index].get("role") == "user"), None)
                 if final_user is not None:
@@ -9482,6 +9487,8 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                     projected = the_question_after_specialist_inputs(visible_user_prompt, content, evidence)
                     if projected != content:
                         messages[final_user] = {**messages[final_user], "content": projected}
+        if source_reply_cap is not None:
+            max_tokens = min(max_tokens, source_reply_cap)
         # Fit the final input, including any findings attached to its clauses.
         # Every budget above this line is in characters; this one is in tokens.
         system_prompt, messages = self._fit_prompt_to_window(
@@ -9752,10 +9759,9 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                 # much room the answer gets and wrong when somebody did: a
                 # request carrying max_tokens=384 was dispatched at 1000 because
                 # the clock could afford it.
-                if (
-                    explicit_max_tokens_cap is not None
-                    and not caller_declared_completion_floor
-                ):
+                if source_reply_cap is not None:
+                    _affordable = min(_affordable, source_reply_cap)
+                elif explicit_max_tokens_cap is not None and not caller_declared_completion_floor:
                     _affordable = min(_affordable, explicit_max_tokens_cap)
                 if _affordable > max_tokens:
                     logger.info(
@@ -9769,6 +9775,8 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                     max_tokens = _affordable
 
         max_tokens = self._generate_with_metadata_sink_serving_lane(_grounded, context, initial_visible_user_prompt, keeps_its_length(context, max_tokens), messages, morpho_kwargs, system_prompt)
+        if source_reply_cap is not None:
+            max_tokens = min(max_tokens, source_reply_cap)
         await self._read_what_was_said_first(_is_user_facing and not context.get("her_own_turn"), initial_visible_user_prompt)
         messages, system_prompt = for_her_model(messages, system_prompt, context, _is_user_facing, _observable_dispatch_markers(), initial_visible_user_prompt)
         if _is_user_facing and not context.get("her_own_turn"):  # what the record said against her last reply here
