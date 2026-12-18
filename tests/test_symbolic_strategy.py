@@ -122,3 +122,44 @@ def test_symbolic_nonloss_checks_guard_coverage_and_opposing_moves():
         proof = prove_symbolic_strategy(spec)
         assert proof["status"] == "proved" and recheck_symbolic_strategy(spec, proof)
         assert proof["policy"] == ({"first": ["positive", "zero"]} if side == "hers" else {"second": ["loop"]})
+
+
+def test_symbolic_strategy_derives_coordinate_order_and_control_phase():
+    inputs = _scenario(10**40)
+    del inputs["rank"]
+    spec = SymbolicStrategy.model_validate(inputs)
+    proof = prove_symbolic_strategy(spec)
+    assert proof["status"] == "proved" and recheck_symbolic_strategy(spec, proof)
+    assert proof["policy"] == {"submit": ["request"]}
+    assert proof["rank"]["review"] == [
+        {"terms": {"pending": 1}, "constant": 0},
+        {"terms": {"delay": 1}, "constant": 0},
+        {"terms": {}, "constant": 1},
+    ]
+    rebuilt = deepcopy(proof)
+    rebuilt["rank"]["review"][0]["terms"]["pending"] = -1
+    del rebuilt["receipt_sha256"]
+    rebuilt["receipt_sha256"] = canonical_request_hash(rebuilt)
+    assert not recheck_symbolic_strategy(spec, rebuilt)
+
+
+def test_symbolic_strategy_discovers_decreasing_rank_on_reflected_coordinates():
+    bounds = {"charge": [-(10**42), 0]}
+    inputs = {
+        "bounds": bounds, "initial": bounds, "start": "charge",
+        "locations": {
+            "charge": {"owner": "against", "actions": {
+                "pulse": {"target": "charge", "guards": [{"terms": {"charge": 1}, "constant": 1}],
+                          "updates": {"charge": {"terms": {"charge": 1}, "constant": 1}}},
+                "end": {"target": "full", "guards": [{"terms": {"charge": -1}}]},
+            }},
+            "full": {"terminal": 1},
+        },
+    }
+    spec = SymbolicStrategy.model_validate(inputs)
+    proof = prove_symbolic_strategy(spec)
+    assert proof["status"] == "proved" and recheck_symbolic_strategy(spec, proof)
+    assert proof["rank"]["charge"] == [{"terms": {"charge": -1}, "constant": 0}, {"terms": {}, "constant": 1}]
+    inputs["locations"]["charge"]["actions"]["stuck"] = {"target": "charge"}
+    refusal = prove_symbolic_strategy(SymbolicStrategy.model_validate(inputs))
+    assert refusal["status"] == "unresolved"

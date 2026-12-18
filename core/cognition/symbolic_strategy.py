@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from fractions import Fraction
-from itertools import product
+from itertools import islice, permutations, product
 from math import prod
 from typing import Annotated, Any, Literal
 
@@ -21,6 +21,7 @@ from core.runtime.chat_delivery_journal import canonical_request_hash
 
 _SCHEMA = "aura.symbolic_strategy.v1"
 _MAX_OBLIGATIONS = 512
+_MAX_RANK_TEMPLATES = 32
 type _Multipliers = dict[str, list[list[int | str]]]
 type _Proof = tuple[str, tuple[LinConstraint, ...]]
 _Integer = Annotated[int, Field(gt=-(1 << 256), lt=1 << 256)]
@@ -114,13 +115,13 @@ def _included(spec: SymbolicStrategy) -> dict[str, tuple[LinConstraint, ...]]:
         begin, end = spec.initial[axis]
         if not low <= begin <= end <= high:
             raise ValueError("the initial family must be a nonempty box inside the declared bounds")
-    if spec.objective == "win":
+    if spec.rank:
+        if spec.objective != "win":
+            raise ValueError("a non-loss invariant does not need a rank")
         if (spec.rank.keys() != spec.locations.keys()
                 or len(spec.rank[spec.start]) not in (1, 2, 3)
                 or any(len(rows) != len(spec.rank[spec.start]) for rows in spec.rank.values())):
             raise ValueError("a win needs one to three equally sized affine rank components at every location")
-    elif spec.rank:
-        raise ValueError("a non-loss invariant does not need a rank")
     base = _box(spec.bounds)
     regions = {}
     for name, row in sorted(spec.locations.items()):
@@ -139,24 +140,40 @@ def _included(spec: SymbolicStrategy) -> dict[str, tuple[LinConstraint, ...]]:
     return regions
 
 
+def _guarded_region(region: tuple[LinConstraint, ...], action: GuardedAction) -> tuple[LinConstraint, ...]:
+    return region + tuple(map(_form, action.guards))
+
+
+def _closure_rows(
+    source: tuple[LinConstraint, ...], target: tuple[LinConstraint, ...], action: GuardedAction,
+) -> Iterator[tuple[LinConstraint, ...]]:
+    return (source + (_negate_integer(_after(limit, action)),) for limit in target)
+
+
 def _transition(
     spec: SymbolicStrategy, regions: Mapping[str, tuple[LinConstraint, ...]],
     location: str, name: str,
 ) -> Iterator[_Proof]:
     action = spec.locations[location].actions[name]
-    source = regions[location] + tuple(map(_form, action.guards))
-    for index, limit in enumerate(regions[action.target]):
-        yield f"closure {index}", source + (_negate_integer(_after(limit, action)),)
-    if spec.objective == "win":
-        equalities: tuple[LinConstraint, ...] = ()
-        for index, (before, after) in enumerate(zip(spec.rank[location], spec.rank[action.target], strict=True)):
-            delta = _rank_difference(before, after, action)
-            # No increase at the first different component, and not all components may stay equal.
-            nonincrease = delta
-            nondecrease = LinConstraint(tuple((axis, -value) for axis, value in delta.coeffs), -delta.rhs)
-            yield f"rank increase {index}", source + equalities + (_negate_integer(nonincrease),)
-            equalities += (nonincrease, nondecrease)
-        yield "rank unchanged", source + equalities
+    source = _guarded_region(regions[location], action)
+    for index, constraints in enumerate(_closure_rows(source, regions[action.target], action)):
+        yield f"closure {index}", constraints
+    if spec.rank:
+        yield from _rank_changes(source, spec.rank[location], spec.rank[action.target], action)
+
+
+def _rank_changes(
+    source: tuple[LinConstraint, ...], before: list[AffineExpression],
+    after: list[AffineExpression], action: GuardedAction,
+) -> Iterator[_Proof]:
+    equalities: tuple[LinConstraint, ...] = ()
+    for index, (then, following) in enumerate(zip(before, after, strict=True)):
+        delta = _rank_difference(then, following, action)
+        # No increase at the first different component, and not all components may stay equal.
+        nondecrease = LinConstraint(tuple((axis, -value) for axis, value in delta.coeffs), -delta.rhs)
+        yield f"rank increase {index}", source + equalities + (_negate_integer(delta),)
+        equalities += (delta, nondecrease)
+    yield "rank unchanged", source + equalities
 
 
 def _coverage(
@@ -202,6 +219,68 @@ def _constitution(
             yield f"{location!r} {name}", constraints
 
 
+def _phase_ranks(
+    spec: SymbolicStrategy, regions: Mapping[str, tuple[LinConstraint, ...]],
+    measures: list[AffineExpression], prove: Callable[[tuple[LinConstraint, ...]], bool],
+) -> dict[str, list[AffineExpression]] | None:
+    """Resolve locations in rounds where equal-measure choices lead to earlier rounds."""
+    ranked = {name: [AffineExpression() for _ in range(len(measures) + 1)]
+              for name, row in spec.locations.items() if row.terminal is not None}
+    routes: dict[str, list[tuple[GuardedAction, bool]]] = {}
+    for name, row in sorted(spec.locations.items()):
+        if row.terminal is not None:
+            continue
+        candidates = []
+        for action in row.actions.values():
+            source = _guarded_region(regions[name], action)
+            if not all(prove(constraints) for constraints in _closure_rows(source, regions[action.target], action)):
+                if row.owner != spec.side:
+                    return None
+                continue
+            if action.target in ranked:
+                candidates.append((action, False))
+                continue
+            *increases, (_, unchanged) = _rank_changes(source, measures, measures, action)
+            if all(prove(constraints) for _, constraints in increases):
+                candidates.append((action, prove(unchanged)))
+            elif row.owner != spec.side:
+                return None
+        routes[name] = candidates
+    for phase in range(1, len(routes) + 1):
+        ready = []
+        for name, candidates in routes.items():
+            allowed = [action for action, decreases in candidates if decreases or action.target in ranked]
+            if spec.locations[name].owner != spec.side and len(allowed) != len(candidates):
+                continue
+            if all(prove(constraints) for _, constraints in _coverage(regions[name], allowed)):
+                ready.append(name)
+        if not ready:
+            break
+        for name in ready:
+            ranked[name] = [*measures, AffineExpression(constant=phase)]
+            del routes[name]
+    return ranked if not routes else None
+
+
+def _discover_rank(
+    spec: SymbolicStrategy, regions: Mapping[str, tuple[LinConstraint, ...]],
+    prove: Callable[[tuple[LinConstraint, ...]], bool],
+) -> dict[str, list[AffineExpression]] | None:
+    if rank := _phase_ranks(spec, regions, [], prove):
+        return rank
+    for width in (1, 2):
+        ordered = (tuple(zip(axes, signs, strict=True)) for axes in permutations(sorted(spec.bounds), width)
+                   for signs in product((1, -1), repeat=width))
+        limit = _MAX_RANK_TEMPLATES if width == 2 else 2 * len(spec.bounds)
+        for candidate in islice(ordered, limit):
+            measures = [AffineExpression(terms={axis: sign},
+                                         constant=-sign * spec.bounds[axis][0 if sign == 1 else 1])
+                        for axis, sign in candidate]
+            if rank := _phase_ranks(spec, regions, measures, prove):
+                return rank
+    return None
+
+
 def _policy_locations(spec: SymbolicStrategy) -> Iterator[tuple[str, StrategyLocation]]:
     return ((name, row) for name, row in sorted(spec.locations.items())
             if row.owner == spec.side and row.terminal is None)
@@ -232,7 +311,13 @@ def prove_symbolic_strategy(spec: SymbolicStrategy) -> dict[str, Any]:
     scope = _scope(spec)
     policy: dict[str, list[str]] = {}
     multipliers: _Multipliers = {}
+    submitted = spec
     try:
+        if spec.objective == "win" and not spec.rank:
+            rank = _discover_rank(spec, regions, lambda constraints: find(constraints) is not None)
+            if rank is None:
+                return {**scope, "status": "unresolved", "reason": "the tested rank templates did not prove a win"}
+            spec = spec.model_copy(update={"rank": rank})
         for location, row in _policy_locations(spec):
             policy[location] = [action for action in sorted(row.actions) if all(
                 find(constraints) is not None for _, constraints in _transition(spec, regions, location, action)
@@ -247,17 +332,28 @@ def prove_symbolic_strategy(spec: SymbolicStrategy) -> dict[str, Any]:
     except ValueError as exc:
         return {**scope, "status": "unresolved", "reason": str(exc)}
     body = {**scope, "status": "proved", "policy": policy, "multipliers": multipliers,
+            "rank": spec.model_dump(mode="json")["rank"],
             "obligations": len(multipliers), "explicit_states_visited": 0}
     certificate = {**body, "receipt_sha256": canonical_request_hash(body)}
-    if not recheck_symbolic_strategy(spec, certificate):
+    if not recheck_symbolic_strategy(submitted, certificate):
         raise ValueError("the symbolic strategy certificate failed replay")
     return certificate
 
 
 def recheck_symbolic_strategy(spec: SymbolicStrategy, receipt: Mapping[str, Any]) -> bool:
     """Check rational witnesses against reconstructed obligations, without solving them."""
-    regions = _included(spec)
+    scope = _scope(spec)
     body = dict(receipt)
+    rank = body.get("rank")
+    if not isinstance(rank, dict) or (spec.rank and rank != spec.model_dump(mode="json")["rank"]):
+        return False
+    if spec.objective == "win" and not rank:
+        return False
+    try:
+        spec = SymbolicStrategy.model_validate({**spec.model_dump(), "rank": rank})
+        regions = _included(spec)
+    except ValueError:
+        return False
     digest = body.pop("receipt_sha256", None)
     policy = body.get("policy")
     proof = body.get("multipliers")
@@ -265,7 +361,7 @@ def recheck_symbolic_strategy(spec: SymbolicStrategy, receipt: Mapping[str, Any]
     if (not isinstance(policy, dict) or policy.keys() != locations.keys() or not isinstance(proof, dict)
             or len(proof) > _MAX_OBLIGATIONS or body.get("obligations") != len(proof)
             or body.get("status") != "proved" or body.get("explicit_states_visited") != 0
-            or any(body.get(key) != value for key, value in _scope(spec).items())):
+            or any(body.get(key) != value for key, value in scope.items())):
         return False
     for location, moves in policy.items():
         if (not isinstance(moves, list) or len(moves) > len(locations[location].actions)

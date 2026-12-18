@@ -1447,7 +1447,7 @@ def _finite_strategic_progress(given: Mapping[str, Any]) -> _EngineAnswer:
 def _symbolic_strategy(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.symbolic_strategy import SymbolicStrategy, prove_symbolic_strategy
 
-    asked = "prove the requested strategy over a family of integer positions"
+    asked = "The symbolic strategy check"
     try:
         spec = SymbolicStrategy.model_validate({key: value for key, value in given.items() if key != "within_s"})
         result = prove_symbolic_strategy(spec)
@@ -1457,8 +1457,11 @@ def _symbolic_strategy(given: Mapping[str, Any]) -> _EngineAnswer:
         gap = result.get("first_unproved_obligation", result.get("reason"))
         return asked, "the strategy is unresolved", f"I could not establish {gap}.", result
     conclusion = "a win is guaranteed" if spec.objective == "win" else "defeat can be avoided"
+    population = result["initial_configurations"]
+    power = len(population) - 1
+    count = f"10^{power}" if power > 6 and population == "1" + "0" * power else f"{int(population):,}"
     return asked, conclusion, (
-        f"The strategy holds from every one of the {int(result['initial_configurations']):,} starting configurations. "
+        f"The strategy holds across all {count} starting configurations. "
         f"I checked {result['obligations']} algebraic obligations covering the strategy and every legal opposing reply."
     ), result
 
