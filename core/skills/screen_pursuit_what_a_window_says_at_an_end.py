@@ -22,6 +22,9 @@ ENDS = ("first won", "second won", "drawn")
 #: Endings a run of words must have been seen at, all of one kind, before it is read as saying that kind: once could be
 #: a button that happened to come up.
 SEEN_AT_LEAST = 2
+#: How seldom words would be missing from every ending of the other kinds by chance, were they shown at those as often as
+#: at their own, for their absence to say anything: the level conventional for one test.
+BY_CHANCE = 0.05
 #: Runs of words kept for one application, those seen at most endings: a window's worth.
 KEPT_AT_MOST = 200
 
@@ -109,20 +112,20 @@ def _endings_noted(runs: dict[str, Any]) -> dict[str, int]:
 
 
 def _says_one_kind(seen: dict[str, Any], endings: dict[str, int]) -> str:
-    """The kind of ending a run of words says, where it was seen at endings of that kind alone, often enough that its
-    absence at the others tells: shown at them as often as at its own, it would have been seen at one of them. ""
-    otherwise.
+    """The kind of ending a run of words says, where it was seen at endings of that kind alone, and shown at the others as
+    often as at its own it would be missing from all of them less often than ``BY_CHANCE``. "" otherwise.
 
     LIVE 14 December 2026 a draw against Stockfish read "1/2-1/2" beside "+ New Game". The button had been read at 4 of
     her 11 losses and at none of her 2 draws, which at 4 in 11 is what chance gives, and was read as a loss: the two
-    readings disagreed, and she waited on a finished game for a quarter of an hour."""
+    readings disagreed, and she waited on a finished game for a quarter of an hour. LIVE 17 December 2026 it had been
+    read at 10 of 18 losses and neither of 2 draws, which one time in five is luck, and a third draw went unread."""
     kinds = [end for end, n in seen.items() if int(n) > 0]
     if len(kinds) != 1 or int(seen[kinds[0]]) < SEEN_AT_LEAST:
         return ""
     kind = kinds[0]
     rate = int(seen[kind]) / max(endings.get(kind, 0), int(seen[kind]))
     others = sum(n for end, n in endings.items() if end != kind)
-    return kind if rate * others >= 1 else ""
+    return kind if (1.0 - rate) ** others <= BY_CHANCE else ""
 
 
 #: The ending of the other side, where one side's win is said of the other.

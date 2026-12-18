@@ -124,3 +124,19 @@ def test_a_button_seen_at_some_endings_of_one_kind_says_nothing_where_the_others
     result, words = _read()
     assert result == "lost" and words in ("0-1", "Black wins")
 
+
+def test_a_button_missing_from_two_draws_by_luck_does_not_say_a_loss(window) -> None:
+    """LIVE 17 December 2026 a draw against Stockfish read "1/2-1/2" beside "+ New Game", a button read at 10 of her 18
+    losses and neither of her 2 draws. Missing from both is luck one time in five, and the draw went unread."""
+    lost = [*AFTER_THE_GAME[:5], "0-1", "Black wins"]
+    for game in range(18):
+        window[:] = [*lost, "+ New Game"] if game < 10 else [*lost, "+ New Gam"]
+        _read(by_rules="won:1", first_is_hers=True)
+    for _ in range(2):
+        window[:] = [*AFTER_THE_GAME[:5], "1/2-1/2", "+ New Gam"]
+        _read(by_rules="drawn", first_is_hers=True)
+    window[:] = [*AFTER_THE_GAME[:5], "1/2-1/2", "+ New Game"]
+    assert _read() == ("drawn", "1/2-1/2")
+    # Read alone, the button says nothing.
+    window[:] = [*AFTER_THE_GAME[:5], "+ New Game"]
+    assert _read() == ("", "")

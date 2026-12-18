@@ -3767,7 +3767,7 @@ def _the_end(ended: str, game: _Game, tell: Callable[[str], None], *,
     draw_record = None
     if observed is not None:
         result, evidence = observed
-        if result == "drawn" and evidence:
+        if (result == "drawn" and evidence) or (result not in ENDINGS and ended.startswith("drawn:")):
             # Capture the pre-existing rules before the ending trains them.
             # The move history resets if we lose track of the intervening play.
             final = game.believed
@@ -3797,6 +3797,13 @@ def _the_end(ended: str, game: _Game, tell: Callable[[str], None], *,
                  "is attacked with nowhere to go. The window doesn't say so in words.")
             if result == "lost":
                 _where_it_went_wrong(game)
+        elif ended.startswith("drawn:"):
+            # A draw is settled as a win or a loss is: her rules read it, and the game, asked, offers her nothing. LIVE
+            # 17 December 2026 a position stood three times against Stockfish at full strength, as her rules hold ends a
+            # game of it; the window's words were read two ways, and the draw was told as a result not verified.
+            result = "drawn"
+            tell(f"The game offers me no move, and by its rules as I know them it's a draw "
+                 f"({ended.split(':', 1)[1].strip()}). The window doesn't say so in words I can read.")
         else:
             result = "result unconfirmed"
             tell("I couldn't get another move to register or verify a result. I'll leave the board open.")

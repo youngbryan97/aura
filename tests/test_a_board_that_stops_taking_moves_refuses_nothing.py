@@ -130,6 +130,25 @@ def test_a_mate_her_rules_read_and_the_game_offers_nothing_against_is_how_the_ga
     assert came["ended"] == "result unconfirmed"
 
 
+def test_a_draw_her_rules_read_and_the_game_offers_nothing_against_is_how_the_game_ended() -> None:
+    """LIVE 17 December 2026 a position stood three times against Stockfish at full strength, as her rules hold draws a
+    game of it, and the game offered her nothing. The window's words were read two ways, and the draw was told as a
+    result not verified. What the window says, where it is read, still comes first."""
+    from core.agency.pieces_by_their_kind import Position
+    from core.agency.playing_pieces_by_kind import _Game, _the_end
+
+    learned = HowThePiecesMove.from_the_start(8, 8, dict(NOBODYS_GAME.start))
+    learned.repeats_to_draw = 3
+    here = Position(cells=dict(NOBODYS_GAME.start), turn=FIRST)
+    said: list[str] = []
+    game = _Game(learned=learned, believed=Position(cells=here.cells, turn=FIRST, seen=(here.key(), here.key())))
+    came = _the_end("drawn: repeated", game, said.append, observed=("", ""))
+    assert came["ended"] == "drawn" and "read_from_the_window" not in came
+    assert came["draw_record"]["position_occurrences"] == came["draw_record"]["repetition_limit"] == 3
+    assert any("draw" in line for line in said)
+    assert _the_end("drawn: repeated", game, said.append, observed=("lost", "0-1"))["ended"] == "lost"
+
+
 def test_a_board_that_stopped_taking_moves_is_no_draw_where_nothing_reads_the_window() -> None:
     """Moves the board was sent and never took end the game as unconfirmed, with or without a reader of the window. A
     test game under load ended "It's a draw (result unconfirmed)" after two moves and counted as half a point."""
