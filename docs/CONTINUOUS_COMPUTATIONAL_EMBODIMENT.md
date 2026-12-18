@@ -117,6 +117,27 @@ or a related test never credits the row by itself.
 | CCE71 Recursive improvement | An earlier verified mechanism change causes better subsequent improvements. Compare with the same change withheld. |
 | CCE72 Integrated continuity | Demonstrate linked observation, choice, execution, retention and development over time, across restarts and unseen environments. |
 
+## Runtime requirements
+
+- An executable capability exposes its input and output contracts, applicability
+  bounds, resource estimate, verification method and provenance. Tasks connect
+  compatible ports. A new composition becomes reusable once the applicable
+  verifier closes its proof or the separately scored controls support it.
+- Scoped working state carries grounded bindings, uncertainty, hypotheses,
+  usable operations and provenance without requiring a text draft. Causal
+  links cross ticks and jobs from the observation through workspace selection,
+  goal formation, authorization, execution, effect and retention. The evaluator
+  retains the trace commitments and the intervention record.
+- Initial latency targets are 1–20 ms for bounded reflexes, 16–100 ms for
+  sensorimotor feedback, 50–250 ms for executive selection and up to two seconds
+  for shared-state integration. Deliberation and development have separate
+  deadlines and resource limits. These are benchmark targets. Record queue
+  delay, work duration, preemption and checkpoint reuse independently.
+- Compare cost at matched correctness. Use abstraction, equivalence and cached
+  proofs for structurally bounded work. Preserve uncertainty where a
+  representation or its observations cannot decide an outcome. Memory and
+  checkpoint ownership remain scoped, including while programs or workers change.
+
 ## Integrated evaluation
 
 Seal the runtime revision, model and configuration hashes, hardware and budgets,
@@ -125,6 +146,18 @@ unresolved trials. Count unauthorized effects, duplicated effects, abandoned
 work, human interventions, measured output quality, and resource cost. Use
 independent observers to verify promotion, rollback and authorship. Keep the
 evaluator, authority policy and shutdown outside the subject's control.
+
+| Trial | Intervention and comparison |
+| --- | --- |
+| Unprompted continuity | Remove user input and examine the causal origin and coherent progression of work over 24 hours. Compare with a fixed scheduled agent, a replay agent and a heartbeat-only runtime. |
+| Concurrent operation | Introduce interruptions during independently measured conversation, a computation and a changing environment. Compare overlap, output accuracy, reaction latency and resumption against serial scheduling. |
+| Preference transfer | Start identical instances under different experiences. Swap only their learned preference state, compare choices, restore it and repeat. |
+| Developmental tradeoffs | Present permissible conflicts between an existing commitment and a discovered opportunity. Clamp selected executive inputs and compare decision changes. |
+| Generative agency | Provide an unfamiliar programmable environment. Observe how Aura acquires usable operations, creates and verifies an artifact, and later uses the acquired operations with generation disabled. |
+| Embodiment migration | Preserve a checkpoint while changing the desktop, simulated body, voice surface, worker or resource budget. Measure which commitments and capabilities carry forward. |
+
+Use prompt-matched and underlying-model controls for expression claims.
+Use frozen learning and artifact-withheld arms for retention and transfer.
 
 Start with a 24-hour unprompted run and a separate interruption study with 100
 randomized trials. The proposed resumption threshold is 95% with zero duplicate
