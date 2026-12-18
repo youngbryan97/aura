@@ -4920,25 +4920,42 @@ body.theme-light .msg code {
     border: 1px solid rgba(107, 33, 168, 0.1);
     color: var(--primary);
 }
-.msg h1, .msg h2, .msg h3, .msg h4 {
-    font-family: var(--font-head);
-    margin: 12px 0 6px 0;
-    letter-spacing: 0.5px;
+.msg-content :is(h1, h2, h3, h4, h5, h6) {
+    font-family: inherit;
+    font-size: 1em;
+    font-weight: 680;
+    color: var(--text);
+    line-height: 1.38;
+    margin: 1.2em 0 0.48em;
+    letter-spacing: normal;
+    text-wrap: pretty;
 }
-.msg h1 { font-size: 1.3rem; color: var(--primary-bright); }
-.msg h2 { font-size: 1.15rem; color: var(--primary-bright); }
-.msg h3 { font-size: 1.05rem; color: var(--accent); }
-.msg h4 { font-size: 0.95rem; color: var(--text); }
-.msg ul, .msg ol {
-    margin: 8px 0;
-    padding-left: 22px;
+.msg-content h1 { font-size: 1.24em; }
+.msg-content h2 { font-size: 1.13em; }
+.msg-content h3 { font-size: 1.05em; }
+.msg-content :is(ul, ol) {
+    margin: 0.65em 0 0.85em;
+    padding-inline-start: 1.4em;
+    list-style-position: outside;
 }
-.msg li {
-    margin-bottom: 4px;
-    line-height: 1.6;
+.msg-content :is(ul, ol) :is(ul, ol) { margin: 0.4em 0 0.15em; }
+.msg-content li + li { margin-block-start: 0.38em; }
+.msg-content li::marker { color: var(--text-dim); }
+.msg-content :is(h1, h2, h3, h4, h5, h6, ul, ol):first-child { margin-block-start: 0; }
+.msg-content :is(ul, ol):last-child { margin-block-end: 0; }
+.msg-content :is(h1, h2, h3, h4, h5, h6) :is(strong, b, em, i) {
+    color: inherit;
+    opacity: 1;
 }
-.msg ul li::marker { color: var(--primary); }
-.msg ol li::marker { color: var(--accent); }
+.msg-table-scroll {
+    max-inline-size: 100%;
+    overflow-x: auto;
+    margin-block: 0.85em;
+}
+.msg-table-scroll:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 3px;
+}
 .msg a {
     color: var(--accent);
     text-decoration: underline;
@@ -4952,6 +4969,7 @@ body.theme-light .msg code {
     margin: 10px 0;
     font-size: 0.84rem;
 }
+.msg-table-scroll table { margin: 0; }
 .msg th, .msg td {
     padding: 8px 12px;
     border: 1px solid rgba(138, 43, 226, 0.15);

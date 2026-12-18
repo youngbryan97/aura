@@ -7091,16 +7091,22 @@ $('chat-form').onsubmit = async e => {
 
 function renderMessageMarkdown(t, isHtml = false) {
     if (isHtml) return t;
-    let h = escHtml(t);
+    let h = escHtml(String(t ?? '').replace(/\r\n?/g, '\n'));
     const blocks = [];
+    const structuralBlocks = new Set();
     const prefix = '\uE000' + Math.random().toString(36).slice(2) + ':';
     const protect = html => {
         const token = prefix + blocks.length + '\uE001';
         blocks.push([token, html]);
         return token;
     };
+    const protectBlock = html => {
+        const token = protect(html);
+        structuralBlocks.add(token);
+        return token;
+    };
 
-    h = protectMessageCodeBlocks(h, protect);
+    h = protectMessageCodeBlocks(h, protectBlock);
 
     // Keep a source's address in the link rather than in the reading flow.
     h = h.replace(/`([^`\n]+)`|\[([^\[\]\n]+)\]\((https?:\/\/(?:[^\s()<>]|\([^\s()<>]*\))+)\)/gi,
@@ -7117,15 +7123,12 @@ function renderMessageMarkdown(t, isHtml = false) {
         });
 
     // Maths, after code so a dollar in code stays code, and before emphasis so a * in TeX stays TeX.
-    h = typesetMath(h, protect);
+    h = typesetMath(h, protect, protectBlock);
     // An answer marked \\boxed{...} outside maths reads as the answer; the reply's own text keeps the mark.
     h = h.replace(/\\boxed\{([^{}]*)\}/g, '<strong>$1</strong>');
 
-    // Headers (# through ####)
-    h = h.replace(/^#### (.+)$/gm, '<h4>$1</h4>');
-    h = h.replace(/^### (.+)$/gm, '<h3>$1</h3>');
-    h = h.replace(/^## (.+)$/gm, '<h2>$1</h2>');
-    h = h.replace(/^# (.+)$/gm, '<h1>$1</h1>');
+    h = h.replace(/^ {0,3}(#{1,6})(?:[ \t]|&nbsp;)+(.+?)(?:[ \t]+#+[ \t]*)?$/gm,
+        (_, marks, title) => `<h${marks.length}>${title}</h${marks.length}>`);
 
     // Blockquotes
     h = h.replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>');
@@ -7145,34 +7148,86 @@ function renderMessageMarkdown(t, isHtml = false) {
             const cells = row.split('|').slice(1, -1);
             return '<tr>' + cells.map(c => `<td>${c.trim()}</td>`).join('') + '</tr>';
         }).join('');
-        return protect(`<table>${thead}<tbody>${tbody}</tbody></table>`);
+        return protectBlock(`<div class="msg-table-scroll" tabindex="0"><table>${thead}<tbody>${tbody}</tbody></table></div>`);
     });
 
-    // Unordered lists (- item or * item)
-    h = h.replace(/((?:^[\-\*] .+$\n?)+)/gm, (block) => {
-        const items = block.trim().split('\n').map(line =>
-            `<li>${line.replace(/^[\-\*] /, '')}</li>`
-        ).join('');
-        return `<ul>${items}</ul>`;
-    });
-
-    // Ordered lists (1. item)
-    h = h.replace(/((?:^\d+\. .+$\n?)+)/gm, (block) => {
-        const start = Number(block.match(/^\d+/)[0]);
-        const items = block.trim().split('\n').map(line =>
-            `<li>${line.replace(/^\d+\. /, '')}</li>`
-        ).join('');
-        return `<ol start="${start}">${items}</ol>`;
-    });
+    h = renderMessageLists(h);
 
     // Inline formatting (bold, italic, code, links)
     h = h.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
     h = h.replace(/\*(.*?)\*/g, '<em>$1</em>');
     h = h.replace(/`(.*?)`/g, '<code>$1</code>');
     h = h.replace(/\[MAX_TOKENS_REACHED\]/g, '<button class="regenerate-btn" style="display:block;margin-top:10px" onclick="sendMessage(\'Please continue exactly where you left off.\')">Continue Generating</button>');
-    h = h.replace(/\n/g, '<br>');
-    for (const [token, html] of blocks) h = h.replace(token, () => html);
+    const lines = [];
+    let afterBlock = true;
+    let paragraphBreak = false;
+    for (const line of h.split('\n')) {
+        if (!line.trim()) {
+            paragraphBreak = true;
+            continue;
+        }
+        const block = structuralBlocks.has(line) || /^<(?:h[1-6]|ul|ol|blockquote|hr)(?:[ >])/.test(line);
+        if (!block && !afterBlock) lines.push(paragraphBreak ? '<br><br>' : '<br>');
+        lines.push(line);
+        afterBlock = block;
+        paragraphBreak = false;
+    }
+    h = lines.join('');
+    // A block such as a table can contain previously protected links or code.
+    for (const [token, html] of blocks.reverse()) h = h.replace(token, () => html);
     return h;
+}
+
+function renderMessageLists(text) {
+    const lines = text.split('\n');
+    const indentWidth = whitespace => whitespace.replace(/&nbsp;/g, ' ').replace(/\t/g, '    ').length;
+    const indentation = lines.map(line => indentWidth(line.match(/^(?:[ \t]|&nbsp;)*/)[0]));
+    const items = lines.map(line => {
+        const match = /^((?:[ \t]|&nbsp;)*)(?:[-*+•–—]|(\d{1,9})[.)])(?:[ \t]|&nbsp;)+(.+)$/.exec(line);
+        return match && {
+            indent: indentWidth(match[1]),
+            number: match[2] === undefined ? null : Number(match[2]),
+            text: match[3],
+        };
+    });
+    const readList = (start, depth) => {
+        const first = items[start];
+        const kind = first.number === null ? 'ul' : 'ol';
+        const list = [kind === 'ul' ? '<ul>' : `<ol start="${first.number}">`];
+        let index = start;
+        let expected = first.number;
+        while (items[index]?.indent === first.indent && (items[index].number === null) === (kind === 'ul')) {
+            const item = items[index++];
+            const value = kind === 'ol' && item.number !== expected ? ` value="${item.number}"` : '';
+            if (kind === 'ol') expected = item.number + 1;
+            list.push(`<li${value}>${item.text}`);
+            while (indentation[index] > first.indent && lines[index].trim()) {
+                if (items[index] && depth < 6) {
+                    const nested = readList(index, depth + 1);
+                    list.push(nested.html);
+                    index = nested.end;
+                } else if (!/^\s*</.test(lines[index])) {
+                    list.push(' ', lines[index++].trim());
+                } else {
+                    break;
+                }
+            }
+            list.push('</li>');
+        }
+        list.push(`</${kind}>`);
+        return { html: list.join(''), end: index };
+    };
+    const rendered = [];
+    for (let index = 0; index < lines.length;) {
+        if (items[index] && items[index].indent <= 3) {
+            const list = readList(index, 0);
+            rendered.push(list.html);
+            index = list.end;
+        } else {
+            rendered.push(lines[index++]);
+        }
+    }
+    return rendered.join('\n');
 }
 
 /**
@@ -7209,12 +7264,13 @@ function protectMessageCodeBlocks(text, protect) {
     return rendered.join('\n');
 }
 
-function typesetMath(h, protect) {
+function typesetMath(h, protect, protectBlock = protect) {
     if (typeof katex === 'undefined') return h;
     const tex = body => body.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
     const render = (source, body, displayMode) => {
         try {
-            return protect(katex.renderToString(tex(body), { displayMode, throwOnError: true, output: 'htmlAndMathml' }));
+            const save = displayMode ? protectBlock : protect;
+            return save(katex.renderToString(tex(body), { displayMode, throwOnError: true, output: 'htmlAndMathml' }));
         } catch (_) {
             return source;
         }
