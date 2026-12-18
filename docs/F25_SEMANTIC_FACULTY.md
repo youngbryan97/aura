@@ -311,7 +311,10 @@ the inventories declared by the anchors. The
 in frozen framebuffer captures from acknowledged control trials. The same
 finite checking path uses the resulting state and action observations.
 The [window adapter](../core/agency/measure_window_transitions.py) measures
-unique accessibility controls without taking actions. It leaves duplicate
+unique accessibility controls without taking actions. A
+[signed-app trial](evidence/F25_SIGNED_WINDOW_GROUNDING_2026-12-17.json)
+read the nominated slider, retained ambiguity for overlapping anchors, and
+withheld capture when another application was requested. It leaves duplicate
 labels, stale windows, and OCR-only matches unresolved. These adapters need
 declared measurement features and anchors. The camera and audio paths do
 not yet acquire those automatically. A grounded request can check an

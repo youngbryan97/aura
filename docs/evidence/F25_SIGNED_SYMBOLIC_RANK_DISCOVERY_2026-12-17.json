@@ -1,0 +1,57 @@
+{
+  "health_before": {
+    "status": "degraded",
+    "healthy": false,
+    "conversation_ready": false,
+    "proof_readiness_healthy": false,
+    "certification_ready": false,
+    "proof_blockers": []
+  },
+  "health_after": {
+    "status": "booting",
+    "healthy": false,
+    "conversation_ready": false,
+    "proof_readiness_healthy": true,
+    "certification_ready": false,
+    "proof_blockers": []
+  },
+  "cases": [
+    {
+      "case": "whole_initial_box",
+      "status": "native_problem_checked",
+      "elapsed_s": 2.757,
+      "reply": "The symbolic strategy check yielded a win is guaranteed. The strategy holds across all 10^90 starting configurations. I checked 50 algebraic obligations covering the strategy and every legal opposing reply.",
+      "durable": true,
+      "model_generation": false,
+      "complete": true,
+      "request_sha256": "68626ce46aad4ec145bd228d03267e53e6ef8c676b173bea78db2901614dfa76"
+    },
+    {
+      "case": "opposing_stall",
+      "status": "native_problem_unresolved",
+      "elapsed_s": 0.454,
+      "reply": "The symbolic strategy check yielded the strategy is unresolved. I could not establish the tested rank templates did not prove a win.",
+      "durable": true,
+      "model_generation": false,
+      "complete": false,
+      "request_sha256": "055d19befa9706a565c35cc7b663a954c54119d963afc5fa3dd4886c5940d2c1"
+    },
+    {
+      "case": "missing_legal_reply",
+      "status": "native_problem_unresolved",
+      "elapsed_s": 0.437,
+      "reply": "The symbolic strategy check yielded the strategy is unresolved. I could not establish the tested rank templates did not prove a win.",
+      "durable": true,
+      "model_generation": false,
+      "complete": false,
+      "request_sha256": "2e8c7df02175a701d6ce3114264a2480bd29418a28620ab7972d044f13aaf52b"
+    }
+  ],
+  "revision": "296d61ddd6ed80166cd73d14616964c54037dc3b",
+  "scope": "Signed owner ingress with no supplied rank, over a declared guarded transition system.",
+  "kernel": {
+    "initial_configurations": "1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "obligations": 50,
+    "explicit_states_visited": 0
+  }
+}

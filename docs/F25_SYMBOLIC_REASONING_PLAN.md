@@ -4503,6 +4503,14 @@ needed left the claim unresolved. All three replies replayed durably
 through owner chat with zero model generations. The protocol supplied
 the affine rank and complete legal action rules.
 
+A [second signed trial](evidence/F25_SIGNED_SYMBOLIC_RANK_DISCOVERY_2026-12-17.json)
+omitted the rank. The worker found an order for the two coordinates and
+derived decreasing control phases where the coordinates stayed equal.
+The resulting strategy again covered the whole initial family. The
+search tests bounded signed-coordinate templates. A reflected-coordinate
+test independently checked the opposite sign. Failed templates leave the
+strategy open.
+
 The [region probe replay](evidence/F25_SUPPLIED_REGION_PROBES_2026-12-17.json)
 covered 11,967,880 locally legal three- and four-piece placements across the
 supplied board variants. Its independent reference check matched legality,
