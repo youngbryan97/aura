@@ -1,0 +1,37 @@
+{
+  "signed_revision": "3097fe9862fe243d92eabdc049cdd8b9a498dd9e",
+  "runtime_proof_readiness": true,
+  "scope": "Owner chat with two temporary local fixtures. Results were read back by original conversation and delivery identifier.",
+  "cases": [
+    {
+      "case": "plain source reading followed by a two-sentence question",
+      "elapsed_s": 53.151,
+      "status": "cognitive_engine",
+      "correct_findings": ["display boards are in the east cabinet", "keep the cabinet dry"],
+      "foreground_generations": 1,
+      "generation_tokens": 79,
+      "full_mind_path": true,
+      "response_authority_proven": false,
+      "durable": true
+    },
+    {
+      "case": "unit conversion from one source and practical advice from another",
+      "elapsed_s": 77.786,
+      "status": "cognitive_engine_served_repairable_draft",
+      "correct_findings": ["3.6 km/h equals 1 m/s", "display boards are in the east cabinet", "keep the cabinet dry"],
+      "foreground_generations": 2,
+      "generation_tokens": 597,
+      "full_mind_path": false,
+      "response_authority_proven": false,
+      "durable": true
+    }
+  ],
+  "regression": {
+    "known_unified_ingress_suite": "tests/fixtures/binder_ingress_outside_author_gemini_v15_20261212.json",
+    "suite_sha256": "08f5280815760aa712310a6f050181004e78576023304cd9e5d38f83c8eccffa",
+    "exact_resolved": 32,
+    "typed_open": 10,
+    "wrong": 0
+  },
+  "limits": "The common ingress replay reused the previously sealed suite and supplies regression evidence. Both signed conversations relied on the language model for composition, and neither established end-to-end response authority."
+}

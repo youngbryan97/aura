@@ -4547,3 +4547,10 @@ link to staffing. When the first file had no path, the same ingress
 returned the missing argument in 0.508 seconds. All three outcomes were
 recoverable by the original delivery identifier. The conversational
 reply took 84.327 seconds and its overall authority remained unproven.
+
+[Two further signed requests](evidence/F25_SIGNED_BOUND_READING_2026-12-17.json)
+combined ordinary reads and checked computation with conversational
+questions. The original delivery identifiers recovered both replies.
+The model received bounded source material and its attribution after
+native execution. The mixed request returned the correct facts on a
+repairable-draft path. End-to-end authority remains open.
