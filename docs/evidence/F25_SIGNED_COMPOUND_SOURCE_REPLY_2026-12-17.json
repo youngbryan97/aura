@@ -1,0 +1,48 @@
+{
+  "surface": "Signed desktop server, owner /api/chat and same-session delivery replay",
+  "signed_revision": "aac862cdc1528545cfc3ce0316d315a37907bbfe",
+  "runtime_proof_readiness": true,
+  "checks": [
+    {
+      "name": "reflected integer optimum",
+      "input": "max x in [0, 19]: x*(19-x)",
+      "status": "floor_proved",
+      "seconds": 0.563,
+      "reply": "The exact maximum is 90 over the allowed integer choices. Both x = 9 and x = 10 attain it by reflection.",
+      "model_generations": 0,
+      "response_authority_proven": true,
+      "durable": true
+    },
+    {
+      "name": "unbound read followed by a calculation and conversational question",
+      "status": "operation_group_open",
+      "seconds": 0.508,
+      "notice": "What should Aura use for path?",
+      "model_generation_count_reported": null,
+      "durable": true
+    },
+    {
+      "name": "two observed files, two exact results and an open-ended practical question",
+      "status": "cognitive_engine",
+      "seconds": 84.327,
+      "facts_preserved": ["integer optimum 90 at both 9 and 10", "3.6 km/h equals 1 m/s"],
+      "application": "The reply separated an integer model's implications from actual staffing advice and identified the conversion as a speed. The files did not associate either result with a measured capacity.",
+      "model_generations": 1,
+      "gate_dispatch_reply_max_tokens": 1024,
+      "worker_generation_max_tokens_reported": 6462,
+      "generated_tokens": 894,
+      "prefill_seconds": 8.40,
+      "decode_seconds": 53.09,
+      "response_authority_proven": false,
+      "durable": true
+    }
+  ],
+  "earlier_contextual_probe": {
+    "signed_revision": "8806b6716aec826f8f2f1032d8c164fe5f73678c",
+    "seconds": 92.885,
+    "model_generations": 1,
+    "generated_tokens": 775,
+    "finding": "The draft preserved both primary results but incorrectly said the two tied values were 81 and overinterpreted the formula as actual staffing capacity."
+  },
+  "limits": "Single observations on each signed revision. The end-to-end latency difference is not a controlled benchmark. The tool and proof receipts cover the calculations. Overall conversational authority was not established."
+}

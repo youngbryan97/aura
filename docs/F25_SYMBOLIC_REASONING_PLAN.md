@@ -4537,3 +4537,13 @@ checker still examines concrete region members. The guarded affine worker
 establishes an algebraic result for its declared rules. Automatically
 compiling actual board legality, rights and history into a complete
 region proof remains open.
+
+A [signed compound conversation](evidence/F25_SIGNED_COMPOUND_SOURCE_REPLY_2026-12-17.json)
+read two files, solved an integer maximum and a unit conversion, and
+delivered the exact findings with a practical explanation. The Floor
+supplied both reflected witnesses for the optimum. The reply carried
+the integer domain and identified that the files supplied no measured
+link to staffing. When the first file had no path, the same ingress
+returned the missing argument in 0.508 seconds. All three outcomes were
+recoverable by the original delivery identifier. The conversational
+reply took 84.327 seconds and its overall authority remained unproven.
