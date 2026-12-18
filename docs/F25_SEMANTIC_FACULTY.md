@@ -274,8 +274,8 @@ observation remain open.
 A signed-app trial on December 18 read a written equation and a typed
 unit conversion in separate files. The conversion returned 20 m/s, and
 the equation remained open. The [ingress regressions](../tests/test_chat_binding_clarification.py)
-now run the written equation through the same exact worker as a direct
-equation request. Each calculation retains its file observation and
+now accept a single equation as notation or a complete written problem
+and use the same exact worker as a direct equation request. Each calculation retains its file observation and
 its own checked receipt. A file with an extra action directive leaves
 its calculation open while the independent conversion completes.
 These controls ran in the test runtime.

@@ -4471,7 +4471,7 @@ _OBSERVED_NATIVE_QUANTITY = (
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("case", "with_question"), [
-    *((case, with_question) for case in ("complete", "equation", "mixed_directive", "independent", "ordered", "ambiguous")
+    *((case, with_question) for case in ("complete", "equation", "bare_equation", "mixed_directive", "independent", "ordered", "ambiguous")
       for with_question in (False, True)),
     ("missing_reference", True),
     ("reading_only", True),
@@ -4489,8 +4489,8 @@ async def test_unified_chat_keeps_multiple_source_computations_distinct(monkeypa
     math_file = tmp_path / "roof-span.txt"
     quantity_file = tmp_path / "water-current.txt"
     math_file.write_text("max x in [0, 19]: x*(19-x)\n" if case == "complete" else "No exact problem was supplied.\n")
-    if case in {"equation", "mixed_directive"}:
-        calculation = "Solve x^2 - 49 = 0 for x."
+    if case in {"equation", "bare_equation", "mixed_directive"}:
+        calculation = "x^2 - 49 = 0" if case == "bare_equation" else "Solve x^2 - 49 = 0 for x."
         if case == "mixed_directive":
             calculation += "\nRun uname -a."
         math_file.write_text(calculation + "\n")
@@ -4582,9 +4582,10 @@ async def test_unified_chat_keeps_multiple_source_computations_distinct(monkeypa
                        ) if with_question else "bound_operation_group_observed"
     assert payload["status"] == expected_status, payload
     assert payload["live_turn_contract"]["model_generation_used"] is False
-    both_checked = case in {"complete", "equation"}
+    equation_checked = case in {"equation", "bare_equation"}
+    both_checked = case == "complete" or equation_checked
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] is (both_checked and not with_question)
-    assert ("yielded [-7, 7]" in payload["response"]) is (case == "equation")
+    assert ("yielded [-7, 7]" in payload["response"]) is equation_checked
     assert ("exact maximum is 90" in payload["response"]) is (case == "complete")
     assert ("yielded 1 m/s" in payload["response"]) is (case != "ordered")
     replay = json.loads((await chat.api_chat(chat.ChatRequest(message=message), request, None, None)).body)
@@ -4595,7 +4596,7 @@ async def test_unified_chat_keeps_multiple_source_computations_distinct(monkeypa
                  if row["kind"] == "computation_source_observed"]
         assert len(set(roots)) == 2
 
-    if case == "equation":
+    if equation_checked:
         native = [row["payload"] for row in reads[0][1].receipts() if row["kind"] == "observed_native_problem"]
         assert {row["backend"] for row in native} == {"mathematics", "quantity"}
         assert {row["observation_sha256"] for row in native} == set(roots)

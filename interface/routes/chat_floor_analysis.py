@@ -68,7 +68,7 @@ def _render_floor_answer(answer: FloorAnswer, admitted: FloorTurnInput) -> str:
 async def _work_observed_native_problem(
     message: str, *, medium: str, digest: str, budget_s: float,
 ) -> OperationOutput | None:
-    from core.brain.tool_augmented_reasoning import read_equation_request
+    from core.brain.tool_augmented_reasoning import read_observed_equation
     from core.cognition.invoking_herself import Concern, record_closed_invocation
     from core.cognition.native_problem import (
         INLINE_PROBLEM_CHARS,
@@ -85,7 +85,7 @@ async def _work_observed_native_problem(
     loop = asyncio.get_running_loop()
     began = loop.time()
     roots = (f"{medium}-reading:{digest}",)
-    if (equation := read_equation_request(message)) is not None:
+    if (equation := read_observed_equation(message)) is not None:
         answer = await work_out_directed_equation(message, equation, within_s=budget, source_roots=roots)
     else:
         answer = await work_out_native_problem(

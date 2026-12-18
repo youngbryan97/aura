@@ -75,6 +75,22 @@ def read_equation_request(query: str) -> tuple[str, str] | None:
     before, written, after = match.groups()
     if before and after and before != after:
         return None
+    return _bind_equation(written, unknown=before or after)
+
+
+def read_observed_equation(text: str) -> tuple[str, str] | None:
+    """Read a complete equality when a separate request already asks to solve it."""
+    if (requested := read_equation_request(text)) is not None:
+        return requested
+    written = text.strip()
+    if len(written) <= 200 and written.count("=") == 1:
+        return _bind_equation(written, require_single_unknown=True)
+    return None
+
+
+def _bind_equation(
+    written: str, *, unknown: str | None = None, require_single_unknown: bool = False,
+) -> tuple[str, str] | None:
     equation = written.replace("^", "**").strip()
     if "#" in equation:
         return None
@@ -91,10 +107,11 @@ def read_equation_request(query: str) -> tuple[str, str] | None:
         return None
     functions = {node.func for node in nodes if isinstance(node, ast.Call)}
     names = {node.id for node in nodes if isinstance(node, ast.Name) and node not in functions} - {"pi", "E", "I", "oo"}
-    explicit = before or after
-    if explicit is None and len(names) > 1:
+    if require_single_unknown and len(names) != 1:
         return None
-    return equation, explicit or next(iter(names), "x")
+    if unknown is None and len(names) > 1:
+        return None
+    return equation, unknown or next(iter(names), "x")
 
 
 def solve_exact(query: str) -> ToolResult:
