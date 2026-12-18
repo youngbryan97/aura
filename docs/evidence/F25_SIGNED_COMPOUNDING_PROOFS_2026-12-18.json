@@ -67,5 +67,43 @@
       "status": "file_effect_unverified",
       "cause": "standing authority lock bound to another event loop"
     }
-  }
+  },
+  "conversation_ready_replay": [
+    {
+      "ingress": "inline",
+      "backend": "finite abstraction transfer",
+      "status": "native_problem_checked",
+      "seconds": 4.482,
+      "input_bytes": 1709,
+      "input_sha256": "4366830ddebe90f944a1ae11acbe84da482a2fad77bdea6a3b007ebaf32e0041",
+      "reply": "Repair the outcome proof after a change yielded 4 exact classes covering 4 states. The classes preserve who acts, terminal values and reachable successor classes. Each state keeps its own legal actions. With optimal choices in the model, the starting state reaches terminal value 1 in 2 actions. The optimal first actions are [\"north route\", \"south route\"]. Reused 3 checked classes and worked out 1 affected classes.",
+      "durable": true,
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "ingress": "governed_file",
+      "backend": "symbolic strategy",
+      "status": "native_problem_checked",
+      "seconds": 3.749,
+      "input_bytes": 4277,
+      "input_sha256": "82076da0d76d5ccdde26e4f36fbee7848b5f764bd4759e0c5dfd2e5fa088ab9c",
+      "reply": "The symbolic strategy check yielded a verified winning strategy. The strategy holds across all 10^24 starting configurations. I checked 36 algebraic obligations covering the strategy and every legal opposing reply. 34 used previously verified witnesses.",
+      "durable": true,
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "ingress": "governed_file",
+      "backend": "symbolic strategy",
+      "status": "native_problem_unresolved",
+      "seconds": 2.597,
+      "input_bytes": 4307,
+      "input_sha256": "75bc70d333b1a8dcc76e945a0c241c252831231e3ea7b907b68b5786882e52d9",
+      "reply": "The symbolic strategy check yielded the strategy is unresolved. I could not establish 'allocate' 'stall' rank unchanged.",
+      "durable": true,
+      "model_generation_used": false,
+      "semantic_completion_satisfied": false
+    }
+  ]
 }

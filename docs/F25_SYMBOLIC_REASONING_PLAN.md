@@ -4351,6 +4351,9 @@ file. Each response replayed from the
 delivery journal with zero model generation. This last probe exercises
 the authority transaction that had failed under cross-loop contention
 on the preceding signed build.
+Once the conversation lane reported ready, three more turns returned
+the finite composition, the symbolic proof from a file, and the refused
+symbolic proof from a file in 4.482, 3.749, and 2.597 seconds.
 [Signed receipts](evidence/F25_SIGNED_COMPOUNDING_PROOFS_2026-12-18.json)
 
 Between games, Aura can choose among eligible material classes by their
