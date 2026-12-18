@@ -218,6 +218,34 @@ def test_named_work_distinguishes_runtime_deferral_from_checked_failure(catalogu
     assert "A remaining step is waiting for runtime admission." in observed.runtime_summary()
 
 
+def test_work_summary_uses_the_durable_pause_when_the_bench_is_absent(catalogue):
+    from core.understanding.requests_of_her import CUT_SHORT
+
+    ledger, _, _, request = catalogue
+    request.stands = CUT_SHORT
+    request.user_held = True
+    message = "What is the progress of Watchlist?"
+    found = observe_work(message, conversation=SESSION, ledger=ledger, bench=Workbench())
+    (observation,) = found.named
+
+    assert observation.phase == "held"
+    assert "Work is paused." in observation.runtime_summary()
+
+
+@pytest.mark.parametrize(("saved_checks", "line"), [
+    (None, "I found no saved program checks for this project."),
+    ((0, 0), "The saved program record lists zero checks."),
+    ((0, 3), "Saved program checks — 0 of 3 passing."),
+])
+def test_work_summary_distinguishes_missing_empty_and_failing_checks(catalogue, saved_checks, line):
+    ledger, bench, _, request = catalogue
+    if saved_checks is not None:
+        bench.get(request.id).kept(*saved_checks)
+    found = observe_work("How many checks pass for Watchlist?", conversation=SESSION, ledger=ledger, bench=bench)
+    (observation,) = found.named
+    assert line in observation.runtime_summary()
+
+
 @pytest.mark.asyncio
 async def test_named_status_reads_her_project_without_resuming_any_work(catalogue, monkeypatch):
     from core.brain import reasoning_amplifier_v2 as amplifier

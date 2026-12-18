@@ -76,12 +76,19 @@ class WorkObservation:
                 lines.append("This project is a temporary experiment.")
         if evidence["recorded_objective"]:
             lines.append(f"Recorded objective — {evidence['recorded_objective']}")
-        if evidence["awaiting_runtime_admission"]:
+        if self.phase == "held":
+            lines.append("Work is paused.")
+        elif evidence["awaiting_runtime_admission"]:
             lines.append("A remaining step is waiting for runtime admission.")
-        if self.saved_checks is not None and self.saved_checks.total:
-            checks = self.saved_checks
+        checks = self.saved_checks
+        if checks is None:
+            if self.request.effect in {"program", "program_changed"}:
+                lines.append("I found no saved program checks for this project.")
+        elif checks.total:
             remaining = f", {checks.unchecked} unchecked" if checks.unchecked else ""
             lines.append(f"Saved program checks — {checks.passed} of {checks.total} passing{remaining}.")
+        else:
+            lines.append("The saved program record lists zero checks.")
         met, unmet, unknown = (
             evidence["requirements_met"], evidence["requirements_unmet"], evidence["requirements_unresolved"],
         )
@@ -285,8 +292,10 @@ def observe_work(
         work = works.get(request.id)
         name, description = _recorded_design(request, work)
         phase = work.state if work is not None else ""
+        if request.user_held:
+            phase = "held"
         current = phase in {"going", "held"} or request.stands == WORKING
-        if request.waiting_for_admission and not current and not request.user_held:
+        if request.waiting_for_admission and not current:
             phase = "deferred"
         visible_by_id = not project_id or project_id == request.id or (current and in_conversation)
         if not name and visible_by_id and request.effect in {"program", "program_changed"}:
