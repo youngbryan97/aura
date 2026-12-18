@@ -128,7 +128,7 @@
   window.mountWorkbench = function (root, options) {
     const wide = !!(options && options.wide);
     let chosen = '', list = [], last = null, after = 0, files = new Map(), checks = [], design = null, source = null, program = null, kept = 0, stopped = false, pinned = true, group = null, timer = null, tab = wide ? 'preview' : 'session', target = '', shownN = 0, liveKey = '', raf = 0, part = '', asking = [], live = null, writing = '';
-    const drafts = new Map(), retentionPending = new Set();
+    const drafts = new Map(), retentionPending = new Set(), sending = new Set(), commandNotices = new Map();
     let catalogueRequest = 0, catalogueRead = 0;
     root.classList.toggle('wb-wide', wide);
     root.innerHTML = `
@@ -151,6 +151,7 @@
         <button class="wb-latest" hidden>${icon('down')}Latest</button>
         ${wide ? '' : '<div class="wb-view" hidden></div>'}
         <footer class="wb-foot"><div class="wb-status" aria-live="polite"></div>
+          <div class="wb-command-notice" role="status" hidden></div>
           <form class="wb-say"><textarea rows="1" placeholder="Say something to her about this work" aria-label="Say something to this work"></textarea><button type="button" data-do="stop" class="wb-round wb-stop" title="Stop">${icon('stop')}</button><button type="submit" class="wb-round" title="Say it">${icon('send')}</button></form></footer>
       </section>
       ${wide ? '<aside class="wb-canvas"><div class="wb-tabs" role="tablist"></div><div class="wb-view"></div></aside>' : ''}`;
@@ -205,6 +206,26 @@
     const get = async (url) => { const r = await fetch(url, { credentials: 'same-origin' }); if (!r.ok) throw new Error(String(r.status)); return r.json(); };
     const post = (url, body) => fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : '{}' });
     const visible = () => root.isConnected && root.offsetParent !== null && !document.hidden;
+
+    function drawCommandNotice() {
+      const box = $('.wb-command-notice');
+      const message = commandNotices.get(chosen) || '';
+      box.textContent = message;
+      box.hidden = !message;
+      $('.wb-say [type="submit"]').disabled = sending.has(chosen);
+    }
+    function reportCommand(id, message = '') {
+      if (message) commandNotices.set(id, message);
+      else commandNotices.delete(id);
+      if (id === chosen) drawCommandNotice();
+    }
+    async function workCommand(id, command, body) {
+      const response = await post(`/api/work/${id}/${command}`, body);
+      if (!response.ok) throw new Error('The work command could not be confirmed.');
+      const result = await response.json();
+      if (!result.what || result.what === 'no such request') throw new Error('The work command could not be confirmed.');
+      return result.what;
+    }
     const down = (smooth) => { scroller.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? 'smooth' : 'auto' }); };
 
     // ── the session ────────────────────────────────────────────────
@@ -213,6 +234,7 @@
       clearTimeout(timer); cancelAnimationFrame(raf); raf = 0; live = null; writing = ''; if (chosen) drafts.set(chosen, say.value);
       chosen = id; last = null; after = 0; files = new Map(); checks = []; latestTrial = null; design = null; program = null; kept = 0; group = null; target = ''; shownN = 0; liveKey = ''; part = ''; pinned = true; asking = [];
       log.innerHTML = ''; view.innerHTML = ''; say.value = drafts.get(id) || ''; named(id === OWN ? HERS : list.find((x) => x.id === id) || { id, title: '' }); $('.wb-status').textContent = ''; root.classList.toggle('wb-own', id === OWN);
+      drawCommandNotice();
       if (!id) {
         const state = $('.wb-state');
         state.className = 'wb-state';
@@ -548,6 +570,7 @@
             list = list.filter((item) => item.id !== id);
             if (chosen === id) choose('');
             drafts.delete(id);
+            commandNotices.delete(id);
           }
           await works();
         } catch (error) {
@@ -559,7 +582,28 @@
         }
         return;
       }
-      if (what === 'again') { b.hidden = true; await post(`/api/work/${chosen}/again`); if (!source) poll(); return; }
+      if (what === 'again') {
+        const id = chosen;
+        b.disabled = true;
+        reportCommand(id);
+        try {
+          const result = await workCommand(id, 'again');
+          if (result !== 'taken up again' && result !== 'under way') {
+            const message = {
+              'not begun': 'Work did not start.',
+              'held': 'This work is held.',
+              'waiting for the runtime': 'This work is waiting for the runtime.',
+            }[result] || result;
+            reportCommand(id, message);
+          }
+        } catch (error) {
+          reportCommand(id, 'The request to resume could not be confirmed.');
+        } finally {
+          b.disabled = false;
+          if (id === chosen && !source) poll();
+        }
+        return;
+      }
       if (what === 'wide') return void window.open('/api/workbench', 'aura-workbench', 'width=1360,height=880');
       await post(`/api/work/${chosen}/${what === 'hold' && last && last.state === 'held' ? 'go_on' : what}`); if (!source) poll();
     });
@@ -574,7 +618,32 @@
       document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !menu.contains(e.target) && !switcher.contains(e.target)) menuOpen(false); });
     }
     const grow = () => { say.style.height = 'auto'; say.style.height = Math.min(160, say.scrollHeight) + 'px'; };
-    const send = async () => { const words = say.value.trim(); if (!words || !chosen || chosen === OWN) return; say.value = ''; grow(); pinned = true; await post(`/api/work/${chosen}/say`, { words }); if (!source) { poll(); stream(); } };
+    const send = async () => {
+      const id = chosen, draft = say.value, words = draft.trim();
+      if (!words || !id || id === OWN || sending.has(id)) return;
+      sending.add(id);
+      reportCommand(id);
+      try {
+        const result = await workCommand(id, 'say', { words });
+        if (result === 'program_type_required') {
+          reportCommand(id, 'Choose one of the listed program types.');
+          return;
+        }
+        if (id === chosen && say.value === draft) { say.value = ''; grow(); }
+        if (drafts.get(id) === draft) drafts.delete(id);
+        if (result === 'not begun') reportCommand(id, 'Message saved. Work did not start.');
+        if (result === 'kept while held') reportCommand(id, 'Message saved. This work is held.');
+        if (id === chosen) {
+          pinned = true;
+          if (!source) { poll(); stream(); }
+        }
+      } catch (error) {
+        reportCommand(id, 'Could not confirm the message was saved.');
+      } finally {
+        sending.delete(id);
+        if (id === chosen) drawCommandNotice();
+      }
+    };
     $('.wb-say').addEventListener('submit', (e) => { e.preventDefault(); send(); });
     say.addEventListener('input', grow);
     say.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } if (e.key === 'Escape' && last && last.state === 'going') post(`/api/work/${chosen}/stop`); });
