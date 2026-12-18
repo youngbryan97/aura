@@ -157,6 +157,12 @@ class Seat:
     #: Names her kinds' drawings are read as (core/perception/kinds_named_by_drawn_symbols.py), square by square.
     drawn_opening_labels: dict[tuple[int, int], str] = field(default_factory=dict)
     visual_opening_labels: dict[tuple[int, int], tuple[str, ...]] = field(default_factory=dict)
+    #: Where the game had already gone on when she sat down (core/agency/sitting_down_partway.py): what stands on the
+    #: board then, and how far that is from ``start``, which is how the game begins. Empty and None at a beginning.
+    stands: dict[tuple[int, int], tuple[int, str]] = field(default_factory=dict)
+    gone_on: Any = None
+    #: Whether her side opens the game, by her record of it; None where the record does not say.
+    opens: bool | None = None
 
     def rules_square(self, row: int, column: int) -> tuple[int, int]:
         """Rows counted from her back row, columns from her left: her side is the rules' first side."""
@@ -818,6 +824,8 @@ class _Game:
     #: moves followed by then), learned only once it still shows so after a move since; a mark goes before then.
     becoming: tuple | None = None
     first_is_hers: bool = True
+    #: Whether she waits for a first move of theirs that her record says is theirs to make, and she has made none.
+    waits_for_their_first: bool = False
     made: int = 0
     theirs: int = 0
     #: Since when she has waited on the other side, and the longest it has taken to answer.
@@ -1437,8 +1445,11 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             if still is None:
                 return {"ended": "the board went out of sight", "moves": 0, "learned": learned}
             start = seat.filled(still[1], {})
+        # A game already gone on is taken up as it stands, with what has not moved since it began still unmoved.
+        stands, unmoved = (dict(start), frozenset(start)) if seat.gone_on is None else (
+            dict(seat.stands), seat.gone_on.as_they_began)
         game = _Game(learned=learned or HowThePiecesMove.from_the_start(seat.rows, seat.columns, start),
-                     believed=Position(cells=dict(start), turn=FIRST, unmoved=frozenset(start)),
+                     believed=Position(cells=stands, turn=FIRST, unmoved=unmoved),
                      played=the_moves if the_moves is not None else [],
                      went_wrong=went_wrong if went_wrong is not None else WhatFailedWhere(),
                      they_answered=they_answered if they_answered is not None else WhatTheyAnsweredWhere(),
@@ -1456,7 +1467,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 game.first_is_hers = False
                 break
             await asyncio.sleep(0.3)
-        tell("They went first." if not game.first_is_hers else "They're waiting on me, so I go first.")
+        if not await _whose_move_as_she_sits_down(seat, look, click, game, tell):
+            return {"ended": "not taking moves", "moves": 0, "theirs": 0, "learned": game.learned}
         if learned is None and borrow is not None:
             # Which way round she sees the board is which side she sits at, so what a board like it lends waits for that.
             lent = await _in_her_games_thread(borrow, start, game.first_is_hers)
@@ -1695,6 +1707,9 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             # a move. Once the opponent has played, a long search can take
             # the rest of the task's budget without erasing that evidence.
             if game.start_still_unconfirmed(monotonic_time()):
+                if game.waits_for_their_first:
+                    _it_is_hers_after_all(game, tell)
+                    continue
                 tell("They haven't answered my move, so I don't think the game has started; I'll look at the screen.")
                 return {"ended": "not answered", "moves": game.made, "theirs": game.theirs, "learned": game.learned}
             # A side that does not answer may have nothing left to answer with. LIVE 29 November 2026 she mated the
@@ -2202,6 +2217,48 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
     return {"ended": "out of time", "moves": game.made, "theirs": game.theirs, "learned": game.learned,
             "foresaw": (game.foreseen, game.foreseeable), "acts": game.did.as_record(),
             "on_a_clock": game.count.value is not None}
+
+
+async def _whose_move_as_she_sits_down(seat: Seat, look: Look, click: Click, game: _Game,
+                                       tell: Callable[[str], None]) -> bool:
+    """Whose move it is as she sits down: theirs where one of theirs was seen made while she waited, and otherwise as
+    her record of how the game begins and what has moved says (core/agency/sitting_down_partway.py), or hers where that
+    does not. False where it is theirs by her record and the board answers nothing she picks up, so no game is on."""
+    from core.agency.sitting_down_partway import it_answers_her, whose_move_it_is
+
+    if game.believed.turn == SECOND:
+        if seat.gone_on is not None and seat.opens is not None:
+            game.first_is_hers = seat.opens
+        tell("They went first." if seat.gone_on is None else "They've just moved.")
+        return True
+    if whose_move_it_is(seat) != SECOND:
+        game.first_is_hers = True if seat.opens is None else seat.opens
+        tell("They went first." if not game.first_is_hers else "They're waiting on me, so I go first."
+             if seat.gone_on is None else "It's my move here.")
+        return True
+    still = await _seen_still(seat, look)
+    if still is None or not await it_answers_her(seat, look, click, still[0], game.believed):
+        # A move of theirs made as she picked a piece up leaves her nothing to see offered, and says a game is on.
+        now = await _seen_still(seat, look)
+        if now is None or _agrees(seat.as_rules(now[1]), game.believed.cells):
+            tell("The board isn't letting me move anything yet.")
+            return False
+    game.believed = replace(game.believed, turn=SECOND)
+    game.first_is_hers = bool(seat.opens)
+    game.waits_for_their_first = True
+    game.waiting_since = monotonic_time()
+    tell("It's theirs to move first, so I'll wait for them.")
+    return True
+
+
+def _it_is_hers_after_all(game: _Game, tell: Callable[[str], None]) -> None:
+    """They made no move for longer than any answer takes, where her record had it theirs to make: it is hers."""
+    game.waits_for_their_first = False
+    game.believed = replace(game.believed, turn=FIRST)
+    if game.believed.unmoved >= set(game.believed.cells):
+        # At its beginning, so this is who opens it.
+        game.first_is_hers = game.learned.first_was_hers = True
+    tell("They haven't moved in all this time, so I take it to be my move.")
 
 
 def _left_to_them(game: _Game, tell: Callable[[str], None]) -> dict:

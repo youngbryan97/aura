@@ -249,6 +249,40 @@ def _more_than_it_begins_with(start: dict, learned: Any) -> bool:
     return bool(kept) and len(start) > len(kept)
 
 
+async def _a_game_gone_on(target_app: str, keep: dict[str, Any], kept: Mapping[str, Any], learned: Any,
+                          picture: Any) -> Any:
+    """Her seat at a game already gone on from how her record says it begins, where it is hers to take up
+    (core/agency/sitting_down_partway.py); None where the board shows none, or it is not. Her own practice takes up
+    none: a game she did not begin, on a machine nobody is at, is somebody's."""
+    from core.agency.sitting_down_partway import a_board_under_way, may_take_up
+    from core.perception.pieces_by_their_look import Looks
+
+    from .screen_pursuit_a_setting import FOR_HER_PRACTICE
+    from .screen_pursuit_looking import MOVES_SAID
+
+    looks = kept.get("looks")
+    if FOR_HER_PRACTICE.get() or looks is None or not _begins_with(learned):
+        return None
+    asked = str((MOVES_SAID.get() or {}).get("goal") or "")
+    if not await asyncio.to_thread(may_take_up, asked, keep.get("ways_on_taken")):
+        return None
+    # Read with looks of their own: a board that is not one under way leaves hers as they were.
+    lent = Looks.from_memory(kept.get("remembered_looks") or looks.as_memory())
+    seat = await asyncio.to_thread(a_board_under_way, picture, lent, learned)
+    if seat is None:
+        return None
+    logger.info("a game already under way in %r is hers to take up", target_app)
+    learned.start = dict(seat.start)
+    keep["board_input"] = _nothing_sent_yet()
+    keep.pop("her_reading_refused", None)
+    return seat
+
+
+def _nothing_sent_yet() -> dict[str, Any]:
+    return {"observed_board": True, "coordinate_source": "window_pixels", "input": "window_coordinate_click",
+            "attempts": 0, "posted": 0, "outcome": ""}
+
+
 async def _her_start_against_her_record(target_app: str, keep: dict[str, Any], kept: Mapping[str, Any], learned: Any,
                                         retained: Any, seat: Any, picture: Any, words: str) -> Any:
     """The two sides she sees, read against how her record says the game begins: read again on a fresh grid where
@@ -269,8 +303,7 @@ async def _her_start_against_her_record(target_app: str, keep: dict[str, Any], k
             seat = fresh
     if seat is None:
         return None
-    keep["board_input"] = {"observed_board": True, "coordinate_source": "window_pixels",
-                           "input": "window_coordinate_click", "attempts": 0, "posted": 0, "outcome": ""}
+    keep["board_input"] = _nothing_sent_yet()
     if retained is None and learned is not None and kept.get("looks") is not None:
         for new, was in _kinds_met_again_under_new_looks(seat.start, learned).items():
             seat.looks.is_the_kind(int(new), int(was))
@@ -326,6 +359,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         a_board_of_two_sides_at_its_start,
         play_pieces_by_kind,
     )
+    from core.agency.sitting_down_partway import how_it_last_began, who_opens
     from core.agency.where_her_results_vary import the_strength_in
     from core.capabilities import window_server
     from core.capabilities.host_automation import get_host_automation
@@ -427,15 +461,20 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     kept = await asyncio.to_thread(_what_she_kept, target_app)
     if written != _KEPT_BY_HER_GAMES.get(_her_record(target_app)):
         _carry_on_from_her_record(keep, kept, retained)
-    seat = (retained.seat if retained is not None else
-            await asyncio.to_thread(a_board_of_two_sides_at_its_start, picture, kept.get("looks")))
     learned = keep.get("pieces_learned") or kept.get("rules")
-    seat = await _her_start_against_her_record(target_app, keep, kept, learned, retained, seat, picture, words)
-    if seat is None:
-        return None
+    seat = retained.seat if retained is not None else await _a_game_gone_on(target_app, keep, kept, learned, picture)
+    if retained is not None or seat is None:
+        if retained is None:
+            seat = await asyncio.to_thread(a_board_of_two_sides_at_its_start, picture, kept.get("looks"))
+        last = how_it_last_began(learned)
+        seat = await _her_start_against_her_record(target_app, keep, kept, learned, retained, seat, picture, words)
+        if seat is None:
+            return None
+        if retained is None:
+            seat.opens = who_opens(seat.start, last)
     input_record = keep["board_input"]
     named = _names_come_by(learned)
-    if retained is None and not named.keys() >= {kind for _, kind in seat.start.values()}:
+    if retained is None and seat.gone_on is None and not named.keys() >= {kind for _, kind in seat.start.values()}:
         try:
             seat.opening_labels = await asyncio.wait_for(
                 asyncio.to_thread(object_names_on_the_board, window, seat, picture), 1.0,
@@ -616,7 +655,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     moves_before_resume = retained.session.game.made if retained is not None else 0
     began = asyncio.create_task(read_beginning())
     visual_names = None
-    if retained is None and not FOR_HER_PRACTICE.get():
+    if retained is None and seat.gone_on is None and not FOR_HER_PRACTICE.get():
         from core.runtime.proof_policy import proof_run_active
 
         if not proof_run_active():

@@ -96,8 +96,15 @@ class BoardApplication:
     def __init__(self, family: Family, *, she_goes_first: bool = True, square: int = 64, margin: int = 80,
                  answers_in_s: float = 0.05, seed: int = 0, keeps_it_picked: bool = False,
                  lags_looks: int = 0, leaves_it_going: bool = False, glows: bool = False,
-                 smooth: bool = False, shown_at: float = 1.0) -> None:
+                 smooth: bool = False, shown_at: float = 1.0, hers_is_dark: bool = False,
+                 keeps_early_moves: bool = False) -> None:
         self.family = family
+        #: Whether her side is the darker one, as a board turned round for the other seat draws it.
+        self.hers_is_dark = hers_is_dark
+        #: Whether a piece of hers picked up on the other side's turn is shown where it might go, and a move made then
+        #: is kept and played as soon as it is her turn, where the rules allow it.
+        self.keeps_early_moves = keeps_early_moves
+        self.early: tuple[tuple[int, int], tuple[int, int]] | None = None
         #: Whether it draws a glow below the piece the side to move must keep safe while that piece is attacked.
         self.glows = glows
         #: Whether its pieces' edges are smoothed against the ground below them, as a browser draws a vector image:
@@ -155,7 +162,7 @@ class BoardApplication:
         picked = self.picked if picked == "now" else picked
         if picked is not None:
             # As a board shows a move that lands more than once: its next landing.
-            offers = {(m.via + (m.end,))[len(self.path)] for m in moves(self.family, self.position)
+            offers = {(m.via + (m.end,))[len(self.path)] for m in moves(self.family, self._as_if_hers())
                       if m.start == picked and list((m.via + (m.end,))[:len(self.path)]) == self.path}
         for row in range(self.family.rows):
             for column in range(self.family.columns):
@@ -176,7 +183,7 @@ class BoardApplication:
                 _glow_below(image, int(x - self.square / 2), int(y - self.square / 2), self.square)
         for square, (side, kind) in self.position.cells.items():
             x, y = self._centre(square)
-            fill = (250, 250, 250) if side == FIRST else (60, 55, 50)
+            fill = (250, 250, 250) if (side == FIRST) != self.hers_is_dark else (60, 55, 50)
             if self.smooth:
                 _smoothly(image, self.shape[kind], int(x - self.square / 2), int(y - self.square / 2), self.square,
                           fill)
@@ -202,6 +209,8 @@ class BoardApplication:
     async def click(self, x_share: float, y_share: float) -> bool:
         self.clicks += 1
         square = self._square_at(x_share * self.wide, y_share * self.tall)
+        if square is not None and self.position.turn != FIRST and self.keeps_early_moves:
+            return self._early(square)
         if square is None or self.position.turn != FIRST:
             self.picked = None
             return True
@@ -234,10 +243,30 @@ class BoardApplication:
         self.path = []
         return True
 
+    def _as_if_hers(self) -> Position:
+        """The position, with the turn hers where a piece of hers may be picked up out of turn."""
+        if not self.keeps_early_moves or self.position.turn == FIRST:
+            return self.position
+        return Position(cells=self.position.cells, turn=FIRST, unmoved=self.position.unmoved)
+
+    def _early(self, square: tuple[int, int]) -> bool:
+        picked, self.picked = self.picked, None
+        if picked is None:
+            if self.position.cells.get(square, (None,))[0] == FIRST:
+                self.picked = square
+        elif any(m.start == picked and m.end == square for m in moves(self.family, self._as_if_hers())):
+            self.early = (picked, square)
+        return True
+
     def make(self, move: Move) -> None:
         self.made.append(move)
         self.last = {move.start, move.end}
         self.position = after(self.family, self.position, move)
+        if self.early is not None and self.position.turn == FIRST:
+            early, self.early = self.early, None
+            kept = next((m for m in moves(self.family, self.position) if (m.start, m.end) == early), None)
+            if kept is not None:
+                self.make(kept)
 
     async def answers(self, stop: asyncio.Event) -> None:
         """The other side: it moves, by searching its own rules, whenever it is its turn."""
