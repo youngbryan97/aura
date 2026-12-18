@@ -143,6 +143,7 @@ class TurnEvidenceCustody:
         self._complete_answers: dict[str, set[CompleteRuntimeAnswer]] = {}
         self._runtime_notices: set[str] = set()
         self._grounding: list[str] = []
+        self._bound_source_text: dict[str, str] = {}
         self._operational_self = ""
         self._exchange_appraisal: dict[str, Any] | None = None
         self._work_subjects: tuple[str, ...] = ()
@@ -384,6 +385,21 @@ class TurnEvidenceCustody:
                 self._world_evidence.append(text[:24_000])
             return True
 
+    def keep_bound_source_text(self, digest: str, text: str) -> bool:
+        """Keep raw text for this request's composition without logging it."""
+        if not self.admits_current_execution() or not 0 < len(text) <= 16_000:
+            return False
+        with self._lock:
+            if self._closed or (digest not in self._bound_source_text and len(self._bound_source_text) >= 8):
+                return False
+            return self._bound_source_text.setdefault(digest, text) == text
+
+    def bound_source_text(self, digest: str) -> str:
+        if not self.admits_current_execution():
+            return ""
+        with self._lock:
+            return "" if self._closed else self._bound_source_text.get(digest, "")
+
     def why_its_sources_are_withheld(self) -> str:
         """Why a reader in this execution is given none of the sources kept for the turn, or "" when it is not."""
 
@@ -616,6 +632,7 @@ class TurnEvidenceCustody:
             self._complete_answers.clear()
             self._runtime_notices.clear()
             self._grounding.clear()
+            self._bound_source_text.clear()
             self._operational_self = ""
             self._exchange_appraisal = None
             self._world_evidence.clear()

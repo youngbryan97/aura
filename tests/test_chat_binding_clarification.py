@@ -4553,6 +4553,7 @@ async def test_unified_chat_keeps_multiple_source_computations_distinct(monkeypa
         assert [path for path, _ in reads] == requested_paths
         [reading] = [row["payload"] for row in reads[0][1].receipts() if row["kind"] == "source_reading_for_question"]
         assert reading["complete"] and reading["ordinal"] == len(requested_paths)
+        assert len(reading["observation_sha256"]) == 64 and "observation" not in reading
         assert payload["status"] == "supporting_evidence_delivered"
         assert payload["live_turn_contract"]["model_generation_used"] is False
         assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False

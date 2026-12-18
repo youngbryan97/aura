@@ -161,12 +161,16 @@ def test_only_duplicate_call_observations_share_one_receipt() -> None:
 
 
 def test_custody_does_not_outlive_its_turn() -> None:
-    with bind_turn_evidence_custody(session_id="s", turn_id="t-a"):
+    with bind_turn_evidence_custody(session_id="s", turn_id="t-a") as original:
         assert record_turn_grounding("said during turn a")
+        assert original.keep_bound_source_text("reading", "Private source text")
+        assert original.bound_source_text("reading") == "Private source text"
     assert not record_turn_grounding("said after turn a closed")
 
-    with bind_turn_evidence_custody(session_id="s", turn_id="t-b"):
+    with bind_turn_evidence_custody(session_id="s", turn_id="t-b") as following:
         assert turn_grounding_evidence() == ()
+        assert original.bound_source_text("reading") == ""
+        assert following.bound_source_text("reading") == ""
 
 
 def test_grounding_and_availability_are_exact_turn_owned() -> None:
