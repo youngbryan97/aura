@@ -2223,7 +2223,6 @@ Review candidates:
 - `core/agency/her_reasoning.py:208` [agency] `router.think` - out = await router.think(
 - `core/agency/latent_distiller.py:46` [agency] `brain.think` - summary = await brain.think(
 - `core/agency/self_play.py:71` [agency] `router.think` - response = await router.think(prompt=request, prefer_tier="primary", is_background=True,
-- `core/agency/thought_to_action.py:70` [agency] `self._resolve_router.route` - await self._resolve_router().route(source, content)
 - `core/agi/curiosity_explorer.py:759` [agi] `router.think` - router.think(
 - `core/agi/hierarchical_planner.py:540` [agi] `router.think` - router.think(prompt, priority=0.3, is_background=True,
 - `core/audits/alignment_auditor.py:71` [audits] `self.brain.think` - self.brain.think(

@@ -1,7 +1,7 @@
 {
-  "raw_lock_calls": 639,
+  "raw_lock_calls": 637,
   "files_with_raw_locks": 402,
-  "files_using_checked_locks": 400,
+  "files_using_checked_locks": 406,
   "raw_by_file": {
     "core/actuators/actuator_registry.py": 3,
     "core/actuators/actuator_synthesis.py": 2,
@@ -185,7 +185,7 @@
     "core/executive/action_confirmation.py": 2,
     "core/executive/authority_gateway.py": 2,
     "core/executive/executive_core.py": 1,
-    "core/executive/standing_authority.py": 3,
+    "core/executive/standing_authority.py": 2,
     "core/fsw/assertions.py": 1,
     "core/fsw/command_dispatch.py": 1,
     "core/fsw/health_checker.py": 1,
@@ -374,7 +374,7 @@
     "core/soul.py": 1,
     "core/sovereign/platform_root.py": 1,
     "core/sovereignty/ulysses.py": 3,
-    "core/state/state_gateway.py": 2,
+    "core/state/state_gateway.py": 1,
     "core/supervisor/tree.py": 4,
     "core/tasks/__init__.py": 1,
     "core/terminal_monitor.py": 2,
