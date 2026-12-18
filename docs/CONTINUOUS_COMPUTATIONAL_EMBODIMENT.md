@@ -175,3 +175,14 @@ The [signed proof-reuse receipt](evidence/F25_SIGNED_COMPOUNDING_PROOFS_2026-12-
 records native composition and an adverse interaction control. It is evidence
 for a bounded mechanism relevant to CCE27. It supplies no independent
 acquisition, long-duration continuity or causal developmental result.
+
+The [signed Work receipt](evidence/F25_SIGNED_WORK_ADMISSION_2026-12-18.json)
+contributes to CCE42. It links a delivered project answer to saved checks and
+tests that a saved request can be waiting when execution refuses admission.
+The interrupted and randomized resumption studies remain open.
+
+For CCE57, the [tick provenance regressions](../tests/test_cognitive_contracts.py)
+overlap foreground and background phases and complete a worker after its turn
+closes. The measured writes keep their originating tick while it remains open.
+A late write stays available for lineage without changing the closed turn's
+affect record. The live intervention on self-report remains open.

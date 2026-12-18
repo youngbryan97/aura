@@ -158,10 +158,11 @@ class CognitiveProvenanceGraph:
         about it, but which phase actually moved it and on which branch.
         """
 
-        for receipt in reversed(self.receipts):
-            if path in receipt.observed_writes:
-                return receipt
-        return None
+        return max(
+            (receipt for receipt in reversed(self.receipts) if path in receipt.observed_writes),
+            key=lambda receipt: receipt.at,
+            default=None,
+        )
 
     def narrate(self) -> str:
         """The tick as a human-readable trace.
@@ -232,7 +233,9 @@ def _note_writer(receipt: TransformationReceipt, graph: CognitiveProvenanceGraph
     objective = graph.objective if graph is not None else ""
     with _LAST_WRITERS_LOCK:
         for path in receipt.observed_writes:
-            _LAST_WRITERS[path] = (receipt, tick, objective)
+            previous = _LAST_WRITERS.get(path)
+            if previous is None or previous[0].at <= receipt.at:
+                _LAST_WRITERS[path] = (receipt, tick, objective)
 
 
 def last_writer_since(path: str, since: float) -> tuple[TransformationReceipt, str, str] | None:
@@ -284,8 +287,10 @@ def turn_affect_change(turn_id: str) -> dict[str, tuple[float, float]]:
 
 def record_appraisal_contributions(contributions: tuple[AppraisalContribution, ...]) -> None:
     graph = current_graph()
-    if graph is not None and graph.turn_id and not graph.ended_at:
-        graph.appraisal = contributions
+    if graph is not None and graph.turn_id:
+        with _RING_LOCK:
+            if not graph.ended_at:
+                graph.appraisal = contributions
 
 
 def turn_appraisal_contributions(turn_id: str) -> tuple[AppraisalContribution, ...]:
@@ -334,9 +339,12 @@ def close_tick(graph: CognitiveProvenanceGraph | None = None) -> None:
     from core.runtime.turn_outcome import current_turn
 
     target = graph if graph is not None else _CURRENT.get()
-    if target is None or target.ended_at:
+    if target is None:
         return
-    target.ended_at = time.time()
+    with _RING_LOCK:
+        if target.ended_at:
+            return
+        target.ended_at = time.time()
     if target.priority and target.affect_after:
         turn = current_turn()
         if turn is not None and target.turn_id == turn.turn_id:
@@ -417,20 +425,25 @@ def why_field_changed(path: str, *, within: int = 8) -> dict[str, Any]:
     """
 
     graphs = recent_graphs(within)
-    for graph in reversed(graphs):
-        receipt = graph.last_writer(path)
-        if receipt is not None:
-            return {
-                "found": True,
-                "field": path,
-                "tick_id": graph.tick_id,
-                "transform": receipt.transform,
-                "branch": receipt.branch,
-                "criteria": dict(receipt.criteria),
-                "contract_hash": receipt.contract_hash,
-                "at": receipt.at,
-            }
-    return {"found": False, "field": path, "searched_ticks": len(graphs)}
+    latest = max(
+        ((receipt, graph.tick_id) for graph in reversed(graphs)
+         if (receipt := graph.last_writer(path)) is not None),
+        key=lambda entry: entry[0].at,
+        default=None,
+    )
+    if latest is None:
+        return {"found": False, "field": path, "searched_ticks": len(graphs)}
+    receipt, tick_id = latest
+    return {
+        "found": True,
+        "field": path,
+        "tick_id": tick_id,
+        "transform": receipt.transform,
+        "branch": receipt.branch,
+        "criteria": dict(receipt.criteria),
+        "contract_hash": receipt.contract_hash,
+        "at": receipt.at,
+    }
 
 
 class _Transformation:
@@ -441,6 +454,7 @@ class _Transformation:
         "_branch",
         "_contract",
         "_criteria",
+        "_graph",
         "_maintained",
         "_name",
         "_started",
@@ -455,6 +469,7 @@ class _Transformation:
     ) -> None:
         self._name = name
         self._contract = contract
+        self._graph = current_graph()
         self._started = time.perf_counter()
         self._branch = ""
         self._criteria: dict[str, Any] = {}
@@ -488,7 +503,7 @@ class _Transformation:
         inputs: Mapping[str, Any] | None = None,
         publish_violation: bool = True,
     ) -> TransformationReceipt | None:
-        graph = _CURRENT.get()
+        graph = self._graph
         contract = self._contract
         duration_ms = (time.perf_counter() - self._started) * 1000.0
         declared = tuple(contract.writes) if contract else ()
@@ -525,9 +540,14 @@ class _Transformation:
             error=error,
         )
         if graph is not None:
-            if graph.turn_id and not skipped and not error:
-                graph.affect_after = _affect_reading(state)
-            graph.add(receipt)
+            with _RING_LOCK:
+                if graph.ended_at:
+                    # Retain the observed write without crediting it to a closed tick.
+                    graph = None
+                else:
+                    if graph.turn_id and not skipped and not error:
+                        graph.affect_after = _affect_reading(state)
+                    graph.add(receipt)
         _note_writer(receipt, graph)
         if undeclared and publish_violation:
             _report_violation(self._name, undeclared)
@@ -546,8 +566,10 @@ def begin_transformation(phase_name: str, state: Any) -> _Transformation:
     """Start measuring one phase execution."""
 
     graph = current_graph()
-    if graph is not None and graph.turn_id and not graph.receipts:
-        graph.affect_before = _affect_reading(state)
+    if graph is not None and graph.turn_id:
+        with _RING_LOCK:
+            if not graph.ended_at and not graph.receipts and not graph.affect_before:
+                graph.affect_before = _affect_reading(state)
     transformation = _Transformation(phase_name, contract_for(phase_name), state)
     _ACTIVE.set(transformation)
     return transformation

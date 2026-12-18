@@ -21,6 +21,7 @@ import ast
 import importlib
 import inspect
 import textwrap
+from contextvars import copy_context
 
 import pytest
 
@@ -36,6 +37,8 @@ from core.runtime.cognitive_contract import (
 )
 from core.runtime.cognitive_provenance import (
     begin_transformation,
+    close_tick,
+    last_writer_since,
     open_tick,
     recent_graphs,
     recording_tick,
@@ -436,6 +439,49 @@ def test_open_tick_records_a_tick_that_never_finished() -> None:
     graphs = recent_graphs(4)
     assert graphs and graphs[-1].objective == "crashed tick"
     assert graphs[-1].receipts
+
+
+def test_overlapping_ticks_keep_writes_with_the_phase_that_started_them() -> None:
+    background_state, foreground_state = _State(), _State()
+    background = open_tick(tick_id="background")
+    in_flight = begin_transformation("_background", background_state)
+    with recording_tick(tick_id="foreground", priority=True) as foreground:
+        foreground_phase = begin_transformation("_foreground", foreground_state)
+        foreground_state.affect.curiosity = 0.4
+        foreground_receipt = foreground_phase.complete(foreground_state)
+        background_state.affect.curiosity = 0.6
+        background_receipt = in_flight.complete(background_state)
+    close_tick(background)
+
+    assert foreground.receipts == [foreground_receipt]
+    assert background.receipts == [background_receipt]
+    assert why_field_changed("affect.curiosity")["tick_id"] == "background"
+
+
+def test_late_transformation_preserves_the_closed_turn_and_records_its_write() -> None:
+    from core.runtime.cognitive_provenance import turn_affect_evidence
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    state = _State()
+    turn = TurnOutcome(origin="test")
+    with bind_turn(turn):
+        graph = open_tick(tick_id="closed", priority=True)
+        phase = begin_transformation("_foreground", state)
+        state.affect.curiosity = 0.4
+        first_receipt = phase.complete(state)
+        late = begin_transformation("_late", state)
+        worker_scope = copy_context()
+        close_tick(graph)
+        sealed = turn_affect_evidence(turn.turn_id)
+        state.affect.curiosity = 0.8
+        late_receipt = worker_scope.run(late.complete, state)
+        assert sealed is not None
+        assert turn_affect_evidence(turn.turn_id) == sealed
+
+    assert dict(sealed.changes) == {"curiosity": (0.1, 0.4)}
+    assert graph.receipts == [first_receipt]
+    assert graph.affect_after["curiosity"] == 0.4
+    assert last_writer_since("affect.curiosity", 0) == (late_receipt, "", "")
 
 
 def test_kernel_measures_provenance_around_every_phase() -> None:

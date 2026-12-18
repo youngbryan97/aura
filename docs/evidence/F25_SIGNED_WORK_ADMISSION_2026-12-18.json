@@ -1,0 +1,58 @@
+{
+  "runtime_revision": "af25511aa8935e5c25a151d789f33361dbf83761",
+  "runtime": "signed_app",
+  "admission": {
+    "source_current": true,
+    "verified": true,
+    "conversation_ready": true,
+    "proof_readiness_healthy": true
+  },
+  "owner_ingress": {
+    "scope": "desktop owner, assigned by ingress",
+    "seconds": 0.325,
+    "status": "verified_named_work_record",
+    "durable": true,
+    "model_generation_used": false,
+    "matched_saved_check_counts": true
+  },
+  "planning_replay": [
+    {
+      "first_source_available": false,
+      "seconds": 4.364,
+      "status": "bound_operation_group_observed",
+      "observed": ["B", "D"],
+      "dependent_read_held": true,
+      "semantic_completion": false,
+      "model_generation_used": false,
+      "durable": true
+    },
+    {
+      "first_source_available": true,
+      "seconds": 2.116,
+      "status": "bound_operation_group_observed",
+      "observed": ["A", "B", "C", "D"],
+      "dependent_read_held": false,
+      "semantic_completion": true,
+      "model_generation_used": false,
+      "durable": true
+    }
+  ],
+  "isolated_execution_regressions": {
+    "refused_start_or_resume_does_not_create_active_work": 2,
+    "follow_up_without_new_evidence_cannot_claim_previous_success": 3
+  },
+  "browser_checks": {
+    "assets": "served by the signed runtime",
+    "work_api_responses": "injected by browser test",
+    "engines": ["Chromium", "WebKit"],
+    "viewport_width_px": 390,
+    "checks": [
+      "draft retained after a transport error",
+      "saved request without admission shown as waiting",
+      "refused resume shown without active work",
+      "no horizontal overflow or script error"
+    ]
+  },
+  "scope_correction": "A first probe explicitly named an isolated session, which had no access to the desktop work catalogue. The recorded owner test used the session assigned by the owner ingress.",
+  "coverage": "Bounded work admission, saved work retrieval, and read dependency cases. Long-duration continuity and autonomous acquisition remain unevaluated by this receipt."
+}
