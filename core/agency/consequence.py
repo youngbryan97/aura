@@ -33,8 +33,8 @@ from __future__ import annotations
 import itertools
 import logging
 import math
-from collections import deque
-from dataclasses import dataclass, field
+from collections import OrderedDict, deque
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -69,10 +69,28 @@ def world_of(state: Any) -> np.ndarray:
         return np.zeros(0)
 
 
+def _observed_world(world: np.ndarray) -> np.ndarray | None:
+    try:
+        reading = np.asarray(world, dtype=np.float64)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if reading.ndim != 1 or not reading.size or not np.isfinite(reading).all():
+        return None
+    return reading
+
+
 @dataclass
-class _Kind:
-    worlds: deque[np.ndarray] = field(default_factory=lambda: deque(maxlen=_WINDOW))
-    good: deque[float] = field(default_factory=lambda: deque(maxlen=_WINDOW))
+class _WorldScale:
+    mean: np.ndarray
+    variance: np.ndarray
+    count: int = 1
+
+    def observe(self, world: np.ndarray) -> None:
+        self.count += 1
+        rate = 1.0 / min(self.count, _WINDOW)
+        delta = world - self.mean
+        self.mean = self.mean + rate * delta
+        self.variance = (1.0 - rate) * (self.variance + rate * delta * delta)
 
 
 class ConsequenceModel:
@@ -80,48 +98,45 @@ class ConsequenceModel:
 
     def __init__(self) -> None:
         self._lock = checked_lock("consequence_model")
-        self._kinds: dict[str, _Kind] = {}
-        self._open: dict[str, tuple[str, np.ndarray]] = {}
-        self._count = 0
-        self._mean: np.ndarray | None = None
-        self._square: np.ndarray | None = None
+        self._kinds: dict[str, deque[tuple[np.ndarray | None, bool]]] = {}
+        self._open: dict[str, tuple[str, np.ndarray | None]] = {}
+        self._scales: OrderedDict[int, _WorldScale] = OrderedDict()
 
     # -- reading the world on its own scale --------------------------------
 
     def _note_world(self, world: np.ndarray) -> None:
-        self._count += 1
-        rate = 1.0 / min(self._count, _WINDOW)
-        if self._mean is None or self._mean.shape != world.shape:
-            self._mean = world.copy()
-            self._square = np.zeros_like(world)
-            return
-        delta = world - self._mean
-        self._mean = self._mean + rate * delta
-        self._square = (1.0 - rate) * (self._square + rate * delta * delta)
-
-    def _standard(self, world: np.ndarray) -> np.ndarray:
-        if self._mean is None or self._mean.shape != world.shape:
-            return np.zeros_like(world)
-        spread = np.sqrt(np.maximum(self._square, 0.0))
-        return np.where(spread > 1e-12, (world - self._mean) / np.where(spread > 1e-12, spread, 1.0), 0.0)
+        scale = self._scales.get(world.size)
+        if scale is None:
+            self._scales[world.size] = _WorldScale(world, np.zeros_like(world))
+            if len(self._scales) > _WINDOW:
+                self._scales.popitem(last=False)
+        else:
+            scale.observe(world)
+            self._scales.move_to_end(world.size)
 
     # -- what she expects --------------------------------------------------
 
     def chance(self, kind: str, world: np.ndarray) -> tuple[float, float]:
         """P(good | this world, kind) and P(good | kind), each with one success and one failure as prior."""
-        world = np.asarray(world, dtype=np.float64)
+        observed = _observed_world(world)
         with self._lock:
             held = self._kinds.get(kind)
-            if held is None or not held.good:
+            if not held:
                 return 0.5, 0.5
-            goods = np.asarray(held.good)
-            overall = (float(goods.sum()) + 1.0) / (goods.size + 2.0)
-            here = self._standard(world)
-            if here.size == 0:
+            overall = (sum(good for _, good in held) + 1.0) / (len(held) + 2.0)
+            if observed is None or (scale := self._scales.get(observed.size)) is None:
                 return overall, overall
-            seen = np.stack([self._standard(w) for w in held.worlds])
-            distance = np.sum((seen - here) ** 2, axis=1)
-            weights = np.exp(-distance / (2.0 * here.size))
+            comparable = [(w, good) for w, good in held if w is not None and w.shape == observed.shape]
+            if not comparable:
+                return overall, overall
+            worlds, goods = zip(*comparable, strict=True)
+            # The common mean cancels when subtracting two standardized readings.
+            # As before, a channel without measured spread contributes zero.
+            spread = np.sqrt(np.maximum(scale.variance, 0.0))
+            delta = np.stack(worlds) - observed
+            scaled = np.divide(delta, spread, out=np.zeros_like(delta), where=spread > 1e-12)
+            distance = np.sum(scaled ** 2, axis=1)
+            weights = np.exp(-distance / (2.0 * observed.size))
             local = (float(weights @ goods) + 1.0) / (float(weights.sum()) + 2.0)
             return local, overall
 
@@ -138,23 +153,26 @@ class ConsequenceModel:
         """A choice was made in this world; its outcome will come back under its id."""
         if not decision_id:
             return
-        world = np.asarray(world, dtype=np.float64)
+        observed = _observed_world(world)
+        snapshot = None if observed is None else observed.copy()
         with self._lock:
-            self._note_world(world)
-            self._open[decision_id] = (kind, world)
+            if snapshot is not None:
+                self._note_world(snapshot)
+            self._open[decision_id] = (kind, snapshot)
             while len(self._open) > _OPEN:
                 self._open.pop(next(iter(self._open)))
 
     def resolved(self, decision_id: str, amount: float) -> bool:
         """What followed a choice: the turn's worth against what she expected, its sign the outcome."""
+        outcome = float(amount)
+        if not math.isfinite(outcome):
+            return False
         with self._lock:
             opened = self._open.pop(decision_id, None)
-            if opened is None or not math.isfinite(float(amount)):
+            if opened is None:
                 return False
             kind, world = opened
-            held = self._kinds.setdefault(kind, _Kind())
-            held.worlds.append(world)
-            held.good.append(1.0 if float(amount) > 0.0 else 0.0)
+            self._kinds.setdefault(kind, deque(maxlen=_WINDOW)).append((world, outcome > 0.0))
             return True
 
     def learn(self, kind: str, world: np.ndarray, good: bool) -> None:

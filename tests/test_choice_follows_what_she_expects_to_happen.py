@@ -76,6 +76,48 @@ def test_an_outcome_closes_the_choice_it_belongs_to_and_no_other():
     assert model.chance("act:greet", PRESENT)[1] == pytest.approx(2 / 3)
 
 
+@pytest.mark.parametrize("missing", [np.array([]), np.array([np.nan, 0.0, 0.2])])
+def test_missing_world_observations_do_not_spoil_contextual_forecasts(missing):
+    model = _learned()
+    before_present, _ = model.chance("act:greet", PRESENT)
+    before_absent, _ = model.chance("act:greet", ABSENT)
+    model.learn("act:greet", missing, good=True)
+    assert model.chance("act:greet", PRESENT)[0] == pytest.approx(before_present)
+    assert model.chance("act:greet", ABSENT)[0] == pytest.approx(before_absent)
+    assert model.worth_here(0.5, "act:greet", missing) == 0.5
+
+
+def test_a_changed_reading_shape_cannot_replace_or_borrow_another_scale():
+    model = _learned()
+    before = model.chance("act:greet", PRESENT)[0]
+    new_shape = np.array([-1.0, 0.0])
+    assert model.worth_here(0.5, "act:greet", new_shape) == 0.5
+    model.learn("act:greet", new_shape, good=False)
+    assert model.chance("act:greet", PRESENT)[0] == pytest.approx(before)
+
+
+def test_unmeasured_outcome_leaves_the_choice_open_for_a_later_reading():
+    model = ConsequenceModel()
+    model.opened("decision", "act:greet", PRESENT)
+    assert not model.resolved("decision", float("nan"))
+    assert model.resolved("decision", 0.4)
+    assert not model.resolved("decision", 0.4)
+
+
+def test_open_choice_retains_the_world_before_the_producer_reuses_its_buffer():
+    observed = PRESENT.copy()
+    model = ConsequenceModel()
+    control = ConsequenceModel()
+    control.learn("act:greet", PRESENT, good=True)
+    model.opened("decision", "act:greet", observed)
+    observed[:] = ABSENT
+    assert model.resolved("decision", 0.4)
+    for _ in range(12):
+        model.learn("act:greet", ABSENT, good=False)
+        control.learn("act:greet", ABSENT, good=False)
+    assert model.chance("act:greet", PRESENT) == control.chance("act:greet", PRESENT)
+
+
 def test_an_initiative_is_keyed_as_her_worth_is_keyed():
     assert act_kind("Greet Bryan when he returns") == "act:greet"
     assert act_kind("") == "act:"
