@@ -4335,6 +4335,13 @@ checked a cross-coordinate update at the handoff. The certificate covered
 Thirty-four of 36 obligations reused witnesses. Fresh witness searches
 fell from 35 to two. A new opposing move that could stall still left the
 strategy unproved.
+In a separate six-stage ladder, the output proof fed each following solve.
+The final certificate covered 10⁷² initial configurations and reused
+198 of 200 obligations. Fresh witness searches fell from 193 to two at that
+stage. Every stage replayed against its own rules and agreed with a fresh
+proof on the available policy. These counts describe the declared affine
+family and search calls. They give neither a raw compute speedup nor a
+coverage claim for a board game.
 
 Between games, Aura can choose among eligible material classes by their
 potential reuse in the next tier. Observed demand and prior attempts still

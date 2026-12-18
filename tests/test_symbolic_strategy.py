@@ -267,6 +267,34 @@ async def test_symbolic_regions_multiply_after_the_interaction_is_checked(monkey
     native = await work_out_native_problem(request, within_s=8, max_chars=60_000)
     assert native is not None and native.complete and native.receipt["worker_evidence"] == proof
 
+    accumulated = symbolic_strategy.SymbolicStrategySource(problem=combined, certificate=proof)
+    for height in range(3, 7):
+        name, axis = f"stage-{height}", f"count-{height}"
+        component = SymbolicStrategy.model_validate({
+            "bounds": {axis: [0, limit]}, "initial": {axis: [0, limit]}, "start": name,
+            "locations": {name: phase(name, axis, "done"), "done": {"terminal": 1}},
+            "rank": {name: [{"constant": height}, {"terms": {axis: 1}}], "done": [{}, {}]},
+        })
+        state = accumulated.problem.model_dump()
+        old_start = state["start"]
+        old_axis = "queued" if height == 3 else f"count-{height - 1}"
+        stage = phase(name, axis, old_start)
+        stage["actions"]["finish"]["updates"] = {old_axis: {"terms": {old_axis: 1, axis: 1}}}
+        state["bounds"][axis] = state["initial"][axis] = [0, limit]
+        state["locations"][name] = stage
+        state["rank"][name] = component.model_dump()["rank"][name]
+        state["start"] = name
+        extended = SymbolicStrategy.model_validate(state)
+        independent = symbolic_strategy.SymbolicStrategySource(
+            problem=component, certificate=prove_symbolic_strategy(component),
+        )
+        novel = prove_symbolic_strategy(extended, sources=[accumulated, independent])
+        assert novel["status"] == "proved" and recheck_symbolic_strategy(extended, novel)
+        assert novel["initial_configurations"] == str(10 ** (height * 12))
+        assert novel["explicit_states_visited"] == 0
+        assert novel["witness_searches"] < novel["obligations"] // 4
+        accumulated = symbolic_strategy.SymbolicStrategySource(problem=extended, certificate=novel)
+
     inputs["locations"]["allocate"]["actions"]["blocked"] = {"target": "allocate"}
     changed = prove_symbolic_strategy(SymbolicStrategy.model_validate(inputs), sources=sources)
     assert changed["status"] == "unresolved"
