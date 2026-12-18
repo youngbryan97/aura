@@ -1,0 +1,57 @@
+{
+  "health_before": {
+    "status": "warming",
+    "healthy": false,
+    "conversation_ready": false,
+    "proof_readiness_healthy": true,
+    "certification_ready": false,
+    "proof_blockers": []
+  },
+  "health_after": {
+    "status": "warming",
+    "healthy": false,
+    "conversation_ready": false,
+    "proof_readiness_healthy": true,
+    "certification_ready": false,
+    "proof_blockers": []
+  },
+  "cases": [
+    {
+      "case": "whole_initial_box",
+      "status": "native_problem_checked",
+      "elapsed_s": 4.087,
+      "reply": "Prove the requested strategy over a family of integer positions yielded a win is guaranteed. The strategy holds from every one of the 1,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000 starting configurations. I checked 50 algebraic obligations covering the strategy and every legal opposing reply.",
+      "durable": true,
+      "model_generation": false,
+      "complete": true,
+      "request_sha256": "e7ffa17af9fca3a3de8f31fb56cddbe3327c67b28066a0b3999d26da577c41e0"
+    },
+    {
+      "case": "opposing_stall",
+      "status": "native_problem_unresolved",
+      "elapsed_s": 1.451,
+      "reply": "Prove the requested strategy over a family of integer positions yielded the strategy is unresolved. I could not establish 'review' 'stall' rank unchanged.",
+      "durable": true,
+      "model_generation": false,
+      "complete": false,
+      "request_sha256": "0c48dc07e1546715eaed1073896563136fafa765417f0277dcb166a448961786"
+    },
+    {
+      "case": "missing_legal_reply",
+      "status": "native_problem_unresolved",
+      "elapsed_s": 1.499,
+      "reply": "Prove the requested strategy over a family of integer positions yielded the strategy is unresolved. I could not establish 'review' coverage 0.",
+      "durable": true,
+      "model_generation": false,
+      "complete": false,
+      "request_sha256": "fc2bf398a28c518770de8a99f4c66b15375e0bba009fe0ef865cf229a76f4307"
+    }
+  ],
+  "revision": "13c2f96340a412d87919af9edb7a6069b3f3fcab",
+  "scope": "Signed owner ingress with a supplied affine rank and declared guarded transition system.",
+  "kernel": {
+    "initial_configurations": "1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "obligations": 50,
+    "explicit_states_visited": 0
+  }
+}

@@ -4483,3 +4483,31 @@ different observations and different action labels. Adding an escape loop
 to the target's opposing state invalidated the correspondence. This mode
 checks outcomes and strategies. The separate operation correspondence
 still checks whether named operations compose the same way.
+
+
+The [symbolic strategy worker](../core/cognition/symbolic_strategy.py)
+checks a guarded affine integer model, the initial family, and the
+invariant it should preserve. It chooses guarded actions that preserve the
+invariant and covers every declared reply on the opposing side. A win
+also requires progress in a nonnegative lexicographic rank and a winning
+terminal result. A non-loss certificate admits indefinite play. The
+checker rebuilds each obligation and verifies exact rational multipliers
+that rule out an integer violation. An unproved obligation leaves the
+claim open.
+
+The [signed-app trial](evidence/F25_SIGNED_SYMBOLIC_STRATEGY_2026-12-17.json)
+checked 50 obligations for a queue and review protocol covering
+\(10^{90}\) initial configurations. It visited zero individual states.
+Adding an opposing stall or removing a reply that an initial position
+needed left the claim unresolved. All three replies replayed durably
+through owner chat with zero model generations. The protocol supplied
+the affine rank and complete legal action rules.
+
+The [region probe replay](evidence/F25_SUPPLIED_REGION_PROBES_2026-12-17.json)
+covered 11,967,880 locally legal three- and four-piece placements across the
+supplied board variants. Its independent reference check matched legality,
+legal moves and WDL for 9,249 sampled 8×8 positions. The finite probe
+checker still examines concrete region members. The guarded affine worker
+establishes an algebraic result for its declared rules. Automatically
+compiling actual board legality, rights and history into a complete
+region proof remains open.

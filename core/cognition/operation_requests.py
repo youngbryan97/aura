@@ -51,7 +51,7 @@ def _operation_clauses(said: str, *, recover_order: bool) -> OperationClauses | 
     denied = denied_predicates(document)
     if len(sentences) > 1:
         sentence_roots = {sentence.root.i for sentence in sentences}
-        if denied or sentence_roots != requested:
+        if denied or not sentence_roots <= requested:
             return None
         starts = [0, *(_back(written, sentence.start_char - ahead) for sentence in sentences[1:])]
         parts = []
@@ -61,9 +61,20 @@ def _operation_clauses(said: str, *, recover_order: bool) -> OperationClauses | 
             if (index and first.lower_ == "then" and first.dep_ == "advmod" and first.head == sentence.root
                     and first.i + 1 == sentence.root.i):
                 start = _back(written, sentence.root.idx - ahead)
-                ordered_after.add(index)
-            parts.append(said[start:stop].strip())
-        return OperationClauses(tuple(parts), ordered_after=frozenset(ordered_after)) if all(parts) else None
+                ordered_after.add(len(parts))
+            part = said[start:stop].strip()
+            if not part:
+                return None
+            if requested.intersection(range(sentence.start, sentence.end)) == {sentence.root.i}:
+                parts.append(part)
+            elif nested := _operation_clauses(part, recover_order=recover_order):
+                if nested.denied:
+                    return None
+                ordered_after.update(len(parts) + position for position in nested.ordered_after)
+                parts.extend(nested.parts)
+            else:
+                return None
+        return OperationClauses(tuple(parts), ordered_after=frozenset(ordered_after))
 
     sentence, = sentences
     root = sentence.root
@@ -165,24 +176,23 @@ def question_boundary_after_operation(said: str) -> int | None:
     document, ahead = _read_as_asked(plain)
     if document is None or len(sentences := tuple(document.sents)) < 2:
         return None
-    boundary = _back(written, sentences[1].start_char - ahead)
-    if boundary <= 0:
-        return None
+    boundary = None
     directed = directed_predicates(document)
     denied = denied_predicates(document)
     quotations = quotation_spans(said, include_unclosed=True)
-    for sentence in sentences[1:]:
+    for sentence in reversed(sentences[1:]):
         begin = _back(written, sentence.start_char - ahead)
         predicate = _back(written, sentence.root.idx - ahead)
-        if any(left <= begin < right or left <= predicate < right for left, right in quotations):
-            return None
+        if begin <= 0 or any(left <= begin < right or left <= predicate < right for left, right in quotations):
+            break
         acts = directed.intersection(range(sentence.start, sentence.end))
         if denied.intersection(range(sentence.start, sentence.end)):
-            return None
-        if not acts and the_questions_put_to_her(sentence.text):
-            continue
-        if acts != {sentence.root.i} or not _asks_for_spoken_explanation(sentence.root):
-            return None
+            break
+        question = not acts and the_questions_put_to_her(sentence.text)
+        explanation = acts == {sentence.root.i} and _asks_for_spoken_explanation(sentence.root)
+        if not (question or explanation):
+            break
+        boundary = begin
     return boundary
 
 

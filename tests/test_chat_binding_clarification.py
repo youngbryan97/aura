@@ -4465,7 +4465,8 @@ _OBSERVED_NATIVE_QUANTITY = (
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case", ["complete", "independent", "ordered", "ambiguous"])
-async def test_unified_chat_keeps_multiple_source_computations_distinct(monkeypatch, tmp_path, case):
+@pytest.mark.parametrize("with_question", [False, True])
+async def test_unified_chat_keeps_multiple_source_computations_distinct(monkeypatch, tmp_path, case, with_question):
     from uuid import uuid4
 
     from core.ethics.conscience import Verdict
@@ -4494,12 +4495,23 @@ async def test_unified_chat_keeps_multiple_source_computations_distinct(monkeypa
         return await skill.execute(arguments, extra_context)
 
     monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
-    monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("read and solve reached inference")))
+    if not with_question:
+        monkeypatch.setattr(chat, "read_what_this_turn_asks",
+                            AsyncMock(side_effect=AssertionError("read and solve reached inference")))
     if case == "ambiguous":
         message = f"Read `{math_file}`. Read `{quantity_file}`. Then solve it."
     else:
         next_read = "Then read" if case == "ordered" else "Read"
         message = f"Read `{math_file}`. Then solve it. {next_read} `{quantity_file}`. Then solve it."
+    if with_question:
+        from tests.chat_lane_support import patch_chat_lane
+
+        monkeypatch.setattr("interface.routes.chat_what_is_asked.her_client",
+                            lambda: pytest.fail("a model was asked to decide which source to read"))
+        message += " How should we plan for spare capacity?"
+        for lane in ("_run_cognitive_engine_chat_turn", "_answer_from_fallback_ladder"):
+            patch_chat_lane(monkeypatch, lane, AsyncMock(return_value=None))
+        patch_chat_lane(monkeypatch, "_anything_better_than_giving_up", AsyncMock(return_value=""))
     request = SimpleNamespace(headers={"X-Idempotency-Key": f"group-proofs-{uuid4().hex}"}, client=SimpleNamespace(host="test"))
     body = chat.ChatRequest(message=message)
     payload = json.loads((await chat.api_chat(body, request, None, None)).body)
@@ -4507,18 +4519,28 @@ async def test_unified_chat_keeps_multiple_source_computations_distinct(monkeypa
         assert payload["status"] == "operation_group_open" and "Which earlier reading" in payload["notice"]
         assert reads == []
         return
-    assert payload["status"] == "bound_operation_group_observed", payload
+    expected_status = ("supporting_computation_unresolved" if case == "ordered" else "supporting_evidence_delivered"
+                       ) if with_question else "bound_operation_group_observed"
+    assert payload["status"] == expected_status, payload
     assert payload["live_turn_contract"]["model_generation_used"] is False
-    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is (case == "complete")
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is (case == "complete" and not with_question)
     assert ("exact maximum is 90" in payload["response"]) is (case == "complete")
     assert ("yielded 1 m/s" in payload["response"]) is (case != "ordered")
-    replay = json.loads((await chat.api_chat(body, request, None, None)).body)
+    replay = json.loads((await chat.api_chat(chat.ChatRequest(message=message), request, None, None)).body)
     assert replay["response"] == payload["response"] and replay["turn_id"] == payload["turn_id"]
     assert [path for path, _ in reads] == ([str(math_file)] if case == "ordered" else [str(math_file), str(quantity_file)])
     if case == "complete":
         roots = [row["payload"]["observation_sha256"] for row in reads[0][1].receipts()
                  if row["kind"] == "computation_source_observed"]
         assert len(set(roots)) == 2
+
+    if with_question:
+        projected = [row["payload"] for row in reads[0][1].receipts()
+                     if row["kind"] == "source_computation_for_question"]
+        assert len(projected) == 2
+        assert {message[row["question_at"]:] for row in projected} == {"How should we plan for spare capacity?"}
+        assert [row["complete"] for row in projected] == [case == "complete", case != "ordered"]
+        assert len({row["source_sha256"] for row in projected}) == 2
 
 
 _OBSERVED_NATIVE_WORLD = json.dumps({

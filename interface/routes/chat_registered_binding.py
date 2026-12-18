@@ -47,6 +47,7 @@ from interface.routes.chat_floor_analysis import (
     SourceComputationRequest,
     execute_source_computation,
     question_after_source_computation,
+    record_source_computation_for_question,
     run_bound_source_computation,
 )
 from interface.routes.chat_inquiry_clarification import (
@@ -302,23 +303,45 @@ def _read_operation_group(
     return clauses.denied, tuple(readings)
 
 
-async def _gather_contextual_source_computation(said: str) -> None:
-    """Supply checked evidence for a separate question following a read and computation."""
+async def _gather_contextual_source_computation(said: str) -> JSONResponse | None:
+    """Supply checked computations to a trailing question without answering it here."""
     from core.cognition.operation_requests import question_boundary_after_operation
 
-    def read() -> tuple[int, SourceComputationRequest] | None:
+    def read() -> tuple[int, SourceComputationRequest | tuple[_GroupMember, ...] | str] | None:
         if (boundary := question_boundary_after_operation(said)) is None:
             return None
-        if isinstance(producer := _read_operation_group(said[:boundary].strip()), SourceComputationRequest):
-            if producer.source.arguments is not None and producer.source.pending is None:
-                return boundary, producer
+        group = _read_operation_group(said[:boundary].strip())
+        if isinstance(group, SourceComputationRequest):
+            if group.source.arguments is not None and group.source.pending is None:
+                return boundary, group
+        elif isinstance(group, str):
+            return boundary, group
+        elif group is not None:
+            denied, members = group
+            if not denied and all(isinstance(member, SourceComputationRequest)
+                                  and member.source.arguments is not None and member.source.pending is None
+                                  for _, member in members):
+                return boundary, members
         return None
 
     with share_registered_argument_schemas(), share_inquiry_sources():
-        bound = await asyncio.to_thread(read)
-    if bound is not None:
-        boundary, producer = bound
-        await run_bound_source_computation(said, producer, budget_s=_MAX_GROUP_SECONDS, question_at=boundary)
+        binding = await asyncio.to_thread(read)
+    if binding is None:
+        return None
+    boundary, bound = binding
+    if isinstance(bound, SourceComputationRequest):
+        return await run_bound_source_computation(said, bound, budget_s=_MAX_GROUP_SECONDS, question_at=boundary)
+    if isinstance(bound, str):
+        return await _open_operation_group(said, bound)
+    return await _execute_operation_group(said, bound, question_at=boundary)
+
+
+async def _open_operation_group(said: str, reason: str) -> JSONResponse:
+    from core.conversation.runtime_notice import the_runtimes_notice
+    from interface.routes.chat_no_reply import no_reply_response
+
+    return await no_reply_response(why=the_runtimes_notice(why=reason), status="operation_group_open",
+                                   user_message=said, awaiting_input=True)
 
 
 async def _serve_operation_group(said: str) -> JSONResponse | None:
@@ -337,8 +360,7 @@ async def _serve_operation_group(said: str) -> JSONResponse | None:
     from interface.routes.chat_no_reply import no_reply_response
 
     if isinstance(group, str):
-        return await no_reply_response(why=the_runtimes_notice(why=group), status="operation_group_open",
-                                       user_message=said, awaiting_input=True)
+        return await _open_operation_group(said, group)
     denied, members = group
     readings = tuple(map(_group_source, members))
     waiting = any(reading.pending for reading in readings)
@@ -378,7 +400,7 @@ async def _serve_operation_group(said: str) -> JSONResponse | None:
 
 
 async def _execute_operation_group(
-    said: str, members: tuple[_GroupMember, ...], *, original_turn_id: str = "",
+    said: str, members: tuple[_GroupMember, ...], *, original_turn_id: str = "", question_at: int | None = None,
 ) -> JSONResponse | None:
     from core.cognition.invoking_herself import discoverable_skills
     from core.conversation.our_shared_past import current_shared_past_scope
@@ -467,6 +489,17 @@ async def _execute_operation_group(
         if output.status in {"approval_required", "delivery_ambiguous", "timeout"}:
             break
 
+    if question_at is not None:
+        for index, (consumer, member) in enumerate(members):
+            if isinstance(member, SourceComputationRequest):
+                output = outputs[index] if index < len(outputs) else OperationOutput(
+                    "This computation was not reached before the group stopped.", status="operation_not_reached",
+                )
+                medium = "http" if member.source.name == HttpRequestSkill.name else "file"
+                record_source_computation_for_question(said, f"{member.source_clause} {consumer}", medium,
+                                                       question_at, output, ordinal=index + 1)
+        return None
+
     labels = (member.computation_name if isinstance(member, SourceComputationRequest) else member.operation
               for _, member in members)
     lines = [f"**{index}. {label.replace('_', ' ').capitalize()}**\n\n{output.text}"
@@ -548,7 +581,8 @@ async def run_registered_binding(said: str) -> JSONResponse | None:
     if identified_count != 1 and (group := await _serve_operation_group(said)) is not None:
         return group
     if identified_count == 0:
-        await _gather_contextual_source_computation(said)
+        if (contextual := await _gather_contextual_source_computation(said)) is not None:
+            return contextual
         if question_after_source_computation(said):
             return None
         with share_registered_argument_schemas():

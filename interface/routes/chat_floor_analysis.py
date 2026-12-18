@@ -243,7 +243,7 @@ async def run_attached_native_problem(said: str, supplied: list[str]) -> JSONRes
     if result is None:
         return None
     if question_at is not None:
-        _record_source_computation_for_question(said, producer, "attachment", question_at, result)
+        record_source_computation_for_question(said, producer, "attachment", question_at, result)
         return None
     return await _deliver_source_computation(said, result, "the attached file", scope.session_id)
 
@@ -383,7 +383,7 @@ async def run_bound_source_computation(
         output = OperationOutput("The read or computation did not return checked evidence.",
                                  status="floor_unresolved" if procedure is None else "procedure_open")
     if question_at is not None:
-        _record_source_computation_for_question(said, said[:question_at].strip(), medium, question_at, output)
+        record_source_computation_for_question(said, said[:question_at].strip(), medium, question_at, output)
         return None
     source = "the observed HTTP response" if is_http else "the file that was read"
     return await _deliver_source_computation(said, output, source, scope.session_id)
@@ -414,8 +414,8 @@ async def _deliver_source_computation(
                                         complete=output.complete, approval=output.approval)
 
 
-def _record_source_computation_for_question(
-    said: str, supporting_source: str, medium: str, question_at: int, output: OperationOutput,
+def record_source_computation_for_question(
+    said: str, supporting_source: str, medium: str, question_at: int, output: OperationOutput, *, ordinal: int | None = None,
 ) -> None:
     """Leave the following conversational question open with its actual source result."""
     from core.conversation.supporting_evidence import (
@@ -433,18 +433,21 @@ def _record_source_computation_for_question(
         "request_sha256": sha256(said.encode()).hexdigest(),
         "source_sha256": sha256(supporting_source.encode()).hexdigest(), "question_at": question_at,
         "status": output.status, "complete": complete, "evidence_roots": roots,
+        **({"ordinal": ordinal} if ordinal is not None else {}),
     }
     turn.record_receipt("source_computation_for_question", record, once=True)
     if complete:
+        prefix = f"Calculation {ordinal}. " if ordinal is not None else ""
         record_supporting_reply_evidence(
-            said, producer="source_computation", source=supporting_source, observed=output.text,
+            said, producer="source_computation", source=supporting_source, observed=prefix + output.text,
             scope="Any application to the remaining question needs its own evidence.",
             evidence_roots=roots,
         )
     else:
         budget_exhausted = output.computation_deferred
+        producer = f"{medium} source" if ordinal is None else f"{medium} source {ordinal}"
         record_supporting_computation_disposition(
-            said, producer=f"{medium} source", source=supporting_source,
+            said, producer=producer, source=supporting_source,
             status="deferred" if output.computation_deferred else "unresolved",
             evidence_roots=(canonical_request_hash(record),),
             detail=output.text if budget_exhausted else "",
