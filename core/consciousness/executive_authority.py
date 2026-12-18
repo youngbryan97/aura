@@ -740,7 +740,7 @@ class ExecutiveAuthority:
                 trace = comparator.compare_and_attribute(
                     efference=None,  # Auto-lookup by goal
                     actual_state=actual_state,
-                    action_goal=objective,
+                    action_goal=objective, layer="executive_authority",
                 )
                 logger.debug(
                     "AgencyComparator: objective '%s' -> %s (agency=%.2f)",

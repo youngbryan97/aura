@@ -622,7 +622,7 @@ class IntentionLoop:
                 # is the prediction, and recording it as anything else would be
                 # recording a hedge she did not have.
                 predicted_state={"goal_completed": 1.0, "surprise": 0.0},
-                action_goal=rec.intention,
+                action_goal=rec.intention, action_id=rec.id,
                 action_source=rec.drive,
             )
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
@@ -636,7 +636,7 @@ class IntentionLoop:
             trace = get_agency_comparator().compare_and_attribute(
                 None,
                 {"goal_completed": 1.0 if succeeded else 0.0, "surprise": float(rec.surprise)},
-                action_goal=rec.intention,
+                action_goal=rec.intention, layer="intention_loop", action_id=rec.id,
             )
             return str(getattr(trace, "attribution_label", ""))
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:

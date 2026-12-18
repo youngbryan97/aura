@@ -87,3 +87,29 @@ def test_a_comparator_that_is_not_there_does_not_break_an_intention(tmp_path, mo
     loop.observe(identifier, observation="z", actual_outcome="z")
     assert get_agency_ledger().acted == 1
     loop.close()
+
+
+def test_parallel_intentions_and_executive_goal_keep_distinct_predictions(tmp_path, monkeypatch):
+    from core.consciousness import agency_comparator
+    from core.consciousness.agency_comparator import AgencyComparator
+
+    comparator = AgencyComparator()
+    monkeypatch.setattr(agency_comparator, "get_agency_comparator", lambda: comparator)
+    loop = _loop(tmp_path)
+    try:
+        goal = "verify the prepared document"
+        first = loop.intend(goal, "first reader")
+        second = loop.intend(goal, "second reader")
+        comparator.emit_efference("executive_authority", {"goal_completed": 1.0}, action_goal=goal)
+        assert comparator.get_pending_count() == 3
+        ambiguous = comparator.compare_and_attribute(None, {"goal_completed": 1.0}, action_goal=goal)
+        assert ambiguous.agency_confidence == 0 and comparator.get_pending_count() == 3
+        comparator.retire_prediction(layer="executive_authority", action_goal=goal)
+        for identifier, source in ((second, "second reader"), (first, "first reader")):
+            loop.record_action(identifier, tool_name="read", args={}, result="checked", success=True, duration_ms=1)
+            loop.observe(identifier, observation="checked", actual_outcome="checked")
+            (trace,) = comparator.get_recent_traces(1)
+            assert trace.layer == "intention_loop" and trace.action_source == source
+        assert comparator.get_pending_count() == 0
+    finally:
+        loop.close()

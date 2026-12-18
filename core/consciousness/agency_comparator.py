@@ -33,6 +33,7 @@ Integration points:
 import logging
 import math
 import time
+from threading import Lock
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -54,6 +55,8 @@ class EfferenceCopy:
     emitted_at: float = field(default_factory=lambda: time.time())
     action_goal: str = ""                   # The goal that triggered this prediction
     action_source: str = ""                 # Source subsystem of the action
+
+    action_id: str = ""
 
     @property
     def age_s(self) -> float:
@@ -85,6 +88,8 @@ class AuthorshipTrace:
 
     @property
     def attribution_label(self) -> str:
+        if self.agency_confidence == 0:
+            return "no comparable prediction"
         if self.self_caused_fraction > 0.8:
             return "strongly self-authored"
         elif self.self_caused_fraction > 0.6:
@@ -110,7 +115,8 @@ class AgencyComparator:
 
     def __init__(self, max_traces: int = 100):
         self._traces: deque[AuthorshipTrace] = deque(maxlen=max_traces)
-        self._pending_efferences: Dict[str, EfferenceCopy] = {}  # keyed by action_goal hash
+        self._pending_efferences: dict[tuple[str, str, str], EfferenceCopy] = {}
+        self._pending_lock = Lock()
         self._total_emissions: int = 0
         self._total_comparisons: int = 0
         logger.info("AgencyComparator initialized (buffer=%d)", max_traces)
@@ -124,6 +130,7 @@ class AgencyComparator:
         *,
         action_goal: str = "",
         action_source: str = "",
+        action_id: str = "",
     ) -> EfferenceCopy:
         """
         Emit an efference copy — the system's prediction of the expected
@@ -149,17 +156,16 @@ class AgencyComparator:
         copy = EfferenceCopy(
             layer=layer,
             predicted_state=dict(predicted_state),
-            action_goal=action_goal[:300],
+            action_goal=action_goal,
             action_source=action_source,
+            action_id=action_id,
         )
 
-        # Store keyed by a normalized goal hash so we can retrieve it at completion
-        key = self._goal_key(action_goal)
-        self._pending_efferences[key] = copy
-        self._total_emissions += 1
-
-        # Prune stale efferences (older than 10 minutes)
-        self._prune_stale_efferences()
+        key = (layer, self._goal_key(action_goal), action_id)
+        with self._pending_lock:
+            self._pending_efferences[key] = copy
+            self._total_emissions += 1
+            self._prune_stale_efferences()
 
         logger.debug(
             "AgencyComparator: efference emitted for '%s' (layer=%s, %d predictions)",
@@ -169,12 +175,10 @@ class AgencyComparator:
 
     # ── Compare and Attribute ─────────────────────────────────────────────────
 
-    def retire_prediction(self, *, action_goal: str, layer: str) -> None:
+    def retire_prediction(self, *, action_goal: str, layer: str, action_id: str = "") -> None:
         """Release a prediction when its owner stops without a measured outcome."""
-        key = self._goal_key(action_goal)
-        pending = self._pending_efferences.get(key)
-        if pending is not None and pending.layer == layer:
-            self._pending_efferences.pop(key, None)
+        with self._pending_lock:
+            self._pending_efferences.pop((layer, self._goal_key(action_goal), action_id), None)
 
     def compare_and_attribute(
         self,
@@ -182,6 +186,8 @@ class AgencyComparator:
         actual_state: dict,
         *,
         action_goal: str = "",
+        layer: str | None = None,
+        action_id: str = "",
     ) -> AuthorshipTrace:
         """
         Compare an efference copy to the actual outcome and attribute
@@ -206,10 +212,19 @@ class AgencyComparator:
         Returns:
             AuthorshipTrace with the attribution result
         """
-        # Auto-lookup if no efference provided
-        if efference is None:
-            key = self._goal_key(action_goal)
-            efference = self._pending_efferences.pop(key, None)
+        with self._pending_lock:
+            if efference is None:
+                goal = self._goal_key(action_goal)
+                if layer is not None:
+                    efference = self._pending_efferences.pop((layer, goal, action_id), None)
+                else:
+                    matches = [key for key in self._pending_efferences if key[1] == goal and (not action_id or key[2] == action_id)]
+                    if len(matches) == 1:
+                        efference = self._pending_efferences.pop(matches[0])
+            else:
+                key = (efference.layer, self._goal_key(efference.action_goal), efference.action_id)
+                if self._pending_efferences.get(key) is efference:
+                    del self._pending_efferences[key]
 
         if efference is None:
             # No prediction was made — we can't attribute agency
@@ -222,7 +237,7 @@ class AgencyComparator:
                 total_error=0.0,
                 self_caused_fraction=0.5,
                 world_caused_fraction=0.5,
-                agency_confidence=0.1,
+                agency_confidence=0.0,
                 action_goal=action_goal[:300],
                 action_source="",
             )
@@ -230,42 +245,25 @@ class AgencyComparator:
             self._total_comparisons += 1
             return trace
 
-        # Remove from pending
-        key = self._goal_key(efference.action_goal)
-        self._pending_efferences.pop(key, None)
-
-        # Compute per-key deltas between predicted and actual
         predicted = efference.predicted_state
-        delta: Dict[str, float] = {}
-        all_keys = set(predicted.keys()) | set(actual_state.keys())
-        matched_keys = set(predicted.keys()) & set(actual_state.keys())
-
-        for k in all_keys:
-            p_val = float(predicted.get(k, 0.0))
-            a_val = float(actual_state.get(k, 0.0))
-            delta[k] = abs(a_val - p_val)
+        delta: dict[str, float] = {}
+        for key in predicted.keys() & actual_state.keys():
+            try:
+                error = abs(float(predicted[key]) - float(actual_state[key]))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(error):
+                delta[key] = error
 
         total_error = sum(delta.values())
-        n_predictions = max(len(predicted), 1)
-
-        # Normalize error per prediction key
-        # Mean absolute error across all prediction dimensions
-        mean_error = total_error / n_predictions
-
-        # Convert error to self-caused fraction using a sigmoid
-        # When mean_error is 0 -> self_caused = 1.0 (perfect prediction)
-        # When mean_error is large -> self_caused -> 0.0 (unpredicted outcome)
-        # The sigmoid center is at 0.3 (moderate prediction error)
-        self_caused = 1.0 / (1.0 + math.exp(5.0 * (mean_error - 0.3)))
+        self_caused = 0.5
+        if delta:
+            agreement = math.exp(-5.0 * (total_error / len(delta)))
+            self_caused = agreement / (math.exp(-1.5) + agreement)
         world_caused = 1.0 - self_caused
-
-        # Confidence is based on:
-        # 1. How many keys were actually matched (more = higher confidence)
-        # 2. How old the efference copy is (fresh = higher confidence)
-        key_coverage = len(matched_keys) / max(len(all_keys), 1)
-        age_penalty = min(1.0, efference.age_s / 300.0)  # degrades over 5 minutes
+        key_coverage = len(delta) / max(len(predicted.keys() | actual_state.keys()), 1)
+        age_penalty = max(0.0, min(1.0, efference.age_s / 300.0))
         agency_confidence = key_coverage * (1.0 - 0.5 * age_penalty)
-        agency_confidence = max(0.05, min(1.0, agency_confidence))
 
         trace = AuthorshipTrace(
             layer=efference.layer,
@@ -276,7 +274,7 @@ class AgencyComparator:
             self_caused_fraction=round(self_caused, 4),
             world_caused_fraction=round(world_caused, 4),
             agency_confidence=round(agency_confidence, 4),
-            action_goal=efference.action_goal,
+            action_goal=efference.action_goal[:300],
             action_source=efference.action_source,
         )
 
@@ -363,10 +361,10 @@ class AgencyComparator:
         Generate a context block for LLM injection.
         Describes the system's current sense of agency.
         """
-        score = self.get_agency_score()
+        score = self.agency_reading()
         n_traces = len(self._traces)
 
-        if n_traces == 0:
+        if score is None:
             return ""
 
         # Characterize the agency state
@@ -377,17 +375,16 @@ class AgencyComparator:
         elif score > 0.4:
             agency_feel = "mixed agency — outcomes partially surprising"
         elif score > 0.25:
-            agency_feel = "low agency — environment is overriding predictions"
+            agency_feel = "low agreement between predicted and observed outcomes"
         else:
             agency_feel = "minimal agency — outcomes are largely unpredicted"
 
         # Last trace detail
         last = self._traces[-1]
         last_detail = (
-            f"Last action: {last.attribution_label} "
-            f"(self={last.self_caused_fraction:.0%}, "
-            f"world={last.world_caused_fraction:.0%}, "
-            f"conf={last.agency_confidence:.0%})"
+            f"Last action: {len(last.delta)} comparable observations; "
+            f"prediction error {last.total_error:.3g}."
+            if last.delta else "Last action: no comparable prediction."
         )
 
         return (
@@ -401,7 +398,7 @@ class AgencyComparator:
 
     def _goal_key(self, goal: str) -> str:
         """Normalize a goal string into a lookup key."""
-        return " ".join(str(goal or "").strip().lower().split())[:200]
+        return " ".join(str(goal or "").strip().lower().split())
 
     def _prune_stale_efferences(self, max_age_s: float = 600.0) -> None:
         """Remove efference copies older than max_age_s."""

@@ -177,7 +177,6 @@ def test_stale_efference_pruning():
     ef = ac.emit_efference("test", {"x": 1.0}, action_goal="old_goal")
     # Manually backdate the efference
     ef.emitted_at = time.time() - 700  # older than 600s threshold
-    ac._pending_efferences[ac._goal_key("old_goal")] = ef
 
     # Emit new one to trigger pruning
     ac.emit_efference("test", {"y": 1.0}, action_goal="new_goal")
@@ -225,3 +224,37 @@ def test_authorship_trace_dataclass():
     )
     assert trace.is_high_agency
     assert "strongly self-authored" in trace.attribution_label
+
+
+def test_a_missing_or_unusable_sensor_is_not_a_prediction_error():
+    from core.consciousness.agency_comparator import AgencyComparator
+
+    ac = AgencyComparator()
+    ac.emit_efference("movement", {"distance": 2, "force": 1000, "noise": 1}, action_goal="lift")
+    actual = {"distance": 2, "noise": float("nan"), "temperature": 200}
+    trace = ac.compare_and_attribute(None, actual, action_goal="lift")
+    assert trace.delta == {"distance": 0} and trace.total_error == 0
+    assert 0 < trace.agency_confidence < 0.5
+    assert trace.self_caused_fraction > 0.8
+
+
+def test_unmatched_observations_do_not_become_a_measured_self_reading():
+    from core.consciousness.agency_comparator import AgencyComparator
+
+    ac = AgencyComparator()
+    ac.emit_efference("movement", {"distance": 2}, action_goal="lift")
+    trace = ac.compare_and_attribute(None, {"force": 2}, action_goal="lift")
+    assert trace.agency_confidence == 0 and not trace.delta
+    assert not trace.is_high_agency and ac.agency_reading() is None
+    assert not ac.get_context_block()
+
+
+def test_a_direct_comparison_does_not_consume_a_later_prediction():
+    from core.consciousness.agency_comparator import AgencyComparator
+
+    ac = AgencyComparator()
+    previous = ac.emit_efference("motor", {"steps": 1}, action_goal="walk")
+    ac.emit_efference("motor", {"steps": 2}, action_goal="walk")
+    ac.compare_and_attribute(previous, {"steps": 1})
+    trace = ac.compare_and_attribute(None, {"steps": 2}, action_goal="walk")
+    assert trace.layer == "motor" and trace.predicted_state == {"steps": 2}
