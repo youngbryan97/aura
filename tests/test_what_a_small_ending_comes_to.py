@@ -743,7 +743,8 @@ def test_indexed_proofs_reopen_from_persistence_only_in_their_verified_scope(tmp
         SMALL, pieces, body, layout="distinct-geometry-v2", stored_bytes=len(contents), body_sha256=digest,
         rules_sha256=hashlib.sha256(described(SMALL).encode()).hexdigest(), verified_receipt_sha256="a" * 64,
     )
-    different = replace(SMALL, repeats_to_draw=6)
+    # A rule its values were worked out from. The counts and repeats that draw a game are not among those.
+    different = replace(SMALL, no_move_unattacked="loses")
     assert not retained_endings(different)
     here = Position(cells=dict(ONE_FROM_THE_END), turn=FIRST)
     reopened = retained_endings(SMALL)
@@ -837,7 +838,7 @@ def test_an_expanded_material_class_reuses_its_retained_capture_dependency(tmp_p
         no_reopen.setattr(retained_ending_proofs, "retained_endings", lambda *args, **kwargs: pytest.fail("proof reopened"))
         assert an_ending_worked_out(SMALL, dependency, held=fresh) is fresh[dependency]
 
-    other_rules = replace(SMALL, count_to_draw=20)
+    other_rules = replace(SMALL, no_move_unattacked="loses")
     solves.clear()
     assert an_ending_worked_out(other_rules, target, seconds=5).complete
     assert dependency in solves

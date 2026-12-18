@@ -505,8 +505,8 @@ def _endings_held(engine: Any, family: Family, endings: dict | None) -> str:
     if paged:
         key = f"paged-search:{next(_PAGED_SEARCH_IDS)}:{key}"
     if key not in _HELD_ENDINGS:
-        engine.hold_endings(described(family), key, [([(int(side), str(kind)) for side, kind in pieces], ending.rows,
-                                                       ending.columns, ending.native_values(engine))
+        engine.hold_endings(described(family), key, [([(int(side), str(kind)) for side, kind in ending.named_by or pieces],
+                                                       ending.rows, ending.columns, ending.native_values(engine))
                                                       for pieces, ending in valid.items()])
         if not paged:
             _HELD_ENDINGS.add(key)

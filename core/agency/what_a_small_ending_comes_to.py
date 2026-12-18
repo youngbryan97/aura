@@ -112,12 +112,17 @@ class Ending:
     page_digests: tuple[bytes, ...] = field(default=(), repr=False)
     verified_body_sha256: str | None = None
     verified_dense_scope: str | None = None
+    #: The order its placements are named by, where that is not the order of ``pieces``: worked out under an account
+    #: that calls its kinds otherwise (core/agency/endings_under_other_names.py).
+    named_by: tuple[Piece, ...] = ()
+    #: The account of the game's rules it was worked out under, as the compiled search reads one; "" where not kept.
+    worked_under: str = field(default="", repr=False)
 
     def value_of(self, position: Any) -> int | None:
         """What a situation of this ending comes to for her; None where it is not of this ending."""
         if not self.complete or the_ending_of(position) != self.pieces:
             return None
-        flat = _placed(position.cells, self.pieces, self.columns)
+        flat = _placed(position.cells, self.named_by or self.pieces, self.columns)
         if flat is None:
             return None
         address = _index_of(flat, position.turn, self.rows * self.columns)
@@ -154,7 +159,7 @@ class Ending:
         values = np.ascontiguousarray(self.values, dtype="<i2")
         info = {"pieces": self.pieces, "rows": self.rows, "columns": self.columns,
                 "rules": self.rules, "complete": self.complete, "packed": "lzma",
-                "values_sha256": hashlib.sha256(memoryview(values)).hexdigest()}
+                "values_sha256": hashlib.sha256(memoryview(values)).hexdigest(), "worked_under": self.worked_under}
         if (compact := self.compact_buffer()) is not None:
             description = compact.compact_rules()
             schema = compact.compact_schema() if hasattr(compact, "compact_schema") else "geometry-blocks-v1"
@@ -254,7 +259,8 @@ class Ending:
                 options = {"distinct": True} if compact_schema == "distinct-geometry-v2" else {}
                 body = engine.restore_compact_ending(description, list(pieces), body, **options)
             return cls(pieces=pieces, rows=rows, columns=columns, rules=str(head["rules"]),
-                       values=np.frombuffer(body, dtype="<i2"), complete=complete)
+                       values=np.frombuffer(body, dtype="<i2"), complete=complete,
+                       worked_under=str(head.get("worked_under") or ""))
         # not a failure: nothing kept, or nothing readable, is an ending not worked out.
         except (ValueError, KeyError, TypeError, AttributeError, EOFError, OSError, lzma.LZMAError):
             return None
@@ -296,7 +302,7 @@ def seen_from_the_other_side(ending: Ending) -> Ending:
     laid_out = ending.values.reshape((squares,) * len(pieces) + (2,))
     turned = np.flip(laid_out.transpose((*from_place, len(pieces))))
     return Ending(pieces=pieces, rows=ending.rows, columns=ending.columns, rules=ending.rules,
-                  values=np.negative(turned).reshape(-1), complete=ending.complete)
+                  values=np.negative(turned).reshape(-1), complete=ending.complete, worked_under=ending.worked_under)
 
 
 def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], seconds: float | None,
@@ -351,8 +357,8 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
         key = hashlib.sha1(json.dumps([[list(map(list, e.pieces)), e.rules] for e in into]).encode()).hexdigest()
         if release is not None:
             key = f"retrograde:{next(_ENDING_SOLVES)}:{key}"
-        engine.hold_endings(description, key, [([(int(side), str(kind)) for side, kind in e.pieces], e.rows, e.columns,
-                                            e.native_values(engine)) for e in into])
+        engine.hold_endings(description, key, [([(int(side), str(kind)) for side, kind in e.named_by or e.pieces],
+                                            e.rows, e.columns, e.native_values(engine)) for e in into])
     try:
         available = remaining()
         if available == 0:
@@ -381,7 +387,7 @@ def _worked_out_compiled(engine: Any, family: Any, pieces: tuple[Piece, ...], se
         return incomplete()
     solved = Ending(pieces=pieces, rows=rows, columns=columns, rules=rules_of_the_ending(family, pieces),
                     values=np.frombuffer(values if native_values else bytes(values), dtype="<i2"),
-                    complete=True)
+                    complete=True, worked_under=description)
     logger.info("worked out the ending %s back from its ends: %d situations listed in %d passes",
                 pieces, listed, passes)
     return solved

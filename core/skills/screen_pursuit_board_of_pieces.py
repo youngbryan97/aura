@@ -1070,6 +1070,11 @@ def _kept_under(record: str) -> dict[str, Any]:
     if (rules := kept.get("rules")) is not None:
         from core.agency.retained_ending_proofs import retained_endings
 
+        if kept.get("endings"):
+            from core.agency.endings_under_other_names import kept_under_this_account
+
+            # What her account of the rules has come to say since of a kind they do not have is no reason to lose them.
+            kept["endings"] = kept_under_this_account(kept["endings"], rules.family(unseen_go_every_way=True))
         checked = retained_endings(rules.family())
         checked.update(retained_endings(rules.family(unseen_go_every_way=True)))
         if checked:

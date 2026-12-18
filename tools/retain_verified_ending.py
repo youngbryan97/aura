@@ -6,9 +6,23 @@ from pathlib import Path
 from uuid import uuid4
 
 from core.agency.pieces_by_their_kind import Family
-from core.agency.retained_ending_proofs import _Index, _scope
+from core.agency.retained_ending_proofs import RULES_FILE, _Index, _scope
 from core.agency.what_a_small_ending_comes_to import Ending, EndingLayout, Piece
 from core.runtime.chat_delivery_journal import canonical_request_hash
+
+
+def keep_the_rules_beside(family: Family) -> Path:
+    """Keep the account of ``family``'s rules with the endings worked out under it, so that they can be read under
+    another account that says the same of them by other names."""
+    from core.governance_context import local_internal_governed_scope
+    from core.runtime.file_write_gateway import get_file_write_gateway
+
+    description, scope, directory = _scope(family)
+    gateway, writer = get_file_write_gateway(), "retained_ending_proofs"
+    with local_internal_governed_scope(writer, domain="state_mutation", constraints={"rules": scope}):
+        gateway.ensure_directory(directory, source=writer)
+        gateway.write_text(directory / RULES_FILE, description, source=writer)
+    return directory / RULES_FILE
 
 
 def retain_verified_ending(
@@ -43,6 +57,7 @@ def retain_verified_ending(
             gateway.replace_file(staged, directory / f"{row.body_sha256}.i16", source=writer)
             manifest = directory / f"{name}.json"
             gateway.write_text(manifest, row.model_dump_json(), source=writer)
+            keep_the_rules_beside(family)
             return manifest
         finally:
             if staged.exists():
