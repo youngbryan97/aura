@@ -10825,7 +10825,13 @@ needs her 27B free (her app down, or her app's own influence trials).
     unmoved, who opens and whose move it is. She took any board for the start of its game before, and took a side that
     had not moved in six seconds to be waiting for her. In an application, steps somebody did before her are not done
     again: an option chosen already is done, and so is a step whose outcome, by her record of earlier presses, is on
-    the screen. In the test of a half-filled form she used to press "New Order" twice and clear it. Not seen live yet.
+    the screen. In the test of a half-filled form she used to press "New Order" twice and clear it.
+    Seen live that afternoon, and it failed in two places. The first request was "I've set up a position against
+    Stockfish in En Croissant. Can you play the game from there?" It was read as going on with work, none of hers was
+    there to go on with, and she only talked. Going on with what the person's own words put in a program on this
+    machine is now work on this machine. Asked again in one sentence, she started the game and read it as under way.
+    The application then turned its board round for her side, and she went on taking the other side's pieces for hers
+    until she left the game. Her seat is now turned with the board. Neither repair has been seen live yet.
     Still open: what may be taken in passing and the count toward a draw in a game she did not see begin, and whether
     a step asks for a switch on or off.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.

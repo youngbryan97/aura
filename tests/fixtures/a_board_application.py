@@ -197,6 +197,19 @@ class BoardApplication:
             image = image.resize((round(self.wide * self.shown_at), round(self.tall * self.shown_at)), Image.BILINEAR)
         return np.asarray(image)
 
+    def turns_round(self) -> None:
+        """The board drawn from its other side, whose pieces are hers from then on: as an application that seats her at
+        the darker side draws it once the game is begun."""
+        def there(square: tuple[int, int]) -> tuple[int, int]:
+            return self.family.rows - 1 - square[0], self.family.columns - 1 - square[1]
+
+        other = {FIRST: SECOND, SECOND: FIRST}
+        self.position = Position(
+            cells={there(square): (other[side], kind) for square, (side, kind) in self.position.cells.items()},
+            turn=other[self.position.turn], unmoved=frozenset(map(there, self.position.unmoved)))
+        self.hers_is_dark = not self.hers_is_dark
+        self.picked, self.path, self.last = None, [], set(map(there, self.last))
+
     async def look(self) -> np.ndarray:
         await asyncio.sleep(0.005)
         if self.picked != self._shown_picked and self._lag_left > 0:

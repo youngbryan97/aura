@@ -53,6 +53,13 @@ def test_what_has_moved_and_what_is_gone_is_read_of_anything_that_stands_in_plac
     assert not gone_on.only_one_has_moved("Ana")
 
 
+def test_the_same_thing_seen_from_elsewhere_is_gone_on_as_far() -> None:
+    now = {"hook": ("Ana", "pan"), "sink": ("Ana", "cup"), "tray": ("Bo", "cup"), "bowl": ("Bo", "dough")}
+    gone_on = how_far_it_has_gone({"morning": KITCHEN}, now).seen_otherwise(str.upper, {"Ana": "she", "Bo": "he"}.get)
+    assert gone_on.as_they_began == {"HOOK", "TRAY", "BOWL"}
+    assert gone_on.away == {"she": 1, "he": 0} and gone_on.gone == {"she": 1, "he": 0}
+
+
 def test_one_thing_become_another_is_the_same_thing_gone_on_only_where_it_may_become_it() -> None:
     now = {**KITCHEN, "bowl": ("Bo", "bread")}
     assert how_far_it_has_gone({"morning": KITCHEN}, now) is None
@@ -108,15 +115,10 @@ def _what_she_knows():
 
 def _at(fen: str, *, she_opens: bool, **how) -> BoardApplication:
     """The application showing ``fen``, seen from the side that opens or turned round for the other."""
-    app = BoardApplication(CHESS, seed=3, hers_is_dark=not she_opens, **how)
-    position = from_fen(fen)
+    app = BoardApplication(CHESS, seed=3, **how)
+    app.position = from_fen(fen)
     if not she_opens:
-        def there(square):
-            return 7 - square[0], 7 - square[1]
-
-        position = Position(cells=turned_round_from(position.cells, 8, 8), unmoved=frozenset(map(there, position.unmoved)),
-                            turn=SECOND if position.turn == FIRST else FIRST)
-    app.position = position
+        app.turns_round()
     return app
 
 
@@ -174,7 +176,8 @@ def test_who_opens_is_not_said_where_her_record_cannot_say_it() -> None:
 def _played_on(monkeypatch, app: BoardApplication, seat, learned, *, seconds: float, they_wait_for=lambda: True,
                session=None):
     """The game played on from where she sits down, the other side moving only once ``they_wait_for`` is so."""
-    learned.start = dict(seat.start)
+    if learned is not None:
+        learned.start = dict(seat.start)
     monkeypatch.setattr(playing, "STILL_S", 0.02)
     monkeypatch.setattr(playing, "OFFERS_SHOW_S", 0.01)
     monkeypatch.setattr(playing, "WAITS_FOR_THE_FIRST_MOVE_S", 0.3)
@@ -291,6 +294,78 @@ def test_where_it_is_theirs_and_the_board_answers_nothing_no_game_is_on(monkeypa
     seat = partway.a_board_under_way(app.draw(), looks, learned)
     came, _sat_down_to, _said = _played_on(monkeypatch, app, seat, learned, seconds=12.0, they_wait_for=lambda: False)
     assert came["ended"] == "not taking moves" and not app.made
+
+
+# The board turned round after she read it. LIVE 18 December 2026 it was, about a second after she pressed for a game to
+# start: she took the other side's pieces for hers, and left a game that was on.
+
+THE_START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+
+def _seated(app: BoardApplication, looks, learned):
+    seat = partway.a_board_under_way(app.draw(), looks, learned)
+    if seat is None:
+        seat = playing.a_board_of_two_sides_at_its_start(app.draw(), looks)
+        seat.opens = partway.who_opens(seat.start, partway.how_it_last_began(learned))
+    return seat
+
+
+@pytest.mark.parametrize("they_have_moved", (False, True))
+@pytest.mark.parametrize("fen", (THE_START, *OPENINGS))
+def test_her_seat_is_turned_with_the_board(fen: str, they_have_moved: bool) -> None:
+    looks, learned, names = _what_she_knows()
+    app = _at(fen, she_opens=True)
+    seat = _seated(app, looks, learned)
+    held = dict(seat.stands or seat.start)
+    assert partway.turned_with_the_board(seat, held, looks.read(app.draw(), seat.lattice), learned.family()) is None
+    assert seat.opens is True
+    app.turns_round()
+    stood = {square: (side, names[kind]) for square, (side, kind) in app.position.cells.items()}
+    if they_have_moved:
+        app.make(moves(CHESS, app.position)[0])
+    turned = partway.turned_with_the_board(seat, held, looks.read(app.draw(), seat.lattice), learned.family())
+    assert turned == stood
+    # As she would have sat down to it had she read it after it was turned.
+    looks, learned, _names = _what_she_knows()
+    afresh = _seated(_at(fen, she_opens=False), looks, learned)
+    assert (seat.her_seen_side, seat.start, seat.stands, seat.opens) == (
+        afresh.her_seen_side, afresh.start, afresh.stands, afresh.opens)
+    if afresh.gone_on is not None:
+        assert (seat.gone_on.as_they_began, dict(seat.gone_on.away), dict(seat.gone_on.gone)) == (
+            afresh.gone_on.as_they_began, dict(afresh.gone_on.away), dict(afresh.gone_on.gone))
+
+
+def test_a_board_changed_some_other_way_does_not_turn_her_seat() -> None:
+    looks, learned, _names = _what_she_knows()
+    app = _at(OPENINGS[0], she_opens=True)
+    seat = _seated(app, looks, learned)
+    held, was = dict(seat.stands), (seat.her_seen_side, dict(seat.start), seat.opens)
+    app.position = from_fen(OPENINGS[1])
+    assert partway.turned_with_the_board(seat, held, looks.read(app.draw(), seat.lattice), learned.family()) is None
+    assert (seat.her_seen_side, seat.start, seat.opens) == was
+
+
+@pytest.mark.parametrize("fen", (THE_START, OPENINGS[0]))
+def test_she_plays_the_side_the_board_was_turned_to(monkeypatch, fen: str) -> None:
+    looks, learned, _names = _what_she_knows()
+    app = _at(fen, she_opens=True, leaves_it_going=True, keeps_early_moves=True)
+    seat, session = _seated(app, looks, learned), playing.BoardSession()
+    app.turns_round()
+    began = turned_round_from(learned.start, 8, 8)
+    came, sat_down_to, said = _played_on(monkeypatch, app, seat, learned, seconds=12.0, session=session,
+                                         they_wait_for=lambda: app.clicks > 1)
+    assert came["moves"] >= 1, (came["ended"], said[-4:])
+    assert _whose(app, sat_down_to)[0] == SECOND
+    assert came["learned"].start == began and came["learned"].first_was_hers is False
+
+
+def test_a_board_never_met_before_is_learned_the_way_round_it_was_turned_to(monkeypatch) -> None:
+    app = BoardApplication(CHESS, seed=3, leaves_it_going=True)
+    seat, session = playing.a_board_of_two_sides_at_its_start(app.draw()), playing.BoardSession()
+    began = turned_round_from(seat.start, 8, 8)
+    app.turns_round()
+    came, _sat_down_to, said = _played_on(monkeypatch, app, seat, None, seconds=8.0, session=session)
+    assert session.game.learned.start == began and session.game.first_is_hers is False, (came["ended"], said[-4:])
 
 
 # Whose game it is to take up.

@@ -31,18 +31,27 @@ class Settled:
     #: The request the turn belongs to, where it belongs to one.
     request: Request | None = None
     #: ``new``, ``on_with`` (taken up again), ``told_more`` (under way, and given more), ``how_it_stands``, ``hers_goes_on``
-    #: (work of her own she stopped for them, and nothing they asked for), ``ambiguous``, or ``nothing``.
+    #: (work of her own she stopped for them, and nothing they asked for), ``theirs_goes_on`` (what somebody else began, in a
+    #: program on this machine), ``ambiguous``, or ``nothing``.
     what: str = "nothing"
 
 
 def settle(asked: Asked, ledger: RequestsOfHer, *, conversation: str, before: Sequence[str] = (),
-           hers_stopped_at: float = 0.0, about: Sequence[Request] = (), left: frozenset[str] = frozenset()) -> Settled:
+           hers_stopped_at: float = 0.0, about: Sequence[Request] = (), left: frozenset[str] = frozenset(),
+           in_a_program_here: bool = False) -> Settled:
     """The turn's reading, settled against what she has been asked in this conversation. ``before`` is the words of the
     person's turns just before it, which is how a turn that adds to what was just asked is told from a new request.
     ``hers_stopped_at`` is when work of her own last stopped for the person and has not gone on since (wall clock), or
     nought. ``about`` is the work her records say the turn is about: named in it by its name, or what the exchange it
     follows on from was about (core/understanding/work_awareness.py), of this conversation or her own. ``left`` is the ids of
-    the conversation's work it has left for something else since (``left_since``).
+    the conversation's work it has left for something else since (``left_since``). ``in_a_program_here`` is whether the
+    person's own words put what is to go on in a program on this machine.
+
+    Work need not be hers to be gone on with. A letter half written, a form half filled in or a game set up from a position
+    was begun by somebody else and stands in a program here: going on with it is something to do on this machine, and what
+    is there says how far it has gone. LIVE 18 December 2026 "I've set up a position against Stockfish in En Croissant.
+    Can you play the game from there?" was read as going on (0.79), nothing of hers was there to go on with, and the
+    request was answered as talk.
 
     Going on means the work that stopped last. LIVE 3 December 2026 Bryan touched the mouse in a game she was playing, she
     stopped, and his "continue" took up a request for a films app four days old that still stood as being worked on: her
@@ -58,6 +67,8 @@ def settle(asked: Asked, ledger: RequestsOfHer, *, conversation: str, before: Se
     # is no work the conversation has since left for something else.
     may_be = named or held
     latest = may_be[-1] if may_be else None
+    if asked.effect == "resume" and in_a_program_here and not named:
+        return Settled(replace(asked, effect="on_machine", request_id=""), None, "theirs_goes_on")
     if (asked.effect == "resume" and not named and latest is not None
             and latest.stands == SET_ASIDE and not (latest.tries or latest.made)
             and hers_stopped_at <= _touched(latest)):

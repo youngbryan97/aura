@@ -12,7 +12,7 @@ import pytest
 
 from core.brain.llm import her_states_at_a_turn as states
 from core.runtime import what_this_turn_asks as held
-from core.runtime.what_this_turn_asks import Asked, asked_by, hold, licensed, this_turn
+from core.runtime.what_this_turn_asks import Asked, asked_by, hold, in_request_reading, licensed, this_turn
 from core.understanding import carrying_out, fitted_on_her_model, what_is_asked
 from core.understanding.effects import BY_NAME, EFFECTS
 from core.understanding.examples import Turn, attached, examples, transcript
@@ -560,6 +560,52 @@ def test_going_on_means_the_work_that_stopped_last(tmp_path):
     empty = RequestsOfHer(tmp_path / "empty.json")
     settled = settle(asked, empty, conversation="c", hers_stopped_at=time.time())
     assert settled.what == "hers_goes_on" and settled.asked.effect == "resume"
+
+
+def test_what_somebody_else_began_in_a_program_here_is_gone_on_with_there(tmp_path):
+    """LIVE 18 December 2026: "I've set up a position against Stockfish in En Croissant. Can you play the game from there?"
+    was read as going on (0.79); nothing of hers was there to go on with, and it was answered as talk."""
+    ledger = RequestsOfHer(tmp_path / "r.json")
+    said = "There's a letter open in TextEdit. Can you carry on from there?"
+    for decision in ("act", "ask_first"):
+        asked = Asked(said=said, effect="resume", decision=decision, by_effect=_p(resume=0.79, talk=0.02, program=0.19))
+        settled = settle(asked, ledger, conversation="c", in_a_program_here=True)
+        assert (settled.what, settled.request, settled.asked.effect, settled.asked.decision) == (
+            "theirs_goes_on", None, "on_machine", decision)
+    # An unfinished request of the conversation that the turn does not name is not what it goes on with.
+    asked = Asked(said=said, effect="resume", decision="act", by_effect=_p(resume=0.79, talk=0.02, program=0.19))
+    request = ledger.asked("Make a tide clock.", effect="program", conversation="c")
+    request.stands = UNMET
+    assert settle(asked, ledger, conversation="c", in_a_program_here=True).request is None
+    # One it names is, and so is one where no program here is named.
+    assert settle(asked, ledger, conversation="c", about=[request], in_a_program_here=True).request is request
+    assert settle(asked, ledger, conversation="c").request is request
+    # And what was read as asking for nothing asks for nothing.
+    talk = Asked(said=said, effect="talk", decision="talk", by_effect=_p(resume=0.2, talk=0.8))
+    assert settle(talk, ledger, conversation="c", in_a_program_here=True).asked.decision == "talk"
+
+
+@pytest.mark.parametrize(("effect", "waits_on_an_answer", "goes"), (
+    ("resume", False, True), ("resume", True, False), ("talk", False, False)))
+def test_going_on_in_a_program_here_goes_to_the_screen(monkeypatch, tmp_path, effect, waits_on_an_answer, goes):
+    from core.epistemics import where_a_request_is_done
+    from core.runtime.desktop_objective_intent import looks_like_desktop_objective
+    from core.state.stopping_and_starting_again import AnInterruption, WhyItStopped
+    from interface.routes import chat_carrying_out as chat
+    from interface.routes import chat_desktop_objective as desktop
+
+    monkeypatch.setattr(where_a_request_is_done, "program_it_names",
+                        lambda said, *_names: "Paper Desk" if "Paper Desk" in said else "")
+    waiting = AnInterruption(desktop.WAITS_ON_THEM + "fill in the form", WhyItStopped.SOMEONE_CAME, at=1.0) if (
+        waits_on_an_answer) else None
+    monkeypatch.setattr(desktop, "_desktop_question_waiting", lambda: waiting)
+    monkeypatch.setattr(chat, "get_requests_of_her", lambda: RequestsOfHer(tmp_path / "r.json"))
+    monkeypatch.setattr(chat, "_hers_stopped_at", lambda: 1.0 if waits_on_an_answer else 0.0)
+    said = "I've begun a letter in Paper Desk. Can you go on from there?"
+    with in_request_reading():
+        hold(_read(said, effect, "act" if effect == "resume" else "talk"))
+        assert not asyncio.run(chat.take_up_what_is_asked(said, session_id="c", typed=said))
+        assert looks_like_desktop_objective(said) is goes
 
 
 def test_a_turn_that_likeliest_asks_for_nothing_takes_up_no_work(tmp_path):

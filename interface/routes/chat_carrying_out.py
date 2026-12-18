@@ -346,7 +346,9 @@ async def _take_up(
     before = [str(exchange.get("user") or "")] if exchange else []
     about, left = await _what_it_is_about(said, session_id, exchange)
     stopped_at = await asyncio.to_thread(_hers_stopped_at)
-    settled = settle(asked, ledger, conversation=session_id, before=before, hers_stopped_at=stopped_at, about=about, left=left)
+    elsewhere = asked.effect == "resume" and asked.decision != "talk" and await asyncio.to_thread(_stands_in_a_program_here, reading)
+    settled = settle(asked, ledger, conversation=session_id, before=before, hers_stopped_at=stopped_at, about=about, left=left,
+                     in_a_program_here=elsewhere)
     asked = settled.asked
     hold(asked)
     if settled.what == "ambiguous":
@@ -461,6 +463,16 @@ def _hers_stopped_at() -> float:
     board = latest_resumable(WhyItStopped.SOMEONE_CAME) if the_owner_is_speaking() else None
     stopped = (board, _desktop_question_waiting())
     return max((one.at for one in stopped if one is not None), default=0.0)
+
+
+def _stands_in_a_program_here(said: str) -> bool:
+    """Whether what ``said`` asks to go on with is put by it in a program on this machine, read by meaning
+    (core/epistemics/where_a_request_is_done.py). Not while she waits on an answer to a question of her own about work at
+    the screen: what is said then is most likely that answer, and may name a program."""
+    from core.epistemics.where_a_request_is_done import program_it_names
+    from interface.routes.chat_desktop_objective import _desktop_question_waiting
+
+    return _desktop_question_waiting() is None and bool(program_it_names(said))
 
 
 def _what_is_met(request: Request) -> str:

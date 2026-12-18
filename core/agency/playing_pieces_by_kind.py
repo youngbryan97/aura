@@ -1456,16 +1456,30 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                      instance=instance)
         tell("Two sides facing each other on a board. I'll take the side nearest me, find out how the pieces move by "
              "picking them up and watching, and search my moves.")
+        from core.agency.sitting_down_partway import turned_with_the_board
+
         # Who goes first: the other side, if it moves while she waits.
         waited = monotonic_time()
         while monotonic_time() - waited < WAITS_FOR_THE_FIRST_MOVE_S:
             now = await _seen_still(seat, look, within_s=2.0)
-            if now is not None and not _agrees(seat.as_rules(now[1]), game.believed.cells) and moves_seen(
-                    Position(cells=game.believed.cells, turn=SECOND, unmoved=game.believed.unmoved),
-                    seat.as_rules(now[1]), SECOND, game.learned.family()):
-                game.believed = Position(cells=game.believed.cells, turn=SECOND, unmoved=game.believed.unmoved)
-                game.first_is_hers = False
-                break
+            if now is not None and not _agrees(seat.as_rules(now[1]), game.believed.cells):
+                if moves_seen(Position(cells=game.believed.cells, turn=SECOND, unmoved=game.believed.unmoved),
+                              seat.as_rules(now[1]), SECOND, game.learned.family()):
+                    game.believed = Position(cells=game.believed.cells, turn=SECOND, unmoved=game.believed.unmoved)
+                    game.first_is_hers = False
+                    break
+                turned = turned_with_the_board(seat, game.believed.cells, now[1], game.learned.family())
+                if turned is not None:
+                    start = dict(seat.start) or turned
+                    if learned is None:
+                        game.learned = HowThePiecesMove.from_the_start(seat.rows, seat.columns, start)
+                    else:
+                        game.learned.start = dict(start)
+                    game.believed = Position(cells=turned, turn=FIRST,
+                                             unmoved=frozenset(turned) if seat.gone_on is None else seat.gone_on.as_they_began)
+                    # Whoever goes first does so on the board as it now faces her: the wait for that begins here.
+                    waited = monotonic_time()
+                    continue
             await asyncio.sleep(0.3)
         if not await _whose_move_as_she_sits_down(seat, look, click, game, tell):
             return {"ended": "not taking moves", "moves": 0, "theirs": 0, "learned": game.learned}

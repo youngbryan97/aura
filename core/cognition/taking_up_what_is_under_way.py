@@ -44,6 +44,12 @@ class UnderWay:
     def at_its_beginning(self) -> bool:
         return not any(self.away.values()) and not any(self.gone.values())
 
+    def seen_otherwise(self, place: Callable[[Hashable], Hashable], side: Callable[[Any], Any]) -> UnderWay:
+        """The same, from where each place and each side goes by another name, as ``place`` and ``side`` give them."""
+        return UnderWay(self.began_as, frozenset(map(place, self.as_they_began)),
+                        {side(whose): n for whose, n in self.away.items()},
+                        {side(whose): n for whose, n in self.gone.items()})
+
     def only_one_has_moved(self, side: Any) -> bool:
         """Whether all that has happened is one thing of ``side``'s having moved."""
         return (self.away.get(side, 0) == 1 and not any(self.gone.values())
