@@ -559,14 +559,16 @@ def test_a_name_used_before_it_has_a_value_is_told_and_breaks_nothing(tmp_path):
     assert [r.name for r in trial.failing()] == ["it can be read"] and "before initialization" in trial.failing()[0].why
 
 
-def test_code_that_cannot_be_read_or_does_not_end_is_told_as_that(tmp_path, monkeypatch):
+def test_code_read_failure_and_an_unmeasured_trial_timeout_are_distinct(tmp_path, monkeypatch):
     trial = _tried(page_of(_design(), "({ initial( { return {}; } })", tests=""), tmp_path)
     assert not trial.generic[0].ok
     from core.making import trying
 
     monkeypatch.setattr(trying, "TRIAL_S", 2.0)
     trial = _tried(page_of(_design(), GOOD.replace("s.t += e.dt;", "while (true) {}"), tests=""), tmp_path)
-    assert "without end" in trial.failing()[0].why
+    [timeout] = trial.failing()
+    assert timeout.name == "it comes to an end" and timeout.measured is False
+    assert "no trial result within 2 seconds" in timeout.why
 
 
 APP = '''({
@@ -953,7 +955,8 @@ def test_what_looks_unfinished_is_measured_and_mended_where_that_leaves_less_of_
     with unittest.mock.patch.object(maker._Maker, "_unfinished", unfinished):
         made = _make(tmp_path, _Model([tests, f"```js\n{rules}\n```", f"```js\n{looks}\n```", "Apart.\n```js\n({ view(s, ui) { return ui.column(ui.title(\"Loaves\"), "
                                        "ui.row(ui.input(\"Loaf\", \"name\", s.name), ui.button(\"Add\", \"add\")), ui.list(s.items, (i, n) => ui.row(ui.text(i.name), "
-                                       "ui.button(\"Remove \" + i.name, \"remove\", n)))); } })\n```"], design))
+                                       "ui.button(\"Remove \" + i.name, \"remove\", n)))); } })\n```"], design),
+                     request="Make an app for adding and removing loaves.")
     assert made is not None and made.trial.failing() == [] and "canvas" not in made.parts.functions["view"]
 
 
@@ -1096,8 +1099,8 @@ def unsearched(monkeypatch):
     monkeypatch.setattr(maker, "search", search)
 
 
-def _make(tmp_path, model: _Model, work: Work | None = None):
-    return _in_a_browser(lambda browser: maker.make("I want to catch the moths", ask=model.ask, write=model.write,
+def _make(tmp_path, model: _Model, work: Work | None = None, *, request: str = "Make a game where I catch the moths."):
+    return _in_a_browser(lambda browser: maker.make(request, ask=model.ask, write=model.write,
                                                     work=work or Work("w", "moths"), where=tmp_path, browser=browser))
 
 
@@ -1111,7 +1114,7 @@ def test_it_is_tested_before_it_is_written_and_kept_whole(tmp_path):
     assert made is not None and made.working() and made.trial.failing() == []
     assert made.path.is_file() and "Frame.open(PROGRAM)" in made.path.read_text()
     design, parts, asked = maker.parts_of(made.folder)
-    assert design.name == "Moth Lamp" and "update" in parts.functions and asked == "I want to catch the moths"
+    assert design.name == "Moth Lamp" and "update" in parts.functions and asked == "Make a game where I catch the moths."
     told = [row["what"] for row in work.seen()["happened"]]
     assert told.index("design") < told.index("code") < told.index("tried")
     assert any(row["what"] == "says" and "move the hand" in row["words"] for row in work.seen()["happened"])
@@ -1120,7 +1123,7 @@ def test_it_is_tested_before_it_is_written_and_kept_whole(tmp_path):
 def test_what_she_said_in_chat_as_she_began_is_kept_out_of_the_design(tmp_path):
     """2931800e1 (3 December 2026) kept what she says in chat out of the work it is about: the design is made from what was asked."""
     model = _Model([])
-    made = maker._Maker("I want to catch the moths", ask=model.ask, write=model.write, work=Work("w", "x"), folder=tmp_path, browser=None)
+    made = maker._Maker("Make a game where I catch the moths.", ask=model.ask, write=model.write, work=Work("w", "x"), folder=tmp_path, browser=None)
     asyncio.run(made.designed())
     assert model.asked and not any("You have told them" in prompt for prompt in model.asked)
     assert "told" not in maker.make.__code__.co_varnames[: maker.make.__code__.co_kwonlyargcount + maker.make.__code__.co_argcount]
@@ -1217,7 +1220,7 @@ def test_what_breaks_off_leaves_the_program_as_it_stood(tmp_path, unsearched):
         return await real(prompt, n, **how)
 
     model.write = write
-    made = _in_a_browser(lambda browser: maker.make("I want to catch the moths", ask=model.ask, write=model.write, work=work,
+    made = _in_a_browser(lambda browser: maker.make("Make a game where I catch the moths.", ask=model.ask, write=model.write, work=work,
                                                     where=tmp_path, browser=browser, when_kept=kept.append))
     assert made is not None and made.working() and made.trial.failing() and set(kept) == {made.path}
     assert any(row["what"] == "trouble" and "her model went away" in row["why"] for row in work.seen()["happened"])
@@ -1422,6 +1425,48 @@ def test_words_said_to_a_work_reach_it_or_take_the_request_up_again(tmp_path, mo
     assert asyncio.run(chat.said_to_work(request.id, "and slower")) == "taken up again"
     assert begun == ["program_changed"] and request.added == ["make it green", "and slower"]
     work.finished("done")
+
+
+def test_work_waiting_for_a_program_type_resumes_only_with_an_explicit_choice(tmp_path, monkeypatch):
+    from core.making.which_kind import PROGRAM_TYPE, program_type_answer, program_type_question
+    from core.understanding import carrying_out
+    from interface.routes import chat_carrying_out as chat
+
+    ledger, request = _request(tmp_path, "Help me keep track of my books.")
+    question = request.ask(program_type_question(preview=False), about=PROGRAM_TYPE)
+    monkeypatch.setattr(chat, "get_requests_of_her", lambda: ledger)
+    monkeypatch.setattr(carrying_out, "is_under_way", lambda _: False)
+    begun = []
+    monkeypatch.setattr(carrying_out, "begin", lambda item, **_: begun.append(item.whole) or True)
+    assert asyncio.run(chat.said_to_work(request.id, "Maybe one with a blue cover.")) == "program_type_required"
+    assert asyncio.run(chat.gone_on_with(request.id)) == question.words
+    assert request.waits_on() is question and not begun
+    assert asyncio.run(chat.said_to_work(request.id, "An app.")) == "taken up again"
+    assert question.answer == "An app." and request.waits_on() is None
+    assert begun[0].endswith("An app.") and program_type_answer(question.answer, preview=False) == "app"
+    get_workbench().get(request.id).finished("done")
+
+
+def test_a_program_type_question_survives_a_workbench_reconstruction(tmp_path):
+    from core.making.which_kind import PROGRAM_TYPE, program_type_question
+    from core.understanding.carrying_out import CameTo, carry_out
+    from core.understanding.requests_of_her import ASKED, RequestsOfHer
+    from interface.routes.work import _from_project, _work_progress
+
+    ledger, request = _request(tmp_path, "Make a game or an app for sorting seeds.")
+    words = program_type_question(preview=False)
+
+    async def carrier(item, _tell):
+        item.ask(words, about=PROGRAM_TYPE)
+        return CameTo(how="established the unresolved type", again=False, waiting_for_answer=True)
+
+    asyncio.run(carry_out(request, carrier, tell=lambda _: None, ledger=ledger))
+    restored = RequestsOfHer(tmp_path / "r.json").get(request.id)
+    assert restored is not None and restored.stands == ASKED
+    view = _from_project(restored).seen()
+    _work_progress(view, restored)
+    assert view["waiting_for_answer"] == {"about": PROGRAM_TYPE, "words": words}
+    assert any(event["what"] == "asks" and event["about"] == PROGRAM_TYPE for event in view["happened"])
 
 
 def test_she_can_say_how_a_work_goes_from_the_work(tmp_path, monkeypatch):

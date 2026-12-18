@@ -1,6 +1,4 @@
-"""What kind of program is asked for, a game, an app, a site or a tool, is asked of her whole mind before it is designed
-(core/making/which_kind.py), and her model designs it as that kind. Where her mind chooses none, the kind her model writes
-stands, and that gap is open.
+"""A design can only be made within the program type established by Aura's runtime.
 
 LIVE 28 November 2026 "a little app for keeping track of the books I am reading" was designed as a command-line tool, twice:
 the kind was one field of the design her model wrote. Bryan, 5 December 2026: "F25 on any model decision".
@@ -34,6 +32,14 @@ def _read_as(monkeypatch, *kinds: str | None, kept: bool = False) -> None:
 def test_the_kind_that_alone_follows_is_her_minds_choice(nothing_kept, monkeypatch):
     _read_as(monkeypatch, "app")
     assert asyncio.run(which_kind.which_kind("a little app for my books")).chosen == "app"
+
+
+def test_a_directly_named_artifact_type_wins_over_other_readings(nothing_kept, monkeypatch):
+    _read_as(monkeypatch, "tool")
+    assert asyncio.run(which_kind.which_kind("Build a game where I catch the moths.")).chosen == "game"
+    assert not which_kind.requested_program_types("I wonder what a game like that would take.")
+    assert not which_kind.requested_program_types('The phrase "Build a game." is an example.')
+    assert asyncio.run(which_kind.which_kind("Build an app or a game.")).chosen is None
 
 
 @pytest.mark.parametrize("kinds", [("app", "tool"), (), (None,)])
@@ -78,10 +84,13 @@ def test_a_design_of_the_kind_chosen_is_of_no_other():
     assert shape.model_validate({"name": "Books", "kind": "app", "about": "Books read."}).kind == "app"
     with pytest.raises(ValidationError):
         shape.model_validate({"name": "Books", "kind": "tool", "about": "Books read."})
-    assert which_kind.designed_as(None) is Design
+    with pytest.raises(ValueError, match="known program kind"):
+        which_kind.designed_as("unknown")
 
 
-def _designed(tmp_path, monkeypatch, writes: str):
+def _designed(tmp_path, monkeypatch, writes: str, *, before: Design | None = None,
+              request: str = "Could you make me a little app for keeping track of the books I am reading?",
+              confirmed_kind: str | None = None):
     """Designed by a stand-in for her model that writes a design of kind ``writes`` wherever its shape lets it, and of the kind
     its shape holds it to where it does not; what it was told and the shapes it was asked in."""
     asked: list[tuple[str, type]] = []
@@ -101,25 +110,40 @@ def _designed(tmp_path, monkeypatch, writes: str):
         return ""
 
     monkeypatch.setattr(maker._Maker, "_what_her_sources_say", nothing)
-    made = maker._Maker("Could you make me a little app for keeping track of the books I am reading?", ask=ask, write=None,
+    made = maker._Maker(request, ask=ask, write=None,
                         work=Work("w", "books"), folder=tmp_path, browser=None)
-    return asyncio.run(made.designed()), asked
+    made.confirmed_kind = confirmed_kind
+    return asyncio.run(made.designed(before)), asked, made.work
 
 
 def test_her_model_designs_it_as_the_kind_her_mind_chose(nothing_kept, tmp_path, monkeypatch):
     _read_as(monkeypatch, "app")
-    got, asked = _designed(tmp_path, monkeypatch, writes="tool")
+    got, asked, _ = _designed(tmp_path, monkeypatch, writes="tool")
     told, shape = next((p, s) for p, s in asked if s is not Asked)
     assert got.kind == "app" and type(got) is Design
     assert "What kind of program it is, decided before it is designed: an app." in told
     assert shape is which_kind.designed_as("app")
 
 
-def test_where_her_mind_chose_none_the_kind_her_model_writes_stands(nothing_kept, tmp_path, monkeypatch):
+def test_an_unresolved_program_type_waits_before_design(nothing_kept, tmp_path, monkeypatch):
     _read_as(monkeypatch, None)
-    got, asked = _designed(tmp_path, monkeypatch, writes="tool")
-    told, shape = next((p, s) for p, s in asked if s is not Asked)
-    assert got.kind == "tool" and shape is Design and "decided before it is designed" not in told
+    got, asked, work = _designed(tmp_path, monkeypatch, writes="tool", request="Help me keep track of my books.")
+    assert got is None and asked == []
+    assert any(row["what"] == "asks" and "command-line tool" in row["words"] for row in work.seen()["happened"])
+
+
+def test_a_revision_keeps_its_existing_program_type(nothing_kept, tmp_path, monkeypatch):
+    _read_as(monkeypatch, None)
+    before = Design(name="Books", kind="app", about="Books read.")
+    got, asked, _ = _designed(tmp_path, monkeypatch, writes="tool", before=before)
+    assert got.kind == "app"
+    assert which_kind.designed_as("app") in [shape for _, shape in asked]
+
+
+def test_the_confirmed_program_type_resolves_an_earlier_choice(nothing_kept, tmp_path, monkeypatch):
+    _read_as(monkeypatch, "tool")
+    got, _, _ = _designed(tmp_path, monkeypatch, writes="tool", request="Build an app or a game.", confirmed_kind="app")
+    assert got.kind == "app"
 
 
 def test_the_kit_is_chosen_among_those_of_the_kind_her_mind_chose(nothing_kept, monkeypatch):

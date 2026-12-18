@@ -76,6 +76,7 @@ class CameTo:
     #: Seconds offered by the admission controller, or zero when it gave no retry time.
     retry_after_s: float | None = None
     deferred_capacity: dict[str, Any] | None = None
+    waiting_for_answer: bool = False
 
 
 Tell = Callable[[str], Any]
@@ -231,6 +232,9 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
                     len(request.parts) - len(missing), len(request.parts), f" {came.came_to}" if came.came_to else "")
         request.deferred_until = None
         request.deferred_capacity = came.deferred_capacity
+        if came.waiting_for_answer and request.waits_on() is not None:
+            await ledger.changed(request, stands=ASKED, now="")
+            return request
         if came.retry_after_s is not None:
             request.deferred_until = time.time() + came.retry_after_s if came.retry_after_s > 0 else 0.0
             request.exhausted_basis = ""
@@ -316,11 +320,12 @@ def _title(request: Request) -> str:
     return words if len(words) <= 70 else words[:70].rsplit(" ", 1)[0] + " …"
 
 
-def _asked_of_them(request: Request, words: str, goes_with: str, asks: Callable[[Request, Any], Awaitable[None]] | None) -> None:
+def _asked_of_them(request: Request, words: str, goes_with: str, asks: Callable[[Request, Any], Awaitable[None]] | None,
+                   *, about: str = "which") -> None:
     """Something she asks of a request while she works on it: held with it, and taken to them."""
     from core.utils.task_tracker import get_task_tracker
 
-    ask = request.ask(words, goes_with=goes_with)
+    ask = request.ask(words, goes_with=goes_with, about=about)
     if asks is not None:
         get_task_tracker().create_task(asks(request, ask), name=f"request.asks.{request.id}")
 
@@ -496,7 +501,7 @@ def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[N
         return False
 
     bench = get_workbench().begin(request.id, _title(request), request.effect)
-    bench.when_asked = lambda words, goes_with: _asked_of_them(request, words, goes_with, asks)
+    bench.when_asked = lambda words, goes_with, **given: _asked_of_them(request, words, goes_with, asks, **given)
     reply = asyncio.get_running_loop().create_future() if wait_for_reply else None
     if reply is not None:
         _REPLY[request.id] = reply

@@ -150,3 +150,16 @@ async def test_a_classified_desktop_effect_still_needs_a_native_desktop_objectiv
         assert await chat.read_what_this_turn_asks(SAID, session_id="s") is None
         assert len(admitted) == 1 and "Hunger Games" not in admitted[0]
         assert turn.licensed(SAID, "on_machine") is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("said", ["Build an app for museum shifts.", "Make a game or a site for the club."])
+async def test_a_direct_creation_establishes_work_without_the_model_reader(monkeypatch, said):
+    from interface.routes import chat_what_is_asked as chat
+
+    monkeypatch.setattr(chat, "her_client", lambda: pytest.fail("native creation reached the model's request reading"))
+    with turn.in_request_reading():
+        reading = await chat.read_what_this_turn_asks(said, session_id="s")
+        assert reading is not None and reading.effect == "program" and reading.acts
+        assert turn.licensed(said, "program") is True
+        assert turn.licensed(said, "on_machine", "sent") is False

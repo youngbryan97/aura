@@ -242,6 +242,7 @@ class _Maker:
 
         self.asked, self.work, self.folder, self.browser = asked, work, folder, browser
         self.preview_only = isinstance(browser, ExperimentBrowser)
+        self.confirmed_kind: str | None = None
         self.ask, self.write = _waiting_for_her_model(ask, work), _waiting_for_her_model(write, work)
         self.design: Design | None = None
         self.parts = Parts()
@@ -341,12 +342,14 @@ class _Maker:
                        "Designing it again, so that what the player does decides how it goes" if played else "Working what you said into the design")
         # What kind of program it is is asked of her whole mind before it is designed (core/making/which_kind.py), and her model
         # designs it as that kind. LIVE 28 November 2026 an app to keep track of books was designed as a command-line tool, twice.
-        # Where her mind chooses none, the kind her model writes stands: that gap is open.
-        from core.making.which_kind import KINDS, designed_as, which_kind
+        from core.making.which_kind import KINDS, PROGRAM_TYPE, designed_as, program_type_question, which_kind
 
-        kind: str | None = None
-        if before is None:
+        kind = before.kind if before is not None else self.confirmed_kind
+        if kind is None:
             kind = (await which_kind(self.asked, options=tuple(k for k in KINDS if not (self.preview_only and k == "tool")))).chosen
+        if kind is None or kind not in KINDS or self.preview_only and kind == "tool":
+            self.work.asks(program_type_question(preview=self.preview_only), about=PROGRAM_TYPE)
+            return None
         if kind in {"app", "game"} and self.paints is not None and self.readying is None:
             # Every app and game has an icon: her painter is made ready while it is designed (pictures.ready).
             self.readying = asyncio.create_task(self._painter_ready())
@@ -378,8 +381,8 @@ class _Maker:
             got = await self.ask(told + (f"\nA design of it was wrong: {'; '.join(wrong)}.\n" if wrong else "")
                                  + "\nDesign it, so that everything they asked for is a rule, and so is what anybody would expect of "
                                    "a finished program of its kind.", designed_as(kind), DESIGN_TOKENS)
-            if not isinstance(got, Design):
-                wrong = ["it was not a whole design"]
+            if not isinstance(got, Design) or got.kind != kind:
+                wrong = ["it did not supply a complete design of the requested type"]
                 continue
             if type(got) is not Design:
                 got = Design.model_validate(got.model_dump())
@@ -3411,12 +3414,14 @@ def maker_again(maker: _Maker) -> Callable[[], Awaitable[None]]:
 
 
 async def make(asked: str, *, ask: Asks, write: Writes, work: Work, where: Path, browser: Any,
-               when_kept: Callable[[Path], None] | None = None, paints: Any = None, eyes: Any = None, thinking: dict[str, Any] | None = None) -> Made | None:
+               when_kept: Callable[[Path], None] | None = None, paints: Any = None, eyes: Any = None,
+               thinking: dict[str, Any] | None = None, confirmed_kind: str | None = None) -> Made | None:
     """Make what was asked for, in a folder of its own under ``where``; None where no design of it could be had.
     ``when_kept`` receives the path after each retained checkpoint. ``eyes`` are hers, to look at what she made with
     (core/making/her_view.py); without them she does not."""
     maker = _Maker(asked, ask=ask, write=write, work=work, folder=where, browser=browser)
     maker.when_kept, maker.paints, maker.eyes, maker.thinking = when_kept, paints, eyes, thinking or {}
+    maker.confirmed_kind = confirmed_kind
 
     async def first() -> None:
         if await maker.designed() is None:

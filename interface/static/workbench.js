@@ -115,7 +115,7 @@
     return now + part('Finding out', finding) + ownPriorities(h.priorities || {}) + part('Reflections', thought) + part('What she did', did) + part('What she expects of each', kinds ? `<table class="wb-learned">${kinds}</table>${better}` : '');
   }
   const STATE = { going: 'Working', held: 'Held', done: 'Done', stopped: 'Stopped' };
-  const PROGRESS = { met: 'Verified', partly: 'Partially complete', unmet: 'Incomplete', deferred: 'Deferred' };
+  const PROGRESS = { met: 'Verified', partly: 'Partially complete', unmet: 'Incomplete', deferred: 'Deferred', asked: 'Waiting for your answer' };
   const stateOf = (w) => (w.state === 'done' && PROGRESS[w.progress]) || STATE[w.state] || w.state;
   // A work is named by what it makes once that has a name, and by what was asked until then.
   const nameOf = (w) => (w && (w.name || w.title)) || '';
@@ -292,7 +292,38 @@
       consulted(h) { const said = h.said || [], by = (k) => said.filter((x) => x.source === k).length, link = (w) => { const m = /<(https?:[^>]+)>/.exec(w || ''); return m ? `${esc(w.replace(m[0], ''))}<a href="${esc(m[1])}" target="_blank" rel="noopener noreferrer">${esc(site(m[1]))}</a>` : esc(w); };
         into().appendChild(card('search', 'What her sources say', [by('library') ? `${by('library')} from her library` : '', by('web') ? `${by('web')} from the web` : '', by('her model') ? 'her own model' : ''].filter(Boolean).join(' · '), () => (h.asked || []).map((q) => `<p><b>${esc(q)}</b></p><ul class="wb-plain">${said.filter((x) => x.question === q).map((x) => `<li><span class="wb-why">${esc(x.source)}, ${link(x.where)}</span><div>${esc(x.text)}</div></li>`).join('')}</ul>`).join('') + said.filter((x) => x.source === 'her model').map((x) => `<p><b>Her own model would advise</b></p><div class="wb-says">${prose(x.text)}</div>`).join(''))); },
       painted(h) { const c = el('figure', 'wb-painted'); c.innerHTML = `<img alt="${esc(h.shows || h.name)}" src="/api/work/${chosen}/picture/${encodeURIComponent(h.name)}"><figcaption>${esc(h.name)}${h.shows ? `<div class="wb-why">${esc(h.shows)}</div>` : ''}</figcaption>`; let strip = into().lastElementChild; if (!strip || !strip.classList.contains('wb-strip')) { strip = el('div', 'wb-strip'); into().appendChild(strip); } strip.appendChild(c); },
-      asks(h) { asking.push(h.words); const c = el('div', 'wb-ask'); c.innerHTML = `<div class="wb-ask-q">${icon('asks')}<div>${prose(h.words)}${h.goes_with ? `<div class="wb-why">Until you say, she goes on with ${esc(h.goes_with)}.</div>` : ''}</div></div><form><input aria-label="Your answer" placeholder="Answer her"><button>Answer</button></form>`; c.querySelector('form').onsubmit = async (e) => { e.preventDefault(); const words = c.querySelector('input').value.trim(); if (!words) return; c.classList.add('answered'); c.querySelector('form').remove(); await post(`/api/work/${chosen}/say`, { words }); }; log.appendChild(c); group = null; },
+      asks(h) {
+        asking.push(h.words);
+        const c = el('div', 'wb-ask');
+        c.innerHTML = `<div class="wb-ask-q">${icon('asks')}<div>${prose(h.words)}${h.goes_with ? `<div class="wb-why">Until you say, she goes on with ${esc(h.goes_with)}.</div>` : ''}</div></div><form><input aria-label="Your answer" placeholder="Answer her"><button>Answer</button></form><div class="wb-why" role="status"></div>`;
+        const id = chosen, form = c.querySelector('form'), input = form.querySelector('input');
+        const button = form.querySelector('button'), status = c.querySelector('[role=status]');
+        form.onsubmit = async (e) => {
+          e.preventDefault();
+          const words = input.value.trim();
+          if (!words || button.disabled) return;
+          button.disabled = true;
+          status.textContent = '';
+          try {
+            const reply = await post(`/api/work/${id}/say`, { words });
+            if (!reply.ok) throw new Error('work answer was rejected');
+            const result = await reply.json();
+            if (result.what === 'program_type_required') {
+              status.textContent = 'Choose one of the listed program types.';
+              input.focus();
+              return;
+            }
+            c.classList.add('answered');
+            form.remove();
+          } catch (e) {
+            status.textContent = 'The answer could not be saved. Try again.';
+          } finally {
+            button.disabled = false;
+          }
+        };
+        log.appendChild(c);
+        group = null;
+      },
       kept() { kept++; program = null; drawTabs(); if (tab === 'preview' || tab === 'code') drawView(); },
       // Her own view of what she made: what she thinks of it, what works, what she would change; and, looked at again, whether she kept it.
       her_view(h) {
@@ -399,7 +430,10 @@
     function drawStatus() {
       const w = last, box = $('.wb-status'); if (!w) { box.textContent = ''; return; }
       const n = w.now || {}, now = Date.now() / 1000;
-      if (w.state === 'going' || w.state === 'held') {
+      if (w.waiting_for_answer) {
+        const html = '<span class="wb-doing">Waiting for your answer in Session.</span>';
+        if (box.__h !== html) { box.__h = html; box.innerHTML = html; }
+      } else if (w.state === 'going' || w.state === 'held') {
         const bits = []; if (w.began) bits.push(lasted(now - w.began)); if (n.tokens) bits.push(`${count(n.tokens)} tokens`); if (n.a_second) bits.push(`${n.a_second}/s`);
         const doing = w.state === 'held' ? 'Held' : n.reading ? `Reading what it has so far, ${Math.round((100 * n.reading[0]) / Math.max(1, n.reading[1]))}%` : w.stalled ? w.stalled[0].toUpperCase() + w.stalled.slice(1) : n.what || 'Working';
         const html = `${w.state === 'held' ? '' : '<span class="wb-spin"></span>'}<span class="wb-doing">${esc(doing)}</span><span class="wb-bits">${bits.join(' · ')}</span>`;

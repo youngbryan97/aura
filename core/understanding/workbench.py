@@ -118,11 +118,12 @@ class Work:
         self.happened("tried", title=what, good=good, of=len(results), results=results[:80], unchecked=unchecked)
         logger.info("%s: %s: %d of %d hold.", self.title, what, good, len(results))
 
-    def asks(self, words: str, goes_with: str = "") -> None:
+    def asks(self, words: str, goes_with: str = "", *, about: str = "which") -> None:
         """Something of it to be asked of whoever it is for, and what is gone on with until they say."""
-        self.happened("asks", words=" ".join(str(words).split())[:400], goes_with=" ".join(str(goes_with).split())[:300])
+        self.happened("asks", words=" ".join(str(words).split())[:400], goes_with=" ".join(str(goes_with).split())[:300],
+                      **({"about": about} if about != "which" else {}))
         if self.when_asked is not None:
-            self.when_asked(str(words), str(goes_with))
+            self.when_asked(str(words), str(goes_with), **({"about": about} if about != "which" else {}))
 
     def trouble(self, why: str) -> None:
         self.happened("trouble", why=str(why)[:1200])

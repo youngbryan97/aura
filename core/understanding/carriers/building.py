@@ -159,6 +159,7 @@ def _its_command(made: Any) -> Path:
 async def build(request: Request, tell: Tell) -> CameTo:
     """Make what the request describes, or go on with what is missing of it."""
     from core.making import maker
+    from core.making.which_kind import PROGRAM_TYPE, program_type_answer
     from core.making.pictures import by_her
 
     from contextlib import nullcontext
@@ -168,6 +169,7 @@ async def build(request: Request, tell: Tell) -> CameTo:
     from core.understanding.requests_of_her import HERSELF, get_requests_of_her
 
     experiment = project_root(request) if request.experiment else None
+    pending = request.waits_on()
     if request.conversation == HERSELF and experiment is None and not request.made.get("page"):
         return CameTo(how="checked project custody", came_to="Self-directed builds require an experiment workspace.")
     page = Path(str(request.made.get("page") or ""))
@@ -188,13 +190,20 @@ async def build(request: Request, tell: Tell) -> CameTo:
         paints, eyes = (None, None) if experiment is not None else (by_her, _her_eyes)
         with scope:
             if folder is None:
+                answered = next((ask for ask in reversed(request.asks) if ask.about == PROGRAM_TYPE), None)
+                kind = program_type_answer(answered.answer, preview=request.experiment) if answered is not None else None
                 made = await maker.make(request.whole, ask=_ask, write=_write, work=_this(request), where=experiment or _builds(), browser=browser,
-                                        when_kept=_keeps(request), paints=paints, eyes=eyes, thinking=_room_to_think())
+                                        when_kept=_keeps(request), paints=paints, eyes=eyes, thinking=_room_to_think(),
+                                        confirmed_kind=kind)
             elif request.added and not await asyncio.to_thread(_taken_in, folder, request.added[-1]):
                 made = await maker.change(folder, "\n".join(request.added), ask=_ask, write=_write, work=_this(request), browser=browser, paints=paints, eyes=eyes, thinking=_room_to_think())
             else:
                 made = await maker.mend(folder, ask=_ask, write=_write, work=_this(request), browser=browser, paints=paints, eyes=eyes, thinking=_room_to_think())
     if made is None:
+        if (question := request.waits_on()) is not None and question is not pending and question.about == PROGRAM_TYPE:
+            return CameTo(how="checked the design requirements", came_to="The design is waiting for a program type.",
+                          parts=[Part("the program type is specified", "unknown", "A clarification is open in Work.")],
+                          again=False, waiting_for_answer=True)
         return CameTo(how="read what was asked as a design", came_to="no design of it could be had",
                       parts=[Part("the program exists", "unmet", "no design of it came that held everything asked")])
     return await _as_it_came_out(request, made)

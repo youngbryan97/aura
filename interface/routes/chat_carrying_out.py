@@ -643,6 +643,13 @@ async def said_to_work(work_id: str, words: str) -> str:
         return "heard"
     if request.removed_at:
         return "no such request"
+    from core.making.which_kind import PROGRAM_TYPE, program_type_answer
+
+    if (question := request.waits_on()) is not None and question.about == PROGRAM_TYPE and request.effect == "program":
+        kind = program_type_answer(words, preview=request.experiment)
+        if kind is None:
+            return "program_type_required"
+        question.answer = words
     request.added.append(words)
     await ledger.keep()
     if request.removed_at:
@@ -665,6 +672,7 @@ async def gone_on_with(work_id: str) -> str:
     the program; LIVE 28 November 2026 "could you finish it, so that everything in it works" was a rule of two programs, and
     the check written for it failed in both."""
     from core.skills.screen_pursuit import _tell
+    from core.making.which_kind import PROGRAM_TYPE
     from core.understanding import carrying_out
 
     ledger = get_requests_of_her()
@@ -677,6 +685,8 @@ async def gone_on_with(work_id: str) -> str:
         return "held"
     if not request.can_resume_admission(explicit=True):
         return "waiting for the runtime"
+    if (question := request.waits_on()) is not None and question.about == PROGRAM_TYPE:
+        return question.words
     bench = get_workbench().begin(request.id, request.said, request.effect)
     bench.happened("said", words="Resume this work." if request.deferred_until is not None
                    else "Go on with it, until every check of it holds.")

@@ -1251,6 +1251,11 @@ subscriber and its execution service have been removed. The source tag
 describes who published the thought. Governed initiative and procedure
 paths carry their own requests and evidence for execution.
 
+Making keeps program type in the runtime's authority. A directed creation
+can name a type, and revisions carry their existing type. If the kind is
+unresolved, Work holds a typed clarification before design starts. The
+chosen type constrains the schema handed to the designer.
+
 Own-time inquiries consult the local library and memory before the web.
 The inquiry journal records both the readings awaiting a check and the
 result after checking, including when the available sources were

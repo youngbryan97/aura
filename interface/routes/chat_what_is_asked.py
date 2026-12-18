@@ -172,6 +172,7 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
     asked: Asked | None = None
     try:
         from core.language.what_she_is_asked_to_do import the_acts_asked_of_her
+        from core.making.which_kind import requested_program_types
         from core.understanding.examples import attached
         from core.understanding.fitted_on_her_model import share_transcript_observations
         from core.understanding.what_is_asked import get_what_is_asked
@@ -183,6 +184,10 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
                 if not acts:
                     not_read(said)
                     return None
+                if await asyncio.to_thread(requested_program_types, own_words, whole_request=True):
+                    reading = Asked(said, "program", "act", sure=1.0, asking=1.0)
+                    hold(reading)
+                    return reading
                 client = her_client()
                 if client is None:
                     not_read(said)

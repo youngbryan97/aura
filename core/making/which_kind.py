@@ -15,8 +15,7 @@ prefer real systems engineering". So the kind is asked of her whole mind, and wh
 Where one kind is spoken for more than any other, she says it is that kind; where none is, or two stand level, she says
 nothing.
 
-Where her mind chooses a kind, her model is asked for a design of that kind and of no other. Where it chooses none, the kind
-her model writes stands. That is the gap still open, and it is said in her log each time.
+The designer receives the chosen kind. An unresolved kind leaves the design open.
 
 Measured 6 December 2026, before anything was wired:
 - her own 26 requests, whose kinds are those her model gave them but for the books app it made a tool: it chose a kind for 14,
@@ -33,7 +32,7 @@ Her records reader was added the same morning, and measured on the same sets: he
 first 32, 23 chosen and 22 right; the second, 15 and 14 as before. On 24 more written before either reader was tried on
 them and run once, the entailment reader alone chose 9 and the two together 10, all right. It made no choice wrong that
 was right. What it costs is games and tools where it reads something kept ("picking up apples", "a list of URLs from a
-file"): 6 choices of the first three sets became none, and her model's kind stands there. Where it does no better: most
+file"): 6 choices of the first three sets became none. Those designs now remain open. Where it does no better: most
 apps are still not read as apps. Her records reader read 1 of the last 8 ("keep track of the board games I own and who I
 lent them to" is read as nothing kept), and none of the 6 of the set before. What came of a kind is not told back to her
 mind: nothing yet says whether the person wanted the kind that was made.
@@ -64,6 +63,29 @@ WANTS: dict[str, tuple[str, ...]] = {
 }
 _READER = "her entailment reader"
 _RECORDS = "her records reader"
+_NAMED_KIND = {"application": "app", "app": "app", "game": "game", "website": "site", "site": "site",
+               "script": "tool", "tool": "tool"}
+_CREATION = frozenset({"make", "build", "create", "write", "design", "develop", "implement", "produce"})
+PROGRAM_TYPE = "program_type"
+
+
+def program_type_question(*, preview: bool) -> str:
+    choices = "an app, a game, or a site" if preview else "an app, a game, a site, or a command-line tool"
+    return f"Which should I make here: {choices}?"
+
+
+def program_type_answer(words: str, *, preview: bool) -> str | None:
+    answer = " ".join(words.casefold().rstrip(".!? ").split()).removeprefix("an ").removeprefix("a ")
+    kind = "tool" if answer == "command-line tool" else _NAMED_KIND.get(answer)
+    return kind if kind != "tool" or not preview else None
+
+
+def requested_program_types(said: str, *, whole_request: bool = False) -> frozenset[str]:
+    """Read the program types named as objects of directed creation."""
+    from core.language.what_she_is_asked_to_do import named_direct_results
+
+    results = named_direct_results(said, _CREATION, only_one_act=whole_request)
+    return frozenset(_NAMED_KIND[name] for name in results & _NAMED_KIND.keys())
 
 
 def follows(asked: str) -> dict[str, bool] | None:
@@ -92,6 +114,19 @@ def keeps_things(asked: str) -> bool | None:
 
 
 def _register() -> None:
+    @answers("a program type named in the request", kinds=(WHICH_KIND,), rests_on=("directed creation and its named result",))
+    def _as_named(asked: Asked) -> Answer | None:
+        kinds = requested_program_types(str(asked.situation.get("asked") or ""))
+        if not kinds:
+            return None
+        if len(kinds) != 1 or not kinds <= set(asked.options):
+            return Answer("a program type named in the request", {}, rules_out=frozenset(asked.options),
+                          because="the request does not name one available program type")
+        kind, = kinds
+        return Answer("a program type named in the request", {kind: 1.0},
+                      rules_out=frozenset(asked.options) - {kind},
+                      because="the named program type is the object of a directed creation")
+
     @answers("what was asked for, as her entailment reader reads it", kinds=(WHICH_KIND,), rests_on=(_READER,))
     def _as_her_reader_reads_it(asked: Asked) -> Answer | None:
         read = follows(str(asked.situation.get("asked") or ""))
@@ -119,14 +154,14 @@ async def which_kind(asked_for: str, *, options: tuple[str, ...] = KINDS) -> Hea
         kind=WHICH_KIND, options=options, key=asked_for, one_right=True, within_s=60.0, asks_her_sources=False,
         situation={"asked": asked_for}))
     logger.info("What kind of program %r is: %s", asked_for[:80],
-                heard.chosen or f"none chosen ({heard.why}), so the kind her model writes stands")
+                heard.chosen or f"kind remains open ({heard.why})")
     return heard
 
 
-def designed_as(kind: str | None) -> type[Design]:
-    """The shape her model writes a design in: of ``kind`` alone where her mind chose one, and of any kind where it chose none."""
-    if kind is None:
-        return Design
+def designed_as(kind: str) -> type[Design]:
+    """The shape of a design whose kind is already established."""
+    if kind not in KINDS:
+        raise ValueError("a design requires a known program kind")
     return _SHAPES.setdefault(kind, create_model(  # type: ignore[call-overload]
         "Design", __base__=Design, kind=(Literal[kind], Field(description=f'"{kind}", as was decided before it was designed'))))
 

@@ -24,7 +24,7 @@ from core.runtime.lockdep import checked_async_lock
 from core.runtime.task_ownership import drain_owned_awaitable
 from core.understanding import project_lifecycle
 from core.understanding.requests_of_her import Request as WorkRequest
-from core.understanding.requests_of_her import get_requests_of_her
+from core.understanding.requests_of_her import ASKED, get_requests_of_her
 from core.understanding.workbench import Work, get_workbench
 from core.understanding.work_awareness import is_catalogued_program, work_design_identity
 from interface.auth import _require_internal, request_access_profile
@@ -73,6 +73,8 @@ async def restore_owner_work() -> None:
 
 
 def _work_progress(seen: dict[str, Any], request: WorkRequest) -> None:
+    question = request.waits_on() if request.stands == ASKED else None
+    seen["waiting_for_answer"] = {"about": question.about, "words": question.words} if question is not None else None
     if request.waiting_for_admission and seen["state"] in {"done", "stopped"}:
         # The durable request can settle after the last saved bench frame.
         seen.update(state="done", progress="deferred", can_resume=request.can_resume_admission(explicit=True))
@@ -137,7 +139,7 @@ async def works(_: None = Depends(_require_internal)) -> JSONResponse:
         for project in reversed(records):
             if (
                 project.id not in known and _visible(project)
-                and (project.user_held or project.waiting_for_admission or is_catalogued_program(project))
+                and (project.user_held or project.waiting_for_admission or project.stands == ASKED or is_catalogued_program(project))
             ):
                 works.append(_from_project(project))
         return {"works": [_listed(work, by_id.get(work.id)) for work in works],
@@ -202,6 +204,7 @@ async def _as_it_goes(work: Work, after: int) -> AsyncIterator[str]:
                 now["more"] = [at, writing[at:]]
         sent = writing or ""
         stands = json.dumps([seen["state"], seen.get("progress"), seen.get("can_resume"), seen.get("retention_busy"),
+                             seen.get("waiting_for_answer"),
                              now.get("what"), now.get("waits"),
                              now.get("reading"), writing is not None])
         if replaced or seen["happened"] or "more" in now or stands != stood or time.monotonic() - said > QUIET_S:
@@ -389,6 +392,8 @@ def _from_project(project: Any) -> Work:
     state = "held" if project.user_held else ("stopped" if project.stands in {CUT_SHORT, SET_ASIDE} else "done")
     work = Work(project.id, project.said, kind=project.effect, state=state)
     work.began, work.ended = project.opened_at, project.changed_at
+    if project.stands == ASKED and (question := project.waits_on()) is not None:
+        work.asks(question.words, question.goes_with, about=question.about)
     return work
 
 
@@ -398,7 +403,7 @@ def _the(work_id: str) -> Work:
     if project is not None and project.removed_at:
         raise HTTPException(status_code=404, detail="no such work")
     if work is None and project is not None and (
-        project.user_held or project.waiting_for_admission or project.experiment or project.made.get("page")
+        project.user_held or project.waiting_for_admission or project.stands == ASKED or project.experiment or project.made.get("page")
     ):
         work = _from_project(project)
     if work is None:

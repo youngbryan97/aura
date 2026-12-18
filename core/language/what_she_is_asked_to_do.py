@@ -20,7 +20,7 @@ parse that reads this is the one her claims checking already uses (core/epistemi
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -241,6 +241,27 @@ def denied_predicates(document: Any) -> frozenset[int]:
 def directed_predicates(document: Any) -> frozenset[int]:
     """Predicates of acts directed at the listener in this dependency reading."""
     return frozenset(act.i for act in _acts_in(document))
+
+
+def named_direct_results(said: str, actions: Collection[str], *, only_one_act: bool = False) -> frozenset[str]:
+    """Read the noun objects of specified acts, with their coordinated alternatives."""
+    document = _parse(said) if said.strip() else None
+    if document is None or denied_predicates(document):
+        return frozenset()
+    acts = directed_predicates(document)
+    if only_one_act and len(acts) != 1:
+        return frozenset()
+    quoted = quotation_spans(said, include_unclosed=True)
+
+    def is_quoted(word: Any) -> bool:
+        return any(start <= word.idx < end for start, end in quoted)
+
+    return frozenset(
+        noun.lemma_
+        for index in acts if (verb := document[index]).lemma_ in actions and not is_quoted(verb)
+        for result in verb.children if result.dep_ in {"obj", "dobj", "oprd", "attr"} and result.pos_ == "NOUN"
+        for noun in (result, *result.conjuncts) if not is_quoted(noun)
+    )
 
 
 def requested_predicates(document: Any) -> frozenset[int]:
