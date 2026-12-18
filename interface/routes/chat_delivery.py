@@ -420,10 +420,10 @@ def _contains_private_affordance_control_syntax(value: Any) -> bool:
 def _delivery_history_exchange(
     capture: _chat_preflight.TerminalExchangeCapture, *, principal: str, surface: str | None,
 ) -> str:
-    """Expose only the primary exchange opened in this delivery’s scope."""
+    """Expose the primary exchange to the owner history surface."""
     exchange_id = capture.primary_exchange_id
     exchange = capture.exchanges.get(exchange_id)
-    if (principal and surface and exchange and exchange.get("principal") == principal
+    if (principal and surface == "owner" and exchange and exchange.get("principal") == principal
             and exchange.get("session") == capture.session_id and exchange.get("surface") == surface):
         return exchange_id
     return ""

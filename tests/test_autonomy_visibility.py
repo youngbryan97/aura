@@ -544,7 +544,7 @@ async def test_proactive_presence_cannot_publish_during_process_foreground_lease
     foreground_guard._reset_for_tests()
     lease = foreground_guard.begin_foreground_turn(owner="test", source="desktop-ui")
     try:
-        await presence._emit("I found something relevant to this conversation.")
+        assert await presence._emit("I found something relevant to this conversation.") is False
     finally:
         lease.close()
         foreground_guard._reset_for_tests()
@@ -629,6 +629,7 @@ def test_proactive_presence_allows_queued_visible_updates_during_away_mode(monke
     presence = ProactivePresence(orchestrator=orchestrator)
     presence._user_away = True
     presence._user_away_since = time.time()
+    assert presence.queue_autonomous_message("I can show you the result when you return.")
     assert presence.queue_autonomous_message(
         "I'm still here and actively working.",
         source="autonomous_initiative_loop",
@@ -640,6 +641,8 @@ def test_proactive_presence_allows_queued_visible_updates_during_away_mode(monke
 
     assert queued is not None
     assert queued["content"] == "I'm still here and actively working."
+    assert presence._next_ready_queued_message() is None
+    assert len(presence._queued_messages) == 1
 
 
 @pytest.mark.asyncio

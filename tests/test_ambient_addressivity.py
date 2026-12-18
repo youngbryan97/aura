@@ -201,3 +201,52 @@ def test_a_disabled_gate_cannot_be_switched_back_on_by_a_message():
         await session.close()
 
     asyncio.run(exercise())
+
+
+def test_a_fault_in_ambient_address_does_not_admit_speech_or_publish_room_text(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    import numpy as np
+
+    from core.runtime import foreground_guard
+    from core.voice.duplex.session import DuplexVoiceSession, SessionState, TurnMetrics
+
+    async def exercise() -> None:
+        sent = AsyncMock()
+        session = DuplexVoiceSession(session_id="room", send_json=sent, send_binary=_send)
+        signature = object()
+        transcript = "The spare key is underneath the planter"
+        def broken_gate(*_args):
+            raise ValueError("Address reading unavailable")
+
+        monkeypatch.setattr(session._ambient_gate, "evaluate", broken_gate)
+        monkeypatch.setattr(session, "_read_delivery", lambda *_: signature)
+        session._speaker_baseline = SimpleNamespace(ready=False, observe=AsyncMock())
+        session._speculative = SimpleNamespace(stable=transcript, decode_ms=1.0, words=())
+        session._metrics = TurnMetrics()
+        publish = AsyncMock()
+        respond = AsyncMock()
+        monkeypatch.setattr(session._mind, "publish", publish)
+        monkeypatch.setattr(session._mind, "respond_streaming", respond)
+        await session._run_turn(np.zeros(64, dtype=np.float32), "pause")
+
+        respond.assert_not_awaited()
+        session._speaker_baseline.observe.assert_not_called()
+        publish.assert_awaited_once_with("not_addressed", {"rung": "gate_failed"})
+        assert session._state is SessionState.LISTENING
+        assert any(call.args[0].get("text") == transcript for call in sent.await_args_list)
+        assert not foreground_guard.snapshot()["active"]
+
+        await session.handle_command({"command": "set_floor", "open": True})
+        await session._set_state(SessionState.USER_SPEAKING)
+        assert foreground_guard.snapshot()["source"] == "voice"
+        assert (await session._evaluate_addressivity(transcript, None)).rung == "explicit"
+        await session.close()
+        assert not foreground_guard.snapshot()["active"]
+
+    foreground_guard._reset_for_tests()
+    try:
+        asyncio.run(exercise())
+    finally:
+        foreground_guard._reset_for_tests()

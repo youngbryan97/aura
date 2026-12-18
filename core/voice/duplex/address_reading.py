@@ -138,13 +138,13 @@ class RoomTalk:
 
     def __init__(self, keep_chars: int = ROOM_KEEPS_CHARS) -> None:
         self._lines: list[str] = []
-        self._keep = max(1, int(keep_chars))
+        self._keep = max(2, int(keep_chars))
 
     def overheard(self, transcript: str) -> None:
         words = spoken_words(transcript)
         if not words:
             return
-        self._lines.append(words)
+        self._lines.append(words[-(self._keep - 1):])
         while len(self._lines) > 1 and sum(len(line) + 1 for line in self._lines) > self._keep:
             self._lines.pop(0)
 

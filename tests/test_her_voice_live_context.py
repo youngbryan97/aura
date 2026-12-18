@@ -72,6 +72,27 @@ def test_until_the_conversation_is_read_every_turn_takes_her_governed_route():
     assert live.answers("What's two plus two?") is False
 
 
+def test_context_used_for_address_cannot_skip_governed_ingress_or_generate(monkeypatch):
+    monkeypatch.setattr(lc, "the_turns_evidence", lambda **_k: "[EVIDENCE]\n")
+
+    async def unexpected(*_args, **_kwargs):
+        pytest.fail("Address context attempted model preparation or generation")
+
+    async def exercise():
+        live = lc.HerLiveContext("shared", read=unexpected, generate=unexpected, prepare_generation=False)
+        await live.open([_said("Can we discuss the drawing?", "Which side?")])
+        live.a_person_began_to_speak()
+        assert "Which side?" in await live.text_before("the left")
+        assert not live.answers("the left")
+        assert await live.answer("the left") is None
+        live.governed_turn("the left")
+        live.cut_off("The relevant point")
+        assert "The relevant point" in live.governed_turn("Please finish that thought")
+        assert not live.governed_turn("Please finish that thought")
+
+    asyncio.run(exercise())
+
+
 def test_a_turn_that_asks_her_to_act_or_about_her_runtime_takes_her_governed_route(monkeypatch):
     live, *_ = _a_context()
     live.ready = True

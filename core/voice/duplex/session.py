@@ -31,11 +31,12 @@ from typing import Any
 import numpy as np
 
 from core.runtime.errors import record_degradation
+from core.runtime.foreground_guard import ForegroundLease, begin_foreground_turn
 from core.runtime.wall_clock import monotonic_time
 from core.utils.task_tracker import get_task_tracker
 from core.voice.duplex import protocol
 from core.voice.duplex.address_reading import gate_reading
-from core.voice.duplex.addressivity import AddressivityGate
+from core.voice.duplex.addressivity import AddressContext, AddressivityGate, AddressVerdict
 from core.voice.duplex.audio import (
     FrameSplitter,
     UtteranceBuffer,
@@ -59,6 +60,7 @@ from core.voice.duplex.overlap import OverlapArbiter, OverlapVerdict
 from core.voice.duplex.paralinguistics import (
     DeliveryReading,
     SpeakerBaseline,
+    VoiceSignature,
     convergence_factors,
     stressed_words,
 )
@@ -276,6 +278,7 @@ class DuplexVoiceSession:
         )
 
         self._state = SessionState.IDLE
+        self._foreground_lease: ForegroundLease | None = None
         self._muted = False
         self._closed = False
         self._close_task: asyncio.Task[None] | None = None
@@ -406,6 +409,7 @@ class DuplexVoiceSession:
     async def _finish_close(self) -> None:
         self._cancel_playback()
         self._stop_fillers()
+        self._release_foreground()
         owned_tasks = {
             task
             for task in (
@@ -563,7 +567,7 @@ class DuplexVoiceSession:
             aura_is_speaking=self._state is SessionState.SPEAKING,
             substrate=self._substrate_snapshot(),
         )
-        if bc.should_emit:
+        if bc.should_emit and self._floor_explicitly_open:
             self._spawn(self._speak_aside(bc.text, protocol.AudioOpcode.BACKCHANNEL, bc.gain))
             await self._send_json(
                 {"type": protocol.EVT_BACKCHANNEL, "text": bc.text, "register": bc.register}
@@ -572,20 +576,13 @@ class DuplexVoiceSession:
 
         self._maybe_schedule_partial()
 
-    async def _evaluate_addressivity(self, transcript: str, final: Any) -> Any:
-        """Decide whether to answer this utterance.
-
-        Fails *open* if the gate itself breaks — the opposite of the gate's own
-        policy, and deliberately so. A crash in the judgment must not make her
-        deaf; an unanswered user is a worse outcome than an occasional
-        unwanted answer, once the alternative is "the feature silently stopped
-        working".
-        """
+    async def _evaluate_addressivity(self, transcript: str, final: Any) -> AddressVerdict:
+        """Accept deliberate address directly and evaluate ambient address with the gate."""
+        if self._ambient_gate is None:
+            return AddressVerdict(True, "gate_disabled", reasons=("ambient gating is off",))
+        if self._floor_explicitly_open:
+            return AddressVerdict(True, "explicit", reasons=("the floor was opened deliberately",))
         try:
-            from core.voice.duplex.addressivity import AddressContext, AddressVerdict
-
-            if self._ambient_gate is None:
-                return AddressVerdict(True, "gate_disabled", reasons=("ambient gating is off",))
             # Bounded as a cut-off turn is (``_turn_quiescence_s``): a reader that stopped answering costs one reading.
             reading, margin = await gate_reading(self._address_reader, transcript,
                                                  floor_open=self._floor_explicitly_open, bound_s=_turn_quiescence_s)
@@ -624,12 +621,10 @@ class DuplexVoiceSession:
             record_degradation(
                 "voice_duplex.session",
                 exc,
-                action="answered without the addressivity check rather than going deaf",
+                action="kept listening because ambient address could not be established",
                 severity="warning",
             )
-            from core.voice.duplex.addressivity import AddressVerdict
-
-            return AddressVerdict(True, "gate_failed", reasons=("the addressivity gate errored",))
+            return AddressVerdict(False, "gate_failed", vetoes=("the addressivity gate errored",))
 
     def _read_terminality(self) -> Any:
         """The pitch contour at the end of what has been said so far.
@@ -702,7 +697,7 @@ class DuplexVoiceSession:
         audio: np.ndarray,
         transcript: str,
         words: tuple[tuple[str, float, float], ...] = (),
-    ) -> None:
+    ) -> VoiceSignature | None:
         """Measure how this turn was said, relative to how they usually sound.
 
         Runs after the transcript exists because speaking rate needs a word
@@ -712,18 +707,12 @@ class DuplexVoiceSession:
             signature = analyze_delivery(
                 audio, CAPTURE_RATE, word_count=len(transcript.split())
             )
-            # Interpret against the baseline *before* folding this turn into
-            # it — otherwise every utterance partly normalises itself away.
+            # Admission decides whether this observation can update the baseline.
             self._delivery = interpret_delivery(signature, self._speaker_baseline)
-            self._speaker_baseline.observe(signature)
             # And the words they leaned on, read against the rest of what they
             # said, now that recognition keeps when each word was said.
             self._delivery.stressed = stressed_words(audio, CAPTURE_RATE, words)
-            if self._delivery.notable:
-                logger.info(
-                    "Delivery: %s",
-                    ", ".join((*self._delivery.descriptors, *(f"leaned on {w}" for w in self._delivery.stressed))),
-                )
+            return signature
         except (ValueError, TypeError, FloatingPointError, ZeroDivisionError) as exc:
             record_degradation(
                 "voice_duplex.paralinguistics",
@@ -732,6 +721,7 @@ class DuplexVoiceSession:
                 severity="debug",
             )
             self._delivery = DeliveryReading()
+            return None
 
     def _discard_speculation(self) -> None:
         self._speculative = None
@@ -866,7 +856,7 @@ class DuplexVoiceSession:
                 severity="debug",
             )
             text = ""
-        logger.info("what was said over her: %r, read in %.2f s", text[:50], time.monotonic() - asked)
+        logger.info("Overlap transcript available=%s after %.2f s", bool(text), time.monotonic() - asked)
         if (
             self._speaking is not track
             or self._closed
@@ -882,7 +872,7 @@ class DuplexVoiceSession:
             await self._resume_after_backchannel(track, text, overlap_epoch)
             return
 
-        logger.info("Verified barge-in: overlap was %r", text[:50])
+        logger.info("Verified barge-in")
         await self._begin_user_turn(
             captured_audio=audio,
             reason="verified_barge_in",
@@ -907,7 +897,7 @@ class DuplexVoiceSession:
         await self._send_json({"type": protocol.EVT_DUCK, "gain": 1.0, "ramp_ms": 140})
         await self._mind.publish(
             "user_backchannel",
-            {"transcript": transcript[:80]},
+            {"transcript_available": bool(transcript)},
         )
         logger.info("User backchannel over her speech — continuing")
 
@@ -1069,7 +1059,7 @@ class DuplexVoiceSession:
                     }
                 )
                 await self._mind.publish(
-                    "echo_rejected", {"overlap": verdict.overlap, "text": transcript[:120]}
+                    "echo_rejected", {"overlap": verdict.overlap}
                 )
                 await self._set_state(SessionState.LISTENING)
                 return
@@ -1077,7 +1067,7 @@ class DuplexVoiceSession:
             # Delivery is measured before the addressivity check, not after,
             # because how near and how loudly something was said is evidence
             # about who it was said to.
-            self._read_delivery(audio, transcript, final.words)
+            signature = self._read_delivery(audio, transcript, final.words)
 
             # Was that meant for her? On an open microphone this is the
             # question that decides whether she is present in the room or
@@ -1101,10 +1091,13 @@ class DuplexVoiceSession:
                 logger.info("not answering: %s", address.narrative())
                 await self._mind.publish(
                     "not_addressed",
-                    {"transcript": transcript[:160], **address.as_dict()},
+                    {"rung": address.rung},
                 )
                 await self._set_state(SessionState.LISTENING)
                 return
+            if signature is not None:
+                self._speaker_baseline.observe(signature)
+            self._hold_foreground()
             # Said for an answered one too: on 15 November "Okay." and "Probably not." were answered, and only the
             # refusals in that minute said why.
             logger.info("%s", address.narrative())
@@ -2055,10 +2048,23 @@ class DuplexVoiceSession:
         return spec
 
     async def _set_state(self, state: SessionState) -> None:
+        if state is SessionState.USER_SPEAKING and self._floor_explicitly_open:
+            self._hold_foreground()
+        elif state is SessionState.LISTENING:
+            self._release_foreground()
         if state is self._state:
             return
         self._state = state
         await self._send_json({"type": protocol.EVT_STATE, "state": state.value})
+
+    def _hold_foreground(self) -> None:
+        if self._foreground_lease is None and not self._closed:
+            self._foreground_lease = begin_foreground_turn(owner="voice_duplex", source="voice", quiet_seconds=0.0)
+
+    def _release_foreground(self) -> None:
+        if self._foreground_lease is not None:
+            self._foreground_lease.close()
+            self._foreground_lease = None
 
     def _substrate_snapshot(self) -> dict[str, float]:
         """Current affect, for choosing a backchannel register."""

@@ -16,7 +16,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.voice.duplex import address_reading
 from core.voice.duplex.address_reading import (
     DOCUMENT_BEGINS,
     AddressMargin,
@@ -74,6 +73,9 @@ def test_the_rooms_talk_keeps_its_latest_lines_within_its_bound():
     assert "first line here" not in text
     room.overheard("   ")
     assert room.text() == text
+    room.overheard("beginning of a different and surprisingly long room utterance")
+    assert len(room.text().removeprefix(DOCUMENT_BEGINS)) == 30
+    assert room.text().endswith("room utterance\n")
 
 
 def test_three_readings_each_the_mean_per_token_and_hers_read_first():

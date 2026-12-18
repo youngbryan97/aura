@@ -230,3 +230,6 @@ overt action and tool records. When the action belongs to a retained goal,
 the executor finds the saved plan by that goal's identity and leaves an
 unreconciled step in place. These are isolated runtime tests. The signed
 app checks above exercised supplied captures and read-only plans.
+
+See the [continuous social cognition ledger](CONTINUOUS_SOCIAL_COGNITION.md)
+for tests of speech, shared attention, collaboration and social development.

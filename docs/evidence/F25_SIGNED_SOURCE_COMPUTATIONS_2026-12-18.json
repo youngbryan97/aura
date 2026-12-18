@@ -1,0 +1,40 @@
+{
+  "schema": "aura.signed_chat_checks.v1",
+  "collected_at": "2026-12-18T23:38:55.855796+00:00",
+  "runtime_revision": "bb993a0d0941fec71577d4e4899cfda96e84c4c3",
+  "launch_mode": "signed_app",
+  "signed_revision_verified": true,
+  "source_current": true,
+  "listener_count": 1,
+  "proof_readiness_healthy": false,
+  "integrity_blockers": [
+    "integrity:horcrux: 10 degradations in the last 30m (latest: InvalidTag: <no message; raised in core.memory.horcrux:_decrypt_shard_cache:335>; no recovery action specified)",
+    "integrity:Encrypted memory vault is unavailable."
+  ],
+  "ingress": "/api/chat",
+  "checks": [
+    {
+      "case": "written equation and typed unit conversion",
+      "seconds": 2.992,
+      "status": "bound_operation_group_observed",
+      "durable": true,
+      "math_verified": true,
+      "response_authority_kind": "verified_action_receipt_serialization",
+      "semantic_completion_satisfied": true,
+      "model_generation_used": false,
+      "reply": "**1. Solve observed problem**\n\nSolve x**2 - 49 = 0 for x yielded [-7, 7]. exact polynomial roots with the original domain\n\n**2. Solve observed problem**\n\n72 km/h in m/s yielded 20 m/s. converted between compatible dimensions"
+    },
+    {
+      "case": "bare equation and typed unit conversion",
+      "seconds": 1.729,
+      "status": "bound_operation_group_observed",
+      "durable": true,
+      "math_verified": true,
+      "response_authority_kind": "verified_action_receipt_serialization",
+      "semantic_completion_satisfied": true,
+      "model_generation_used": false,
+      "reply": "**1. Solve observed problem**\n\nSolve x**2 - 49 = 0 for x yielded [-7, 7]. exact polynomial roots with the original domain\n\n**2. Solve observed problem**\n\n72 km/h in m/s yielded 20 m/s. converted between compatible dimensions"
+    }
+  ],
+  "scope": "Two synthetic tasks on one signed runtime. Each task composed two local file reads with two native computations. This receipt covers exact results and terminal delivery for these supplied problems."
+}

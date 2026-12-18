@@ -432,7 +432,7 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
                 # A live turn runs from their first word to her last played (llm_health_router_gate_owners.py).
                 a_live_turn(conversation_key, payload.get("state") in ("user_speaking", "thinking", "speaking"))
                 if payload.get("state") == "user_speaking":
-                    live.a_person_began_to_speak()  # her live context reads the turn's evidence while they talk
+                    live.a_person_began_to_speak()  # preserve turn evidence for the address reader
 
         async def send_binary(payload: bytes) -> None:
             async with send_lock:
@@ -447,12 +447,7 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
             host,
         )
 
-        async def her_live_record(words: str, reply: str) -> None:
-            from interface.routes import chat_preflight
-
-            await chat_preflight._log_exchange(words, reply, session_id=conversation_key)
-
-        live = HerLiveContext(conversation_key, record=her_live_record)
+        live = HerLiveContext(conversation_key, prepare_generation=False)
 
         async def responder(
             transcript: str,
@@ -462,42 +457,25 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
             timeout_s: float,
             reply_stream: Any = None,
         ) -> str | None:
-            """Her live context answers a conversational turn; her governed route answers the rest, and any turn the
-            live context could not (core/voice/duplex/live_context.py)."""
-            if live.answers(transcript):
-                reply = await live.answer(transcript, reply_stream=reply_stream, timeout_s=timeout_s)
-                if reply is not None:
-                    return reply
-            else:
-                logger.info("her governed route takes this turn (live context ready=%s)", live.ready)
-            live.governed_turn(transcript)
-            reply = await governed_responder(transcript, effective_message=effective_message, session_id=session_id,
-                                             timeout_s=timeout_s, reply_stream=reply_stream)
-            live.heard_elsewhere(transcript, reply or "")
-            return reply
-
-        async def governed_responder(
-            transcript: str,
-            *,
-            effective_message: str,
-            session_id: str,
-            timeout_s: float,
-            reply_stream: Any = None,
-        ) -> str | None:
+            """Take each admitted voice turn through the same contract as typed chat."""
             from interface.routes import chat as chat_routes
 
             surface_context = effective_message
             if transcript and surface_context.endswith(transcript):
                 surface_context = surface_context[: -len(transcript)].strip()
-            return await chat_routes.run_governed_voice_chat_turn(
+            cut = live.governed_turn(transcript)
+            context = "\n".join(block for block in (surface_context, cut) if block)
+            reply = await chat_routes.run_governed_voice_chat_turn(
                 transcript,
-                surface_context=surface_context,
+                surface_context=context,
                 session_id=conversation_key,
                 timeout_s=timeout_s,
                 source_headers=source_headers,
                 client_host=host,
                 reply_stream=reply_stream,
             )
+            live.heard_elsewhere(transcript, reply or "")
+            return reply
 
         session_config = DuplexConfig.load()
         model_runtime = get_voice_model_runtime(session_config)
@@ -569,12 +547,24 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
         )
 
         async def her_live_context_opens() -> None:
+            from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+            from interface.auth import local_owner_principal_id
             from interface.routes import chat_memory_state
 
-            # The fetch goes in unawaited, so the context counts as opening from the start (a turn ending now waits).
-            await live.open(chat_memory_state._recent_completed_conversation_exchanges(
-                current_user_message="", session_id=conversation_key, limit=VISIBLE_CONVERSATION_EXCHANGES,
-                allow_cross_session=True))
+            # Load the conversation's own history alongside audio intake.
+            if not principal_authorized():
+                return
+            principal_id = (getattr(device_session, "principal_id", "") if device_session is not None
+                            else local_owner_principal_id())
+            scope = SharedPastScope(
+                session_id=conversation_key,
+                principal_id=str(principal_id or "").strip().casefold(),
+                principal_surface="paired_device" if device_session is not None else "owner",
+            )
+            with bind_shared_past_scope(scope):
+                await live.open(chat_memory_state._recent_completed_conversation_exchanges(
+                    current_user_message="", session_id=conversation_key, limit=VISIBLE_CONVERSATION_EXCHANGES,
+                    allow_cross_session=False))
 
         pinning: asyncio.Task | None = None
         opening: asyncio.Task | None = None
@@ -589,11 +579,8 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
 
             get_task_tracker().create_task(asyncio.to_thread(warm_her_address_process),
                                            name=f"VoiceAddressReader.warm:{session_id}")
-            # Her weights pinned while voice mode is open (core/brain/llm/her_pinned_weights.py), and her live context's
-            # first read. Both wait on her worker, which answers between jobs, so they run beside the receive loop: LIVE
-            # 11 November 2026, awaited before it, they left the socket unread while the browser streamed audio, and the
-            # client's keepalive ping went unanswered for 20 s and closed the session before its first turn.
-            # The context's read goes to her worker first: it is short, and a first turn waits on it.
+            # History loading and worker pinning run beside audio intake so the
+            # socket continues to service audio frames and keepalive while they wait.
             opening = get_task_tracker().create_task(her_live_context_opens(), name=f"VoiceLiveContext:{session_id}")
             pinning = get_task_tracker().create_task(asyncio.to_thread(a_voice_session_opened),
                                                      name=f"VoicePinnedWeights:{session_id}")

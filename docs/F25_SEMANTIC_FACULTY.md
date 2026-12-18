@@ -276,9 +276,13 @@ unit conversion in separate files. The conversion returned 20 m/s, and
 the equation remained open. The [ingress regressions](../tests/test_chat_binding_clarification.py)
 now accept a single equation as notation or a complete written problem
 and use the same exact worker as a direct equation request. Each calculation retains its file observation and
-its own checked receipt. A file with an extra action directive leaves
-its calculation open while the independent conversion completes.
-These controls ran in the test runtime.
+its own checked receipt. A regression with an extra action directive leaves
+that calculation open while the independent conversion completes. Subsequent
+[signed-app checks](evidence/F25_SIGNED_SOURCE_COMPUTATIONS_2026-12-18.json)
+recognized both forms, returned the exact roots −7 and 7 and the conversion
+to 20 m/s in 2.992 and 1.729 seconds, and retained both terminal replies.
+Both runs completed without model generation. The runtime reported that its
+encrypted memory vault was unavailable.
 
 The planner now retains compatible providers outside the admitted scope
 separately from providers whose backend is unavailable. It can report a

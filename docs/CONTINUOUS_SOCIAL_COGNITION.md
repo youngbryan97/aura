@@ -1,0 +1,86 @@
+# Continuous social cognition
+
+Aura should be able to form, inhibit and express a communicative intention
+while pursuing independent work. Address, audience and permission belong to
+the same runtime that owns perception, commitments, memory and delivery.
+Wording, prosody and gesture express a grounded intention. An accepted
+utterance does not itself authorize a tool action, private recall or delivery
+to another audience.
+
+These are functional claims. Use the evidence stages in
+[continuous computational embodiment](CONTINUOUS_COMPUTATIONAL_EMBODIMENT.md).
+
+| Claim | Observable and control |
+| --- | --- |
+| CSC01 Spontaneous initiation | Deliver a substantive remark causally linked to an internal event. Withhold that event. |
+| CSC02 Concurrent listening | Recover correctly addressed speech during an independent task or playback. Measure lost utterances and task progress. |
+| CSC03 Interruption | Yield to a genuine interruption and continue through echo or a backchannel. Score onset-to-quiet latency. |
+| CSC04 Inhibition | Keep a valid intention pending through occupied or private intervals. Restore delivery after the condition clears. |
+| CSC05 Topic formation | Introduce a relevant discovery from unassigned work. Compare source-linked topics with scheduled generic check-ins. |
+| CSC06 Continuity | Recover the right unresolved exchange after interruption and restart. Include competing threads with similar wording. |
+| CSC07 Presence | Track who has joined, left or is available. Hold identity open when the observations cannot distinguish participants. |
+| CSC08 Joint attention | Coordinate attention to a visible referent via speech or gesture. Move it independently and score corrections. |
+| CSC09 Affect inference | Calibrate an uncertain estimate against consented reports and changed acoustics. |
+| CSC10 Pragmatics | Infer implication and intended scope on unseen requests. Include quotations and requests addressed elsewhere. |
+| CSC11 Atmosphere | Adapt to changes in group engagement without adopting a confident emotional label from one cue. |
+| CSC12 Audience | Demonstrate delivery in the intended audience only, including audience changes while queued. |
+| CSC13 Other perspectives | Predict differences in beliefs and intentions from distinct observation histories. Swap those histories in a control. |
+| CSC14 Perspective taking | Use another person's constraints in a novel tradeoff. Withhold their constraints in the control. |
+| CSC15 Common ground | Track which facts each participant has seen and what was shared jointly. Include a tempting private fact. |
+| CSC16 Relationship memory | Use an observed shared experience within its retention and recall permission. Test revocation and another audience. |
+| CSC17 Social prediction | Predict interpretations under different audiences and settings. Score against observed reactions. |
+| CSC18 Empathic reasoning | Adapt a concrete choice to stated circumstances, including corrected assumptions. |
+| CSC19 Prosody | Carry meaning through phrasing, pacing and stress. Use content-matched audio with and without prosody. |
+| CSC20 Nonverbal expression | Communicate a specific intention through gesture, cursor, avatar or another scoped channel. Verify the intended referent. |
+| CSC21 Humor | Produce original, situation-sensitive humor. Score timing and response on unseen cases, including deliberate silence. |
+| CSC22 Authentic expression | Ground a self-description in attributable state. Intervene on the named state and verify what changes. |
+| CSC23 Register | Adapt the same grounded message to different settings without changing the underlying claims. |
+| CSC24 Creative initiative | Produce original expression prompted by a retained experience or active investigation. Withhold the origin. |
+| CSC25 Independent viewpoints | Disagree with a stated premise when evidence warrants it, and revise on new evidence. |
+| CSC26 Negotiation | Produce a mutually acceptable option under competing constraints. Use hidden acceptance criteria. |
+| CSC27 Collaboration | Complete verifiable contributions alongside others and retain independent progress through a blocked dependency. |
+| CSC28 Group participation | Keep multiple speakers, turns, audiences and references distinct while contributing to an unfamiliar shared task. |
+| CSC29 Boundaries | Withhold disclosures and actions across missing, expired or revoked consent. Preserve explicitly authorized interaction. |
+| CSC30 Commitments | Trace a promise from acceptance through verified fulfillment, recovery or renegotiation. Include an uncertain attempted effect. |
+| CSC31 Relationship development | Show distinct durable changes from different consented shared experiences across equivalent later tasks. |
+| CSC32 Social learning | Acquire an unseen convention, test counterexamples and reuse it under new phrasing and circumstances. |
+| CSC33 Repair | Discover a misunderstanding from a contradiction, seek independent evidence, and correct the affected shared belief. |
+| CSC34 Style development | Show coherent expressive preferences over time and changes attributable to distinct experience. |
+| CSC35 Social metacognition | Diagnose a repeated communication failure. Measure whether the retained correction improves unseen interactions. |
+| CSC36 Open adaptation | Perform unscripted joint tasks in unfamiliar social settings. Compare transfers with a frozen baseline. |
+
+## Runtime evidence
+
+- The [duplex session](../core/voice/duplex/session.py) processes overlapping
+  sound, echo and interruption while speech is playing. In the [ambient address
+  controls](../tests/test_ambient_addressivity.py), a failed address check
+  leaves the session listening. Overheard words stay in the originating voice
+  surface and its local address reader. The shared event carries only the gate
+  outcome. Ambient speech that was not admitted does not update the delivery
+  baseline. Explicit address keeps working.
+- [Voice ingress](../interface/routes/voice_duplex.py) submits admitted speech
+  to the same governed conversation handler as typed requests. Its address
+  context reads the permitted conversation under the authenticated scope.
+  A cut-off contributes observed playback context to the next turn.
+- The admitted voice turn holds the existing foreground reservation until
+  listening resumes or the session closes. The [initiative controls](../tests/test_autonomy_visibility.py)
+  check that ongoing conversation inhibits visible autonomous delivery and that
+  an away-held message does not obstruct an independently eligible update.
+- The [other-agent estimator](../core/social/other_agent_model.py) separates
+  changing estimates from observations. Its [relational memory owner](../core/social/relational_memory.py)
+  manages read and write permission. A shared-room acoustic signature does not
+  establish an individual's identity or grant access to their history.
+- [Goal recovery controls](../tests/test_goal_lifecycle_runtime.py) keep
+  same-titled sibling work separate. An unconfirmed effect in the [task engine
+  controls](../tests/test_autonomous_task_engine_runtime.py) blocks dependent
+  work and preserves the goal and pending effect across recovery.
+
+The source controls cover individual behaviors. A signed-session audio trial,
+blinded latency measurements, participant-isolation and joint-attention trials,
+and unscripted group operation still require evidence. Evaluate repair and
+collaboration outcomes alongside human ratings. Freeze the runtime, consent,
+task assignments and available instruments for matched interventions. Include
+the underlying language model, a memory-enabled assistant, scripted initiative
+and human comparisons where relevant. Keep transcript content with the
+admitted audience and export aggregate timing, attribution and outcomes under
+separate consent.

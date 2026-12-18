@@ -73,6 +73,7 @@ MIN_GAP_BETWEEN_OUTPUTS = 60     # [RELAXED] Minimum gap between spontaneous out
 MAX_SPONTANEOUS_PER_HOUR = 20    # [RELAXED] Hard cap on unsolicited outputs per hour
 PRESENCE_LOOP_INTERVAL_SECONDS = 10.0
 CHECKIN_IDLE_SECONDS = 300.0     # Quiet before a queued update is delivered
+AWAY_EXPIRY_SECONDS = 8 * 3600
 
 _PROACTIVE_PRESENCE_ERRORS = (
     AttributeError,
@@ -231,7 +232,7 @@ class ProactivePresence:
         *,
         source: str = "queued_autonomy",
         initiative_activity: bool = True,
-        allow_during_away: bool = True,
+        allow_during_away: bool = False,
         not_before: float = 0.0,
         retries: int = 0,
     ) -> bool:
@@ -268,7 +269,7 @@ class ProactivePresence:
 
                 queued = self._next_ready_queued_message()
                 if queued is not None:
-                    await self._emit(
+                    outcome = await self._emit(
                         queued["content"],
                         source=str(queued.get("source") or "queued_autonomy"),
                         initiative_activity=bool(queued.get("initiative_activity", False)),
@@ -279,6 +280,8 @@ class ProactivePresence:
                             or str(queued.get("source") or "").strip().lower() != "queued_autonomy"
                         ),
                     )
+                    if outcome is False:
+                        self._queued_messages.appendleft(queued)
                     continue
 
                 self._loop_failures = 0
@@ -340,14 +343,11 @@ class ProactivePresence:
 
         # User stepped away — stay silent until they return.
         # Auto-clear after 8 hours in case they forgot to say they're back.
-        if self._user_away:
-            if queued and allow_during_away:
-                pass  # no-op: intentional
-            elif now - self._user_away_since > 28800:
-                self._user_away = False
-                logger.info("[ProactivePresence] Away mode auto-cleared after 8 hours.")
-            else:
-                return False
+        if self._user_away and now - self._user_away_since > AWAY_EXPIRY_SECONDS:
+            self._user_away = False
+            logger.info("[ProactivePresence] Away mode auto-cleared after 8 hours.")
+        if self._user_away and not (queued and allow_during_away):
+            return False
 
         # Never interrupt active user speech
         if self._user_speaking:
@@ -413,16 +413,14 @@ class ProactivePresence:
         if not self._queued_messages:
             return None
         now = time.time()
+        if not self._should_speak_now(queued=True, allow_during_away=True):
+            return None
         for _ in range(len(self._queued_messages)):
             queued = self._queued_messages[0]
-            if float(queued.get("not_before", 0.0) or 0.0) > now:
+            if (float(queued.get("not_before", 0.0) or 0.0) > now
+                    or (self._user_away and not queued.get("allow_during_away"))):
                 self._queued_messages.rotate(-1)
                 continue
-            if not self._should_speak_now(
-                queued=True,
-                allow_during_away=bool(queued.get("allow_during_away", False)),
-            ):
-                return None
             return self._queued_messages.popleft()
         return None
 
@@ -598,8 +596,8 @@ class ProactivePresence:
         allow_during_away: bool = False,
         retries: int = 0,
         visible_presence: bool = True,
-    ):
-        """Deliver spontaneous presence to chat first, with neural-feed fallback."""
+    ) -> bool | None:
+        """Deliver spontaneous presence. Return false for a temporary admission hold."""
         if not content:
             return
 
@@ -616,9 +614,10 @@ class ProactivePresence:
             # Recheck at publication, after generation and quality screening.
             # Admission can be idle while the message is composed and a user
             # turn can acquire the foreground lease before this await.
-            if self._foreground_lane_reserved():
+            if (self._user_speaking or (self._user_away and not allow_during_away)
+                    or self._foreground_lane_reserved()):
                 logger.debug("[ProactivePresence] Visible emission held by foreground ownership")
-                return
+                return False
             try:
                 from core.runtime.background_policy import background_activity_reason
 
@@ -632,7 +631,7 @@ class ProactivePresence:
                 )
                 if reason:
                     logger.debug("[ProactivePresence] Visible emission held by background policy: %s", reason)
-                    return
+                    return False
             except (ImportError, AttributeError, RuntimeError) as exc:
                 # Fail CLOSED, same reason as the admission probe above. This
                 # is the last gate before an unsolicited message appears on
@@ -644,7 +643,7 @@ class ProactivePresence:
                     action="withheld a visible emission because its policy check failed",
                 )
                 logger.debug("[ProactivePresence] Visible emission policy check failed: %s", exc)
-                return
+                return False
 
         # Quality gate — reject anything that doesn't sound like natural speech
         if not self._is_valid_spontaneous_output(content):

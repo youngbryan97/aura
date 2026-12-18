@@ -160,7 +160,8 @@ class HerLiveContext:
 
     def __init__(self, session_id: str, *, read: Callable[[str, str], Awaitable[dict[str, Any] | None]] | None = None,
                  generate: Callable[..., Awaitable[str | None]] | None = None,
-                 record: Callable[[str, str], Awaitable[None]] | None = None) -> None:
+                 record: Callable[[str, str], Awaitable[None]] | None = None,
+                 prepare_generation: bool = True) -> None:
         self.scope = f"voice_live:{str(session_id or 'voice')[:40]}"
         self.text = ""
         self.ready = False
@@ -179,6 +180,7 @@ class HerLiveContext:
         self._read = read or _read_ahead_on_her_cortex
         self._generate = generate or _generate_on_her_cortex
         self._record = record
+        self._prepare_generation = prepare_generation
 
     async def open(self, exchanges: Sequence[dict[str, Any]] | Awaitable[Sequence[dict[str, Any]]]) -> None:
         """Read the conversation so far, once. A turn that ends while this is under way waits for it; one that
@@ -190,7 +192,7 @@ class HerLiveContext:
                 exchanges = await exchanges
             self._exchanges = list(exchanges or [])
             self.text = rendered(what_she_reads_first(self._exchanges)) + rendered(self._unread)
-            if self.text:
+            if self.text and self._prepare_generation:
                 held = await self._read(self.text, self.scope)
                 if not held or held.get("status") != "ok":
                     logger.info("her live context could not be read (%s); her governed route answers until it is "
@@ -217,6 +219,9 @@ class HerLiveContext:
                 get_task_tracker().create_task(self.open(self._exchanges), name=f"VoiceLiveContext.reopen:{self.scope}")
             return
         opening = self._turn_opening()
+        if not self._prepare_generation:
+            self._opening = opening
+            return
         if opening == self._opening and self._reading is not None and not self._reading.done():
             return  # a read of this turn is already under way
         self._opening = opening
@@ -247,11 +252,13 @@ class HerLiveContext:
         """Whether this turn is hers to answer here. While her runtime is still starting, every turn is: her governed
         route cannot serve one yet. LIVE 11 November 2026, "Hey Aura, how are you doing?" 22 s after her app opened
         went there, waited for her cortex's deferred warm-up, and was heard 172.6 s after the words."""
-        return ((self.ready or self.opening) and bool((transcript or "").strip())
+        return (self._prepare_generation and (self.ready or self.opening) and bool((transcript or "").strip())
                 and (bool(still_waking()) or not goes_to_her_governed_route(transcript)))
 
     async def answer(self, transcript: str, *, reply_stream: Any = None, timeout_s: float = 90.0) -> str | None:
         """Her answer on the live context, streamed into ``reply_stream`` as it forms; None when it did not form."""
+        if not self._prepare_generation:
+            return None
         words = " ".join(str(transcript or "").split())
         if not self.ready:
             # LIVE 11 November 2026: the person stopped while it was opening, and the governed route took 16 s.
@@ -326,9 +333,11 @@ class HerLiveContext:
         if self._cut and self._speaking and self.ready:
             self.a_person_began_to_speak()  # they are talking over her now: their turn is read again with it
 
-    def governed_turn(self, words: str) -> None:
+    def governed_turn(self, words: str) -> str:
         """Her governed route takes this turn: if she is cut off before its reply returns, the turn still goes in."""
         self._governed, self._said_into = " ".join(str(words or "").split()), ""
+        evidence, self._cut = self._cut, ""
+        return evidence
 
 
 def _her_cortex_client() -> Any:
