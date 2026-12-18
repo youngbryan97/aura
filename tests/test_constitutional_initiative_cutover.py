@@ -140,3 +140,81 @@ async def test_executive_authority_promotes_and_completes_initiatives():
         assert goal_engine_calls["update"][0][1]["status"] == "completed"
     finally:
         ServiceContainer.get = original_get
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("arbiter_failed", [False, True])
+async def test_an_unselected_queue_entry_does_not_become_the_objective(monkeypatch, arbiter_failed):
+    from core.agency import initiative_arbiter
+
+    async def read(_state):
+        if arbiter_failed:
+            raise RuntimeError("ranking unavailable")
+        return None
+
+    monkeypatch.setattr(initiative_arbiter, "get_initiative_arbiter", lambda: SimpleNamespace(arbitrate=read))
+    authority = ExecutiveAuthority()
+    monkeypatch.setattr(authority, "_autonomy_pause_reason", lambda: "")
+    state = AuraState()
+    state.cognition.pending_initiatives = [{"goal": "Inspect the draft", "source": "user"}]
+    after, picked, decision = await authority.promote_next_initiative(state)
+    assert picked is None and after is state and not after.cognition.current_objective
+    assert decision["reason"] == ("arbitration_unavailable" if arbiter_failed else "no_selectable_initiatives")
+    assert len(after.cognition.pending_initiatives) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reading_after", [0.4, None])
+async def test_objective_uses_its_own_measured_change_and_candidate(monkeypatch, tmp_path, reading_after):
+    from core.agency import initiative_arbiter
+    from core.consciousness import agency_comparator
+    from core.consciousness.counterfactual_engine import CounterfactualEngine
+    from core.consciousness.hedonic_gradient import HedoniGradientEngine
+
+    primary = {"goal": "Measure remaining stock", "source": "inventory", "type": "measure"}
+    excluded = {"goal": "Measure remaining stock", "source": "other", "type": "measure"}
+    state = AuraState()
+    state.cognition.pending_initiatives = [excluded, primary]
+    async def ranked(_state):
+        return initiative_arbiter.ScoredInitiative(primary, {}, 0.9, "selected")
+    monkeypatch.setattr(initiative_arbiter, "get_initiative_arbiter", lambda: SimpleNamespace(arbitrate=ranked))
+    comparator = agency_comparator.AgencyComparator()
+    monkeypatch.setattr(agency_comparator, "get_agency_comparator", lambda: comparator)
+    from core.cognition import outcome_ledger
+    ledger = outcome_ledger.OutcomeLedger(db_path=str(tmp_path / "objective-outcomes.db"))
+    monkeypatch.setattr(outcome_ledger, "get_outcome_ledger", lambda: ledger)
+    forecast = CounterfactualEngine()
+    hedonic = HedoniGradientEngine()
+    allocation = hedonic.update(valence=0.7)
+    before = allocation.hedonic_score
+    services = {"counterfactual_engine": forecast, "hedonic_gradient": hedonic}
+    monkeypatch.setattr(ServiceContainer, "get", staticmethod(lambda name, default=None: services.get(name, default)))
+    authority = ExecutiveAuthority()
+    monkeypatch.setattr(authority, "_autonomy_pause_reason", lambda: "")
+    state, chosen, _ = await authority.promote_next_initiative(state)
+    assert chosen["source"] == "inventory" and state.cognition.pending_initiatives == [excluded]
+    if reading_after is None:
+        services.pop("hedonic_gradient")
+    else:
+        allocation.hedonic_score = reading_after
+    _, result = await authority.complete_current_objective(state, "verified stock count", done=True)
+    assert result["action"] == "completed"
+    (trace,) = comparator.get_recent_traces()
+    assert "user_engagement" not in trace.actual_state and "valence_delta" not in trace.actual_state
+    if reading_after is None:
+        assert "hedonic_gain" not in trace.actual_state and not forecast._records
+        assert ledger.measured_action_stats(category="objective_hedonic") == {}
+    else:
+        assert trace.actual_state["hedonic_gain"] == pytest.approx(reading_after - before)
+        (record,) = forecast._records
+        assert record.action_taken.action_type == "measure"
+        assert record.action_taken.description == primary["goal"]
+        assert record.actual_hedonic_change == pytest.approx(reading_after - before)
+        assert record.action_taken.forecast_evidence == "none" and record.relief == 0.0
+        assert ledger.measured_action_stats(category="objective_hedonic")[record.action_taken.observed_action_key]["n"] == 1
+        future = await forecast.forecast_initiative(primary, {"hedonic_score": reading_after})
+        assert future.forecast_evidence == "measured"
+        assert future.simulated_hedonic_gain == pytest.approx(reading_after - before)
+        assert future.observed_action_receipt != record.action_taken.observed_action_receipt
+        other = await forecast.forecast_initiative(excluded, {"hedonic_score": reading_after})
+        assert other.forecast_evidence == "none"

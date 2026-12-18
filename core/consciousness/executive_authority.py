@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import math
 import time
 from dataclasses import asdict, dataclass
 from typing import Any, Callable, Dict, Optional, Tuple
@@ -17,6 +18,13 @@ logger = logging.getLogger("Aura.ExecutiveAuthority")
 
 def _clamp01(value: float) -> float:
     return max(0.0, min(1.0, float(value)))
+
+
+def _observed_number(reading: Any, name: str) -> float | None:
+    value = reading.get(name) if isinstance(reading, dict) else getattr(reading, name, None)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
 
 
 def _normalize_text(text: Any) -> str:
@@ -431,110 +439,36 @@ class ExecutiveAuthority:
         if not pending:
             return state, None, self._record("rejected", "no_pending_initiatives", source=source)
 
-        selected = None
         try:
             from core.agency.initiative_arbiter import get_initiative_arbiter
 
             selected = await get_initiative_arbiter().arbitrate(state)
         except (ImportError, AttributeError, RuntimeError) as exc:
-            record_degradation('executive_authority', exc)
-            logger.debug("ExecutiveAuthority promotion fallback engaged: %s", exc)
+            record_degradation("executive_authority", exc)
+            return state, None, self._record("suppressed", "arbitration_unavailable", source=source)
+        if selected is None:
+            return state, None, self._record("rejected", "no_selectable_initiatives", source=source)
 
-        if selected:
-            initiative = dict(selected.initiative)
-        else:
-            pending = list(getattr(state.cognition, "pending_initiatives", []) or [])
-            if not pending:
-                return state, None, self._record(
-                    "rejected",
-                    "no_selectable_initiatives",
-                    source=source,
-                )
-            initiative = dict(pending[0])
-
-        # ── Counterfactual deliberation ──────────────────────────────────
-        # Before committing to this initiative, let the counterfactual engine
-        # evaluate alternatives.  If it picks a different candidate from the
-        # pending queue, swap to that one.  Entirely optional — if the engine
-        # is unavailable the original selection goes through unchanged.
+        chosen = selected.initiative
+        initiative = dict(chosen)
+        forecast = None
+        affect_before = self._gather_affect_context()
         try:
-            cf_engine = ServiceContainer.get("counterfactual_engine", default=None)
-            if cf_engine is not None:
-                affect_ctx = self._gather_affect_context()
-                action_dict = {
-                    "type": str(initiative.get("type") or initiative.get("source") or "autonomous_thought"),
-                    "description": str(initiative.get("goal", "")),
-                    "params": dict(initiative.get("metadata", {}) or {}),
-                }
-                cf_best = await cf_engine.evaluate_autonomous_action(action_dict, affect_ctx)
-                if cf_best is not None:
-                    # Did the engine recommend a different action type?
-                    proposed_type = action_dict["type"].lower()
-                    recommended_type = (cf_best.action_type or "").lower()
-                    if recommended_type and recommended_type != proposed_type:
-                        # Search pending initiatives for one matching the
-                        # recommended type — if found, swap to it.
-                        better_match = None
-                        for item in pending:
-                            if not isinstance(item, dict):
-                                continue
-                            item_type = str(
-                                item.get("type") or item.get("source") or ""
-                            ).lower()
-                            if item_type == recommended_type:
-                                better_match = item
-                                break
-                        if better_match is not None:
-                            logger.debug(
-                                "Counterfactual deliberation: swapping %s -> %s "
-                                "(score=%.3f)",
-                                proposed_type,
-                                recommended_type,
-                                cf_best.score,
-                            )
-                            initiative = dict(better_match)
-                        else:
-                            logger.debug(
-                                "Counterfactual recommended %s but no matching "
-                                "pending initiative — proceeding with %s",
-                                recommended_type,
-                                proposed_type,
-                            )
-                    else:
-                        logger.debug(
-                            "Counterfactual confirmed proposed action %s "
-                            "(score=%.3f)",
-                            proposed_type,
-                            cf_best.score,
-                        )
-                    # Stash the candidate on the initiative metadata so the
-                    # completion path can record the outcome.
-                    initiative.setdefault("metadata", {})
-                    initiative["metadata"]["_cf_candidate_type"] = cf_best.action_type
-                    initiative["metadata"]["_cf_candidate_score"] = round(cf_best.score, 4)
-                    initiative["metadata"]["_cf_simulated_gain"] = round(
-                        cf_best.simulated_hedonic_gain, 4
-                    )
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            record_degradation('executive_authority', exc)
-            logger.debug("Counterfactual deliberation skipped: %s", exc)
-        # ── End counterfactual deliberation ───────────────────────────────
+            engine = ServiceContainer.get("counterfactual_engine", default=None)
+            if engine is not None and "hedonic_score" in affect_before:
+                forecast = await engine.forecast_initiative(initiative, affect_before)
+        except (ImportError, AttributeError, RuntimeError, ValueError, TypeError) as exc:
+            record_degradation("executive_authority", exc)
+            logger.debug("Consequence forecast unavailable: %s", exc)
 
         goal = _normalize_text(initiative.get("goal", ""))
 
         # ── Agency Comparator: emit efference copy (prediction) ──────────
         try:
             from core.consciousness.agency_comparator import get_agency_comparator
-            affect_ctx = self._gather_affect_context()
-            predicted_state = {
-                "goal_completed": 1.0,
-                "valence_delta": 0.05,  # Expect mild positive mood shift
-                "hedonic_gain": float(initiative.get("urgency", 0.5) or 0.5) * 0.1,
-                "closure_change": 0.1,
-                "user_engagement": 0.5,
-                "baseline_valence": float(affect_ctx.get("valence", 0.0)),
-                "baseline_hedonic": float(affect_ctx.get("hedonic_score", 0.5)),
-            }
+            predicted_state = {"goal_completed": 1.0}
+            if forecast is not None and forecast.forecast_evidence == "measured":
+                predicted_state["hedonic_gain"] = forecast.simulated_hedonic_gain
             get_agency_comparator().emit_efference(
                 layer="executive_authority",
                 predicted_state=predicted_state,
@@ -550,7 +484,7 @@ class ExecutiveAuthority:
         remaining = []
         removed = False
         for item in list(getattr(new_state.cognition, "pending_initiatives", []) or []):
-            if not removed and isinstance(item, dict) and _normalize_text(item.get("goal", "")) == goal:
+            if not removed and item == chosen:
                 removed = True
                 continue
             remaining.append(item)
@@ -572,12 +506,15 @@ class ExecutiveAuthority:
             "metadata": dict(initiative.get("metadata", {}) or {}),
             "promoted_at": time.time(),
         }
+        objective_binding["affect_before"] = affect_before
+        if forecast is not None:
+            objective_binding["counterfactual_forecast"] = asdict(forecast)
         modifiers["current_objective_binding"] = objective_binding
         modifiers["current_goal_id"] = objective_binding["goal_id"]
         new_state.cognition.modifiers = modifiers
 
         reason = "initiative_promoted"
-        if selected and getattr(selected, "rationale", None):
+        if getattr(selected, "rationale", None):
             reason = f"initiative_promoted:{selected.rationale[:180]}"
 
         self._record_constitutional_decision(
@@ -618,7 +555,6 @@ class ExecutiveAuthority:
         modifiers = dict(getattr(state.cognition, "modifiers", {}) or {})
         binding = dict(modifiers.get("current_objective_binding", {}) or {})
         binding_goal_id = str(binding.get("goal_id", "") or "")
-        binding_meta = dict(binding.get("metadata", {}) or {})
         binding_horizon = str(binding.get("horizon", "") or "").strip().lower()
         binding_attention = str(binding.get("attention_policy", "") or "").strip().lower()
         should_hold = False
@@ -666,56 +602,29 @@ class ExecutiveAuthority:
         next_modifiers.pop("current_goal_id", None)
         new_state.cognition.modifiers = next_modifiers
 
-        # ── Counterfactual outcome recording ─────────────────────────────
-        # Close the learning loop: measure the actual hedonic change from
-        # when the initiative was promoted to now, and feed it back to the
-        # counterfactual engine so it can compute regret/relief.
-        try:
-            cf_engine = ServiceContainer.get("counterfactual_engine", default=None) if done is not None else None
-            if cf_engine is not None:
-                # Reconstruct a lightweight ActionCandidate for the completed action.
+        actual_state = {}
+        if done is not None:
+            actual_state["goal_completed"] = float(done)
+            before = binding.get("affect_before") or {}
+            after = self._gather_affect_context()
+            for field, change in (("hedonic_score", "hedonic_gain"), ("valence", "valence_delta"),
+                                  ("closure_score", "closure_change")):
+                start = _observed_number(before, field)
+                if start is not None and field in after:
+                    actual_state[change] = after[field] - start
+
+        saved_forecast = binding.get("counterfactual_forecast")
+        if isinstance(saved_forecast, dict) and "hedonic_gain" in actual_state:
+            try:
                 from core.consciousness.counterfactual_engine import ActionCandidate
 
-                # Pull stashed metadata from the initiative that was active.
-                # We stored _cf_candidate_type / _cf_simulated_gain during promotion.
-                meta = dict(binding_meta)
-                if not meta:
-                    for item in list(getattr(state.cognition, "pending_initiatives", []) or []):
-                        if isinstance(item, dict) and _normalize_text(item.get("goal", "")) == objective:
-                            meta = dict(item.get("metadata", {}) or {})
-                            break
-
-                cf_type = str(meta.get("_cf_candidate_type", "autonomous_thought"))
-                cf_gain = float(meta.get("_cf_simulated_gain", 0.05))
-
-                # Measure current hedonic score to compute actual delta.
-                affect_ctx = self._gather_affect_context()
-                current_hedonic = affect_ctx.get("hedonic_score", 0.5)
-                # The baseline is 0.5 (neutral) since we don't persist the
-                # pre-promotion hedonic score.  This is a reasonable default
-                # and the regret/relief signal is still directionally correct.
-                actual_hedonic_change = current_hedonic - 0.5
-
-                selected_candidate = ActionCandidate(
-                    action_type=cf_type,
-                    action_params=meta,
-                    description=objective[:200],
-                    simulated_hedonic_gain=cf_gain,
-                    heartstone_alignment=float(meta.get("_cf_candidate_score", 0.5)),
-                    expected_outcome=f"{'Completed' if done else 'Failed'}: {reason}",
-                    score=float(meta.get("_cf_candidate_score", 0.5)),
-                    selected=True,
-                )
-                cf_engine.record_outcome(selected_candidate, actual_hedonic_change)
-                logger.debug(
-                    "Counterfactual outcome recorded for '%s': actual_delta=%.3f",
-                    objective[:60],
-                    actual_hedonic_change,
-                )
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            record_degradation('executive_authority', exc)
-            logger.debug("Counterfactual outcome recording skipped: %s", exc)
-        # ── End counterfactual outcome recording ─────────────────────────
+                forecast = ActionCandidate(**saved_forecast)
+                engine = ServiceContainer.get("counterfactual_engine", default=None)
+                if engine is not None and forecast.selected and _normalize_text(forecast.description) == objective:
+                    await asyncio.to_thread(engine.record_outcome, forecast, actual_state["hedonic_gain"])
+            except (ImportError, AttributeError, RuntimeError, ValueError, TypeError) as exc:
+                record_degradation("executive_authority", exc)
+                logger.debug("Counterfactual outcome unavailable: %s", exc)
 
         # ── Agency Comparator: compare prediction to actual outcome ──────
         try:
@@ -725,18 +634,6 @@ class ExecutiveAuthority:
             if done is None:
                 comparator.retire_prediction(action_goal=objective, layer="executive_authority")
             else:
-                affect_ctx = self._gather_affect_context()
-                actual_hedonic = float(affect_ctx.get("hedonic_score", 0.5))
-                actual_valence = float(affect_ctx.get("valence", 0.0))
-                actual_state = {
-                    "goal_completed": float(done),
-                    "valence_delta": actual_valence - 0.0,  # Delta from neutral
-                    "hedonic_gain": actual_hedonic - 0.5,    # Delta from neutral
-                    "closure_change": float(affect_ctx.get("closure_score", 0.0)),
-                    "user_engagement": 0.5,  # Default; ideally from interaction signals
-                    "baseline_valence": actual_valence,
-                    "baseline_hedonic": actual_hedonic,
-                }
                 trace = comparator.compare_and_attribute(
                     efference=None,  # Auto-lookup by goal
                     actual_state=actual_state,
@@ -1100,40 +997,37 @@ class ExecutiveAuthority:
             logger.debug("ExecutiveAuthority: closure lookup failed: %s", exc)
         return {}
 
-    def _gather_affect_context(self) -> Dict[str, Any]:
-        """Collect current hedonic/affect state for counterfactual deliberation."""
-        ctx: Dict[str, Any] = {}
+    def _gather_affect_context(self) -> dict[str, float]:
+        """Read the current appraised affect and resource allocation."""
+        ctx: dict[str, float] = {}
         try:
             affect = ServiceContainer.get("affect_engine", default=None)
-            if affect and hasattr(affect, "get_state"):
-                astate = affect.get_state()
-                if isinstance(astate, dict):
-                    ctx["valence"] = float(astate.get("valence", 0.0))
-                    ctx["curiosity"] = float(astate.get("curiosity", 0.5))
-                elif astate is not None:
-                    ctx["valence"] = float(getattr(astate, "valence", 0.0))
-                    ctx["curiosity"] = float(getattr(astate, "curiosity", 0.5))
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            record_degradation('executive_authority', exc)
-            logger.debug("ExecutiveAuthority: affect lookup failed: %s", exc)
+            if affect is not None:
+                sync = getattr(affect, "get_state_sync", None)
+                state = sync() if sync is not None else affect.get_state()
+                appraised = state.get("appraised", True) if isinstance(state, dict) else getattr(state, "appraised", True)
+                if appraised:
+                    for field in ("valence", "curiosity"):
+                        value = _observed_number(state, field)
+                        if value is not None:
+                            ctx[field] = value / 100 if field == "curiosity" and sync is not None else value
+        except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            record_degradation("executive_authority", exc)
         try:
             hedonic = ServiceContainer.get("hedonic_gradient", default=None)
-            if hedonic and hasattr(hedonic, "get_status"):
-                hstatus = hedonic.get_status()
-                if isinstance(hstatus, dict):
-                    ctx["hedonic_score"] = float(hstatus.get("hedonic_score", 0.5))
-                elif hstatus is not None:
-                    ctx["hedonic_score"] = float(getattr(hstatus, "hedonic_score", 0.5))
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            record_degradation('executive_authority', exc)
-            logger.debug("ExecutiveAuthority: hedonic lookup failed: %s", exc)
+            if hedonic is not None:
+                allocation = getattr(hedonic, "allocation", None)
+                if allocation is None and hasattr(hedonic, "get_status"):
+                    allocation = hedonic.get_status()
+                if (score := _observed_number(allocation, "hedonic_score")) is not None:
+                    ctx["hedonic_score"] = score
+        except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            record_degradation("executive_authority", exc)
         closure = self._get_closure_status()
-        if closure:
-            ctx["closure_score"] = float(closure.get("closure_score", 0.0))
-            ctx["vitality"] = float(closure.get("vitality", 1.0))
-        ctx.setdefault("hedonic_score", 0.5)
-        ctx.setdefault("valence", 0.0)
-        ctx.setdefault("curiosity", 0.5)
+        if closure.get("timestamp", 0):
+            for field in ("closure_score", "vitality"):
+                if (value := _observed_number(closure, field)) is not None:
+                    ctx[field] = value
         return ctx
 
     def _get_user_idle_seconds(self, orch: Any, now: float) -> float:

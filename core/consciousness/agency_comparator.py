@@ -33,10 +33,11 @@ Integration points:
 import logging
 import math
 import time
-from threading import Lock
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
+
+from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.AgencyComparator")
 
@@ -116,7 +117,7 @@ class AgencyComparator:
     def __init__(self, max_traces: int = 100):
         self._traces: deque[AuthorshipTrace] = deque(maxlen=max_traces)
         self._pending_efferences: dict[tuple[str, str, str], EfferenceCopy] = {}
-        self._pending_lock = Lock()
+        self._pending_lock = checked_lock("agency_comparator.predictions")
         self._total_emissions: int = 0
         self._total_comparisons: int = 0
         logger.info("AgencyComparator initialized (buffer=%d)", max_traces)

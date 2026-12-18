@@ -844,7 +844,7 @@ class OutcomeLedger:
         return {k: round(v, 4) for k, v in out.items()}
 
     def measured_action_stats(
-        self, *, limit: int = 20000, by_state: bool = False
+        self, *, limit: int = 20000, by_state: bool = False, category: str | None = None
     ) -> Dict[str, Dict[str, float]]:
         """Per-action outcome statistics over MEASURED receipts only.
 
@@ -872,14 +872,17 @@ class OutcomeLedger:
         """
         out: Dict[str, Dict[str, float]] = {}
         columns = "action, observed" + (", context_json" if by_state else "")
+        where = "status = 'resolved' AND observation = 'measured' AND observed IS NOT NULL"
+        parameters = (int(limit),)
+        if category is not None:
+            where += " AND category = ?"
+            parameters = (category, int(limit))
         self._flush_writes()
         try:
             with connecting(self._connect()) as conn:
                 rows = conn.execute(
-                    f"SELECT {columns} FROM outcome_receipts "  # noqa: S608 - fixed literals
-                    "WHERE status = 'resolved' AND observation = 'measured' AND observed IS NOT NULL "
-                    "ORDER BY resolved_at DESC LIMIT ?",
-                    (int(limit),),
+                    f"SELECT {columns} FROM outcome_receipts WHERE {where} "  # noqa: S608 - fixed predicates
+                    "ORDER BY resolved_at DESC LIMIT ?", parameters,
                 ).fetchall()
         except (sqlite3.Error, OSError, ValueError) as e:
             # Not debug. An empty return here is indistinguishable from "no

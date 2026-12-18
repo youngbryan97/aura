@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -61,6 +62,9 @@ class ActionCandidate:
     system2_value: float = 0.0
     system2_receipt_id: str = ""
     system2_outcome_receipt_id: str = ""
+    forecast_evidence: str = "legacy_estimate"
+    observed_action_key: str = ""
+    observed_action_receipt: str = ""
 
     def compute_score(self, hedonic_weight: float = 0.5,
                       alignment_weight: float = 0.5) -> float:
@@ -105,6 +109,34 @@ class CounterfactualEngine:
         self._cumulative_relief: float = 0.0
         self._world_model_updates: int = 0
         logger.info("Counterfactual Engine online — deliberative agency active.")
+
+    async def forecast_initiative(self, initiative: dict[str, Any], context: dict[str, Any]) -> ActionCandidate:
+        """Forecast and open measurement for the initiative actually taken up."""
+        from core.cognition.outcome_ledger import get_outcome_ledger
+        from core.reasoning.action_value import ActionValueModel
+        from core.runtime.chat_delivery_journal import canonical_request_hash
+
+        action_type = str(initiative.get("type") or initiative.get("source") or "autonomous_thought")
+        description = str(initiative.get("goal") or "")
+        key = "objective-hedonic:" + canonical_request_hash({
+            "source": initiative.get("source"), "type": action_type,
+            "goal": ActionValueModel.action_key(description),
+        })
+        ledger = await asyncio.to_thread(get_outcome_ledger)
+        statistics = await asyncio.to_thread(ledger.measured_action_stats, category="objective_hedonic")
+        reading = statistics.get(key)
+        expected = reading["mean"] if reading is not None else 0.5
+        receipt = await asyncio.to_thread(
+            ledger.open, key, expected, category="objective_hedonic", collapse_window_s=0,
+            context={"state": ActionValueModel.state_key(context), "predicted": reading is not None},
+        )
+        return ActionCandidate(
+            action_type=action_type, action_params=dict(initiative.get("metadata") or {}),
+            description=description, simulated_hedonic_gain=2 * expected - 1,
+            heartstone_alignment=0.0, expected_outcome="Measured prior outcome" if reading else "Forecast open",
+            selected=True, forecast_evidence="measured" if reading else "none",
+            observed_action_key=key, observed_action_receipt=receipt,
+        )
 
     # ── Deliberation ──────────────────────────────────────────────────────
 
@@ -245,6 +277,18 @@ class CounterfactualEngine:
                        actual_hedonic_change: float,
                        candidates: list[ActionCandidate] | None = None):
         """Post-action learning: compare actual vs counterfactual."""
+        if not math.isfinite(actual_hedonic_change) or not -1.0 <= actual_hedonic_change <= 1.0:
+            return
+        if selected.observed_action_receipt:
+            from core.cognition.outcome_ledger import get_outcome_ledger
+
+            settled = get_outcome_ledger().resolve(
+                selected.observed_action_receipt, (actual_hedonic_change + 1.0) / 2.0,
+                expected_subject=("objective_hedonic", selected.observed_action_key),
+                note="Measured change across the objective",
+            )
+            if settled is None:
+                return
         counterfactual_best = None
         if candidates and len(candidates) > 1:
             non_selected = [c for c in candidates if not c.selected]
@@ -254,7 +298,7 @@ class CounterfactualEngine:
         expected = selected.simulated_hedonic_gain
         regret = max(0.0, (counterfactual_best.simulated_hedonic_gain - actual_hedonic_change)
                      if counterfactual_best else 0.0)
-        relief = max(0.0, actual_hedonic_change - expected)
+        relief = max(0.0, actual_hedonic_change - expected) if selected.forecast_evidence != "none" else 0.0
 
         record = CounterfactualRecord(
             action_taken=selected,
