@@ -113,3 +113,25 @@ def test_parallel_intentions_and_executive_goal_keep_distinct_predictions(tmp_pa
         assert comparator.get_pending_count() == 0
     finally:
         loop.close()
+
+
+def test_an_unreconciled_effect_cannot_teach_the_intention_model(tmp_path, monkeypatch):
+    from core.consciousness import agency_comparator
+
+    comparator = agency_comparator.AgencyComparator()
+    monkeypatch.setattr(agency_comparator, "_instance", comparator)
+    loop = _loop(tmp_path)
+    try:
+        identifier = loop.intend("record a checked value", "verification")
+        loop.record_action(
+            identifier, tool_name="record_value", args={}, result={"result": {"manual_reconciliation_required": True}},
+            success=False, duration_ms=1.0,
+        )
+        loop.observe(identifier, observation="the outcome is unknown", actual_outcome="needs reconciliation")
+        loop.revise(identifier, success=False)
+        assert loop.get_intention(identifier).belief_updates == []
+        assert loop._capability_confidence("record_value") == (0.5, 0)
+        assert get_agency_ledger().acted == 0
+        assert comparator.get_recent_traces() == [] and comparator.get_pending_count() == 0
+    finally:
+        loop.close()

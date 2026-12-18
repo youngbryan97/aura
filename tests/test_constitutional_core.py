@@ -146,6 +146,12 @@ async def test_constitutional_core_marks_governed_deferral_without_high_surprise
     tmp_path,
     monkeypatch,
 ):
+    from core.agency.authorship import get_agency_ledger
+    from core.consciousness import agency_comparator
+
+    comparator = agency_comparator.AgencyComparator()
+    monkeypatch.setattr(agency_comparator, "_instance", comparator)
+    acted = get_agency_ledger().acted
     reset_constitutional_singletons()
     ServiceContainer.register_instance("binding_engine", SimpleNamespace(get_coherence=lambda: 1.0), required=False)
     intention_loop = IntentionLoop(db_path=str(tmp_path / "intention_loop.db"))
@@ -176,6 +182,10 @@ async def test_constitutional_core_marks_governed_deferral_without_high_surprise
     record = intention_loop.get_intention(handle.intention_id)
     assert record is not None
     assert record.status.value == "deferred"
+    assert not record.belief_updates
+    assert intention_loop._capability_confidence("auto_refactor") == (0.5, 0)
+    assert comparator.get_recent_traces() == [] and comparator.get_pending_count() == 0
+    assert get_agency_ledger().acted == acted
     assert record.surprise == 0.0
     assert intention_loop.get_recent_surprises() == []
     assert emitted[-1][0] == "deferred"

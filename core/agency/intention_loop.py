@@ -18,6 +18,7 @@ The loop provides:
 """
 from __future__ import annotations
 from core.runtime.errors import record_degradation
+from core.runtime.tool_result_contracts import tool_requires_reconciliation, tool_result_is_deferred
 from core.utils.task_tracker import get_task_tracker
 
 
@@ -60,6 +61,13 @@ class ActionRecord:
     success: bool
     executed_at: float
     duration_ms: float
+
+    @property
+    def outcome_measured(self) -> bool:
+        return not (
+            tool_requires_reconciliation(self.result)
+            or (isinstance(self.result, dict) and tool_result_is_deferred(self.result))
+        )
 
 
 @dataclass
@@ -547,9 +555,10 @@ class IntentionLoop:
             # runtime policy intentionally postponed the action to protect a higher
             # priority foreground lane.
             succeeded = self._actual_outcome_is_success(observation, actual_outcome)
-            if succeeded:
-                rec.surprise = 0.0
-            elif self._actual_outcome_is_deferred(actual_outcome):
+            measured = not self._actual_outcome_is_deferred(actual_outcome) and (
+                not rec.actions_taken or rec.actions_taken[-1].outcome_measured
+            )
+            if succeeded or not measured:
                 rec.surprise = 0.0
             else:
                 rec.surprise = self._calculate_surprise(rec.expected_outcome, actual_outcome)
@@ -569,9 +578,10 @@ class IntentionLoop:
                     rec.surprise = min(
                         rec.surprise, self._calculate_surprise(before, actual_outcome)
                     )
-            self._last_outcome_of[rec.intention] = actual_outcome
-            while len(self._last_outcome_of) > _OUTCOMES_REMEMBERED:
-                self._last_outcome_of.pop(next(iter(self._last_outcome_of)))
+            if measured:
+                self._last_outcome_of[rec.intention] = actual_outcome
+                while len(self._last_outcome_of) > _OUTCOMES_REMEMBERED:
+                    self._last_outcome_of.pop(next(iter(self._last_outcome_of)))
 
         self._persist(rec)
 
@@ -607,8 +617,8 @@ class IntentionLoop:
         # is where the agency ledger learns what she actually did. Outcomes she
         # only watched arrive through the perception path instead, and never
         # touch her capability beliefs — see core/agency/authorship.py.
-        self._record_authorship(rec, actual_outcome)
-
+        if measured:
+            self._record_authorship(rec, actual_outcome)
         return rec.surprise
 
     def _emit_efference(self, rec: IntentionRecord) -> None:
@@ -627,6 +637,16 @@ class IntentionLoop:
             )
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             logger.debug("efference not emitted: %s", exc)
+
+    def _retire_prediction(self, rec: IntentionRecord) -> None:
+        try:
+            from core.consciousness.agency_comparator import peek_agency_comparator
+
+            comparator = peek_agency_comparator()
+            if comparator is not None:
+                comparator.retire_prediction(layer="intention_loop", action_goal=rec.intention, action_id=rec.id)
+        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            logger.debug("Intention prediction could not be retired: %s", exc)
 
     def _compare_outcome(self, rec: IntentionRecord, succeeded: bool) -> str:
         """Compare what happened to what she expected. Returns the attribution."""
@@ -715,7 +735,7 @@ class IntentionLoop:
         attempts = 0
         for record in self._completed_intentions:
             for action in record.actions_taken:
-                if action.tool_name != tool_name:
+                if action.tool_name != tool_name or not action.outcome_measured:
                     continue
                 attempts += 1
                 successes += 1 if action.success else 0
@@ -740,7 +760,7 @@ class IntentionLoop:
         seen: dict[str, bool] = {}
         for action in rec.actions_taken:
             name = str(action.tool_name or "").strip()
-            if not name or name == "unknown":
+            if not name or name == "unknown" or not action.outcome_measured:
                 continue
             # A capability used twice in one cycle is one observation of it.
             seen[name] = seen.get(name, True) and bool(action.success)
@@ -809,6 +829,8 @@ class IntentionLoop:
             del self._active_intentions[intention_id]
             self._completed_intentions.append(rec)
             self._landed(rec)
+
+        self._retire_prediction(rec)
 
         # What this intention taught her selfhood: which of her deficits fell while she did it. The loop logged "0
         # self-model updates" on all 1,295 intentions of 20 October to 10 November because nothing ever told it.
@@ -900,6 +922,8 @@ class IntentionLoop:
             self._completed_intentions.append(rec)
             self._joined.pop(intention_id, None)
             self._landed(rec)
+
+        self._retire_prediction(rec)
 
         token = self._selfhood_tokens.pop(intention_id, None)
         if token:
