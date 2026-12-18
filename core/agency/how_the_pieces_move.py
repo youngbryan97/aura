@@ -1056,9 +1056,24 @@ class HowThePiecesMove:
             ways[direction] = ways[direction].together_with(way) if direction in ways else way
         return ways
 
+    def _most_seen_of_a_misreading(self, kind: str, ways: dict[Direction, _Seen]) -> int:
+        """How often the game has shown her, at most, a distance of this kind that it then took back by withholding or
+        refusing it: how often a misreading of this kind repeats. Nought while the game has taken nothing back. How far
+        a crossing carries it is no misreading: it is withheld wherever the crossing cannot be made."""
+        most = 0
+        for direction, way in ways.items():
+            for times in set(way.went_at) | set(way.took_at):
+                if times in way.offered or times in way.offered_unmoved:
+                    continue
+                if direction[0] == 0 and times == CROSSING_STEP and kind in self.crosses:
+                    continue
+                most = max(most, way._by_squares(times))
+        return most
+
     def _steps_of(self, kind: str) -> list[Step]:
         steps: list[Step] = []
         ways = self._ways_of(kind)
+        misread = self._most_seen_of_a_misreading(kind, ways)
         for direction, way in sorted(ways.items()):
             # A move of a special sort is relied on as far as moves of that sort were seen of the kind, as
             # seen_going_there counts them: that her rules can express one is no evidence it was seen. LIVE 23
@@ -1116,8 +1131,15 @@ class HowThePiecesMove:
             offered = way.offered | way.offered_unmoved
             kept_nearer = offered and any(t < min(offered) for t in way.withheld | way.withheld_unmoved)
             if offered and 1 not in offered and (way.jumped or kept_nearer):
-                # Never to the next square, only further: a leap to each distance seen, over whatever is between.
+                # Never to the next square, only further: a leap to each distance seen, over whatever is between. One
+                # seen no oftener than a misreading of this kind has been is as likely to be another. LIVE 17 December
+                # 2026 one take read as made by the piece it took gave her forward-stepping kind a leap five back,
+                # against some 2,500 looks at it; its four other false distances, seen once or twice each, the game had
+                # taken back. Her look planned against that leap in four games against Stockfish, and held the kind able
+                # to go back: at 300,000 positions it changed 78% of her looks.
                 for times in sorted(offered):
+                    if way._by_squares(times) <= misread:
+                        continue
                     only = times not in way.offered
                     steps.append(Step(((direction[0] * times, direction[1] * times),), rides=1, may=may,
                                       only_unmoved=only, sure=way.sightings([times]) >= SEEN_TO_BELIEVE))
@@ -1145,7 +1167,7 @@ class HowThePiecesMove:
             # not (_what_the_offer_shows_of_their_reach).
             for times in sorted(offered):
                 reach = moved_reach if times in way.offered else unmoved_reach
-                if reach > 0 and times > reach:
+                if reach > 0 and times > reach and way._by_squares(times) > misread:
                     far_may = ("moves" if may == "either"
                                and way.refused_taking_at.get(times, 0) > way._counted(times, True) else may)
                     leaps = way.jumped_at.get(times, 0) > 0

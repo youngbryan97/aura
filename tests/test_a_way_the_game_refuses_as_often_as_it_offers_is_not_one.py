@@ -109,3 +109,37 @@ def test_the_image_of_a_way_refused_where_it_lands_is_not_one() -> None:
     there = from_fen("r1bq1rkr/pp4pp/2pb4/3p1p2/4p3/4Q3/PPPBBPPP/RN2R1K1 w - -")
     rules.refused(there, Move(d2, h8, taken_at=h8), family=CHESS)
     assert not [s for s in _leaps_of(rules) if s.offsets[0][1] > 0]
+
+
+def test_a_leap_seen_no_oftener_than_a_misreading_of_its_kind_is_not_a_way() -> None:
+    """LIVE 17 December 2026 one take, read as made by the piece it took, gave her forward-stepping kind a leap five
+    back. The game never withheld that distance, so nothing took it back, though it had taken back every other false
+    distance of that kind; and four games were looked ahead in as if the other side's pieces could leap so."""
+    rules = _rules()
+    rules.offered(HERE, E2, OFFERS | {A8}, family=CHESS)
+    assert _leaps_of(rules)  # seen once, with no misreading of this kind to weigh it against
+    # An empty square two ahead and one across, read as offered and then refused: a misreading the game took back.
+    rules.offered(HERE, E2, OFFERS | {(3, 3)}, family=CHESS)
+    rules.refused(HERE, Move(E2, (3, 3)), family=CHESS)
+    assert not _leaps_of(rules)
+    # The lines it goes along, and what rests on them, are as they were.
+    assert {s.offsets for s in rules.family().kinds["B"].steps} == {
+        ((r, c),) for r in (-1, 1) for c in (-1, 1)}
+    # Seen again, it has been seen oftener than any misreading of the kind, and is a way until the game says not.
+    rules.offered(HERE, E2, OFFERS | {A8}, family=CHESS)
+    assert _leaps_of(rules)
+
+
+def test_a_kind_that_only_goes_forward_is_not_made_able_to_go_back_by_one_misread_look() -> None:
+    """What cannot be undone is read from the ways a kind goes, and what she counts toward a draw, and which moves she
+    looks at shorter, from that."""
+    rules = HowThePiecesMove.from_the_start(CHESS.rows, CHESS.columns, CHESS.start)
+    e4, e5, f4 = (3, 4), (4, 4), (3, 5)
+    here = from_fen("4k3/8/8/8/4P3/8/8/4K3 w - -")
+    rules.offered(here, e4, {e5, f4}, family=CHESS)
+    rules.refused(here, Move(e4, f4), family=CHESS)
+    assert rules.family().kinds["P"].cannot_go_back
+    far = from_fen("4k3/8/4P3/8/8/8/8/n3K3 w - -")
+    rules.watched(far, Move((5, 4), (0, 4)), allowed=False)
+    assert rules.family().kinds["P"].cannot_go_back
+
