@@ -132,6 +132,10 @@ async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatc
         boards._SUSPENDED_GAMES.clear()
 
     clicks = app.clicks
+    assert await boards.played_a_board_of_pieces(
+        window.owner, time.monotonic() + 3, {}, resume=True, resume_window=(window.pid, window.number + 1),
+    ) is None
+    assert app.clicks == clicks
     window.number += 1
     assert await boards.played_a_board_of_pieces(window.owner, time.monotonic() + 3, {}, resume=True) is None
     window.number -= 1

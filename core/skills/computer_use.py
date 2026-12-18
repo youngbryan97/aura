@@ -1773,6 +1773,12 @@ end tell
         success_when = str(payload.get("success_when") or payload.get("until") or "").strip()
         if not goal:
             return {"ok": False, "action": "pursue_on_screen", "error": "no goal was given to pursue"}
+        resume_window = payload.get("resume_window")
+        if resume_window is not None and (
+            payload.get("resume") is not True or not isinstance(resume_window, list) or len(resume_window) != 2
+            or not all(type(part) is int and part > 0 for part in resume_window)
+        ):
+            return {"ok": False, "action": "pursue_on_screen", "error": "invalid retained window identity"}
         # A run with no finishing condition ends on its bounds, which it has.
         #
         # Refusing one was guarding against a loop that could never stop, but
@@ -1808,6 +1814,7 @@ end tell
             unblock_with=str(payload.get("unblock_with") or ""),
             stakes=float(payload.get("stakes") or 0.5),
             resume=payload.get("resume") is True,
+            resume_window=tuple(resume_window) if resume_window is not None else None,
         )
         outcome = str(result.get("outcome") or "")
         moves = result.get("moves") or []

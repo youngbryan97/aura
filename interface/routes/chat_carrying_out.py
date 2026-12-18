@@ -282,7 +282,7 @@ async def take_up_what_is_asked(
     if not typed.strip():
         return False
     asked = this_turn()
-    if asked is None or asked.said != said:
+    if asked is None or asked.said != said or asked.effect == "retained_board":
         return False
     try:
         return await _take_up(

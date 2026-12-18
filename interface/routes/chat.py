@@ -9429,12 +9429,13 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         if (not taken_up and not is_benchmark and not conversation_only_surface
                 and not _qualified_state_serialization_owner and not body.attachments
                 and _typed_by_them == _semantic_user_message.strip()):
-            resumed = await asyncio.to_thread(_chat_desktop_objective._interrupted_board_for, _semantic_user_message)
+            resumed = await asyncio.to_thread(_chat_desktop_objective._retained_board_for, _semantic_user_message)
             if resumed is not None:
                 app, goal = resumed
                 if goal is None:
                     return await _finalize_fastpath(
-                        f"I couldn't verify that the game I stopped in {app} is still open.",
+                        f"I couldn't verify that the game I stopped in {app} is still open." if app
+                        else "I found more than one retained game that fits. Which application should I resume it in?",
                         status="desktop_objective_resume_unavailable",
                     )
                 executed = await _run_desktop_objective_tracked(
@@ -9443,6 +9444,12 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 return await _finalize_fastpath(
                     str((executed or {}).get("response") or f"I couldn't confirm the game resumed in {app}."),
                     status=str((executed or {}).get("status") or "desktop_objective_resume_unavailable"),
+                )
+            current_reading = this_turn()
+            if current_reading is not None and current_reading.effect == "retained_board":
+                return await _finalize_fastpath(
+                    "The retained game changed while I was checking it. I couldn't verify that it was safe to resume.",
+                    status="desktop_objective_resume_unavailable",
                 )
             stopped = await asyncio.to_thread(
                 _chat_desktop_objective.what_of_hers_stands_stopped, _semantic_user_message)

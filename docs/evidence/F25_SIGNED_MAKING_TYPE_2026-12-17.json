@@ -1,0 +1,20 @@
+{
+  "signed_revision": "752a80edfc43a173bdab8450458be78c3e787384",
+  "proof_ready": true,
+  "api_chat": "work_admitted",
+  "chat_seconds": 3.574,
+  "chat_durable": true,
+  "chat_model_generation": false,
+  "work_status": "done",
+  "work_progress": "asked",
+  "work_question": {
+    "about": "program_type",
+    "words": "Which should I make here: an app, a game, a site, or a command-line tool?"
+  },
+  "invalid_answer": "program_type_required",
+  "artifact_created": false,
+  "work_events": [
+    "step",
+    "asks"
+  ]
+}

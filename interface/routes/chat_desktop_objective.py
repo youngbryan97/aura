@@ -175,7 +175,7 @@ def _the_task_this_turn_answers(said: str) -> str:
 
 
 
-def _interrupted_board_for(said: str) -> tuple[str, WatchedGoal | None] | None:
+def _interrupted_board_for(said: str, *, named_only: bool = False) -> tuple[str, WatchedGoal | None] | None:
     """The game of hers that stopped for the person, where ``said`` asks for it to go on: it names nothing, and was read
     as going on with her work; or it asks to go on with something, and all it names is in her record of that game. LIVE
     13 December 2026 "I mean keep playing against Stockfish" was read as a thing to do on this machine, and the game
@@ -189,17 +189,13 @@ def _interrupted_board_for(said: str) -> tuple[str, WatchedGoal | None] | None:
     from core.state.stopping_and_starting_again import WhyItStopped, latest_resumable
     from core.understanding.what_is_meant import names_something
 
+    if not the_owner_is_speaking():
+        return None
     asked = this_turn()
-    if not the_owner_is_speaking() or asked is None or asked.request_id or asked.said != said:
-        return None
-    named = asks_to_go_on_with(said) if asked.decision != "talk" else None
-    if not named and not (asked.acts and asked.resume_interrupted_work and names_something(said) is False):
-        return None
-    if watching_with() or _blocks_consequential_desktop_execution(said):
+    if asked is not None and (asked.said != said or asked.request_id):
         return None
     waiting = latest_resumable(WhyItStopped.SOMEONE_CAME)
-    question = _desktop_question_waiting()
-    if waiting is None or (question is not None and question.at >= waiting.at):
+    if waiting is None:
         return None
     pending = waiting.was_about_to
     if isinstance(pending, dict) and pending.get("kind") == "retained_board":
@@ -210,6 +206,15 @@ def _interrupted_board_for(said: str) -> tuple[str, WatchedGoal | None] | None:
     else:
         return None
     if not isinstance(app, str) or not app:
+        return None
+    named = asks_to_go_on_with(said)
+    if not named and (named_only or asked is None or not asked.acts
+                      or not asked.resume_interrupted_work or names_something(said) is not False):
+        return None
+    if watching_with() or _blocks_consequential_desktop_execution(said):
+        return None
+    question = _desktop_question_waiting()
+    if question is not None and question.at >= waiting.at:
         return None
     window = window_server.window_of(app)
     if named:
@@ -224,7 +229,50 @@ def _interrupted_board_for(said: str) -> tuple[str, WatchedGoal | None] | None:
         return app, None
     if retained[1].get("target_app") != app or retained[1].get("practice") is not True:
         return None
-    return app, WatchedGoal(goal=said, success_when="", target_app=app, resume=True)
+    return app, WatchedGoal(goal=said, success_when="", target_app=app, resume=True, resume_window=retained[0])
+
+
+def _retained_board_for(said: str, *, named_only: bool = False) -> tuple[str, WatchedGoal | None] | None:
+    """Find an explicitly named retained game, including a foreground game left by a restart."""
+    from core.capabilities import window_server
+    from core.language.what_she_is_asked_to_do import asks_to_go_on_with
+    from core.memory.what_she_was_asked_to_keep import the_owner_is_speaking
+    from core.runtime.what_this_turn_asks import this_turn
+    from core.skills.retained_board_session import kept_for, what_its_window_said
+    from core.skills.watching_together import watching_with
+
+    if (interrupted := _interrupted_board_for(said, named_only=named_only)) is not None:
+        return interrupted
+    if not the_owner_is_speaking():
+        return None
+    asked = this_turn()
+    if asked is not None and (asked.said != said or asked.request_id):
+        return None
+    named = set(asks_to_go_on_with(said) or ())
+    if not named or watching_with() or _blocks_consequential_desktop_execution(said) or _desktop_question_waiting():
+        return None
+    matches = {}
+    for window in window_server.windows(on_screen_only=False):
+        if window.layer != 0 or window.width < 50 or window.height < 50:
+            continue
+        key = window.owner.casefold()
+        identity = (window.pid, window.number)
+        retained = kept_for(key)
+        if retained is None or retained[0] != identity:
+            continue
+        app = retained[1].get("target_app")
+        if not isinstance(app, str) or not app:
+            continue
+        labels = set(re.findall(r"\w+", f"{app} {what_its_window_said(key)}".casefold()))
+        generic = {"board", "game", "match", "player"}
+        if named - generic and named <= labels | generic:
+            matches[identity] = app
+    if len(matches) > 1:
+        return "", None
+    if len(matches) == 1:
+        (identity, app), = matches.items()
+        return app, WatchedGoal(goal=said, success_when="", target_app=app, resume=True, resume_window=identity)
+    return None
 
 
 def what_of_hers_stands_stopped(said: str) -> dict[str, Any] | None:

@@ -907,6 +907,7 @@ async def pursue_on_screen(
     graph: Any = None,
     drawn_at: tuple[float, float, float, float] | None = None,
     resume: bool = False,
+    resume_window: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
     """Run the loop. Returns the receipt the executor produced.
 
@@ -1190,7 +1191,8 @@ async def pursue_on_screen(
                 drawn["board_of_pieces"] = dict(given_way)
                 return {"board_of_pieces": given_way}
             if resume:
-                played = await played_a_board_of_pieces(target_app, ends_at, pending, resume=True, finishes_at=finishes_at)
+                played = await played_a_board_of_pieces(target_app, ends_at, pending, resume=True,
+                                                       finishes_at=finishes_at, resume_window=resume_window)
                 if played is None:
                     played = {"ended": "resume unavailable", "moves": 0, "theirs": 0}
                 drawn["board_of_pieces"] = dict(played)

@@ -314,7 +314,8 @@ async def _her_start_against_her_record(target_app: str, keep: dict[str, Any], k
 
 async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[str, Any],
                                    seen: dict[str, Any] | None = None, *, resume: bool = False,
-                                   finishes_at: float = 0.0) -> dict[str, Any] | None:
+                                   finishes_at: float = 0.0,
+                                   resume_window: tuple[int, int] | None = None) -> dict[str, Any] | None:
     """Where ``target_app``'s window shows two sides of pieces at their start, play the game and say what came of it;
     None where it shows none, or it was looked at a moment ago.
 
@@ -386,6 +387,8 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     if window is None:
         return None
     owner = (window.pid, window.number)
+    if resume_window is not None and owner != resume_window:
+        return None
     app_key = window.owner.casefold()
     if app_key in _ACTIVE_GAMES:
         return {"ended": "the board already has an active session", "moves": 0, "theirs": 0}

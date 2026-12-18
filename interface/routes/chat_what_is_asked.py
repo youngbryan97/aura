@@ -184,6 +184,14 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
                 if not acts:
                     not_read(said)
                     return None
+                if own_words == said.strip() and not attachments:
+                    from interface.routes.chat_desktop_objective import _retained_board_for
+
+                    board = await asyncio.to_thread(_retained_board_for, said, named_only=True)
+                    if board is not None:
+                        reading = Asked(said, "retained_board", "act", sure=1.0, asking=1.0)
+                        hold(reading)
+                        return reading
                 if await asyncio.to_thread(requested_program_types, own_words, whole_request=True):
                     reading = Asked(said, "program", "act", sure=1.0, asking=1.0)
                     hold(reading)

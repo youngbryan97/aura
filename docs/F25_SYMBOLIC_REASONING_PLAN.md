@@ -1255,6 +1255,16 @@ Making keeps program type in the runtime's authority. A directed creation
 can name a type, and revisions carry their existing type. If the kind is
 unresolved, Work holds a typed clarification before design starts. The
 chosen type constrains the schema handed to the designer.
+On signed revision `752a80edf`, an ordinary request naming two types was
+admitted durably in 3.574 seconds through `/api/chat`, with zero model
+generation in that turn. Work held a `program_type` question and rejected an
+answer that supplied no type. No artifact was created.
+[Signed receipt](evidence/F25_SIGNED_MAKING_TYPE_2026-12-17.json)
+
+An owner request naming a retained board can now use its checkpoint and
+observed window directly. The checking path also covers a game left open
+across a restart. It carries the window identity into the input stage and
+requires the board player to reconcile the physical position before a move.
 
 Own-time inquiries consult the local library and memory before the web.
 The inquiry journal records both the readings awaiting a check and the

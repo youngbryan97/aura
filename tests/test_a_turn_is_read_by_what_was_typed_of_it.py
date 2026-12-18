@@ -130,6 +130,40 @@ async def test_told_to_go_on_she_goes_on_with_the_game_she_stopped_for_them(chat
     assert skill == "desktop_task" and target["resume"] is True and target["target_app"] == app
 
 
+@needs_wordnet
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interrupted", [False, True])
+async def test_named_retained_game_reaches_governed_resume_without_request_model(chat, monkeypatch, interrupted):
+    from interface.routes import chat_desktop_objective as objective, chat_what_is_asked
+    from core.state.stopping_and_starting_again import WhyItStopped, interrupt
+
+    app = "Example Board"
+    window = SimpleNamespace(owner=app, pid=12, number=34, layer=0, width=500, height=400)
+    monkeypatch.setattr(chat_what_is_asked, "her_client", lambda: pytest.fail("native resume consulted the model"))
+    monkeypatch.setattr("core.capabilities.window_server.windows", lambda **_: (window,))
+    monkeypatch.setattr("core.capabilities.window_server.window_of", lambda name: window if name == app else None)
+    monkeypatch.setattr("core.skills.retained_board_session.kept_for",
+                        lambda key: ((12, 34), {"target_app": app, "practice": interrupted}) if key == app.casefold() else None)
+    monkeypatch.setattr("core.skills.retained_board_session.what_its_window_said", lambda _key: "Player vs. Orion")
+    monkeypatch.setattr("core.skills.watching_together.stop_for_the_next", AsyncMock())
+    run = AsyncMock(return_value={"ok": False, "status": "require_fresh_user_auth"})
+    monkeypatch.setattr(objective._chat_capability_inventory, "_execute_governed_live_skill", run)
+    if interrupted:
+        interrupt(f"her game in {app}", WhyItStopped.SOMEONE_CAME,
+                  was_about_to={"kind": "retained_board", "target_app": app, "window": [12, 34]})
+
+    reply = await chat.api_chat(chat.ChatRequest(message="Keep playing against Orion", session_id="orion"),
+                                _sent("orion"), None, None)
+
+    assert json.loads(reply.body)["status"] == "approval_required"
+    run.assert_awaited_once()
+    skill, params = run.await_args.args
+    [step] = params["steps"]
+    target = json.loads(step["target"])
+    assert skill == "desktop_task" and target["resume"] is True and target["target_app"] == app
+    assert target["resume_window"] == [12, 34]
+
+
 @pytest.mark.asyncio
 async def test_what_was_pasted_is_not_taken_for_what_they_typed(chat, monkeypatch):
     """Where each paste stands is told in places of the message as sent. Anything put in front moves them, and somebody

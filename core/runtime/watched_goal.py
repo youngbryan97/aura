@@ -299,6 +299,7 @@ class WatchedGoal:
     max_cycles: int = PURSUIT_CYCLES
     detail: dict[str, Any] = field(default_factory=dict)
     resume: bool = False
+    resume_window: tuple[int, int] | None = None
     #: How long something she began within ``max_seconds`` may take to come to its own end. The budget is when she
     #: stops beginning things; a game she began is played out, and what ends it is its own end or its stalling.
     #: LIVE 5 December 2026, 17:10 UTC: "Play a game against Stockfish" named no end, so it had the hour, and the game
@@ -325,6 +326,8 @@ class WatchedGoal:
             payload["open_page"] = self.where
         if self.resume:
             payload["resume"] = True
+            if self.resume_window is not None:
+                payload["resume_window"] = list(self.resume_window)
         return payload
 
 
