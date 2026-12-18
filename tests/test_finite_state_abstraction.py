@@ -454,6 +454,39 @@ def test_state_correspondence_follows_actions_and_outcomes_instead_of_labels():
         transfer_finite_abstraction(source, artifact, FiniteObservationWorld.model_validate(target), None, actions)
 
 
+@pytest.mark.parametrize("mapping", [{"unseen_target": "advance"}, {"unseen_target": "unseen_source"},
+                                    {"new_advance": "unseen_source"}])
+@pytest.mark.parametrize("derive_states", [False, True])
+def test_transfer_requires_observation_of_every_declared_action_correspondence(mapping, derive_states):
+    raw, renamed, explicit, actions = _transfer()
+    source = FiniteObservationWorld.model_validate(raw)
+    target = FiniteObservationWorld.model_validate(renamed)
+    with pytest.raises(ValueError, match="action correspondence refers to an action absent from its world"):
+        transfer_finite_abstraction(
+            source, abstract_finite_world(source), target, None if derive_states else explicit, {**actions, **mapping},
+        )
+
+
+@pytest.mark.asyncio
+async def test_native_composition_does_not_report_an_unobserved_action_correspondence():
+    from core.cognition.native_problem import work_out_native_problem
+
+    source, target, states, actions = _transfer()
+    request = {"schema": "aura.native_problem.v1", "backend": "finite abstraction transfer", "inputs": {
+        "source": source, "receipt": abstract_finite_world(FiniteObservationWorld.model_validate(source)),
+        "target": target, "states": states, "actions": {**actions, "unseen_target": "unseen_source"},
+        "composition": {"source": {"steps": ["advance", "land"]}, "target": {"steps": ["new_advance", "new_land"]}},
+    }}
+    answer = await work_out_native_problem(json.dumps(request), within_s=8)
+    assert answer is not None and not answer.complete
+    assert answer.receipt["worker_evidence"] == {"status": "unresolved"}
+    assert "action absent from its world" in answer.text
+    request["inputs"]["actions"] = actions
+    checked = await work_out_native_problem(json.dumps(request), within_s=8)
+    assert checked is not None and checked.complete
+    assert checked.receipt["worker_evidence"]["observed_correspondence"]["actions"] == actions
+
+
 @pytest.mark.asyncio
 async def test_finite_transfer_discovers_action_meaning_from_outcomes_in_both_directions():
     from core.cognition.native_problem import work_out_native_problem

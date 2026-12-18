@@ -1008,6 +1008,10 @@ def transfer_finite_abstraction(
     target_snapshot = FiniteObservationWorld.model_validate(target.model_dump(mode="json"))
     prior, prior_outcomes, representatives = _read_certificate(source_snapshot, receipt)
     states = target_snapshot.checked()
+    source_actions = {action for row in source_snapshot.states.values() for action in row.transitions}
+    target_actions = {action for row in states.values() for action in row.transitions}
+    if action_correspondence.keys() - target_actions or set(action_correspondence.values()) - source_actions:
+        raise ValueError("action correspondence refers to an action absent from its world")
     compared = _in_observation_frame(source_snapshot.states, states, observation_correspondence)
     if state_correspondence is None:
         state_correspondence = _derive_correspondence(source_snapshot.states, compared, action_correspondence)
