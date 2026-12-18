@@ -216,3 +216,17 @@ exercise CCE35 and CCE33. One contradictory control reading withheld a
 transition proof, and a correspondence that named an unobserved action
 withheld transfer. Both matched positive cases completed. All four terminal
 replies survived delivery and required zero model generations.
+
+The [intention controls](../tests/test_agency_comparator_wiring.py) keep
+predictions from parallel intentions and the executive distinct, even
+when their goals have identical text. Prediction scoring uses measured
+channels and reports an open reading when no channels can be compared.
+The [coherence control](../tests/test_her_habits_are_hers.py) reads the
+same initiative alignment twice without adding choices to training history.
+
+The [recovery controls](../tests/test_substrate_primary_architecture.py)
+exercise CCE07, CCE42 and CCE57. An unconfirmed effect stays open in the
+overt action and tool records. When the action belongs to a retained goal,
+the executor finds the saved plan by that goal's identity and leaves an
+unreconciled step in place. These are isolated runtime tests. The signed
+app checks above exercised supplied captures and read-only plans.

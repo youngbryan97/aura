@@ -959,3 +959,47 @@ async def test_overt_action_preserves_a_plan_waiting_for_effect_reconciliation(m
     assert result["plan_id"] == task.plan_id
     assert result["trace_id"] == task.trace_id
     assert not result["ok"]
+
+
+@pytest.mark.asyncio
+async def test_overt_goal_reopens_its_own_interrupted_plan_after_restart(tmp_path, monkeypatch):
+    from core.agency.autonomous_task_engine import AutonomousTaskEngine, StepStatus, TaskPlan, TaskStep
+    from core.agency.task_recovery import current_task_scope
+    from core.runtime.overt_action_loop import ActionSelection, OvertActionLoop
+    from core.runtime.receipts import ReceiptStore
+
+    objective = "Check the stored copy before continuing the inventory"
+    plan = TaskPlan(
+        "retained-inventory", objective, [
+            TaskStep("write", "Record the inventory", "write_file", {"path": "inventory", "content": "checked"},
+                     "record saved", status=StepStatus.RECONCILIATION_REQUIRED),
+        ], "original-trace", context={
+            "origin": "overt_action_loop", "goal_id": "inventory-001", "task_scope": current_task_scope(),
+        }, status="interrupted",
+    )
+
+    task_engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    task_engine._active_plans = {plan.plan_id: TaskPlan.from_runtime_dict(plan.to_runtime_dict())}
+    task_engine._persist_path = tmp_path / "active_plans.json"
+
+    async def allowed(*args, **kwargs):
+        return True
+
+    async def no_new_plan(*args, **kwargs):
+        pytest.fail("an unreconciled effect opened a replacement plan")
+
+    task_engine._safety_registry = SimpleNamespace(is_allowed=allowed)
+    monkeypatch.setattr(task_engine, "_decompose_goal", no_new_plan)
+    monkeypatch.setattr("core.runtime.service_access.resolve_task_engine", lambda **_: task_engine)
+    loop = OvertActionLoop(receipt_store=ReceiptStore(tmp_path / "receipts"))
+    monkeypatch.setattr(loop, "_record_life_trace", lambda *args: None)
+    monkeypatch.setattr(loop, "_emit_visible_trace", lambda *args: None)
+    result = await loop._execute_initiative(
+        {"goal": objective, "source": "inventory"},
+        goal={"id": "inventory-001"},
+        selection=ActionSelection(execution_mode="planned_goal"),
+        will_receipt_id="will-inventory",
+    )
+    assert result.status == "unconfirmed"
+    assert result.goal_id == "inventory-001"
+    assert list(task_engine._active_plans) == [plan.plan_id]

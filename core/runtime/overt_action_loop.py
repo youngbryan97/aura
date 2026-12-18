@@ -423,7 +423,8 @@ class OvertActionLoop:
             params=params,
             will_receipt_id=will_receipt_id,
             started_at=started,
-            goal_id=str(goal.get("id") or initiative.get("metadata", {}).get("goal_id") or ""),
+            goal_id=str(goal.get("id") or (initiative.get("metadata") or {}).get("goal_id")
+                        or initiative.get("goal_id") or ""),
             action_expectation=expectation.to_dict() if expectation is not None else {},
             selection_provenance=selection.provenance,
             selection_reason=selection.reason,
@@ -452,6 +453,8 @@ class OvertActionLoop:
             governance_context["action_expectation"] = expectation.to_dict()
 
         if selection.execution_mode == "planned_goal":
+            if result.goal_id:
+                governance_context["goal_id"] = result.goal_id
             raw = await self._execute_planned_goal(
                 objective,
                 governance_context=governance_context,
