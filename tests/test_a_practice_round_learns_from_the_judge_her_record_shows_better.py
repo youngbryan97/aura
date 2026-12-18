@@ -49,6 +49,8 @@ class _Practice:
         played = {key: [] for key in ("samples", "sample_games", "sample_scores", "sample_cells", "sample_static",
                                       "sample_quiet", "sample_turns", "sample_places")}
         played["kind_order"] = ORDER
+        played["plies"] = [12] * games
+        played["finished"] = [True] * games
         start = CHESS.the_start()
         for game in range(games):
             lean = self.rng.gauss(0.0, 1.0)
@@ -1017,3 +1019,27 @@ def test_her_test_goes_on_when_it_has_met_as_many_positions_as_are_taught(practi
     gathered = sum(batches)
     assert len(batches) == 4 and batches == [True] * gathered + [False] * (4 - gathered) and gathered < 4
     assert len(walked) == 2 * gathered and len(met) >= 3
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_artificial_practice_limit_does_not_teach_a_draw(practice, monkeypatch, legacy):
+    play = practice.self_play
+
+    def with_incomplete_second_game(*args, **kwargs):
+        round_ = play(*args, **kwargs)
+        round_["plies"][1] = board.GAME_PLIES_AT_MOST - 1
+        if legacy:
+            round_.pop("finished")
+        else:
+            round_["finished"][1] = False
+        round_["samples"] = [(features, 0.5 if game == 1 else result) for (features, result), game in
+                             zip(round_["samples"], round_["sample_games"], strict=True)]
+        return round_
+
+    monkeypatch.setattr(practice, "self_play", with_incomplete_second_game)
+    better = ABetterOne()
+    result = a_round(CHESS, _Rehearsal(), better, {}, games=3)
+    assert result["games_with_checked_endings"] == 2
+    assert better.learning.record.ended.keys() == {0, 2}
+    assert better.learning.record.judged.keys() == {0, 2}
+    assert better.games == 3

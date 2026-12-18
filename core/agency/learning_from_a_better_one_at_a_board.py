@@ -428,7 +428,7 @@ def _test_some(better: ABetterOne, family: Family, weights: Any, places: list, e
 
 
 #: What her compiled games give once for each game, and once for each position sampled.
-_EACH_GAME = ("results", "plies", "final_counts")
+_EACH_GAME = ("results", "plies", "final_counts", "finished")
 _EACH_SAMPLE = ("samples", "sample_scores", "sample_cells", "sample_static", "sample_quiet", "sample_turns",
                 "sample_places")
 
@@ -685,6 +685,20 @@ def _lessons(engine: Any, family: Family, weights: Any, better: ABetterOne,
     return told
 
 
+def _completed_practice(played: Mapping[str, Any], game: int, *, may_stop_as_draw: bool) -> bool:
+    """Read completion explicitly, or conservatively from older engine lengths."""
+    finished = played.get("finished") or ()
+    if finished:
+        return 0 <= game < len(finished) and finished[game] is True
+    lengths = played.get("plies") or ()
+    scores = played.get("results") or ()
+    if may_stop_as_draw and (not 0 <= game < len(scores) or scores[game] == 0.5):
+        return False
+    # A legacy engine reports the final loop index. The artificial move limit
+    # and a genuine finish at its last index are indistinguishable.
+    return 0 <= game < len(lengths) and 0 <= lengths[game] < GAME_PLIES_AT_MOST - 1
+
+
 def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[str, Callable[[Any], float | None]],
             *, seed: int = 1, threads: int = 1, seconds: float = 120.0, games: int = GAMES_A_ROUND,
             players: Mapping[str, Callable[[], Any]] | None = None,
@@ -729,13 +743,19 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
             asked_from = time.monotonic()
             said_by[name] = list(pool.map(ask, places))
             took[name] = time.monotonic() - asked_from
+    completed = {int(game) for game in games_of if _completed_practice(
+        played, int(game), may_stop_as_draw=family.repeats_to_draw <= 1,
+    )}
     for i in range(len(places)):
-        key = first_game + int(games_of[i])
+        game = int(games_of[i])
+        if game not in completed:
+            continue
+        key = first_game + game
         heard = {HER_FIRST_LOOK: _first_sides(glances[i], turns[i])}
         for name, said in said_by.items():
             heard[name] = _first_sides(said[i], turns[i])
         learning.record.heard(key, heard)
-    for game, result in sorted({int(g): r for g, r in zip(games_of, results, strict=True)}.items()):
+    for game, result in sorted({int(g): r for g, r in zip(games_of, results, strict=True) if int(g) in completed}.items()):
         learning.record.came_to(first_game + game, result)
     better.games += games
     teachers = learning.choose(HER_FIRST_LOOK, {HER_LONGER_LOOK, *judges})
@@ -743,7 +763,7 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
     # Asked for lessons and about the positions of the test's games: whose teaching came to the most, where it can be.
     asking = [teacher for teacher in learning.lessons_from() if teacher in judges] or teachers
     did: dict[str, Any] = {"games": games, "positions": len(places), "teachers": teachers, "judges": sorted(judges),
-                           "examiner": examiner}
+                           "examiner": examiner, "games_with_checked_endings": len(completed)}
     # How long each part of the round took, in seconds, for whoever reads the trace to see where its time went.
     since = [began]
 

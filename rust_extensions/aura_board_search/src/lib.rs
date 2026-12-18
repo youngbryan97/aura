@@ -6434,6 +6434,22 @@ fn place_of(g: &Game, b: &Board) -> Place {
     (cells, b.turn as i32, unmoved, passable, b.count)
 }
 
+fn practice_outcome(game: &Game, board: &Board, has_move: bool) -> Option<f64> {
+    if game.arrival_wins && board.arrived(game, 1 - board.turn) {
+        return Some(if board.turn == 1 { 1.0 } else { 0.0 });
+    }
+    if !has_move {
+        let lost = board.in_check(game, board.turn) || !game.no_move_draws;
+        return Some(if lost { if board.turn == 0 { 0.0 } else { 1.0 } } else { 0.5 });
+    }
+    if (game.repeats_to_draw > 1 && board.repeated((game.repeats_to_draw - 1) as usize))
+        || (game.count_to_draw > 0 && board.count >= game.count_to_draw)
+    {
+        return Some(0.5);
+    }
+    None
+}
+
 /// Games played in the model between two sets of weights, colours swapped each game, the first ``random_plies``
 /// of each chosen at random for variety: the points the first weights won, and samples of quiet positions (features,
 /// and the game's result for the first side: 1, 0.5, 0) for fitting weights to what happened. With them, which game
@@ -6464,12 +6480,13 @@ fn self_play(
     attach_ending_proofs(&mut ga, endings);
     gb.endings = ga.endings.clone();
     gb.endings_most = ga.endings_most;
-    let (points, results, samples, lengths, sample_games, final_counts, sample_scores, sample_cells, sample_static,
+    let (points, results, finished, samples, lengths, sample_games, final_counts, sample_scores, sample_cells, sample_static,
          sample_quiet, sample_turns, sample_places, sample_endings) = py.allow_threads(|| {
         let mut rng = Rng(seed.wrapping_mul(0x2545F4914F6CDD1D) | 1);
         let entries = (4 * 1024 * 1024) / std::mem::size_of::<Entry>();
         let mut points = 0.0f64;
         let mut results: Vec<f64> = Vec::new();
+        let mut finished: Vec<bool> = Vec::new();
         let mut lengths: Vec<u32> = Vec::new();
         let mut samples: Vec<(Vec<f32>, f64)> = Vec::new();
         let mut sample_games: Vec<u32> = Vec::new();
@@ -6499,24 +6516,18 @@ fn self_play(
             let mut board = b0.clone();
             let mut taken: Vec<Vec<f32>> = Vec::new();
             let mut taken_scores: Vec<i32> = Vec::new();
-            let mut result_first = 0.5;
+            let mut outcome = None;
             let mut last_took = false;
             let mut plies = 0u32;
             for ply in 0..max_plies {
                 plies = ply;
-                if ga.arrival_wins && board.arrived(&ga, 1 - board.turn) {
-                    result_first = if board.turn == 1 { 1.0 } else { 0.0 };
-                    break;
-                }
                 let legal = board.legal(&ga);
-                if legal.is_empty() {
-                    let mover = board.turn;
-                    let lost = board.in_check(&ga, mover) || !ga.no_move_draws;
-                    result_first = if lost { if mover == 0 { 0.0 } else { 1.0 } } else { 0.5 };
+                if let Some(result) = practice_outcome(&ga, &board, !legal.is_empty()) {
+                    outcome = Some(result);
                     break;
                 }
-                let repeats = if ga.repeats_to_draw > 1 { (ga.repeats_to_draw - 1) as usize } else { 2 };
-                if board.repeated(repeats) || (ga.count_to_draw > 0 && board.count >= ga.count_to_draw) {
+                // Stop an exhausted practice loop even in a game with no rule making it a draw.
+                if ga.repeats_to_draw <= 1 && board.repeated(2) {
                     break;
                 }
                 let first_moves = (board.turn == 0) == a_is_first;
@@ -6595,6 +6606,13 @@ fn self_play(
                 last_took = chosen.taken_at != NONE;
                 board.make(&ga, chosen);
             }
+            if outcome.is_none() {
+                let has_move = !board.legal(&ga).is_empty();
+                outcome = practice_outcome(&ga, &board, has_move);
+            }
+            finished.push(outcome.is_some());
+            // Keep the scores of legacy callers stable for games with no observed end.
+            let result_first = outcome.unwrap_or(0.5);
             let a_points = if a_is_first { result_first } else { 1.0 - result_first };
             points += a_points;
             results.push(a_points);
@@ -6608,12 +6626,13 @@ fn self_play(
             let k = ga.kinds.len();
             final_counts.push(sa.features()[..k].to_vec());
         }
-        (points, results, samples, lengths, sample_games, final_counts, sample_scores, sample_cells, sample_static,
+        (points, results, finished, samples, lengths, sample_games, final_counts, sample_scores, sample_cells, sample_static,
          sample_quiet, sample_turns, sample_places, sample_endings)
     });
     let d = PyDict::new_bound(py);
     d.set_item("points", points)?;
     d.set_item("results", results)?;
+    d.set_item("finished", finished)?;
     d.set_item("plies", lengths)?;
     d.set_item("samples", samples)?;
     d.set_item("sample_games", sample_games)?;
