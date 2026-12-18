@@ -5310,7 +5310,7 @@
       "category": "file_write_gateway",
       "count": 1,
       "path": "core/memory/static_meaning_cache.py",
-      "scope": "<module>.measure_static_evidence"
+      "scope": "<module>.measure_static_evidence.publish"
     },
     {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text",
@@ -17634,6 +17634,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "b04f7ff0929416487b6579aba2a2edbf70900ea16c1d97e8dae12ee4c82e9a0f",
+  "inventory_sha256": "0b52c3815177ada1f672a9bc5b6e63dc060be62386b54968369c554902bff493",
   "schema_version": 1
 }

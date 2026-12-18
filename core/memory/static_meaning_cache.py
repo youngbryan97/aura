@@ -31,13 +31,13 @@ def _checked_rows(rows: Any, shape: tuple[int, int]) -> np.ndarray | None:
 
 def measure_static_evidence(
     texts: tuple[str, ...], engine: Any, measure: Callable[[], list[Any | None]],
-) -> list[Any | None]:
-    """Store only the core evidence catalogue, keyed by artefact and encode contract."""
+) -> tuple[list[Any | None], Callable[[], None] | None]:
+    """Read vectors and return a separate publication to run once the warm lock is released."""
     space_key = getattr(engine, "static_embedding_space", None)
     identity = space_key() if callable(space_key) else None
     width = getattr(engine, "VECTOR_DIM", None)
     if not identity or type(width) is not int or not 0 < width <= 2048:
-        return measure()
+        return measure(), None
     shape = len(texts), width
     key = canonical_request_hash({
         "vector_space": identity,
@@ -55,7 +55,7 @@ def measure_static_evidence(
                     restored = _checked_rows(rows, shape)
                     if restored is not None:
                         logger.info("Restored %d evidence anchor vectors for the loaded encoder.", len(restored))
-                        return list(restored)
+                        return list(restored), None
     except FileNotFoundError:
         pass
     except (OSError, ValueError, TypeError, RecursionError) as exc:
@@ -64,22 +64,24 @@ def measure_static_evidence(
     measured = measure()
     vectors = _checked_rows(measured, shape)
     if vectors is None or space_key() != identity:
-        return measured
+        return measured, None
     rows = vectors.tolist()
     payload = json.dumps({"schema": _SCHEMA, "key": key, "rows": rows,
                           "rows_sha256": canonical_request_hash(rows)}, separators=(",", ":"), allow_nan=False)
     if len(payload) > _MAX_BYTES:
-        return measured
+        return measured, None
 
-    from core.governance_context import local_internal_governed_scope
-    from core.runtime.file_write_gateway import write_text_behind
+    def publish() -> None:
+        from core.governance_context import local_internal_governed_scope
+        from core.runtime.file_write_gateway import write_text_behind
 
-    try:
-        with local_internal_governed_scope(
-            "static_meaning_cache.save", domain="state_mutation", receipt_prefix="static-evidence",
-            constraints={"artifact": _SCHEMA, "operation": "replace"},
-        ):
-            write_text_behind(path, payload, source="static_meaning_cache.save")
-    except (OSError, RuntimeError, ValueError) as exc:
-        logger.info("Keeping the current evidence vectors after cache persistence failed (%s).", type(exc).__name__)
-    return measured
+        try:
+            with local_internal_governed_scope(
+                "static_meaning_cache.save", domain="state_mutation", receipt_prefix="static-evidence",
+                constraints={"artifact": _SCHEMA, "operation": "replace"},
+            ):
+                write_text_behind(path, payload, source="static_meaning_cache.save")
+        except (OSError, RuntimeError, ValueError) as exc:
+            logger.info("Keeping the current evidence vectors after cache persistence failed (%s).", type(exc).__name__)
+
+    return measured, publish

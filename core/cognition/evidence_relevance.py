@@ -922,10 +922,13 @@ def _prewarm_anchor_vectors() -> int:
     """Materialize every missing anchor cache from one deduplicated batch."""
 
     with _WARM_LOCK:
-        return _prewarm_anchor_vectors_locked()
+        encoded, publish = _prewarm_anchor_vectors_locked()
+    if publish is not None:
+        publish()
+    return encoded
 
 
-def _prewarm_anchor_vectors_locked() -> int:
+def _prewarm_anchor_vectors_locked() -> tuple[int, Callable[[], None] | None]:
     engine = _embedder()
     if engine is None:
         raise RuntimeError("semantic evidence encoder unavailable")
@@ -945,14 +948,14 @@ def _prewarm_anchor_vectors_locked() -> int:
             if key not in _ANCHOR_CACHE
         }
     if not missing:
-        return 0
+        return 0, None
 
     unique_sentences = tuple(
         dict.fromkeys(sentence for sentences in cohorts.values() for sentence in sentences)
     )
     from core.memory.static_meaning_cache import measure_static_evidence
 
-    vectors = measure_static_evidence(unique_sentences, engine, lambda: _embed_documents(unique_sentences, engine=engine))
+    vectors, publish = measure_static_evidence(unique_sentences, engine, lambda: _embed_documents(unique_sentences, engine=engine))
     if len(vectors) != len(unique_sentences) or any(vector is None for vector in vectors):
         raise RuntimeError("semantic evidence routing batch is incomplete")
     by_sentence = dict(zip(unique_sentences, vectors, strict=True))
@@ -961,7 +964,7 @@ def _prewarm_anchor_vectors_locked() -> int:
             raise RuntimeError("semantic evidence encoder changed during prewarm")
         for key, sentences in missing.items():
             _ANCHOR_CACHE.setdefault(key, [by_sentence[sentence] for sentence in sentences])
-    return len(unique_sentences)
+    return len(unique_sentences), publish
 
 
 def _request_vector(request: str) -> Any | None:
