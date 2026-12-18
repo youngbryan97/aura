@@ -28,6 +28,7 @@ from core.cognition.floor_transport import affine_arguments, next_calibration_po
 from core.cognition.floor_regime import (
     FloorRegimeReading, FloorTransitionModel, _FloorRegimeVerifier, _if, _membership, ranking_from_exit, synthesize_floor_regime,
 )
+from core.cognition.floor_symmetry import proved_payoff_symmetries
 from core.cognition.integer_affine_frame import (
     AffineCalibrationGap, AffineExpression, AffineProofLimit, AffineSymmetryRefutation, AffineWork, LinearIntegerFrame,
     infer_integer_affine_coordinates, lift_integer_symmetry, repeat_affine_map,
@@ -440,12 +441,29 @@ def _minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: 
     if turn is not None:
         work += turn.work
     turn_proved = turn is not None and turn.reason is None
+    next_action = turn.next_action if turn_proved else solved.next_action(problem.observed_prefix)
+    reflected_action = None
+    if next_action is not None and len(moves) - len(problem.observed_prefix) == 1:
+        name, choice = next_action
+        if name in payoff.scope:
+            domains = {move.name: frozenset({value})
+                       for move, value in zip(moves, problem.observed_prefix)}
+            domains[name] = moves[-1].choices
+            proof = _Meter(max(0, request.fuel - work - solved.work), integer_bits=_MAX_BITS)
+            _, reflections = proved_payoff_symmetries(payoff, domains, (name,), meter=proof)
+            work += proof.used
+            if reflections:
+                ((_, offset),) = reflections
+                image = offset - choice
+                if image != choice:
+                    reflected_action = name, image
     return {
         "status": "proved" if solved.unresolved is None or turn_proved else "unresolved",
         "reason": None if turn_proved else solved.unresolved,
         "value": turn.value if turn_proved else solved.value,
         "observed_prefix": problem.observed_prefix,
-        "next_action": turn.next_action if turn_proved else solved.next_action(problem.observed_prefix),
+        "next_action": next_action,
+        **({"reflected_optimal_action": reflected_action} if reflected_action is not None else {}),
         "proof_scope": "current_position" if turn_proved else "full_policy" if solved.unresolved is None else "open",
         "state_search": None if turn is None else {
             "visited": turn.visited, "open_reason": turn.reason,

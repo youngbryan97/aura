@@ -50,11 +50,14 @@ def _summarize_game_result(problem: FloorGameProblem, receipt: dict[str, Any]) -
     if len({decision.objective for decision in remaining}) == 1:
         objective = "maximum" if remaining[0].objective == "max" else "minimum"
         scope = " with the observed choices fixed" if problem.observed_prefix else ""
-        summary = f"The exact {objective}{scope} is {value}."
+        summary = f"The exact {objective}{scope} is {value} over the allowed integer choices."
         if next_action is not None:
             name, choice = next_action
+            if (reflection := receipt.get("reflected_optimal_action")) is not None:
+                _, other = reflection
+                return f"{summary} Both {name} = {choice} and {name} = {other} attain it by reflection."
             if len(remaining) == 1:
-                return f"{summary} It occurs at {name} = {choice}."
+                return f"{summary} One choice attaining it is {name} = {choice}."
             return f"{summary} An optimal first choice is {name} = {choice}."
         return summary
 

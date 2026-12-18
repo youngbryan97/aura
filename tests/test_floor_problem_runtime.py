@@ -455,10 +455,18 @@ async def test_native_chat_answers_a_complete_quantified_math_exercise():
     assert await _read_native_chat_answer("max x in [0, 4]: x + undeclared", None, floor_only=True) is None
     bounded = await _read_native_chat_answer("max x ∈ {0 ≤ x ≤ 4 ∧ x ≠ 4}: x", None, floor_only=True)
     assert bounded is not None and bounded.status == "floor_proved"
-    assert bounded.text == "The exact maximum is 3. It occurs at x = 3."
+    assert bounded.text == "The exact maximum is 3 over the allowed integer choices. One choice attaining it is x = 3."
     minimum = await _read_native_chat_answer("min x in [0, 4]: x", None, floor_only=True)
     assert minimum is not None and minimum.status == "floor_proved"
-    assert minimum.text == "The exact minimum is 0. It occurs at x = 0."
+    assert minimum.text == "The exact minimum is 0 over the allowed integer choices. One choice attaining it is x = 0."
+
+    tied = await _read_native_chat_answer("max x in [0, 19]: x*(19-x)", None, floor_only=True)
+    assert tied is not None and tied.status == "floor_proved"
+    assert tied.text == ("The exact maximum is 90 over the allowed integer choices. "
+                         "Both x = 9 and x = 10 attain it by reflection.")
+    unequal = await _read_native_chat_answer("max x in [0, 19]: x*(20-x)", None, floor_only=True)
+    assert unequal is not None and unequal.status == "floor_proved"
+    assert unequal.text == "The exact maximum is 100 over the allowed integer choices. One choice attaining it is x = 10."
 
 
 async def test_whole_value_question_reaches_the_exact_chat_owner():
@@ -901,14 +909,16 @@ async def test_parsed_floor_request_cannot_be_applied_to_another_turn_message():
     assert packet is not None
     assert await read_explicit_floor_problem("max x in [0, 10]: x", packet) is None
     reply, status = await read_explicit_floor_problem(text, packet)
-    assert status == "floor_proved" and reply == "The exact maximum is 4. It occurs at x = 4."
+    assert status == "floor_proved" and reply == (
+        "The exact maximum is 4 over the allowed integer choices. One choice attaining it is x = 4."
+    )
 
 
 
 async def test_own_time_routes_and_settles_an_exact_problem_without_language_model(monkeypatch):
     import pytest
 
-    from core.agency.her_inquiries import Inquiry, NotNowError
+    from core.agency.her_inquiries import Inquiry
     from interface.routes import chat_what_is_asked, her_own_time
 
     def no_model():
@@ -927,7 +937,7 @@ async def test_own_time_routes_and_settles_an_exact_problem_without_language_mod
     assert checked.got == 1.0 and inquiry.is_done
     answer = Inquiry.of(inquiry.kept()).questions[0].evidence
     assert answer is not None and answer.matches(text)
-    assert answer.answer == "The exact maximum is 19. It occurs at x = 19."
+    assert answer.answer == "The exact maximum is 19 over the allowed integer choices. One choice attaining it is x = 19."
     [witness] = answer.readings
     assert witness.address == "program:floor/" + witness.digest
     assert witness.artifact["value"] == 19
@@ -956,8 +966,9 @@ async def test_own_time_routes_and_settles_an_exact_problem_without_language_mod
 
     monkeypatch.setattr("core.cognition.her_ways_of_thinking.integer_decision_proof", unavailable)
     interrupted = Inquiry(text)
-    with pytest.raises(NotNowError, match="worker was unavailable"):
-        await her_own_time._looks(interrupted, lambda _: None)
+    deferred = await her_own_time._looks(interrupted, lambda _: None)
+    assert deferred.waiting and deferred.got == 0
+    interrupted = Inquiry.of(interrupted.kept())
     assert interrupted.next() is not None and not interrupted.is_done
 
 
