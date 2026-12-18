@@ -30,7 +30,7 @@ from typing import Any
 
 logger = logging.getLogger("Aura.ScreenPursuit.WhatAControlLedTo")
 
-__all__ = ["KEPT", "a_way_through", "labels_to_weigh", "noted"]
+__all__ = ["KEPT", "a_way_through", "labels_to_weigh", "noted", "what_has_come"]
 
 #: The record she keeps of what her presses led to, per application, per control.
 KEPT = "what-each-control-led-to"
@@ -230,6 +230,19 @@ def reached_a_known_destination(application: str, present: Iterable[str], via: s
     arrived = {words for words, n in (held.get("appeared") or {}).items() if len(words) > 2 and 2 * int(n) >= support}
     matches = len(here & arrived)
     return matches >= 3 and matches * 2 >= len(arrived)
+
+
+def what_has_come(application: str, present: Iterable[str]) -> dict[str, bool]:
+    """Each control she has pressed in ``application``, and whether what pressing it brings is on the screen already:
+    every label that came each time a press of it changed anything. One that has brought nothing each time, as what
+    turns a page or goes on and off, says nothing of whether it was pressed."""
+    here = set(_surface(present))
+    found = {}
+    for control, held in _record(application).items():
+        changed = int(held.get("changed", 0))
+        brings = {label for label, times in (held.get("appeared") or {}).items() if changed and int(times) >= changed}
+        found[control] = bool(brings) and brings <= here
+    return found
 
 
 def labels_to_weigh(application: str, present: Iterable[str]) -> list[str]:

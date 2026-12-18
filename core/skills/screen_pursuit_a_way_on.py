@@ -68,10 +68,12 @@ def _from_the_tree(reading: dict[str, Any], *, out_of_view: bool = False) -> lis
             continue
         before = list(zip(one.get("before") or (), one.get("before_boxes") or (), strict=False))
         headings: list[tuple[str, ...]] = []
+        chosen_already = ""
         drawn = "" if out_of_view or one.get("kind") != PRESS or one.get("name") else _drawn_on(one.get("box"), reading)
         if one.get("kind") == PRESS and (one.get("name") or drawn):
             pressed = [(str(one.get("name") or drawn), one.get("box"), tuple(one.get("at") or ()), one.get("role"))]
         elif one.get("kind") == CHOOSE and one.get("options"):
+            chosen_already = str(one.get("value") or "")
             pressed = [(str(option), box, tuple(place), "")
                        for option, box, place in zip(one["options"], one.get("option_boxes") or (),
                                                      one.get("option_at") or (), strict=False)]
@@ -100,7 +102,9 @@ def _from_the_tree(reading: dict[str, Any], *, out_of_view: bool = False) -> lis
                           "within": [float(v) for v in box], "at": list(place), "role": role,
                           # What the tree calls it, by which it is known again when pressed: none, for one called by
                           # what is drawn on it.
-                          "name": "" if drawn else name})
+                          "name": "" if drawn else name,
+                          # Whether it is the option its choice holds now: pressing it again changes nothing.
+                          "chosen": bool(chosen_already) and name == chosen_already})
     return found
 
 
@@ -880,7 +884,12 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
     from . import screen_pursuit_finding_out_how as how
 
     doing = how.what_she_is_doing(keep, acts)
-    step = how.the_step_now(keep, doing, [[r["text"] for r in control] for control in controls])
+    from .screen_pursuit_what_a_control_led_to import what_has_come
+
+    step = how.the_step_now(
+        keep, doing, [[r["text"] for r in control] for control in controls],
+        chosen={i for i, control in enumerate(controls) if any(r.get("chosen") for r in control)},
+        has_come=what_has_come(target_app, (r["text"] for r in regions)) if how.found_out_how(keep, doing) else None)
     if step is not None and how.told_how(keep, doing):
         # Steps she was told are what the person asked, in their order: the one she is at is what she does now. A step
         # read on a page only adds the control it names, beside her reading of the controls for what she was asked, as

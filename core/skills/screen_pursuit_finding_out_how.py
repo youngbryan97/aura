@@ -20,6 +20,11 @@ they can see a way to do; where a step does not work, they ask how that step is 
   come to before. A step she was told is read for its own words; one from a page is a stranger's words for something
   that may not be what she was asked. Where the step she is at names nothing she can see, her reading of the controls
   looks for the way on: for that step where she was told it, for what she was asked where she read it.
+- Steps somebody did before her are not done again. A step that names an option chosen already is done. Where what a
+  step of a guide brings, by her record of pressing what it names, is on the screen already, and a step after it names
+  a control she can see, she is at that later one. Steps she was told are done as told, all but an option chosen already:
+  pressing that changes nothing. A box or switch that is on already is not known for a step done, since whether a step
+  asks for it on or off is not read here.
 - A step whose control was pressed and changed the screen is done. What worked is kept, for this application and what
   she was doing, and asked first the next time. Where she followed steps and what she was doing did not come of them,
   the place they came from is passed over the next time she asks, and steps kept from a time they worked are no longer
@@ -41,7 +46,7 @@ import asyncio
 import logging
 import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 logger = logging.getLogger("Aura.ScreenPursuit.FindingOutHow")
@@ -140,20 +145,45 @@ def what_it_is_part_of(keep: dict[str, Any], doing: str, index: int) -> str:
     return str((held.get("part_of") or held["steps"])[index])
 
 
-def the_step_now(keep: dict[str, Any], doing: str, controls: Sequence[Sequence[str]]) -> tuple[int, str, int | None] | None:
+def _what_it_brings_is_there(step: str, has_come: Mapping[str, bool]) -> bool:
+    """Whether the control ``step`` names, of those she has pressed here before, has brought what it brings already."""
+    said = _plain(step).lower()
+    names = [name for name in has_come if _ASKS_FOR_MORE.sub("", _plain(name)).lower() in said]
+    named = named_in(step, [[name] for name in names])
+    return named is not None and has_come[names[named]]
+
+
+def the_step_now(keep: dict[str, Any], doing: str, controls: Sequence[Sequence[str]], *, chosen: Collection[int] = (),
+                 has_come: Mapping[str, bool] | None = None) -> tuple[int, str, int | None] | None:
     """The step she is at in what she read of how ``doing`` is done, the words of it, and the control in view it names:
     the first step not yet done that names one she can see; else the first not yet done, naming none. None where she
-    holds no steps for it, or has done them all."""
+    holds no steps for it, or has done them all.
+
+    Steps somebody did before her are not hers to do again: ``chosen`` are the controls that are options chosen
+    already, and ``has_come`` says of each control she has pressed here before whether what it brings is there."""
     held = found_out_how(keep, doing)
     if not held:
         return None
     steps, done = list(held["steps"]), set(held["done"])
     after = max(done) + 1 if done else 0
     left = [i for i in range(after, len(steps)) if i not in held["cannot"]]
-    for index in left:
-        control = named_in(steps[index], controls)
-        if control is not None:
-            return index, steps[index], control
+    in_view = {i: control for i in left if (control := named_in(steps[i], controls)) is not None}
+    made = {i for i, control in in_view.items() if control in chosen}
+    to_press = [i for i in in_view if i not in made]
+    if has_come and to_press and held["where"] != TOLD:
+        # Only where a later step can be done now: what the last time left on the screen is not how far this time is.
+        behind = [i for i in left if to_press[0] <= i < to_press[-1] and _what_it_brings_is_there(steps[i], has_come)]
+        if behind:
+            done.add(behind[-1])
+            logger.info("what %r brings is there already: she goes on from the step after it", steps[behind[-1]][:80])
+            to_press = [i for i in to_press if i > behind[-1]]
+    # An option chosen already does what its step asks, and says nothing of the steps before it: options come chosen.
+    while left and (left[0] in made or (done and left[0] <= max(done))):
+        done.add(left.pop(0))
+    held["done"] = sorted(done)
+    if to_press:
+        return to_press[0], steps[to_press[0]], in_view[to_press[0]]
+    left = [i for i in left if i not in made]
     return (left[0], steps[left[0]], None) if left else None
 
 

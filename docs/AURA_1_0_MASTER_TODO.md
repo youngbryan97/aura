@@ -10819,6 +10819,15 @@ needs her 27B free (her app down, or her app's own influence trials).
     voice. Her task engine already decides whether a step worked from its receipt, its verified effect and its
     expectation verdict, without her model. Not measured: no plan ran through the removed path, so there is nothing to
     compare.
+  - 18 December: what is already under way when she comes to it is taken up as it stands, with no model asked. At a
+    board of pieces, what stands is held against how her record says the game begins
+    (core/cognition/taking_up_what_is_under_way.py, which knows no board). That gives her side, what may still be
+    unmoved, who opens and whose move it is. She took any board for the start of its game before, and took a side that
+    had not moved in six seconds to be waiting for her. In an application, steps somebody did before her are not done
+    again: an option chosen already is done, and so is a step whose outcome, by her record of earlier presses, is on
+    the screen. In the test of a half-filled form she used to press "New Order" twice and clear it. Not seen live yet.
+    Still open: what may be taken in passing and the count toward a draw in a game she did not see begin, and whether
+    a step asks for a switch on or off.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act
