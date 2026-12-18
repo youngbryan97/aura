@@ -4343,6 +4343,16 @@ proof on the available policy. These counts describe the declared affine
 family and search calls. They give neither a raw compute speedup nor a
 coverage claim for a board game.
 
+On signed revision `d7a951dcd`, chat accepted a typed proof for 10²⁴
+starting configurations in 1.106 seconds and left the version with a
+stalling reply unresolved in 0.502 seconds. Aura returned the same
+unresolved conclusion in 2.632 seconds when it read the problem from a
+file. Each response replayed from the
+delivery journal with zero model generation. This last probe exercises
+the authority transaction that had failed under cross-loop contention
+on the preceding signed build.
+[Signed receipts](evidence/F25_SIGNED_COMPOUNDING_PROOFS_2026-12-18.json)
+
 Between games, Aura can choose among eligible material classes by their
 potential reuse in the next tier. Observed demand and prior attempts still
 inform the choice. The reuse score counts distinct downstream classes
