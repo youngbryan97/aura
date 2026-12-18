@@ -4,6 +4,8 @@ from __future__ import annotations
 import threading
 import time
 
+import pytest
+
 import core.runtime.integrity_audit as ia
 from core.health.read_model import HealthReadModelConfig, HealthSnapshotReadModel
 from tests.clock_patch import patch_module_clock
@@ -49,6 +51,32 @@ def test_caa_collection_failure_remains_visible_in_public_proof_health(monkeypat
     assert payload["caa_readiness"]["level"] == "unavailable"
     assert payload["caa_readiness"]["error_type"] == "OSError"
     assert f"integrity:{payload['caa_readiness']['detail']}" in payload["proof_blockers"]
+
+
+def test_unavailable_vault_blocks_proof_without_reopening_the_service(monkeypatch):
+    from core.container import ServiceContainer
+    from core.memory.black_hole_vault import BlackHoleVault
+    from interface.routes.system import _runtime_integrity_public_payload
+
+    vault = BlackHoleVault.__new__(BlackHoleVault)
+    vault._initialized = False
+    vault._init_error = "vault key unavailable"
+    vault._initialization = None
+    monkeypatch.setattr(ServiceContainer, "peek", lambda name, default=None: vault if name == "memory_vector" else default)
+    monkeypatch.setattr(vault, "_ensure_ready", lambda **_: pytest.fail("audit started vault recovery"))
+
+    report = ia.run_integrity_audit(log=False)
+    payload = _runtime_integrity_public_payload(report)
+    assert payload["memory_vault"] == {"state": "unavailable"}
+    assert "integrity:Encrypted memory vault is unavailable." in payload["proof_blockers"]
+    assert "Encrypted memory vault is unavailable." not in payload["concerns"]
+
+    vault._initialized = True
+    vault._init_error = None
+    report = ia.run_integrity_audit(log=False)
+    payload = _runtime_integrity_public_payload(report)
+    assert payload["memory_vault"] == {"state": "ready"}
+    assert "integrity:Encrypted memory vault is unavailable." not in payload["proof_blockers"]
 
 
 def test_maybe_run_is_throttled(monkeypatch):

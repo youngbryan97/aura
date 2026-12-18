@@ -6160,6 +6160,7 @@ def _runtime_integrity_public_payload(report: dict[str, Any] | None) -> dict[str
         "proof_blockers": proof_blockers,
         "proof_readiness": not proof_blockers,
         "operational_blocking": bool(report.get("strict_mode", False)) and bool(blockers),
+        "memory_vault": report.get("memory_vault") or {},
         "crsm_loop": report.get("crsm_loop") or {},
         "caa_readiness": report.get("caa_readiness") or {},
         "at": report.get("at"),

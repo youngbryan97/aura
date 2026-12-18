@@ -98,6 +98,14 @@ class BlackHoleVault(_LetsMemoriesGo):
         """Async initialization for Horcrux and Vault."""
         return await asyncio.to_thread(self._run_initialize_blocking, explicit=True)
 
+    def recovery_state(self) -> str:
+        """Observe current availability without starting a retry or reading protected data."""
+        if self._initialized:
+            return "ready"
+        if self._initialization is not None:
+            return "opening"
+        return "unavailable" if self._init_error else "unopened"
+
     def _run_initialize_blocking(self, *, explicit: bool = False, join_in_flight: bool = True) -> bool:
         """One initializer owns recovery, without holding a lock during I/O."""
         with self._initialization_lock:
