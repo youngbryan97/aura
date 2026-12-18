@@ -32,15 +32,20 @@ def ground_pixel_transitions(
             raise ValueError("each measurement region must lie inside the capture")
     scope = start.surface, start.epoch, start.width, start.height, start.source
     layout_hash = canonical_request_hash({"layout": dict(regions), "capture": scope})
+    # Match trusted bytes under one layout. Each occurrence still has its own capture identity.
+    measured_pixels: dict[str, dict[str, list[int]]] = {}
 
     def measure(frame: FrozenPixelFrame) -> CapturedMeasurement:
-        if not frame.valid() or (frame.surface, frame.epoch, frame.width, frame.height, frame.source) != scope:
+        if (frame.surface, frame.epoch, frame.width, frame.height, frame.source) != scope:
             raise ValueError("a pixel reading changed capture scope")
-        image = frame.rgb()
-        measurements = {}
-        for name, (top, left, bottom, right, channel) in regions.items():
-            patch = image[top:bottom, left:right, channel]
-            measurements[name] = [int(patch.min()), int(patch.max())]
+        measurements = measured_pixels.get(frame.digest)
+        if measurements is None:
+            image = frame.rgb()
+            measurements = {}
+            for name, (top, left, bottom, right, channel) in regions.items():
+                patch = image[top:bottom, left:right, channel]
+                measurements[name] = [int(patch.min()), int(patch.max())]
+            measured_pixels[frame.digest] = measurements
         return CapturedMeasurement(
             surface=canonical_request_hash(start.surface), epoch=layout_hash, sequence=frame.sequence,
             capture_sha256=canonical_request_hash({"scope": scope, "lower": float(frame.lower),

@@ -8,7 +8,11 @@ from dataclasses import replace
 import pytest
 
 from core.agency.measure_pixel_transitions import ground_pixel_transitions
-from core.agency.pixels_inside_control_trials import FrozenPixelFrame, PixelPress, ScheduledPixelPress
+from core.agency.pixels_inside_control_trials import (
+    FrozenPixelFrame,
+    PixelPress,
+    ScheduledPixelPress,
+)
 from core.cognition.finite_trace_model import StateObservation
 from core.cognition.grounded_finite_trace import (
     CapturedMeasurement,
@@ -109,7 +113,7 @@ def test_grounding_selects_the_exact_read_with_the_smallest_worst_case_ambiguity
     assert "next_measurement" not in only_c["next_observation"]
 
 
-def test_scoped_pixel_trials_feed_the_transition_model_from_measured_pixels():
+def test_scoped_pixel_trials_feed_the_transition_model_from_measured_pixels(monkeypatch):
     def frame(sequence, at, level):
         pixels = bytes([level]) * (24 * 24 * 3)
         return FrozenPixelFrame("owned", 1, sequence, at, at, at, "screenshot-bracket", 24, 24,
@@ -121,9 +125,21 @@ def test_scoped_pixel_trials_feed_the_transition_model_from_measured_pixels():
                    frame(index * 2 + 2, at, 5), frame(index * 2 + 3, at + .25, 242))
         for index, at in enumerate((5.0, 6.0))
     ]
+    decoded = []
+    original_rgb = FrozenPixelFrame.rgb
+
+    def track_read(frame):
+        decoded.append(frame.sequence)
+        return original_rgb(frame)
+
+    monkeypatch.setattr(FrozenPixelFrame, "rgb", track_read)
     regions = {"indicator": (2, 2, 18, 18, 0)}
     result = ground_pixel_transitions(start, trials, regions=regions, anchors=_anchors())
     assert result["model"]["status"] == "proved"
+    assert decoded == [trials[0].before.sequence, trials[0].after.sequence]
+    forged = replace(trials[0].after, pixels=trials[0].before.pixels)
+    with pytest.raises(ValueError, match="capture_values"):
+        ground_pixel_transitions(start, [replace(trials[0], after=forged)], regions=regions, anchors=_anchors())
     with pytest.raises(ValueError, match="changed_capture"):
         ground_pixel_transitions(start, [replace(trials[0], after=replace(trials[0].after, epoch=2))],
                                  regions=regions, anchors=_anchors())
