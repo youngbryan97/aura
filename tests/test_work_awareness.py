@@ -47,6 +47,40 @@ async def test_deferred_work_remains_visible_without_its_cached_bench(monkeypatc
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["say", "again"])
+async def test_work_stays_stopped_when_a_new_attempt_is_not_admitted(monkeypatch, tmp_path, command):
+    import json
+
+    from core.understanding import carrying_out, project_lifecycle
+    from interface.routes import work as routes
+
+    ledger = RequestsOfHer(tmp_path / "requests.json")
+    bench = Workbench()
+    request = ledger.asked("Find the dated logs.", effect="found", conversation=SESSION)
+    request.stands = PARTLY
+    prior = bench.begin(request.id, request.said, request.effect)
+    prior.finished("done")
+    original_events = prior.seen()["happened"]
+    for module in (routes, chat_carrying_out):
+        monkeypatch.setattr(module, "get_requests_of_her", lambda: ledger)
+    for module in (routes, chat_carrying_out, carrying_out):
+        monkeypatch.setattr(module, "get_workbench", lambda: bench)
+    monkeypatch.setattr(project_lifecycle, "project_edit_is_active", lambda _request: True)
+
+    if command == "say":
+        response = await routes.say(request.id, routes.Said(words="Use the archive first."))
+        saved = RequestsOfHer(tmp_path / "requests.json").get(request.id)
+        assert saved is not None and saved.added == ["Use the archive first."]
+    else:
+        response = await routes.told(request.id, "again")
+    assert json.loads(response.body)["what"] == "not begun"
+    seen = json.loads((await routes.work_seen(request.id)).body)
+    assert seen["state"] == "done" and seen["progress"] == PARTLY
+    assert seen["happened"] == original_events
+    assert not carrying_out.is_under_way(request)
+
+
+@pytest.mark.asyncio
 async def test_workbench_hold_survives_restart_and_only_go_on_releases_it(monkeypatch, tmp_path):
     import json
 

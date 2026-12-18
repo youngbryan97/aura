@@ -643,7 +643,6 @@ def _as_it_goes(request: Request) -> dict[str, Any]:
 
 async def said_to_work(work_id: str, words: str) -> str:
     """Something said to a work: heard by it where it is going, and the request taken up again with it where it is not."""
-    from core.skills.screen_pursuit import _tell
     from core.understanding import carrying_out
 
     ledger, work = get_requests_of_her(), get_workbench().get(work_id)
@@ -673,9 +672,7 @@ async def said_to_work(work_id: str, words: str) -> str:
         return "kept while held"
     if request.effect == "program" and request.made.get("page") and not request.experiment:
         request.effect = "program_changed"
-    bench = get_workbench().begin(request.id, request.said, request.effect)
-    bench.happened("said", words=words)
-    return "taken up again" if carrying_out.begin(request, tell=_tell, told=tell_what_it_came_to, asks=ask_them) else "not begun"
+    return _start_from_work_panel(request, words)
 
 
 async def gone_on_with(work_id: str) -> str:
@@ -683,7 +680,6 @@ async def gone_on_with(work_id: str) -> str:
     is mended, and nothing new is asked of it. Words said to a work are taken as more of what was asked, and became rules of
     the program; LIVE 28 November 2026 "could you finish it, so that everything in it works" was a rule of two programs, and
     the check written for it failed in both."""
-    from core.skills.screen_pursuit import _tell
     from core.making.which_kind import PROGRAM_TYPE
     from core.understanding import carrying_out
 
@@ -699,10 +695,19 @@ async def gone_on_with(work_id: str) -> str:
         return "waiting for the runtime"
     if (question := request.waits_on()) is not None and question.about == PROGRAM_TYPE:
         return question.words
-    bench = get_workbench().begin(request.id, request.said, request.effect)
-    bench.happened("said", words="Resume this work." if request.deferred_until is not None
-                   else "Go on with it, until every check of it holds.")
-    return "taken up again" if carrying_out.begin(request, tell=_tell, told=tell_what_it_came_to, asks=ask_them) else "not begun"
+    words = "Resume this work." if request.deferred_until is not None else "Go on with it, until every check of it holds."
+    return _start_from_work_panel(request, words)
+
+
+def _start_from_work_panel(request: Request, words: str) -> str:
+    from core.skills.screen_pursuit import _tell
+    from core.understanding import carrying_out
+
+    if not carrying_out.begin(request, tell=_tell, told=tell_what_it_came_to, asks=ask_them):
+        return "not begun"
+    if (work := get_workbench().get(request.id)) is not None:
+        work.happened("said", words=words)
+    return "taken up again"
 
 
 def resume_held_work(request: Request) -> bool:

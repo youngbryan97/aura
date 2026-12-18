@@ -495,7 +495,8 @@ def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[N
     from core.understanding.project_lifecycle import project_edit_is_active, removal_is_preparing
 
     carrier = carrier or carriers().get(request.effect)
-    if (carrier is None or request.removed_at or removal_is_preparing(request) or project_edit_is_active(request)
+    if (is_shutdown_requested() or carrier is None or request.removed_at
+            or removal_is_preparing(request) or project_edit_is_active(request)
             or not request.can_resume_admission(explicit=by_them)
             or request.legacy_model_offer or is_under_way(request) or is_held(request)):
         return False
