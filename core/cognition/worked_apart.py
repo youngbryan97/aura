@@ -765,6 +765,8 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
         receipt = learn_finite_trace(spec)
     except ValueError as exc:
         return asked, "model unresolved", str(exc), {"status": "unresolved"}
+    if receipt.get("contradictory_read") is not None:
+        return asked, "model unresolved", "The observations disagree about a state or route.", receipt
     if receipt["status"] == "proved":
         _, answer, method, _ = _finite_abstraction_result(receipt["abstraction"], asked, show_certificate=False)
         if receipt.get("reuse") == "rechecked":
@@ -883,7 +885,9 @@ def _finite_trace_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
         _, answer, method, _ = _finite_abstraction_result(result["model"]["abstraction"], asked, show_certificate=False)
     else:
         answer = "model unresolved"
-        if result["termination"] == "control_inventory_needed":
+        if result["model"].get("contradictory_read") is not None:
+            method = "The observations disagree about a state or route. I could not verify a policy for it."
+        elif result["termination"] == "control_inventory_needed":
             path = result["next_observation"]["path"]
             route = " → ".join(json.dumps(step["action"]) for step in path)
             location = f"after {route}" if route else "at the starting state"

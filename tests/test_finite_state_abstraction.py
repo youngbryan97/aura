@@ -994,6 +994,64 @@ async def test_acquisition_can_finish_a_goal_before_a_cyclic_world_is_exhausted(
     assert not uncontrolled.complete and "replayed_success" not in receipt
 
 
+@pytest.mark.asyncio
+async def test_contradictory_public_goal_replay_withholds_the_first_pass_policy():
+    from core.cognition.finite_trace_acquisition import acquire_public_history
+    from core.cognition.finite_trace_model import StateObservation
+    from core.cognition.native_problem import work_out_native_problem
+
+    initial = StateObservation(observation="unsealed valve", legal_actions=["seal"])
+    first = StateObservation(observation="flow stopped", terminal=1)
+    second = StateObservation(observation="flow continued", terminal=-1)
+    trials = iter((first, second))
+
+    def read(steps):
+        return (initial, next(trials)) if steps else (initial,)
+
+    result = acquire_public_history(
+        read, observation_budget=3, transition_budget=2, history_depth=1, stop_at_success=True,
+    )
+    assert result["status"] == "unresolved" and result["termination"] == "public_reading_changed"
+    assert result["model"]["status"] == "unresolved" and "abstraction" not in result["model"]
+    assert "world" not in result["model"] and "replayed_success" not in result
+    assert result["stopped_read"]["earlier"] == first.model_dump(mode="json")
+    assert result["stopped_read"]["later"] == second.model_dump(mode="json")
+    assert len(result["trace"]["observations"]) == 1
+    assert result["trace"]["contradictory_read"]["evidence"]["later"] == second.model_dump(mode="json")
+
+    replay = await work_out_native_problem(json.dumps({
+        "schema": "aura.native_problem.v1", "backend": "finite trace model", "inputs": result["trace"],
+    }), within_s=8)
+    assert replay is not None and not replay.complete
+    assert replay.receipt["worker_evidence"] == result["model"]
+    assert "The observations disagree" in replay.text
+
+
+def test_changed_goal_replay_retains_both_identified_routes_without_a_current_proof():
+    from core.cognition.finite_trace_acquisition import TraceVisit, acquire_finite_trace
+    from core.cognition.finite_trace_model import StateObservation, TransitionObservation
+
+    initial = TraceVisit("tray", StateObservation(observation="tray open", legal_actions=["slide"]))
+    trials = iter(("seated", "jammed"))
+
+    def visit(steps):
+        if not steps:
+            return initial
+        state = next(trials)
+        reading = StateObservation(observation=state, terminal=1 if state == "seated" else -1)
+        return TraceVisit(state, reading, (TransitionObservation(before="tray", action="slide", after=state),))
+
+    result = acquire_finite_trace(
+        "tray", visit, observation_budget=3, transition_budget=2, stop_at_success=True,
+    )
+    assert result["status"] == "unresolved" and result["termination"] == "success_did_not_repeat"
+    assert result["model"]["status"] == "unresolved" and "abstraction" not in result["model"]
+    assert "world" not in result["model"] and "replayed_success" not in result
+    assert result["stopped_read"]["earlier"]["transitions"] == result["trace"]["observations"]
+    assert result["stopped_read"]["later"]["transitions"] == [{"before": "tray", "action": "slide", "after": "jammed"}]
+    assert result["stopped_read"]["later"]["reading"]["terminal"] == -1
+
+
 def test_public_acquisition_can_follow_unverified_control_hints_without_closing_the_inventory():
     from core.cognition.finite_trace_acquisition import PublicTraceRead, acquire_public_history
     from core.cognition.finite_trace_model import StateObservation

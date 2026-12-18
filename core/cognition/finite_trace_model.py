@@ -52,6 +52,15 @@ class ActionRejectionObservation(BaseModel):
     action: str = Field(min_length=1, max_length=128)
 
 
+class ContradictoryTraceRead(BaseModel):
+    """A read that disagrees with the recorded state or route."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    reason: str = Field(min_length=1, max_length=128)
+    evidence: dict[str, Any]
+
+
 class FiniteTraceSpec(BaseModel):
     """State readings, independently observed legal choices, and individual trials."""
 
@@ -64,6 +73,7 @@ class FiniteTraceSpec(BaseModel):
     action_candidates: list[str] | None = Field(default=None, max_length=32)
     action_hints: dict[str, list[str]] = Field(default_factory=dict, max_length=FINITE_STATE_LIMIT)
     unavailable_actions: list[ActionRejectionObservation] = Field(default_factory=list, max_length=4096)
+    contradictory_read: ContradictoryTraceRead | None = None
     coverage: Literal["inventory", "reachable"] = "inventory"
     prior_certificate: dict[str, Any] | None = None
     show_certificate: bool = False
@@ -190,6 +200,8 @@ def learn_finite_trace(spec: FiniteTraceSpec, *, inspected_controls: Collection[
         hidden_fields.add("action_hints")
     if not spec.unavailable_actions:
         hidden_fields.add("unavailable_actions")
+    if spec.contradictory_read is None:
+        hidden_fields.add("contradictory_read")
     if spec.coverage == "inventory":
         hidden_fields.add("coverage")
     body = spec.model_dump(mode="json", exclude=hidden_fields)
@@ -240,7 +252,7 @@ def learn_finite_trace(spec: FiniteTraceSpec, *, inspected_controls: Collection[
         "trace_sha256": canonical_request_hash(body),
         "observed_state_actions": len(seen),
         "declared_state_actions": len(declared),
-        "status": "unresolved" if missing or conflicts or inventory_gaps or undescribed else "proved",
+        "status": "unresolved" if missing or conflicts or inventory_gaps or undescribed or spec.contradictory_read else "proved",
         "missing": missing,
         "conflicts": conflicts,
     }
@@ -251,12 +263,15 @@ def learn_finite_trace(spec: FiniteTraceSpec, *, inspected_controls: Collection[
         )
     if spec.coverage == "reachable":
         result.update(coverage=spec.coverage, states_in_scope=len(scoped_ids), states_in_inventory=len(state_ids))
+    if spec.contradictory_read is not None:
+        result["contradictory_read"] = spec.contradictory_read.reason
     if result["status"] == "unresolved":
         if undescribed:
             result["missing_state_observations"] = sorted(undescribed)
-        gaps = {**inventory_gaps, **dict.fromkeys(undescribed, "observe_state")}
-        if (next_observation := _next_observation(spec.start, choices, seen, gaps, untested, inspected_controls)) is not None:
-            result["next_observation"] = next_observation
+        if spec.contradictory_read is None:
+            gaps = {**inventory_gaps, **dict.fromkeys(undescribed, "observe_state")}
+            if (next_observation := _next_observation(spec.start, choices, seen, gaps, untested, inspected_controls)) is not None:
+                result["next_observation"] = next_observation
     else:
         graph = {name: {**spec.states[name].model_dump(exclude={"legal_actions"}), "transitions": {}}
                  for name in described}

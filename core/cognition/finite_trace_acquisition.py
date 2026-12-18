@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from core.cognition.finite_state_abstraction import FiniteObservationWorld, FiniteStateObservation
 from core.cognition.finite_trace_model import (
     ActionRejectionObservation,
+    ContradictoryTraceRead,
     FiniteTraceSpec,
     StateObservation,
     TransitionObservation,
@@ -41,6 +42,14 @@ class TraceVisit:
     transitions: tuple[TransitionObservation, ...] = ()
     rejection: ActionRejectionObservation | None = None
     action_hints: tuple[str, ...] = ()
+
+    def evidence(self) -> dict[str, Any]:
+        return {
+            "state": self.state,
+            "reading": self.reading.model_dump(mode="json"),
+            "transitions": [row.model_dump(mode="json") for row in self.transitions],
+            "rejection": self.rejection.model_dump(mode="json") if self.rejection is not None else None,
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,20 +202,29 @@ def acquire_finite_trace(
             if ((replay.state, replay.transitions, replay.rejection) != (reading.state, reading.transitions, reading.rejection)
                     or _merge_state_readings(merged, replay.reading) is None):
                 reason = "success_did_not_repeat"
+                stopped_read = {"actions": steps, "earlier": reading.evidence(), "later": replay.evidence()}
                 break
             reached = {"actions": list(steps), "terminal_observation": reading.reading.observation, "reset_visits": 2}
             reason = "success_repeated"
             break
+    if stopped_read is not None and reason in {"conflicting_state_reading", "public_reading_changed", "success_did_not_repeat"}:
+        contradiction = ContradictoryTraceRead(reason=reason, evidence=stopped_read)
+        spec = spec.model_copy(update={"contradictory_read": contradiction})
     model = learn_finite_trace(spec, inspected_controls=inspected_controls)
     if reason == "observation_budget" and model["status"] == "proved":
         reason = "verified"
+    omit = set()
+    if not spec.action_hints:
+        omit.add("action_hints")
+    if spec.contradictory_read is None:
+        omit.add("contradictory_read")
     body = {
         "schema": "aura.finite_trace_acquisition.v1",
         "status": "proved" if reason in {"verified", "success_repeated"} else "unresolved",
         "termination": reason,
         "visits": count, "transitions_requested": cost,
         "observation_budget": observation_budget, "transition_budget": transition_budget,
-        "trace": spec.model_dump(mode="json", exclude=set() if spec.action_hints else {"action_hints"}), "model": model,
+        "trace": spec.model_dump(mode="json", exclude=omit), "model": model,
     }
     if discover_controls is not None:
         body["control_visits"] = len(inspected_controls)
