@@ -1093,6 +1093,65 @@ def test_public_acquisition_retains_the_readings_that_break_a_history_model():
     assert "abstraction" not in result["model"]
 
 
+@pytest.mark.parametrize("later_controls", [None, ["seat fitting"], [], ["lift fitting"]])
+def test_public_acquisition_combines_a_separate_inventory_with_ordinary_reads(later_controls):
+    from core.cognition.finite_trace_acquisition import PublicTraceRead, acquire_public_history
+    from core.cognition.finite_trace_model import StateObservation
+
+    bench = StateObservation(observation="empty bench")
+    fitted = StateObservation(observation="fitting seated", terminal=1)
+    inventory = bench.model_copy(update={"legal_actions": ["seat fitting"]})
+
+    def read(steps):
+        if not steps:
+            return (bench,)
+        assert steps == ("seat fitting",)
+        return bench.model_copy(update={"legal_actions": later_controls}), fitted
+
+    def read_controls(steps):
+        assert steps == ()
+        return PublicTraceRead((inventory,))
+
+    result = acquire_public_history(
+        read, read_controls=read_controls, observation_budget=4, transition_budget=2, history_depth=1,
+    )
+    assert result["control_visits"] == 1
+    if later_controls in (None, ["seat fitting"]):
+        assert result["status"] == "proved"
+        assert result["trace"]["states"][result["trace"]["start"]]["legal_actions"] == ["seat fitting"]
+        proof = result["model"]["abstraction"]
+        assert proof["optimal_actions"][proof["start_class"]] == ["seat fitting"]
+    else:
+        assert result["status"] == "unresolved" and result["termination"] == "public_reading_changed"
+        assert result["stopped_read"]["earlier"]["legal_actions"] == ["seat fitting"]
+        assert result["stopped_read"]["later"]["legal_actions"] == later_controls
+        assert "abstraction" not in result["model"]
+
+
+def test_a_complete_read_of_an_identified_states_controls_survives_a_visit_without_it():
+    from core.cognition.finite_trace_acquisition import TraceVisit, acquire_finite_trace
+    from core.cognition.finite_trace_model import StateObservation, TransitionObservation
+
+    console = StateObservation(observation="menu open")
+
+    def visit(steps):
+        if not steps:
+            return TraceVisit("menu", console)
+        assert steps == ("refresh",)
+        return TraceVisit("menu", console, (TransitionObservation(before="menu", action="refresh", after="menu"),))
+
+    def discover_controls(steps):
+        assert steps == ()
+        return TraceVisit("menu", console.model_copy(update={"legal_actions": ["refresh"]}))
+
+    result = acquire_finite_trace(
+        "menu", visit, discover_controls=discover_controls, observation_budget=3, transition_budget=1,
+    )
+    assert result["status"] == "proved"
+    assert result["trace"]["states"]["menu"]["legal_actions"] == ["refresh"]
+    assert result["model"]["world"]["states"]["menu"]["transitions"] == {"refresh": "menu"}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("alternatives", "selected"), [
     ({"dry cycle": 9500, "rinse cycle": 500, "hold cycle": 100}, "dry cycle"),

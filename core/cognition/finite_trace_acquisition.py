@@ -60,6 +60,19 @@ class TraceReadStopped(ValueError):
         self.evidence = evidence
 
 
+def _merge_state_readings(previous: StateObservation | None, reading: StateObservation) -> StateObservation | None:
+    """Keep a complete inventory when another instrument omits the field."""
+    if reading.legal_actions is not None:
+        reading = reading.model_copy(update={"legal_actions": sorted(reading.legal_actions)})
+    if previous is None or previous == reading:
+        return reading
+    if previous.legal_actions is None and previous.model_copy(update={"legal_actions": reading.legal_actions}) == reading:
+        return reading
+    if reading.legal_actions is None and reading.model_copy(update={"legal_actions": previous.legal_actions}) == previous:
+        return previous
+    return None
+
+
 def acquire_finite_trace(
     start: str,
     visit: Callable[[tuple[str, ...]], TraceVisit],
@@ -139,8 +152,12 @@ def acquire_finite_trace(
         expected_path = tuple(TransitionObservation.model_validate(edge) for edge in gap["path"])
         changed_path = reading.transitions[:len(route)] != expected_path
         previous = spec.states.get(reading.state)
-        if previous is not None and previous != reading.reading:
+        merged = _merge_state_readings(previous, reading.reading)
+        if merged is None:
             reason = "conflicting_state_reading"
+            assert previous is not None
+            stopped_read = {"state": reading.state, "earlier": previous.model_dump(mode="json"),
+                            "later": reading.reading.model_dump(mode="json")}
             break
         evidence = list(dict.fromkeys(
             (edge.before, edge.action, edge.after) for edge in (*spec.observations, *reading.transitions)
@@ -153,7 +170,7 @@ def acquire_finite_trace(
             offered = sorted(set(reading.action_hints).union(hints.get(reading.state, ())))
             hints = {**hints, reading.state: offered}
         spec = FiniteTraceSpec(
-            start=start, states={**spec.states, reading.state: reading.reading},
+            start=start, states={**spec.states, reading.state: merged},
             action_candidates=spec.action_candidates, unavailable_actions=unavailable, action_hints=hints,
             observations=[TransitionObservation(before=before, action=verb, after=after)
                           for before, verb, after in evidence], coverage="reachable",
@@ -173,9 +190,8 @@ def acquire_finite_trace(
             except TraceReadStopped as stop:
                 reason, stopped_read = str(stop), stop.evidence
                 break
-            if (replay.state, replay.reading, replay.transitions, replay.rejection) != (
-                reading.state, reading.reading, reading.transitions, reading.rejection,
-            ):
+            if ((replay.state, replay.transitions, replay.rejection) != (reading.state, reading.transitions, reading.rejection)
+                    or _merge_state_readings(merged, replay.reading) is None):
                 reason = "success_did_not_repeat"
                 break
             reached = {"actions": list(steps), "terminal_observation": reading.reading.observation, "reset_visits": 2}
@@ -274,13 +290,14 @@ def acquire_public_history(
             raise TraceReadStopped("incomplete_public_history", {"actions": steps, "readings": len(readings)})
         for depth, reading in enumerate(readings):
             path = steps[:depth]
-            if reading.legal_actions is not None:
-                reading = reading.model_copy(update={"legal_actions": sorted(reading.legal_actions)})
-            previous = histories.setdefault(path, reading)
-            if previous != reading:
+            previous = histories.get(path)
+            merged = _merge_state_readings(previous, reading)
+            if merged is None:
+                assert previous is not None
                 raise TraceReadStopped("public_reading_changed", {
                     "actions": path, "earlier": previous.model_dump(mode="json"), "later": reading.model_dump(mode="json"),
                 })
+            histories[path] = merged
         reached = steps[:completed]
         state = name(reached)
         rejection = ActionRejectionObservation(state=state, action=rejected) if rejected is not None else None
