@@ -74,6 +74,7 @@ class Scored:
     regret_differs_by: float | None = None
     seconds: float = 0.0
     each: tuple[tuple[str, Hashable, float], ...] = field(default=(), repr=False)
+    outside_options: int = 0
 
 
 def regret(case: Case, choice: Hashable) -> float:
@@ -150,24 +151,37 @@ def put_to(cases: Sequence[Case], chooser: Callable[[Any, float], Answer], budge
 def _scored(budget: float, rows: list[tuple[Case, Answer, float]], again: list[tuple[bool, float]], close: float,
             costly: float) -> Scored:
     by_kind: dict[str, dict[str, float]] = {}
-    for kind in (CLEAR, CLOSE, TRAP):
-        mine = [(case, cost) for case, _answer, cost in rows if kind_of(case, close) == kind]
-        if mine:
-            by_kind[kind] = {"cases": float(len(mine)), "regret": statistics.fmean(c for _, c in mine),
-                             "best": sum(c < close or c == 0 for _, c in mine) / len(mine),
-                             "costly": sum(c >= costly for _, c in mine) / len(mine)}
-    sure = [(answer.sure, float(cost < close or cost == 0)) for _case, answer, cost in rows if answer.sure is not None]
+    # An illegal option cannot tie the best merely because every legal option
+    # has the same payoff. Keep the legacy regret scale and count it separately.
+    grouped: dict[str, list[tuple[bool, bool, float]]] = {}
+    hits = misses = 0
+    sure = []
+    for case, answer, cost in rows:
+        legal = answer.choice in case.worth
+        hit = legal and (cost < close or cost == 0)
+        hits += hit
+        misses += not legal
+        grouped.setdefault(kind_of(case, close), []).append((legal, hit, cost))
+        if answer.sure is not None:
+            sure.append((answer.sure, float(hit)))
+    for kind, group in grouped.items():
+        by_kind[kind] = {"cases": float(len(group)), "regret": statistics.fmean(cost for _, _, cost in group),
+                         "best": sum(hit for _, hit, _ in group) / len(group),
+                         "costly": sum((not legal) or cost >= costly for legal, _, cost in group) / len(group),
+                         "outside_options": float(sum(not legal for legal, _, _ in group))}
     ranks = [rank_agreement(answer.worth, case.worth) for case, answer, _cost in rows if answer.worth]
     n = len(rows)
     return Scored(
         budget=budget, cases=n,
         regret=statistics.fmean(cost for *_, cost in rows) if rows else 0.0,
-        best=sum(cost < close or cost == 0 for *_, cost in rows) / n if n else 0.0,
-        costly=sum(cost >= costly for *_, cost in rows) / n if n else 0.0,
+        best=hits / n if n else 0.0,
+        costly=(misses + sum(answer.choice in case.worth and cost >= costly for case, answer, cost in rows)) / n if n else 0.0,
         by_kind=by_kind,
         ranks_alike=_mean(r for r in ranks if r is not None),
         brier=_mean((p - hit) ** 2 for p, hit in sure),
         differs_when_asked_again=_mean(float(d) for d, _ in again),
         regret_differs_by=_mean(by for _, by in again),
         seconds=statistics.fmean(answer.seconds for _case, answer, _cost in rows) if rows else 0.0,
-        each=tuple((case.name, answer.choice, cost) for case, answer, cost in rows))
+        each=tuple((case.name, answer.choice, cost) for case, answer, cost in rows),
+        outside_options=misses,
+    )

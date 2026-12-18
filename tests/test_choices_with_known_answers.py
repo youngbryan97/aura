@@ -83,3 +83,11 @@ def test_each_budget_is_scored_on_its_own():
 def test_margins_must_make_sense():
     with pytest.raises(ValueError):
         put_to(ROADS, lambda s, b: Answer("ring"), [1.0], close=1.0, costly=0.0)
+
+
+def test_choosing_outside_the_legal_options_cannot_tie_for_best():
+    tied = Case("roads", {"left": 4.0, "right": 4.0})
+    (scored,) = put_to([tied], lambda *_: Answer("closed road", sure=1.0), [1], close=0.5, costly=2)
+    assert scored.regret == 0.0
+    assert scored.best == 0.0 and scored.costly == 1.0 and scored.brier == 1.0
+    assert scored.outside_options == 1 and scored.by_kind["close"]["outside_options"] == 1
