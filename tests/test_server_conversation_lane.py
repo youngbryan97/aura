@@ -19740,6 +19740,7 @@ async def test_owner_conversation_uses_a_checked_source_computation_in_a_broader
     from core.conversation.supporting_evidence import (
         fenced_specialist_findings,
         remaining_composition_budget,
+        source_findings_for_delivery,
         supporting_reply_dispositions,
         supporting_reply_evidence,
         the_question_after_specialist_inputs,
@@ -19784,6 +19785,11 @@ async def test_owner_conversation_uses_a_checked_source_computation_in_a_broader
         findings_for_generation = fenced_specialist_findings(message)
         assert the_question_after_specialist_inputs(message, message, findings_for_generation) == follow_up
         assert the_question_after_specialist_inputs(message, message, "") == message
+        naked = "Let me read it. <read_file> <path>/local/input.txt</path>"
+        assert source_findings_for_delivery(message, naked) == (naked, True)
+        draft = "Set aside some spare capacity."
+        kept, packet = source_findings_for_delivery(message, draft)
+        assert not packet and expected.lower() in kept.lower() and kept.endswith(draft)
         asked = this_turn()
         assert asked is not None and asked.said == message and not asked.acts
         finding = supporting_reply_evidence(message, producer="source_computation")

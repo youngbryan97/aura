@@ -324,6 +324,34 @@ def the_question_after_specialist_inputs(request: str, message: str, delivered_e
     return message
 
 
+def source_findings_for_delivery(request: str, reply: str) -> tuple[str, bool]:
+    """Keep the runtime's findings with a draft and recognize serialized effects in prose."""
+    if not question_after_source_computation(request):
+        return reply, False
+    from re import finditer
+
+    from core.conversation.request_coverage import markdown_fences
+    from core.language.typography import quotation_spans
+
+    protected_spans = (*quotation_spans(reply, include_unclosed=True),
+                       *((block.start, block.end) for block in markdown_fences(reply)))
+    # A composite XML argument packet in prose has no execution authority.
+    # Recognize structural packets, leaving words, labels and code examples alone.
+    for packet in finditer(r"<[A-Za-z]\w*(?:_\w+)+\s*>\s*<([A-Za-z][\w-]*)>[^<>]+</\1\s*>", reply):
+        if not any(start <= packet.start() and packet.end() <= stop for start, stop in protected_spans):
+            return reply, True
+
+    digest = sha256(request.encode()).hexdigest()
+    known = [item["observation"] for item in _supporting_observations()
+             if item.get("producer") == "source_computation" and item.get("request_sha256") == digest
+             and item.get("evidence_roots")]
+    gaps = supporting_reply_dispositions(request)
+    if gaps:
+        known.append(gaps)
+    rendered = tuple(dict.fromkeys(text for text in known if text and text not in reply))
+    return ("\n\n".join((*rendered, reply)) if rendered else reply), False
+
+
 def _render_support(
     kind: str, request: str, producer: str | None = None, *, for_composition: bool = False,
 ) -> str:

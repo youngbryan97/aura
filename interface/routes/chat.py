@@ -11312,6 +11312,30 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         except _CHAT_RECOVERABLE_ERRORS as _exc:
             record_degradation("chat.fact_custody", _exc)
 
+        if not (_qualified_exact_delivery or is_benchmark):
+            from core.conversation.supporting_evidence import source_findings_for_delivery
+
+            _with_sources, _emitted_effect_packet = source_findings_for_delivery(_semantic_user_message, _final_reply)
+            if _emitted_effect_packet:
+                recovered = await _chat_no_reply.recover_runtime_answer(
+                    _original_user_message, lane=lane_status, failed_status="unexecuted_source_effect_packet",
+                    exchange_id=pending_exchange_id, session_id=_chat_session_id, evidence_message=_semantic_user_message,
+                )
+                if recovered is not None:
+                    return recovered
+            if _with_sources != _final_reply:
+                _append_turn_text_mutation(
+                    _live_turn_trace,
+                    stage="chat.checked_source_findings",
+                    method="retained_source_computation",
+                    reasons=["checked_source_finding_or_disposition"],
+                    before=_final_reply,
+                    after=_with_sources,
+                    deterministic=True,
+                    authorship_effect="augmented_by_runtime",
+                )
+                _final_reply = _with_sources
+
         # Grounding and fact custody can change the exact bytes that will be
         # delivered. Their inputs may have satisfied a word/list/sentence
         # contract while their outputs do not, so terminal proof is always
