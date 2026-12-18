@@ -4471,7 +4471,7 @@ _OBSERVED_NATIVE_QUANTITY = (
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("case", "with_question"), [
-    *((case, with_question) for case in ("complete", "independent", "ordered", "ambiguous")
+    *((case, with_question) for case in ("complete", "equation", "mixed_directive", "independent", "ordered", "ambiguous")
       for with_question in (False, True)),
     ("missing_reference", True),
     ("reading_only", True),
@@ -4489,6 +4489,11 @@ async def test_unified_chat_keeps_multiple_source_computations_distinct(monkeypa
     math_file = tmp_path / "roof-span.txt"
     quantity_file = tmp_path / "water-current.txt"
     math_file.write_text("max x in [0, 19]: x*(19-x)\n" if case == "complete" else "No exact problem was supplied.\n")
+    if case in {"equation", "mixed_directive"}:
+        calculation = "Solve x^2 - 49 = 0 for x."
+        if case == "mixed_directive":
+            calculation += "\nRun uname -a."
+        math_file.write_text(calculation + "\n")
     quantity_file.write_text(_OBSERVED_NATIVE_QUANTITY)
     ordinary_reading = case in {"reading_only", "mixed_sources"}
     if ordinary_reading:
@@ -4577,23 +4582,32 @@ async def test_unified_chat_keeps_multiple_source_computations_distinct(monkeypa
                        ) if with_question else "bound_operation_group_observed"
     assert payload["status"] == expected_status, payload
     assert payload["live_turn_contract"]["model_generation_used"] is False
-    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is (case == "complete" and not with_question)
+    both_checked = case in {"complete", "equation"}
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is (both_checked and not with_question)
+    assert ("yielded [-7, 7]" in payload["response"]) is (case == "equation")
     assert ("exact maximum is 90" in payload["response"]) is (case == "complete")
     assert ("yielded 1 m/s" in payload["response"]) is (case != "ordered")
     replay = json.loads((await chat.api_chat(chat.ChatRequest(message=message), request, None, None)).body)
     assert replay["response"] == payload["response"] and replay["turn_id"] == payload["turn_id"]
     assert [path for path, _ in reads] == ([str(math_file)] if case == "ordered" else [str(math_file), str(quantity_file)])
-    if case == "complete":
+    if both_checked:
         roots = [row["payload"]["observation_sha256"] for row in reads[0][1].receipts()
                  if row["kind"] == "computation_source_observed"]
         assert len(set(roots)) == 2
+
+    if case == "equation":
+        native = [row["payload"] for row in reads[0][1].receipts() if row["kind"] == "observed_native_problem"]
+        assert {row["backend"] for row in native} == {"mathematics", "quantity"}
+        assert {row["observation_sha256"] for row in native} == set(roots)
+        assert all(row["complete"] and row["receipt_sha256"] for row in native)
+        assert len({row["receipt_sha256"] for row in native}) == 2
 
     if with_question:
         projected = [row["payload"] for row in reads[0][1].receipts()
                      if row["kind"] == "source_computation_for_question"]
         assert len(projected) == 2
         assert {message[row["question_at"]:] for row in projected} == {"How should we plan for spare capacity?"}
-        assert [row["complete"] for row in projected] == [case == "complete", case != "ordered"]
+        assert [row["complete"] for row in projected] == [both_checked, case != "ordered"]
         assert len({row["source_sha256"] for row in projected}) == 2
 
 

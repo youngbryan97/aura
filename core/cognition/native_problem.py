@@ -31,12 +31,13 @@ def directed_equation_input(equation: tuple[str, str]) -> str:
 
 
 async def work_out_directed_equation(
-    source: str, equation: tuple[str, str], *, within_s: float, activity_task: str,
+    source: str, equation: tuple[str, str], *, within_s: float, activity_task: str = "",
+    source_roots: tuple[str, ...] = (),
 ) -> NativeProblemAnswer | None:
     """Run a bound equation while retaining the exact directive as a proof root."""
     return await work_out_native_problem(
         directed_equation_input(equation), within_s=within_s,
-        source_roots=(hashlib.sha256(source.encode()).hexdigest(),),
+        source_roots=(*source_roots, hashlib.sha256(source.encode()).hexdigest()),
         activity_task=activity_task,
     )
 
