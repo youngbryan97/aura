@@ -54,7 +54,7 @@ def kept_game(monkeypatch):
     async def identity():
         return {"url": "", "title": "", "error": ""}
 
-    async def a_board(target_app, ends_at, keep, seen=None, resume=False, finishes_at=0.0):
+    async def a_board(target_app, ends_at, keep, seen=None, resume=False, finishes_at=0.0, **_asked):
         calls.append(len(calls))
         before = 6 if len(calls) == 1 else 15
         return {"ended": "out of time", "moves": 15, "theirs": 15, "on_a_clock": False,
