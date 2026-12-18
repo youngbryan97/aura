@@ -138,6 +138,28 @@ def _complete_spoken_tail(ws_msg: dict[str, Any]) -> None:
         logger.debug("EventBridge tail completion skipped: %s", exc)
 
 
+def _take_out_false_denials(ws_msg: dict[str, Any]) -> bool:
+    """Take a false denial of a registered capability out of a spoken message, in place. True when nothing is left.
+
+    The chat route holds a reply to the registry before it serves it. The
+    kernel's own publish path reaches the same window without passing through
+    the route, so it is held here. No turn's record can be read from here, so
+    "I can't read it" is left as the report it may be, and only a denial of
+    having the capability at all is taken out.
+    """
+    if str(ws_msg.get("type", "")) not in _SPOKEN_WS_TYPES:
+        return False
+    key = "message" if ws_msg.get("message") is not None else "content"
+    body = str(ws_msg.get(key) or "")
+    from core.conversation.capability_denial import held_to_the_registry
+
+    kept = held_to_the_registry(body, served_by="the event bridge", in_a_turn=False)
+    if kept == body:
+        return False
+    ws_msg[key] = kept
+    return not kept.strip()
+
+
 async def mycelial_ui_callback(message: str):
     """Direct, unblockable UI delivery via Mycelial Network.
     Bypasses EventBus/Queue infrastructure for emergency status.
@@ -277,6 +299,8 @@ async def run_event_bridge(is_gui_proxy: bool = False) -> None:
                 if ws_msg is not None:
                     _complete_spoken_tail(ws_msg)
                 if ws_msg is not None and _suppress_internal_leak(ws_msg):
+                    ws_msg = None
+                if ws_msg is not None and _take_out_false_denials(ws_msg):
                     ws_msg = None
                 if ws_msg is not None:
                     ws_msg = _shape_user_facing_ws_message(

@@ -11,6 +11,7 @@ import os
 import time
 from typing import Any
 
+from core.conversation.capability_denial import held_to_the_registry
 from core.runtime.errors import record_degradation
 from core.runtime.governance_coverage import note_ungoverned_turn
 from core.utils.concurrency import cancel_and_join
@@ -1105,10 +1106,10 @@ class MessageHandlingMixin:
                     logger.info(
                         "Constitutional: Routing user message through KernelInterface..."
                     )
-                    response = await ki.process(message, origin=origin, priority=True)
+                    said = await ki.process(message, origin=origin, priority=True)
+                    response = held_to_the_registry(said, served_by="the kernel")
                     if response:
-                        # KI worked — skip InferenceGate entirely
-                        # Record in history anyway
+                        # KI worked: skip InferenceGate, and record it in history anyway
                         async with self._lock:
                             self._record_message_in_history(message, origin)
                             self._record_message_in_history(response, "assistant")
@@ -1142,8 +1143,7 @@ class MessageHandlingMixin:
                         )
                         logger.debug("Cognitive kernel brief skipped: %s", _exc)
 
-                # 2. GENERATION (Unlocked Phase)
-                # This allows the rest of the system (WebSockets, Bus) to continue pulsing.
+                # 2. GENERATION (Unlocked Phase): the rest of the system (WebSockets, Bus) keeps pulsing.
                 logger.info("Fallback: Calling InferenceGate directly (kernel not ready)...")
                 _brief_text = (
                     brief.to_briefing_text() if hasattr(brief, "to_briefing_text") else str(brief)
@@ -1196,8 +1196,8 @@ class MessageHandlingMixin:
                     await self._process_user_input_core_part_5(message, origin)
                     return None  # Server receives None → sends no message
 
+                response = held_to_the_registry(response, served_by="the inference gate")
                 await self._process_user_input_core_state_commit_limited(message, origin, response)
-
                 return response
             finally:
                 self.status.is_processing = False
@@ -1242,7 +1242,7 @@ class MessageHandlingMixin:
         with reply_delivery_scope("user", trace_id) as session_id:
             response = await self._handle_incoming_message(message, origin="user")
             if isinstance(response, str):
-                return {"ok": True, "response": response}
+                return {"ok": True, "response": held_to_the_registry(response, served_by="the command line")}
 
             try:
                 reply_queue_type = type(self.reply_queue)
@@ -1284,7 +1284,7 @@ class MessageHandlingMixin:
                             state = inspect.getcoroutinestate(reply_coro)
                             if state == inspect.CORO_CREATED:
                                 reply_coro.close()
-                return {"ok": True, "response": reply}
+                return {"ok": True, "response": held_to_the_registry(reply, served_by="the command line")}
             except _MESSAGE_HANDLING_RECOVERABLE_ERRORS as e:
                 _record_message_degradation(
                     e,

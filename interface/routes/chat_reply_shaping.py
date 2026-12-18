@@ -1382,88 +1382,59 @@ def _readable_result(raw: object) -> str:
 
 
 def _correct_false_capability_denials(reply: object) -> object:
-    """Replace a denial of a capability the registry says she has.
+    """Take out each denial of a capability the registry says she has and this turn does not bear out.
 
     LIVE 2026-08-17: "I don't have file system access or the ability to count
     files in a directory", with eight filesystem-capable skills registered and
     enabled, and the same question in different words answered exactly.
 
     A wrong denial is worse than a wrong attempt. It teaches the person the
-    product cannot do something it can, and they stop asking — the exact
-    failure this testing exists to prevent.
+    product cannot do something it can, and they stop asking.
 
-    The denial sentence is replaced, not annotated, and the replacement is
-    composed from the registry rather than written as an instruction: it names
-    the skills that actually registered.
+    The sentence goes, and nothing is written in its place. It used to be
+    replaced with "I can read the filesystem — ... are registered and enabled
+    right now", a status line in her voice that she never said; every other
+    check on her reply stopped doing that on 12 November 2026. What the registry
+    holds goes to her turn as a reading (core/brain/her_turn_as_asked.py), and
+    only where the turn needed that capability. LIVE 2026-08-19 a degenerate
+    draft denied three things nobody had asked about, and each was answered.
     """
 
-    text = str(reply or "")
-    try:
-        from core.conversation.capability_denial import denied_registered_capabilities
+    from core.brain.her_turn_as_asked import the_record_says
 
-        denials = denied_registered_capabilities(text)
+    try:
+        from core.conversation.capability_denial import without_false_denials
+
+        kept, gone = without_false_denials(reply, needed=_capabilities_this_turn_needs)
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat.capability_denial", exc)
         return reply
-    if not denials:
+    if not gone:
         return reply
-    corrected = text
-    # Correct what the turn was ABOUT, and delete the rest.
-    #
-    # LIVE, 2026-08-19. A repository-debugging reply degenerated into a loop
-    # and denied three unrelated capabilities along the way, so this faithfully
-    # produced "I can read the filesystem — ...", "I can self repair — ..." and
-    # "I can execute nethack action — execute_nethack_action are registered and
-    # enabled right now" inside an answer about a failing test. Each correction
-    # was individually true and the result was absurd: a degenerate draft
-    # amplified into three status lines about things nobody asked for.
-    #
-    # A capability the turn never needed has no business being discussed
-    # either way, so an off-topic denial is removed rather than answered.
     relevant = _capabilities_this_turn_needs()
-    # One correction per capability. A reply that denies the same thing twice
-    # ("I don't have file access. I can't read files.") produced the same
-    # replacement sentence twice, verbatim, which reads worse than the denial
-    # did. The second and later denials of a capability already corrected are
-    # simply removed.
-    seen: set[str] = set()
-    for denial in denials:
-        if denial.subject in seen:
-            corrected = corrected.replace(denial.sentence, "", 1)
-            continue
-        if relevant and not (set(denial.skills) & relevant):
-            corrected = corrected.replace(denial.sentence, "", 1)
-            logger.info(
-                "Dropped an off-topic capability denial (%s); this turn needed %s.",
-                denial.subject,
-                ",".join(sorted(relevant)) or "nothing",
-            )
-            continue
-        seen.add(denial.subject)
-        # Name the ones that would actually do it on THIS turn. The registry
-        # lists every skill that could plausibly satisfy the subject, which for
-        # "read the filesystem" meant citing computer_use and desktop_task —
-        # neither of which reads a file — while the reader that was offered
-        # went unmentioned.
+    for denial in gone:
+        # Name the ones that would do it on THIS turn. The registry lists every
+        # skill that could plausibly satisfy the subject, which for "read the
+        # filesystem" meant citing computer_use and desktop_task, neither of
+        # which reads a file.
         offered = [name for name in denial.skills if name in relevant]
-        named = ", ".join((offered or list(denial.skills))[:3])
-        if getattr(denial, "named_skill", False):
-            truth = (
-                f"I do have {denial.subject} — it is registered and enabled right "
-                "now, so if that failed it was the attempt and not the capability."
+        if relevant and not offered:
+            logger.info(
+                "Took out an off-topic false capability denial (%s); this turn needed %s.",
+                denial.subject,
+                ",".join(sorted(relevant)),
             )
-        else:
-            truth = (
-                f"I can {denial.subject} — {named} are registered and enabled right "
-                "now, so if that failed it was the attempt and not the capability."
-            )
-        corrected = corrected.replace(denial.sentence, truth, 1)
-        logger.warning(
-            "Replaced a false capability denial (%s); registry has %s.",
-            denial.subject,
-            named,
+            continue
+        named = ", ".join(offered or denial.skills)
+        the_record_says(
+            f"Registered and enabled now: {named}."
+            if denial.named_skill
+            else f"Registered and enabled now, to {denial.subject}: {named}."
         )
-    return " ".join(corrected.split())
+        logger.warning(
+            "Took out a false capability denial (%s); registry has %s.", denial.subject, named
+        )
+    return kept
 
 
 def _append_sensory_claim_correction(user_message: object, reply_text: object) -> object:

@@ -354,6 +354,22 @@ def _reply_was_served_from_a_record(reply: object) -> bool:
     return any(body.startswith(opening) for opening in _SERVED_FROM_RECORD_OPENINGS)
 
 
+def _served_with(data: dict[str, Any], text: str, *, original: str, response: Any, reason: str) -> JSONResponse:
+    """The turn's payload with ``text`` in place of ``original``, and its proof no longer claimed for it.
+
+    Where nothing of hers is left, the turn ends with the runtime's notice and
+    what the record holds, and never with the sentence that was taken out.
+    """
+    from core.brain.her_turn_as_asked import what_the_record_says
+    from core.conversation.runtime_notice import NO_REPLY_FORMED, no_reply_fields
+
+    data["response"] = text
+    if not text.strip():
+        data.update(no_reply_fields(NO_REPLY_FORMED, held="\n".join(what_the_record_says())))
+    _chat_delivery._invalidate_answer_proof_after_delivery_mutation(data, original_text=original, reason=reason)
+    return JSONResponse(content=data, status_code=getattr(response, "status_code", 200))
+
+
 async def _apply_recorded_answer(user_message: object, response: Any) -> Any:
     """Attach a recorded answer to whatever this turn ended up returning.
 
@@ -474,7 +490,20 @@ async def _apply_recorded_answer(user_message: object, response: Any) -> Any:
             # Exact authored bytes have crossed the terminal answer contract,
             # and nothing above replaced them. A stylistic correction after
             # this point would make the proof refer to different text.
-            return response
+            #
+            # The contract proves who wrote the words and that they were
+            # finished. It does not prove them true. LIVE 18 December 2026 a
+            # repaired draft was served saying she had no access to the screen,
+            # with three skills that read it registered, because this return
+            # came before the registry was asked. A runtime reading carries its
+            # own authority and is not her claim, so it still leaves as it is.
+            if contract.get("response_authority_proven") is True:
+                return response
+            checked = str(_correct_false_capability_denials(reply))
+            if checked == reply:
+                return response
+            return _served_with(data, checked, original=reply, response=response,
+                                reason="false_capability_denial_removed")
         corrected = str(_append_past_action_record(user_message, reply) or reply)
         # Self-metric honesty belongs here for the same reason the recorded
         # answer does. Applied on the repair branch alone it missed the lane
@@ -489,7 +518,7 @@ async def _apply_recorded_answer(user_message: object, response: Any) -> Any:
         # does not enforce, so where the runtime holds the answer it composes
         # it rather than asking again.
         corrected = (await _recorded_answer_corrections(user_message, corrected))[0]
-        corrected = str(_correct_false_capability_denials(corrected) or corrected)
+        corrected = str(_correct_false_capability_denials(corrected))
         # Cut a reply that stopped mid-clause back to where it last made sense.
         #
         # The repair existed and served the desktop-task lane and the event
@@ -533,6 +562,9 @@ async def _apply_recorded_answer(user_message: object, response: Any) -> Any:
             record_degradation("chat.prompt_artifact_strip", _artifact_exc)
         if corrected == reply:
             return response
+        if not corrected.strip():
+            return _served_with(data, "", original=reply, response=response,
+                                reason="false_capability_denial_removed")
         data["response"] = corrected
         _chat_delivery._invalidate_answer_proof_after_delivery_mutation(
             data, original_text=reply, reason="terminal_answer_correction",

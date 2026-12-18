@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-__all__ = ["closed_up", "without_spans", "without_wrapping_quotes"]
+__all__ = ["closed_up", "with_brackets_left_whole", "without_spans", "without_wrapping_quotes"]
 
 _FENCE = re.compile(r"^[ \t]*(```|~~~)")
 _INNER_RUN = re.compile(r"(?<=\S)[ \t]{2,}")
@@ -50,6 +50,44 @@ def closed_up(text: str) -> str:
             blank = 0
         out.append(line)
     return "\n".join(out).strip("\n")
+
+
+_BRACKETS = {"(": ")", "[": "]"}
+
+
+def with_brackets_left_whole(text: str, spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    """``spans`` drawn in so that taking them out of ``text`` leaves no bracket without its other half.
+
+    A note in brackets can run over several sentences. Taking out its first sentence would take the opening bracket
+    and leave the closing one, so a bracket at the edge of a span whose other half is outside it stays.
+    """
+    joined: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if joined and not text[joined[-1][1]:start].strip():
+            joined[-1] = (joined[-1][0], max(end, joined[-1][1]))
+        else:
+            joined.append((start, end))
+    whole: list[tuple[int, int]] = []
+    for start, end in joined:
+        opened: list[int] = []
+        unopened: list[int] = []
+        for at in range(start, end):
+            if text[at] in _BRACKETS:
+                opened.append(at)
+            elif text[at] in _BRACKETS.values():
+                if opened and _BRACKETS[text[opened[-1]]] == text[at]:
+                    opened.pop()
+                else:
+                    unopened.append(at)
+        for at in opened:
+            if not text[start:at].strip():
+                start = at + 1
+        for at in reversed(unopened):
+            if not text[at + 1:end].strip():
+                end = at
+        if start < end:
+            whole.append((start, end))
+    return whole
 
 
 def without_spans(text: str, spans: Iterable[tuple[int, int]]) -> str:

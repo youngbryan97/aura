@@ -111,6 +111,7 @@ from .chat_reply_shaping import (  # noqa: E402
     _build_evidence_bound_self_claim_reply,
     _build_grounded_self_condition_reply,
     _complete_repairable_truncated_reply,
+    _correct_false_capability_denials,
     _correct_unfulfilled_write_claims,
     _looks_generic_assistantish,
     _remove_self_denials_the_record_refutes,
@@ -225,13 +226,14 @@ async def _stabilize_user_facing_reply_part_3(
     return corrected_text, stabilizer_timeout
 
 async def _through_the_record(user_message: str, reply_text: Any, refuted: Any = None) -> Any:
-    """Her reply checked against what the runtime holds: her senses, her machinery, her numbers, her choices, her
+    """Her reply checked against what the runtime holds: her senses, her machinery, her capabilities, her numbers, her choices, her
     writes, her actions, her receipts. A sentence the record refutes is taken out; what the record says is kept for her
     turn asked again (core/brain/her_turn_as_asked.py), and nothing is written into her reply in her voice."""
     from .chat import _append_past_action_record, _correct_unsourced_self_metrics
 
     reply_text = _append_sensory_claim_correction(user_message, reply_text)
     reply_text = _remove_self_denials_the_record_refutes(reply_text)
+    reply_text = _correct_false_capability_denials(reply_text)
     reply_text = _correct_unsourced_self_metrics(reply_text)
     reply_text = _flag_unstable_choice_commitment(user_message, reply_text)
     reply_text = await _correct_unfulfilled_write_claims(reply_text, user_message)
@@ -442,9 +444,9 @@ async def _stabilize_user_facing_reply(
     from core.brain.her_turn_as_asked import carry_the_record_to_the_next_turn
 
     checked = _what_she_finished(str(await _through_the_record_off_the_loop(user_message, reply_text) or "").strip())
-    carry_the_record_to_the_next_turn()
     broken = _what_is_not_speech(user_message, checked)
     if not broken:
+        carry_the_record_to_the_next_turn()
         return checked
     if "escaped_control_artifact" in broken:
         # A line break written as the two characters "\n" is her words with their whitespace escaped, not a draft that
@@ -455,8 +457,11 @@ async def _stabilize_user_facing_reply(
         decoded = repair_escaped_whitespace_artifacts(checked)
         if decoded and not _what_is_not_speech(user_message, decoded):
             logger.info("Her draft had its line breaks escaped; served with them decoded.")
+            carry_the_record_to_the_next_turn()
             return decoded
     logger.info("Her draft is not speech (%s); her turn is asked again as it was asked.", ", ".join(broken))
+    # What the record said is still held here, so the turn asked again reads it: a draft that was nothing but a
+    # denial the registry refutes is not answered by the same turn with nothing new in it.
     again = await _asked_again_as_asked(user_message, desktop_cognitive_engine_required=desktop_cognitive_engine_required,
                                         protected_foreground_lane=protected_foreground_lane)
     second = (_what_she_finished(str(await _through_the_record_off_the_loop(user_message, again) or "").strip())

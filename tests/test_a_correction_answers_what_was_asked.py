@@ -57,29 +57,34 @@ def test_an_off_topic_denial_is_removed_not_answered():
     assert "self_repair" not in served
 
 
-def test_the_relevant_denial_is_still_corrected():
+def _corrected(said: str) -> tuple[str, list[str]]:
+    """What is left of ``said``, and what the registry says for her turn to read."""
+    from core.brain.her_turn_as_asked import a_turn_is_asked, what_the_record_says
     from interface.routes.chat import _correct_false_capability_denials
 
+    with a_turn_is_asked():
+        return str(_correct_false_capability_denials(said)), what_the_record_says()
+
+
+def test_the_relevant_denial_is_still_corrected():
     set_user_question(REPO_TASK)
-    served = str(_correct_false_capability_denials("I can't read the filesystem."))
-    assert "I can read the filesystem" in served
+    served, record = _corrected("I can't read the filesystem. The total is wrong.")
+    assert served == "The total is wrong."
+    assert len(record) == 1 and "read the filesystem" in record[0]
 
 
 def test_the_named_skills_are_ones_that_would_actually_do_it():
     """Citing a skill that cannot perform the subject is a new false claim."""
-    from interface.routes.chat import _correct_false_capability_denials
-
     set_user_question(REPO_TASK)
-    served = str(_correct_false_capability_denials("I can't read the filesystem."))
-    assert "file_operation" in served
-    assert "desktop_task" not in served
-    assert "computer_use" not in served
+    _served, (reading,) = _corrected("I can't read the filesystem.")
+    assert "file_operation" in reading
+    assert "desktop_task" not in reading
+    assert "computer_use" not in reading
 
 
 def test_with_no_question_in_scope_nothing_is_dropped():
     """The gate must not silently delete corrections when relevance is unknown."""
-    from interface.routes.chat import _correct_false_capability_denials
-
     set_user_question("")
-    served = str(_correct_false_capability_denials("I can't read the filesystem."))
-    assert "I can read the filesystem" in served
+    served, record = _corrected("I can't read the filesystem.")
+    assert served == ""
+    assert len(record) == 1 and "read the filesystem" in record[0]

@@ -38,7 +38,9 @@ __all__ = [
     "asks_whether_she_can",
     "capabilities_named_in",
     "capability_lexicon",
+    "capability_name_words",
     "capability_status_block",
+    "content_words",
     "registry_fingerprint",
 ]
 
@@ -103,6 +105,16 @@ def _tokens(text: Any) -> list[str]:
     that nothing in the registry matched.
     """
     return [stem_fold(word) for word in _surface_words(text)]
+
+
+def content_words(text: Any) -> frozenset[str]:
+    """The content words of ``text``, inflections folded together."""
+    return frozenset(_tokens(text))
+
+
+def capability_name_words(name: Any) -> frozenset[str]:
+    """The content words of a capability's name: ``web_search`` is web and search."""
+    return frozenset(_tokens(re.sub(r"[^A-Za-z]+", " ", str(name or ""))))
 
 
 def _surface_by_stem(text: Any) -> dict[str, str]:

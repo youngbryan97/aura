@@ -103,7 +103,9 @@ class VoiceConversationBridge:
                 is_background=False,
                 priority=True,
             )
-            reply = self._thought_to_text(thought)
+            from core.conversation.capability_denial import held_to_the_registry
+
+            reply = held_to_the_registry(self._thought_to_text(thought), served_by="the voice bridge")
             return reply or None
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, TimeoutError) as exc:
             record_degradation("voice_bridge", exc)

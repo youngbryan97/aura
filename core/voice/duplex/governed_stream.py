@@ -45,6 +45,7 @@ import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
+from core.conversation.capability_denial import held_to_the_registry
 from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Aura.Voice.GovernedStream")
@@ -132,6 +133,12 @@ def govern_clause(clause: str) -> tuple[str, str, bool]:
             severity="warning",
             action="spoke a clause without the grounded-claim check",
         )
+
+    # 3. A capability the registry holds is not denied out loud. Only a denial
+    #    of having it at all can be told false from one clause; whether "I
+    #    can't read it" reports an attempt needs the turn, and is settled on
+    #    the whole reply.
+    text = held_to_the_registry(text, served_by="a spoken clause", in_a_turn=False)
 
     return text, "", stop_after
 

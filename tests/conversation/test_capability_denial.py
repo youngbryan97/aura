@@ -116,19 +116,27 @@ def test_an_unreadable_registry_gives_no_opinion() -> None:
     assert denied_registered_capabilities("I cannot read your screen.", _Engine([])) == ()
 
 
-# ── the correction replaces, and names real skills ──────────────────────────
+# ── the correction takes the sentence out, and the record names real skills ──
 
-def test_the_denial_sentence_is_replaced_not_annotated() -> None:
+def _corrected(said: str) -> tuple[str, list[str]]:
+    from core.brain.her_turn_as_asked import a_turn_is_asked, what_the_record_says
+
+    with a_turn_is_asked():
+        return str(correct(said)), what_the_record_says()
+
+
+def test_the_denial_sentence_is_taken_out_not_annotated() -> None:
     out = str(correct("I don't have file system access. Sorry about that."))
 
     assert "I don't have file system access" not in out
     assert "Sorry about that." in out
 
 
-def test_the_replacement_names_registered_skills() -> None:
-    out = str(correct("I do not have access to your files."))
+def test_the_record_names_registered_skills_and_her_reply_does_not() -> None:
+    out, record = _corrected("I do not have access to your files.")
 
-    assert any(skill in out for skill in ("file_operation", "computer_use", "desktop_task"))
+    assert out == ""
+    assert any(skill in record[0] for skill in ("file_operation", "computer_use", "desktop_task"))
 
 
 def test_ordinary_replies_are_untouched() -> None:
@@ -138,13 +146,13 @@ def test_ordinary_replies_are_untouched() -> None:
 
 
 def test_the_same_capability_is_corrected_only_once() -> None:
-    """Two denials of one thing produced the same replacement twice, verbatim."""
-    out = str(correct(
+    """Two denials of one thing are one reading, and neither is left."""
+    out, record = _corrected(
         "I don't have file system access. I can't read files on this machine. Anything else?"
-    ))
+    )
 
-    assert out.count("registered and enabled") == 1
-    assert "Anything else?" in out
+    assert len(record) == 1
+    assert out == "Anything else?"
 
 
 def test_removing_a_duplicate_denial_does_not_leave_double_spaces() -> None:

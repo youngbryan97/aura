@@ -184,7 +184,11 @@ def test_a_named_skill_is_not_conjugated_as_a_verb(monkeypatch) -> None:
         ),
     )
     monkeypatch.setattr(shaping, "_capabilities_this_turn_needs", lambda: set())
-    out = str(shaping._correct_false_capability_denials("I can't run the web interlocutor from this turn."))
+    from core.brain.her_turn_as_asked import a_turn_is_asked, what_the_record_says
 
-    assert "I can web interlocutor" not in out
-    assert "web interlocutor" in out and "registered and enabled" in out
+    with a_turn_is_asked():
+        out = str(shaping._correct_false_capability_denials("I can't run the web interlocutor from this turn."))
+        record = what_the_record_says()
+
+    assert out == ""
+    assert record == ["Registered and enabled now: web_interlocutor."]
