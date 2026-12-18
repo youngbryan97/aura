@@ -418,7 +418,7 @@ async def test_a_question_can_be_answered_from_its_work_record(catalogue, monkey
             what_this_turn_asks.hold(Asked(message, reading.effect, reading.decision))
         result = await chat_carrying_out.read_named_work_record(message, session_id=SESSION)
         assert "An offline simulator with a step debugger." in result and "3 of 4 passing" in result
-        assert seen == ["what was project built to do?", "how many of its saved checks pass?"]
+        assert seen == []
         (receipt,) = turn_tool_receipts()
         assert receipt["action"] == "read_work_record" and not receipt["effect_observed"]
         for unrelated in (
@@ -475,7 +475,7 @@ def test_named_work_cannot_claim_an_incomplete_measurement_as_a_complete_reply(m
 
     checked = SimpleNamespace(measured=True, relevant=True, score=1.0)
     monkeypatch.setattr(evidence_relevance, "assess_evidence_cohort", lambda *_: [[checked] * columns for _ in range(rows)])
-    request = "What was Little Virtual Computer built to do, and how many of its saved checks pass?"
+    request = "What was Little Virtual Computer designed to do, and how many of its checks still pass?"
     assert not asks_for_the_work_record(request, observed_name="Little Virtual Computer")
 
 

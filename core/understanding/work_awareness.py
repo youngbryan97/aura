@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -155,6 +154,30 @@ def asks_for_the_work_record(message: str, *, observed_name: str = "") -> bool:
     return bool(coverage) and all(coverage)
 
 
+def _record_question_signature(question: str) -> tuple[str, ...]:
+    """Normalize a bound project reference while retaining the other operands."""
+    from core.language.english_grammar import parse
+
+    document = parse(question)
+    if document is None:
+        return ()
+    terms = []
+    for token in document:
+        if token.is_punct or token.is_space:
+            continue
+        project = token.lemma_ == "project"
+        if token.head.lemma_ == "project":
+            definite = "Def" in token.morph.get("Definite") or "Dem" in token.morph.get("PronType")
+            if (token.dep_ == "det" and definite) or (token.dep_ == "case" and token.head.dep_ == "poss"):
+                continue
+        neuter_reference = token.pos_ == "PRON" and "Neut" in token.morph.get("Gender")
+        if project or (neuter_reference and token.dep_ in {"poss", "nsubj"}):
+            terms.append("project:poss" if token.dep_ == "poss" else "project")
+        else:
+            terms.append(token.lemma_.casefold())
+    return tuple(terms)
+
+
 def recorded_work_question_coverage(message: str, *, observed_name: str) -> tuple[bool, ...]:
     """Measure each question against the kinds of facts the saved record contains."""
     from core.cognition.evidence_relevance import EVIDENCE_MATCHED_FLOOR, assess_evidence_cohort
@@ -174,16 +197,24 @@ def recorded_work_question_coverage(message: str, *, observed_name: str) -> tupl
     if not any(operator is not None and operator in record_operators for operator in operators):
         return ()
     scoped = [name_by_role(question, name=observed_name, role="project") for question in questions]
-    measurements = assess_evidence_cohort(scoped, _RECORDED_WORK_QUESTIONS)
-    if (len(measurements) != len(operators)
+    signatures = {_record_question_signature(question) for question in _RECORDED_WORK_QUESTIONS} - {()}
+    matched = [_record_question_signature(question) in signatures for question in scoped]
+    remaining = [index for index, covered in enumerate(matched) if not covered]
+    if not remaining:
+        return tuple(matched)
+
+    measurements = assess_evidence_cohort([scoped[index] for index in remaining], _RECORDED_WORK_QUESTIONS)
+    if (len(measurements) != len(remaining)
             or any(len(row) != len(record_operators) for row in measurements)):
-        return ()
-    return tuple(
-        asked is not None and any(asked == recorded and verdict.measured and verdict.relevant
+        return tuple(matched)
+    for index, row in zip(remaining, measurements, strict=True):
+        asked = operators[index]
+        matched[index] = asked is not None and any(
+            asked == recorded and verdict.measured and verdict.relevant
             and verdict.score is not None and verdict.score >= EVIDENCE_MATCHED_FLOOR
-            for recorded, verdict in zip(record_operators, row, strict=True))
-        for asked, row in zip(operators, measurements, strict=True)
-    )
+            for recorded, verdict in zip(record_operators, row, strict=True)
+        )
+    return tuple(matched)
 
 
 def previous_work_subject(message: str, exchanges: list[dict[str, Any]]) -> str:
