@@ -916,6 +916,14 @@ class _Game:
     #: Whether her look at the decision she made last was far more unsteady than her looks in this game have been
     #: (core/agency/her_judgement_as_it_goes.py); None where it was not read.
     hard: bool | None = None
+    #: Whether her judgement at that decision moved, either way, far more than it has at one turn in this game.
+    moved_far: bool = False
+    #: The moves followed from the board when it was last read changed, in order: what explained it; and how many
+    #: positions her record held before them, with the one they were followed from.
+    followed_last: list[Move] = field(default_factory=list)
+    followed_from: tuple[int, int, Position] | None = None
+    #: The move of hers the board showed made when those were followed, where it did.
+    followed_sent: Move | None = None
     #: How long each of their answers took.
     answers_s: list[float] = field(default_factory=list)
     #: What each of her turns took besides thinking: seeing their move, learning, and making hers.
@@ -1553,9 +1561,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 beside = _a_move_beside_marks(game.believed, shown, game.learned.family())
                 if beside is not None:
                     seen_moves, shown = beside
-            seen_moves, shown = _what_she_did_and_the_sides_read(
-                game, seat.as_rules(seen), shown, seen_moves,
-                session.confirmed_move if session is not None and game.believed.turn == FIRST else None)
+            sent = session.confirmed_move if session is not None and game.believed.turn == FIRST else None
+            seen_moves, shown = _what_she_did_and_the_sides_read(game, seat.as_rules(seen), shown, seen_moves, sent)
             if seen_moves is None:
                 misread += 1
                 settled = unexplained is not None and shown == unexplained
@@ -1595,6 +1602,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                     # A look read as the kind it is most like may be one she has never seen move.
                     game.learned.knows_of({kind for _side, kind in cells.values()})
                     game.earlier.append(held)
+                    game.followed_last, game.followed_from = [], None
                     game.believed = Position(cells=cells, turn=turn, unmoved=frozenset(
                         sq for sq in held.unmoved if cells.get(sq) == held.cells.get(sq)))
                     if session is not None:
@@ -1609,6 +1617,9 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 # What no move explained, the next look did: the board was believed still while it was still changing.
                 seat.settles.too_soon()
             misread, unexplained, more_since = 0, None, None
+            if seen_moves:
+                game.followed_last, game.followed_sent = list(seen_moves), sent
+                game.followed_from = (len(game.earlier), len(game.played), game.believed)
             for move in seen_moves:
                 allowed = None
                 if game.believed.turn != FIRST:
@@ -1828,6 +1839,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                         reopened = {}
                     if reopened:
                         endings = {**(endings or {}), **reopened}
+        read_again = False
         for _ in range(CHECKS_A_TURN):
             # A readable offer settles every destination for this piece at
             # this position, even where the learned rules still allow it.
@@ -1932,6 +1944,20 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                         return {"ended": "she put it down", "moves": game.made, "theirs": game.theirs,
                                 "learned": game.learned, "foresaw": (game.foreseen, game.foreseeable),
                                 "acts": game.did.as_record()}
+                    # A judgement moved far more than a turn moves it is read against the board before it is acted
+                    # on: the change last followed, read again with the sides the board shows.
+                    if game.moved_far and (again := _the_last_change_read_with_its_sides(
+                            game, seat.as_rules(seen))) is not None:
+                        logger.info("her judgement moved to %.0f, far more than a turn has moved it in this game; the "
+                                    "board read with the sides it shows is %s, not %s, and she goes on from that",
+                                    found.score, " then ".join(map(_named, again)),
+                                    " then ".join(map(_named, game.followed_last)))
+                        game.judgement.taken_back()
+                        _followed_again(game, again)
+                        if session is not None:
+                            await session.save()
+                        read_again = True
+                        break
             if found.move is None:
                 break
             # Before she moves it, she picks it up: the move is made only where the game offers it. Each look that
@@ -1984,6 +2010,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             if set(mine) <= offered.keys() and not any(offered.values()):
                 return await _finish_game(await _when_the_game_offers_no_move(game), game, tell, read_end)
             found = None
+        if read_again:
+            continue
         move = found.move if found is not None else None
         if move is None:
             # Her rules leave her nothing the game has not refused, and what the game offers decides, not her rules.
@@ -2232,6 +2260,7 @@ async def _resume_from_the_visible_board(seat: Seat, look: Look, still: tuple[An
         del game.played[at_move:]
         del game.earlier[at_position:]
         game.last_followed = game.becoming = None
+        game.followed_last, game.followed_from = [], None
         session.pending = session.confirmed_move = session.before_input = None
         tell("I had the board grid wrong. I checked the live board again and recovered the earlier position.")
         return restored
@@ -2945,6 +2974,54 @@ def _what_she_did_and_the_sides_read(game: _Game, read: dict, shown: dict, seen_
     return seen_moves, shown
 
 
+def _the_last_change_read_with_its_sides(game: _Game, read: dict) -> list[Move] | None:
+    """The moves that explain the board as it stands from where she stood before the moves she followed last, with the
+    side read kept on every square where a piece whose look went unread took its side from her board instead
+    (``_with_the_sides_read``): None where there is no such square, where no moves her rules allow explain it so, or
+    where the moves she followed are what explain it.
+
+    Asked where her judgement moved far more than one turn has moved it in this game (``_Game.moved_far``): a board
+    read wrongly and explained by moves that fit the wrong reading agrees with her record from then on, and only how
+    far it moves her judgement shows it. LIVE 15 to 17 December 2026, in three of her eight costliest moves against
+    Stockfish at full strength her judgement jumped by 7 to 8.5 in one turn where the game had not moved, and her own
+    look at the board as it stood chose well each time. A move of hers the board showed made stays the one she made
+    (``_Game.followed_sent``): no explanation that makes it another is taken."""
+    if not game.followed_last or game.followed_from is None:
+        return None
+    at, _played_at, before = game.followed_from
+    if len(game.earlier) != at + len(game.followed_last) or game.earlier[at] is not before:
+        return None
+    sides = _with_the_sides_read(read, dict(game.believed.cells))
+    if sides is None:
+        return None
+    family = game.learned.family()
+    found = moves_seen(before, sides, before.turn, family)
+    if not found or not _allowed_in_turn(family, before, found):
+        return None
+    if len(found) == len(game.followed_last) and all(map(_the_same_act, found, game.followed_last)):
+        return None
+    if before.turn == FIRST and game.followed_sent is not None and not _the_same_act(found[0], game.followed_sent):
+        return None
+    return found
+
+
+def _followed_again(game: _Game, found: list[Move]) -> None:
+    """Her record taken back to where she stood before the moves she followed last, and ``found`` followed from there
+    instead, as the moves of each side were counted."""
+    at, played_at, before = game.followed_from
+    theirs_then = sum(1 for position in game.earlier[at:] if position.turn != FIRST)
+    game.believed = before
+    del game.earlier[at:]
+    del game.played[played_at:]
+    game.theirs = max(0, game.theirs - theirs_then)
+    for move in found:
+        if game.believed.turn != FIRST:
+            game.theirs += 1
+        game.follow(move)
+    game.followed_last = list(found)
+    game.followed_from = (at, played_at, before)
+
+
 def _where_it_may_have_become(game: _Game, landed: tuple[int, int] | None) -> tuple[int, int] | None:
     """Where the last move she followed came to, if a piece can have become another kind there: on its far row, the
     only row her rules make one another kind on (how_the_pieces_move.becomings); else None."""
@@ -3286,6 +3363,7 @@ async def _at_her_turn(game: _Game, found: Any, spare_s: float, of_s: float,
         offered=(way,), put_down=None if under_way() else put_down, holds_her_hands=True, say=tell,
         details={"moves made": game.made}, then=f"make the move {_named(found.move)}" if deciding else "")
     game.hard = bool(reading.hard) if deciding else None
+    game.moved_far = bool(reading.moved_far) and deciding
     if paused is None:
         return found
     game.back = game.back or paused.stepped_away

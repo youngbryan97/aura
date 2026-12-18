@@ -191,8 +191,10 @@ What the bench shows:
    hard-decision rule reads today, tells it at 0.58.
 5. Her costliest choices at 1 s she cannot see coming: no sign of hers tells them apart (0.48). They are where all
    her looks agree and are wrong. Her judgement follows the answer closely with more than eleven pieces on the board
-   (correlation 0.88 to 0.92) and not at all with fewer (−0.03); the choices that cost most are made with 11 to 17
-   pieces left, choosing which ending to go into. Turn 58 of the first full-strength game is one.
+   (correlation 0.88 to 0.92). With fewer, nearly every position was drawn (the answers spread by 7 centipawns), and
+   none of her choices there was costly. The choices that cost most are made with 11 to 17 pieces left, choosing
+   which ending to go into: 12 of 117 costly at 5 s, against 6 of 617 with more pieces. Turn 58 of the first
+   full-strength game is one.
 6. Playing a position out with her own search on both sides is no second witness at her strength: from turn 58 it gave
    Black two wins in four after the losing move and after the safe one alike.
 
@@ -206,17 +208,46 @@ pays in which situation ([strategy selection as rational
 metareasoning](https://doi.org/10.1037/rev0000075)); Klein's experts first recognise what kind
 of situation they are in. The order of work follows from it:
 
-1. **A reading that moves further than the world can move it is checked before it is acted on.** Where her judgement
-   jumps between two turns by far more than one exchange of moves has moved it in her record, the board as read is
-   doubted, and read again by a reading that does not lean on what she believes. State estimation calls this gating:
-   a measurement too far from what the last state allows is a fault until a second look confirms it.
-2. **Thinking goes where her signs say a situation is baiting her.** Her record of when more thought changed her
-   answer (`core/cognition/when_more_thought_changes_the_answer.py`) is given signs of the situation as well as of the
-   search: whether her other parts chose otherwise, how many options are open, how much of what the world began with
-   is gone. It learns from her own searches how far each sign tells that more thought will change her answer.
-3. **Her judgement of endings.** With few pieces left her judgement says nothing about which ending is better. What
-   can teach it is what she can work out to the end there, and her own longer looks, which reach the end of more lines
-   with fewer pieces on the board.
+1. **A reading that moves further than the world can move it is checked before it is acted on.** Built. State
+   estimation calls this gating: a measurement too far from what the last state allows is a fault until a second
+   look confirms it. Her judgement of any task now says when it moved, either way, by far more than it has moved at
+   one step in that task (`moved_far` in `core/agency/her_judgement_as_it_goes.py`; the surprise it already read
+   counted falls only, and one of the three misread boards was a rise). At a board, a judgement that moved so far
+   has the change she followed last read again from where she stood before it, with the side the board shows on
+   every square where a piece's look went unread and its side was taken from her record
+   (`_the_last_change_read_with_its_sides` in `core/agency/playing_pieces_by_kind.py`). Where moves her rules allow
+   explain the board so, and differ from the ones she followed, she follows them instead, takes back the judgement
+   made of the misread board, and decides again. A move of hers the board showed made is never explained as another.
+   On the board of 17 December it finds their queen's capture. Its limits: "far" needs about nine turns of the game
+   to be measured against, it reads again only the last change followed, and it reads only the sides of unread
+   looks. It cannot be measured on the bench, which has no screen, and no misread board has shown in her games since
+   the fix of 17 December.
+2. **Thinking goes where her signs say a situation is baiting her.** Measured, and not built: her record already
+   reads what her signs tell. Her search's passes were gathered on positions of her games before 14 December (11,844
+   passes, to fit on) and on the bench's positions (18,149, to test on). Whether the next pass changes the answer:
+
+   | Signs | Log-loss on the bench's passes | AUC |
+   | --- | --- | --- |
+   | A flat chance | 0.3770 | |
+   | Her curve's five (changes lately, passes held, fall, depth, share of the work) | 0.3430 | 0.727 |
+   | Those and how late the answer came (the depth it was first given at, over the depth reached) | 0.3415 | 0.728 |
+   | Those and the share of pieces gone | 0.3429 | 0.727 |
+   | Those and passes held without the cap of six | 0.3425 | 0.726 |
+   | Those and every change, unfaded | 0.3416 | 0.727 |
+
+   No sign tried gains half a per cent. Per pass, her five signs tell as much (0.727) as every sign of point 4
+   told per decision (0.73).
+3. **Her judgement of endings.** Measured, and open. On 60,000 positions of lab games held out of her fitting, her
+   judgement follows the teacher's as closely with few pieces as with many (correlation 0.95 with 11 to 17 pieces,
+   0.96 with fewer, 0.92 with 25 or more; a unit of hers worth 0.9 to 1.0 of the teacher's throughout). What fails
+   is narrower. Of the positions she judges within one of level, the truth is three or more from level in about one
+   in twenty by her quick judgement, in lab positions and in her games alike. With 17 to 25 pieces her five-second
+   search brings that to 0.4 per cent; with 11 to 17 it does not (4.7 per cent, 4 of 86 in her games). Those
+   positions are decided by long plans: a king walked to a trapped piece, a majority of pawns, a bad bishop. Along
+   Stockfish's line from turn 58 she judged the ending at about half its size at every ply, at depth 22 to 32. A rule
+   that steers her away from endings needs her own record to show her judgement weaker there, and it does not. What
+   could teach it is positions of that kind, taught at volume by her learning from a better one, and measured on
+   positions held out. That is open.
 4. **A pass of her search begun only where it can finish.** Built as a habit of her compiled search
    (`predicts_the_next`): measured on 600 of the bench's positions at a 2 s share, it chose as well as the present rule
    (8.7 centipawns a move against 9.0 at equal time; 18 moves differed) with a shorter slow tail. It is off until

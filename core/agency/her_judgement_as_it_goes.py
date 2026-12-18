@@ -7,6 +7,9 @@ looked further. From those alone, with nothing of the task in it, it reads:
 
  - whether a decision is hard: the look far more unsteady than her looks in this task have been;
  - whether the task surprised her: her judgement fallen since the last by far more than it has fallen in this task;
+ - whether it moved further than the task has moved it: either way, by far more than it has moved at one step in
+   this task. A reading of the world that moves her judgement so far may be the world, or a misreading of it, and the
+   task may read the world again before it acts on it;
  - where the look and the fall stand among this task's, as what is known of how it is going;
  - and whether her last judgement held by this one: fallen by no more than the look that made it was unsteady, or
    than her judgement in this task usually moves. That is the one measure of whatever she did in between, so going on
@@ -70,6 +73,8 @@ class Reading:
     #: Whether her last judgement held by this one; None where there was none to hold.
     held: bool | None
     cumulative_fall: float = 0.0
+    #: Whether it moved, either way, by far more than it has moved at one step in this task.
+    moved_far: bool = False
 
 
 @dataclass
@@ -84,6 +89,8 @@ class HerJudgement:
     last: float | None = None
     #: What she did at the last pause, the judgement she went on with, and how unsteady its look was.
     waiting: tuple[Any, float, float] | None = None
+    #: The judgement before the last one read, while that one may still be taken back (``taken_back``).
+    _before: float | None = field(default=None, repr=False)
 
     def as_memory(self) -> dict[str, Any]:
         """Accumulated observations that govern the next decision in the same undertaking."""
@@ -139,12 +146,23 @@ class HerJudgement:
                           {"unsteady": rank(unsteady, self.unsteadiness),
                            "fallen": rank(fell, self.falls) if self.last is not None else 0.5,
                            "cumulative decline": rank(accumulated, self.falls) if accumulated else 0.0}, held,
-                          cumulative_fall=accumulated)
+                          cumulative_fall=accumulated,
+                          moved_far=self.last is not None and stands_out(abs(fell), [abs(f) for f in self.falls]))
         self.unsteadiness.append(unsteady)
         if self.last is not None:
             self.falls.append(fell)
-        self.last = value
+        self._before, self.last = self.last, value
         return reading
+
+    def taken_back(self) -> None:
+        """The last judgement read, taken back: it was made of a world misread, and neither how unsteady its look was
+        nor how far it moved belongs among this task's."""
+        if not self.unsteadiness:
+            return
+        self.unsteadiness.pop()
+        if self._before is not None and self.falls:
+            self.falls.pop()
+        self.last, self._before = self._before, None
 
     def went_on_with(self, paused: Any, value: float, unsteady: float) -> None:
         """What she did at a pause, and the judgement she went on with: told at the next whether it held."""
