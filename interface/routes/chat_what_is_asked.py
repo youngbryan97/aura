@@ -163,7 +163,7 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
     somebody_spoke()
     if closed_request:
         return None
-    from interface.routes.chat_floor_analysis import question_after_source_computation
+    from core.conversation.supporting_evidence import question_after_source_computation
 
     if question_after_source_computation(said):
         reading = Asked(said, "talk", "talk")

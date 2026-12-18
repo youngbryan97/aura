@@ -248,22 +248,6 @@ async def run_attached_native_problem(said: str, supplied: list[str]) -> JSONRes
     return await _deliver_source_computation(said, result, "the attached file", scope.session_id)
 
 
-def question_after_source_computation(said: str) -> str:
-    """Project the independently parsed question from its original turn."""
-    from core.runtime.turn_outcome import current_turn
-
-    turn = current_turn()
-    if turn is None:
-        return ""
-    digest = sha256(said.encode()).hexdigest()
-    for row in turn.receipts():
-        payload = row["payload"]
-        if (row["kind"] == "source_computation_for_question" and payload["request_sha256"] == digest
-                and 0 < (at := payload["question_at"]) < len(said)):
-            return said[at:].strip()
-    return ""
-
-
 async def execute_source_computation(
     request: SourceComputationRequest, *, budget_s: float, show_receipt: bool,
 ) -> OperationOutput:

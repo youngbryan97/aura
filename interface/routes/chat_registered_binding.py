@@ -23,6 +23,7 @@ from core.cognition.what_each_input_is import (
     pending_argument_clause,
     share_held_observations,
 )
+from core.conversation.supporting_evidence import question_after_source_computation
 from core.language.english_grammar import LARGE, UNIVERSAL, binding_parser, fronted_preposition
 from core.language.what_she_is_asked_to_do import denied_predicates, directed_predicates
 from core.runtime.argument_types import ArgumentType
@@ -46,7 +47,6 @@ from interface.routes.chat_file_binding import (
 from interface.routes.chat_floor_analysis import (
     SourceComputationRequest,
     execute_source_computation,
-    question_after_source_computation,
     record_source_computation_for_question,
     run_bound_source_computation,
 )

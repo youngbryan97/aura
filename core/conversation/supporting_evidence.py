@@ -96,11 +96,25 @@ def has_supporting_reply_evidence() -> bool:
     return bool(_supporting_observations())
 
 
+def question_after_source_computation(request: str) -> str:
+    """Return the independently bound suffix in the same originating turn."""
+    digest = sha256(request.encode()).hexdigest()
+    boundaries = {at for item in _supporting_observations("source_computation_for_question")
+                  if item.get("request_sha256") == digest
+                  and type(at := item.get("question_at")) is int and 0 < at < len(request)}
+    if len(boundaries) != 1:
+        return ""
+    at, = boundaries
+    return request[at:].strip()
+
+
 def remaining_composition_budget(request: str) -> int | None:
     """Price the work that remains after a checked specialist result."""
     from core.conversation.request_coverage import markdown_fences
     from core.runtime.structured_input import analyze_prompt_shape, answer_surface_planning_tokens
 
+    if question := question_after_source_computation(request):
+        return answer_surface_planning_tokens(question)
     request_digest = sha256(request.encode()).hexdigest()
     receipts = [item for item in checked_specialist_observations() if item["request_sha256"] == request_digest]
     if not receipts:

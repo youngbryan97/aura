@@ -7544,7 +7544,7 @@ async def _api_chat_turn_crash_safe_persistence(_chat_session_id, _qualified_sta
             "through CognitiveEngine in Aura's normal desktop voice."
         )
     # The address the person named, read before anything else is decided.
-    from interface.routes.chat_floor_analysis import question_after_source_computation
+    from core.conversation.supporting_evidence import question_after_source_computation
 
     evidence_question = question_after_source_computation(_semantic_user_message) or _semantic_user_message
     named_url_evidence = None
@@ -9868,7 +9868,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         )
 
         if world_evidence_owns_urls:
-            from interface.routes.chat_floor_analysis import question_after_source_computation
+            from core.conversation.supporting_evidence import question_after_source_computation
 
             evidence_question = question_after_source_computation(_semantic_user_message) or _semantic_user_message
             desktop_required_search_evidence, effective_user_message = await _what_the_world_says_for_the_turn(

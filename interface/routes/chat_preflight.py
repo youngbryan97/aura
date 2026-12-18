@@ -2623,7 +2623,7 @@ async def _run_chat_preflight(
         # channel; a future late-delivery feature needs its own visible turn
         # and independently sealed receipt.
 
-        from interface.routes.chat_floor_analysis import question_after_source_computation
+        from core.conversation.supporting_evidence import question_after_source_computation
 
         # Look for additional evidence in the question that still needs a reply.
         remaining_question = question_after_source_computation(_original_user_message)
