@@ -163,3 +163,48 @@ def test_symbolic_strategy_discovers_decreasing_rank_on_reflected_coordinates():
     inputs["locations"]["charge"]["actions"]["stuck"] = {"target": "charge"}
     refusal = prove_symbolic_strategy(SymbolicStrategy.model_validate(inputs))
     assert refusal["status"] == "unresolved"
+
+
+def test_symbolic_strategy_transfers_existing_witnesses_without_search(monkeypatch):
+    from core.cognition.native_problem import read_native_problem
+    from core.cognition.symbolic_strategy import SymbolicStrategyTransfer, transfer_symbolic_strategy
+
+    end = 10**45
+    source = SymbolicStrategy.model_validate({
+        "bounds": {"pending": [0, end]}, "initial": {"pending": [1, end]}, "start": "operate",
+        "locations": {
+            "operate": {"owner": "against", "actions": {
+                "step": {"target": "operate", "guards": [{"terms": {"pending": -1}, "constant": 1}],
+                         "updates": {"pending": {"terms": {"pending": 1}, "constant": -1}}},
+                "finish": {"target": "done", "guards": [{"terms": {"pending": 1}}]},
+            }},
+            "done": {"terminal": 1},
+        },
+    })
+    target = SymbolicStrategy.model_validate({
+        "bounds": {"produced": [0, end]}, "initial": {"produced": [0, end - 1]}, "start": "operate",
+        "locations": {
+            "operate": {"owner": "against", "actions": {
+                "step": {"target": "operate", "guards": [{"terms": {"produced": 1}, "constant": 1 - end}],
+                         "updates": {"produced": {"terms": {"produced": 1}, "constant": 1}}},
+                "finish": {"target": "done", "guards": [{"terms": {"produced": -1}, "constant": end}]},
+            }},
+            "done": {"terminal": 1},
+        },
+    })
+    certificate = prove_symbolic_strategy(source)
+    assert certificate["status"] == "proved"
+    monkeypatch.setattr("core.cognition.symbolic_strategy.find_farkas",
+                        lambda _: pytest.fail("the target tried to rediscover a witness"))
+    spec = SymbolicStrategyTransfer(source=source, source_certificate=certificate, target=target,
+                                    axes={"pending": {"target": "produced", "sign": -1, "offset": end}})
+    transfer = transfer_symbolic_strategy(spec)
+    assert transfer["status"] == "proved" and recheck_symbolic_strategy(target, transfer)
+    assert transfer["reused_from"] == certificate["receipt_sha256"]
+    assert transfer["explicit_states_visited"] == 0
+    assert transfer["obligations"] == certificate["obligations"]
+    inputs = spec.model_dump(mode="json")
+    packet = json.dumps({"schema": "aura.native_problem.v1", "backend": "symbolic strategy transfer", "inputs": inputs})
+    assert read_native_problem(packet, max_chars=60_000)[0] == "symbolic strategy transfer"
+    inputs["target"]["locations"]["operate"]["actions"]["wait"] = {"target": "operate"}
+    assert transfer_symbolic_strategy(SymbolicStrategyTransfer.model_validate(inputs))["status"] == "unresolved"

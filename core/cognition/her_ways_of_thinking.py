@@ -75,7 +75,7 @@ from core.cognition.plot_integer_function import IntegerFunctionPlot
 from core.cognition.ranked_threshold_game import RankedThresholdGame
 from core.cognition.stochastic_choice_acquisition import StochasticChoiceWorld
 from core.cognition.strict_comparisons import StrictComparisonProblem
-from core.cognition.symbolic_strategy import SymbolicStrategy
+from core.cognition.symbolic_strategy import SymbolicStrategy, SymbolicStrategyTransfer
 from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
 
 __all__ = ["Advised", "Form", "the_calculation_asked"]
@@ -570,6 +570,12 @@ async def finite_strategic_progress(concern: Concern) -> Worked | DeferredWork |
             "checks guarded actions, opposing replies and progress over entire families without state enumeration")
 async def symbolic_strategy(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("symbolic strategy", SymbolicStrategy, concern)
+
+
+@_exact_way("symbolic strategy transfer", SymbolicStrategyTransfer, "reusing a strategy in different coordinates",
+            "transports and rechecks the original algebraic witnesses under a declared coordinate correspondence")
+async def symbolic_strategy_transfer(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("symbolic strategy transfer", SymbolicStrategyTransfer, concern)
 
 
 @_exact_way("finite time", FiniteTime, "working out possibilities across many steps",

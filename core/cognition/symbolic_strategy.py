@@ -383,3 +383,110 @@ def recheck_symbolic_strategy(spec: SymbolicStrategy, receipt: Mapping[str, Any]
         return checked == proof.keys() and digest == canonical_request_hash(body)
     except (ValueError, TypeError, ZeroDivisionError):
         return False
+
+
+class AxisImage(_Input):
+    target: _Name
+    sign: Literal[-1, 1] = 1
+    offset: _Integer = 0
+
+
+class SymbolicStrategyTransfer(_Input):
+    source: SymbolicStrategy
+    source_certificate: dict[str, Any]
+    target: SymbolicStrategy
+    axes: dict[_Name, AxisImage] = Field(min_length=1, max_length=8)
+
+
+def _express_in_target(row: LinConstraint, axes: Mapping[str, AxisImage]) -> LinConstraint:
+    terms = tuple(sorted((axes[name].target, coefficient * axes[name].sign)
+                         for name, coefficient in row.coeffs))
+    rhs = row.rhs + sum(coefficient * axes[name].sign * axes[name].offset for name, coefficient in row.coeffs)
+    return LinConstraint(terms, rhs, row.strict)
+
+
+def _transported_strategy(spec: SymbolicStrategy, axes: Mapping[str, AxisImage]) -> SymbolicStrategy:
+    def expression(row: AffineExpression, output: AxisImage | None = None) -> AffineExpression:
+        changed = _express_in_target(_form(row), axes)
+        sign, offset = (output.sign, output.offset) if output else (1, 0)
+        return AffineExpression(terms={axis: sign * int(value) for axis, value in changed.coeffs},
+                                constant=offset - sign * int(changed.rhs))
+
+    def bounds(box: _Box) -> _Box:
+        return {axes[axis].target: sorted([axes[axis].sign * end + axes[axis].offset for end in interval])
+                for axis, interval in box.items()}
+
+    locations = {}
+    for name, row in spec.locations.items():
+        moves = {}
+        for action, move in row.actions.items():
+            updates = {axes[axis].target: expression(value, axes[axis]) for axis, value in move.updates.items()}
+            moves[action] = GuardedAction(target=move.target, updates=updates,
+                                          guards=[expression(guard) for guard in move.guards])
+        locations[name] = StrategyLocation(owner=row.owner, terminal=row.terminal, actions=moves,
+                                           invariant=[expression(guard) for guard in row.invariant])
+    rank = {name: [expression(row) for row in rows] for name, rows in spec.rank.items()}
+    return SymbolicStrategy(
+        bounds=bounds(spec.bounds), initial=bounds(spec.initial), start=spec.start,
+        locations=locations, side=spec.side, objective=spec.objective, rank=rank,
+    )
+
+
+def _transported_witnesses(
+    source: SymbolicStrategy, target: SymbolicStrategy, axes: Mapping[str, AxisImage],
+    policy: Mapping[str, list[str]], proofs: _Multipliers,
+) -> _Multipliers:
+    from collections import defaultdict, deque
+
+    def ordered(rows: tuple[LinConstraint, ...]) -> tuple[LinConstraint, ...]:
+        return tuple(sorted(rows, key=lambda row: (row.coeffs, row.rhs, row.strict)))
+
+    by_constraints: dict[tuple[LinConstraint, ...], deque] = defaultdict(deque)
+    for name, rows in _constitution(source, _included(source), policy):
+        translated = tuple(_express_in_target(row, axes) for row in rows)
+        by_constraints[ordered(translated)].append((translated, proofs[name]))
+    retained: _Multipliers = {}
+    for name, rows in _constitution(target, _included(target), policy):
+        same = by_constraints.get(ordered(rows))
+        if not same:
+            raise ValueError("a target obligation lacks a matching source obligation")
+        translated, weights = same.popleft()
+        positions: dict[LinConstraint, deque[int]] = defaultdict(deque)
+        for index, row in enumerate(rows):
+            positions[row].append(index)
+        index_map = [positions[row].popleft() for row in translated]
+        retained[name] = [[index_map[int(index)], weight] for index, weight in weights]
+    if any(by_constraints.values()):
+        raise ValueError("some source obligations have no corresponding target")
+    return retained
+
+
+def transfer_symbolic_strategy(spec: SymbolicStrategyTransfer) -> dict[str, Any]:
+    """Transport independently checked witnesses through signed coordinate changes."""
+    source, target, certificate = spec.source, spec.target, spec.source_certificate
+    scope = _scope(target)
+    if not recheck_symbolic_strategy(source, certificate):
+        return {**scope, "status": "unresolved", "reason": "the source strategy certificate did not check"}
+    targets = {image.target for image in spec.axes.values()}
+    if spec.axes.keys() != source.bounds.keys() or targets != target.bounds.keys() or len(targets) != len(spec.axes):
+        return {**scope, "status": "unresolved", "reason": "the coordinate change must identify both boxes bijectively"}
+    try:
+        source = SymbolicStrategy.model_validate({**source.model_dump(), "rank": certificate["rank"]})
+        transformed = _transported_strategy(source, spec.axes)
+        if (transformed.model_dump(exclude={"rank"}) != target.model_dump(exclude={"rank"})
+                or (target.rank and target.rank != transformed.rank)):
+            return {**scope, "status": "unresolved", "reason": "the change does not preserve the target rules or rank"}
+        policy = certificate["policy"]
+        weights = _transported_witnesses(source, transformed, spec.axes, policy, certificate["multipliers"])
+        body = {
+            **scope, "status": "proved", "policy": policy, "multipliers": weights,
+            "rank": transformed.model_dump(mode="json")["rank"],
+            "obligations": len(weights), "explicit_states_visited": 0,
+            "reused_from": certificate["receipt_sha256"],
+        }
+        receipt = {**body, "receipt_sha256": canonical_request_hash(body)}
+        if recheck_symbolic_strategy(target, receipt):
+            return receipt
+    except (KeyError, ValueError) as exc:
+        return {**scope, "status": "unresolved", "reason": str(exc)}
+    return {**scope, "status": "unresolved", "reason": "the transported obligations did not pass independent replay"}
