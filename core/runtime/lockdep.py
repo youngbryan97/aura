@@ -949,7 +949,7 @@ class CheckedLock:
 class CheckedAsyncLock:
     """Drop-in for ``asyncio.Lock`` with validation."""
 
-    __slots__ = ("_budget_s", "_lock", "_name", "_rank")
+    __slots__ = ("_budget_s", "_cross_loop", "_lock", "_name", "_rank")
 
     def __init__(
         self,
@@ -957,16 +957,24 @@ class CheckedAsyncLock:
         *,
         rank: LockRank = LockRank.UNRANKED,
         budget_s: float = ACQUIRE_BUDGET_S,
+        cross_loop: bool = False,
     ):
         self._name = name
         self._rank = rank
         self._budget_s = budget_s
-        self._lock = asyncio.Lock()
+        self._cross_loop = cross_loop
+        self._lock = threading.Lock() if cross_loop else asyncio.Lock()
         _VALIDATOR.register(name, rank)
 
     @property
     def name(self) -> str:
         return self._name
+
+    async def _acquire_shared(self) -> None:
+        # The attempt runs on the caller's loop. Cancellation cannot leave a
+        # worker waiting to take the mutex after the caller has gone away.
+        while not self._lock.acquire(blocking=False):  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
 
     async def _acquire_within_budget(self) -> bool:
         """Acquire, bounded. Exceeding the budget IS the deadlock report.
@@ -979,7 +987,8 @@ class CheckedAsyncLock:
         """
         _VALIDATOR.on_acquire(self._name, rank=self._rank, is_async=True, reentrant=False)
         try:
-            await asyncio.wait_for(self._lock.acquire(), timeout=self._budget_s)
+            acquire = self._acquire_shared() if self._cross_loop else self._lock.acquire()
+            await asyncio.wait_for(acquire, timeout=self._budget_s)
         except TimeoutError:
             _VALIDATOR.on_release(self._name, is_async=True)
             held = _VALIDATOR.held_names()
@@ -1217,8 +1226,10 @@ def checked_lock(
     return CheckedLock(name, rank=rank, reentrant=reentrant)
 
 
-def checked_async_lock(name: str, *, rank: LockRank = LockRank.UNRANKED) -> CheckedAsyncLock:
-    return CheckedAsyncLock(name, rank=rank)
+def checked_async_lock(
+    name: str, *, rank: LockRank = LockRank.UNRANKED, cross_loop: bool = False,
+) -> CheckedAsyncLock:
+    return CheckedAsyncLock(name, rank=rank, cross_loop=cross_loop)
 
 
 def checked_condition(

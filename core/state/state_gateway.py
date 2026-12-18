@@ -29,6 +29,7 @@ from core.runtime.gateways import (
 from core.runtime.gateways import (
     StateMutationRequest,
 )
+from core.runtime.lockdep import checked_async_lock
 from core.runtime.receipts import StateMutationReceipt, get_receipt_store
 from core.runtime.state_ownership import state_root
 
@@ -58,7 +59,7 @@ class ConcreteStateGateway(StateGatewayBase):
         self.root.mkdir(parents=True, exist_ok=True)
         self._governance = governance_decide
         self._lock = threading.RLock()
-        self._mutation_lock = asyncio.Lock()
+        self._mutation_lock = checked_async_lock("state_gateway.mutations", cross_loop=True)
         self._cache: dict[tuple[str, str], Any] = {}
 
     async def mutate(self, request: StateMutationRequest) -> StateMutationReceiptDC:

@@ -69,6 +69,7 @@ from core.executive.her_own_passes import (  # noqa: F401 - re-exported: they we
     her_passes_allow,
 )
 from core.runtime.errors import record_degradation
+from core.runtime.lockdep import checked_async_lock
 from core.runtime.receipts import AutonomyReceipt, get_receipt_store
 from core.runtime.state_ownership import state_root, state_root_override
 
@@ -839,7 +840,7 @@ class StandingAuthorityManager:
         self._loaded = False
         self._load_error: str | None = None
         self._generation = 0
-        self._async_lock = asyncio.Lock()
+        self._async_lock = checked_async_lock("standing_authority.mutations", cross_loop=True)
         self._lock = threading.RLock()
 
     def _gateway(self) -> Any:

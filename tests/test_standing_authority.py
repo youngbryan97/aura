@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import threading
 from dataclasses import dataclass
 from typing import Any
 
@@ -81,6 +83,52 @@ def _manager(
         token_store=tokens or CapabilityTokenStore(),
         clock=clock or _Clock(),
     )
+
+
+@pytest.mark.asyncio
+async def test_standing_lease_budget_and_token_custody_across_event_loops():
+    manager = _manager()
+    await manager.install_grant(
+        StandingAuthorityGrant(
+            grant_id="owner.test-shared-observation", issuer="owner", description="One shared observation",
+            allowed_origins=("test_autonomy",), allowed_tools=("test_observe",),
+            allowed_effect_scopes=("read_only",), max_risk="low", max_actions=1,
+            window_seconds=300.0, lease_ttl_seconds=30.0, argument_policy="any",
+        ),
+        actor="user", evidence={
+            "authenticated_principal": "owner", "user_explicitly_authorized": True,
+        },
+    )
+    waiting = [threading.Event(), threading.Event()]
+
+    async def request():
+        decision = await manager.issue_child_lease(
+            "test_observe", {}, origin="test_autonomy", effect_scope="read_only", risk_level="low",
+        )
+        if decision.approved:
+            valid, _, _ = manager.validate_context(
+                decision.context, tool_name="test_observe", arguments={},
+                origin="test_autonomy", effect_scope="read_only", risk_level="low",
+            )
+            assert valid
+        return decision
+
+    def on_another_loop(signal):
+        async def run():
+            attempt = asyncio.create_task(request())
+            await asyncio.sleep(0)
+            signal.set()
+            return await attempt
+
+        return asyncio.run(run())
+
+    async with manager._async_lock:
+        children = [asyncio.create_task(asyncio.to_thread(on_another_loop, signal)) for signal in waiting]
+        for signal in waiting:
+            assert await asyncio.to_thread(signal.wait, 3)
+    decisions = await asyncio.wait_for(asyncio.gather(*children), timeout=8)
+    assert sum(decision.approved for decision in decisions) == 1
+    assert next(decision for decision in decisions if not decision.approved).reason == "standing_authority_budget_exhausted"
 
 
 def test_gateway_uses_canonical_state_root_without_redeclaring_flag(
