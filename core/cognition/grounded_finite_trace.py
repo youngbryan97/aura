@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from core.cognition.finite_outcome_laws import FiniteOutcomeLaw, FiniteOutcomeQuestion, prove_finite_outcome_law
 from core.cognition.finite_trace_model import (
     ActionInventoryObservation,
+    ContradictoryTraceRead,
     FiniteTraceSpec,
     StateObservation,
     TransitionObservation,
@@ -192,10 +193,25 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
         if len(results) > 1:
             gaps.append({"kind": "reconcile_transition", "state": before, "action": action, "successors": sorted(results)})
 
+    attempted_actions: dict[str, set[str]] = defaultdict(set)
+    for name, action, _ in occurrences:
+        attempted_actions[name].add(action)
     inventories = []
     for name, choices in sorted(control_reads.items()):
-        if len(choices) > 1:
-            gaps.append({"kind": "reconcile_controls", "state": name, "inventories": [list(options) for options in sorted(choices)]})
+        readings = set(choices)
+        anchor = spec.anchors[name].reading
+        if anchor.terminal is not None:
+            readings.add(())
+        elif not spec.require_observed_controls and anchor.legal_actions is not None:
+            readings.add(tuple(sorted(anchor.legal_actions)))
+        if len(readings) > 1 or any(not attempted_actions[name].issubset(options) for options in choices):
+            gaps.append({
+                "kind": "reconcile_controls", "state": name,
+                "inventories": [list(options) for options in sorted(readings)],
+                "tried_actions": sorted(attempted_actions[name]),
+                "observed_inventories": [{"actions": list(options), "sequences": sorted(sequences)}
+                                        for options, sequences in sorted(choices.items())],
+            })
             continue
         (options, sequences), = choices.items()
         if len(sequences) >= spec.repetitions:
@@ -206,8 +222,13 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
     }
     model = None
     if start is not None:
+        contradictions = [gap for gap in gaps if gap["kind"] in {"reconcile_transition", "reconcile_controls"}]
+        contradiction = ContradictoryTraceRead(
+            reason="contradictory_grounding", evidence={"gaps": contradictions},
+        ) if contradictions else None
         model = learn_finite_trace(FiniteTraceSpec(
             start=start, states=states, observations=observations, action_inventories=inventories, coverage="reachable",
+            contradictory_read=contradiction,
         ))
     body = {
         "schema": "aura.grounded_finite_trace.v1",

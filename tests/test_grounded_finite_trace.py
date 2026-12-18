@@ -89,6 +89,56 @@ def test_grounded_model_distinguishes_assumed_from_independently_observed_legal_
     assert ambiguous["status"] == "unresolved" and ambiguous["next_observation"]["kind"] == "reconcile_controls"
 
 
+@pytest.mark.parametrize(("controls", "expected"), [(None, "proved"), (["step"], "proved"),
+                                                    ([], "unresolved"), (["alternate"], "unresolved")])
+def test_a_single_contrary_inventory_cannot_disappear_under_a_repetition_requirement(controls, expected):
+    readings = [_measurement(index, bounds) for index, bounds in enumerate(
+        [[0, 7], [3, 9], [240, 245], [0, 15], [232, 245]],
+    )]
+    readings[0] = readings[0].model_copy(update={"controls": controls})
+    trials = [MeasuredTrial(before=readings[index], after=readings[index + 1], action="step") for index in (1, 3)]
+    proof = ground_finite_trace(GroundedFiniteTrace(anchors=_anchors(), starting_read=readings[0], trials=trials))
+    assert proof["status"] == expected and proof["model"]["status"] == expected
+    if expected == "unresolved":
+        assert proof["next_observation"]["kind"] == "reconcile_controls"
+        assert "abstraction" not in proof["model"]
+        assert proof["next_observation"]["inventories"] == [controls, ["step"]]
+
+
+def test_repeated_sensor_inventory_disagreement_does_not_admit_a_declared_policy():
+    readings = [_measurement(index, bounds) for index, bounds in enumerate(
+        [[0, 7], [3, 9], [240, 245], [0, 15], [232, 245]],
+    )]
+    readings[0] = readings[0].model_copy(update={"controls": ["alternate"]})
+    for index in (1, 3):
+        readings[index] = readings[index].model_copy(update={"controls": ["step"]})
+    trials = [MeasuredTrial(before=readings[index], after=readings[index + 1], action="step") for index in (1, 3)]
+    proof = ground_finite_trace(GroundedFiniteTrace(anchors=_anchors(), starting_read=readings[0], trials=trials))
+    assert proof["status"] == "unresolved" and proof["next_observation"]["kind"] == "reconcile_controls"
+    assert proof["model"]["status"] == "unresolved" and "abstraction" not in proof["model"]
+
+
+@pytest.mark.asyncio
+async def test_a_control_read_inconsistent_with_successful_trials_blocks_native_acquisition():
+    readings = [_measurement(index, bounds) for index, bounds in enumerate(
+        [[0, 7], [3, 9], [240, 245], [0, 15], [232, 245]],
+    )]
+    readings[0] = readings[0].model_copy(update={"controls": ["alternate"]})
+    trials = [MeasuredTrial(before=readings[index], after=readings[index + 1], action="step") for index in (1, 3)]
+    spec = GroundedFiniteTrace(anchors=_anchors(), starting_read=readings[0], trials=trials, require_observed_controls=True)
+    proof = ground_finite_trace(spec)
+    assert proof["next_observation"]["kind"] == "reconcile_controls"
+    assert proof["next_observation"]["tried_actions"] == ["step"]
+    assert proof["next_observation"]["observed_inventories"] == [{"actions": ["alternate"], "sequences": [0]}]
+    assert proof["model"]["contradictory_read"] == "contradictory_grounding"
+    result = await work_out_native_problem(json.dumps({
+        "schema": "aura.native_problem.v1", "backend": "grounded finite trace", "inputs": spec.model_dump(mode="json"),
+    }), within_s=8)
+    assert result is not None and not result.complete
+    assert result.receipt["worker_evidence"] == json.loads(json.dumps(proof))
+    assert "reconcile controls" in result.text
+
+
 def test_grounding_selects_the_exact_read_with_the_smallest_worst_case_ambiguity():
     anchors = {
         name: StateAnchor(measurements=coordinates, reading=StateObservation(observation=name, terminal=1))
