@@ -1018,9 +1018,18 @@ class Looks:
         return self._alike_at
 
     def _drawn_in(self, squares: list[np.ndarray]) -> list[tuple[int, int] | None]:
-        """For each square, the side and kind whose own drawing it shows: more of its own cells as it has them than any
-        other drawing or bare ground shows of them, and more than the square shows of any other drawing past theirs.
-        Every square is held against every drawing at once: one by one, this was half of each look at the board."""
+        """For each square, the side and kind whose own drawing explains the most of it: the most of its own cells shown
+        as it has them, less those that are not; and shown past what any other drawing or bare ground shows of it.
+        Every square is held against every drawing at once: one by one, this was half of each look at the board.
+
+        A small drawing may lie wholly inside a larger one of its colour, and a square holding the larger then shows
+        the smaller too, at just what the larger drawing shows of it. LIVE 17 December 2026, a level game 43 moves
+        in, a rook on h2 showed 0.789 of its own drawing and 0.800 of a pawn's, whose bar was 0.798: judged by the share
+        past each bar it was a pawn, she did not see her king attacked, and four moves she sent were refused. What the
+        rook shows beyond a pawn is what a pawn leaves unexplained. A piece falls a part of a pixel off from one square
+        to another, so a drawing that explains a square best and falls short of its bar is laid a cell to each side.
+        MEASURED that day on 4,374 squares, nine of the game's pieces on six grounds up to a pixel off: 98 read as another
+        kind by the share past the bar, 342 with the drawings also moved, none so; left unread, 1,628, 338 and 573."""
         if not self.drawings or not squares:
             return [None] * len(squares)
         from PIL import Image
@@ -1029,16 +1038,30 @@ class Looks:
         shown = np.stack([np.asarray(Image.fromarray(np.clip(square[..., :3], 0, 255).astype(np.uint8))
                                      .resize(side, Image.BOX), dtype=np.float32) for square in squares])
         alike = self._alike_where_not()
-        # Channel by channel: a maximum across a last axis of three is many times slower than across whole planes.
-        planes = np.ascontiguousarray(shown.transpose(3, 0, 1, 2))
-        off = np.abs(planes[0][:, None] - alike.drawings[0][None])
-        for channel in (1, 2):
-            np.maximum(off, np.abs(planes[channel][:, None] - alike.drawings[channel][None]), out=off)
-        held = ((off <= alike.within[None]) & alike.whole[None]).sum(axis=(2, 3))
         cells = alike.whole.sum(axis=(1, 2))
-        past = np.where(cells > 0, held / np.maximum(cells, 1), 0.0) - alike.at[None]
-        best = past.argmax(axis=1)
-        return [alike.keys[b] if past[n, b] > 0.0 else None for n, b in enumerate(best)]
+
+        def shows(planes: np.ndarray) -> np.ndarray:
+            # Channel by channel: a maximum across a last axis of three is many times slower than across whole planes.
+            off = np.abs(planes[0][:, None] - alike.drawings[0][None])
+            for channel in (1, 2):
+                np.maximum(off, np.abs(planes[channel][:, None] - alike.drawings[channel][None]), out=off)
+            return ((off <= alike.within[None]) & alike.whole[None]).sum(axis=(2, 3))
+
+        def explained(held: np.ndarray) -> list[int | None]:
+            best = (2 * held - cells[None]).argmax(axis=1)
+            return [int(b) if cells[b] and held[n, b] / cells[b] > alike.at[b] else None for n, b in enumerate(best)]
+
+        planes = np.ascontiguousarray(shown.transpose(3, 0, 1, 2))
+        held = shows(planes)
+        found = explained(held)
+        short = [n for n, b in enumerate(found) if b is None]
+        if short:
+            most = held[short]
+            for down, across in ((y, x) for y in (-1, 0, 1) for x in (-1, 0, 1) if y or x):
+                np.maximum(most, shows(np.roll(planes[:, short], (down, across), axis=(2, 3))), out=most)
+            for n, b in zip(short, explained(most), strict=True):
+                found[n] = b
+        return [None if b is None else alike.keys[b] for b in found]
 
     def _kind_of(self, look: np.ndarray, among: set[int] | None = None) -> int:
         """The kind a look is, a new one where it is like none kept; a kind's look is kept as the first seen of it."""

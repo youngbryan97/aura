@@ -924,6 +924,9 @@ class _Game:
     followed_from: tuple[int, int, Position] | None = None
     #: The move of hers the board showed made when those were followed, where it did.
     followed_sent: Move | None = None
+    #: A look her rules outweighed, by the square it is on: the piece she holds there, and the kind it was read as
+    #: (``_what_her_rules_outweigh``). Read so again while that piece stands there, it is read as unread.
+    outweighed: dict[tuple[int, int], tuple[tuple[int, str], str]] = field(default_factory=dict)
     #: How long each of their answers took.
     answers_s: list[float] = field(default_factory=list)
     #: What each of her turns took besides thinking: seeing their move, learning, and making hers.
@@ -1535,6 +1538,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
         shown = _read_against(seat.as_rules(seen), game.believed.cells, others, _held_by_each(game.learned),
                               _where_it_may_have_become(game, landed))
         shown = _what_arrived_changed(seat, picture, shown, game.believed.cells, others, landed)
+        shown = _without_what_was_outweighed(game, shown)
         game.became_on_landing(shown)
         if _agrees(shown, game.believed.cells):
             seat.learn_drawings_where_held(picture, seen, game.believed.cells)
@@ -1561,6 +1565,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 beside = _a_move_beside_marks(game.believed, shown, game.learned.family())
                 if beside is not None:
                     seen_moves, shown = beside
+            seen_moves, shown = _what_her_rules_outweigh(game, shown, seen_moves)
             sent = session.confirmed_move if session is not None and game.believed.turn == FIRST else None
             seen_moves, shown = _what_she_did_and_the_sides_read(game, seat.as_rules(seen), shown, seen_moves, sent)
             if seen_moves is None:
@@ -2182,6 +2187,9 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                                 os.cpu_count() or 1)
         if not made:
             game.untaken.append((game.believed, move, family))
+            # The game refusing a move her board allows is evidence against her board: what she read and set aside is
+            # weighed again.
+            game.outweighed.clear()
             if game.unlooked:
                 game.far.it_was_not(game.unlooked)
                 game.unlooked = 0
@@ -2277,7 +2285,27 @@ async def _resume_from_the_visible_board(seat: Seat, look: Look, still: tuple[An
         return reading if reading and await _reconcile_interrupted_move(seat, reading[1], session) else None
     if _matches_the_retained_game(seat, still[1], game):
         return still
+    if _their_last_move_was_misread(seat, still[1], game):
+        logger.info("the board is one move of theirs from where she stood before the move she followed last, and not "
+                    "where that move left it: she goes on from before it")
+        game.believed = game.earlier.pop()
+        game.played.pop()
+        game.theirs = max(0, game.theirs - 1)
+        game.last_followed = game.becoming = None
+        game.followed_last, game.followed_from = [], None
+        return still
     return await _read_at_a_fresh_grid(seat, look, still[0], game, game.believed)
+
+
+def _their_last_move_was_misread(seat: Seat, seen: PiecesSeen, game: _Game) -> bool:
+    """Whether the board shown is one move her rules allow from where she stood before the last move of theirs she
+    followed, where that move, as she followed it, is one they do not allow."""
+    if not game.earlier or not game.played or game.played[-1] == UNSEEN or game.last_followed is None:
+        return False
+    before = game.earlier[-1]
+    if before.turn != SECOND or a_move_her_rules_allow(game.learned.family(), before, game.last_followed):
+        return False
+    return not _matches_position(seat, seen, game, before, reply=False) and _matches_position(seat, seen, game, before)
 
 
 def _matches_position(seat: Seat, seen: PiecesSeen, game: _Game, position: Position, *, reply: bool = True) -> bool:
@@ -2972,6 +3000,56 @@ def _what_she_did_and_the_sides_read(game: _Game, read: dict, shown: dict, seen_
                 and (sent is None or _the_same_act(found[0], sent))):
             return found, with_sides
     return seen_moves, shown
+
+
+def _what_her_rules_outweigh(game: _Game, shown: dict, seen_moves: list[Move] | None) -> tuple[list[Move] | None, dict]:
+    """The moves that explain the board, and the board as read, where one look is all that keeps a move her rules allow
+    from explaining it.
+
+    A piece that has come to a square and is read there as another kind than it was, where her rules make no piece
+    another kind, is either a change she has never seen or a look read wrong. Where one move her rules allow explains
+    every other square, and the piece that made it is of a kind that could have come there, the look is what is wrong: it
+    is read as unread, and remembered, so that the same look of the same piece is not asked about at every turn
+    (``_Game.outweighed``). LIVE 17 December 2026 "their rook went from h4 to h2, which becomes a pawn" was believed
+    on one look, though a rook goes there and no piece of that game becomes another a row short of its far one."""
+    family = game.learned.family()
+    if seen_moves is not None and _allowed_in_turn(family, game.believed, seen_moves):
+        return seen_moves, shown
+    held = game.believed.cells
+    ways = []
+    for square, (side, kind) in shown.items():
+        if kind is None or held.get(square, (None,))[0] == side:
+            continue
+        if game.learned._row_from_its_back(side, square) == game.learned.rows - 1:
+            continue
+        unread = {**shown, square: (side, None)}
+        found = moves_seen(game.believed, unread, game.believed.turn, family)
+        if (not found or square not in {move.end for move in found}
+                or not _allowed_in_turn(family, game.believed, found)):
+            continue
+        position = game.believed
+        for move in found:
+            position = after(family, position, move)
+        stands = position.cells.get(square)
+        if stands is not None and stands[0] == side and stands[1] != kind:
+            ways.append((found, unread, square, stands, kind))
+    if len(ways) != 1:
+        return seen_moves, shown
+    found, unread, square, piece, kind = ways[0]
+    game.outweighed[square] = (piece, kind)
+    logger.info("a piece come to %s was read as %s, which no move her rules allow makes it; %s explains the rest of the "
+                "board, and she goes by that", square, kind, " and ".join(map(_named, found)))
+    return found, unread
+
+
+def _without_what_was_outweighed(game: _Game, shown: dict) -> dict:
+    """The board read, with a look her rules outweighed read as unread for as long as the piece it is of stands there."""
+    for square, (piece, kind) in list(game.outweighed.items()):
+        if game.believed.cells.get(square) != piece:
+            del game.outweighed[square]
+        elif shown.get(square) == (piece[0], kind):
+            shown = {**shown, square: (piece[0], None)}
+    return shown
 
 
 def _the_last_change_read_with_its_sides(game: _Game, read: dict) -> list[Move] | None:
