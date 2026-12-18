@@ -4464,8 +4464,11 @@ _OBSERVED_NATIVE_QUANTITY = (
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["complete", "independent", "ordered", "ambiguous"])
-@pytest.mark.parametrize("with_question", [False, True])
+@pytest.mark.parametrize(("case", "with_question"), [
+    *((case, with_question) for case in ("complete", "independent", "ordered", "ambiguous")
+      for with_question in (False, True)),
+    ("missing_reference", True),
+])
 async def test_unified_chat_keeps_multiple_source_computations_distinct(monkeypatch, tmp_path, case, with_question):
     from uuid import uuid4
 
@@ -4498,7 +4501,9 @@ async def test_unified_chat_keeps_multiple_source_computations_distinct(monkeypa
     if not with_question:
         monkeypatch.setattr(chat, "read_what_this_turn_asks",
                             AsyncMock(side_effect=AssertionError("read and solve reached inference")))
-    if case == "ambiguous":
+    if case == "missing_reference":
+        message = f"Read the file. Then solve it. Read `{quantity_file}`. Then solve it."
+    elif case == "ambiguous":
         message = f"Read `{math_file}`. Read `{quantity_file}`. Then solve it."
     else:
         next_read = "Then read" if case == "ordered" else "Read"
@@ -4515,6 +4520,10 @@ async def test_unified_chat_keeps_multiple_source_computations_distinct(monkeypa
     request = SimpleNamespace(headers={"X-Idempotency-Key": f"group-proofs-{uuid4().hex}"}, client=SimpleNamespace(host="test"))
     body = chat.ChatRequest(message=message)
     payload = json.loads((await chat.api_chat(body, request, None, None)).body)
+    if case == "missing_reference":
+        assert payload["status"] == "operation_group_open" and "path" in payload["notice"].casefold()
+        assert reads == []
+        return
     if case == "ambiguous":
         assert payload["status"] == "operation_group_open" and "Which earlier reading" in payload["notice"]
         assert reads == []

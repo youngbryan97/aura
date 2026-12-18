@@ -311,18 +311,23 @@ async def _gather_contextual_source_computation(said: str) -> JSONResponse | Non
         if (boundary := question_boundary_after_operation(said)) is None:
             return None
         group = _read_operation_group(said[:boundary].strip())
-        if isinstance(group, SourceComputationRequest):
-            if group.source.arguments is not None and group.source.pending is None:
-                return boundary, group
-        elif isinstance(group, str):
+        if isinstance(group, str):
             return boundary, group
-        elif group is not None:
-            denied, members = group
-            if not denied and all(isinstance(member, SourceComputationRequest)
-                                  and member.source.arguments is not None and member.source.pending is None
-                                  for _, member in members):
-                return boundary, members
-        return None
+        if group is None:
+            return None
+        if isinstance(group, SourceComputationRequest):
+            pending = group.source.pending
+            if pending is not None:
+                return boundary, pending.question
+            return (boundary, group) if group.source.arguments is not None else None
+        denied, members = group
+        if denied or any(not isinstance(member, SourceComputationRequest) for _, member in members):
+            return None
+        sources = tuple(map(_group_source, members))
+        missing = tuple(dict.fromkeys(source.pending.question for source in sources if source.pending))
+        if missing:
+            return boundary, " ".join(missing)
+        return (boundary, members) if all(source.arguments is not None for source in sources) else None
 
     with share_registered_argument_schemas(), share_inquiry_sources():
         binding = await asyncio.to_thread(read)
