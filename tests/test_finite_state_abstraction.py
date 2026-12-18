@@ -787,6 +787,51 @@ def test_closed_abstraction_describes_neutral_value_without_claiming_a_terminal_
 
 
 @pytest.mark.asyncio
+async def test_trace_policy_accounts_for_every_independently_enumerated_outcome():
+    from core.cognition.finite_trace_model import FiniteTraceSpec, learn_finite_trace
+    from core.cognition.native_problem import work_out_native_problem
+
+    trace = {
+        "start": "choice", "coverage": "reachable",
+        "states": {
+            "choice": {"observation": "ready", "legal_actions": ["reserve", "try"]},
+            "minimum": {"observation": "held the minimum", "terminal": 0},
+            "bonus": {"observation": "above minimum", "terminal": 1},
+            "shortfall": {"observation": "below minimum", "terminal": -1},
+        },
+        "observations": [
+            {"before": "choice", "action": key, "after": outcome}
+            for key, outcome in (("reserve", "minimum"), ("try", "bonus"), ("try", "shortfall"))
+        ],
+        "outcome_inventories": [{"state": "choice", "action": "try", "successors": ["bonus", "shortfall"]}],
+    }
+    qualified = learn_finite_trace(FiniteTraceSpec.model_validate(trace))
+    assert qualified["status"] == "proved"
+    policy = qualified["abstraction"]
+    assert policy["outcomes"][policy["start_class"]][0] == 0
+    assert policy["optimal_actions"][policy["start_class"]] == ["reserve"]
+    (branch,) = qualified["environment_choices"]
+    assert qualified["world"]["states"][branch["resolver"]]["owner"] == "against"
+    native = await work_out_native_problem(json.dumps({
+        "schema": "aura.native_problem.v1", "backend": "finite trace model", "inputs": trace,
+    }), within_s=5.0)
+    assert native is not None and native.complete
+    assert native.receipt["worker_evidence"]["abstraction"]["receipt_sha256"] == policy["receipt_sha256"]
+
+    incomplete = learn_finite_trace(FiniteTraceSpec.model_validate({**trace, "observations": trace["observations"][:-1]}))
+    assert incomplete["status"] == "unresolved"
+    assert incomplete["next_observation"]["kind"] == "observe_outcome"
+    assert incomplete["next_observation"]["unobserved_successors"] == ["shortfall"]
+
+    conflicted = learn_finite_trace(FiniteTraceSpec.model_validate({
+        **trace, "outcome_inventories": [{"state": "choice", "action": "try", "successors": ["bonus"]}],
+    }))
+    assert conflicted["status"] == "unresolved"
+    assert conflicted["next_observation"]["kind"] == "reconcile_outcomes"
+    assert "world" not in conflicted
+
+
+@pytest.mark.asyncio
 async def test_trace_worker_can_learn_action_inventories_after_the_first_trial():
     from core.cognition.native_problem import work_out_native_problem
 

@@ -217,6 +217,17 @@ transition proof, and a correspondence that named an unobserved action
 withheld transfer. Both matched positive cases completed. All four terminal
 replies survived delivery and required zero model generations.
 
+The [finite trace model](../core/cognition/finite_trace_model.py) can also
+receive a separate inventory of possible outcomes for an action. The checker
+requires a legal action and a matching trial for every listed outcome.
+Conflicting inventories or missing outcomes keep the objective open. In a
+closed model, the environment selects any admitted outcome, and the ordinary
+policy verifier checks how the strategy fares under that choice. This verifies
+the policy against the supplied outcome inventory. The capture path also
+requires independent repeated readings of each outcome and holds the model
+open after a single contrary capture. Discovery of complete inventories in
+unfamiliar physical environments still needs evidence.
+
 The [intention controls](../tests/test_agency_comparator_wiring.py) keep
 predictions from parallel intentions and the executive distinct, even
 when their goals have identical text. Prediction scoring uses measured

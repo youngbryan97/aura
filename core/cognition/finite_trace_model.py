@@ -43,6 +43,16 @@ class TransitionObservation(BaseModel):
     after: str = Field(min_length=1, max_length=128)
 
 
+class OutcomeInventoryObservation(BaseModel):
+    """A complete observation of the possible successors of one action."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    state: str = Field(min_length=1, max_length=128)
+    action: str = Field(min_length=1, max_length=128)
+    successors: list[str] = Field(min_length=1, max_length=32)
+
+
 class ActionRejectionObservation(BaseModel):
     """An environment explicitly reported that a choice was unavailable."""
 
@@ -70,6 +80,7 @@ class FiniteTraceSpec(BaseModel):
     states: dict[str, StateObservation] = Field(max_length=FINITE_STATE_LIMIT)
     observations: list[TransitionObservation] = Field(max_length=4096)
     action_inventories: list[ActionInventoryObservation] = Field(default_factory=list, max_length=4096)
+    outcome_inventories: list[OutcomeInventoryObservation] = Field(default_factory=list, max_length=4096)
     action_candidates: list[str] | None = Field(default=None, max_length=32)
     action_hints: dict[str, list[str]] = Field(default_factory=dict, max_length=FINITE_STATE_LIMIT)
     unavailable_actions: list[ActionRejectionObservation] = Field(default_factory=list, max_length=4096)
@@ -98,8 +109,9 @@ def _reachable_states(
 def _next_observation(
     start: str, choices: Mapping[str, set[str]], successors: Mapping[tuple[str, str], set[str]],
     inventory_gaps: Mapping[str, str], untested: Mapping[str, frozenset[str]], inspected_controls: Collection[str],
+    outcome_inventories: Mapping[tuple[str, str], set[frozenset[str]]],
 ) -> dict[str, Any] | None:
-    """Find the nearest open choice along transitions with a single observed successor."""
+    """Find a nearby open choice, preserving paths conditional on an outcome."""
     route: dict[str, tuple[str, str] | None] = {start: None}
 
     def describe(state: str, kind: str, action: str | None = None) -> dict[str, Any]:
@@ -112,6 +124,8 @@ def _next_observation(
         gap: dict[str, Any] = {"state": state, "path": list(reversed(path)), "kind": kind}
         if action is not None:
             gap["action"] = action
+        if any(len(successors[(edge["before"], edge["action"])]) > 1 for edge in path):
+            gap["conditional_route"] = True
         return gap
 
     pending = deque([start])
@@ -132,12 +146,20 @@ def _next_observation(
             return describe(state, kind)
         for option in sorted(choices[state]):
             outcomes = successors.get((state, option), set())
-            if len(outcomes) != 1:
+            support = outcome_inventories.get((state, option))
+            if support:
+                if len(support) != 1 or not outcomes <= next(iter(support)):
+                    return describe(state, "reconcile_outcomes", option)
+                if outcomes != next(iter(support)):
+                    gap = describe(state, "observe_outcome", option)
+                    gap["unobserved_successors"] = sorted(next(iter(support)) - outcomes)
+                    return gap
+            elif len(outcomes) != 1:
                 return describe(state, "reconcile" if outcomes else "observe", option)
-            following = next(iter(outcomes))
-            if following not in route:
-                route[following] = (state, option)
-                pending.append(following)
+            for following in sorted(outcomes):
+                if following not in route:
+                    route[following] = (state, option)
+                    pending.append(following)
     return unclosed_inventory or inspected_inventory
 
 
@@ -189,11 +211,13 @@ def _action_evidence(
 
 
 def learn_finite_trace(spec: FiniteTraceSpec, *, inspected_controls: Collection[str] = ()) -> dict[str, Any]:
-    """Compile a model when every choice in the requested scope has one observed successor."""
+    """Compile deterministic observations and independently enumerated outcomes."""
     retained = spec.prior_certificate
     hidden_fields = {"show_certificate", "prior_certificate"}
     if not spec.action_inventories:
         hidden_fields.add("action_inventories")
+    if not spec.outcome_inventories:
+        hidden_fields.add("outcome_inventories")
     if spec.action_candidates is None:
         hidden_fields.add("action_candidates")
     if not spec.action_hints:
@@ -212,6 +236,11 @@ def learn_finite_trace(spec: FiniteTraceSpec, *, inspected_controls: Collection[
         raise ValueError("action hints must belong to observed states")
     for trial in spec.observations:
         state_ids.update((trial.before, trial.after))
+    supports: dict[tuple[str, str], set[frozenset[str]]] = {}
+    for inventory in spec.outcome_inventories:
+        possible = _action_set(inventory.successors)
+        supports.setdefault((inventory.state, inventory.action), set()).add(possible)
+        state_ids.update((inventory.state, *possible))
     if len(state_ids) > FINITE_STATE_LIMIT:
         raise ValueError("the identified states exceed the finite model limit")
     inventories: dict[str, set[frozenset[str]]] = {name: set() for name in sorted(state_ids)}
@@ -242,17 +271,32 @@ def learn_finite_trace(spec: FiniteTraceSpec, *, inspected_controls: Collection[
     described = sorted(scoped_ids - undescribed)
     inventory_gaps, disagreements, untested = _action_evidence(spec, described, inventories, tried)
     declared = {(name, action) for name in scoped_ids for reading in inventories[name] for action in reading}
+    undeclared_support = sorted(key for key in supports if key[0] in scoped_ids and key not in declared)
+    active_supports = {key: support for key, support in supports.items() if key[0] in scoped_ids and key in declared}
     missing = sorted(declared - seen.keys())
     conflicts = [
         {"state": state, "action": action, "successors": sorted(successors)}
-        for (state, action), successors in sorted(seen.items()) if len(successors) > 1
+        for (state, action), successors in sorted(seen.items()) if len(successors) > 1 and (state, action) not in active_supports
     ]
+    conflicting_supports = [
+        {"state": state, "action": action, "inventories": sorted(sorted(row) for row in support),
+         "observed": sorted(seen.get((state, action), ()))}
+        for (state, action), support in sorted(active_supports.items())
+        if len(support) != 1 or not seen.get((state, action), set()) <= next(iter(support))
+    ]
+    missing_outcomes = [
+        {"state": state, "action": action, "successors": sorted(next(iter(support)) - seen.get((state, action), set()))}
+        for (state, action), support in sorted(active_supports.items())
+        if len(support) == 1 and not next(iter(support)) <= seen.get((state, action), set())
+    ]
+    unresolved = (missing or conflicts or inventory_gaps or undescribed or spec.contradictory_read
+                  or undeclared_support or conflicting_supports or missing_outcomes)
     result = {
         "schema": "aura.finite_trace_model.v1",
         "trace_sha256": canonical_request_hash(body),
         "observed_state_actions": len(seen),
         "declared_state_actions": len(declared),
-        "status": "unresolved" if missing or conflicts or inventory_gaps or undescribed or spec.contradictory_read else "proved",
+        "status": "unresolved" if unresolved else "proved",
         "missing": missing,
         "conflicts": conflicts,
     }
@@ -265,18 +309,35 @@ def learn_finite_trace(spec: FiniteTraceSpec, *, inspected_controls: Collection[
         result.update(coverage=spec.coverage, states_in_scope=len(scoped_ids), states_in_inventory=len(state_ids))
     if spec.contradictory_read is not None:
         result["contradictory_read"] = spec.contradictory_read.reason
+    if spec.outcome_inventories:
+        result.update(undeclared_outcome_inventories=undeclared_support,
+                      conflicting_outcome_inventories=conflicting_supports, missing_outcomes=missing_outcomes)
     if result["status"] == "unresolved":
         if undescribed:
             result["missing_state_observations"] = sorted(undescribed)
         if spec.contradictory_read is None:
             gaps = {**inventory_gaps, **dict.fromkeys(undescribed, "observe_state")}
-            if (next_observation := _next_observation(spec.start, choices, seen, gaps, untested, inspected_controls)) is not None:
+            if (next_observation := _next_observation(spec.start, choices, seen, gaps, untested,
+                                                      inspected_controls, active_supports)) is not None:
                 result["next_observation"] = next_observation
     else:
         graph = {name: {**spec.states[name].model_dump(exclude={"legal_actions"}), "transitions": {}}
                  for name in described}
-        for (state, action), successors in seen.items():
-            graph[state]["transitions"][action] = next(iter(successors))
+        branches = []
+        synthetic = 0
+        for (state, action), successors in sorted(seen.items()):
+            if len(successors) == 1:
+                graph[state]["transitions"][action] = next(iter(successors))
+                continue
+            while (name := f"outcome:{synthetic}") in graph:
+                synthetic += 1
+            graph[state]["transitions"][action] = name
+            graph[name] = {"observation": "environment chooses the outcome", "owner": "against",
+                           "transitions": {f"outcome {index}": successor
+                                           for index, successor in enumerate(sorted(successors), start=1)}}
+            branches.append({"state": state, "action": action, "resolver": name, "successors": sorted(successors)})
+        if branches:
+            result["environment_choices"] = branches
         world = FiniteObservationWorld.model_validate({"start": spec.start, "states": graph})
         if retained is not None and recheck_finite_abstraction(world, retained):
             result.update(abstraction=retained, reuse="rechecked")

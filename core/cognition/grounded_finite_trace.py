@@ -7,11 +7,16 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.cognition.finite_outcome_laws import FiniteOutcomeLaw, FiniteOutcomeQuestion, prove_finite_outcome_law
+from core.cognition.finite_outcome_laws import (
+    FiniteOutcomeLaw,
+    FiniteOutcomeQuestion,
+    prove_finite_outcome_law,
+)
 from core.cognition.finite_trace_model import (
     ActionInventoryObservation,
     ContradictoryTraceRead,
     FiniteTraceSpec,
+    OutcomeInventoryObservation,
     StateObservation,
     TransitionObservation,
     learn_finite_trace,
@@ -62,6 +67,7 @@ class GroundedFiniteTrace(BaseModel):
     trials: list[MeasuredTrial] = Field(max_length=512)
     repetitions: int = Field(default=2, ge=2, le=8)
     require_observed_controls: bool = False
+    outcome_inventories: list[OutcomeInventoryObservation] = Field(default_factory=list, max_length=512)
     outcome: FiniteOutcomeQuestion | None = None
 
 
@@ -182,16 +188,28 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
     observations = []
     for before, action, after in occurrences:
         successors[before, action].add(after)
+    outcome_inventories: dict[tuple[str, str], set[frozenset[str]]] = defaultdict(set)
+    for reading in spec.outcome_inventories:
+        outcome_inventories[reading.state, reading.action].add(frozenset(reading.successors))
+    inconsistent = set()
+    for (before, action), results in sorted(successors.items()):
+        inventory = outcome_inventories.get((before, action))
+        if inventory:
+            if len(inventory) != 1 or not results <= next(iter(inventory)):
+                gaps.append({"kind": "reconcile_outcomes", "state": before, "action": action,
+                             "inventories": sorted(sorted(row) for row in inventory), "successors": sorted(results)})
+                inconsistent.add((before, action))
+        elif len(results) > 1:
+            gaps.append({"kind": "reconcile_transition", "state": before, "action": action, "successors": sorted(results)})
+            inconsistent.add((before, action))
     for (before, action, after), samples in sorted(occurrences.items()):
-        if len(successors[before, action]) > 1:
+        if (before, action) in inconsistent:
             continue
         if len(samples) >= spec.repetitions:
             observations.append(TransitionObservation(before=before, action=action, after=after))
         else:
-            gaps.append({"kind": "repeat_transition", "state": before, "action": action, "observations": len(samples)})
-    for (before, action), results in sorted(successors.items()):
-        if len(results) > 1:
-            gaps.append({"kind": "reconcile_transition", "state": before, "action": action, "successors": sorted(results)})
+            gaps.append({"kind": "repeat_transition", "state": before, "action": action, "successor": after,
+                         "observations": len(samples)})
 
     attempted_actions: dict[str, set[str]] = defaultdict(set)
     for name, action, _ in occurrences:
@@ -222,18 +240,20 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
     }
     model = None
     if start is not None:
-        contradictions = [gap for gap in gaps if gap["kind"] in {"reconcile_transition", "reconcile_controls"}]
+        contradictions = [gap for gap in gaps if gap["kind"] in {"reconcile_transition", "reconcile_controls", "reconcile_outcomes"}]
         contradiction = ContradictoryTraceRead(
             reason="contradictory_grounding", evidence={"gaps": contradictions},
         ) if contradictions else None
         model = learn_finite_trace(FiniteTraceSpec(
             start=start, states=states, observations=observations, action_inventories=inventories, coverage="reachable",
-            contradictory_read=contradiction,
+            outcome_inventories=spec.outcome_inventories, contradictory_read=contradiction,
         ))
     body = {
         "schema": "aura.grounded_finite_trace.v1",
         "status": "proved" if not gaps and model is not None and model["status"] == "proved" else "unresolved",
-        "request_sha256": canonical_request_hash(spec.model_dump(mode="json")),
+        "request_sha256": canonical_request_hash(spec.model_dump(
+            mode="json", exclude=set() if spec.outcome_inventories else {"outcome_inventories"},
+        )),
         "capture_scope": {"surface": scope[0], "epoch": scope[1]},
         "grounding_gaps": gaps,
         "next_observation": gaps[0] if gaps else model.get("next_observation") if model else None,
@@ -244,7 +264,7 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
         # This is the checked reachable world, obtained from the readings.
         # Target identities outside that world need their own evidence.
         targets = set(spec.outcome.targets)
-        absent = targets - model["world"]["states"].keys()
+        absent = targets - (model["world"]["states"].keys() & spec.anchors.keys())
         if absent:
             body.update(status="unresolved", next_observation={
                 "kind": "ground_target", "states": sorted(absent),

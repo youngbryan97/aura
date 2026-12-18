@@ -13,7 +13,7 @@ from core.agency.pixels_inside_control_trials import (
     PixelPress,
     ScheduledPixelPress,
 )
-from core.cognition.finite_trace_model import StateObservation
+from core.cognition.finite_trace_model import OutcomeInventoryObservation, StateObservation
 from core.cognition.grounded_finite_trace import (
     CapturedMeasurement,
     GroundedFiniteTrace,
@@ -87,6 +87,35 @@ def test_grounded_model_distinguishes_assumed_from_independently_observed_legal_
     conflicts = spec.model_copy(update={"trials": witnessed, "starting_read": readings[0].model_copy(update={"controls": ["other"]})})
     ambiguous = ground_finite_trace(conflicts)
     assert ambiguous["status"] == "unresolved" and ambiguous["next_observation"]["kind"] == "reconcile_controls"
+
+
+def test_grounded_variability_needs_an_inventory_and_repeated_captures_of_each_outcome():
+    anchors = _anchors()
+    anchors["stopped"] = StateAnchor(
+        measurements={"indicator": [40, 80]}, reading=StateObservation(observation="stopped", terminal=-1),
+    )
+    readings = [_measurement(index, bounds) for index, bounds in enumerate(
+        [[0, 7], [3, 9], [240, 245], [0, 15], [232, 245], [0, 15], [44, 51], [0, 15], [53, 59]],
+    )]
+    trials = [MeasuredTrial(before=readings[index], after=readings[index + 1], action="step")
+              for index in (1, 3, 5, 7)]
+    support = OutcomeInventoryObservation(state="ready", action="step", successors=["finished", "stopped"])
+    spec = GroundedFiniteTrace(anchors=anchors, starting_read=readings[0], trials=trials, outcome_inventories=[support])
+    valid = ground_finite_trace(spec)
+    assert valid["status"] == "proved"
+    certificate = valid["model"]["abstraction"]
+    assert certificate["outcomes"][certificate["start_class"]][0] == -1
+
+    fewer = ground_finite_trace(spec.model_copy(update={"trials": trials[:-1]}))
+    assert fewer["status"] == "unresolved" and "abstraction" not in fewer["model"]
+    assert fewer["next_observation"]["kind"] == "repeat_transition"
+    assert fewer["next_observation"]["successor"] == "stopped"
+
+    with_contradiction = ground_finite_trace(spec.model_copy(update={
+        "trials": trials[:-1], "outcome_inventories": [support.model_copy(update={"successors": ["finished"]})],
+    }))
+    assert with_contradiction["next_observation"]["kind"] == "reconcile_outcomes"
+    assert with_contradiction["model"]["contradictory_read"] == "contradictory_grounding"
 
 
 @pytest.mark.parametrize(("controls", "expected"), [(None, "proved"), (["step"], "proved"),

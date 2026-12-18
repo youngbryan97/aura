@@ -769,6 +769,9 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
         return asked, "model unresolved", "The observations disagree about a state or route.", receipt
     if receipt["status"] == "proved":
         _, answer, method, _ = _finite_abstraction_result(receipt["abstraction"], asked, show_certificate=False)
+        if receipt.get("environment_choices"):
+            method += (" The policy covers every listed and observed outcome. The environment's choices are "
+                       "adversarial in this calculation. Transition distances include their resolution steps.")
         if receipt.get("reuse") == "rechecked":
             method += " The prior certificate was rechecked against this transition model."
         elif receipt.get("reuse") == "recomputed":
@@ -793,6 +796,16 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
         if receipt["conflicts"]:
             conflict = receipt["conflicts"][0]
             method += f" Trials of {conflict['action']!r} at {conflict['state']!r} disagree on the successor."
+        if receipt.get("undeclared_outcome_inventories"):
+            state, action = receipt["undeclared_outcome_inventories"][0]
+            method += f" The outcome inventory for {action!r} at {state!r} still needs an admitted legal action."
+        if receipt.get("conflicting_outcome_inventories"):
+            conflict = receipt["conflicting_outcome_inventories"][0]
+            method += f" The outcome readings for {conflict['action']!r} at {conflict['state']!r} conflict."
+        if receipt.get("missing_outcomes"):
+            missing_outcome = receipt["missing_outcomes"][0]
+            method += (f" The listed outcome {missing_outcome['successors'][0]!r} for "
+                       f"{missing_outcome['action']!r} at {missing_outcome['state']!r} has not been observed.")
         if missing_states:
             method += f" The trace identifies {len(missing_states)} states that still need descriptions."
         if observation := receipt.get("next_observation"):
@@ -805,6 +818,8 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
                 steps = "action" if distance == 1 else "actions"
                 location = f"{distance} {steps} from the start"
             method += f" The nearest gap is {location}."
+            if observation.get("conditional_route"):
+                method += " Reaching it depends on which outcomes occur along the route."
             if kind == "observe_state":
                 method += f" Observe the state {state!r} and whether it is terminal."
             elif kind == "observe_actions":
@@ -813,6 +828,10 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
                 method += f" Check whether {observation['action']!r} is available at {state!r} and observe its result if available."
             elif kind == "reconcile_actions":
                 method += f" Reconcile the observations of legal actions at {state!r}."
+            elif kind == "reconcile_outcomes":
+                method += f" Reconcile the outcome inventory for {observation['action']!r} at {state!r}."
+            elif kind == "observe_outcome":
+                method += f" Obtain a trial of a missing outcome for {observation['action']!r} at {state!r}."
             else:
                 verb = "Reconcile the trials of" if kind == "reconcile" else "Observe"
                 method += f" {verb} {observation['action']!r} at {state!r}."
@@ -841,6 +860,8 @@ def _grounded_finite_trace(given: Mapping[str, Any]) -> _EngineAnswer:
     if result["status"] == "proved":
         certificate = result["model"]["abstraction"]
         detail = f"The repeated captures support {certificate['classes']} outcome classes under the supplied anchors and controls."
+        if result["model"].get("environment_choices"):
+            detail += " The policy accounts for every independently observed and listed outcome of each variable action."
         if outcome := result.get("outcome"):
             verdict = "holds" if outcome["status"] == "proved" else "is refuted"
             detail += f" The requested {outcome['question']} claim {verdict} under the checked reachable model."
