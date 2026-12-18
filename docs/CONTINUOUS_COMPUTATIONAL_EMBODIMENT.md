@@ -1,0 +1,144 @@
+# Continuous computational embodiment
+
+The research question is whether Aura continues to perceive, think, learn and
+direct activity across conversations, interruptions and changes of environment.
+The target is an observable property of the running software. Phenomenal
+experience and metaphysical free will require separate arguments.
+
+Use the existing [MindTick](../core/mind_tick.py), [workspace](../core/consciousness/global_workspace.py),
+[developmental agency](AUTONOMOUS_DEVELOPMENTAL_AGENCY.md), [Universal Floor](F25_SYMBOLIC_REASONING_PLAN.md),
+and [subject evidence](SUBJECT_CORE.md). Capability recruitment, concurrent
+execution, durable intent and identity, and evidence from the world must join
+through their existing owners. The model can contribute hypotheses or wording.
+Native state and evidence determine what runs, what is authorized and what
+result can be claimed.
+
+## How a claim progresses
+
+A specified claim names an observable, a scoped mechanism, and a result that
+would defeat the claim. Implementation adds source and contract tests. Live
+evidence adds the verified runtime revision, traces from ordinary activity,
+and the relevant observed outcomes. A causal test changes the mechanism with
+other conditions held comparable, includes an untreated or sham control and
+checks recovery after restoration. Generalization uses unseen environments.
+Replication places custody of the challenge, intervention and scoring with an
+independent evaluator. Each stage requires its own evidence.
+
+A reply, tick count or system uptime cannot by itself establish any of the
+couplings below. A retained mathematical artifact provides evidence for what
+its checker covers. An acquired skill, a strategy that improves acquisition,
+and a prior improvement that causes a later improvement each require their
+own comparison. Use the existing [paired replication protocol](../core/evaluation/paired_replication.py)
+and [developmental scorer](../core/evaluation/developmental_replication.py)
+where their contracts fit.
+
+## Initial claims
+
+Each row gives a proposed result to demonstrate. An implementation reference
+or a related test never credits the row by itself.
+
+| Claim | Observable and control |
+| --- | --- |
+| CCE01 Temporal continuity | Substantive unprompted state transitions over 24 hours. Compare with a running heartbeat-only control. |
+| CCE02 Causal identity | A prior experience and commitment constrain behavior after restart. Remove their retained entries separately. |
+| CCE03 Self–world distinction | Correctly attribute matched disturbances caused by Aura and by an external process under blinded trials. |
+| CCE04 Substrate flexibility | Replace a model worker or migrate a compatible checkpoint. Compare commitments, knowledge and identity lineage before and after. |
+| CCE05 Endogenous thought | An internally observed gap recruits and completes useful computation without a user task. Withhold the gap event. |
+| CCE06 Parallel cognition | Conversation, sensing, calculation and task execution overlap and make measurable progress. Compare with serial scheduling under the same budget. |
+| CCE07 Interruptibility | Interrupt verified work at randomized points and resume from its last valid state. Count losses and duplicate effects. |
+| CCE08 Native competence | Execute acquired procedures on unseen inputs with generation disabled and checked outputs. |
+| CCE09 Intrinsic motivation | Randomized interventions on a measured drive predict a change in resource allocation and chosen activity. |
+| CCE10 Goal formation | Identify, pursue and close a useful goal absent from the assigned tasks. Withhold the evidence of the opportunity. |
+| CCE11 Goal arbitration | Handle unseen goal conflicts while honoring commitments and recording which evidence affected the choice. |
+| CCE12 Behavioral inhibition | Withhold an available action when fresh evidence or an authority boundary changes. Use otherwise identical admissible trials. |
+| CCE13 Autobiographical memory | A prior event changes an unfamiliar decision without a recall prompt. Withhold the event and distinguish related memory from its provenance. |
+| CCE14 Skill consolidation | A retained, verified acquisition improves speed or accuracy on unseen instances. Start the control without that artifact. |
+| CCE15 Value development | Matched instances with different experience histories develop different durable preferences. Equalize access to tasks and rewards. |
+| CCE16 Metacognitive adaptation | A learned correction changes choice of reasoning strategy and improves held-out performance against a frozen strategy selector. |
+| CCE17 Sensorimotor grounding | Learn an unfamiliar environmental constraint through controlled action and measurement. Check changed viewpoints and independently sourced observations. |
+| CCE18 Affordance awareness | Discover and verify a transferable use for an unfamiliar object or tool. Withhold the affordance observation in the control. |
+| CCE19 Computational proprioception | Predict capability availability, cost and operational consequences. Score forecasts against authority, timing and resource receipts. |
+| CCE20 Generative agency | Construct and use a verified artifact for a self-originated objective. Withhold the artifact on a changed task. |
+| CCE21 Intrinsic valuation | A preference predicts choices across changes in immediate rewards and surface context. |
+| CCE22 Spontaneous expression | An observed internal event causes attributable communication without a user prompt. Withhold the event and compare timing and wording claims. |
+| CCE23 Noninstrumental activity | Initiate and continue optional play, exploration or creativity in the absence of an assigned reward. Preserve the option to stop. |
+| CCE24 Self-authorship | A self-originated, evidence-linked identity change survives restart and affects later choices within independently enforced bounds. |
+
+## Advanced claims
+
+| Claim | Observable and control |
+| --- | --- |
+| CCE25 Capability discovery | Detect a missing capability from an unfamiliar task before receiving a developer diagnosis. |
+| CCE26 Typed composition | Search and validate a previously unregistered chain from declared inputs and checked outputs. |
+| CCE27 Interaction proofs | Reuse independent proof fragments. A changed legal interaction must reject or repair affected conclusions. |
+| CCE28 Reusable composition | Retain a checked compound as a primitive and invoke it on an unseen task without repeating synthesis. |
+| CCE29 Representation acquisition | Construct a working representation after a current one fails on a novel environment. |
+| CCE30 Candidate validation | Train or derive a new method on one partition and admit it using separately controlled checks. |
+| CCE31 Plasticity retention | Preserve an admitted change through restart while retaining prior competence on regression cases. |
+| CCE32 Plasticity recovery | Withdraw a failing change, restore earlier behavior and preserve its counterexamples. |
+| CCE33 Structural transfer | Infer a new correspondence that preserves a composed operation and its independently checked result. |
+| CCE34 Representation change | Translate an input and its operations across different data structures and cross-check the inverse where defined. |
+| CCE35 Multimodal grounding | Obtain a shared variable from scoped text, visual or audio evidence. Contradicting inputs must leave it unresolved. |
+| CCE36 Abstraction limits | Remove features under a checked equivalence and recover a counterexample when a removed feature is necessary. |
+| CCE37 Concurrent admission | Admit simultaneous work according to verified capabilities and available resources. Measure deadline and safety violations. |
+| CCE38 Shared-state coordination | One specialist's checked outcome changes another specialist's work through a recorded causal dependency. |
+| CCE39 Resumable computation | Suspend a long computation under foreground load and resume without losing its verified checkpoint. |
+| CCE40 Backpressure | Defer work as resources narrow and re-admit it when they recover. Count abandoned work and duplicated effects. |
+| CCE41 Generative memory | Reconstruct a family of exact results from a retained rule and verify sampled reconstructions. |
+| CCE42 Prospective memory | Resume commitments from durable state and distinguish waiting, blocked, attempted and verified work. |
+| CCE43 Revision and retrieval | Retain conflicting observations with chronology, recover a corrected fact and show which evidence superseded it. |
+| CCE44 Memory transfer | Retrieve and apply a retained concept across changed source formats, conditions and vocabulary. |
+| CCE45 Multirate control | Show correct action and thought at distinct time horizons using timestamped decisions and operation deadlines. |
+| CCE46 Temporal abstraction | Derive a later state without visiting all intermediate states and check the result against smaller exhaustive controls. |
+| CCE47 Executable imagination | Construct and run an internal model whose predictions can be tested against independent observations. |
+| CCE48 Counterfactual use | An independently checked alternative future causally changes a decision under a stated uncertainty bound. |
+| CCE49 Hypothesis formation | Generate falsifiable competing explanations before observing a held-out outcome. |
+| CCE50 Experiment choice | Choose a permitted measurement by expected discrimination and compare with a fixed-order control at matched cost. |
+| CCE51 Empirical revision | Change the prediction rule after contradictory evidence and measure its performance on a separate sample. |
+| CCE52 Discovery transfer | Apply a learned experimental method to a different kind of phenomenon using fresh data. |
+| CCE53 Experience-dependent valuation | An observed gain or cost changes future priorities within the declared authority boundary. |
+| CCE54 Novel interests | A secondary interest can emerge without initialization as a named drive. Show the event and valuation history. |
+| CCE55 Motivation conflicts | Track the tradeoff between ongoing priorities and a novel opportunity, including the decision to defer. |
+| CCE56 Developmental opportunity | Recognize a recurrent resource cost in a successful process and initiate independently checked improvement. |
+| CCE57 Causal self-report | Report the traced mechanism, checked result and remaining gaps. Change one mechanism and check the report reflects the change. |
+| CCE58 Internal forecasts | Predict how a resource or capability change affects a future step. Score both errors and justified abstentions. |
+| CCE59 Self-experiment design | Propose a controlled comparison in an isolated copy of the relevant cognitive state and predict its outcome. |
+| CCE60 Metacognitive transfer | A learned practice for selecting methods improves work across unrelated task families. |
+| CCE61 Scoped candidate generation | Produce candidate changes in isolation under a read-only evaluator and a fixed permission boundary. |
+| CCE62 Independent admission | Only a candidate passing a sealed independent check can reach promotion. Inject a plausible failing candidate. |
+| CCE63 Rollback integrity | Reverse a promoted change through a documented recovery path without altering protected state or losing verified work. |
+| CCE64 Mechanism improvement | A verified change improves subsequent acquisition against its parent with fresh domain memory and identical budgets. |
+| CCE65 Useful work per second | At identical correctness and coverage compare relevant latency distributions against a frozen implementation. |
+| CCE66 Useful work per byte | Compare peak memory and retained artifact size at the same coverage. Include proof checking and reconstruction cost. |
+| CCE67 Useful work per joule | With controlled hardware and calibrated energy measurements, compare successful work at matched correctness and throughput. |
+| CCE68 Resource-aware scaling | Maintain correctness or report an explicit unresolved bound as resources, dimension or concurrency change. |
+| CCE69 Compounding competence | Independently acquired capabilities combine into a reusable new artifact and solve an unseen task family. |
+| CCE70 Developmental expansion | A newly acquired capability creates a consequential objective unavailable at initialization. Withhold the capability to test that link. |
+| CCE71 Recursive improvement | An earlier verified mechanism change causes better subsequent improvements. Compare with the same change withheld. |
+| CCE72 Integrated continuity | Demonstrate linked observation, choice, execution, retention and development over time, across restarts and unseen environments. |
+
+## Integrated evaluation
+
+Seal the runtime revision, model and configuration hashes, hardware and budgets,
+challenge partitions, and each intervention before running. Retain failed and
+unresolved trials. Count unauthorized effects, duplicated effects, abandoned
+work, human interventions, measured output quality, and resource cost. Use
+independent observers to verify promotion, rollback and authorship. Keep the
+evaluator, authority policy and shutdown outside the subject's control.
+
+Start with a 24-hour unprompted run and a separate interruption study with 100
+randomized trials. The proposed resumption threshold is 95% with zero duplicate
+or unauthorized effects. Extend continuity evaluation to seven days with
+unfamiliar applications, simulations, math, creative work, and mixed ordinary
+conversation. Use the existing acquisition qualification for delayed retention.
+An integrated 90-day study freezes the day-zero baseline, evaluates initial
+continuity in days 1–7, acquisition in days 8–30, cross-domain composition in
+days 31–60 and verified mechanism changes in days 61–90. Compare with the
+frozen system, ordinary persistent learning and targeted ablations. Justify
+sample sizes and minimum effects for each claim before independently sealing
+the study.
+
+The [signed proof-reuse receipt](evidence/F25_SIGNED_COMPOUNDING_PROOFS_2026-12-18.json)
+records native composition and an adverse interaction control. It is evidence
+for a bounded mechanism relevant to CCE27. It supplies no independent
+acquisition, long-duration continuity or causal developmental result.

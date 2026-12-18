@@ -3467,6 +3467,9 @@ prior standing while the evidence is unresolved.
 
 ### Autonomous acquisition and recursive development
 
+The [continuous computational embodiment ledger](CONTINUOUS_COMPUTATIONAL_EMBODIMENT.md)
+sets out the proposed live and causal studies across the existing faculties.
+
 A successful task, an acquired capability and an improvement to the learning
 process require separate evidence. Every domain uses the same sequence. Identify
 the missing capability from an observed failure, construct and independently
