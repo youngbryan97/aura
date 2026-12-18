@@ -390,7 +390,7 @@ def search(family: Family, position: Position, *, seconds: float, weights: Weigh
 
         # How likely another depth is to change her answer, as her own searches have shown it: a soft time is spent
         # by it. Habits she has set herself are kept over it.
-        spends = thought.kept().as_habits()
+        spends = thought.kept().as_habits(float(soft), float(seconds)) if soft else {}
         if spends:
             weights = replace(weights, habits={**spends, **weights.habits})
         asked = (described(family), placed(position, earlier, wary, expected), weights.as_json(held_by=engine),
@@ -427,7 +427,9 @@ def search(family: Family, position: Position, *, seconds: float, weights: Weigh
         finally:
             if known.startswith("paged-search:"):
                 engine.release_endings(known)
-        thought.noted(result.get("iterations") or [], result.get("margin") or 0)
+        # A search that found its end stopped for that, and says nothing of how long one takes.
+        meant = float(soft) if soft and not result.get("mate") else 0.0
+        thought.noted(result.get("iterations") or [], result.get("margin") or 0, meant=meant)
         if timed:
             room_for_a_look.noted(int(result.get("nodes", 0)), int(result.get("qnodes", 0)), int(result.get("ms", 0)),
                                   int(threads))

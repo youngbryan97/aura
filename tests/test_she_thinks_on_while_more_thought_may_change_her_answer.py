@@ -17,6 +17,7 @@ import pytest
 
 from core.cognition.when_more_thought_changes_the_answer import (
     ENOUGH_CASES,
+    ENOUGH_TIMED,
     WhenMoreThoughtChanges,
     cases_from,
 )
@@ -94,6 +95,105 @@ def test_a_record_kept_before_the_share_was_counted_is_read_back_and_fitted_as_b
     assert again.as_habits() == pytest.approx(record.as_habits(), rel=1e-2)
 
 
+def _a_decision(rng: random.Random, stops, deepest: int = 60) -> list[tuple]:
+    """A decision thought about pass by pass, each pass taking a third longer than the one before, and changing the
+    answer less often the deeper it goes; it ends where ``stops`` says, given its passes so far, or at ``deepest``."""
+    passes, at = [], 0.004 * rng.uniform(0.5, 2.0)
+    for depth in range(1, deepest + 1):
+        at *= 1.33 * rng.uniform(0.9, 1.1)
+        passes.append((depth, 0, depth > 1 and rng.random() < 0.4 * math.exp(-depth / 9), at * 1000.0, 0.5))
+        if depth > 1 and stops(passes):
+            break
+    return passes
+
+
+def _spent_by(habits: dict, meant: float, most: float):
+    """The compiled search's rule for a time it means to take, read from its habits."""
+    from core.cognition.when_more_thought_changes_the_answer import signs_of
+
+    curve = WhenMoreThoughtChanges(weights=tuple(habits[f"flip_{k}"] for k in ("level", "changes", "held", "fell",
+                                                                              "depth")))
+    return lambda passes: passes[-1][3] / 1000.0 >= min(
+        meant * curve.chance(*signs_of(passes, 1.0)) / habits["flip_mean"], most)
+
+
+def _practised(rng: random.Random, decisions: int, deepest: int) -> WhenMoreThoughtChanges:
+    """A record holding ``decisions`` of practice, each looking ``deepest`` passes deep and given no time."""
+    record = WhenMoreThoughtChanges()
+    for _ in range(decisions):
+        record.passed(_a_decision(rng, lambda _passes: False, deepest), 1.0)
+    return record
+
+
+def test_decisions_given_a_time_take_it_on_average_whatever_she_practised_before() -> None:
+    """LIVE 18 December 2026: 67 seconds meant, 5 taken, after practice searches ten deep filled her record."""
+    meant, most = 30.0, 90.0
+    taken = {}
+    for practice in (8, 30):
+        rng = random.Random(11)
+        record = _practised(rng, 900, practice)
+        # What she has been given a time for so far ended at all sorts of times, as the old level left them.
+        for _ in range(ENOUGH_TIMED * 3):
+            record.passed(_a_decision(rng, lambda p, at=rng.uniform(0.5, 40): p[-1][3] / 1000.0 >= at), 1.0, meant)
+        assert record.fit()
+        stops = _spent_by(record.as_habits(meant, most), meant, most)
+        spent = [min(most, _a_decision(rng, stops)[-1][3] / 1000.0) for _ in range(400)]
+        taken[practice] = sum(spent) / len(spent)
+        # Steady decisions still give their time to unsteady ones.
+        assert max(spent) > 2 * min(spent)
+        by_every_pass = _spent_by(record.as_habits(), meant, most)
+        before = [_a_decision(rng, by_every_pass)[-1][3] / 1000.0 for _ in range(400)]
+        if practice == 8:
+            assert sum(before) / len(before) < meant / 3, "the failure this is for no longer shows"
+    assert all(abs(spent - meant) < 0.25 * meant for spent in taken.values()), taken
+
+
+def test_the_level_follows_the_time_meant_and_not_the_times_it_was_learned_at() -> None:
+    rng = random.Random(3)
+    record = _practised(rng, 300, 12)
+    for given in (4.0, 40.0):
+        for _ in range(ENOUGH_TIMED * 2):
+            record.passed(_a_decision(rng, lambda p, at=given: p[-1][3] / 1000.0 >= at), 1.0, given)
+    assert record.fit()
+    for meant in (4.0, 20.0, 60.0):
+        stops = _spent_by(record.as_habits(meant, 3 * meant), meant, 3 * meant)
+        spent = [min(3 * meant, _a_decision(rng, stops)[-1][3] / 1000.0) for _ in range(300)]
+        assert 0.7 * meant < sum(spent) / len(spent) < 1.35 * meant
+
+
+def test_a_search_given_a_time_has_no_curve_until_enough_have_been_given_one() -> None:
+    rng = random.Random(4)
+    record = _practised(rng, 300, 12)
+    assert record.fit() and record.as_habits()
+    for _ in range(ENOUGH_TIMED - 1):
+        record.passed(_a_decision(rng, lambda p: len(p) >= 20), 1.0, 10.0)
+    # The rule set by hand spends the time she means to take, where the curve cannot yet say what does.
+    assert record.as_habits(10.0, 30.0) == {}
+    record.passed(_a_decision(rng, lambda p: len(p) >= 20), 1.0, 10.0)
+    assert record.as_habits(10.0, 30.0)
+
+
+def test_decisions_given_a_time_are_kept_and_read_back_with_the_rest() -> None:
+    rng = random.Random(6)
+    record = _practised(rng, 300, 14)
+    for _ in range(ENOUGH_TIMED):
+        record.passed(_a_decision(rng, lambda p: len(p) >= 18), 1.0, 12.0)
+    assert record.fit()
+    again = WhenMoreThoughtChanges.from_bytes(record.as_bytes())
+    assert len(again.timed) == ENOUGH_TIMED
+    assert again.as_habits(12.0, 36.0) == pytest.approx(record.as_habits(12.0, 36.0), rel=0.05)
+
+
+def test_passes_that_say_nothing_of_when_they_ended_are_not_kept_as_timed() -> None:
+    record = WhenMoreThoughtChanges()
+    record.passed([(1, 0, False), (2, 0, True), (3, 0, False)], 1.0, 5.0)
+    record.passed([(1, 0, False, 30), (2, 0, True, 20), (3, 0, False, 40)], 1.0, 5.0)
+    assert not record.timed
+    record.passed([(1, 0, False, 10), (2, 0, True, 20), (3, 0, False, 40)], 1.0, 5.0)
+    given, passes = record.timed[0]
+    assert given == 5.0 and [one[-1] for one in passes] == [0.02, 0.04]
+
+
 #: A quiet position, and another: a search keeps its table for the next of the same game, so a test that must start
 #: from nothing looks at a position no other test here looks at.
 QUIET = "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq -"
@@ -136,8 +236,13 @@ def test_every_board_search_adds_its_passes_to_her_record() -> None:
     from tests.fixtures.a_game_of_pieces_to_learn import CHESS
 
     before = len(kept().cases)
+    timed = len(kept().timed)
     search(CHESS, CHESS.the_start(), seconds=5.0, nodes=200_000)
     assert len(kept().cases) > before
+    # One given no time of its own says nothing of how long one takes; one given a time is kept with it.
+    assert len(kept().timed) == timed
+    search(CHESS, CHESS.the_start(), seconds=1.5, soft=0.5)
+    assert len(kept().timed) == timed + 1 and kept().timed[-1][0] == 0.5
 
 
 def test_a_look_ahead_in_a_world_whose_answer_has_held_gives_its_time_back(monkeypatch) -> None:

@@ -95,6 +95,14 @@ improvement in the decision exceeds its cost; with no such computation left, act
 thought changes her answer (`core/cognition/when_more_thought_changes_the_answer.py`) is that estimate for one kind of
 computation, a deeper pass.
 
+Until 18 December 2026 that estimate was read against how often a pass had changed an answer in all the searches she
+had kept, most of them practice searches ending near ten deep. Past twenty-five deep one pass in two hundred changes
+it, so every answer looked settled: in her second draw with Stockfish at full strength she meant to take 67 seconds a
+move and took 10 on average. From game to game the average went from 3 to 53 seconds, by what she had practised. The
+estimate is now read against the level at which her own timed searches take the time meant. On 34 positions of her last
+two games, given 4 seconds each, her searches took 1.9 by the old level and 4.4 by the new, steady ones 0.6 at the least
+and unsteady ones the 12 allowed.
+
 **Noise is error too.** Kahneman, Sibony and Sunstein separate bias (wrong the same way) from noise (wrong by
 different amounts each time), measure noise by putting the same case twice, and reduce it by judging the parts of a
 case separately before the whole ([Noise](https://www.mckinsey.com/capabilities/strategy-and-corporate-finance/our-insights/sounding-the-alarm-on-system-noise)).

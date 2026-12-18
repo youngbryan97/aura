@@ -13,9 +13,17 @@ Each kind of thinking she does this way keeps its own record and curve, since wh
 moves differ between them. Her searches over a board (core/agency/searching_by_kind.py) add their passes, and her
 compiled search reads the curve as habits (rust_extensions/aura_board_search, Habits, the flip_ ones). Her looks ahead
 in a world she acts in (core/agency/looking_ahead.py) add theirs and stop by theirs. Either way the time meant is
-scaled by the chance the next pass changes the answer against how often a pass does: steady decisions give their time
-to unsteady ones, and on average the time is what was meant. A curve is fitted again and kept when what she played is
-kept.
+scaled by the chance the next pass changes the answer against a level: steady decisions give their time to unsteady
+ones. A curve is fitted again and kept when what she played is kept.
+
+The level is how often a pass changes an answer, or, for a decision given a time to take, the one at which decisions
+like it take that time on average. The two come apart. LIVE 18 December 2026 she meant to think 67 seconds a move
+against Stockfish at full strength and her searches took 5: the passes she had kept were mostly from practice
+searches ending ten deep, where one pass in thirteen changes the answer, and past twenty-five deep, where one in two
+hundred does, every answer looked settled. Her searches had taken 3 to 53 seconds a move from one game to the next by
+what she had practised in between. So each decision given a time is kept with when each of its passes ended, and the
+level for a time is worked out from them: each is followed pass by pass to where a level would stop it, on past its
+last pass at the pace its passes were growing, and the level is the one that brings the average to the time meant.
 
 Measured 23 November 2026: fitted on 40,650 of her passes from clocked games (a pass changed her answer 10.8 per cent
 of the time; recent changes and a falling judgement raise the chance, holding and depth lower it), then 160 games each
@@ -42,14 +50,19 @@ from typing import Any
 
 logger = logging.getLogger("Aura.WhenMoreThoughtChanges")
 
-__all__ = ["BOARD_SEARCHES", "ENOUGH_CASES", "FADES", "LOOKS_AHEAD", "WhenMoreThoughtChanges", "cases_from",
-           "how_far_apart", "kept", "noted", "settled", "signs_of"]
+__all__ = ["BOARD_SEARCHES", "ENOUGH_CASES", "ENOUGH_TIMED", "FADES", "LOOKS_AHEAD", "WhenMoreThoughtChanges",
+           "cases_from", "how_far_apart", "kept", "noted", "settled", "signs_of", "timed_from"]
 
 #: Cases kept at most, the latest: a search adds one for each pass after its first but its last.
 KEPT_AT_MOST = 20_000
 #: Cases, at least, before the curve is used, and passes that changed the answer among them: fewer is a few stories.
 ENOUGH_CASES = 300
 ENOUGH_CHANGES = 30
+#: Decisions given a time kept at most, the latest, and the fewest a level is worked out from. A level is asked of as
+#: many as that fewest five times over, those given the time nearest to the one now meant.
+TIMED_AT_MOST = 400
+ENOUGH_TIMED = 20
+TIMED_ASKED = 5 * ENOUGH_TIMED
 #: How much of an earlier change still counts at each later pass: the compiled search's own (Habits.unsteady_kept).
 FADES = 0.5
 #: How far a judgement's fall counts, in the search's margins, either way.
@@ -132,6 +145,20 @@ def cases_from(passes: Sequence[Sequence[Any]], margin: float) -> list[tuple[flo
     return [(*signs[i - 1], int(rows[i + 1][2])) for i in range(1, len(rows) - 1)]
 
 
+def timed_from(passes: Sequence[Sequence[Any]], margin: float) -> list[tuple[float, ...]]:
+    """Each pass of one decision but its first, as its signs and the seconds gone when it ended; nothing where the
+    passes were not timed, or took no longer one after another."""
+    rows = [p for p in passes if len(p) >= 3]
+    try:
+        ended = [float(p[3]) / 1000.0 for p in rows]
+    except (IndexError, TypeError, ValueError):
+        return []
+    if len(rows) < 3 or any(later < sooner for sooner, later in zip(ended, ended[1:], strict=False)) or ended[-1] <= 0:
+        return []
+    return [(*signs, at) for signs, at in zip(_signs(_rows(rows), max(1e-9, float(margin or 0))), ended[1:],
+                                              strict=True)]
+
+
 @dataclass
 class WhenMoreThoughtChanges:
     """Her passes of thought with whether the next changed the answer, and the curve fitted to them."""
@@ -145,14 +172,21 @@ class WhenMoreThoughtChanges:
     #: The mean share of the work over the cases fitted with it: what a pass that did not count it is taken to have.
     share_mean: float = 0.0
     added: int = 0
+    #: The decisions given a time to take: that time in seconds, and each pass but the first with when it ended
+    #: (``timed_from``).
+    timed: list[tuple[float, list[tuple[float, ...]]]] = field(default_factory=list)
 
-    def passed(self, passes: Sequence[Sequence[Any]], margin: float) -> None:
-        """One decision's passes, as its search recorded them."""
+    def passed(self, passes: Sequence[Sequence[Any]], margin: float, meant: float = 0.0) -> None:
+        """One decision's passes, as its search recorded them, and the time it was given to take, where it was."""
         new = cases_from(passes, margin)
         if new:
             self.cases.extend(new)
             del self.cases[:-KEPT_AT_MOST]
             self.added += len(new)
+        timed = timed_from(passes, margin) if meant > 0 else []
+        if timed:
+            self.timed.append((float(meant), timed))
+            del self.timed[:-TIMED_AT_MOST]
 
     @staticmethod
     def _enough(cases: Any) -> bool:
@@ -219,12 +253,55 @@ class WhenMoreThoughtChanges:
         z = level + sum(b * s for b, s in zip(by, (changes, held, fell, depth, share), strict=False))
         return 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, z))))
 
-    def as_habits(self) -> dict[str, float]:
-        """The curve as the compiled search reads it; nothing until fitted."""
+    def level_for(self, meant: float, most: float) -> float | None:
+        """The level at which decisions of hers take ``meant`` seconds on average, none past ``most``: the chance a
+        pass has of changing the answer where one stops just as that time is gone. None until the curve is fitted and
+        enough decisions have been given a time."""
+        import numpy as np
+
+        if self.weights is None or meant <= 0 or len(self.timed) < ENOUGH_TIMED:
+            return None
+        most = max(most, meant)
+        nearest = sorted(self.timed, key=lambda one: abs(math.log(one[0] / meant)))[:TIMED_ASKED]
+        grows = [later[-1] / sooner[-1] for _given, passes in nearest for sooner, later in
+                 zip(passes[len(passes) // 2:], passes[len(passes) // 2 + 1:], strict=False) if sooner[-1] > 0]
+        grows_by = max(1.01, float(np.median(grows))) if grows else 2.0
+        ends, chances = [], []
+        for _given, passes in nearest:
+            changes, held, _fell, depth, share, at = passes[-1]
+            went_on = list(passes)
+            while at < most:
+                # On past where it stopped: each pass takes as much longer as passes do, and its answer holds.
+                changes, held, depth, at = changes * FADES, min(held + 1, float(HELD_COUNTED)), depth + 1, at * grows_by
+                went_on.append((changes, held, 0.0, depth, share, at))
+            ends.append([one[-1] for one in went_on])
+            chances.append([self.chance(*one[:-1]) for one in went_on])
+        longest = max(map(len, ends))
+        # A decision with fewer passes than the longest has all of them past the most it may take from its last on.
+        at = np.array([row + [math.inf] * (longest - len(row)) for row in ends])
+        chance = np.array([row + [0.0] * (longest - len(row)) for row in chances])
+
+        def takes(level: float) -> float:
+            stops = at >= np.minimum(meant * chance / level, most)
+            return float(np.minimum(at[np.arange(len(at)), stops.argmax(axis=1)], most).mean())
+
+        low, high = 1e-9, 1.0
+        for _ in range(60):
+            middle = math.sqrt(low * high)
+            low, high = (middle, high) if takes(middle) > meant else (low, middle)
+        return math.sqrt(low * high)
+
+    def as_habits(self, meant: float = 0.0, most: float = 0.0) -> dict[str, float]:
+        """The curve as the compiled search reads it, for a search given ``meant`` seconds to take and ``most`` at the
+        most; nothing until fitted. Where too few of her searches have been given a time to say what level spends it,
+        nothing either: the search then takes the time it was given by the rule set by hand."""
         if self.weights is None or self.mean <= 0:
             return {}
+        against = self.level_for(meant, most) if meant > 0 else self.mean
+        if against is None:
+            return {}
         level, changes, held, fell, depth, *share = self.weights
-        habits = {"flip_mean": self.mean, "flip_level": level, "flip_changes": changes, "flip_held": held,
+        habits = {"flip_mean": against, "flip_level": level, "flip_changes": changes, "flip_held": held,
                   "flip_fell": fell, "flip_depth": depth}
         if share and share[0]:
             habits["flip_share"] = share[0]
@@ -234,14 +311,20 @@ class WhenMoreThoughtChanges:
         def kept_as(c: tuple[float, ...]) -> list:
             share = c[_SHARE]
             return [round(c[0], 3), c[1], round(c[2], 2), c[3], round(share, 3) if math.isfinite(share) else None,
-                    c[5]]
+                    round(c[5], 3)]
 
-        return json.dumps({"cases": [kept_as(_as_case(c)) for c in self.cases]}).encode()
+        return json.dumps({"cases": [kept_as(_as_case(c)) for c in self.cases],
+                           "timed": [[round(given, 3), [kept_as(one) for one in passes]]
+                                     for given, passes in self.timed]}).encode()
 
     @classmethod
     def from_bytes(cls, data: bytes) -> WhenMoreThoughtChanges:
         held = json.loads(data)
-        kept_now = cls(cases=[_as_case(c) for c in held.get("cases", [])][-KEPT_AT_MOST:])
+        kept_now = cls(cases=[_as_case(c) for c in held.get("cases", [])][-KEPT_AT_MOST:],
+                       timed=[(float(given), [(*map(float, one[:_SHARE]),
+                                               float(one[_SHARE]) if one[_SHARE] is not None else math.nan,
+                                               float(one[-1])) for one in passes])
+                              for given, passes in held.get("timed", [])][-TIMED_AT_MOST:])
         kept_now.fit()
         return kept_now
 
@@ -265,10 +348,11 @@ def kept(what: str = BOARD_SEARCHES) -> WhenMoreThoughtChanges:
     return _KEPT[what]
 
 
-def noted(passes: Sequence[Sequence[Any]], margin: float, what: str = BOARD_SEARCHES) -> None:
-    """A decision's passes, added to the record in memory; the curve is not fitted again until ``settled``, so the
-    decisions of one game all spend their time by the same curve."""
-    kept(what).passed(passes, margin)
+def noted(passes: Sequence[Sequence[Any]], margin: float, what: str = BOARD_SEARCHES, *, meant: float = 0.0) -> None:
+    """A decision's passes, added to the record in memory, with the time it was given to take where it was given one;
+    the curve is not fitted again until ``settled``, so the decisions of one game all spend their time by the same
+    curve. The level it is read against takes each timed decision in as it comes."""
+    kept(what).passed(passes, margin, meant)
 
 
 def settled(what: str = BOARD_SEARCHES) -> dict[str, float]:
