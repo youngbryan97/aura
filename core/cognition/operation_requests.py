@@ -23,7 +23,10 @@ from core.runtime.pending_arguments import PendingArguments
 class OperationClauses:
     parts: tuple[str, ...]
     denied: bool = False
-    ordered_after: frozenset[int] = frozenset()
+    prerequisites: tuple[tuple[int, ...], ...] = ()
+
+    def dependencies(self, index: int) -> tuple[int, ...]:
+        return self.prerequisites[index] if self.prerequisites else ()
 
 
 def admits_direct_operation_fallback(said: str) -> bool:
@@ -54,27 +57,33 @@ def _operation_clauses(said: str, *, recover_order: bool, allow_single: bool = F
         if denied or not sentence_roots <= requested:
             return None
         starts = [0, *(_back(written, sentence.start_char - ahead) for sentence in sentences[1:])]
-        parts = []
-        ordered_after = set()
+        parts: list[str] = []
+        prerequisites: list[tuple[int, ...]] = []
+        previous_start = 0
         for index, (sentence, start, stop) in enumerate(zip(sentences, starts, [*starts[1:], len(said)], strict=True)):
             first = sentence[0]
+            current_start = len(parts)
+            prior = ()
             if (index and first.lower_ == "then" and first.dep_ == "advmod" and first.head == sentence.root
                     and first.i + 1 == sentence.root.i):
                 start = _back(written, sentence.root.idx - ahead)
-                ordered_after.add(len(parts))
+                prior = tuple(range(previous_start, current_start))
             part = said[start:stop].strip()
             if not part:
                 return None
             if requested.intersection(range(sentence.start, sentence.end)) == {sentence.root.i}:
-                parts.append(part)
-            elif nested := _operation_clauses(part, recover_order=recover_order):
-                if nested.denied:
-                    return None
-                ordered_after.update(len(parts) + position for position in nested.ordered_after)
-                parts.extend(nested.parts)
+                clauses = OperationClauses((part,))
             else:
-                return None
-        return OperationClauses(tuple(parts), ordered_after=frozenset(ordered_after))
+                clauses = _operation_clauses(part, recover_order=recover_order)
+                if clauses is None or clauses.denied:
+                    return None
+            prerequisites.extend(
+                prior + tuple(current_start + dependency for dependency in clauses.dependencies(member))
+                for member in range(len(clauses.parts))
+            )
+            parts.extend(clauses.parts)
+            previous_start = current_start
+        return OperationClauses(tuple(parts), prerequisites=tuple(prerequisites))
 
     sentence, = sentences
     root = sentence.root
@@ -97,13 +106,15 @@ def _operation_clauses(said: str, *, recover_order: bool, allow_single: bool = F
     if acts[0] != root or any(act.dep_ != "conj" or act.head.i not in requested for act in acts[1:]):
         return None
     boundaries = []
-    ordered_after = set()
+    prerequisites: list[tuple[int, ...]] = [()]
+    stage_start = 0
     terminal_conjunction = False
     for previous, act in zip(acts, acts[1:], strict=False):
         between = document[previous.i + 1:act.i]
         joints = [word for word in between
                   if word.dep_ == "cc" and word.head.i in requested]
         terminal_conjunction = bool(joints)
+        prior = ()
         if not joints and between and between[-1].is_punct and between[-1].text == ",":
             # A serial comma separates two already proved conjuncts. The
             # terminal conjunction below still has to establish the series.
@@ -113,16 +124,19 @@ def _operation_clauses(said: str, *, recover_order: bool, allow_single: bool = F
         elif (len(joints) == 1 and joints[0].lemma_ == "and" and joints[0].i + 2 == act.i
               and between[-1].lemma_ == "then" and between[-1].head == act and between[-1].dep_ == "advmod"):
             joint, = joints
-            ordered_after.add(len(boundaries) + 1)
+            next_stage = len(prerequisites)
+            prior = tuple(range(stage_start, next_stage))
+            stage_start = next_stage
         else:
             return None
+        prerequisites.append(prior)
         boundaries.append((_back(written, joint.idx - ahead), _back(written, act.idx - ahead)))
     if not terminal_conjunction:
         return None
     starts = [0, *(begin for _, begin in boundaries)]
     stops = [*(end for end, _ in boundaries), len(said)]
     parts = tuple(said[start:stop].strip().rstrip(",").rstrip() for start, stop in zip(starts, stops, strict=True))
-    return OperationClauses(parts, ordered_after=frozenset(ordered_after))
+    return OperationClauses(parts, prerequisites=tuple(prerequisites))
 
 
 def _read_explicit_sequence(
@@ -145,14 +159,13 @@ def _read_explicit_sequence(
     if not boundaries or len(boundaries) > 7:
         return None
     parts: list[str] = []
-    ordered_after: set[int] = set()
+    prerequisites: list[tuple[int, ...]] = []
+    previous_start = 0
     for start, stop in zip([0, *(right for _, right in boundaries)], [*(left for left, _ in boundaries), len(said)], strict=True):
         part = said[start:stop].strip()
         if clauses := _operation_clauses(part, recover_order=False):
             if clauses.denied:
                 return None
-            atoms = clauses.parts
-            ordered_after.update(len(parts) + index for index in clauses.ordered_after)
         else:
             literals = _written_in(part)
             plain, _ = _in_plain_words(part, literals)
@@ -161,11 +174,16 @@ def _read_explicit_sequence(
                 return None
             if denied_predicates(syntax) or requested_predicates(syntax) != {sentences[0].root.i}:
                 return None
-            atoms = (part,)
-        if parts:
-            ordered_after.add(len(parts))
-        parts.extend(atoms)
-    return OperationClauses(tuple(parts), ordered_after=frozenset(ordered_after))
+            clauses = OperationClauses((part,))
+        current_start = len(parts)
+        prior = tuple(range(previous_start, current_start))
+        prerequisites.extend(
+            prior + tuple(current_start + dependency for dependency in clauses.dependencies(member))
+            for member in range(len(clauses.parts))
+        )
+        parts.extend(clauses.parts)
+        previous_start = current_start
+    return OperationClauses(tuple(parts), prerequisites=tuple(prerequisites))
 
 
 def question_boundary_after_operation(said: str) -> int | None:
@@ -308,7 +326,7 @@ class OperationReading:
     pending: PendingArguments | None = None
     inquiry_source: str = ""
     observation: OperationObservation | None = None
-    after_previous: bool = False
+    prerequisites: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -904,6 +904,16 @@ async def test_registered_reads_keep_the_requested_dependency_in_an_executable_p
     assert engine._verify_bound_operation(plan, first, first.args) == "read_only"
     assert engine._verify_bound_operation(plan, second, second.args) == "read_only"
 
+    fan_in = (
+        "Send a GET request to https://example.com/a and send a HEAD request to https://example.com/b. "
+        "Then send a GET request to https://example.com/c. Send a HEAD request to https://example.com/d."
+    )
+    plan = await engine._decompose_goal(fan_in, "registered-fan-in", None)
+    first, second, dependent, independent = plan.steps
+    assert [first.depends_on, second.depends_on, dependent.depends_on, independent.depends_on] == [
+        [], [], [first.step_id, second.step_id], [],
+    ]
+
     changed = goal.replace("HEAD", "DELETE")
     held = await engine._decompose_goal(changed, "effects-in-series", None)
     assert not held.steps and held.context["unbound_result"]

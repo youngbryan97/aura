@@ -261,7 +261,9 @@ def _read_operation_group(
     catalog = dict(discoverable_skills())
     file_registration = catalog.get(FileOperationSkill.name)
     readings: list[_GroupMember] = []
+    member_indices: list[int] = []
     for index, part in enumerate(clauses.parts[:_MAX_GROUP_MEMBERS + 1]):
+        prerequisites = tuple(sorted({member_indices[prior] for prior in clauses.dependencies(index)}))
         identified = [item for item in _read_operations(part, catalog)
                       if (item.arguments is not None and item.effect_scope) or item.pending is not None]
         file = read_file_operation(part, file_registration) if file_registration is not None else None
@@ -289,11 +291,14 @@ def _read_operation_group(
                 (ordinal, computation), = candidates
                 if ordinal != len(readings) - 1:
                     return "Which operation supplies the result for this calculation?"
-                readings[ordinal] = (part, computation)
+                retained = tuple(sorted(set(computation.source.prerequisites + prerequisites) - {ordinal}))
+                readings[ordinal] = (part, replace(computation, source=replace(computation.source, prerequisites=retained)))
+                member_indices.append(ordinal)
                 continue
         if len(identified) != 1:
             return None
-        readings.append((part, replace(identified[0], after_previous=index in clauses.ordered_after)))
+        member_indices.append(len(readings))
+        readings.append((part, replace(identified[0], prerequisites=prerequisites)))
     if len(clauses.parts) > _MAX_GROUP_MEMBERS:
         return f"This request has more than {_MAX_GROUP_MEMBERS} operations. Split it into smaller requests."
     if clauses.denied and _group_source(readings[0]).arguments is None:
@@ -442,7 +447,7 @@ async def _execute_operation_group(
         **({"original_turn_id": original_turn_id} if original_turn_id else {}),
         "members": [{"capability": reading.name, "operation": reading.operation, "effect_scope": reading.effect_scope,
                      **({"inquiry_source": reading.inquiry_source} if reading.inquiry_source else {}),
-                     **({"after_previous": True} if reading.after_previous else {}),
+                     **({"prerequisites": [index + 1 for index in reading.prerequisites]} if reading.prerequisites else {}),
                      **({"computation": operation.computation_name,
                          "source_clause_digest": sha256(operation.source_clause.encode()).hexdigest()}
                         if isinstance(operation, SourceComputationRequest) else {}),
@@ -461,8 +466,8 @@ async def _execute_operation_group(
             outputs.append(OperationOutput("The registration changed before this operation could run.",
                                            status="operation_registration_changed"))
             break
-        if reading.after_previous and (not outputs or not outputs[-1].complete):
-            output = OperationOutput("This operation is waiting for the previous operation to finish.",
+        if any(not outputs[index].complete for index in reading.prerequisites):
+            output = OperationOutput("A required earlier operation did not finish, so this operation was held.",
                                      status="operation_prerequisite_unmet")
         else:
             try:

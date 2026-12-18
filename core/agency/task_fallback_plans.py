@@ -456,7 +456,7 @@ class _BuildsAPlanWithoutTheModel:
         active = steps.copy()
         has_consumer = False
         for index, clause in enumerate(later, start=1):
-            ordering = [steps[-1].step_id] if index in clauses.ordered_after else []
+            ordering = [steps[prior].step_id for prior in clauses.dependencies(index)]
             save = result_consumer(clause, predicate="save", destination_relation="to")
             if save is None:
                 save = result_consumer(clause, predicate="write", destination_relation="to")
@@ -767,7 +767,7 @@ class _BuildsAPlanWithoutTheModel:
                 return open_plan("The operation inputs could not be retained for execution.")
             if len(groups) > 1 and contract.effect_scope not in {"read_only", "pure_compute"}:
                 return open_plan("This set includes an effect that needs its own operation.")
-            dependency = [steps[-1].step_id] if clauses is not None and index in clauses.ordered_after else []
+            dependency = [steps[prior].step_id for prior in clauses.dependencies(index)] if clauses is not None else []
             steps.append(TaskStep(
                 f"{plan_id}_s{index}", f"Perform the observed {reading.operation} operation", reading.name,
                 reading.arguments, "The registered operation returned verified evidence.",

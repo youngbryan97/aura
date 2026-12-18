@@ -4298,7 +4298,13 @@ async def test_a_proved_group_keeps_order_and_observations_across_registered_cap
 
 
 @pytest.mark.asyncio
-async def test_a_failed_observation_blocks_only_the_explicitly_dependent_chat_read(monkeypatch):
+@pytest.mark.parametrize(("said", "ordering"), [
+    ("Measure 'birch panel'. Then survey 'kiln'. Measure 'cedar panel'.", [1]),
+    ("Measure 'birch panel' and measure 'maple panel'. Then survey 'kiln'. Measure 'cedar panel'.", [1, 2]),
+    ("Measure 'birch panel' and measure 'maple panel', then survey 'kiln'. Measure 'cedar panel'.", [1, 2]),
+    ("Measure 'birch panel' and measure 'maple panel' and then survey 'kiln' and measure 'cedar panel'.", [1, 2]),
+])
+async def test_a_failed_observation_blocks_only_the_explicitly_dependent_chat_read(monkeypatch, said, ordering):
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from interface.routes import chat_preflight, chat_registered_binding
     from interface.routes.chat_http_shapes import OperationOutput
@@ -4320,14 +4326,14 @@ async def test_a_failed_observation_blocks_only_the_explicitly_dependent_chat_re
     monkeypatch.setattr(chat_preflight, "_log_exchange", log)
     turn = TurnOutcome()
     with _owned_turn(turn.turn_id), bind_turn(turn):
-        answer = await chat_registered_binding.run_registered_binding(
-            "Measure 'birch panel'. Then survey 'kiln'. Measure 'cedar panel'."
-        )
+        answer = await chat_registered_binding.run_registered_binding(said)
     data = json.loads(answer.body)
     assert data["status"] == "bound_operation_group_observed"
     assert not data["live_turn_contract"]["semantic_completion_satisfied"]
-    assert attempted == [PanelGeometry.name, PanelGeometry.name]
-    assert "waiting for the previous operation" in data["response"] and "Measured the other panel." in data["response"]
+    assert attempted == [PanelGeometry.name] * (len(ordering) + 1)
+    assert "required earlier operation did not finish" in data["response"] and "Measured the other panel." in data["response"]
+    bound, = [row["payload"] for row in turn.receipts() if row["kind"] == "operation_group_bound"]
+    assert bound["members"][len(ordering)]["prerequisites"] == ordering
 
 
 @pytest.mark.asyncio
@@ -4951,8 +4957,8 @@ def test_unconditional_arguments_bind_using_the_registered_action_selector():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("with_source", [False, True])
-async def test_operation_group_resumes_all_members_across_durable_followups(monkeypatch, tmp_path, with_source):
+@pytest.mark.parametrize(("with_source", "joint_prerequisite"), [(False, False), (True, True)])
+async def test_operation_group_resumes_all_members_across_durable_followups(monkeypatch, tmp_path, with_source, joint_prerequisite):
     from uuid import uuid4
 
     from core.ethics.conscience import Verdict
@@ -4999,11 +5005,21 @@ async def test_operation_group_resumes_all_members_across_durable_followups(monk
         return json.loads(response.body)
 
     said = "Trim 'birch panel' and then estimate 'kiln' and measure 'cedar panel'."
+    if joint_prerequisite:
+        said = "Trim 'birch panel' and measure 'cedar panel'. Then estimate 'kiln'."
     if with_source:
-        said = said.removesuffix(".") + " and find 1 entry in your library on glaciers."
+        said += " Find 1 entry in your library on glaciers."
     initial = await submit(said, first)
     assert initial["status"] == "operation_group_open" and initial["binding_missing"] == ["margin_mm"]
-    assert initial["binding_continuation"]["group"][1]["after_previous"] is True
+    group = initial["binding_continuation"]["group"]
+    if joint_prerequisite:
+        assert group[2]["prerequisites"] == [0, 1]
+        for bad_dependencies in ([0, True], [2], [1, 0], [1, 1]):
+            changed_row = {**group[2], "prerequisites": bad_dependencies}
+            changed_group = {**initial["binding_continuation"], "group": [*group[:2], changed_row, *group[3:]]}
+            assert chat_operation_continuation._restore_group(changed_group, session) is None
+    else:
+        assert group[1]["after_previous"] is True
     assert initial["delivery_state"] == "completed" and not attempted
     journal_path = get_chat_delivery_journal().db_path
     monkeypatch.setattr(chat_operation_continuation, "get_chat_delivery_journal", lambda: ChatDeliveryJournal(journal_path))
@@ -5024,14 +5040,16 @@ async def test_operation_group_resumes_all_members_across_durable_followups(monk
     assert completed["live_turn_contract"]["semantic_completion_satisfied"] is True
     for observation in ('"width_mm": 476', '"joules": 3600.0', '"width_mm": 400'):
         assert observation in completed["response"]
-    expected = [PanelGeometry.name, DeviceEnergy.name, PanelGeometry.name]
+    estimate_index, measure_index = (2, 1) if joint_prerequisite else (1, 2)
+    expected = [PanelGeometry.name] * 3
+    expected[estimate_index] = DeviceEnergy.name
     if with_source:
         expected.append(LocalReferenceSearchSkill.name)
         assert "Ice records" in completed["response"]
     assert [name for name, _, _ in attempted] == expected
     assert attempted[0][1]["panel"] == "birch panel" and attempted[0][1]["margin_mm"] == 12.0
-    assert attempted[1][1] == {"command": "estimate", "device": "kiln", "interval_s": 3.0}
-    assert attempted[2][1]["panel"] == "cedar panel"
+    assert attempted[estimate_index][1] == {"command": "estimate", "device": "kiln", "interval_s": 3.0}
+    assert attempted[measure_index][1]["panel"] == "cedar panel"
     replayed = await submit("3 seconds.", final, reply_to=second)
     assert replayed["turn_id"] == completed["turn_id"] and len(attempted) == len(expected)
 
