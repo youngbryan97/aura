@@ -429,6 +429,7 @@ class SubjectiveChoiceEngine:
         context: str,
         record: bool = True,
         influenced: bool = True,
+        read_history: bool | None = None,
     ) -> SubjectiveChoiceReceipt:
         """``influenced`` is whether her own history of coming back to things
         weighs on this choice and is added to by it.
@@ -439,6 +440,7 @@ class SubjectiveChoiceEngine:
         read 0.97 consistency for exactly that reason. Asking is not living, so
         a question set to measure her neither reads the pull nor feeds it.
         """
+        read_history = (record and influenced) if read_history is None else read_history
         option_list = list(options)
         if not option_list:
             raise ValueError("subjective choice requires at least one option")
@@ -451,7 +453,7 @@ class SubjectiveChoiceEngine:
         intactness = self._intactness_cost()
         # What she holds and has not been living presses on this choice. Only on
         # a choice she is actually making, for the reason the pull below gives.
-        shortfall = self._held_and_not_lived() if (record and influenced) else {}
+        shortfall = self._held_and_not_lived() if read_history else {}
         for option in option_list:
             features = _norm_features(option.features or infer_preference_features(
                 f"{option.label} {option.description}", option.metadata
@@ -483,7 +485,7 @@ class SubjectiveChoiceEngine:
             # would pick on the merits, and a probe that read the ledger would
             # make two independent runs depend on each other — which is what
             # the preference tournament measures and what it caught.
-            pull = self._pull_toward(option.id) if (record and influenced) else 0.0
+            pull = self._pull_toward(option.id) if read_history else 0.0
             pressed = sum(features[key] * gap for key, gap in shortfall.items())
             final = (
                 ((1.0 - self.preference_latitude) * drive)
@@ -646,7 +648,9 @@ class SubjectiveChoiceEngine:
         )
         return ranked
 
-    def choose_from_scored_initiatives(self, scored: list[Any], *, context: str) -> tuple[Any | None, SubjectiveChoiceReceipt | None]:
+    def choose_from_scored_initiatives(
+        self, scored: list[Any], *, context: str, record: bool = True,
+    ) -> tuple[Any | None, SubjectiveChoiceReceipt | None]:
         if not scored:
             return None, None
         options: list[ChoiceOption] = []
@@ -671,7 +675,7 @@ class SubjectiveChoiceEngine:
                     measured_preference=_measured_preference(metadata),
                 )
             )
-        receipt = self.choose(options, context=context, record=True)
+        receipt = self.choose(options, context=context, record=record, read_history=True)
         try:
             chosen = scored[int(receipt.chosen_id)]
         except (ValueError, IndexError):

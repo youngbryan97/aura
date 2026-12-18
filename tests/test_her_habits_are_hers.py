@@ -363,3 +363,45 @@ def test_the_affect_phase_writes_her_habits_onto_her_state() -> None:
     AffectReadings(lambda *args, **kwargs: None).habits(state, state.affect)
     assert state.cognition.habits["to_change"] == 1
     assert state.cognition.habits["worst"]["act"] == "tidy"
+
+
+@pytest.mark.asyncio
+async def test_a_coherence_read_cannot_teach_that_an_initiative_was_chosen(tmp_path, monkeypatch):
+    from copy import deepcopy
+    from types import SimpleNamespace
+
+    from core.agency import ambient_life_director, decision_preference_learner, easier_loss, subjective_choice
+    from core.agency.initiative_arbiter import InitiativeArbiter
+    from core.coherence.binding_engine import BindingEngine
+    from core.state.aura_state import AuraState
+
+    arbiter = InitiativeArbiter()
+    binder = BindingEngine()
+    binder._engines_initialized = True
+    binder._arbiter = arbiter
+    choice = subjective_choice.SubjectiveChoiceEngine(state_path=tmp_path / "choice.json", mirror_identity=False)
+    ambient = ambient_life_director.AmbientLifeDirector(state_path=tmp_path / "ambient.json")
+    records, avoided = [], []
+    monkeypatch.setattr(subjective_choice, "get_subjective_choice_engine", lambda: choice)
+    monkeypatch.setattr(ambient_life_director, "get_ambient_life_director", lambda: ambient)
+    monkeypatch.setattr(decision_preference_learner, "get_decision_preference_learner",
+                        lambda: SimpleNamespace(record_choice=lambda **facts: records.append(facts),
+                                                effective_weights=lambda values: values))
+    monkeypatch.setattr(easier_loss, "get_avoidance_ledger",
+                        lambda: SimpleNamespace(note_choice=lambda *args: avoided.append(args), lift=lambda _, value: value))
+
+    state = AuraState.default()
+    state.cognition.pending_initiatives = [
+        {"goal": "Inspect the proof", "urgency": 0.8, "metadata": {"risk": 0.1}},
+        {"goal": "Collect another observation", "urgency": 0.7},
+    ]
+    original_queue = deepcopy(state.cognition.pending_initiatives)
+    reports = [await binder.tick(state) for _ in range(2)]
+    assert reports[0].selected_initiative and reports[0].selected_initiative == reports[1].selected_initiative
+    assert not choice.history() and not records and not avoided
+    assert not arbiter.get_selection_history() and not ambient._last_goal
+    assert state.cognition.pending_initiatives == original_queue
+
+    selected = await arbiter.arbitrate(state)
+    assert selected is not None and selected.rationale.startswith(reports[0].selected_initiative.split("(score=")[0])
+    assert len(choice.history()) == len(records) == len(avoided) == 1

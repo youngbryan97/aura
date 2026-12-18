@@ -145,7 +145,9 @@ class AmbientLifeDirector:
             foreground_sensitive=pressure >= 0.65,
         )
 
-    def prioritize_scored(self, scored: list[Any], state: Any | None = None) -> list[Any]:
+    def prioritize_scored(
+        self, scored: list[Any], state: Any | None = None, *, record_goal: bool = True,
+    ) -> list[Any]:
         if not scored:
             return scored
         context = self.build_context(state)
@@ -174,7 +176,7 @@ class AmbientLifeDirector:
             metadata["ambient_lod_mode"] = context.lod_mode
             metadata["ambient_pressure"] = round(context.pressure, 4)
         scored.sort(key=lambda item: getattr(item, "final_score", 0.0), reverse=True)
-        if scored:
+        if record_goal and scored:
             top = getattr(scored[0], "initiative", {}) or {}
             self._last_goal = str(top.get("goal") or top.get("description") or "")
             self._last_goal_at = time.time()

@@ -219,10 +219,10 @@ class BindingEngine:
                 record_degradation('binding_engine', e)
                 logger.debug("BindingEngine: TensionEngine tick failed: %s", e)
 
-        # 4. Arbitrate initiatives (choose what to do next)
+        # 4. Read initiative alignment. This report has no execution authority.
         if self._arbiter and state:
             try:
-                selection = await self._arbiter.arbitrate(state)
+                selection = await self._arbiter.arbitrate(state, preview=True)
                 if selection:
                     report.selected_initiative = selection.rationale[:80]
                     # Initiative alignment: how well does the choice match identity?

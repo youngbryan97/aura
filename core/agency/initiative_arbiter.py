@@ -139,9 +139,9 @@ class InitiativeArbiter:
     # -- Public API -----------------------------------------------------------
 
     async def arbitrate(
-        self, state: Any, *, candidates: Sequence[dict[str, Any]] | None = None,
+        self, state: Any, *, candidates: Sequence[dict[str, Any]] | None = None, preview: bool = False,
     ) -> ScoredInitiative | None:
-        """Score a submitted batch or the state's pending queue."""
+        """Score a batch. A coherence preview leaves the queue and choice history untouched."""
 
         pending = list(
             (getattr(state.cognition, "pending_initiatives", None) or ())
@@ -149,7 +149,7 @@ class InitiativeArbiter:
         )
         filtered = [initiative for initiative in pending if not _is_quarantined_initiative(initiative)]
         if len(filtered) != len(pending):
-            if candidates is None:
+            if candidates is None and not preview:
                 try:
                     state.cognition.pending_initiatives = filtered
                 except (AttributeError, TypeError) as exc:
@@ -161,7 +161,13 @@ class InitiativeArbiter:
         if not filtered:
             return None
 
-        conditions = self._read_conditions(state)
+        if preview:
+            filtered = [
+                {**item, "metadata": dict(item.get("metadata") or {})}
+                if isinstance(item.get("metadata"), dict) else dict(item)
+                for item in filtered
+            ]
+        conditions = self._read_conditions(state, preview=preview)
         scored = [
             await self.score_initiative(initiative, state, conditions=conditions)
             for initiative in filtered
@@ -172,7 +178,8 @@ class InitiativeArbiter:
         try:
             from core.agency.ambient_life_director import get_ambient_life_director
 
-            scored = get_ambient_life_director().prioritize_scored(scored, state)
+            ambient = get_ambient_life_director()
+            scored = ambient.prioritize_scored(scored, state, record_goal=not preview)
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             logger.debug("Ambient-life arbitration skipped: %s", exc)
 
@@ -269,10 +276,11 @@ class InitiativeArbiter:
         try:
             from core.agency.subjective_choice import get_subjective_choice_engine
 
-            preferred, subjective_receipt = get_subjective_choice_engine().choose_from_scored_initiatives(
-                scored,
-                context="initiative_arbiter",
-            )
+            chooser = get_subjective_choice_engine()
+            options: dict[str, Any] = {"context": "initiative_arbiter"}
+            if preview:
+                options["record"] = False
+            preferred, subjective_receipt = chooser.choose_from_scored_initiatives(scored, **options)
             if preferred is not None:
                 best = preferred
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
@@ -329,7 +337,7 @@ class InitiativeArbiter:
         rationale_parts.append(f"strongest dimension: {top_dim}={best.scores[top_dim]:.2f}")
         if subjective_receipt is not None:
             metadata = best.initiative.setdefault("metadata", {})
-            if isinstance(metadata, dict):
+            if not preview and isinstance(metadata, dict):
                 metadata["subjective_choice_id"] = subjective_receipt.choice_id
                 # Whether drive alone chose it, which decides whether acting on
                 # it is a habit or a weighed act. See core/agency/habits_are_hers.py.
@@ -351,6 +359,8 @@ class InitiativeArbiter:
             )
         best.rationale = "; ".join(rationale_parts)
 
+        if preview:
+            return best
         self._selection_history.append(best)
         self._record_choice_for_learning(best, scored, state)
         # Which harder tasks lost to this one on cost alone. Each such loss
@@ -405,8 +415,8 @@ class InitiativeArbiter:
         self._last_log_at = now
         logger.info("InitiativeArbiter: %s", best.rationale)
 
-    def _read_conditions(self, state: Any) -> _ArbitrationConditions:
-        shift = self._read_pressure_shift()
+    def _read_conditions(self, state: Any, *, preview: bool = False) -> _ArbitrationConditions:
+        shift = self._read_pressure_shift(preview=preview)
         try:
             from core.agency.consequence import world_of
 
@@ -586,7 +596,7 @@ class InitiativeArbiter:
 
         return _clamp01(min(1.0, base) + shift) * (1.0 - lightness)
 
-    def _read_pressure_shift(self) -> float:
+    def _read_pressure_shift(self, *, preview: bool = False) -> float:
         """How far the state is pressing, against how hard it usually presses.
 
         Every urgency a proposer declares is a constant chosen at its branch —
@@ -618,10 +628,11 @@ class InitiativeArbiter:
             return 0.0
         if not math.isfinite(pressure):
             return 0.0
-        self._pressures.append(pressure)
-        if len(self._pressures) < _ENOUGH_PRESSURES:
+        cohort = self._pressures.copy() if preview else self._pressures
+        cohort.append(pressure)
+        if len(cohort) < _ENOUGH_PRESSURES:
             return 0.0
-        ordered = sorted(self._pressures)
+        ordered = sorted(cohort)
         middle = len(ordered) // 2
         centre = (
             ordered[middle] if len(ordered) % 2
