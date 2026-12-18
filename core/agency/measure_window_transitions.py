@@ -5,6 +5,7 @@ import re
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -19,7 +20,7 @@ from core.cognition.grounded_finite_trace import (
 from core.perception.element_inventory import ElementInventory, read_foreground_inventory
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
-_INTEGER = re.compile(r"[+-]?[0-9]{1,19}(?:\.0{1,16})?")
+_DECIMAL = re.compile(r"[+-]?[0-9]{1,19}(?:\.[0-9]{1,16})?")
 _Label = Annotated[str, Field(min_length=1, max_length=128)]
 
 
@@ -29,6 +30,11 @@ class WindowMeasurement:
     name: _Label
     property: Literal["value", "visible"] = "value"
     under: Annotated[tuple[_Label, ...], Field(max_length=8)] = ()
+    scale: Annotated[int, Field(ge=1, le=10**9)] | None = None
+
+    def __post_init__(self) -> None:
+        if self.scale is not None and self.property != "value":
+            raise ValueError("Only numeric values can use a measurement scale.")
 
 
 class WindowGroundingRequest(BaseModel):
@@ -79,22 +85,31 @@ def measure_window(
             continue
         element, = matches
         if feature.property == "visible":
-            value = int(element.in_view) if type(element.in_view) is bool else None
+            if type(element.in_view) is not bool:
+                continue
+            lo = hi = int(element.in_view)
         elif feature.property == "value":
             raw = element.value.strip()
-            value = int(raw.partition(".")[0]) if element.kind in {"slide", "toggle"} and _INTEGER.fullmatch(raw) else None
-            if value is not None and not -(1 << 63) <= value < 1 << 63:
-                value = None
+            if element.kind not in {"slide", "toggle"} or not _DECIMAL.fullmatch(raw):
+                continue
+            value = Fraction(raw)
+            if feature.scale is None and value.denominator != 1:
+                continue
+            value *= feature.scale or 1
+            lo, remainder = divmod(value.numerator, value.denominator)
+            hi = lo + bool(remainder)
+            if not -(1 << 63) <= lo <= hi < 1 << 63:
+                continue
         else:
             raise ValueError("the window measurement asks for an unsupported property")
-        if value is not None:
-            readings[axis] = [value, value]
-            witnesses[axis] = element.element_id
+        readings[axis] = [lo, hi]
+        witnesses[axis] = element.element_id
     if not readings:
         return None
     return CapturedMeasurement(
         surface=canonical_request_hash({"scope": window_scope, "app": inventory.app, "window": inventory.window}),
-        epoch=canonical_request_hash({axis: {"role": f.role, "name": f.name, "under": f.under, "property": f.property}
+        epoch=canonical_request_hash({axis: {"role": f.role, "name": f.name, "under": f.under, "property": f.property,
+                                             **({"scale": f.scale} if f.scale is not None else {})}
                                       for axis, f in features.items()}),
         sequence=sequence,
         capture_sha256=canonical_request_hash({"at": inventory.captured_at, "elements": witnesses, "observed": readings}),

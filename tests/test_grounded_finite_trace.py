@@ -144,6 +144,7 @@ def test_window_measurements_leave_aliased_or_ocr_only_controls_unmeasured():
 
     readings = ElementInventory(elements=(
         element("a", "Input", "23.0"), element("b", "Output", "60.5"), element("c", "System", "90", "ocr"),
+        element("d", "Trim", "-0.015"),
     ), app="Synthetic mixer", window="Controls")
     features = {
         "input": WindowMeasurement("slider", "Volume", under=("Input",)),
@@ -158,6 +159,18 @@ def test_window_measurements_leave_aliased_or_ocr_only_controls_unmeasured():
     assert measure_window(replace(readings, captured_at=0), features, window_scope="scoped-owner", sequence=3) is None
     assert measure_window(replace(readings, captured_at=time.time() + 60), features,
                           window_scope="scoped-owner", sequence=3) is None
+
+    scaled = {
+        "output_tenths": WindowMeasurement("slider", "Volume", under=("Output",), scale=10),
+        "trim_hundredths": WindowMeasurement("slider", "Volume", under=("Trim",), scale=100),
+    }
+    measurement = measure_window(readings, scaled, window_scope="scoped-owner", sequence=4)
+    assert measurement is not None
+    assert measurement.measurements == {"output_tenths": [605, 605], "trim_hundredths": [-2, -1]}
+    assert measurement.epoch != measure_window(
+        readings, {**scaled, "trim_hundredths": replace(scaled["trim_hundredths"], scale=1000)},
+        window_scope="scoped-owner", sequence=5,
+    ).epoch
 
 
 @pytest.mark.parametrize("case", ["grounded", "ambiguous", "private", "changed", "elsewhere"])

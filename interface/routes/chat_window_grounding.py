@@ -54,7 +54,10 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
 
     text = result.reason
     if result.measurement is not None:
-        values = ", ".join(f"{json.dumps(axis)} = {lo}" for axis, (lo, _) in sorted(result.measurement.measurements.items()))
+        values = ", ".join(
+            f"{json.dumps(axis)} = {lo}" if lo == hi else f"{json.dumps(axis)} between {lo} and {hi}"
+            for axis, (lo, hi) in sorted(result.measurement.measurements.items())
+        )
         text = f"I measured {values} in the nominated window."
         if result.anchor is not None:
             text += f" The reading matches {json.dumps(result.anchor)} under the supplied state definitions."
