@@ -1,5 +1,14 @@
 # F25 shared semantic faculty
 
+<!-- reader-navigation:start -->
+> Aura tests ways of doing more work on hard questions. It can check a proposed answer with a program, or use a learned representation to work out the steps.
+>
+> Doing extra work takes time. Compare answers on fresh problems to see when the extra work earns that time. On a difficult delivery plan, check whether the routes satisfy the constraints and whether the software can say when the answer is uncertain.
+>
+> [Plain-language guide](PLAIN_ENGLISH_GUIDE.md#reasoning) · [Terms and examples](VARIABLES_EXPLAINED.md#reasoning) · [Evidence and related work](DEMOS_AND_RELATED_WORK.md#reasoning)
+> [All docs](DOCUMENTATION_INDEX.md) · [Glossary](GLOSSARY.md) · [Worked formulas](FORMULAS.md)
+<!-- reader-navigation:end -->
+
 Aura needs to preserve the same meaning when a goal moves between
 conversation, memory, observation, planning, calculation, and action.
 The [outside binder audit](F25_BINDER_OUTSIDE_AUDIT.md) exercises one part of

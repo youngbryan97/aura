@@ -1,5 +1,14 @@
 # orjson 3.13.0 with its four published flaws fixed
 
+<!-- reader-navigation:start -->
+> Some pages explain how to use Aura. Others record a past result, list open work, or give the rules for a test.
+>
+> The date and type of document tell you how to use it. If an old plan calls a test upcoming, look for its result in the current status page.
+>
+> [Plain-language guide](../../docs/PLAIN_ENGLISH_GUIDE.md#documentation) · [Terms and examples](../../docs/VARIABLES_EXPLAINED.md#documentation) · [Evidence and related work](../../docs/DEMOS_AND_RELATED_WORK.md#measurement)
+> [All docs](../../docs/DOCUMENTATION_INDEX.md) · [Glossary](../../docs/GLOSSARY.md) · [Worked formulas](../../docs/FORMULAS.md)
+<!-- reader-navigation:end -->
+
 On 10 December 2026 Trail of Bits published four flaws in orjson, the JSON library chromadb and stanza bring into
 Aura's environment. Every release up to 3.13.0 has them, and the maintainer had not answered by the time the post went
 out. This folder holds a fix written against the 3.13.0 source, the attacks that check it, and a script that builds it.

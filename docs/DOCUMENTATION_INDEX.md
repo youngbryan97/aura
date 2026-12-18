@@ -14,13 +14,13 @@ Below is the full inventory. Use a guide for an explanation and a dated record f
 
 [Guides](#guide-or-reference) · [Open work](#living-status-or-append-only-ledger) · [Standards and policies](#standard-policy-or-contributor-reference) · [Generated references](#generated-reference) · [Historical records](#historical-or-frozen-record)
 
-**1010 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
+**1020 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
 
 Definitions, examples and reading notes come from [the reviewed topic catalogue](../config/documentation_reading_topics.json). Regenerate navigation with `python tools/render_reader_navigation.py`; verify it with `--check`.
 
 ## Guide or reference
 
-167 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
+174 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
 
 | Page | Plain-language context |
 |---|---|
@@ -68,6 +68,10 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [Engineering adoption: what Aura took from ten mature projects](ENGINEERING_ADOPTION.md) | [Staying alive and recovering](PLAIN_ENGLISH_GUIDE.md#reliability) |
 | [Engineering design: how a drawing gets its numbers](ENGINEERING_DESIGN.md) | [Engineering calculations and drawings](PLAIN_ENGLISH_GUIDE.md#engineering) |
 | [What environmental game AI can teach Aura](ENVIRONMENTAL_GAME_AI.md) | [Visual control and moving worlds](PLAIN_ENGLISH_GUIDE.md#vision) |
+| [Outside audit of Aura’s semantic binder](F25_BINDER_OUTSIDE_AUDIT.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
+| [Functional self-access and the question of experience](F25_FUNCTIONAL_SELF_ACCESS.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
+| [F25 shared semantic faculty](F25_SEMANTIC_FACULTY.md) | [Reasoning and checking answers](PLAIN_ENGLISH_GUIDE.md#reasoning) |
+| [F25 symbolic reasoning and verified discovery](F25_SYMBOLIC_REASONING_PLAN.md) | [Reasoning and checking answers](PLAIN_ENGLISH_GUIDE.md#reasoning) |
 | [Fictional-AI Capability Map for Aura](FICTIONAL_AI_CAPABILITY_MAP.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
 | [Aura Flagship Readiness Gate](FLAGSHIP_READINESS.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
 | [Black-box flight recorder — crash-survivable last moments (roadmap A5)](FLIGHT_RECORDER.md) | [Logs, measurements and evidence trails](PLAIN_ENGLISH_GUIDE.md#observability) |
@@ -92,6 +96,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [Reproducing and reviewing ISC](ISC_REPRODUCTION.md) | [ISC and the subjecthood research](PLAIN_ENGLISH_GUIDE.md#isc) |
 | [ISC: what the latest results show](ISC_STATUS.md) | [ISC and the subjecthood research](PLAIN_ENGLISH_GUIDE.md#isc) |
 | [ISC variables, with examples](ISC_VARIABLES.md) | [ISC and the subjecthood research](PLAIN_ENGLISH_GUIDE.md#isc) |
+| [Judgement: choosing well on the evidence she has](JUDGEMENT.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Aura: The Language Substrate & Generality Programme](LANGUAGE_SUBSTRATE_AND_GENERALITY.md) | [Reasoning and checking answers](PLAIN_ENGLISH_GUIDE.md#reasoning) |
 | [How Aura learns a board game](LEARNING_FROM_GAMES.md) | [Visual control and moving worlds](PLAIN_ENGLISH_GUIDE.md#vision) |
 | [Live Runtime Production-Grade Program](LIVE_RUNTIME_PRODUCTION_GRADE.md) | [Staying alive and recovering](PLAIN_ENGLISH_GUIDE.md#reliability) |
@@ -190,6 +195,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [Aura operational cognition component demo](../proof_kernel/README.md) | [ISC and the subjecthood research](PLAIN_ENGLISH_GUIDE.md#isc) |
 | [Third-Party Replication Protocol for Aura](../research/consciousness/third_party_replication.md) | [ISC and the subjecthood research](PLAIN_ENGLISH_GUIDE.md#isc) |
 | [Dialogue Corpora Layout](../research/dialogue_corpora/README.md) | [Memory and recall](PLAIN_ENGLISH_GUIDE.md#memory) |
+| [orjson 3.13.0 with its four published flaws fixed](../third_party/orjson/README.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
 | [Replicate the substrate battery on your Mac](../tools/replicate/README.md) | [ISC and the subjecthood research](PLAIN_ENGLISH_GUIDE.md#isc) |
 | [Unattended LoRA Training (macOS)](../training/README_UNATTENDED.md) | [Learning and kept procedures](PLAIN_ENGLISH_GUIDE.md#learning) |
 
@@ -277,7 +283,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 
 ## Historical or frozen record
 
-782 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
+785 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
 
 | Page | Plain-language context |
 |---|---|
@@ -425,8 +431,10 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [L09, the next attempt: learned where she is wrong, on what people ask](design-docs/L09_NEXT_LEARNING_WHERE_SHE_IS_WRONG.md) | [Learning and kept procedures](PLAIN_ENGLISH_GUIDE.md#learning) |
 | [The 56 games and what they ask](design-docs/THE_56_GAMES_AND_WHAT_THEY_ASK.md) | [Visual control and moving worlds](PLAIN_ENGLISH_GUIDE.md#vision) |
 | [The dimensions of a place to play](design-docs/THE_DIMENSIONS_OF_A_PLACE_TO_PLAY.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
+| [What games know how to do](design-docs/WHAT_GAMES_KNOW_HOW_TO_DO.md) | [Visual control and moving worlds](PLAIN_ENGLISH_GUIDE.md#vision) |
 | [What it takes to beat the 56, and the general capability that does it](design-docs/WHAT_IT_TAKES_TO_BEAT_THE_56.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [What the runners won by](design-docs/WHAT_THE_RUNNERS_WON_BY.md) | [Visual control and moving worlds](PLAIN_ENGLISH_GUIDE.md#vision) |
+| [Where each can go](design-docs/WHERE_EACH_CAN_GO.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Repair executors and general reasoning](design-docs/repair-executors-and-general-reasoning.md) | [Reasoning and checking answers](PLAIN_ENGLISH_GUIDE.md#reasoning) |
 | [Foreground Completion Ownership](evidence/2026-08-30-foreground-completion-ownership.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
 | [Audit Spec — Being Closed Loop v3](evidence/AUDIT_SPEC_BEING_CLOSED_LOOP_V3.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
@@ -795,6 +803,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [Native supervision identifiability, 2026-09-26](evidence/G_NATIVE_SUPERVISION_IDENTIFIABILITY_2026-09-26.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Shared causal-prefix computation](evidence/G_NATIVE_TRIE_ARITHMETIC_2026-09-26.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Runtime recovery and residual sampling](evidence/G_RUNTIME_WATCH_AND_RESIDUAL_2026-09-16.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
+| [Where Aura's code asks her model, before any of it was changed](evidence/HER_MODEL_ROUTING_MAP_2026-11-30.md) | [Language models and internal steering](PLAIN_ENGLISH_GUIDE.md#models) |
 | [Her training buffer, only what people said: 19 October 2026](evidence/HER_TRAINING_BUFFER_ONLY_PEOPLE_2026-10-19.md) | [Learning and kept procedures](PLAIN_ENGLISH_GUIDE.md#learning) |
 | [Interiority: what each faculty moves when you take it away](evidence/INTERIORITY_ABLATION.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
 | [The council's proposals, item by item](evidence/INTERIORITY_COUNCIL_DOCKET.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |

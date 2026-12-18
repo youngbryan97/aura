@@ -282,6 +282,12 @@ struct Habits {
     /// Whether a look stopped partway through a depth keeps what that depth had found: a move looked at whole there and
     /// found better than the best of the depth before (1), or only what whole depths found (nought).
     keeps_the_unfinished: f64,
+    /// Whether, between depths, a look given a soft time foretells what the next depth will take from how its last
+    /// depths grew, and stops where finishing that depth would end further from the time it means to take than
+    /// stopping now does (1), or begins every depth while it is short of that time (nought). LIVE 17 December 2026,
+    /// against Stockfish, turn 66 began a depth at 40 s of a 45 s share and was stopped at 127 s, the most it could
+    /// take, its move unchanged through 46 depths.
+    predicts_the_next: f64,
     /// Whether a look past the horizon begins with the move the table holds as best there, and tells the table the one
     /// it found (1; nought neither).
     hints_the_horizon: f64,
@@ -459,6 +465,7 @@ impl Default for Habits {
             take_first_shortens: 1.0,
             asks_again_by_how_far: 1.0,
             keeps_the_unfinished: 1.0,
+            predicts_the_next: 0.0,
             hints_the_horizon: 1.0,
             told_by_the_last: 1.0,
             refuted_at_once_shortens: 1.0,
@@ -5679,8 +5686,10 @@ impl<'a> Searcher<'a> {
                     self.soft * (1.0 + h.unsteady_by * changes) * if fell { 1.0 + h.falling_by } else { 1.0 }
                 };
                 let elapsed = self.started.elapsed().as_secs_f64();
-                if elapsed >= wanted.min(self.seconds)
+                let meant = wanted.min(self.seconds);
+                if elapsed >= meant
                     || (!learned && held >= 3 && elapsed >= self.soft * h.steady_share)
+                    || (h.predicts_the_next > 0.0 && next_depth_takes(&self.acc.iterations) >= 2.0 * (meant - elapsed))
                 {
                     best_score = score;
                     done = depth;
@@ -7906,4 +7915,26 @@ fn aura_board_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(seen_as_practice_sees, m)?)?;
     m.add_function(wrap_pyfunction!(a_layer_fitted::a_layer_fitted, m)?)?;
     Ok(())
+}
+
+
+/// What the next depth of a look will take, in seconds, foretold from the depths it has finished (each as the
+/// milliseconds since the look began at which it finished): the last depth's time, grown by the middle of the last
+/// three growths from one depth to the next, and never quicker than the last. Nought where fewer than three depths have
+/// finished, which foretells nothing.
+fn next_depth_takes(iterations: &[(i32, i32, bool, u64, f64)]) -> f64 {
+    let n = iterations.len();
+    if n < 3 {
+        return 0.0;
+    }
+    let took = |i: usize| iterations[i].3.saturating_sub(if i > 0 { iterations[i - 1].3 } else { 0 }) as f64;
+    let mut growths: Vec<f64> = (n.saturating_sub(3).max(1)..n)
+        .filter(|&i| took(i - 1) > 0.0)
+        .map(|i| took(i) / took(i - 1))
+        .collect();
+    if growths.is_empty() {
+        return 0.0;
+    }
+    growths.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    took(n - 1) / 1000.0 * growths[growths.len() / 2].max(1.0)
 }

@@ -1,5 +1,14 @@
 # What environmental game AI can teach Aura
 
+<!-- reader-navigation:start -->
+> For visual control, Aura connects what it sees on the screen to an object, its motion, and the effect of an action.
+>
+> The software needs to keep track of the same object over time while the screen and controls update at different speeds. In Pong, the ball can move between the frame the system reads and the moment its key press reaches the game.
+>
+> [Plain-language guide](PLAIN_ENGLISH_GUIDE.md#vision) · [Terms and examples](VARIABLES_EXPLAINED.md#vision) · [Evidence and related work](DEMOS_AND_RELATED_WORK.md#agents)
+> [All docs](DOCUMENTATION_INDEX.md) · [Glossary](GLOSSARY.md) · [Worked formulas](FORMULAS.md)
+<!-- reader-navigation:end -->
+
 The strongest references for Aura are **Rain World** for bodies that live in a world with independent actors, **S.T.A.L.K.E.R.** for persistent state at different levels of detail, **Alien: Isolation** for search under partial observation, and **Zelda** for composable object effects. **F.E.A.R.**, **Halo 2 and 3**, and **Killzone** show how to organize those abilities. **Gran Turismo Sophy** shows what disciplined high-speed control can accomplish with a declared observation budget. **NetHack** shows why procedural diversity, persistent state and tool effects matter more than finishing a familiar level.
 
 The implementation accounts below identify what is documented by developers or in published work. Player and modding accounts cover observed behavior and reproducible failure cases. The transfer proposals apply to original simulations, game screens and ordinary authorized desktop use. Keep the observations and action interfaces explicit in each case.

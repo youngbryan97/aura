@@ -1,5 +1,14 @@
 # Functional self-access and the question of experience
 
+<!-- reader-navigation:start -->
+> The architecture is the software that coordinates Aura’s conversations, memory, attention, and actions.
+>
+> Following information through the system explains how a component can change what you see or what the computer does. A stored correction can only affect a later answer if the reply uses the record that contains it.
+>
+> [Plain-language guide](PLAIN_ENGLISH_GUIDE.md#architecture) · [Terms and examples](VARIABLES_EXPLAINED.md#architecture) · [Evidence and related work](DEMOS_AND_RELATED_WORK.md#runtime)
+> [All docs](DOCUMENTATION_INDEX.md) · [Glossary](GLOSSARY.md) · [Worked formulas](FORMULAS.md)
+<!-- reader-navigation:end -->
+
 11 December 2026
 
 Aura can already use some internal states before a language model sees them.

@@ -1,5 +1,14 @@
 # Outside audit of Aura’s semantic binder
 
+<!-- reader-navigation:start -->
+> A test states what will be measured, what it will be compared with, and what counts as a pass.
+>
+> Source code, a passing test, and a useful result in practice each answer a different question. To see whether memory helps, try the same tasks with memory enabled and disabled. Keep every success and failure.
+>
+> [Plain-language guide](PLAIN_ENGLISH_GUIDE.md#measurement) · [Terms and examples](VARIABLES_EXPLAINED.md#measurement) · [Evidence and related work](DEMOS_AND_RELATED_WORK.md#measurement)
+> [All docs](DOCUMENTATION_INDEX.md) · [Glossary](GLOSSARY.md) · [Worked formulas](FORMULAS.md)
+<!-- reader-navigation:end -->
+
 The first independent Gemini v15 audit passed on
 `0132895dd6658a6100089cd1e1deb8fc87323af1`, which contains binder revision
 `5274697f612cced142ed8c7cd6d4988268efc7f2`. It covered all ten families in
