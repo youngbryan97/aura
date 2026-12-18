@@ -235,7 +235,7 @@ async def read_named_work_record(said: str, *, session_id: str, keep_support: bo
         if allow_support and any(match is not WorkRecordMatch.UNCOVERED for match in coverage):
             record_supporting_reply_evidence(
                 said, producer="work_record", source=observation.name, observed=observation.runtime_summary(),
-                scope="These are saved design and check records. The other questions need their own evidence.",
+                scope="These are saved design and check records. The remaining requested details need their own evidence.",
                 evidence_roots=(canonical_request_hash(observation.evidence(details=True)),),
             )
         return None
@@ -352,13 +352,15 @@ async def _take_up(
             request = work.named[0].request if len(work.named) == 1 else None
             if request is not None:
                 hold(dataclasses.replace(asked, request_id=request.id))
+                if reading.strip() == said.strip():
+                    # Resolve coverage through the same reader as owner ingress.
+                    # A status classification and a project name do not prove
+                    # that the aggregate record answers every requested detail.
+                    return await read_named_work_record(said, session_id=session_id, keep_support=True) is not None
             _recorded(said, {"named_work": [item.evidence(details=True) for item in work.named[:4]],
-                             "matched_records": len(work.named)}, request=request, read_only=True)
-            if request is not None:
-                from core.conversation.turn_evidence_custody import record_turn_work_status
-
-                record_turn_work_status(request.id, said, work.named[0].runtime_summary())
-            return True
+                             "matched_records": len(work.named), "complete_answer": False},
+                      request=request, read_only=True)
+            return False
     ledger = get_requests_of_her()
     exchange = await _the_exchange_before(session_id, said)
     before = [str(exchange.get("user") or "")] if exchange else []

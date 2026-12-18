@@ -260,7 +260,7 @@ async def test_named_status_reads_her_project_without_resuming_any_work(catalogu
     from interface.routes import chat_no_reply
 
     _, _, own, other = catalogue
-    message = "What was Little Virtual Computer built to do, and how many of its checks are passing?"
+    message = "What was Little Virtual Computer built to do, and how many of its saved checks pass?"
     reads = []
     read = work_awareness.observe_work
 
@@ -302,6 +302,66 @@ async def test_named_status_reads_her_project_without_resuming_any_work(catalogu
         assert chat_no_reply.what_the_runtime_held(message) == ""
     assert _matches_corpus(message)
     assert chat_no_reply.what_the_runtime_held(message) == ""
+    assert own.stands == PARTLY
+
+
+@pytest.mark.asyncio
+async def test_exact_named_progress_remains_available_through_status(catalogue, monkeypatch):
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, turn_work_status_summary
+    from core.runtime.begun_early import in_a_turn
+
+    monkeypatch.setattr(chat_carrying_out, "hold", lambda *_: None)
+    _, _, own, _ = catalogue
+    message = "What is Little Virtual Computer's recorded progress?"
+    with (
+        bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")),
+        bind_turn_evidence_custody(session_id=SESSION, turn_id="exact-work-progress"),
+        in_a_turn(),
+    ):
+        assert await chat_carrying_out._take_up(
+            Asked(message, "status", "act"), message, session_id=SESSION, attachments=[],
+            his=True, on_admitted=lambda *_: pytest.fail("reading the work must not start it"),
+        )
+        assert "3 of 4 passing" in turn_work_status_summary(message)
+    assert own.stands == PARTLY
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message", [
+    "How many of Little Virtual Computer's saved checks pass in Safari?",
+    "What was Little Virtual Computer built to do, and how would you use it to teach microprocessors?",
+])
+async def test_named_status_classification_cannot_complete_unchecked_questions(catalogue, monkeypatch, message):
+    from types import SimpleNamespace
+
+    from core.cognition import evidence_relevance
+    from core.conversation.supporting_evidence import supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, turn_work_status_summary
+    from core.runtime.begun_early import in_a_turn
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    checked = SimpleNamespace(measured=True, relevant=True, score=1.0)
+    monkeypatch.setattr(evidence_relevance, "assess_evidence_cohort",
+                        lambda qs, refs: [[checked] * len(refs) for _ in qs])
+    monkeypatch.setattr(chat_carrying_out, "hold", lambda *_: None)
+    _, _, own, _ = catalogue
+    turn = TurnOutcome(origin="test")
+    with (
+        bind_turn(turn),
+        bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")),
+        bind_turn_evidence_custody(session_id=SESSION, turn_id=turn.turn_id) as custody,
+        in_a_turn(),
+    ):
+        taken_up = await chat_carrying_out._take_up(
+            Asked(message, "status", "act"), message, session_id=SESSION, attachments=[],
+            his=True, on_admitted=lambda *_: pytest.fail("reading the work must not start it"),
+        )
+        assert turn_work_status_summary(message) == ""
+        assert custody.complete_answer(message) is None
+        assert not taken_up
+        support = supporting_reply_evidence(message, producer="work_record")
+        assert "3 of 4 passing" in support
+        assert "remaining requested details need their own evidence" in support
     assert own.stands == PARTLY
 
 
@@ -490,7 +550,7 @@ async def test_named_work_contributes_to_a_mixed_question_without_completing_it(
         if expected:
             assert "An offline simulator with a step debugger." in support
             assert "3 of 4 passing" in support
-            assert "other questions need their own evidence" in support
+            assert "remaining requested details need their own evidence" in support
             assert support in turn_grounding_evidence()
         else:
             assert not support
