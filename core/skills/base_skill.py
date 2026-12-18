@@ -25,7 +25,7 @@ from pydantic import BaseModel
 
 from core.exceptions import ContainerError
 from core.runtime.errors import record_degradation
-from core.runtime.tool_result_contracts import observed_adapter_return
+from core.runtime.tool_result_contracts import copy_tool_result, observed_adapter_return
 
 logger = logging.getLogger("Skills")
 
@@ -561,7 +561,7 @@ class BaseSkill(ABC):
 
         normalized_result: dict[str, Any]
         if isinstance(result, dict):
-            normalized_result = dict(result)
+            normalized_result = copy_tool_result(result)
         else:
             normalized_result = {"ok": True, "content": str(result)}
 

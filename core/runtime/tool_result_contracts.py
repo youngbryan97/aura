@@ -6,6 +6,32 @@ from collections.abc import Iterator, Mapping
 from typing import Any
 
 
+class ObservedToolResult[T](dict[str, Any]):
+    """Tool fields with an observation owned by the producing instrument.
+
+    The observation is deliberately outside the mapping that goes to JSON.
+    Output text and caller-supplied fields cannot supply this evidence.
+    """
+
+    __slots__ = ("_observation",)
+
+    def __init__(self, fields: Mapping[str, Any], observation: T) -> None:
+        super().__init__(fields)
+        self._observation = observation
+
+    @property
+    def observation(self) -> T:
+        return self._observation
+
+    def copy(self) -> ObservedToolResult[T]:
+        return ObservedToolResult(self, self.observation)
+
+
+def copy_tool_result(result: dict[str, Any]) -> dict[str, Any]:
+    """Keep in-process observation custody when normalizing public fields."""
+    return result.copy() if isinstance(result, ObservedToolResult) else dict(result)
+
+
 def literal_tool_output(text: str) -> str:
     """Show tool-supplied text literally, including its own code delimiters."""
     longest = max((len(run) for run in re.findall(r"`+", text)), default=0)

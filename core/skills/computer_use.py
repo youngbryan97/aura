@@ -25,6 +25,7 @@ from core.conversation.word_markers import (
 )
 from core.runtime.app_target_resolution import resolve_installed_app_target
 from core.runtime.atomic_writer import atomic_write_text
+from core.runtime.desktop_task_contract import SCREEN_READING_ACTIONS
 from core.runtime.errors import CapabilityDenied, FallbackClassification, record_degradation
 from core.runtime.host_clock import read_host_clock_text
 from core.runtime.os_automation_effects import canonical_app_target
@@ -2411,7 +2412,7 @@ end tell
             params = ComputerUseParams(**params)
         context = dict(context or {})
         if context.get("action_executor_managed_welfare_transaction"):
-            return await self._execute_action(params, context)
+            return await self._execute_with_observation(params, context)
 
         action = str(params.action or "").strip().lower()
         tx = None
@@ -2437,7 +2438,7 @@ end tell
                 extra={"requested_action": action},
             )
 
-        result = await self._execute_action(params, context)
+        result = await self._execute_with_observation(params, context)
         if tx is None or body_service is None or welfare_service is None:
             return result
 
@@ -2462,6 +2463,32 @@ end tell
             )
             result["welfare_transaction_error"] = str(exc)
         return result
+
+    async def _execute_with_observation(self, params: Any, context: dict[str, Any]) -> dict[str, Any]:
+        action = str(params.action or "").strip().lower()
+        if action not in SCREEN_READING_ACTIONS:
+            return await self._execute_action(params, context)
+
+        started_at = time.time()
+        result = await self._execute_action(params, context)
+        text = result.get("text")
+        if result.get("ok") is not True or not isinstance(text, str) or not text.strip():
+            return result
+
+        from core.perception.observation_evidence import Observation, ObservationKind
+        from core.runtime.tool_result_contracts import ObservedToolResult
+
+        observed_at = result.get("timestamp")
+        if type(observed_at) not in (float, int) or not 0.0 < observed_at <= time.time():
+            observed_at = started_at
+        observation = Observation(
+            kind=ObservationKind.SCREEN_TEXT,
+            capture=text,
+            source=str(result.get("active_app") or result.get("source") or ""),
+            at=observed_at,
+            detail={"desktop_action": action},
+        )
+        return ObservedToolResult(result, observation)
 
     async def _execute_action(self, params: Any, context: dict[str, Any]) -> dict[str, Any]:
         if isinstance(params, dict):

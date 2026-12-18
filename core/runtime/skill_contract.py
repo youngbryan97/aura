@@ -489,6 +489,8 @@ def apply_action_expectation_payload(
     if expectation is None or not isinstance(payload, dict) or not payload.get("ok", True):
         return payload
 
+    from core.runtime.tool_result_contracts import copy_tool_result
+
     raw_status = str(payload.get("status") or "").strip()
     try:
         status = SkillStatus(raw_status) if raw_status else SkillStatus.SUCCESS_VERIFIED
@@ -507,7 +509,7 @@ def apply_action_expectation_payload(
             expectation=expectation,
         )
     )
-    result = dict(payload)
+    result = copy_tool_result(payload)
     result["verification_evidence"] = checked.verification_evidence
     result["expectation_verdict"] = dict(
         checked.verification_evidence.get("expectation_verdict") or {}

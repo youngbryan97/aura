@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
+SCREEN_READING_ACTIONS = frozenset({"inspect_screen", "read_screen_text"})
+
 DESKTOP_TASK_ALLOWED_ACTIONS: tuple[str, ...] = (
     "click",
     "type",

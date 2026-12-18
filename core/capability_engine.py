@@ -24,6 +24,7 @@ from core.runtime.network_gateway import get_network_gateway
 from core.runtime.principal_context import current_relational_principal
 from core.runtime.subprocess_gateway import get_subprocess_gateway
 from core.runtime.tool_result_contracts import (
+    copy_tool_result,
     observed_adapter_return,
     tool_effect_can_be_retried,
     tool_requires_reconciliation,
@@ -6520,7 +6521,7 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                         except (OSError, RuntimeError, TypeError, ValueError) as _sm_exc:
                             self.logger.debug("Grounding check skipped: %s", _sm_exc)
                     if isinstance(output, dict):
-                        payload = dict(output)
+                        payload = copy_tool_result(output)
                         payload["ok"] = bool(
                             payload.get(
                                 "ok",

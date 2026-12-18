@@ -33,13 +33,14 @@ from core.runtime.desktop_objective_intent import (
 from core.runtime.desktop_task_contract import (
     DESKTOP_TASK_ALLOWED_ACTIONS,
     DESKTOP_TASK_RETRY_SAFE_ACTIONS,
+    SCREEN_READING_ACTIONS,
 )
 from core.runtime.errors import record_degradation
 from core.runtime.os_automation_effects import (
     extract_target_apps,
     extract_target_paths,
 )
-from core.runtime.tool_result_contracts import tool_requires_reconciliation
+from core.runtime.tool_result_contracts import ObservedToolResult, tool_requires_reconciliation
 from core.runtime.watched_goal import read_watched_goal
 from core.skills.base_skill import BaseSkill
 from core.skills.file_modification_intent import requested_file_modification
@@ -104,7 +105,7 @@ _COMPUTER_USE_SKILL = None
 _FOCUS_SENSITIVE_ACTIONS = frozenset({"type", "hotkey", "click", "scroll", "read_screen_text"})
 
 #: Steps that only look at the screen.
-_LOOKING_ACTIONS = frozenset({"read_screen_text", "inspect_screen"})
+_LOOKING_ACTIONS = SCREEN_READING_ACTIONS
 
 #: "wait 5 seconds", "in 10s", "after 3 seconds", "hold on for 2 minutes".
 #: The duration has to be STATED. An unquantified "wait a moment" leaves the
@@ -3729,6 +3730,7 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
         from core.perception.observation_evidence import (
             Observation,
             ObservationKind,
+            observation_from_result,
             remember_observation,
         )
 
@@ -3750,7 +3752,7 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
             # that passed through her, and every follow-up would force
             # another capture that answers a question about the PAST with a
             # reading of the PRESENT.
-            observation = Observation(
+            observation = observation_from_result(result, str(objective or "")) or Observation(
                 kind=ObservationKind.SCREEN_TEXT,
                 capture=capture,
                 request=str(objective or ""),
@@ -4664,7 +4666,7 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
                 "empty": bool(getattr(observation, "is_empty", False)),
             },
         }
-        return {
+        return ObservedToolResult({
             "ok": True,
             "status": "answered_from_ambient_observation",
             "objective": objective,
@@ -4677,7 +4679,7 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
             # for a reading of this instant. The age travels with it.
             "observation_age_s": age_s,
             "captured_now": False,
-        }
+        }, observation)
 
     async def _attach_pointing(self, objective: str, payload: dict[str, Any]) -> dict[str, Any]:
         """If she was asked to point, try to; either way say which happened (core/perception/screen_highlight.py)."""
@@ -5306,7 +5308,7 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
                     f"Desktop task completed {completed_count}/{len(steps)} mechanical steps, "
                     f"but still requires: {', '.join(missing)}."
                 )
-        return payload
+        return ObservedToolResult(payload, observation) if observation is not None else payload
 
     async def execute(self, params: Any, context: dict[str, Any]) -> dict[str, Any]:
         if isinstance(params, dict):

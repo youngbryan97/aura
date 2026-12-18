@@ -70,7 +70,11 @@ class IdempotentOutcome:
         it came.
         """
         if self.replayed and isinstance(self.value, dict):
-            return {**self.value, "idempotent_replay": True, "idempotency_key": idempotency_key}
+            from core.runtime.tool_result_contracts import copy_tool_result
+
+            marked = copy_tool_result(self.value)
+            marked.update(idempotent_replay=True, idempotency_key=idempotency_key)
+            return marked
         return self.value
 
 
