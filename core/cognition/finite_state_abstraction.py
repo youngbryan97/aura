@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from itertools import combinations
 from typing import Annotated, Any, Literal
 
@@ -771,21 +771,16 @@ def transfer_finite_outcomes(
     return _outcome_certificate(target, groups, outcomes, parent=receipt["receipt_sha256"])
 
 
-def repair_finite_outcomes(
-    source: FiniteObservationWorld, receipt: Mapping[str, Any], target: FiniteObservationWorld,
-) -> dict[str, Any]:
-    """Reuse checked outcomes outside the predecessor closure of changed rules."""
-    from core.cognition.what_a_small_world_comes_to import worked_out_by_number
-
+def _retained_outcome_states(
+    source: FiniteObservationWorld, receipt: Mapping[str, Any], states: dict[str, FiniteStateObservation],
+    incoming: Mapping[str, list[str]],
+) -> tuple[set[str], set[str]]:
     source = FiniteObservationWorld.model_validate(source.model_dump(mode="json"))
-    target = FiniteObservationWorld.model_validate(target.model_dump(mode="json"))
     if not recheck_finite_outcomes(source, receipt):
         raise ValueError("the retained outcome certificate does not verify against its source world")
-    states = dict(sorted(target.checked().items()))
     prior = receipt["class_by_state"]
     changed = set()
     seeds = set()
-    incoming: dict[str, list[str]] = defaultdict(list)
     for name, row in states.items():
         before = source.states.get(name)
         next_names = set(row.transitions.values())
@@ -799,19 +794,22 @@ def repair_finite_outcomes(
                     or next_names - prior.keys()
                     or {prior[child] for child in next_names} != {prior[child] for child in old_names}):
                 seeds.add(name)
-        for child in next_names:
-            incoming[child].append(name)
-
     affected = set(seeds)
     pending = deque(sorted(seeds))
     while pending:
-        for parent in incoming[pending.popleft()]:
+        for parent in incoming.get(pending.popleft(), ()):
             if parent not in affected:
                 affected.add(parent)
                 pending.append(parent)
+    return changed, affected
 
-    groups = _group({name: ("affected", name) if name in affected else ("retained", prior[name]) for name in states})
-    boundary = {groups[name]: tuple(receipt["outcomes"][prior[name]]) for name in states if name not in affected}
+
+def _settle_outcome_boundary(
+    target: FiniteObservationWorld, states: dict[str, FiniteStateObservation], groups: dict[str, int],
+    boundary: dict[int, Outcome], parent: str,
+) -> dict[str, Any]:
+    from core.cognition.what_a_small_world_comes_to import worked_out_by_number
+
     quotient = _check_outcome_partition(states, groups)
     solved = worked_out_by_number(
         len(quotient), quotient.__getitem__, lambda row: _outcome_signature(row, groups)[-1],
@@ -820,11 +818,73 @@ def repair_finite_outcomes(
     if not solved.complete:
         raise ValueError("the changed dependency region did not settle on the declared world")
     outcomes = list(zip(map(int, solved.forced), map(int, solved.turns), strict=True))
-    certificate = _outcome_certificate(target, groups, outcomes, parent=receipt["receipt_sha256"])
+    return _outcome_certificate(target, groups, outcomes, parent=parent)
+
+
+def _outcome_predecessors(states: Mapping[str, FiniteStateObservation]) -> dict[str, list[str]]:
+    incoming: dict[str, list[str]] = defaultdict(list)
+    for name, row in states.items():
+        for successor in set(row.transitions.values()):
+            incoming[successor].append(name)
+    return incoming
+
+
+def repair_finite_outcomes(
+    source: FiniteObservationWorld, receipt: Mapping[str, Any], target: FiniteObservationWorld,
+) -> dict[str, Any]:
+    """Reuse checked outcomes outside the predecessor closure of changed rules."""
+    target = FiniteObservationWorld.model_validate(target.model_dump(mode="json"))
+    states = dict(sorted(target.checked().items()))
+    changed, affected = _retained_outcome_states(source, receipt, states, _outcome_predecessors(states))
+    prior = receipt["class_by_state"]
+    groups = _group({name: ("affected", name) if name in affected else ("retained", prior[name]) for name in states})
+    boundary = {groups[name]: tuple(receipt["outcomes"][prior[name]]) for name in states if name not in affected}
+    certificate = _settle_outcome_boundary(target, states, groups, boundary, receipt["receipt_sha256"])
     body = {
         "schema": "aura.finite_outcome_repair.v1", "status": "proved", "certificate": certificate,
         "changed_states": sorted(changed), "affected_states": sorted(affected),
-        "reused_classes": len(boundary), "resolved_classes": len(quotient) - len(boundary),
+        "reused_classes": len(boundary), "resolved_classes": certificate["classes"] - len(boundary),
+    }
+    return {**body, "receipt_sha256": canonical_request_hash(body)}
+
+
+class FiniteOutcomeSource(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    world: FiniteObservationWorld
+    receipt: dict[str, Any]
+
+
+def compose_finite_outcomes(
+    sources: Sequence[FiniteOutcomeSource], target: FiniteObservationWorld,
+) -> dict[str, Any]:
+    """Solve a larger observed world using several verified regions as boundaries."""
+    if not 2 <= len(sources) <= 8:
+        raise ValueError("supply between two and eight source proofs")
+    target = FiniteObservationWorld.model_validate(target.model_dump(mode="json"))
+    states = dict(sorted(target.checked().items()))
+    incoming = _outcome_predecessors(states)
+    groups = _outcome_partition(states)
+    boundary: dict[int, Outcome] = {}
+    source_coverage = {}
+    for source in sources:
+        receipt = source.receipt
+        _, affected = _retained_outcome_states(source.world, receipt, states, incoming)
+        admitted = set()
+        for name in states.keys() - affected:
+            group = groups[name]
+            admitted.add(group)
+            outcome = tuple(receipt["outcomes"][receipt["class_by_state"][name]])
+            if boundary.setdefault(group, outcome) != outcome:
+                raise ValueError("the verified source outcomes disagree in the target class")
+        source_coverage[receipt["receipt_sha256"]] = len(admitted)
+    parent = canonical_request_hash(source_coverage)
+    certificate = _settle_outcome_boundary(target, states, groups, boundary, parent)
+    body = {
+        "schema": "aura.finite_outcome_composition.v1", "status": "proved", "certificate": certificate,
+        "source_coverage": source_coverage,
+        "reused_states": sum(group in boundary for group in groups.values()),
+        "reused_classes": len(boundary), "resolved_classes": certificate["classes"] - len(boundary),
     }
     return {**body, "receipt_sha256": canonical_request_hash(body)}
 

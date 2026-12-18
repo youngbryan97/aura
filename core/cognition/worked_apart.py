@@ -982,6 +982,8 @@ def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
         AmbiguousActionCorrespondence,
         FiniteCompositionCheck,
         FiniteObservationWorld,
+        FiniteOutcomeSource,
+        compose_finite_outcomes,
         discover_finite_action_correspondence,
         discover_finite_correspondences,
         repair_finite_outcomes,
@@ -996,17 +998,26 @@ def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
     observations = given.get("observations", {})
     observation_anchors = observations
     try:
-        source = FiniteObservationWorld.model_validate(given["source"])
         target = FiniteObservationWorld.model_validate(given["target"])
         states, actions = given.get("states"), given.get("actions", {})
         repair = given.get("repair_changed") is True
         if repair and given.get("outcome_only") is not True:
             raise ValueError("changed dependencies can be repaired for outcome certificates")
+        supplied = given.get("sources")
+        if supplied is not None and (not repair or given.get("source") is not None or given.get("receipt") is not None):
+            raise ValueError("multiple source proofs require outcome repair and replace the single source and receipt")
+        source = FiniteObservationWorld.model_validate(given.get("source")) if supplied is None else None
         if given.get("outcome_only") is True:
             if states is not None or actions or observations or discover or discover_observations or given.get("composition"):
                 raise ValueError("outcome transfer compares choices and results without matching individual operations")
             if repair:
-                result = repair_finite_outcomes(source, given["receipt"], target)
+                if source is None:
+                    if not isinstance(supplied, list) or not 2 <= len(supplied) <= 8:
+                        raise ValueError("supply between two and eight source proofs")
+                    sources = [FiniteOutcomeSource.model_validate(item) for item in supplied]
+                    result = compose_finite_outcomes(sources, target)
+                else:
+                    result = repair_finite_outcomes(source, given["receipt"], target)
                 _, answer, method, _ = _finite_abstraction_result(
                     result["certificate"], asked, show_certificate=given.get("show_certificate") is True,
                     asked_start=target.start,

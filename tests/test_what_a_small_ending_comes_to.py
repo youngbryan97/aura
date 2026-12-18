@@ -675,8 +675,11 @@ def test_rehearsal_learns_a_verified_outcome_when_its_game_stops_early(monkeypat
     unproved = practice.rehearse(
         different, start, practice.a_first_rehearsal(different), games=2, nodes=200, endings=held,
     )
+    without_table = practice.rehearse(
+        different, start, practice.a_first_rehearsal(different), games=2, nodes=200,
+    )
     assert unproved.proof_labels_last_round == 0
-    assert unproved.samples_y and exact.samples_y != unproved.samples_y
+    assert unproved.samples_y == without_table.samples_y
 
 
 def test_search_preserves_a_checked_draw_and_still_respects_a_refused_move():
@@ -768,6 +771,52 @@ def test_retained_dense_values_support_decisive_boundaries_without_admitting_zer
     assert retained.verified_body_sha256 == digest
     assert ending_for_checked_play(retained, SMALL) is None
     assert checked_decisive_value(retained, replace(SMALL, count_to_draw=7), here) is None
+
+
+def test_an_expanded_material_class_reuses_its_retained_capture_dependency(tmp_path, monkeypatch):
+    import hashlib
+
+    import pytest
+
+    from core.agency import searching_by_kind
+    from core.runtime import state_ownership
+    from tools.retain_verified_ending import retain_verified_ending
+
+    engine = searching_by_kind._compiled()
+    if not hasattr(engine, "paged_ending"):
+        pytest.skip("requires file-backed ending tables")
+    monkeypatch.setattr(state_ownership, "state_root", lambda: tmp_path)
+    dependency = ((FIRST, "K"), (SECOND, "K"))
+    target = HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL
+    expected = an_ending_worked_out(SMALL, target, seconds=5).values.tobytes()
+    data = an_ending_worked_out(SMALL, dependency, seconds=5).values.tobytes()
+    proof = tmp_path / "capture-proof.i16"
+    proof.write_bytes(data)
+    retain_verified_ending(
+        SMALL, dependency, proof, layout="dense-v1", stored_bytes=len(data),
+        body_sha256=hashlib.sha256(data).hexdigest(),
+        rules_sha256=hashlib.sha256(searching_by_kind.described(SMALL).encode()).hexdigest(),
+        verified_receipt_sha256="a" * 64,
+    )
+
+    actual_solve = engine.work_out_ending
+    solves = []
+
+    def counted(description, material, *args, **kwargs):
+        solves.append(tuple(material))
+        return actual_solve(description, material, *args, **kwargs)
+
+    monkeypatch.setattr(engine, "work_out_ending", counted)
+    fresh = {}
+    extended = an_ending_worked_out(SMALL, target, seconds=5, held=fresh)
+    assert extended.complete and extended.values.tobytes() == expected
+    assert solves == [target]
+    assert fresh[dependency].paged_values is not None
+
+    other_rules = replace(SMALL, count_to_draw=20)
+    solves.clear()
+    assert an_ending_worked_out(other_rules, target, seconds=5).complete
+    assert dependency in solves
 
 
 def test_native_solver_warms_only_verified_dependency_bytes_that_fit(tmp_path):

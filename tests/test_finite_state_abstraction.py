@@ -2092,6 +2092,66 @@ def test_outcome_repair_reuses_checked_values_when_a_move_keeps_its_successor_cl
 
 
 @pytest.mark.asyncio
+async def test_outcome_proofs_compose_across_regions_and_feed_the_next_solve():
+    from core.cognition.finite_state_abstraction import (
+        FiniteObservationWorld, FiniteOutcomeSource, abstract_finite_outcomes, compose_finite_outcomes,
+        recheck_finite_outcomes,
+    )
+    from core.cognition.native_problem import work_out_native_problem
+
+    def world(start, states):
+        return FiniteObservationWorld.model_validate({"start": start, "states": states})
+
+    north = world("north", {
+        "north": {"observation": "north lock", "transitions": {"open": "safe"}},
+        "safe": {"observation": "goal", "terminal": 1},
+    })
+    south = world("south", {
+        "south": {"observation": "south lock", "owner": "against", "transitions": {"open": "safe"}},
+        "safe": {"observation": "goal", "terminal": 1},
+    })
+    sources = [FiniteOutcomeSource(world=branch, receipt=abstract_finite_outcomes(branch)) for branch in (north, south)]
+    joined = world("junction", {
+        **north.model_dump()["states"], **south.model_dump()["states"],
+        "junction": {"observation": "junction", "owner": "against",
+                     "transitions": {"go north": "north", "go south": "south"}},
+    })
+    result = compose_finite_outcomes(sources, joined)
+    proof = result["certificate"]
+    assert (result["reused_classes"], result["resolved_classes"], result["reused_states"]) == (3, 1, 3)
+    assert sorted(result["source_coverage"].values()) == [2, 2]
+    assert proof["outcomes"][proof["start_class"]] == [1, 2]
+    assert recheck_finite_outcomes(joined, proof)
+    reply = await work_out_native_problem(json.dumps({
+        "schema": "aura.native_problem.v1", "backend": "finite abstraction transfer", "inputs": {
+            "outcome_only": True, "repair_changed": True, "target": joined.model_dump(mode="json"),
+            "sources": [source.model_dump(mode="json") for source in sources],
+        },
+    }), within_s=5)
+    assert reply is not None and reply.complete and reply.receipt["worker_evidence"] == result
+
+    # A new reply on one branch invalidates that branch and its predecessors.
+    # The third proof adds a separate closed region to the next solve.
+    negative = world("failed", {"failed": {"observation": "failure", "terminal": -1}})
+    extended = world("entry", {
+        **joined.model_dump()["states"], **negative.model_dump()["states"],
+        "south": {"observation": "south lock", "owner": "against", "transitions": {"jam": "failed", "open": "safe"}},
+        "entry": {"observation": "entry", "transitions": {"proceed": "junction"}},
+    })
+    prior = FiniteOutcomeSource(world=joined, receipt=proof)
+    failure = FiniteOutcomeSource(world=negative, receipt=abstract_finite_outcomes(negative))
+    next_result = compose_finite_outcomes([prior, failure], extended)
+    after = next_result["certificate"]
+    baseline = abstract_finite_outcomes(extended)
+    assert next_result["reused_states"] == 3
+    assert after["outcomes"][after["start_class"]] == [-1, 3]
+    assert recheck_finite_outcomes(extended, after)
+    assert after["optimal_actions_by_state"] == baseline["optimal_actions_by_state"]
+    with pytest.raises(ValueError, match="does not verify"):
+        compose_finite_outcomes([prior, failure.model_copy(update={"receipt": proof})], extended)
+
+
+@pytest.mark.asyncio
 async def test_changed_world_only_resolves_the_transitive_dependency_region():
     from core.cognition.finite_state_abstraction import (
         FiniteObservationWorld,

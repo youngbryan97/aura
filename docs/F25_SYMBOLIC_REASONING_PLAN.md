@@ -4307,6 +4307,24 @@ matched all 774 further legal samples and rejected a changed rule scope.
 This closes the material class with transient rights and draw history cleared.
 [Solver, review and retention receipt](evidence/F25_SIX_PIECE_INDEXED_ENDING_2026-12-17.json).
 
+Larger solves can reopen a retained indexed or dense capture dependency by
+its exact rule scope and material. The dependency supplies values to the
+native retrograde solver through its authenticated pages. In a bounded
+three-piece solve, reusing the saved two-piece table eliminated its second
+solve and produced the same result bytes as starting with an empty catalogue.
+A changed rule scope caused the dependency to be solved again.
+
+The finite outcome worker can also combine several checked source regions
+in a larger observed transition graph. It replays each source proof, drops
+old values whose dependencies change, and counts overlapping classes once.
+The new certificate includes a policy for the expanded world and can serve
+as a source in the next solve. Seven successive test expansions agreed
+with full solves on every state's outcome, distance, and optimal actions.
+The last reused 522 of 523 states across 153 classes and solved one new
+class. Certificate checking and quotient construction cost more than the
+full solve in this small test. This path still reads an explicitly supplied
+finite transition model.
+
 Foreground play and retrograde search share the same table address code.
 On boards with occupancy masks, a simple capture projects the changed
 bits into its dependency lookup. After the first pass has checked all

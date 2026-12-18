@@ -425,6 +425,23 @@ def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: flo
     if getattr(control, "cancelled", False):
         return Ending(pieces, family.rows, family.columns, rules_of_the_ending(family, pieces),
                       np.empty(0, dtype=np.int16))
+    engine = _compiled()
+    if hasattr(engine, "paged_ending") and (seconds is None or seconds > 0):
+        from core.agency.retained_ending_proofs import retained_endings
+
+        checking_started = time.monotonic()
+        retained = held.get(pieces)
+        if (retained is None or retained.verified_dense_scope is None):
+            retained = retained_endings(family, pieces=pieces).get(pieces)
+        if retained is not None and retained.paged_values is not None and retained.complete:
+            from core.agency.searching_by_kind import described
+
+            scope = hashlib.sha256(described(family).encode()).hexdigest()
+            if retained.verified_dense_scope == scope or _stands(retained, family) is not None:
+                held[pieces] = retained
+                return retained
+        if seconds is not None:
+            seconds = max(0.0, seconds - (time.monotonic() - checking_started))
     other_pieces = tuple(sorted((1 - side, kind) for side, kind in pieces))
     homes = _ending_home_rows(family, pieces)
     if (theirs := _stands(held.get(other_pieces), family)) is not None:
@@ -434,7 +451,6 @@ def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: flo
                 and (working_bytes is None or theirs.values.nbytes <= working_bytes)):
             held[pieces] = seen_from_the_other_side(theirs)
             return held[pieces]
-    engine = _compiled()
     if engine is not None:
         try:
             TopologicalSorter(_reachable_kinds(family, pieces)).prepare()

@@ -33,7 +33,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from core.cognition.distinct_placements import DistinctPlacementInput
 from core.cognition.finite_game_history import FiniteHistoryGame
@@ -58,6 +58,7 @@ from core.cognition.finite_state_abstraction import (
     FiniteConsequenceTransfer,
     FiniteObservationWorld,
     FiniteOutcomeRefinement,
+    FiniteOutcomeSource,
 )
 from core.cognition.finite_subgoal import FiniteSubgoal
 from core.cognition.finite_time import FiniteTime
@@ -250,8 +251,9 @@ class _FiniteAbstractionInput(FiniteObservationWorld):
 
 
 class _FiniteAbstractionTransfer(Form):
-    source: FiniteObservationWorld
-    receipt: dict[str, Any]
+    source: FiniteObservationWorld | None = None
+    receipt: dict[str, Any] | None = None
+    sources: list[FiniteOutcomeSource] | None = Field(default=None, min_length=2, max_length=8)
     target: FiniteObservationWorld
     states: dict[str, str] | None = Field(default=None, min_length=1, max_length=FINITE_STATE_LIMIT)
     actions: dict[str, str] = Field(default_factory=dict, max_length=128)
@@ -262,6 +264,15 @@ class _FiniteAbstractionTransfer(Form):
     outcome_only: bool = False
     repair_changed: bool = False
     show_certificate: bool = False
+
+    @model_validator(mode="after")
+    def one_source_form(self) -> _FiniteAbstractionTransfer:
+        if self.sources is None:
+            if self.source is None or self.receipt is None:
+                raise ValueError("supply a source and its proof")
+        elif self.source is not None or self.receipt is not None or not (self.outcome_only and self.repair_changed):
+            raise ValueError("multiple source proofs require outcome repair and replace the single source and receipt")
+        return self
 
 
 def _written_as_mathematics(text: str) -> dict[str, Any] | None:
