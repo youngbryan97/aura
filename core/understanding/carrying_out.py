@@ -216,13 +216,17 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
             return request
         except Exception as exc:  # noqa: BLE001 - a try that breaks is a try that failed, and is named as one
             record_degradation("carrying_out", exc, severity="warning", action=f"a try at request {request.id} broke off")
-            came = CameTo(how="it broke off", came_to=f"{type(exc).__name__}: {exc}"[:400],
-                          parts=[Part(part.what, part.stands, part.shown_by) for part in request.parts]
-                          or [Part(_the_whole(request), "unmet", f"it broke off: {type(exc).__name__}: {exc}"[:300])])
-        request.parts = came.parts or request.parts or [Part(_the_whole(request), "unmet", came.came_to)]
-        if request.effect == "found":
+            came = CameTo(how="it broke off", came_to=f"{type(exc).__name__}: {exc}"[:400])
+        # Keep confirmed partial progress, but a complete prior result cannot
+        # settle a later attempt that returned no checks of its own.
+        prior_complete = not came.parts and stands_by(request.parts) == MET
+        if came.parts:
+            request.parts = came.parts
+        elif not request.parts or prior_complete:
+            request.parts = [Part(_the_whole(request), UNMET, came.came_to)]
+        if request.effect in {"found", "document_read"}:
             for field in ("told", "links"):
-                if field in came.made:
+                if prior_complete or field in came.made:
                     request.made.pop(field, None)
         request.made.update({key: value for key, value in came.made.items() if value})
         missing = request.missing()

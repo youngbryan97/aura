@@ -1306,6 +1306,39 @@ def test_a_spent_generation_budget_settles_work_and_preserves_its_verified_parts
     assert "longer attempt" in restored.tries[0].came_to
 
 
+@pytest.mark.parametrize("failure", ["empty", "exception", "budget"])
+def test_a_failed_follow_up_cannot_reuse_an_earlier_completion(tmp_path, failure):
+    from core.rebuilding.her_model import WorkGenerationExhausted
+    from interface.routes.chat_carrying_out import the_message
+
+    ledger = RequestsOfHer(tmp_path / "requests.json")
+    request = ledger.asked("Find an entry about rail gauges.", effect="found", conversation="owner")
+
+    async def first(_request, _tell):
+        return carrying_out.CameTo(how="read the source", parts=[Part("an entry was found", MET)],
+                                  made={"told": "Result from the first investigation.", "links": ["https://example.test/rail"]})
+
+    async def follow_up(_request, _tell):
+        if failure == "exception":
+            raise OSError("The source could not be read.")
+        if failure == "budget":
+            raise WorkGenerationExhausted("The source read ran out of time.")
+        return carrying_out.CameTo(how="could not read the source", came_to="The source supplied no result.", again=False)
+
+    asyncio.run(carrying_out.carry_out(request, first, tell=lambda _: None, ledger=ledger))
+    assert request.stands == MET
+    old_attempt = request.tries[-1]
+    request.added.append("Check the second archive instead.")
+    asyncio.run(carrying_out.carry_out(request, follow_up, tell=lambda _: None, ledger=ledger))
+
+    restored = RequestsOfHer(tmp_path / "requests.json").get(request.id)
+    assert restored is not None and restored.stands == UNMET
+    assert restored.tries[0] == old_attempt
+    assert restored.tries[-1].missing
+    assert "told" not in restored.made and "links" not in restored.made
+    assert "Result from the first investigation" not in the_message(restored)
+
+
 @pytest.mark.parametrize("terminal", ["completed", "cancelled_by_user", "no_reply_formed", "deadline"])
 def test_a_work_a_turn_admitted_waits_for_its_exact_sealed_reply(monkeypatch, tmp_path, terminal):
     """LIVE 28 November 2026 the work began in the second her reply was still being finished, before her word on it was kept,
