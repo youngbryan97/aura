@@ -14,6 +14,7 @@ from enum import Enum
 from typing import Any
 
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
+from core.runtime.foreground_guard import foreground_activity_reason
 from core.runtime.runtime_settings import get_runtime_setting
 from core.runtime.service_access import resolve_orchestrator
 from core.utils.task_tracker import get_task_tracker
@@ -363,6 +364,8 @@ class ProactiveCommunicationManager:
         if critical:
             candidate = min(critical, key=lambda msg: msg.timestamp)
         else:
+            if foreground_activity_reason(include_quiet=False):
+                return
             if self.ordinary_messages_sent_today >= policy.daily_limit:
                 return
             if now - self.last_ordinary_message_time < policy.minimum_interval_s:
@@ -383,6 +386,8 @@ class ProactiveCommunicationManager:
     async def _send_msg(self, msg: ProactiveMessage) -> bool:
         if _proactivity_suppressed_now():
             logger.debug("Proactive communication suppressed by demo quiet window.")
+            return False
+        if msg.urgency != InterruptionUrgency.CRITICAL and foreground_activity_reason(include_quiet=False):
             return False
         # Sanitize content for Aura's professional voice
         clean_content = self._clean_content(msg.content)
@@ -434,34 +439,12 @@ class ProactiveCommunicationManager:
                     "voice": False,
                 },
             )
-            delivered = bool(decision.get("ok"))
-
-            # A configured private channel lets Aura reach the owner while the
-            # desktop is unattended. This is an additional governed delivery
-            # surface, not a separate response generator or a raw-number API.
-            messages_transport = ServiceContainer.get("messages_transport", default=None)
-            messages_status = (
-                messages_transport.status() if messages_transport is not None else {}
+            delivered = bool(
+                decision.get("action") == "released" and decision.get("target") == "primary"
+                and decision.get("output_receipt_id")
             )
-            if messages_transport is not None and bool(messages_status.get("outbound_ready")):
-                messages_result = await messages_transport.send_authorized(
-                    alias="primary_operator",
-                    body=clean_content,
-                    idempotency_key=(
-                        "proactive-"
-                        + hashlib.sha256(
-                            f"{msg.timestamp:.6f}\0{content_sha256}".encode("ascii")
-                        ).hexdigest()[:48]
-                    ),
-                    source="proactive_presence",
-                    context={
-                        "autonomous_initiative": True,
-                        "private_owner_channel": True,
-                        "proactive_emotion": msg.emotion.name,
-                        "proactive_urgency": msg.urgency.name,
-                    },
-                )
-                delivered = delivered or bool(messages_result.get("accepted"))
+            if decision.get("action") == "released" and decision.get("target") == "secondary":
+                return False
         except _PROACTIVE_COMMUNICATION_ERRORS as exc:
             _record_proactive_degradation(
                 exc,

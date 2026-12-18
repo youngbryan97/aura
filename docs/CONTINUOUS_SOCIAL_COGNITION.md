@@ -62,10 +62,15 @@ These are functional claims. Use the evidence stages in
   to the same governed conversation handler as typed requests. Its address
   context reads the permitted conversation under the authenticated scope.
   A cut-off contributes observed playback context to the next turn.
+  An ambient microphone carries conversation permission. It does not acquire
+  the owner's action or relational-memory authority from device authentication.
 - The admitted voice turn holds the existing foreground reservation until
   listening resumes or the session closes. The [initiative controls](../tests/test_autonomy_visibility.py)
   check that ongoing conversation inhibits visible autonomous delivery and that
   an away-held message does not obstruct an independently eligible update.
+  A proactive note needs a confirmed desktop receipt to count as heard.
+  The [delivery controls](../tests/test_runtime_settings_proactive_controls.py)
+  verify that the desktop decision creates no duplicate private message.
 - The [other-agent estimator](../core/social/other_agent_model.py) separates
   changing estimates from observations. Its [relational memory owner](../core/social/relational_memory.py)
   manages read and write permission. A shared-room acoustic signature does not

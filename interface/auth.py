@@ -518,6 +518,8 @@ def local_owner_principal_id() -> str | None:
 
 def relational_principal_id_for_request(request: Request) -> str | None:
     """Bind relational state to this authenticated request, never prior turn state."""
+    if getattr(getattr(request, "state", None), "ambient_voice", False) is True:
+        return None
     device = device_for_request(request)
     if device is not None:
         principal = " ".join(
@@ -563,6 +565,7 @@ def request_access_profile(request: Request | None) -> dict[str, Any]:
     expected = str(config.api_token or "")
     host = _request_host(request)
     paired_device = device_for_request(request)
+    ambient_voice = getattr(getattr(request, "state", None), "ambient_voice", False) is True
     synthetic_internal_request = (
         not isinstance(request, Request)
         and host in {"test", "testclient", "unknown"}
@@ -579,7 +582,7 @@ def request_access_profile(request: Request | None) -> dict[str, Any]:
             )
         )
         return {
-            "surface": "paired_device",
+            "surface": "ambient_voice" if ambient_voice else "paired_device",
             "conversation_only": True,
             "handoff_scope": _handoff_scope("paired_device", device_identity),
             "capabilities": {
@@ -609,6 +612,13 @@ def request_access_profile(request: Request | None) -> dict[str, Any]:
     ) or synthetic_internal_request
     if owner_authenticated:
         owner_identity = local_owner_principal_id() or "configured-owner"
+        if ambient_voice:
+            return {
+                "surface": "ambient_voice",
+                "conversation_only": True,
+                "handoff_scope": _handoff_scope("ambient_voice", owner_identity),
+                "capabilities": {"chat": True, "voice_stream": True},
+            }
         return {
             "surface": "owner",
             "conversation_only": False,

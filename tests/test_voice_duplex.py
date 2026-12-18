@@ -581,6 +581,40 @@ def test_governed_voice_turn_preserves_remote_owner_token(monkeypatch):
     asyncio.run(exercise())
 
 
+def test_ambient_voice_on_an_owner_connection_does_not_adopt_owner_authority(monkeypatch):
+    async def exercise() -> None:
+        from fastapi.responses import JSONResponse
+
+        from interface import auth
+        from interface.routes import chat
+
+        monkeypatch.setattr(auth.config, "api_token", "owner-credential")
+        monkeypatch.setattr(auth.config.security, "internal_only_mode", False)
+        monkeypatch.setattr(auth, "local_owner_principal_id", lambda: "owner")
+        profiles = []
+
+        async def fake_chat(*, body, request, _, __):
+            profiles.append((auth.request_access_profile(request), auth.relational_principal_id_for_request(request)))
+            return JSONResponse({"response": "I heard you."})
+
+        monkeypatch.setattr(chat, "api_chat", fake_chat)
+        for ambient in (True, False):
+            assert await chat.run_governed_voice_chat_turn(
+                "I want to change the recorded plan.", surface_context="", session_id="voice-scope",
+                timeout_s=2.0, source_headers=((b"x-api-token", b"owner-credential"),),
+                client_host="203.0.113.8", ambient_voice=ambient,
+            ) == "I heard you."
+
+        ambient, focused = profiles
+        assert ambient[0]["surface"] == "ambient_voice"
+        assert ambient[0]["conversation_only"] and not ambient[0]["capabilities"].get("desktop_control")
+        assert ambient[1] is None
+        assert focused[0]["surface"] == "owner"
+        assert not focused[0]["conversation_only"] and focused[1] == "owner"
+
+    asyncio.run(exercise())
+
+
 def test_governed_voice_handoff_preserves_only_authenticated_principal():
     from interface.routes.voice_duplex import _governed_chat_source_headers
 

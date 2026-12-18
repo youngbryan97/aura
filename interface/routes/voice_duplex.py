@@ -446,6 +446,9 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
             device_session.device_id if device_session is not None else None,
             host,
         )
+        ambient_voice = requested_mode == "ambient"
+        if ambient_voice and device_session is None:
+            conversation_key = f"ambient:{conversation_key}"
 
         live = HerLiveContext(conversation_key, prepare_generation=False)
 
@@ -473,6 +476,7 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
                 source_headers=source_headers,
                 client_host=host,
                 reply_stream=reply_stream,
+                ambient_voice=ambient_voice,
             )
             live.heard_elsewhere(transcript, reply or "")
             return reply
@@ -553,6 +557,9 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
 
             # Load the conversation's own history alongside audio intake.
             if not principal_authorized():
+                return
+            if ambient_voice:
+                await live.open(())
                 return
             principal_id = (getattr(device_session, "principal_id", "") if device_session is not None
                             else local_owner_principal_id())

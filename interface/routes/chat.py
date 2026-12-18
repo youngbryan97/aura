@@ -776,6 +776,7 @@ async def run_governed_surface_chat_turn(
     source_headers: Sequence[tuple[bytes, bytes]] = (),
     client_host: str = "127.0.0.1",
     reply_stream: ReplyStreamChannel | None = None,
+    ambient_voice: bool = False,
 ) -> str | None:
     """Run a presentation surface through the authenticated HTTP chat contract.
 
@@ -836,6 +837,7 @@ async def run_governed_surface_chat_turn(
         "server": ("127.0.0.1", 8000),
     }
     request = Request(scope)
+    request.state.ambient_voice = ambient_voice and normalized_surface == "voice"
     body = ChatRequest(message=str(message or ""), session_id=session_id)
     validate_runtime_security_request(request)
     _require_internal(request)
@@ -876,6 +878,7 @@ async def run_governed_voice_chat_turn(
     source_headers: Sequence[tuple[bytes, bytes]] = (),
     client_host: str = "127.0.0.1",
     reply_stream: ReplyStreamChannel | None = None,
+    ambient_voice: bool = False,
 ) -> str | None:
     """Compatibility wrapper for the governed voice presentation surface."""
 
@@ -888,6 +891,7 @@ async def run_governed_voice_chat_turn(
         source_headers=source_headers,
         client_host=client_host,
         reply_stream=reply_stream,
+        ambient_voice=ambient_voice,
     )
 
 

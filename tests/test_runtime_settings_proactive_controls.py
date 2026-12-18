@@ -194,3 +194,26 @@ async def test_failed_proactive_delivery_is_retained_with_backoff(
     assert list(manager.pending_messages) == [message]
     assert message.delivery_attempts == 1
     assert message.next_attempt_at > now
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target, receipt", [("secondary", ""), ("primary", ""), ("primary", "spoken-1")])
+async def test_proactive_delivery_counts_only_its_confirmed_surface(monkeypatch, service_container, target, receipt):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(proactive_communication, "_proactivity_suppressed_now", lambda: False)
+    monkeypatch.setattr(proactive_communication, "foreground_activity_reason", lambda **_: "")
+    executive = SimpleNamespace(release_expression=AsyncMock(return_value={
+        "ok": True, "action": "released", "target": target, "output_receipt_id": receipt,
+    }))
+    transport = SimpleNamespace(status=lambda: {"outbound_ready": True}, send_authorized=AsyncMock())
+    service_container.register_instance("messages_transport", transport, required=False)
+    monkeypatch.setattr("core.consciousness.executive_authority.get_executive_authority", lambda _: executive)
+    manager = ProactiveCommunicationManager()
+    message = ProactiveMessage("The local verification finished.", EmotionalState.CURIOUS, InterruptionUrgency.MEDIUM)
+
+    assert await manager._send_msg(message) is bool(receipt)
+    executive.release_expression.assert_awaited_once()
+    transport.send_authorized.assert_not_awaited()
+    assert manager.messages_sent_today == int(bool(receipt))
