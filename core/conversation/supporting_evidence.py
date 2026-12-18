@@ -268,6 +268,35 @@ def fenced_specialist_findings(request: str) -> str:
     return fence(material, label="specialist findings and limits for this request") if material else ""
 
 
+def source_question_messages(request: str, messages: list[dict]) -> tuple[list[dict], bool]:
+    """Mount the exact source results just before the pending user's question."""
+    question = question_after_source_computation(request)
+    if not question:
+        return messages, False
+    from core.utils.injected_blocks import RUNTIME_EVIDENCE_ROLE, stamp_grounding
+
+    findings = fenced_specialist_findings(request)
+    if not findings:
+        return messages, False
+    final = next((index for index in range(len(messages) - 1, -1, -1)
+                  if messages[index].get("role") == "user"), None)
+    if final is None:
+        return messages, False
+    content = str(messages[final].get("content") or "")
+    if content.count(request) == 1:
+        content = content.replace(request, question, 1)
+    elif content.strip() != question:
+        return messages, False
+    grounding = stamp_grounding({
+        "role": RUNTIME_EVIDENCE_ROLE,
+        "content": ("The runtime already performed the reads and computations for this turn. "
+                    "Apply their results to the question that follows. "
+                    "Keep the scope of each result and distinguish advice from what was measured.\n\n" + findings),
+        "metadata": {"type": "turn_grounding", "snapshot_owner": "source_computation"},
+    })
+    return [*messages[:final], grounding, {**messages[final], "content": content}, *messages[final + 1:]], True
+
+
 def the_question_after_specialist_inputs(request: str, message: str, delivered_evidence: str) -> str:
     """Present checked work where the remaining reply refers to it."""
     from core.conversation.request_coverage import markdown_fences

@@ -9465,17 +9465,23 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         messages, system_prompt = self._generate_with_metadata_sink_volatile_grounding_rides(ambient_grounding_blocks, context, contract_grounding_blocks, messages, morpho_kwargs, system_prompt, task_grounding_blocks, isolated_generation_contract)
 
         if messages and visible_user_prompt and not context.get("her_own_turn") and not isolated_generation_contract:
-            from core.conversation.supporting_evidence import the_question_after_specialist_inputs
+            from core.conversation.supporting_evidence import (
+                source_question_messages,
+                the_question_after_specialist_inputs,
+            )
 
-            final_user = next((index for index in reversed(range(len(messages)))
-                               if messages[index].get("role") == "user"), None)
-            if final_user is not None:
-                evidence = "\n".join(str(message.get("content") or "") for message in messages
-                                     if is_stamped_grounding(message))
-                content = str(messages[final_user].get("content") or "")
-                projected = the_question_after_specialist_inputs(visible_user_prompt, content, evidence)
-                if projected != content:
-                    messages[final_user] = {**messages[final_user], "content": projected}
+            request = str(initial_visible_user_prompt or visible_user_prompt)
+            messages, source_question_bound = source_question_messages(request, messages)
+            if not source_question_bound:
+                final_user = next((index for index in reversed(range(len(messages)))
+                                   if messages[index].get("role") == "user"), None)
+                if final_user is not None:
+                    evidence = "\n".join(str(message.get("content") or "") for message in messages
+                                         if is_stamped_grounding(message))
+                    content = str(messages[final_user].get("content") or "")
+                    projected = the_question_after_specialist_inputs(visible_user_prompt, content, evidence)
+                    if projected != content:
+                        messages[final_user] = {**messages[final_user], "content": projected}
         # Fit the final input, including any findings attached to its clauses.
         # Every budget above this line is in characters; this one is in tokens.
         system_prompt, messages = self._fit_prompt_to_window(

@@ -19741,6 +19741,7 @@ async def test_owner_conversation_uses_a_checked_source_computation_in_a_broader
         fenced_specialist_findings,
         remaining_composition_budget,
         source_findings_for_delivery,
+        source_question_messages,
         supporting_reply_dispositions,
         supporting_reply_evidence,
         the_question_after_specialist_inputs,
@@ -19783,6 +19784,13 @@ async def test_owner_conversation_uses_a_checked_source_computation_in_a_broader
         assert remaining_composition_budget(message) == answer_surface_planning_tokens(follow_up)
         assert remaining_composition_budget(f"Different turn. {message}") is None
         findings_for_generation = fenced_specialist_findings(message)
+        from core.utils.injected_blocks import is_stamped_grounding
+
+        mounted, bound = source_question_messages(message, [{"role": "user", "content": message}])
+        assert bound and is_stamped_grounding(mounted[0])
+        assert findings_for_generation in mounted[0]["content"] and mounted[-1]["content"] == follow_up
+        unrelated = [{"role": "user", "content": "A separate question."}]
+        assert source_question_messages(message, unrelated) == (unrelated, False)
         assert the_question_after_specialist_inputs(message, message, findings_for_generation) == follow_up
         assert the_question_after_specialist_inputs(message, message, "") == message
         naked = "Let me read it. <read_file> <path>/local/input.txt</path>"
