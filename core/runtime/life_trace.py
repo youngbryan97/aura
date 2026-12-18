@@ -41,6 +41,7 @@ EVENT_TYPES = (
     "initiative_deferred",
     "initiative_blocked",
     "action_executed",
+    "action_unconfirmed",
     "outcome_assessed",
     "policy_changed",
     "memory_written",

@@ -18,7 +18,7 @@ The loop provides:
 """
 from __future__ import annotations
 from core.runtime.errors import record_degradation
-from core.runtime.tool_result_contracts import tool_requires_reconciliation, tool_result_is_deferred
+from core.runtime.tool_result_contracts import tool_receipt_is_unconfirmed, tool_result_is_deferred
 from core.utils.task_tracker import get_task_tracker
 
 
@@ -65,8 +65,8 @@ class ActionRecord:
     @property
     def outcome_measured(self) -> bool:
         return not (
-            tool_requires_reconciliation(self.result)
-            or (isinstance(self.result, dict) and tool_result_is_deferred(self.result))
+            isinstance(self.result, dict)
+            and (tool_receipt_is_unconfirmed(self.result) or tool_result_is_deferred(self.result))
         )
 
 

@@ -349,6 +349,7 @@ class TaskResult:
     deferred_reason: str = ""
     completion_status: SkillStatus | None = None
     resume_plan_id: str = ""
+    manual_reconciliation_required: bool = False
 
 
 # ── The Engine ────────────────────────────────────────────────────────────────
@@ -741,6 +742,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             summary=("A previous action needs reconciliation before this plan can resume. "
                      + (AutonomousTaskEngine._plan_summary(plan) or "")),
             steps_completed=len(plan.succeeded_steps), steps_total=len(plan.steps),
+            manual_reconciliation_required=True,
         )
 
     @staticmethod

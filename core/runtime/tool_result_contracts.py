@@ -62,6 +62,15 @@ def tool_receipt_is_unconfirmed(receipt: Mapping[str, Any]) -> bool:
     return False
 
 
+def observed_input_dispatch(result: object) -> bool | None:
+    """Return the explicit dispatch observation when every layer agrees."""
+    observations = {
+        layer["input_dispatched"] for layer in _result_layers(result)
+        if type(layer.get("input_dispatched")) is bool
+    }
+    return next(iter(observations)) if len(observations) == 1 else None
+
+
 def tool_effect_can_be_retried(result: object) -> bool:
     """Require positive evidence that another dispatch is safe."""
     return (

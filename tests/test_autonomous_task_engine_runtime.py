@@ -1738,7 +1738,8 @@ async def test_task_engine_reconciles_live_effect_before_any_later_step_or_retry
     engine._decompose_goal = AsyncCallRecorder(return_value=plan)
 
     first = await engine.execute_goal(requested, context={"task_id": "requested-change"})
-    assert not first.succeeded and "reconciliation" in first.summary
+    assert not first.succeeded and first.manual_reconciliation_required
+    assert "reconciliation" in first.summary
     assert engine._invoke_tool.await_count == 1
     assert plan.steps[1].status == StepStatus.PENDING
     assert plan.plan_id in engine._active_plans

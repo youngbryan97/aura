@@ -895,3 +895,67 @@ async def test_overt_action_loop_failed_action_records_retry_hint(monkeypatch, t
     assert lessons
     assert lessons[-1]["source"] == "overt_action_loop"
     assert "retry_with_explicit_user_benefit" in lessons[-1]["lesson"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("effect_evidence", [
+    {"manual_reconciliation_required": True, "input_dispatched": True},
+    {"verification": "unconfirmed"},
+])
+async def test_overt_action_keeps_an_unobserved_effect_open(tmp_path, monkeypatch, effect_evidence):
+    from core.runtime.overt_action_loop import ActionSelection, OvertActionLoop
+    from core.runtime.receipts import ReceiptStore
+
+    class Capability:
+        async def execute(self, *args, **kwargs):
+            return {"ok": True, "result": {"path": "the-record", **effect_evidence}}
+
+    receipt_store = ReceiptStore(tmp_path / "receipts")
+    loop = OvertActionLoop(capability_engine=Capability(), receipt_store=receipt_store)
+    observed = []
+    monkeypatch.setattr(
+        "core.runtime.life_trace.get_life_trace",
+        lambda: SimpleNamespace(record=lambda kind, **facts: (
+            observed.append((kind, facts)) or SimpleNamespace(event_id="life-open")
+        )),
+    )
+    monkeypatch.setattr(loop, "_emit_visible_trace", lambda result: None)
+    outcome = await loop._execute_initiative(
+        {"goal": "Retain the checked record", "source": "synthetic"},
+        goal={"id": "goal-checked-record"},
+        selection=ActionSelection(skill="record_completed_measurement", params={"target": "the-record"}),
+        will_receipt_id="will-checked",
+    )
+    assert outcome.status == "unconfirmed" and not outcome.verified
+    assert loop.status()["consecutive_failures"] == 0
+    assert outcome.next_step_hint == "reconcile_effect_before_retry"
+    receipt = receipt_store.get(outcome.tool_receipt_id)
+    assert receipt.status == "unconfirmed"
+    assert receipt.verification_evidence["manual_reconciliation_required"]
+    (kind, trace), = observed
+    assert kind == "action_unconfirmed"
+    assert trace["action_taken"]["executed"] is effect_evidence.get("input_dispatched")
+
+
+@pytest.mark.asyncio
+async def test_overt_action_preserves_a_plan_waiting_for_effect_reconciliation(monkeypatch):
+    from core.agency.autonomous_task_engine import AutonomousTaskEngine, StepStatus, TaskPlan, TaskStep
+    from core.runtime.overt_action_loop import OvertActionLoop
+    from core.runtime.tool_result_contracts import tool_requires_reconciliation
+
+    task = TaskPlan("saved-plan", "Finish the record", [
+        TaskStep("undo-check", "Verify its saved state", "read_file", {"path": "record"}, "state verified",
+                 status=StepStatus.RECONCILIATION_REQUIRED),
+    ], "saved-trace")
+
+    async def execute_goal(goal, **kwargs):
+        assert goal == task.goal
+        return AutonomousTaskEngine._reconciliation_result(task, task.trace_id)
+
+    monkeypatch.setattr("core.runtime.service_access.resolve_task_engine",
+                        lambda **_: SimpleNamespace(execute_goal=execute_goal))
+    result = await OvertActionLoop()._execute_planned_goal(task.goal, governance_context={})
+    assert tool_requires_reconciliation(result)
+    assert result["plan_id"] == task.plan_id
+    assert result["trace_id"] == task.trace_id
+    assert not result["ok"]

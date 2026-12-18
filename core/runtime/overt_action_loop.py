@@ -29,6 +29,7 @@ from core.health.degraded_events import record_degraded_event
 from core.runtime.background_policy import background_activity_reason
 from core.runtime.errors import record_degradation
 from core.runtime.service_access import resolve_orchestrator
+from core.runtime.tool_result_contracts import observed_input_dispatch, tool_receipt_is_unconfirmed
 from core.utils.task_tracker import get_task_tracker
 
 SAFE_AUTONOMOUS_SKILLS = (
@@ -501,6 +502,12 @@ class OvertActionLoop:
                 )
                 raw = {"ok": False, "error": result.error}
 
+        if isinstance(raw, dict) and tool_receipt_is_unconfirmed(raw):
+            result.status = "unconfirmed"
+            result.result_summary = "The effect could not be confirmed."
+            result.next_step_hint = "reconcile_effect_before_retry"
+            return await self._finish(result, raw_result=raw)
+
         if isinstance(raw, dict) and raw.get("status") == "deferred":
             result.status = "deferred"
             result.error = ""
@@ -595,6 +602,12 @@ class OvertActionLoop:
             }
 
         task_payload = asdict(task_result)
+        if task_result.manual_reconciliation_required:
+            return {
+                "ok": False, "status": "unconfirmed", "summary": task_result.summary,
+                "plan_id": task_result.plan_id, "trace_id": task_result.trace_id,
+                "result": task_payload, "manual_reconciliation_required": True, "retry_safe": False,
+            }
         if task_result.deferred_reason:
             return {
                 "ok": False,
@@ -1084,9 +1097,7 @@ class OvertActionLoop:
         if result.verified:
             self._actions_verified += 1
             self._consecutive_failures = 0
-        elif result.status == "deferred":
-            pass
-        else:
+        elif result.status not in {"deferred", "unconfirmed"}:
             self._consecutive_failures += 1
             self._annotate_failure_learning(result, raw_result)
 
@@ -1167,8 +1178,8 @@ class OvertActionLoop:
                     status=(
                         "success_verified"
                         if result.verified
-                        else "deferred"
-                        if result.status == "deferred"
+                        else result.status
+                        if result.status in {"deferred", "unconfirmed"}
                         else str(
                             result.expectation_verdict.get("status")
                             or "failed_unverified"
@@ -1177,6 +1188,9 @@ class OvertActionLoop:
                     output_digest=_json_digest(raw_result),
                     verification_evidence={
                         "verified": result.verified,
+                        **({"manual_reconciliation_required": True, "retry_safe": False,
+                            "input_dispatched": observed_input_dispatch(raw_result)}
+                           if result.status == "unconfirmed" else {}),
                         "duration_ms": result.duration_ms,
                         "summary": result.result_summary,
                         "action_expectation": dict(result.action_expectation),
@@ -1286,8 +1300,9 @@ class OvertActionLoop:
             from core.runtime.life_trace import get_life_trace
 
             deferred = result.status == "deferred"
+            unconfirmed = result.status == "unconfirmed"
             event = get_life_trace().record(
-                "action_deferred" if deferred else "action_executed",
+                "action_unconfirmed" if unconfirmed else "action_deferred" if deferred else "action_executed",
                 origin="overt_action_loop",
                 user_requested=False,
                 will_decision={"receipt_id": result.will_receipt_id},
@@ -1296,7 +1311,7 @@ class OvertActionLoop:
                     "skill": result.skill,
                     "params": result.params,
                     "objective": result.objective,
-                    "executed": not deferred,
+                    "executed": observed_input_dispatch(raw_result) if unconfirmed else not deferred,
                 },
                 result={
                     "verified": result.verified,
@@ -1373,6 +1388,8 @@ class OvertActionLoop:
                 if result.verified
                 else "Overt Action Deferred"
                 if result.status == "deferred"
+                else "Overt Action Unconfirmed"
+                if result.status == "unconfirmed"
                 else "Overt Action Failed"
             )
             content = (
@@ -1391,7 +1408,7 @@ class OvertActionLoop:
             )
         except (ImportError, AttributeError, RuntimeError) as exc:
             record_degradation("overt_action_loop", exc)
-        if not result.verified and result.status != "deferred":
+        if not result.verified and result.status not in {"deferred", "unconfirmed"}:
             record_degraded_event(
                 "overt_action_loop",
                 "action_failed",
