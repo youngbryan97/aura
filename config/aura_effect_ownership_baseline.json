@@ -5305,6 +5305,14 @@
       "scope": "<module>.SessionPinLedger.commit_records"
     },
     {
+      "callee": "core.runtime.file_write_gateway.write_text_behind",
+      "canonical_owner": true,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/memory/static_meaning_cache.py",
+      "scope": "<module>.measure_static_evidence"
+    },
+    {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text",
       "canonical_owner": false,
       "category": "file_write_gateway",
@@ -17626,6 +17634,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "e3b7c84b4725d3a4db47658ec344e6d629ece961e5d1be326639322635fc47a8",
+  "inventory_sha256": "b04f7ff0929416487b6579aba2a2edbf70900ea16c1d97e8dae12ee4c82e9a0f",
   "schema_version": 1
 }

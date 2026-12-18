@@ -235,6 +235,9 @@ CANONICAL_PRIMITIVE_OWNERS: dict[str, frozenset[str]] = {
             # scope; runtime callers cannot select a filename or plaintext
             # payload.
             "core/memory/session_pin_ledger.py",
+            # Boot anchors own one fixed derived cache. Its writer accepts no
+            # caller path and validates the vector space and normalized rows.
+            "core/memory/static_meaning_cache.py",
             # Recall observations own one fixed, bounded SQLite schema beneath
             # Aura's configured memory root. The payload contains only numeric
             # activation/rank evidence, accepts no caller-selected filename or

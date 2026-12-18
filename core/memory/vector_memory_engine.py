@@ -1000,6 +1000,41 @@ class EmbeddingEngine(_EmbedsWithoutAModel):
             return vectors
         return np.vstack([self._embed_hash(text) for text in texts])
 
+    def static_embedding_space(self) -> dict[str, object] | None:
+        """Identify the exact loaded checkpoint and document encoding before reusing boot anchors."""
+        import importlib.metadata
+        import platform
+        import re
+        from pathlib import Path
+
+        from core.utils import lengths_on_metal
+
+        with self._lifecycle_lock:
+            model = self._model
+            if model is None or not self._initialized or self._draining:
+                return None
+            try:
+                config = model[0].auto_model.config
+                revision = getattr(config, "_commit_hash", None)
+                if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{40}", revision):
+                    return None
+                identity = {
+                    "model": self.PREFERRED_MODEL, "revision": revision, "width": self.VECTOR_DIM,
+                    "device": str(model.device), "dtype": str(model.dtype),
+                    "tokens": int(model.max_seq_length),
+                }
+            except (AttributeError, IndexError, TypeError, ValueError):
+                return None
+        identity["host"] = [platform.system(), platform.release(), platform.machine()]
+        try:
+            packages = ("torch", "transformers", "tokenizers", "sentence-transformers")
+            identity["packages"] = {name: importlib.metadata.version(name) for name in packages}
+            identity["sources"] = {Path(file).name: hashlib.sha256(Path(file).read_bytes()).hexdigest()
+                                   for file in (__file__, embedding_model.__file__, lengths_on_metal.__file__)}
+        except (OSError, TypeError, importlib.metadata.PackageNotFoundError):
+            return None
+        return identity
+
     def embed_batch_by_meaning(
         self,
         texts: list[str],

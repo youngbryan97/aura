@@ -948,9 +948,11 @@ def _prewarm_anchor_vectors_locked() -> int:
         return 0
 
     unique_sentences = tuple(
-        dict.fromkeys(sentence for sentences in missing.values() for sentence in sentences)
+        dict.fromkeys(sentence for sentences in cohorts.values() for sentence in sentences)
     )
-    vectors = _embed_documents(unique_sentences, engine=engine)
+    from core.memory.static_meaning_cache import measure_static_evidence
+
+    vectors = measure_static_evidence(unique_sentences, engine, lambda: _embed_documents(unique_sentences, engine=engine))
     if len(vectors) != len(unique_sentences) or any(vector is None for vector in vectors):
         raise RuntimeError("semantic evidence routing batch is incomplete")
     by_sentence = dict(zip(unique_sentences, vectors, strict=True))
