@@ -4554,3 +4554,9 @@ questions. The original delivery identifiers recovered both replies.
 The model received bounded source material and its attribution after
 native execution. The mixed request returned the correct facts on a
 repairable-draft path. End-to-end authority remains open.
+
+The [scaled window trial](evidence/F25_SIGNED_SCALED_GROUNDING_2026-12-17.json)
+read a foreground slider set to 4.125. Scaling by eight produced the exact
+integer 33 and identified the supplied state in 0.299 seconds. Scaling by
+ten enclosed the reading in [41, 42] and left overlapping states open.
+Each result was durable and required zero generations.

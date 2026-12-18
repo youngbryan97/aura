@@ -1,0 +1,14 @@
+{
+  "signed_revision": "908e30884569c4c983addac8894e9c2ffb27fb40",
+  "runtime_proof_readiness": true,
+  "surface": "Owner chat, fresh foreground macOS accessibility observations",
+  "fixture": {"application": "Scaled Grounding Instrument", "control": "Signal strength", "slider_value": 4.125},
+  "cases": [
+    {"scale": 8, "status": "window_grounded", "bounds": [33, 33], "anchor": "matched", "seconds": 0.299},
+    {"scale": 10, "status": "window_grounding_open", "bounds": [41, 42], "anchor": null, "seconds": 0.137},
+    {"scale": null, "status": "window_grounding_open", "bounds": null, "anchor": null, "seconds": 0.266}
+  ],
+  "durable_deliveries": 3,
+  "model_generations": 0,
+  "scope": "One nominated slider under declared state definitions using scale-aware capture identities."
+}
