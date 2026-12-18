@@ -1,0 +1,85 @@
+{
+  "runtime_revision": "8184ad6320da84e27167f27ade108d6daae7fc08",
+  "runtime": "signed_app",
+  "admission": {
+    "source_current": true,
+    "verified": true,
+    "conversation_ready": true,
+    "proof_readiness_healthy": true
+  },
+  "observed_request": "Read A and read B. Then read C. Read D.",
+  "earlier_runtime": {
+    "revision": "dc7c782b86b4c39ff40b59eccfa0f1317973e4bb",
+    "seconds": 6.088,
+    "first_source_available": false,
+    "observed": [],
+    "reply": "The file operation’s outcome is unconfirmed. Check the file before retrying.\n\n3 remaining operations did not run.",
+    "origin_of_failure": "The execution policy assigned workspace_file_io to a read before consulting its read-only operation declaration."
+  },
+  "planning_replay": [
+    {
+      "first_source_available": false,
+      "seconds": 3.039,
+      "status": "bound_operation_group_observed",
+      "observed": [
+        "B",
+        "D"
+      ],
+      "held": true,
+      "semantic_completion": false,
+      "generated": false,
+      "durable": true
+    },
+    {
+      "first_source_available": true,
+      "seconds": 1.674,
+      "status": "bound_operation_group_observed",
+      "observed": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "held": false,
+      "semantic_completion": true,
+      "generated": false,
+      "durable": true
+    }
+  ],
+  "proof_replay": [
+    {
+      "backend": "finite abstraction transfer",
+      "status": "native_problem_checked",
+      "seconds": 0.776,
+      "input_bytes": 1709,
+      "input_sha256": "4366830ddebe90f944a1ae11acbe84da482a2fad77bdea6a3b007ebaf32e0041",
+      "reply": "Repair the outcome proof after a change yielded 4 exact classes covering 4 states. The classes preserve who acts, terminal values and reachable successor classes. Each state keeps its own legal actions. With optimal choices in the model, the starting state reaches terminal value 1 in 2 actions. The optimal first actions are [\"north route\", \"south route\"]. Reused 3 checked classes and worked out 1 affected classes.",
+      "durable": true,
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "backend": "symbolic strategy",
+      "status": "native_problem_checked",
+      "seconds": 0.94,
+      "input_bytes": 4277,
+      "input_sha256": "82076da0d76d5ccdde26e4f36fbee7848b5f764bd4759e0c5dfd2e5fa088ab9c",
+      "reply": "The symbolic strategy check yielded a verified winning strategy. The strategy holds across all 10^24 starting configurations. I checked 36 algebraic obligations covering the strategy and every legal opposing reply. 34 used previously verified witnesses.",
+      "durable": true,
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "backend": "symbolic strategy",
+      "status": "native_problem_unresolved",
+      "seconds": 0.636,
+      "input_bytes": 4307,
+      "input_sha256": "75bc70d333b1a8dcc76e945a0c241c252831231e3ea7b907b68b5786882e52d9",
+      "reply": "The symbolic strategy check yielded the strategy is unresolved. I could not establish 'allocate' 'stall' rank unchanged.",
+      "durable": true,
+      "model_generation_used": false,
+      "semantic_completion_satisfied": false
+    }
+  ],
+  "coverage": "Local files under signed owner chat and supplied finite and guarded affine problems. No general planning qualification or independence claim."
+}

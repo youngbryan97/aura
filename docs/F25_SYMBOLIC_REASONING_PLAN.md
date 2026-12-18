@@ -3465,6 +3465,14 @@ and confirms the correction after restart. Logical inconsistency supplies
 the exact statements for independent inquiry. The statements keep their
 prior standing while the evidence is unresolved.
 
+The [signed sequencing trial](evidence/F25_SIGNED_SEQUENCED_OBSERVATIONS_2026-12-18.json)
+asked Aura to read two files before a third, then included a separate read.
+With the first file missing, the second and separate reads returned in 3.039
+seconds. The third remained withheld. With all sources available, all four
+reads returned in 1.674 seconds. Both replies replayed from durable delivery
+with zero model generations. The same signed runtime also reran checked
+finite and symbolic proof reuse and correctly left an opposing stall open.
+
 ### Autonomous acquisition and recursive development
 
 The [continuous computational embodiment ledger](CONTINUOUS_COMPUTATIONAL_EMBODIMENT.md)
