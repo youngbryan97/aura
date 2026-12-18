@@ -2623,10 +2623,10 @@ async def _run_chat_preflight(
         # channel; a future late-delivery feature needs its own visible turn
         # and independently sealed receipt.
 
-        from core.conversation.supporting_evidence import question_after_source_computation
+        from core.conversation.supporting_evidence import question_after_bound_sources
 
         # Look for additional evidence in the question that still needs a reply.
-        remaining_question = question_after_source_computation(_original_user_message)
+        remaining_question = question_after_bound_sources(_original_user_message)
         # 1) File-reference loading
         if not is_benchmark and not conversation_only_surface and not _state_native_owner:
             try:

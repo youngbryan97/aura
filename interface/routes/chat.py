@@ -2176,7 +2176,7 @@ async def _run_cognitive_engine_chat_turn_discourse_repair_contract(conversation
 
 def _run_cognitive_engine_chat_turn_bind_user_surface_prompt(bounded_planning_contract, capability_inventory_contract, context, memory_state_contract, memory_state_contract_covers_turn, principal_id, require_engine, visible):
     from core.conversation.supporting_evidence import (
-        question_after_source_computation,
+        question_after_bound_sources,
         remaining_composition_budget,
     )
     from core.conversation.user_surface_contract import bind_user_surface_prompt
@@ -2199,7 +2199,7 @@ def _run_cognitive_engine_chat_turn_bind_user_surface_prompt(bounded_planning_co
         # cancelled an otherwise healthy model and repeated the same oversized
         # attempt.  Depth may change the work performed, but it may not silently
         # discard the foreground completion envelope.
-        remaining_question = question_after_source_computation(visible)
+        remaining_question = question_after_bound_sources(visible)
         remaining_surface = remaining_question or visible
         live_reply_token_budget = _desktop_live_reply_token_budget(
             remaining_surface,
@@ -7549,9 +7549,9 @@ async def _api_chat_turn_crash_safe_persistence(_chat_session_id, _qualified_sta
             "through CognitiveEngine in Aura's normal desktop voice."
         )
     # The address the person named, read before anything else is decided.
-    from core.conversation.supporting_evidence import question_after_source_computation
+    from core.conversation.supporting_evidence import question_after_bound_sources
 
-    evidence_question = question_after_source_computation(_semantic_user_message) or _semantic_user_message
+    evidence_question = question_after_bound_sources(_semantic_user_message) or _semantic_user_message
     named_url_evidence = None
     if not world_evidence_owns_urls:
         named_url_evidence = await _collect_named_url_evidence(evidence_question)
@@ -9873,9 +9873,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         )
 
         if world_evidence_owns_urls:
-            from core.conversation.supporting_evidence import question_after_source_computation
+            from core.conversation.supporting_evidence import question_after_bound_sources
 
-            evidence_question = question_after_source_computation(_semantic_user_message) or _semantic_user_message
+            evidence_question = question_after_bound_sources(_semantic_user_message) or _semantic_user_message
             desktop_required_search_evidence, effective_user_message = await _what_the_world_says_for_the_turn(
                 evidence_question, effective_user_message, session_id=_chat_session_id,
                 named_url_evidence=named_url_evidence,

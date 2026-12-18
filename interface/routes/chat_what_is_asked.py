@@ -163,9 +163,9 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
     somebody_spoke()
     if closed_request:
         return None
-    from core.conversation.supporting_evidence import question_after_source_computation
+    from core.conversation.supporting_evidence import question_after_bound_sources
 
-    if question_after_source_computation(said):
+    if question_after_bound_sources(said):
         reading = Asked(said, "talk", "talk")
         hold(reading)
         return reading

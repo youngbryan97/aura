@@ -33,12 +33,12 @@ def admits_direct_operation_fallback(said: str) -> bool:
     return document is not None and bool(directed_predicates(document)) and not denied_predicates(document)
 
 
-def operation_clauses(said: str) -> OperationClauses | None:
+def operation_clauses(said: str, *, allow_single: bool = False) -> OperationClauses | None:
     """Recover independently bound directives and explicit ordering."""
-    return _operation_clauses(said, recover_order=True)
+    return _operation_clauses(said, recover_order=True, allow_single=allow_single)
 
 
-def _operation_clauses(said: str, *, recover_order: bool) -> OperationClauses | None:
+def _operation_clauses(said: str, *, recover_order: bool, allow_single: bool = False) -> OperationClauses | None:
     written = _written_in(said)
     plain, _ = _in_plain_words(said, written)
     document, ahead = _read_as_asked(plain)
@@ -89,6 +89,8 @@ def _operation_clauses(said: str, *, recover_order: bool) -> OperationClauses | 
         ordered = _read_explicit_sequence(said, document, written, ahead)
         if ordered is not None:
             return ordered
+    if allow_single and requested == {root.i} and not denied:
+        return OperationClauses((said.strip(),))
     if len(requested) < 2 or denied or root.i not in requested:
         return None
     acts = [document[position] for position in sorted(requested)]

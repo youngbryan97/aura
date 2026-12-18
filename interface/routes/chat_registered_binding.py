@@ -23,7 +23,7 @@ from core.cognition.what_each_input_is import (
     pending_argument_clause,
     share_held_observations,
 )
-from core.conversation.supporting_evidence import question_after_source_computation
+from core.conversation.supporting_evidence import question_after_bound_sources
 from core.language.english_grammar import LARGE, UNIVERSAL, binding_parser, fronted_preposition
 from core.language.what_she_is_asked_to_do import denied_predicates, directed_predicates
 from core.runtime.argument_types import ArgumentType
@@ -249,13 +249,13 @@ def _read_inquiry_with_retention(said: str) -> list[InquiryReading]:
 
 
 def _read_operation_group(
-    said: str,
+    said: str, *, allow_single: bool = False,
 ) -> tuple[bool, tuple[_GroupMember, ...]] | SourceComputationRequest | str | None:
     from core.cognition.invoking_herself import discoverable_skills
     from core.cognition.operation_requests import operation_clauses, result_consumer
     from core.skills.action_scope import declared_action_scopes, resolve_skill_target
 
-    clauses = operation_clauses(said)
+    clauses = operation_clauses(said, allow_single=allow_single)
     if clauses is None:
         return None
     catalog = dict(discoverable_skills())
@@ -310,7 +310,7 @@ async def _gather_contextual_source_computation(said: str) -> JSONResponse | Non
     def read() -> tuple[int, SourceComputationRequest | tuple[_GroupMember, ...] | str] | None:
         if (boundary := question_boundary_after_operation(said)) is None:
             return None
-        group = _read_operation_group(said[:boundary].strip())
+        group = _read_operation_group(said[:boundary].strip(), allow_single=True)
         if isinstance(group, str):
             return boundary, group
         if group is None:
@@ -321,9 +321,9 @@ async def _gather_contextual_source_computation(said: str) -> JSONResponse | Non
                 return boundary, pending.question
             return (boundary, group) if group.source.arguments is not None else None
         denied, members = group
-        if denied or any(not isinstance(member, SourceComputationRequest) for _, member in members):
-            return None
         sources = tuple(map(_group_source, members))
+        if denied or any(source.effect_scope != "read_only" for source in sources):
+            return None
         missing = tuple(dict.fromkeys(source.pending.question for source in sources if source.pending))
         if missing:
             return boundary, " ".join(missing)
@@ -496,13 +496,18 @@ async def _execute_operation_group(
 
     if question_at is not None:
         for index, (consumer, member) in enumerate(members):
+            output = outputs[index] if index < len(outputs) else OperationOutput(
+                "This operation was not reached before the group stopped.", status="operation_not_reached",
+            )
             if isinstance(member, SourceComputationRequest):
-                output = outputs[index] if index < len(outputs) else OperationOutput(
-                    "This computation was not reached before the group stopped.", status="operation_not_reached",
-                )
                 medium = "http" if member.source.name == HttpRequestSkill.name else "file"
                 record_source_computation_for_question(said, f"{member.source_clause} {consumer}", medium,
                                                        question_at, output, ordinal=index + 1)
+            else:
+                from core.conversation.supporting_evidence import record_source_reading_for_question
+
+                record_source_reading_for_question(said, consumer, question_at, ordinal=index + 1,
+                                                   status=output.status, complete=output.complete, text=output.text)
         return None
 
     labels = (member.computation_name if isinstance(member, SourceComputationRequest) else member.operation
@@ -588,7 +593,7 @@ async def run_registered_binding(said: str) -> JSONResponse | None:
     if identified_count == 0:
         if (contextual := await _gather_contextual_source_computation(said)) is not None:
             return contextual
-        if question_after_source_computation(said):
+        if question_after_bound_sources(said):
             return None
         with share_registered_argument_schemas():
             pending_transport = await asyncio.to_thread(_read_unresolved_transport, said)
