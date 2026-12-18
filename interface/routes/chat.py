@@ -5391,6 +5391,10 @@ _VERIFIED_STATE_PROJECTION_AUTHORITIES: dict[str, tuple[str, str]] = {
         "named_work_record_serialization",
         "observed_work_design_and_outcomes",
     ),
+    "observed_named_work_gap": (
+        "named_work_record_serialization",
+        "requested_work_evidence_absent",
+    ),
 }
 
 
@@ -8988,6 +8992,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 )
             elif state_projection_authority is not None:
                 authority_kind, authority_reason = state_projection_authority
+                if proof_status == "observed_named_work_gap":
+                    response_confidence = "scoped"
                 _live_turn_trace.update(
                     {
                         "response_path": proof_status,
@@ -8998,8 +9004,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                         "live_mind_generation_required": False,
                         "semantic_completion_contract_expected": True,
                         "semantic_completion_receipt_present": True,
-                        "semantic_completion_satisfied": (not closed_floor_request
-                                                          or proof_status in {"floor_proved", "floor_refuted"}),
+                        "semantic_completion_satisfied": (proof_status != "observed_named_work_gap"
+                                                          and (not closed_floor_request
+                                                               or proof_status in {"floor_proved", "floor_refuted"})),
                     }
                 )
 
@@ -9386,7 +9393,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                     record_degradation("chat.named_work_record", exc)
                 else:
                     if work_record:
-                        return await _finalize_fastpath(work_record, status="verified_named_work_record")
+                        return await _finalize_fastpath(work_record.summary, status=work_record.status)
 
         taken_up = (
             not is_benchmark

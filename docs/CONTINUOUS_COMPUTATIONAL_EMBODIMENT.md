@@ -186,3 +186,20 @@ overlap foreground and background phases and complete a worker after its turn
 closes. The measured writes keep their originating tick while it remains open.
 A late write stays available for lineage without changing the closed turn's
 affect record. The live intervention on self-report remains open.
+
+The [screen read regressions](../tests/test_hardened_computer_use.py)
+exercise CCE03 and CCE35 when a guarded capture refuses after the initial
+admission. Aura retains the refusal and the failed read supplies no screen
+observation. The [finite-trace tests](../tests/test_finite_state_abstraction.py)
+exercise CCE17 and CCE35 with a separate instrument that supplies a missing
+control inventory. A different complete inventory leaves the state
+unresolved and both readings are retained. These tests use instrumented
+capture and deterministic simulators.
+
+The [interrupted-goal tests](../tests/test_a_goal_ends_and_does_not_come_back.py)
+show that putting an objective down leaves no completed-action observation
+and preserves another subsystem's prediction. The [consequence tests](../tests/test_choice_follows_what_she_expects_to_happen.py)
+show that a missing reading leaves compatible contextual forecasts usable.
+An unusable outcome leaves its choice open for a later measurement. These
+are controls for CCE03, CCE47 and CCE57. Live attribution of development to
+these mechanisms still requires the stated interventions.

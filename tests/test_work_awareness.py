@@ -324,7 +324,7 @@ async def test_named_desktop_project_takes_precedence_over_another_conversations
 
     monkeypatch.setattr(chat._chat_memory_state, "_recent_completed_conversation_exchanges", previous)
     monkeypatch.setattr(work_awareness, "recorded_work_question_coverage",
-                        lambda *args, **kwargs: (work_awareness.WorkRecordMatch.EXACT,) * 2)
+                        lambda *args, **kwargs: (work_awareness.WorkRecordMatch.DESIGN, work_awareness.WorkRecordMatch.PROGRESS))
     message = "What is Dinner Planner for, and what was the last result you recorded for it?"
     with (
         bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner", desktop_continuity=True)),
@@ -332,9 +332,10 @@ async def test_named_desktop_project_takes_precedence_over_another_conversations
         in_a_turn(),
     ):
         result = await chat_carrying_out.read_named_work_record(message, session_id=SESSION)
-        assert result.startswith("Dinner Planner\n")
-        assert "Track guests and dietary restrictions." in result
-        assert "Latest recorded result — Five requirements verified." in result
+        assert result is not None and result.complete
+        assert result.summary.startswith("Dinner Planner\n")
+        assert "Track guests and dietary restrictions." in result.summary
+        assert "Latest recorded result — Five requirements verified." in result.summary
         assert not (await chat_carrying_out.owner_work_awareness(message, session_id=SESSION)).previous_exchange
         assert not (await chat_carrying_out.owner_work_awareness(
             message.replace("Dinner Planner", "Rainfall Atlas"), session_id=SESSION,
@@ -446,7 +447,8 @@ async def test_a_question_can_be_answered_from_its_work_record(catalogue, monkey
         else:
             what_this_turn_asks.hold(Asked(message, reading.effect, reading.decision))
         result = await chat_carrying_out.read_named_work_record(message, session_id=SESSION)
-        assert "An offline simulator with a step debugger." in result and "3 of 4 passing" in result
+        assert result is not None and result.complete
+        assert "An offline simulator with a step debugger." in result.summary and "3 of 4 passing" in result.summary
         assert seen == []
         (receipt,) = turn_tool_receipts()
         assert receipt["action"] == "read_work_record" and not receipt["effect_observed"]
@@ -455,7 +457,7 @@ async def test_a_question_can_be_answered_from_its_work_record(catalogue, monkey
             "What was Little Virtual Computer built to do, and how many cats does it have?",
             message + " Open the project.",
         ):
-            assert await chat_carrying_out.read_named_work_record(unrelated, session_id=SESSION) == ""
+            assert await chat_carrying_out.read_named_work_record(unrelated, session_id=SESSION) is None
 
 
 @pytest.mark.asyncio
@@ -530,12 +532,13 @@ async def test_similar_work_question_cannot_certify_a_qualified_check_count(cata
         in_a_turn(),
     ):
         result = await chat_carrying_out.read_named_work_record(message, session_id=SESSION, keep_support=True)
-        assert result == ""
+        assert result is None
         assert "3 of 4 passing" in supporting_reply_evidence(message, producer="work_record")
 
 
 @pytest.mark.asyncio
-async def test_owner_ingress_reads_the_named_project_before_opening_a_model_lane(catalogue, monkeypatch, tmp_path):
+@pytest.mark.parametrize("missing_checks", [False, True])
+async def test_owner_ingress_reads_the_named_project_before_opening_a_model_lane(catalogue, monkeypatch, tmp_path, missing_checks):
     import json
     from types import SimpleNamespace
 
@@ -566,7 +569,9 @@ async def test_owner_ingress_reads_the_named_project_before_opening_a_model_lane
         pytest.fail("the named project read reached the model's request reader")
 
     monkeypatch.setattr(chat, "read_what_this_turn_asks", no_model)
-    body = chat.ChatRequest(message="What was Little Virtual Computer built to do?")
+    question = ("How many of Watchlist's saved checks pass?" if missing_checks
+                else "What was Little Virtual Computer built to do?")
+    body = chat.ChatRequest(message=question)
     request = Request({
         "type": "http", "method": "POST", "path": "/api/chat", "scheme": "http",
         "client": ("127.0.0.1", 50000), "server": ("127.0.0.1", 8000),
@@ -577,10 +582,12 @@ async def test_owner_ingress_reads_the_named_project_before_opening_a_model_lane
     })
     response = await chat.api_chat(body, request, None, None)
     payload = json.loads(response.body)
-    assert payload["status"] == "verified_named_work_record", payload
+    assert payload["status"] == ("observed_named_work_gap" if missing_checks else "verified_named_work_record"), payload
     assert payload["delivery_state"] == "completed"
     assert payload["live_turn_contract"]["model_generation_used"] is False
-    assert "An offline simulator with a step debugger." in payload["response"]
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is not missing_checks
+    expected = "I found no saved program checks for this project." if missing_checks else "An offline simulator with a step debugger."
+    assert expected in payload["response"]
     assert own.stands == PARTLY
 
 

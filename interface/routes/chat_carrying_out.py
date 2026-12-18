@@ -206,7 +206,17 @@ async def owner_work_awareness(said: str, *, session_id: str) -> WorkAwareness |
     return current
 
 
-async def read_named_work_record(said: str, *, session_id: str, keep_support: bool = False) -> str:
+@dataclasses.dataclass(frozen=True, slots=True)
+class NamedWorkRead:
+    summary: str
+    complete: bool
+
+    @property
+    def status(self) -> str:
+        return "verified_named_work_record" if self.complete else "observed_named_work_gap"
+
+
+async def read_named_work_record(said: str, *, session_id: str, keep_support: bool = False) -> NamedWorkRead | None:
     """Read the saved project and retain evidence for the part of the request it covers."""
     from core.conversation.supporting_evidence import record_supporting_reply_evidence
     from core.conversation.turn_evidence_custody import record_turn_work_status, turn_work_status_summary
@@ -215,26 +225,33 @@ async def read_named_work_record(said: str, *, session_id: str, keep_support: bo
 
     work = await owner_work_awareness(said, session_id=session_id)
     if work is None or len(work.named) != 1:
-        return ""
+        return None
     observation = work.named[0]
     allow_support = keep_support and not work.previous_exchange
     coverage = await asyncio.to_thread(
         recorded_work_question_coverage, said, observed_name=observation.name, allow_support=allow_support,
     )
-    if not coverage or not all(match is WorkRecordMatch.EXACT for match in coverage):
+    if not coverage or not all(match.exact for match in coverage):
         if allow_support and any(match is not WorkRecordMatch.UNCOVERED for match in coverage):
             record_supporting_reply_evidence(
                 said, producer="work_record", source=observation.name, observed=observation.runtime_summary(),
                 scope="These are saved design and check records. The other questions need their own evidence.",
                 evidence_roots=(canonical_request_hash(observation.evidence(details=True)),),
             )
-        return ""
+        return None
     request = observation.request
-    record_turn_work_status(request.id, said, observation.runtime_summary())
-    summary = turn_work_status_summary(said)
-    if summary:
-        _recorded(said, {"named_work": [observation.evidence(details=True)]}, request=request, read_only=True)
-    return summary
+    summary = observation.runtime_summary()
+    design_missing = WorkRecordMatch.DESIGN in coverage and not observation.description
+    checks_missing = WorkRecordMatch.CHECK_COUNT in coverage and observation.saved_checks is None
+    if design_missing:
+        summary += "\nI found no saved description of how this project was designed."
+    if checks_missing and request.effect not in {"program", "program_changed"}:
+        summary += "\nI found no saved program checks for this project."
+    record_turn_work_status(request.id, said, summary)
+    if not (summary := turn_work_status_summary(said)):
+        return None
+    _recorded(said, {"named_work": [observation.evidence(details=True)]}, request=request, read_only=True)
+    return NamedWorkRead(summary, complete=not (design_missing or checks_missing))
 
 
 async def run_bound_work_read(said: str) -> JSONResponse | None:
@@ -258,18 +275,18 @@ async def run_bound_work_read(said: str) -> JSONResponse | None:
     answer = await read_named_work_record(said, session_id=scope.session_id, keep_support=True)
     if not answer or len(subjects := turn_work_subjects()) != 1:
         return None
-    status = "verified_named_work_record"
+    status = answer.status
     record_response_path(status, model_generation=False)
     await chat_preflight._log_exchange(
-        said, answer, session_id=scope.session_id,
+        said, answer.summary, session_id=scope.session_id,
         exchange_metadata={"work_subject_id": subjects[0]}, record_experience=False,
     )
     return JSONResponse({
-        "response": answer, "status": status, "response_confidence": "observed",
+        "response": answer.summary, "status": status, "response_confidence": "observed" if answer.complete else "scoped",
         "live_turn_contract": {
             "response_authority_kind": "work_record_serialization",
             "response_authority_proven": True,
-            "semantic_completion_satisfied": True,
+            "semantic_completion_satisfied": answer.complete,
             "model_generation_used": False,
         },
     })
