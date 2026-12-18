@@ -1444,6 +1444,25 @@ def _finite_strategic_progress(given: Mapping[str, Any]) -> _EngineAnswer:
     ), result
 
 
+def _symbolic_strategy(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.symbolic_strategy import SymbolicStrategy, prove_symbolic_strategy
+
+    asked = "prove the requested strategy over a family of integer positions"
+    try:
+        spec = SymbolicStrategy.model_validate({key: value for key, value in given.items() if key != "within_s"})
+        result = prove_symbolic_strategy(spec)
+    except ValueError as exc:
+        return asked, "the strategy is unresolved", str(exc), {"status": "unresolved"}
+    if result["status"] != "proved":
+        gap = result.get("first_unproved_obligation", result.get("reason"))
+        return asked, "the strategy is unresolved", f"I could not establish {gap}.", result
+    conclusion = "a win is guaranteed" if spec.objective == "win" else "defeat can be avoided"
+    return asked, conclusion, (
+        f"The strategy holds from every one of the {int(result['initial_configurations']):,} starting configurations. "
+        f"I checked {result['obligations']} algebraic obligations covering the strategy and every legal opposing reply."
+    ), result
+
+
 def _finite_time(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.finite_time import FiniteTime, advance_finite_time
 
@@ -1479,6 +1498,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "finite product comparison": _finite_product_comparison,
     "finite product barrier": _finite_product_barrier,
     "finite strategic progress": _finite_strategic_progress,
+    "symbolic strategy": _symbolic_strategy,
     "finite time": _finite_time,
     "distinct placements": _distinct_placements,
     "finite history game": _finite_history_game,
