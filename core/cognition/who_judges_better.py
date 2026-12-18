@@ -31,7 +31,7 @@ Nothing here knows what a situation, a judge or an undertaking is: a judgement i
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -93,7 +93,7 @@ class WhoJudgesBetter:
         """Each ended undertaking's error for ``judge``: how far the chances its judgements were read as sat from the
         ending, squared and averaged, read by a curve fitted on the other folds. Only situations every judge of
         ``among`` also judged are counted, so that judges are compared on the same situations."""
-        rows = self._fenced(judge, among)
+        rows = self._matched(judge, among)
         undertakings = sorted(rows)
         if len(undertakings) < 2:
             return {}
@@ -102,7 +102,9 @@ class WhoJudgesBetter:
         for fold in range(folds):
             held = undertakings[fold::folds]
             held_set = set(held)
-            pairs = [(j, self.ended[u], u) for u in undertakings if u not in held_set for j in rows[u]]
+            fitting = [u for u in undertakings if u not in held_set]
+            low, high = _limits(j for u in fitting for j in rows[u])
+            pairs = [(min(high, max(low, j)), self.ended[u], u) for u in fitting for j in rows[u]]
             if len({o for _j, o, _u in pairs}) < 2:
                 # Every undertaking it would be fitted on came to the same: a curve there says the ending whatever the
                 # judgement, and every judge reads alike.
@@ -111,53 +113,45 @@ class WhoJudgesBetter:
                 level, slope = _curve(pairs)
             for u in held:
                 outcome = self.ended[u]
-                errors[u] = sum((_read(level, slope, j) - outcome) ** 2 for j in rows[u]) / len(rows[u])
+                errors[u] = sum(
+                    (_read(level, slope, min(high, max(low, j))) - outcome) ** 2 for j in rows[u]
+                ) / len(rows[u])
         return errors
 
-    def _fenced(self, judge: str, among: Sequence[str] = ()) -> dict[int, list[float]]:
-        """Each ended undertaking's judgements by ``judge``, of the situations every judge of ``among`` also judged,
-        held within the judge's own far-out fences over every situation it judged."""
+    def _matched(self, judge: str, among: Sequence[str] = ()) -> dict[int, list[float]]:
+        """Read only ended observations for which every compared judge supplied a score."""
         wanted = (judge, *among)
-        every = [said[judge] for u in self.ended for said in self.judged.get(u, []) if judge in said]
-        if not every:
-            return {}
-        lower, upper = np.percentile(np.asarray(every, dtype=np.float64), [25, 75])
-        low, high = lower - 3.0 * (upper - lower), upper + 3.0 * (upper - lower)
         rows: dict[int, list[float]] = {}
         for u in self.ended:
-            values = [min(high, max(low, said[judge])) for said in self.judged.get(u, [])
-                      if all(w in said for w in wanted)]
+            values = [said[judge] for said in self.judged.get(u, []) if all(w in said for w in wanted)]
             if values:
                 rows[u] = values
         return rows
+
+    def _fit(self, judge: str, among: Sequence[str] = ()) -> tuple[float, float, float, float] | None:
+        rows = self._matched(judge, among)
+        if len({self.ended[u] for u in rows}) < 2:
+            return None
+        low, high = _limits(j for values in rows.values() for j in values)
+        pairs = [(min(high, max(low, j)), self.ended[u], u) for u, values in rows.items() for j in values]
+        level, slope = _curve(pairs)
+        return (level, slope, low, high) if slope > 0 else None
 
     def on_the_scale_of(self, teacher: str, hers: str) -> float | None:
         """How many of ``hers`` units one of ``teacher``'s is worth: the slope of the teacher's curve over the slope of
         hers, both fitted on every ended undertaking, on the situations both judged. None where either curve does not
         rise, for a judgement that does not foretell cannot be put on any scale."""
-        slopes = []
-        for judge, other in ((teacher, hers), (hers, teacher)):
-            rows = self._fenced(judge, (other,))
-            pairs = [(j, self.ended[u], u) for u, values in rows.items() for j in values]
-            if len({o for _j, o, _u in pairs}) < 2:
-                return None
-            slopes.append(_curve(pairs)[1])
-        if slopes[0] <= 0 or slopes[1] <= 0:
-            return None
-        return slopes[0] / slopes[1]
+        source = self._fit(teacher, (hers,))
+        target = self._fit(hers, (teacher,))
+        return source[1] / target[1] if source is not None and target is not None else None
 
     def chance(self, judge: str) -> Callable[[float], float] | None:
-        """What a judgement of ``judge`` has turned out worth: the chance of the ending its curve reads it as, the curve
-        fitted on every ended undertaking. None where the curve does not rise, for then a judgement says nothing of
-        what a situation comes to."""
-        rows = self._fenced(judge)
-        pairs = [(j, self.ended[u], u) for u, values in rows.items() for j in values]
-        if len({o for _j, o, _u in pairs}) < 2:
+        """Read a future judgment through the same clipping and curve used to fit it."""
+        fitted = self._fit(judge)
+        if fitted is None:
             return None
-        level, slope = _curve(pairs)
-        if slope <= 0:
-            return None
-        return lambda judgement: _read(level, slope, judgement)
+        level, slope, low, high = fitted
+        return lambda judgement: _read(level, slope, min(high, max(low, judgement)))
 
     def compared(self, one: str, other: str) -> Compared:
         """``one``'s error less ``other``'s, undertaking by undertaking, on the situations both judged."""
@@ -194,6 +188,12 @@ class WhoJudgesBetter:
         judged = {int(u): [{str(j): float(v) for j, v in said.items()} for said in situations]
                   for u, situations in (held.get("judged") or {}).items() if int(u) in ended}
         return cls(judged=judged, ended=ended)
+
+
+def _limits(values: Iterable[float]) -> tuple[float, float]:
+    lower, upper = np.percentile(np.fromiter(values, dtype=np.float64), [25, 75])
+    width = 3.0 * float(upper - lower)
+    return float(lower) - width, float(upper) + width
 
 
 def _laplace(pairs: Sequence[tuple[float, float, int]]) -> float:

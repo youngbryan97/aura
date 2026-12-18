@@ -115,3 +115,23 @@ def test_a_judge_whose_numbers_go_against_the_endings_is_read_as_no_chance_at_al
         record.came_to(u, 1.0 if standing > 0 else 0.0)
     assert record.chance("against") is None
     assert WhoJudgesBetter().chance("against") is None
+
+
+def test_held_out_scores_do_not_change_a_peers_calibration():
+    record = _record(undertakings=30)
+    original = record.errors("clear", among=("blurred",))[0]
+    # Undertakings 0 and 10 share a held-out fold. Its score distribution is
+    # unseen when fitting both the curve and the clipping limits for case 0.
+    for _ in range(500):
+        record.heard(10, {"clear": 5000.0, "blurred": 100.0})
+    assert record.errors("clear", among=("blurred",))[0] == original
+
+
+def test_unmatched_observations_do_not_change_comparison_or_scale():
+    record = _record(undertakings=30)
+    original = record.compared("clear", "blurred")
+    scale = record.on_the_scale_of("clear", "blurred")
+    for _ in range(500):
+        record.heard(10, {"clear": 5000.0})
+    assert record.compared("clear", "blurred") == original
+    assert record.on_the_scale_of("clear", "blurred") == scale
