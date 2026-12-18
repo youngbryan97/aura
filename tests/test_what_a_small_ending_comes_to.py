@@ -620,6 +620,25 @@ def test_practice_material_uses_distinct_observations_and_does_not_retry_the_sam
     assert calls[0] == preferred and calls[1] != preferred
 
 
+def test_practice_values_a_shared_dependency_without_counting_a_target_twice():
+    from core.agency.what_a_small_ending_comes_to import ending_dependency_utility
+
+    royals = ((FIRST, "K"), (SECOND, "K"))
+
+    def material(*pieces):
+        return tuple(sorted((*royals, *pieces)))
+
+    shared, other = material((FIRST, "Q")), material((FIRST, "R"))
+    larger = [
+        material((FIRST, "Q"), (FIRST, "Q")),
+        material((FIRST, "Q"), (SECOND, "N")),
+        material((FIRST, "R"), (FIRST, "R")),
+    ]
+    scores = ending_dependency_utility(SMALL, [royals, shared, other], [*larger, larger[-1], shared, other])
+    assert scores[shared] == 2 * scores[other] > 0
+    assert scores[royals] > scores[shared]
+
+
 def test_indexed_file_reuses_the_native_proof_in_live_search_and_rejects_other_rules(tmp_path):
     import hashlib
 
@@ -812,6 +831,11 @@ def test_an_expanded_material_class_reuses_its_retained_capture_dependency(tmp_p
     assert extended.complete and extended.values.tobytes() == expected
     assert solves == [target]
     assert fresh[dependency].paged_values is not None
+    with monkeypatch.context() as no_reopen:
+        from core.agency import retained_ending_proofs
+
+        no_reopen.setattr(retained_ending_proofs, "retained_endings", lambda *args, **kwargs: pytest.fail("proof reopened"))
+        assert an_ending_worked_out(SMALL, dependency, held=fresh) is fresh[dependency]
 
     other_rules = replace(SMALL, count_to_draw=20)
     solves.clear()

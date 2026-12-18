@@ -4329,12 +4329,19 @@ For guarded affine regions, the symbolic worker can import witnesses from
 several verified strategies. It reuses a contradiction only when the new
 obligation still includes every premise the contradiction used. New
 interactions get their own obligations. One two-stage test joined proofs
-for two independent starting coordinates with (10^{12}) values each and
+for two independent starting coordinates with 10¹² values each and
 checked a cross-coordinate update at the handoff. The certificate covered
-(10^{24}) initial configurations without visiting any individually.
+10²⁴ initial configurations without visiting any individually.
 Thirty-four of 36 obligations reused witnesses. Fresh witness searches
 fell from 35 to two. A new opposing move that could stall still left the
 strategy unproved.
+
+Between games, Aura can choose among eligible material classes by their
+potential reuse in the next tier. Observed demand and prior attempts still
+inform the choice. The reuse score counts distinct downstream classes
+with a declared transition into the candidate and divides by its exact
+unconstrained placement count. Legality can lower the actual coverage, and
+the placement count is only a proxy for the cost of the solve.
 
 Foreground play and retrograde search share the same table address code.
 On boards with occupancy masks, a simple capture projects the changed

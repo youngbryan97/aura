@@ -21,10 +21,12 @@ import itertools
 import json
 import logging
 import lzma
+import math
 import time
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
+from fractions import Fraction
 from graphlib import CycleError, TopologicalSorter
 from typing import Any, BinaryIO, Literal
 
@@ -392,7 +394,11 @@ def _stands(ending: Ending | None, family: Any) -> Ending | None:
     if (compact := ending.compact_buffer()) is not None:
         from core.agency.searching_by_kind import described
 
-        if compact.compact_rules() != described(family):
+        description = described(family)
+        if ending.verified_dense_scope is not None:
+            if ending.verified_dense_scope != hashlib.sha256(description.encode()).hexdigest():
+                return None
+        elif compact.compact_rules() != description:
             return None
     return ending if ending.rules == rules_of_the_ending(family, ending.pieces) else None
 
@@ -430,16 +436,9 @@ def an_ending_worked_out(family: Any, pieces: tuple[Piece, ...], *, seconds: flo
         from core.agency.retained_ending_proofs import retained_endings
 
         checking_started = time.monotonic()
-        retained = held.get(pieces)
-        if (retained is None or retained.verified_dense_scope is None):
-            retained = retained_endings(family, pieces=pieces).get(pieces)
-        if retained is not None and retained.paged_values is not None and retained.complete:
-            from core.agency.searching_by_kind import described
-
-            scope = hashlib.sha256(described(family).encode()).hexdigest()
-            if retained.verified_dense_scope == scope or _stands(retained, family) is not None:
-                held[pieces] = retained
-                return retained
+        if (retained := _stands(retained_endings(family, pieces=pieces).get(pieces), family)) is not None:
+            held[pieces] = retained
+            return retained
         if seconds is not None:
             seconds = max(0.0, seconds - (time.monotonic() - checking_started))
     other_pieces = tuple(sorted((1 - side, kind) for side, kind in pieces))
@@ -659,6 +658,26 @@ def endings_worth_working_out(
     return tiers
 
 
+def ending_dependency_utility(
+    family: Any, candidates: list[tuple[Piece, ...]], downstream: list[tuple[Piece, ...]],
+) -> dict[tuple[Piece, ...], Fraction]:
+    """Rank potential boundary coverage per placement using the declared move rules."""
+    eligible = set(candidates)
+    uses = Counter(
+        material for target in set(downstream) for material in what_it_leads_into(family, target)
+        if material in eligible
+    )
+    squares = family.rows * family.columns
+    utility = {}
+    for candidate in candidates:
+        permutations = math.perm(squares, len(candidate))
+        repeats = math.prod(math.factorial(count) for count in Counter(candidate).values())
+        # This is the exact unconstrained placement count. It is a cost proxy before legality checks.
+        placements = 2 * (permutations // repeats)
+        utility[candidate] = Fraction(uses[candidate], placements) if placements else Fraction(0)
+    return utility
+
+
 def has_speculative_movements(family: Any, material: tuple[Piece, ...]) -> bool:
     """Inspect the move rules of every kind that can enter this material class."""
     return any(not step.sure for kind in _reachable_kinds(family, material) for step in family.kind(kind).steps)
@@ -666,6 +685,8 @@ def has_speculative_movements(family: Any, material: tuple[Piece, ...]) -> bool:
 
 def ending_for_checked_play(ending: Ending | None, family: Any) -> Ending | None:
     """Admit a placement proof only when its reachable move rules are settled."""
+    if ending is not None and ending.verified_dense_scope is not None:
+        return None  # An absent dense placement and a draw can share the same zero value.
     ending = _stands(ending, family)
     return ending if ending is not None and not has_speculative_movements(family, ending.pieces) else None
 
@@ -716,11 +737,7 @@ def actions_preserving_a_draw(endings: dict[tuple, Ending], family: Any, positio
 def checked_decisive_value(ending: Ending | None, family: Any, position: Any) -> int | None:
     """Read a decisive placement result after checking rights and draw conditions."""
     if ending is not None and ending.verified_dense_scope is not None:
-        from core.agency.searching_by_kind import described
-
-        if (ending.verified_dense_scope != hashlib.sha256(described(family).encode()).hexdigest()
-                or ending.rules != rules_of_the_ending(family, ending.pieces)
-                or has_speculative_movements(family, ending.pieces)):
+        if _stands(ending, family) is None or has_speculative_movements(family, ending.pieces):
             return None
     else:
         ending = ending_for_checked_play(ending, family)

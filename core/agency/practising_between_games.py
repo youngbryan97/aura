@@ -816,6 +816,7 @@ def _work_out_an_ending(name: str, written: tuple[int, int]) -> int:
         ENDING_PRACTICE_MAX_PIECES,
         _stands,
         an_ending_worked_out,
+        ending_dependency_utility,
         endings_as_bytes,
         endings_worth_working_out,
         rules_of_the_ending,
@@ -848,14 +849,17 @@ def _work_out_an_ending(name: str, written: tuple[int, int]) -> int:
             position = _position_from_place(place, rules.start)
             if position is not None and len(position.cells) <= through:
                 demand[the_ending_of(position)] += 1
-    candidates = [pieces for pieces in endings_worth_working_out(rules, through=through, demand=demand)
-                  if pieces not in completed]
+    curriculum = endings_worth_working_out(rules, through=through + 1, demand=demand)
+    candidates = [pieces for pieces in curriculum if len(pieces) <= through and pieces not in completed]
     if candidates and not _called_away():
         attempts = kept.get("ending_attempts")
         if attempts is None:
             kept["ending_attempts"] = attempts = _ending_attempts(name)
         scoped = {pieces: canonical_request_hash((pieces, rules_of_the_ending(family, pieces))) for pieces in candidates}
-        pieces = min(candidates, key=lambda material: (attempts.get(scoped[material], 0), len(material)))
+        useful = ending_dependency_utility(family, candidates, [material for material in curriculum if material not in completed])
+        pieces = min(candidates, key=lambda material: (
+            attempts.get(scoped[material], 0), -demand[material], -useful[material], len(material),
+        ))
         attempt = scoped[pieces]
         began = time.monotonic()
         budget = float(_HELD.get("round_s") or 120.0)
