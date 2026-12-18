@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -120,8 +121,6 @@ def test_an_answer_worked_out_again_to_the_same_move_is_no_new_answer() -> None:
 def test_the_same_program_found_under_another_length_of_look_is_not_asked_again(monkeypatch) -> None:
     import core.runtime.what_she_learned as learned
     import core.skills.screen_pursuit_board_of_pieces as board
-    from types import SimpleNamespace
-
     from core.agency.games_against_another_player import place_of
     from core.skills.a_judge_her_world_keeps import the_program_of
 
@@ -205,10 +204,22 @@ def test_a_copy_that_answers_at_once_is_not_asked_again_without_end() -> None:
     assert 2 < len(told) <= KEPT_AT_MOST
 
 
-def test_a_better_ones_look_plays_its_choice_among_what_is_left_and_looks_as_long_as_the_time_affords_it() -> None:
+def test_a_better_ones_look_plays_its_choice_among_what_is_left_and_looks_as_long_as_the_time_affords_it(
+        monkeypatch) -> None:
+    import core.agency.thinking_before_it_comes as before
+
+    # A clock of its own, on which it looks at a million positions a second however busy the machine is.
+    clock = [0.0]
+    monkeypatch.setattr(before, "time", SimpleNamespace(**{**vars(time), "monotonic": lambda: clock[0]}))
     start = CHESS.the_start()
     asked: list = []
-    look = a_better_ones_look(_the_last_offered(asked), JUDGE, at_least=1_000)
+
+    def choose(place, offered, setting):
+        asked.append((place, list(offered), setting))
+        clock[0] += setting * 1e-6
+        return len(offered) - 1
+
+    look = a_better_ones_look(choose, JUDGE, at_least=1_000)
     legal = moves(CHESS, start)
     aside = [legal[-1]]
     found = look(CHESS, start, seconds=0.05, set_aside=aside)
@@ -216,10 +227,10 @@ def test_a_better_ones_look_plays_its_choice_among_what_is_left_and_looks_as_lon
     assert all(tuple(o) != (aside[0].start, aside[0].end, aside[0].becomes) for ask in asked for o in ask[1])
     # Its pace is measured on a look at the fewest positions, whose choice is not the answer; the answer is a look at
     # as many positions as its time affords.
-    assert asked[0][2] == 1_000 and asked[1][2] > 10 * asked[0][2] and len(asked) == 2
+    assert asked[0][2] == 1_000 and asked[1][2] == pytest.approx(50_000, abs=1) and len(asked) == 2
     # Its pace known, the next look is asked once.
     look(CHESS, start, seconds=0.05)
-    assert len(asked) == 3 and asked[2][2] > 10 * asked[0][2]
+    assert len(asked) == 3 and asked[2][2] == pytest.approx(50_000, abs=1)
 
 
 @pytest.mark.parametrize("hers_first", [True, False])
@@ -228,8 +239,6 @@ def test_practice_prepares_with_the_examiner_her_record_shows_and_lets_its_copy_
     import core.runtime.what_she_learned as learned
     import core.skills.screen_pursuit_board_of_pieces as board
     from core.agency.pieces_by_their_kind import FIRST, SECOND
-
-    from types import SimpleNamespace
 
     start = CHESS.the_start()
     rules = HowThePiecesMove.from_the_start(CHESS.rows, CHESS.columns, dict(start.cells))
