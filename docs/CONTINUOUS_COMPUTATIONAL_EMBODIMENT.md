@@ -210,3 +210,9 @@ Aura obtained two separate control readings and reproduced the route in two
 reset trials. With one transition available, she reported the budget gap.
 Both replies survived delivery. This exercises CCE17 and CCE68 on a supplied
 simulator. The app also reported that its encrypted memory vault was unavailable.
+
+The [signed control and transfer checks](evidence/F25_SIGNED_CONTROL_AND_CORRESPONDENCE_2026-12-18.json)
+exercise CCE35 and CCE33. One contradictory control reading withheld a
+transition proof, and a correspondence that named an unobserved action
+withheld transfer. Both matched positive cases completed. All four terminal
+replies survived delivery and required zero model generations.

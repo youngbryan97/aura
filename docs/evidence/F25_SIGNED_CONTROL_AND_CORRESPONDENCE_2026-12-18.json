@@ -1,0 +1,101 @@
+{
+  "schema": "aura.signed_chat_checks.v1",
+  "collected_at": "2026-12-18T23:08:24.634335+00:00",
+  "runtime_revision": "1c305693bd24ffe985831bd7d3a38dbfe0f18567",
+  "launch_mode": "signed_app",
+  "signed_revision_verified": true,
+  "source_current": true,
+  "listener_count": 1,
+  "proof_readiness_healthy": false,
+  "integrity_blockers": [
+    "integrity:Encrypted memory vault is unavailable."
+  ],
+  "ingress": "/api/chat",
+  "checks": [
+    {
+      "backend": "grounded finite trace",
+      "status": "native_problem_checked",
+      "seconds": 0.586,
+      "input_bytes": 1284,
+      "input_sha256": "f4f5e9a30ba4eab481a470d554134ddb769eebbc497f550d77be3b09b7c7cbfa",
+      "reply": "Check a transition model from the supplied captures yielded a checked transition model. The repeated captures support 2 outcome classes under the supplied anchors and controls.",
+      "durable": true,
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "backend": "grounded finite trace",
+      "status": "native_problem_unresolved",
+      "seconds": 0.227,
+      "input_bytes": 1306,
+      "input_sha256": "a8a12aefa21fdfb7f18a9df6b90efb49e9314c29acb06dd112c8fc78c96f67ed",
+      "reply": "Check a transition model from the supplied captures yielded the capture model remains open. The observations do not yet establish the requested scope. The next evidence gap is reconcile controls.",
+      "durable": true,
+      "model_generation_used": false,
+      "semantic_completion_satisfied": false
+    },
+    {
+      "backend": "finite abstraction transfer",
+      "status": "native_problem_checked",
+      "seconds": 0.167,
+      "input_bytes": 772,
+      "input_sha256": "35ee3175b54baf6b45721ee685f32811f7ad648202187bf545dc516c328cfa8f",
+      "reply": "Check reuse of the retained behavior classes yielded 2 exact classes covering 2 states. Every class preserves observations, legal actions and successor classes in the supplied model. With optimal choices in the model, the starting state reaches terminal value 1 in 1 action. An optimal first action is \"step\".",
+      "durable": true,
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "backend": "finite abstraction transfer",
+      "status": "native_problem_unresolved",
+      "seconds": 0.175,
+      "input_bytes": 788,
+      "input_sha256": "d4b7ca85f0ffca5f5f980ae3d1428680ff3ccbd54e6b49038b46ad045e3beac1",
+      "reply": "Check reuse of the retained behavior classes yielded transfer unresolved. action correspondence refers to an action absent from its world",
+      "durable": true,
+      "model_generation_used": false,
+      "semantic_completion_satisfied": false
+    }
+  ],
+  "work": [
+    {
+      "signed_revision": "1c305693bd24ffe985831bd7d3a38dbfe0f18567",
+      "seconds": 0.782,
+      "status": "verified_named_work_record",
+      "durable": true,
+      "native": true,
+      "matched_checks": true
+    }
+  ],
+  "dependent_plan": [
+    {
+      "first_source_available": false,
+      "seconds": 2.551,
+      "status": "bound_operation_group_observed",
+      "observed": [
+        "B",
+        "D"
+      ],
+      "held": true,
+      "semantic_completion": false,
+      "generated": false,
+      "durable": true
+    },
+    {
+      "first_source_available": true,
+      "seconds": 1.768,
+      "status": "bound_operation_group_observed",
+      "observed": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "held": false,
+      "semantic_completion": true,
+      "generated": false,
+      "durable": true
+    }
+  ],
+  "scope": "The four native checks used supplied captures and small declared finite worlds. Both negative controls changed one input. These checks do not measure OS capture or autonomous goal selection."
+}
