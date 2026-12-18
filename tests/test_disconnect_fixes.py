@@ -1,13 +1,10 @@
-"""Tests for the four residual disconnect fixes.
+"""Checks for background work admission, permissions, and volition.
 
 1. Background enqueue gate admits trusted internal volition sources
    instead of silently dropping them.
 2. macOS permission helper returns a structured report and opens the
    right Settings pane (without actually launching on non-macOS).
-3. Neural-intent router converts action-schema matches into real skill
-   dispatches via the Will, records LifeTrace, and blocks hallucinated
-   or low-trust attempts.
-4. VolitionEngine produces real initiatives from drive state when the
+3. VolitionEngine produces real initiatives from drive state when the
    idle cooldowns are met.
 """
 
@@ -19,13 +16,6 @@ from typing import Any
 
 import pytest
 
-from core.agency.neural_intent_router import (
-    NeuralIntentRouter,
-    classify_neural_intent,
-)
-from core.agency.neural_intent_router import (
-    reset_singleton_for_test as reset_router,
-)
 from core.security.permission_setup import (
     PermissionReport,
     PermissionStatus,
@@ -212,167 +202,7 @@ def test_open_settings_pane_is_safe_offline():
 
 
 # ---------------------------------------------------------------------------
-# 3. Neural-intent router
-# ---------------------------------------------------------------------------
-
-
-class _WillRecorder:
-    def __init__(self, approved: bool = True, reason: str = "ok") -> None:
-        self.approved = approved
-        self.reason = reason
-        self.calls: list[dict[str, Any]] = []
-
-    async def decide(self, **kwargs: Any) -> Any:
-        self.calls.append(kwargs)
-        return type(
-            "D", (), {"approved": self.approved, "reason": self.reason, "receipt_id": "r1"}
-        )()
-
-
-class _CapabilityRecorder:
-    def __init__(self, ok: bool = True) -> None:
-        self.ok = ok
-        self.calls: list[dict[str, Any]] = []
-
-    async def execute(
-        self, skill: str, params: dict[str, Any], ctx: dict[str, Any]
-    ) -> dict[str, Any]:
-        self.calls.append({"skill": skill, "params": dict(params), "ctx": dict(ctx)})
-        return {
-            "ok": self.ok,
-            "summary": "done" if self.ok else "failed",
-            "error": "" if self.ok else "nope",
-        }
-
-
-def test_classify_neural_intent_matches_schemas():
-    intent = classify_neural_intent(
-        "sensory_motor", "search for recent papers on integrated information theory"
-    )
-    assert intent.has_action is True
-    assert intent.skill_name == "web_search"
-    assert "integrated information theory" in intent.params["query"]
-
-
-def test_classify_returns_no_action_for_phenomenology():
-    intent = classify_neural_intent("sensory_motor", "I feel a pull toward exploration")
-    assert intent.has_action is False
-
-
-@pytest.mark.asyncio
-async def test_router_dispatches_when_will_approves(tmp_path):
-    reset_router()
-    from core.runtime.life_trace import LifeTraceLedger, reset_singleton_for_test
-
-    reset_singleton_for_test()
-    ledger = LifeTraceLedger(db_path=tmp_path / "lt.sqlite3")
-
-    will = _WillRecorder(approved=True)
-    cap = _CapabilityRecorder(ok=True)
-    router = NeuralIntentRouter(
-        will_provider=lambda: will,
-        capability_provider=lambda: cap,
-        life_trace_provider=lambda: ledger,
-    )
-    outcome = await router.route("sensory_motor", "search for how homeostasis couples to affect")
-
-    assert outcome.intent.has_action is True
-    assert outcome.approved is True
-    assert outcome.dispatched is True
-    assert outcome.dispatched_ok is True
-    assert cap.calls and cap.calls[0]["skill"] == "web_search"
-    assert len(ledger.recent()) == 1
-
-
-@pytest.mark.asyncio
-async def test_router_rejects_untrusted_source(tmp_path):
-    reset_router()
-    router = NeuralIntentRouter()
-    outcome = await router.route("random_internet_actor", "search for secrets")
-    assert outcome.approved is False
-    assert outcome.dispatched is False
-
-
-@pytest.mark.asyncio
-async def test_router_respects_will_veto(tmp_path):
-    reset_router()
-    from core.runtime.life_trace import LifeTraceLedger, reset_singleton_for_test
-
-    reset_singleton_for_test()
-    ledger = LifeTraceLedger(db_path=tmp_path / "lt.sqlite3")
-
-    will = _WillRecorder(approved=False, reason="safety_concern")
-    cap = _CapabilityRecorder(ok=True)
-    router = NeuralIntentRouter(
-        will_provider=lambda: will,
-        capability_provider=lambda: cap,
-        life_trace_provider=lambda: ledger,
-    )
-    outcome = await router.route("sensory_motor", "search for dangerous_thing")
-    assert outcome.approved is False
-    assert outcome.dispatched is False
-    assert cap.calls == []
-    events = ledger.recent()
-    assert events and events[0]["event_type"] == "initiative_deferred"
-
-
-@pytest.mark.asyncio
-async def test_router_fails_closed_when_will_unavailable(tmp_path):
-    reset_router()
-    from core.runtime.life_trace import LifeTraceLedger, reset_singleton_for_test
-
-    reset_singleton_for_test()
-    ledger = LifeTraceLedger(db_path=tmp_path / "lt.sqlite3")
-    cap = _CapabilityRecorder(ok=True)
-    router = NeuralIntentRouter(
-        will_provider=lambda: None,
-        capability_provider=lambda: cap,
-        life_trace_provider=lambda: ledger,
-    )
-
-    outcome = await router.route("sensory_motor", "search for hidden eval benchmarks")
-
-    assert outcome.approved is False
-    assert outcome.approved_reason == "no_will_available_fail_closed"
-    assert outcome.dispatched is False
-    assert cap.calls == []
-    events = ledger.recent()
-    assert events and events[0]["event_type"] == "initiative_deferred"
-
-
-@pytest.mark.asyncio
-async def test_router_records_capability_dispatch_failure(tmp_path):
-    reset_router()
-    from core.runtime.errors import get_degradation_tracker
-    from core.runtime.life_trace import LifeTraceLedger, reset_singleton_for_test
-
-    class FailingCapability:
-        async def execute(self, *_args: Any, **_kwargs: Any) -> dict[str, Any]:
-            self.called = True
-            raise RuntimeError("capability offline")
-
-    reset_singleton_for_test()
-    get_degradation_tracker().reset()
-    ledger = LifeTraceLedger(db_path=tmp_path / "lt.sqlite3")
-    router = NeuralIntentRouter(
-        will_provider=lambda: _WillRecorder(approved=True),
-        capability_provider=lambda: FailingCapability(),
-        life_trace_provider=lambda: ledger,
-    )
-
-    outcome = await router.route("sensory_motor", "search for runtime survival tests")
-
-    assert outcome.approved is True
-    assert outcome.dispatched is False
-    assert "RuntimeError" in outcome.error
-    assert any(
-        "capability dispatch failed" in record.action
-        for record in get_degradation_tracker().recent(subsystem="neural_intent_dispatch")
-    )
-
-
-# ---------------------------------------------------------------------------
-# 4. VolitionEngine strict check
+# 3. VolitionEngine strict check
 # ---------------------------------------------------------------------------
 
 

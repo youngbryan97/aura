@@ -56,6 +56,17 @@ def test_kernel_pending_initiative_consumer_is_retired():
     assert "Retired compatibility hook." in text
 
 
+def test_prose_thoughts_have_no_capability_dispatch_service():
+    from importlib.util import find_spec
+
+    assert find_spec("core.agency.thought_to_action") is None
+    assert find_spec("core.agency.neural_intent_router") is None
+    boot = (PROJECT_ROOT / "aura_main.py").read_text(encoding="utf-8")
+    services = (PROJECT_ROOT / "core" / "service_registration.py").read_text(encoding="utf-8")
+    assert "activate_thought_router" not in boot
+    assert "create_neural_intent_router" not in services
+
+
 @pytest.mark.asyncio
 async def test_executive_authority_promotes_and_completes_initiatives():
     state = AuraState()

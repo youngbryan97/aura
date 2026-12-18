@@ -1245,6 +1245,11 @@ uses the checked answer directly. The regression exercises an unfinished
 inquiry across persistence and verifies that a checked answer can still
 reach chat without asking the voice to decide what happened.
 
+The runtime used to subscribe to the display thoughts feed and construct
+capability arguments from prose tagged with an internal source. That
+subscriber and its execution service have been removed. The source tag
+describes who published the thought. Governed initiative and procedure
+paths carry their own requests and evidence for execution.
 
 Own-time inquiries consult the local library and memory before the web.
 The inquiry journal records both the readings awaiting a check and the

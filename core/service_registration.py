@@ -754,16 +754,12 @@ def _register_workspaces_routing_and_state(container, is_proxy: bool) -> None:
     container.register('temporal_atlas_factory', create_temporal_atlas_factory, lifetime=ServiceLifetime.SINGLETON, required=False)
     container.register('architecture_governor', create_architecture_governor, lifetime=ServiceLifetime.SINGLETON, required=False)
     container.register('autonomous_architecture_governor', lambda: container.get("architecture_governor"), lifetime=ServiceLifetime.SINGLETON, required=False)
-    def create_neural_intent_router():
-        from core.agency.neural_intent_router import get_neural_intent_router
-        return get_neural_intent_router()
     def create_permission_setup():
         # Permission setup has no singleton state; expose the module itself
         # so callers can invoke check_all_permissions()/open_settings_pane()
         # through the container.
         import core.security.permission_setup as ps
         return ps
-    container.register('neural_intent_router', create_neural_intent_router, lifetime=ServiceLifetime.SINGLETON, required=False)
     container.register('permission_setup', create_permission_setup, lifetime=ServiceLifetime.SINGLETON, required=False)
     # Patch 28: Dynamic Router & Loop Monitor. Register under the CANONICAL
     # name the health contract + runtime_pressure look up (event_loop_monitor),

@@ -55,7 +55,6 @@
   "core/agency/intention_loop.py",
   "core/agency/latent_distiller.py",
   "core/agency/mission_manager.py",
-  "core/agency/neural_intent_router.py",
   "core/agency/private_phenomenology.py",
   "core/agency/project_manager.py",
   "core/agency/replanning.py",

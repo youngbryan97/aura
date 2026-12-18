@@ -57,7 +57,6 @@ core/agency/initiative_arbiter.py
 core/agency/learning_from_a_better_one_at_a_board.py
 core/agency/macro_skill.py
 core/agency/narrator.py
-core/agency/neural_intent_router.py
 core/agency/private_phenomenology.py
 core/agency/reach_place.py
 core/agency/reminders.py
