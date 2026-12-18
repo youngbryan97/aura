@@ -261,12 +261,15 @@ def _sentences(said: str) -> list[str]:
     return [s for s in re.split(r"(?<=[.!?;])\s+|\n", lines) if s]
 
 
-def situations_in(said: str) -> tuple[Situation, ...]:
-    """The situations a place's words put her in: each the floor is sure of, which teaches the surface the sentence it
-    was said in, and each the surface has decided a sentence says; in the order they are listed."""
+def situations_in(said: str, *, direct_only: bool = False) -> tuple[Situation, ...]:
+    """Find situations from instructions, with optional learned readings as candidates."""
+    sentences = _sentences(said)
+    if direct_only:
+        return tuple(situation for situation in SITUATIONS
+                     if any(situation.said.search(sentence) for sentence in sentences))
     found: list[Situation] = []
     for situation in SITUATIONS:
-        for sentence in _sentences(said):
+        for sentence in sentences:
             if situation.said.search(sentence):
                 _surface(situation).observe(sentence, holds=True)
                 found.append(situation)

@@ -404,7 +404,8 @@ def _which_picture_checks_fit(how: HowItWorks, said: str) -> None:
     from core.agency.mechanics_she_knows import known
     from core.agency.situations_she_knows import situations_in
 
-    world = any(situation.name in _CONTINUOUS_WORLD for situation in situations_in(said))
+    # An inferred activity cannot rule out a physical check before seeing the world.
+    world = any(situation.name in _CONTINUOUS_WORLD for situation in situations_in(said, direct_only=True))
     falling = bool(known('falling pieces').said_in(said))
     turns = bool(_IN_TURNS.search(said))
     for check, supports in (('board', turns), ('well', falling)):

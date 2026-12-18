@@ -26,6 +26,16 @@ def test_shared_controls_and_incidental_geometry_leave_discovery_unresolved(said
     assert how.picture_check_fits('board') is None and how.picture_check_fits('well') is None
 
 
+def test_a_learned_activity_guess_does_not_suppress_geometric_observation(monkeypatch):
+    from core.agency import situations_she_knows
+
+    monkeypatch.setattr(situations_she_knows, "_decided", lambda *_: True)
+    how = how_it_works("Use the arrow keys. Gravity pulls things down.")
+    assert how.picture_check_fits("board") is None
+    assert how.picture_check_fits("well") is None
+    assert _picture_checks_invariant() == ()
+
+
 def test_specific_turn_and_falling_piece_rules_keep_their_checks_available():
     assert how_it_works('YOUR TURN: move a piece.').picture_check_fits('board') is True
     assert how_it_works('Use arrow keys to move falling blocks and clear rows.').picture_check_fits('well') is True
