@@ -259,7 +259,8 @@ def _is_path_within_workspace(path: Any) -> bool:
 
 def _workspace_file_scope(params: dict[str, Any]) -> str | None:
     action = str((params or {}).get("action") or "").strip().lower()
-    if action not in {"append", "copy", "exists", "list", "patch", "read", "write"}:
+    # Scope-confine writes here. Reads use the skill's declared per-action scope.
+    if action not in {"append", "copy", "patch", "write"}:
         return None
     if not _is_path_within_workspace((params or {}).get("path")):
         return None

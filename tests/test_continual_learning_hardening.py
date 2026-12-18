@@ -321,6 +321,10 @@ def test_capability_engine_edi_scopes_live_user_file_and_desktop_actions():
         file_meta,
         {"action": "write", "path": "artifacts/live_runtime/button_probe.txt"},
     ) == "workspace_file_io"
+    for action in ("read", "exists", "list"):
+        assert engine._effect_scope_for_execution(
+            "file_operation", file_meta, {"action": action, "path": "artifacts/live_runtime/button_probe.txt"},
+        ) == "read_only"
     assert engine._effect_scope_for_execution(
         "file_operation",
         file_meta,

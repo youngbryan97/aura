@@ -146,6 +146,7 @@ async def execute_bound_file_operation(
     result = await _execute_governed_live_skill(name, args, objective=said, extra_context={
         "route": "chat.explicit_local_file_objective", "origin": "desktop_ui", "source": "desktop_ui",
         "explicit_local_file_objective": True, "authorised_effect_scope": effect_scope,
+        "supporting_evidence_read": read_only,
     })
     if tool_requires_reconciliation(result):
         return OperationOutput("The file operation’s outcome is unconfirmed. Check the file before retrying.",
