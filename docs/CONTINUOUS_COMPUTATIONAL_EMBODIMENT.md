@@ -203,3 +203,10 @@ show that a missing reading leaves compatible contextual forecasts usable.
 An unusable outcome leaves its choice open for a later measurement. These
 are controls for CCE03, CCE47 and CCE57. Live attribution of development to
 these mechanisms still requires the stated interventions.
+
+On December 18 the [signed chat checks](evidence/F25_SIGNED_DEPENDENCIES_AND_ACQUISITION_2026-12-18.json)
+paired two runs of a three-state simulator. With six transitions available,
+Aura obtained two separate control readings and reproduced the route in two
+reset trials. With one transition available, she reported the budget gap.
+Both replies survived delivery. This exercises CCE17 and CCE68 on a supplied
+simulator. The app also reported that its encrypted memory vault was unavailable.

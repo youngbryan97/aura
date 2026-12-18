@@ -1,0 +1,114 @@
+{
+  "schema": "aura.signed_chat_checks.v1",
+  "collected_at": "2026-12-18T22:50:55.180597+00:00",
+  "runtime_revision": "3fb0f907a810e6fc0a2b5311eed7573ab5bb69d5",
+  "launch_mode": "signed_app",
+  "signed_revision_verified": true,
+  "source_current": true,
+  "ingress": "/api/chat",
+  "delivery_check": "Each terminal journal reply matched the delivered text.",
+  "proof_readiness_healthy": false,
+  "integrity_blockers": [
+    "integrity:Encrypted memory vault is unavailable."
+  ],
+  "work": [
+    {
+      "signed_revision": "3fb0f907a810e6fc0a2b5311eed7573ab5bb69d5",
+      "seconds": 0.633,
+      "status": "verified_named_work_record",
+      "durable": true,
+      "native": true,
+      "matched_checks": true
+    }
+  ],
+  "dependent_plan": [
+    {
+      "first_source_available": false,
+      "seconds": 3.253,
+      "status": "bound_operation_group_observed",
+      "observed": [
+        "B",
+        "D"
+      ],
+      "held": true,
+      "semantic_completion": false,
+      "generated": false,
+      "durable": true
+    },
+    {
+      "first_source_available": true,
+      "seconds": 1.398,
+      "status": "bound_operation_group_observed",
+      "observed": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "held": false,
+      "semantic_completion": true,
+      "generated": false,
+      "durable": true
+    }
+  ],
+  "simulator_acquisition": [
+    {
+      "backend": "finite trace acquisition",
+      "status": "native_problem_checked",
+      "seconds": 0.389,
+      "input_bytes": 452,
+      "input_sha256": "c60f9b7a8334cb46037053c18d23fc733a79e474f39e330aebb90cb2f8d5dc49",
+      "reply": "Acquire a policy by exploring the supplied simulated world yielded a replayed route to the goal. The route \"preview\" → \"accept\" reached the goal in two reset trials. The rest of the world model remains open. I used 2 separate control readings to find actions the ordinary observations did not expose.",
+      "durable": true,
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "backend": "finite trace acquisition",
+      "status": "native_problem_unresolved",
+      "seconds": 0.217,
+      "input_bytes": 452,
+      "input_sha256": "e6d9f82a06a210f12ea3527d1b839ef31e9237320c9040ac3ee68e14ab0e2620",
+      "reply": "Acquire a policy by exploring the supplied simulated world yielded model unresolved. Collected 3 visits using action histories and the controls each visit exposed. Acquisition stopped with transition budget.",
+      "durable": true,
+      "model_generation_used": false,
+      "semantic_completion_satisfied": false
+    }
+  ],
+  "proof_reuse": [
+    {
+      "backend": "finite abstraction transfer",
+      "status": "native_problem_checked",
+      "seconds": 0.202,
+      "input_bytes": 1709,
+      "input_sha256": "4366830ddebe90f944a1ae11acbe84da482a2fad77bdea6a3b007ebaf32e0041",
+      "reply": "Repair the outcome proof after a change yielded 4 exact classes covering 4 states. The classes preserve who acts, terminal values and reachable successor classes. Each state keeps its own legal actions. With optimal choices in the model, the starting state reaches terminal value 1 in 2 actions. The optimal first actions are [\"north route\", \"south route\"]. Reused 3 checked classes and worked out 1 affected classes.",
+      "durable": true,
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "backend": "symbolic strategy",
+      "status": "native_problem_checked",
+      "seconds": 0.692,
+      "input_bytes": 4277,
+      "input_sha256": "82076da0d76d5ccdde26e4f36fbee7848b5f764bd4759e0c5dfd2e5fa088ab9c",
+      "reply": "The symbolic strategy check yielded a verified winning strategy. The strategy holds across all 10^24 starting configurations. I checked 36 algebraic obligations covering the strategy and every legal opposing reply. 34 used previously verified witnesses.",
+      "durable": true,
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "backend": "symbolic strategy",
+      "status": "native_problem_unresolved",
+      "seconds": 0.586,
+      "input_bytes": 4307,
+      "input_sha256": "75bc70d333b1a8dcc76e945a0c241c252831231e3ea7b907b68b5786882e52d9",
+      "reply": "The symbolic strategy check yielded the strategy is unresolved. I could not establish 'allocate' 'stall' rank unchanged.",
+      "durable": true,
+      "model_generation_used": false,
+      "semantic_completion_satisfied": false
+    }
+  ],
+  "scope": "The acquisition trials used a supplied, resettable three-state simulator with separate control readings. The negative control changed only the transition budget from six to one. Elapsed times are single observations."
+}
