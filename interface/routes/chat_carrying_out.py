@@ -211,17 +211,18 @@ async def read_named_work_record(said: str, *, session_id: str, keep_support: bo
     from core.conversation.supporting_evidence import record_supporting_reply_evidence
     from core.conversation.turn_evidence_custody import record_turn_work_status, turn_work_status_summary
     from core.runtime.chat_delivery_journal import canonical_request_hash
-    from core.understanding.work_awareness import recorded_work_question_coverage
+    from core.understanding.work_awareness import WorkRecordMatch, recorded_work_question_coverage
 
     work = await owner_work_awareness(said, session_id=session_id)
     if work is None or len(work.named) != 1:
         return ""
     observation = work.named[0]
-    coverage = await asyncio.to_thread(recorded_work_question_coverage, said, observed_name=observation.name)
-    if not any(coverage):
-        return ""
-    if not all(coverage):
-        if keep_support and not work.previous_exchange:
+    allow_support = keep_support and not work.previous_exchange
+    coverage = await asyncio.to_thread(
+        recorded_work_question_coverage, said, observed_name=observation.name, allow_support=allow_support,
+    )
+    if not coverage or not all(match is WorkRecordMatch.EXACT for match in coverage):
+        if allow_support and any(match is not WorkRecordMatch.UNCOVERED for match in coverage):
             record_supporting_reply_evidence(
                 said, producer="work_record", source=observation.name, observed=observation.runtime_summary(),
                 scope="These are saved design and check records. The other questions need their own evidence.",

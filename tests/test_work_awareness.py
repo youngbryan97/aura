@@ -323,7 +323,8 @@ async def test_named_desktop_project_takes_precedence_over_another_conversations
         return [{"user": "How did Watchlist turn out?", "work_subject_id": other.id}]
 
     monkeypatch.setattr(chat._chat_memory_state, "_recent_completed_conversation_exchanges", previous)
-    monkeypatch.setattr(work_awareness, "recorded_work_question_coverage", lambda *args, **kwargs: (True, True))
+    monkeypatch.setattr(work_awareness, "recorded_work_question_coverage",
+                        lambda *args, **kwargs: (work_awareness.WorkRecordMatch.EXACT,) * 2)
     message = "What is Dinner Planner for, and what was the last result you recorded for it?"
     with (
         bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner", desktop_continuity=True)),
@@ -499,12 +500,38 @@ def test_named_work_cannot_claim_an_incomplete_measurement_as_a_complete_reply(m
     from types import SimpleNamespace
 
     from core.cognition import evidence_relevance
-    from core.understanding.work_awareness import asks_for_the_work_record
+    from core.understanding.work_awareness import WorkRecordMatch, recorded_work_question_coverage
 
     checked = SimpleNamespace(measured=True, relevant=True, score=1.0)
     monkeypatch.setattr(evidence_relevance, "assess_evidence_cohort", lambda *_: [[checked] * columns for _ in range(rows)])
     request = "What was Little Virtual Computer designed to do, and how many of its checks still pass?"
-    assert not asks_for_the_work_record(request, observed_name="Little Virtual Computer")
+    matches = recorded_work_question_coverage(request, observed_name="Little Virtual Computer")
+    assert matches == (WorkRecordMatch.UNCOVERED, WorkRecordMatch.UNCOVERED)
+
+
+@pytest.mark.asyncio
+async def test_similar_work_question_cannot_certify_a_qualified_check_count(catalogue, monkeypatch):
+    from types import SimpleNamespace
+
+    from core.cognition import evidence_relevance
+    from core.conversation.supporting_evidence import supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.begun_early import in_a_turn
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    checked = SimpleNamespace(measured=True, relevant=True, score=1.0)
+    monkeypatch.setattr(evidence_relevance, "assess_evidence_cohort", lambda qs, refs: [[checked] * len(refs) for _ in qs])
+    message = "How many of Little Virtual Computer's saved checks pass in Safari?"
+    turn = TurnOutcome(origin="test")
+    with (
+        bind_turn(turn),
+        bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")),
+        bind_turn_evidence_custody(session_id=SESSION, turn_id=turn.turn_id),
+        in_a_turn(),
+    ):
+        result = await chat_carrying_out.read_named_work_record(message, session_id=SESSION, keep_support=True)
+        assert result == ""
+        assert "3 of 4 passing" in supporting_reply_evidence(message, producer="work_record")
 
 
 @pytest.mark.asyncio

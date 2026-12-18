@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, replace
+from enum import Enum, auto
 from typing import Any
 
 from core.runtime.named_referents import name_by_role, named_referents
@@ -155,10 +156,16 @@ _RECORDED_WORK_QUESTIONS = (
 )
 
 
+class WorkRecordMatch(Enum):
+    UNCOVERED = auto()
+    SUPPORTING = auto()
+    EXACT = auto()
+
+
 def asks_for_the_work_record(message: str, *, observed_name: str = "") -> bool:
     """Recognize questions the saved design and check record can answer on their own."""
-    coverage = recorded_work_question_coverage(message, observed_name=observed_name)
-    return bool(coverage) and all(coverage)
+    coverage = recorded_work_question_coverage(message, observed_name=observed_name, allow_support=False)
+    return bool(coverage) and all(match is WorkRecordMatch.EXACT for match in coverage)
 
 
 def _record_question_signature(question: str) -> tuple[str, ...]:
@@ -185,9 +192,10 @@ def _record_question_signature(question: str) -> tuple[str, ...]:
     return tuple(terms)
 
 
-def recorded_work_question_coverage(message: str, *, observed_name: str) -> tuple[bool, ...]:
-    """Measure each question against the kinds of facts the saved record contains."""
-    from core.cognition.evidence_relevance import EVIDENCE_MATCHED_FLOOR, assess_evidence_cohort
+def recorded_work_question_coverage(
+    message: str, *, observed_name: str, allow_support: bool = True,
+) -> tuple[WorkRecordMatch, ...]:
+    """Bind recorded questions exactly and identify evidence that may support other questions."""
     from core.language.what_she_is_asked_to_do import (
         question_operator,
         the_acts_asked_of_her,
@@ -205,10 +213,13 @@ def recorded_work_question_coverage(message: str, *, observed_name: str) -> tupl
         return ()
     scoped = [name_by_role(question, name=observed_name, role="project") for question in questions]
     signatures = {_record_question_signature(question) for question in _RECORDED_WORK_QUESTIONS} - {()}
-    matched = [_record_question_signature(question) in signatures for question in scoped]
-    remaining = [index for index, covered in enumerate(matched) if not covered]
-    if not remaining:
+    matched = [WorkRecordMatch.EXACT if _record_question_signature(question) in signatures
+               else WorkRecordMatch.UNCOVERED for question in scoped]
+    remaining = [index for index, match in enumerate(matched) if match is WorkRecordMatch.UNCOVERED]
+    if not allow_support or not remaining:
         return tuple(matched)
+
+    from core.cognition.evidence_relevance import EVIDENCE_MATCHED_FLOOR, assess_evidence_cohort
 
     measurements = assess_evidence_cohort([scoped[index] for index in remaining], _RECORDED_WORK_QUESTIONS)
     if (len(measurements) != len(remaining)
@@ -216,11 +227,12 @@ def recorded_work_question_coverage(message: str, *, observed_name: str) -> tupl
         return tuple(matched)
     for index, row in zip(remaining, measurements, strict=True):
         asked = operators[index]
-        matched[index] = asked is not None and any(
+        if asked is not None and any(
             asked == recorded and verdict.measured and verdict.relevant
             and verdict.score is not None and verdict.score >= EVIDENCE_MATCHED_FLOOR
             for recorded, verdict in zip(record_operators, row, strict=True)
-        )
+        ):
+            matched[index] = WorkRecordMatch.SUPPORTING
     return tuple(matched)
 
 
