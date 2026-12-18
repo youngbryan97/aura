@@ -292,20 +292,46 @@ def _on(goal: str) -> AuraState:
 
 @pytest.mark.parametrize("reason", ["tick_cycle_complete", "no failure was found", "the error log was read"])
 def test_a_tick_that_ends_is_not_a_goal_done_whatever_words_are_in_its_reason(monkeypatch, reason) -> None:
+    from core.consciousness import agency_comparator
+
     goals = _Goals()
     authority = _authority(monkeypatch, goals)
+    comparator = agency_comparator.AgencyComparator()
+    comparator.emit_efference("executive_authority", {"goal_completed": 1.0}, action_goal="Hum a tune")
+    monkeypatch.setattr(agency_comparator, "get_agency_comparator", lambda: comparator)
     after, decision = asyncio.run(authority.complete_current_objective(_on("Hum a tune"), reason))
     assert goals.settled == [] and goals.turned == [""]
     assert decision["action"] == "put_down" and after.cognition.current_objective is None
+    assert comparator.get_recent_traces() == []
+    assert comparator.get_pending_count() == 0
 
 
 @pytest.mark.parametrize(("done", "status"), [(True, "completed"), (False, "failed")])
 def test_one_shown_done_or_failed_is_settled_as_that(monkeypatch, done, status) -> None:
+    from core.consciousness import agency_comparator
+
     goals = _Goals()
     authority = _authority(monkeypatch, goals)
+    comparator = agency_comparator.AgencyComparator()
+    comparator.emit_efference("executive_authority", {"goal_completed": 1.0}, action_goal="Hum a tune")
+    monkeypatch.setattr(agency_comparator, "get_agency_comparator", lambda: comparator)
     _state, decision = asyncio.run(authority.complete_current_objective(_on("Hum a tune"), "a reason", done=done))
     assert goals.settled == [("goal of Hum a tune", status)] and goals.turned == []
     assert decision["action"] == status
+    (trace,) = comparator.get_recent_traces()
+    assert trace.actual_state["goal_completed"] == float(done)
+
+
+def test_putting_down_an_objective_keeps_a_separate_intentions_prediction(monkeypatch) -> None:
+    from core.consciousness import agency_comparator
+
+    authority = _authority(monkeypatch, _Goals())
+    comparator = agency_comparator.AgencyComparator()
+    comparator.emit_efference("intention_loop", {"goal_completed": 1.0}, action_goal="Hum a tune")
+    monkeypatch.setattr(agency_comparator, "get_agency_comparator", lambda: comparator)
+    asyncio.run(authority.complete_current_objective(_on("Hum a tune"), "someone interrupted"))
+    assert comparator.get_recent_traces() == []
+    assert comparator.get_pending_count() == 1
 
 
 def test_taking_one_up_turns_her_to_it_and_says_when(monkeypatch) -> None:

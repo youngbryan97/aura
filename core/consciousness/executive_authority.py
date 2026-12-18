@@ -671,7 +671,7 @@ class ExecutiveAuthority:
         # when the initiative was promoted to now, and feed it back to the
         # counterfactual engine so it can compute regret/relief.
         try:
-            cf_engine = ServiceContainer.get("counterfactual_engine", default=None)
+            cf_engine = ServiceContainer.get("counterfactual_engine", default=None) if done is not None else None
             if cf_engine is not None:
                 # Reconstruct a lightweight ActionCandidate for the completed action.
                 from core.consciousness.counterfactual_engine import ActionCandidate
@@ -702,7 +702,7 @@ class ExecutiveAuthority:
                     description=objective[:200],
                     simulated_hedonic_gain=cf_gain,
                     heartstone_alignment=float(meta.get("_cf_candidate_score", 0.5)),
-                    expected_outcome=f"{'Completed' if done else 'Failed' if done is False else 'Put down'}: {reason}",
+                    expected_outcome=f"{'Completed' if done else 'Failed'}: {reason}",
                     score=float(meta.get("_cf_candidate_score", 0.5)),
                     selected=True,
                 )
@@ -720,30 +720,32 @@ class ExecutiveAuthority:
         # ── Agency Comparator: compare prediction to actual outcome ──────
         try:
             from core.consciousness.agency_comparator import get_agency_comparator
-            affect_ctx = self._gather_affect_context()
-            actual_hedonic = float(affect_ctx.get("hedonic_score", 0.5))
-            actual_valence = float(affect_ctx.get("valence", 0.0))
-            # A key left out is compared as nothing, so what is not known is given as it was foreseen.
-            goal_completed = 0.0 if done is False else 1.0
 
-            actual_state = {
-                "goal_completed": goal_completed,
-                "valence_delta": actual_valence - 0.0,  # Delta from neutral
-                "hedonic_gain": actual_hedonic - 0.5,    # Delta from neutral
-                "closure_change": float(affect_ctx.get("closure_score", 0.0)),
-                "user_engagement": 0.5,  # Default; ideally from interaction signals
-                "baseline_valence": actual_valence,
-                "baseline_hedonic": actual_hedonic,
-            }
-            trace = get_agency_comparator().compare_and_attribute(
-                efference=None,  # Auto-lookup by goal
-                actual_state=actual_state,
-                action_goal=objective,
-            )
-            logger.debug(
-                "AgencyComparator: objective '%s' -> %s (agency=%.2f)",
-                objective[:50], trace.attribution_label, trace.self_caused_fraction,
-            )
+            comparator = get_agency_comparator()
+            if done is None:
+                comparator.retire_prediction(action_goal=objective, layer="executive_authority")
+            else:
+                affect_ctx = self._gather_affect_context()
+                actual_hedonic = float(affect_ctx.get("hedonic_score", 0.5))
+                actual_valence = float(affect_ctx.get("valence", 0.0))
+                actual_state = {
+                    "goal_completed": float(done),
+                    "valence_delta": actual_valence - 0.0,  # Delta from neutral
+                    "hedonic_gain": actual_hedonic - 0.5,    # Delta from neutral
+                    "closure_change": float(affect_ctx.get("closure_score", 0.0)),
+                    "user_engagement": 0.5,  # Default; ideally from interaction signals
+                    "baseline_valence": actual_valence,
+                    "baseline_hedonic": actual_hedonic,
+                }
+                trace = comparator.compare_and_attribute(
+                    efference=None,  # Auto-lookup by goal
+                    actual_state=actual_state,
+                    action_goal=objective,
+                )
+                logger.debug(
+                    "AgencyComparator: objective '%s' -> %s (agency=%.2f)",
+                    objective[:50], trace.attribution_label, trace.self_caused_fraction,
+                )
         except (ImportError, AttributeError, RuntimeError) as exc:
             record_degradation('executive_authority', exc)
             logger.debug("AgencyComparator comparison skipped: %s", exc)

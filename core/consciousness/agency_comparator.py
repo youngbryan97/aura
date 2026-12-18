@@ -169,6 +169,13 @@ class AgencyComparator:
 
     # ── Compare and Attribute ─────────────────────────────────────────────────
 
+    def retire_prediction(self, *, action_goal: str, layer: str) -> None:
+        """Release a prediction when its owner stops without a measured outcome."""
+        key = self._goal_key(action_goal)
+        pending = self._pending_efferences.get(key)
+        if pending is not None and pending.layer == layer:
+            self._pending_efferences.pop(key, None)
+
     def compare_and_attribute(
         self,
         efference: Optional[EfferenceCopy],
