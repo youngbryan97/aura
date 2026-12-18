@@ -134,7 +134,8 @@ def test_decisions_given_a_time_take_it_on_average_whatever_she_practised_before
         record = _practised(rng, 900, practice)
         # What she has been given a time for so far ended at all sorts of times, as the old level left them.
         for _ in range(ENOUGH_TIMED * 3):
-            record.passed(_a_decision(rng, lambda p, at=rng.uniform(0.5, 40): p[-1][3] / 1000.0 >= at), 1.0, meant)
+            ended = rng.uniform(0.5, 40)
+            record.passed(_a_decision(rng, lambda p, at=ended: p[-1][3] / 1000.0 >= at), 1.0, meant)
         assert record.fit()
         stops = _spent_by(record.as_habits(meant, most), meant, most)
         spent = [min(most, _a_decision(rng, stops)[-1][3] / 1000.0) for _ in range(400)]
