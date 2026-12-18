@@ -1,0 +1,42 @@
+{
+  "revision": "2fc805fb02c9e0c96964a89f533777a3b55b69d6",
+  "fixture": {
+    "application": "Grounding Instrument",
+    "role": "slider",
+    "value": 4,
+    "domain": [
+      0,
+      12
+    ]
+  },
+  "scope": "A single foreground macOS accessibility reading through owner chat.",
+  "cases": [
+    {
+      "case": "exact",
+      "elapsed_s": 2.487,
+      "status": "window_grounded",
+      "response": "I measured \"signal\" = 4 in the nominated window. The reading matches \"low\" under the supplied state definitions.",
+      "durable": true,
+      "model_generation": false,
+      "complete": true
+    },
+    {
+      "case": "overlap",
+      "elapsed_s": 0.83,
+      "status": "window_grounding_open",
+      "response": "I measured \"signal\" = 4 in the nominated window. The reading leaves the state unresolved.",
+      "durable": true,
+      "model_generation": false,
+      "complete": false
+    },
+    {
+      "case": "different_application",
+      "elapsed_s": 0.828,
+      "status": "window_grounding_open",
+      "response": "The requested application is outside the foreground.",
+      "durable": true,
+      "model_generation": false,
+      "complete": false
+    }
+  ]
+}

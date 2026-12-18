@@ -1,0 +1,91 @@
+{
+  "scope": "Pawnless local legality; no castling, en passant, repetition, or move-count rules. Infinite play is a draw. Evidence covers the supplied finite domains.",
+  "archive_sha256": "7d6f008769bf217beb95bc8a67e58df8ba685af603e90d885ae4e2219221eeba",
+  "archive_member_sha256": {
+    "AURA_CHESS_EXPERIMENTS_README.txt": "66a6f5b8f5de7e54683e44e0476960221cdcc5202c89ed8bdac4a8a4387625ff",
+    "aura_chess_four_piece_probe.cpp": "81e828ff3df4bf0f01073a4f91ab70a026dde623fc13c2d2c3b061a09be95bcc",
+    "aura_chess_region_probe.cpp": "3819bd5731efd4474bbdaea842ecf844e4b3dd7bc9ffa9937a08d8c941aa340e",
+    "aura_chess_streaming_probe.cpp": "0625528854eb30fa3a5abde0d865c03ae175aeed7fd5a1071c73e22884563b1d",
+    "aura_chess_policy_probe.py": "b47799658b2fb2e417566142a2607b6ff3d0a6a9bfa626f7118353353a316ca7",
+    "aura_chess_compression_probe_results.txt": "aad874b9af094c11096130ffedb2c179c2061d2c8c51298b3c488e0739519b80",
+    "aura_chess_four_piece_probe_results.txt": "fc82a6989adac0be30cdbfcf24a61adbb8fcd52da11f6cb447cd23a8e8d659d5",
+    "aura_chess_policy_probe_results.txt": "28f2ef495c047d4d62c5966f6510b6532854bb8ace78f3915890614cb199214d",
+    "aura_chess_region_probe_results.txt": "85a7e2b5bb3f6c900d069cda084b99f13214d1ea3abf2b5edc8940990622da4c",
+    "aura_chess_streaming_probe_results.txt": "ae2bf90cef97f6f3f2565e5a75f2bea28a4e463d22255845b63e4eb9e467768d"
+  },
+  "enumerated_legal_states": 11967880,
+  "source_replay_checks": [
+    "BASE 4 Q legal=2996 wins=2252 draws=744 max_dtm=8 local_rule_errors=0 recurrence_errors=0 invalid_edges=0 edges=12832",
+    "BASE 4 R legal=3496 wins=2884 draws=612 max_dtm=14 local_rule_errors=0 recurrence_errors=0 invalid_edges=0 edges=16424",
+    "BASE 6 Q legal=54720 wins=48632 draws=6088 max_dtm=14 local_rule_errors=0 recurrence_errors=0 invalid_edges=0 edges=497280",
+    "BASE 6 R legal=60800 wins=55148 draws=5652 max_dtm=24 local_rule_errors=0 recurrence_errors=0 invalid_edges=0 edges=507776",
+    "BASE 8 Q legal=368452 wins=345404 draws=23048 max_dtm=20 local_rule_errors=0 recurrence_errors=0 invalid_edges=0 edges=4891672",
+    "BASE 8 R legal=399112 wins=376868 draws=22244 max_dtm=32 local_rule_errors=0 recurrence_errors=0 invalid_edges=0 edges=4469208",
+    "BASE 10 Q legal=1542624 wins=1480824 draws=61800 max_dtm=24 local_rule_errors=0 recurrence_errors=0 invalid_edges=0 edges=26453448",
+    "BASE 10 R legal=1645248 wins=1584684 draws=60564 max_dtm=42 local_rule_errors=0 recurrence_errors=0 invalid_edges=0 edges=22548736",
+    "FOUR_BASE 4 legal=28968 white_win=15144 black_win=7488 draws=6336 edges=150316 recurrence_errors=0 invalid_edges=0",
+    "FOUR_BASE 5 legal=272416 white_win=183488 black_win=62124 draws=26804 edges=2190928 recurrence_errors=0 invalid_edges=0",
+    "FOUR_BASE 6 legal=1509584 white_win=1108224 black_win=302232 draws=99128 edges=16446456 recurrence_errors=0 invalid_edges=0",
+    "FOUR_BASE 7 legal=6079464 white_win=4719036 black_win=1074192 draws=286236 edges=83398056 recurrence_errors=0 invalid_edges=0",
+    "CERT 4 Q false_positive=0 missing=0 rank_violations=0 max_rank=15",
+    "CERT 4 R false_positive=0 missing=0 rank_violations=0 max_rank=18",
+    "CERT 6 Q false_positive=0 missing=0 rank_violations=0 max_rank=19",
+    "CERT 6 R false_positive=0 missing=0 rank_violations=0 max_rank=37",
+    "CERT 8 Q false_positive=0 missing=0 rank_violations=0 max_rank=23",
+    "CERT 8 R false_positive=0 missing=0 rank_violations=0 max_rank=55",
+    "CERT 10 Q false_positive=0 missing=0 rank_violations=0 max_rank=29",
+    "CERT 10 R false_positive=0 missing=0 rank_violations=0 max_rank=71",
+    "FOUR_CERT 4 false_positive=0 missing_decisive=0 rank_violations=0 remaining_draws=6336 draw_closure_violations=0",
+    "FOUR_CERT 5 false_positive=0 missing_decisive=0 rank_violations=0 remaining_draws=26804 draw_closure_violations=0",
+    "FOUR_CERT 6 false_positive=0 missing_decisive=0 rank_violations=0 remaining_draws=99128 draw_closure_violations=0",
+    "FOUR_CERT 7 false_positive=0 missing_decisive=0 rank_violations=0 remaining_draws=286236 draw_closure_violations=0"
+  ],
+  "streaming_address_comparisons": [
+    "ALL_ADDRESS_DTM_DISAGREEMENT=0",
+    "ALL_ADDRESS_SCAN_DISAGREEMENT=0",
+    "ALL_ADDRESS_DTM_DISAGREEMENT=0",
+    "ALL_ADDRESS_SCAN_DISAGREEMENT=0",
+    "ALL_ADDRESS_SCAN_DISAGREEMENT=0",
+    "ALL_ADDRESS_SCAN_DISAGREEMENT=0"
+  ],
+  "streaming_transition_counts": [
+    "STREAM n=8 piece=Q legal=368452 wins=345404 generated_reverse_edges=4578880 local_WDL_mismatch=0",
+    "STREAM n=8 piece=Q legal=368452 wins=345404 generated_reverse_edges=4578880 local_WDL_mismatch=0",
+    "STREAM n=8 piece=R legal=399112 wins=376868 generated_reverse_edges=4184792 local_WDL_mismatch=0",
+    "STREAM n=8 piece=R legal=399112 wins=376868 generated_reverse_edges=4184792 local_WDL_mismatch=0",
+    "STREAM n=10 piece=Q legal=1542624 wins=1480824 generated_reverse_edges=25320920 local_WDL_mismatch=0",
+    "STREAM n=10 piece=R legal=1645248 wins=1584684 generated_reverse_edges=21578528 local_WDL_mismatch=0",
+    "SCAN n=8 piece=Q legal=368452 wins=345404 passes=21 unresolved_checks=4531148 generated_edges=53145264 max_dtm=20",
+    "SCAN n=8 piece=R legal=399112 wins=376868 passes=33 unresolved_checks=8654876 generated_edges=89949064 max_dtm=32",
+    "SCAN n=10 piece=Q legal=1542624 wins=1480824 passes=25 unresolved_checks=23965528 generated_edges=371678672 max_dtm=24",
+    "SCAN n=10 piece=R legal=1645248 wins=1584684 passes=43 unresolved_checks=45626260 generated_edges=585865512 max_dtm=42"
+  ],
+  "policy_replay": [
+    "POLICY 8 Q wins=345404 certified=38798 white_wins=144508 not_dtm_optimal=68592 max_rank=27",
+    "POLICY 10 Q wins=1480824 certified=52728 white_wins=639456 not_dtm_optimal=317707 max_rank=25",
+    "POLICY 8 R wins=376868 certified=14361 white_wins=175168 not_dtm_optimal=99428 max_rank=21",
+    "POLICY 10 R wins=1584684 certified=8771 white_wins=742080 not_dtm_optimal=358505 max_rank=15",
+    "REPAIR 8 Q patches=41045 rounds=8 certified=345404 disagreement=0 max_rank=50",
+    "REPAIR 10 Q patches=177318 rounds=9 certified=1480824 disagreement=0 max_rank=64",
+    "REPAIR 8 R patches=70893 rounds=14 certified=376868 disagreement=0 max_rank=60",
+    "REPAIR 10 R patches=221672 rounds=18 certified=1584684 disagreement=0 max_rank=74"
+  ],
+  "independent_standard_board_sample": {
+    "states": {
+      "Q": 4440,
+      "R": 4809
+    },
+    "legality_mismatches": 0,
+    "move_set_mismatches": 0,
+    "outcome_mismatches": 0,
+    "sample_sha256": "2e17a4b8c055ce463b212253da78ee0332d1a1b482f7f3660a66e9f7dfb8313f"
+  },
+  "independent_sample_method": "One address every 83 successive legal positions in each standard 8 by 8 three-piece domain, beginning at legal index 4. Compare legality and entire successor set with python-chess and outcome with local Syzygy.",
+  "limits": [
+    "The region program and its main reference implementation share the transition generator and enumerate concrete members.",
+    "The reported diagram byte estimates are not measured storage or latency. Omitting illegal addresses needs a separate checked legality test.",
+    "The policy repair reads previously solved distances. Its replay does not establish tablebase-free policy acquisition.",
+    "The reverse-edge and scan comparisons use prototype implementations and are not a production Rust comparison.",
+    "No initial-position or strong chess solution was attempted by these probes."
+  ]
+}
