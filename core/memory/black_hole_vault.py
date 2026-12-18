@@ -37,6 +37,7 @@ logger = logging.getLogger("Aura.BlackHoleVault")
 
 SEMANTIC_DECAY_LAMBDA_PER_DAY = 0.08
 _VAULT_WRITE_TIMEOUT_S = 30.0
+_VAULT_REOPEN_INTERVAL_S = 30.0
 _VAULT_LOAD_ERRORS = (
     OSError,
     json.JSONDecodeError,
@@ -84,6 +85,7 @@ class BlackHoleVault(_LetsMemoriesGo):
         self._mutation_lock = checked_lock("black_hole_vault.mutation.mutation", reentrant=True)
         self._initialization_lock = checked_lock("black_hole_vault.initialization")
         self._initialization: Future[bool] | None = None
+        self._next_passive_open = 0.0
         self._initialized = False
         self._init_error: Optional[str] = None
         self._ensure_ready()
@@ -94,15 +96,17 @@ class BlackHoleVault(_LetsMemoriesGo):
 
     async def initialize(self) -> bool:
         """Async initialization for Horcrux and Vault."""
-        return await asyncio.to_thread(self._run_initialize_blocking)
+        return await asyncio.to_thread(self._run_initialize_blocking, explicit=True)
 
-    def _run_initialize_blocking(self) -> bool:
+    def _run_initialize_blocking(self, *, explicit: bool = False) -> bool:
         """One initializer owns recovery, without holding a lock during I/O."""
         with self._initialization_lock:
             if self._initialized and self.horcrux.derived_key:
                 return True
             pending = self._initialization
             if pending is None:
+                if not explicit and time.monotonic() < self._next_passive_open:
+                    return False
                 flight: Future[bool] = Future()
                 self._initialization = flight
         if pending is not None:
@@ -118,6 +122,7 @@ class BlackHoleVault(_LetsMemoriesGo):
         finally:
             flight.set_result(available)
             with self._initialization_lock:
+                self._next_passive_open = 0.0 if available else time.monotonic() + _VAULT_REOPEN_INTERVAL_S
                 self._initialization = None
         return available
 

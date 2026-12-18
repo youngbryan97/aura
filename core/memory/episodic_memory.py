@@ -1118,8 +1118,9 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
             if self._vector_memory.add_memory(episode.full_description, metadata=projection) is False:
                 raise RuntimeError("the semantic index refused the episode")
         except (OSError, ConnectionError, TimeoutError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
-            record_degradation("episodic_memory", exc,
-                               action="kept the committed episode when its semantic index failed")
+            record_degradation("episodic_memory.semantic_index", exc,
+                               action="kept the committed episode when its semantic index failed",
+                               enforce_failure_policy=False)
             logger.warning("Failed to index episode in vector memory: %s", exc)
 
     # ---- Compatibility Shims ------------------------------------------------

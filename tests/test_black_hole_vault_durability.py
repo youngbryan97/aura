@@ -283,3 +283,41 @@ def test_encrypted_vault_recalls_retained_decades_old_evidence_on_reopen(monkeyp
     assert match["content"] == "The shared nacre design began as an attic sketch."
     assert match["metadata"]["timestamp"] == pytest.approx(old, abs=0.001)
     assert reopened.get(match["id"])["access_count"] == 1
+
+
+def test_a_locked_vault_bounds_passive_recovery_and_allows_an_explicit_retry(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from core.memory import black_hole_vault
+    from core.memory.black_hole import encode_payload
+
+    key = "a-test-vault-key"
+    directory = tmp_path / "vault"
+    directory.mkdir()
+    artifact = directory / "event_horizon.json"
+    original = json.dumps(encode_payload("[]", key))
+    artifact.write_text(original)
+    attempts = []
+    clock = [0.0]
+    monkeypatch.setattr(black_hole_vault, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    async def open_vault(vault):
+        attempts.append(clock[0])
+        if len(attempts) < 3:
+            return False
+        vault.horcrux.derived_key = b"test"
+        vault._initialized = True
+        return True
+
+    monkeypatch.setattr(black_hole_vault.BlackHoleVault, "_open_vault", open_vault)
+    vault = black_hole_vault.BlackHoleVault(str(directory))
+    assert attempts == [0.0]
+    assert not vault.add_memory("Transient outage.")
+    clock[0] += black_hole_vault._VAULT_REOPEN_INTERVAL_S
+    assert not vault._ensure_ready()
+    assert not vault.add_memory("Still unavailable.")
+    assert attempts == [0.0, clock[0]]
+    assert artifact.read_text() == original
+    assert vault._run_initialize_blocking(explicit=True)
+    assert vault._ensure_ready()
+    assert attempts == [0.0, clock[0], clock[0]]

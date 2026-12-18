@@ -44,6 +44,24 @@ def test_idempotent_episode_retry_returns_same_committed_row(tmp_path):
     assert json.loads(row["source_metadata"])["origin"] == "desktop_ui"
 
 
+def test_failed_semantic_projection_reports_its_own_fault_after_a_durable_episode(tmp_path, monkeypatch):
+    from core.memory import episodic_memory
+
+    reported = []
+    monkeypatch.setattr(episodic_memory, "record_degradation",
+                        lambda subsystem, exc, **details: reported.append((subsystem, details)))
+    memory = EpisodicMemory(db_path=str(tmp_path / "projection.db"))
+    memory._approve_memory_write = lambda *_args, **_kwargs: (True, None)
+    memory._vector_memory = SimpleNamespace(add_memory=lambda *_args, **_kwargs: False)
+
+    identity = memory.record_episode("A measured event", "observed", "retained", success=True)
+
+    assert identity and memory._fetch_by_ids([identity])[0].episode_id == identity
+    [(subsystem, details)] = reported
+    assert subsystem == "episodic_memory.semantic_index"
+    assert details["enforce_failure_policy"] is False
+
+
 @pytest.mark.parametrize("source", ["episodic_memory", "chat_turn_logger"])
 def test_idempotent_episode_insert_is_atomic_across_memory_instances(tmp_path, source):
     db_path = str(tmp_path / "episodic-concurrent.db")
