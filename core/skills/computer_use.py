@@ -169,6 +169,17 @@ def _screen_text_unavailable(text: str) -> bool:
     }
 
 
+def _screen_capture_refused(error: str, admission: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "ok": False,
+        "status": "screen_capture_refused",
+        "error": error,
+        "text": "",
+        "capture_denied": True,
+        "capture_admission": admission,
+    }
+
+
 def _screen_text_unavailable_is_accessibility(text: str) -> bool:
     """Whether the read failed on accessibility rather than on content.
 
@@ -2552,17 +2563,7 @@ end tell
 
                 admission = await evaluate_screen_capture_admission_async()
                 if not admission.allowed:
-                    return {
-                        "ok": False,
-                        "status": "screen_capture_refused",
-                        "error": admission.public_error,
-                        # Every other return from this action carries "text";
-                        # the refusal did not, so a caller reading the reading
-                        # got a KeyError from inspect_screen and an empty
-                        # string from read_screen_text for the same refusal.
-                        "text": "",
-                        "capture_admission": admission.to_receipt(),
-                    }
+                    return _screen_capture_refused(admission.public_error, admission.to_receipt())
                 blocked = await self._require_permissions(
                     "inspecting the frontmost screen and focused UI element",
                     "ACCESSIBILITY",
@@ -2574,6 +2575,8 @@ end tell
 
                         snapshot = await get_screen_perception().capture(save_screenshot=True)
                         perception_result = self._screen_snapshot_result(snapshot)
+                        if perception_result["capture_denied"]:
+                            return perception_result
                         text = str(perception_result.get("text") or "")
                         if text and not _screen_text_unavailable(text):
                             perception_result["accessibility_blocked"] = True
@@ -2621,6 +2624,8 @@ end tell
 
                 # See the note on the other read path: a screen read captures.
                 snapshot = await get_screen_perception().capture(save_screenshot=True)
+                if getattr(snapshot, "capture_denied", False):
+                    return self._screen_snapshot_result(snapshot)
                 text = snapshot.screen_text or snapshot.accessibility_text
                 return {
                     "ok": True,
@@ -2650,13 +2655,7 @@ end tell
 
                 admission = await evaluate_screen_capture_admission_async()
                 if not admission.allowed:
-                    return {
-                        "ok": False,
-                        "status": "screen_capture_refused",
-                        "error": admission.public_error,
-                        "text": "",
-                        "capture_admission": admission.to_receipt(),
-                    }
+                    return _screen_capture_refused(admission.public_error, admission.to_receipt())
                 blocked = await self._require_permissions(
                     "reading text from the frontmost macOS app",
                     "ACCESSIBILITY",
@@ -2671,6 +2670,8 @@ end tell
 
                         snapshot = await get_screen_perception().capture(save_screenshot=True)
                         perception_result = self._screen_snapshot_result(snapshot)
+                        if perception_result["capture_denied"]:
+                            return perception_result
                         text = str(perception_result.get("text") or "")
                         if text and not _screen_text_unavailable(text):
                             perception_result["accessibility_blocked"] = True
@@ -2720,6 +2721,8 @@ end tell
                         save_screenshot=True,
                     )
                     perception_result = self._screen_snapshot_result(snapshot)
+                    if perception_result["capture_denied"]:
+                        return perception_result
                     text = str(perception_result.get("text") or "")
                     if text and not _screen_text_unavailable(text):
                         return perception_result
@@ -4052,13 +4055,12 @@ end tell
     def _screen_snapshot_result(snapshot: Any) -> dict[str, Any]:
         """Convert structured screen perception into a computer_use result."""
 
-        capture_denied = bool(getattr(snapshot, "capture_denied", False))
-        unavailable_reason = str(
-            getattr(snapshot, "unavailable_reason", "") or ""
-        ).strip()
         capture_admission = dict(
             getattr(snapshot, "capture_admission", {}) or {}
         )
+        if getattr(snapshot, "capture_denied", False):
+            error = str(getattr(snapshot, "unavailable_reason", "") or "Screen capture refused.").strip()
+            return _screen_capture_refused(error, capture_admission)
 
         accessibility_text = str(getattr(snapshot, "accessibility_text", "") or "").strip()
         screen_text = str(getattr(snapshot, "screen_text", "") or "").strip()
@@ -4109,7 +4111,7 @@ end tell
             text_hash = hashlib.sha256(text.encode()).hexdigest()[:16]
 
         return {
-            "ok": bool(text) and not capture_denied,
+            "ok": bool(text),
             # Knowing every window on the desk IS a reading of the screen, even
             # when no text could be lifted off it. Calling that "limited" told
             # the caller to distrust the one part that was complete.
@@ -4139,8 +4141,8 @@ end tell
             "modal_text": str(getattr(snapshot, "modal_text", "") or "").strip(),
             "has_loading": bool(getattr(snapshot, "has_loading", False)),
             "timestamp": float(getattr(snapshot, "timestamp", 0.0) or 0.0),
-            "capture_denied": capture_denied,
-            "error": unavailable_reason if capture_denied else "",
+            "capture_denied": False,
+            "error": "",
             "capture_admission": capture_admission,
         }
 

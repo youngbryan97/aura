@@ -873,7 +873,7 @@ def observation_from_result(result: Any, request: str = "") -> Observation | Non
     Recognition belongs in ONE place, next to the type that models it, so a
     third lane cannot quietly invent a fourth rendering.
     """
-    if not isinstance(result, dict):
+    if not isinstance(result, dict) or result.get("ok") is False:
         return None
     for key in PERCEPTION_KEYS:
         capture = result.get(key)

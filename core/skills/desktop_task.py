@@ -3737,7 +3737,7 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
             if action not in _LOOKING_ACTIONS:
                 continue
             result = receipt.get("result")
-            if not isinstance(result, Mapping):
+            if not isinstance(result, Mapping) or result.get("ok") is False:
                 continue
             capture = str(result.get("text") or "")
             source = str(result.get("active_app") or "").strip()

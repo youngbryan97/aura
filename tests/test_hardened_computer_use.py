@@ -2831,6 +2831,45 @@ async def test_a_refused_screen_capture_returns_the_refusal_not_a_reading(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["inspect_screen", "read_screen_text"])
+@pytest.mark.parametrize("permissions_blocked", [False, True])
+async def test_a_capture_refusal_after_precheck_stops_secondary_readers(
+    screen_capture_allowed, monkeypatch, action, permissions_blocked,
+):
+    from core.perception.screen_perception import ScreenSnapshot
+    from core.security import screen_capture_policy as policy
+
+    skill = ComputerUseSkill()
+    denial = policy.ScreenCaptureAdmission(
+        allowed=False, reason=policy.ScreenCaptureDenial.PRIVATE_FOREGROUND, context_known=True,
+    )
+    attempts = []
+
+    async def permissions(*_):
+        return {"ok": False, "status": "denied"} if permissions_blocked else None
+
+    async def capture(**_):
+        return ScreenSnapshot(capture_denied=True, capture_admission=denial.to_receipt(),
+                              unavailable_reason=denial.public_error)
+
+    def secondary_reader():
+        attempts.append("secondary reader")
+        return "Unused fixture text"
+
+    monkeypatch.setattr(skill, "_require_permissions", permissions)
+    monkeypatch.setattr("core.perception.screen_perception.get_screen_perception", lambda: SimpleNamespace(capture=capture))
+    monkeypatch.setattr(skill, "_read_screen_text_macos", secondary_reader)
+    monkeypatch.setattr(skill, "_query_system_events_window_tree", secondary_reader)
+    monkeypatch.setattr(skill, "_frontmost_app_name", lambda: "Test app")
+
+    result = await skill.execute({"action": action}, {})
+
+    assert attempts == []
+    assert result["ok"] is False and result["status"] == "screen_capture_refused"
+    assert result["text"] == "" and result["capture_admission"] == denial.to_receipt()
+
+
+@pytest.mark.asyncio
 async def test_the_skill_keeps_a_desktop_transport_policy_refusal_terminal(monkeypatch):
     from core.runtime.action_executor import ActionExecutor
 

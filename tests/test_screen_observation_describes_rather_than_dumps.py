@@ -141,6 +141,14 @@ def test_a_malformed_result_is_skipped_not_crashed():
     assert _describe([{"action": "read_screen_text"}]) == ""
 
 
+def test_an_unavailable_screen_result_cannot_be_described_as_a_reading():
+    from core.perception.observation_evidence import observation_from_result
+
+    result = {"ok": False, "status": "unavailable", "text": "Accessibility is unavailable."}
+    assert _describe([{"action": "read_screen_text", "result": result}]) == ""
+    assert observation_from_result(result) is None
+
+
 def test_an_app_with_no_text_is_still_named():
     assert "Finder" in _describe(_observation(text="", app="Finder"))
 
