@@ -208,3 +208,66 @@ def test_symbolic_strategy_transfers_existing_witnesses_without_search(monkeypat
     assert read_native_problem(packet, max_chars=60_000)[0] == "symbolic strategy transfer"
     inputs["target"]["locations"]["operate"]["actions"]["wait"] = {"target": "operate"}
     assert transfer_symbolic_strategy(SymbolicStrategyTransfer.model_validate(inputs))["status"] == "unresolved"
+
+
+@pytest.mark.asyncio
+async def test_symbolic_regions_multiply_after_the_interaction_is_checked(monkeypatch):
+    from core.cognition import symbolic_strategy
+    from core.cognition.native_problem import work_out_native_problem
+
+    limit = 10**12 - 1
+
+    def phase(name, axis, destination):
+        return {"owner": "against", "actions": {
+            "advance": {"target": name, "guards": [{"terms": {axis: -1}, "constant": 1}],
+                        "updates": {axis: {"terms": {axis: 1}, "constant": -1}}},
+            "finish": {"target": destination, "guards": [{"terms": {axis: 1}}]},
+        }}
+
+    sources = []
+    for name, axis, stage in (("allocate", "queued", 2), ("confirm", "checks", 1)):
+        region = SymbolicStrategy.model_validate({
+            "bounds": {axis: [0, limit]}, "initial": {axis: [0, limit]}, "start": name,
+            "locations": {name: phase(name, axis, "done"), "done": {"terminal": 1}},
+            "rank": {name: [{"constant": stage}, {"terms": {axis: 1}}], "done": [{}, {}]},
+        })
+        certificate = prove_symbolic_strategy(region)
+        assert certificate["status"] == "proved"
+        sources.append(symbolic_strategy.SymbolicStrategySource(problem=region, certificate=certificate))
+
+    bounds = {"queued": [0, limit], "checks": [0, limit]}
+    inputs = {"bounds": bounds, "initial": bounds, "start": "allocate",
+              "locations": {"allocate": phase("allocate", "queued", "confirm"),
+                            "confirm": phase("confirm", "checks", "done"), "done": {"terminal": 1}},
+              "rank": {"allocate": [{"constant": 2}, {"terms": {"queued": 1}}],
+                       "confirm": [{"constant": 1}, {"terms": {"checks": 1}}], "done": [{}, {}]}}
+    inputs["locations"]["allocate"]["actions"]["finish"]["updates"] = {
+        "checks": {"terms": {"checks": 1, "queued": 1}},
+    }
+    combined = SymbolicStrategy.model_validate(inputs)
+    actual_find = symbolic_strategy.find_farkas
+    searched = []
+
+    def count(rows):
+        searched.append(rows)
+        return actual_find(rows)
+
+    monkeypatch.setattr(symbolic_strategy, "find_farkas", count)
+    baseline = prove_symbolic_strategy(combined)
+    baseline_searches = len(searched)
+    searched.clear()
+    proof = prove_symbolic_strategy(combined, sources=sources)
+    assert proof["status"] == "proved" and recheck_symbolic_strategy(combined, proof)
+    assert proof["policy"] == baseline["policy"]
+    assert proof["initial_configurations"] == str(10**24) and proof["explicit_states_visited"] == 0
+    assert set(proof["reused_obligations"].values()) == {source.certificate["receipt_sha256"] for source in sources}
+    assert 0 < len(searched) == proof["witness_searches"] < baseline_searches
+    request = json.dumps({"schema": "aura.native_problem.v1", "backend": "symbolic strategy",
+                          "inputs": {**inputs, "sources": [source.model_dump(mode="json") for source in sources]}})
+    native = await work_out_native_problem(request, within_s=8, max_chars=60_000)
+    assert native is not None and native.complete and native.receipt["worker_evidence"] == proof
+
+    inputs["locations"]["allocate"]["actions"]["blocked"] = {"target": "allocate"}
+    changed = prove_symbolic_strategy(SymbolicStrategy.model_validate(inputs), sources=sources)
+    assert changed["status"] == "unresolved"
+    assert "rank unchanged" in changed["first_unproved_obligation"]

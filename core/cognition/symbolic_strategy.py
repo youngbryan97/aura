@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
 from fractions import Fraction
 from itertools import islice, permutations, product
@@ -24,6 +25,7 @@ _MAX_OBLIGATIONS = 512
 _MAX_RANK_TEMPLATES = 32
 type _Multipliers = dict[str, list[list[int | str]]]
 type _Proof = tuple[str, tuple[LinConstraint, ...]]
+type _SupportedWitness = tuple[tuple[LinConstraint, Fraction], ...]
 _Integer = Annotated[int, Field(gt=-(1 << 256), lt=1 << 256)]
 _Name = Annotated[str, Field(min_length=1, max_length=80)]
 _Interval = Annotated[list[_Integer], Field(min_length=2, max_length=2)]
@@ -63,6 +65,16 @@ class SymbolicStrategy(_Input):
     side: Side = "hers"
     objective: Literal["win", "nonloss"] = "win"
     rank: dict[_Name, list[AffineExpression]] = Field(default_factory=dict, max_length=16)
+
+
+class SymbolicStrategySource(_Input):
+    problem: SymbolicStrategy
+    certificate: dict[str, Any]
+
+
+class SymbolicStrategyInput(SymbolicStrategy):
+    sources: list[SymbolicStrategySource] = Field(default_factory=list, max_length=8)
+
 
 
 def _constraint(terms: Mapping[str, int], constant: int = 0) -> LinConstraint:
@@ -296,15 +308,51 @@ def _scope(spec: SymbolicStrategy) -> dict[str, Any]:
     }
 
 
-def prove_symbolic_strategy(spec: SymbolicStrategy) -> dict[str, Any]:
+def _source_witnesses(sources: list[SymbolicStrategySource]) -> dict[LinConstraint, list[tuple[_SupportedWitness, str]]]:
+    """Index checked contradictions by a premise they actually use."""
+    known = defaultdict(list)
+    seen = set()
+    for source in sources:
+        receipt = source.certificate
+        if not recheck_symbolic_strategy(source.problem, receipt):
+            raise ValueError("a source strategy certificate did not check")
+        prior = SymbolicStrategy.model_validate({**source.problem.model_dump(), "rank": receipt["rank"]})
+        for name, rows in _constitution(prior, _included(prior), receipt["policy"]):
+            witness = FarkasCertificate.from_dict({"multipliers": receipt["multipliers"][name]})
+            supported = defaultdict(Fraction)
+            for index, weight in witness.multipliers:
+                if weight > 0:
+                    supported[rows[index]] += weight
+            support = tuple(supported.items())
+            if support not in seen:
+                seen.add(support)
+                known[support[-1][0]].append((support, receipt["receipt_sha256"]))
+    return known
+
+
+def prove_symbolic_strategy(
+    spec: SymbolicStrategy, *, sources: list[SymbolicStrategySource] | None = None,
+) -> dict[str, Any]:
     """Synthesize safe action alternatives, then replay every symbolic obligation."""
     regions = _included(spec)
     proofs: dict[tuple[LinConstraint, ...], FarkasCertificate | None] = {}
+    reused: dict[tuple[LinConstraint, ...], str] = {}
+    used_sources: dict[str, str] = {}
+    known = {}
 
     def find(constraints: tuple[LinConstraint, ...]) -> FarkasCertificate | None:
         if constraints not in proofs:
             if len(proofs) >= _MAX_OBLIGATIONS:
                 raise ValueError("the symbolic proof budget was exhausted")
+            if known:
+                positions = {row: index for index, row in enumerate(constraints)}
+                for row in positions:
+                    for support, source in known.get(row, ()):
+                        if all(premise in positions for premise, _ in support):
+                            proof = FarkasCertificate(tuple((positions[premise], weight) for premise, weight in support))
+                            if check_farkas(constraints, proof).verified:
+                                proofs[constraints], reused[constraints] = proof, source
+                                return proof
             proofs[constraints] = find_farkas(constraints)
         return proofs[constraints]
 
@@ -313,6 +361,10 @@ def prove_symbolic_strategy(spec: SymbolicStrategy) -> dict[str, Any]:
     multipliers: _Multipliers = {}
     submitted = spec
     try:
+        if sources:
+            if len(sources) > 8:
+                raise ValueError("at most eight source strategy proofs can be composed at once")
+            known = _source_witnesses(sources)
         if spec.objective == "win" and not spec.rank:
             rank = _discover_rank(spec, regions, lambda constraints: find(constraints) is not None)
             if rank is None:
@@ -329,11 +381,16 @@ def prove_symbolic_strategy(spec: SymbolicStrategy) -> dict[str, Any]:
             if len(multipliers) >= _MAX_OBLIGATIONS:
                 raise ValueError("the symbolic proof budget was exhausted")
             multipliers[name] = proof.to_dict()["multipliers"]
+            if constraints in reused:
+                used_sources[name] = reused[constraints]
     except ValueError as exc:
         return {**scope, "status": "unresolved", "reason": str(exc)}
     body = {**scope, "status": "proved", "policy": policy, "multipliers": multipliers,
             "rank": spec.model_dump(mode="json")["rank"],
             "obligations": len(multipliers), "explicit_states_visited": 0}
+    if sources:
+        body["reused_obligations"] = used_sources
+        body["witness_searches"] = len(proofs) - len(reused)
     certificate = {**body, "receipt_sha256": canonical_request_hash(body)}
     if not recheck_symbolic_strategy(submitted, certificate):
         raise ValueError("the symbolic strategy certificate failed replay")

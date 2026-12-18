@@ -1456,12 +1456,13 @@ def _finite_strategic_progress(given: Mapping[str, Any]) -> _EngineAnswer:
 
 
 def _symbolic_strategy(given: Mapping[str, Any]) -> _EngineAnswer:
-    from core.cognition.symbolic_strategy import SymbolicStrategy, prove_symbolic_strategy
+    from core.cognition.symbolic_strategy import SymbolicStrategy, SymbolicStrategyInput, prove_symbolic_strategy
 
     asked = "The symbolic strategy check"
     try:
-        spec = SymbolicStrategy.model_validate({key: value for key, value in given.items() if key != "within_s"})
-        result = prove_symbolic_strategy(spec)
+        submitted = SymbolicStrategyInput.model_validate({key: value for key, value in given.items() if key != "within_s"})
+        spec = SymbolicStrategy.model_validate(submitted.model_dump(exclude={"sources"}))
+        result = prove_symbolic_strategy(spec, sources=submitted.sources)
     except ValueError as exc:
         return asked, "the strategy is unresolved", str(exc), {"status": "unresolved"}
     if result["status"] != "proved":
@@ -1471,9 +1472,11 @@ def _symbolic_strategy(given: Mapping[str, Any]) -> _EngineAnswer:
     population = result["initial_configurations"]
     power = len(population) - 1
     count = f"10^{power}" if power > 6 and population == "1" + "0" * power else f"{int(population):,}"
+    reused = result.get("reused_obligations")
     return asked, conclusion, (
         f"The strategy holds across all {count} starting configurations. "
         f"I checked {result['obligations']} algebraic obligations covering the strategy and every legal opposing reply."
+        + (f" {len(reused)} used previously verified witnesses." if reused else "")
     ), result
 
 

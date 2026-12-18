@@ -4325,6 +4325,17 @@ class. Certificate checking and quotient construction cost more than the
 full solve in this small test. This path still reads an explicitly supplied
 finite transition model.
 
+For guarded affine regions, the symbolic worker can import witnesses from
+several verified strategies. It reuses a contradiction only when the new
+obligation still includes every premise the contradiction used. New
+interactions get their own obligations. One two-stage test joined proofs
+for two independent starting coordinates with (10^{12}) values each and
+checked a cross-coordinate update at the handoff. The certificate covered
+(10^{24}) initial configurations without visiting any individually.
+Thirty-four of 36 obligations reused witnesses. Fresh witness searches
+fell from 35 to two. A new opposing move that could stall still left the
+strategy unproved.
+
 Foreground play and retrograde search share the same table address code.
 On boards with occupancy masks, a simple capture projects the changed
 bits into its dependency lookup. After the first pass has checked all
