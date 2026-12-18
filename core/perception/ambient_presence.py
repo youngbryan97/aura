@@ -239,7 +239,7 @@ def _a_private_window_is_what_she_last_saw() -> None:
             remember_observation,
         )
 
-        latest = get_observation_memory().latest(ObservationKind.SCREEN_TEXT)
+        latest = get_observation_memory().latest_screen()
         if latest is not None and latest.is_empty and (latest.detail or {}).get("declined") == "private window":
             return
         remember_observation(Observation(kind=ObservationKind.SCREEN_TEXT, capture="", source="a private window",
@@ -1310,7 +1310,6 @@ class AmbientPresence(_CarriesTheBubble):
         """Read the exact current ambient capture if it still owns the foreground."""
         try:
             from core.perception.observation_evidence import (
-                ObservationKind,
                 get_observation_memory,
             )
 
@@ -1335,7 +1334,7 @@ class AmbientPresence(_CarriesTheBubble):
             # Other lanes and privacy denials also publish screen events.
             # A matching foreground identity only authorizes this cycle's
             # captured observation, never a newer read by another lane.
-            if get_observation_memory().latest(ObservationKind.SCREEN_TEXT) is not observation:
+            if get_observation_memory().latest_screen() is not observation:
                 return None
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation(

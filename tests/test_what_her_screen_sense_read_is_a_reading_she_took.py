@@ -67,3 +67,44 @@ def test_a_changed_observation_cannot_supply_the_briefs_read_time(monkeypatch):
     with bind_turn_evidence_custody(session_id="s", turn_id="t-switched"):
         assert memory.sensory_brief_for_this_turn() == ""
         assert not turn_world_sources()
+
+
+def test_a_late_screen_read_cannot_supersede_a_newer_observation(monkeypatch):
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, turn_world_sources
+    from core.perception import observation_evidence
+    from core.runtime.tool_result_contracts import ObservedToolResult
+
+    memory = ObservationMemory()
+    monkeypatch.setattr(observation_evidence, "_MEMORY", memory)
+    now = time.time()
+    old = Observation(ObservationKind.SCREEN_TEXT, "Earlier public page", source="Browser", at=now - 2)
+    refused = Observation(ObservationKind.SCREEN_TEXT, "", source="private window", at=now - 1)
+    memory.record(refused)
+    result = ObservedToolResult({"ok": True, "text": old.capture}, old)
+    assert "Earlier public page" in observation_evidence.frame_tool_result(result)
+
+    with bind_turn_evidence_custody(session_id="s", turn_id="t-late"):
+        assert memory.latest() is refused
+        assert memory.sensory_brief_for_this_turn() == "" and memory.recall_for("what did you read?") == ""
+        assert not turn_world_sources()
+    assert memory.recent() == [old, refused]
+
+
+def test_the_screen_brief_retains_its_modality(monkeypatch):
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, turn_world_sources
+
+    memory = _memory_with("Measured screen value")
+    memory.record(Observation(ObservationKind.AUDIO, "Spoken value"))
+    memory.record(Observation(ObservationKind.CLIPBOARD, "Copied value"))
+    with bind_turn_evidence_custody(session_id="s", turn_id="t-mixed"):
+        brief = memory.sensory_brief_for_this_turn()
+        assert "Measured screen value" in brief
+        assert "Spoken value" not in brief and "Copied value" not in brief
+        assert turn_world_sources()
+    assert "Measured screen value" in memory.recall_for("what was on the screen?")
+
+    memory.clear()
+    memory.record(Observation(ObservationKind.AUDIO, "Spoken value"))
+    with bind_turn_evidence_custody(session_id="s", turn_id="t-audio"):
+        assert memory.sensory_brief_for_this_turn() == ""
+        assert not turn_world_sources()

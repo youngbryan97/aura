@@ -2836,6 +2836,7 @@ async def test_a_refused_screen_capture_returns_the_refusal_not_a_reading(
 async def test_a_capture_refusal_after_precheck_stops_secondary_readers(
     screen_capture_allowed, monkeypatch, action, permissions_blocked,
 ):
+    from core.perception import observation_evidence
     from core.perception.screen_perception import ScreenSnapshot
     from core.security import screen_capture_policy as policy
 
@@ -2843,6 +2844,11 @@ async def test_a_capture_refusal_after_precheck_stops_secondary_readers(
     denial = policy.ScreenCaptureAdmission(
         allowed=False, reason=policy.ScreenCaptureDenial.PRIVATE_FOREGROUND, context_known=True,
     )
+    memory = observation_evidence.ObservationMemory()
+    monkeypatch.setattr(observation_evidence, "_MEMORY", memory)
+    old = observation_evidence.Observation(observation_evidence.ObservationKind.SCREEN_TEXT,
+                                           "Earlier public page", source="Fixture")
+    memory.record(old)
     attempts = []
 
     async def permissions(*_):
@@ -2867,6 +2873,8 @@ async def test_a_capture_refusal_after_precheck_stops_secondary_readers(
     assert attempts == []
     assert result["ok"] is False and result["status"] == "screen_capture_refused"
     assert result["text"] == "" and result["capture_admission"] == denial.to_receipt()
+    assert memory.latest_screen().is_empty and not memory.sensory_brief()
+    assert memory.recent()[0] is old
 
 
 @pytest.mark.asyncio

@@ -35,11 +35,10 @@ async def compose_at_the_desk(observation: Any) -> str:
 def _latest_observation() -> Any:
     try:
         from core.perception.observation_evidence import (
-            ObservationKind,
             get_observation_memory,
         )
 
-        return get_observation_memory().latest(ObservationKind.SCREEN_TEXT)
+        return get_observation_memory().latest_screen()
     # not a failure: no observation memory means there is no latest screen text.
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):
         return None

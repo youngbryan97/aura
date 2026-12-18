@@ -682,6 +682,8 @@ RETENTION_FRESH_S = 300.0
 #: The banner around what her screen sense last read, when it goes beside a turn (core/utils/injected_blocks.py).
 SENSORY_BRIEF_BANNER = "WHAT HER SCREEN SENSE LAST READ"
 
+_SCREEN_KINDS = frozenset({ObservationKind.SCREEN_TEXT, ObservationKind.WINDOW_TREE})
+
 
 class ObservationMemory:
     """Recent observations, referenceable and honest about their age."""
@@ -692,7 +694,8 @@ class ObservationMemory:
 
     def record(self, observation: Observation) -> Observation:
         with self._lock:
-            self._items = (*self._items, observation)[-_RETAINED:]
+            # Capture order matters when concurrent readers finish out of order.
+            self._items = tuple(sorted((*self._items, observation), key=lambda item: item.at)[-_RETAINED:])
         return observation
 
     def latest(self, kind: ObservationKind | None = None) -> Observation | None:
@@ -700,6 +703,9 @@ class ObservationMemory:
             if kind is None or item.kind is kind:
                 return item
         return None
+
+    def latest_screen(self) -> Observation | None:
+        return next((item for item in reversed(self._items) if item.kind in _SCREEN_KINDS), None)
 
     def recent(self, limit: int = _RETAINED) -> list[Observation]:
         return list(self._items[-max(1, int(limit)):])
@@ -714,7 +720,7 @@ class ObservationMemory:
 
     def sensory_brief(self, **bounds: Any) -> str:
         """Describe the latest perception with its observation time."""
-        return self._sensory_brief(self.latest(), **bounds)
+        return self._sensory_brief(self.latest_screen(), **bounds)
 
     @staticmethod
     def _sensory_brief(
@@ -776,11 +782,11 @@ class ObservationMemory:
         response_reliability.py, _quotes_a_screen_it_did_not_read). This brief went into her turn and counted for
         nothing there: LIVE 15 November 2026, 22:43, her answer from it was refused as a screen she had not read.
         """
-        item = self.latest()
+        item = self.latest_screen()
         if item is None:
             return ""
         brief = self._sensory_brief(item, **bounds)
-        if not brief or self.latest() is not item:
+        if not brief or self.latest_screen() is not item:
             return ""
         try:
             from core.conversation.turn_evidence_custody import (
@@ -808,7 +814,7 @@ class ObservationMemory:
         present-tense question from it would be the same class of error as
         the buffer echo: presenting one thing as another.
         """
-        item = self.latest()
+        item = self.latest_screen()
         if item is None or item.is_empty:
             return ""
         age = max(0.0, time.time() - item.at)

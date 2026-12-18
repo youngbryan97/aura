@@ -178,6 +178,7 @@ def _screen_capture_refused(error: str, admission: dict[str, Any]) -> dict[str, 
         "text": "",
         "capture_denied": True,
         "capture_admission": admission,
+        "timestamp": time.time(),
     }
 
 
@@ -2472,15 +2473,20 @@ end tell
         started_at = time.time()
         result = await self._execute_action(params, context)
         text = result.get("text")
-        if result.get("ok") is not True or not isinstance(text, str) or not text.strip():
-            return result
 
-        from core.perception.observation_evidence import Observation, ObservationKind
+        from core.perception.observation_evidence import Observation, ObservationKind, remember_observation
         from core.runtime.tool_result_contracts import ObservedToolResult
 
         observed_at = result.get("timestamp")
         if type(observed_at) not in (float, int) or not 0.0 < observed_at <= time.time():
             observed_at = started_at
+        if result.get("ok") is not True or not isinstance(text, str) or not text.strip():
+            # A refused or unreadable screen must invalidate the current view.
+            remember_observation(Observation(
+                kind=ObservationKind.SCREEN_TEXT, capture="", source="screen reader", at=observed_at,
+                detail={"desktop_action": action, "declined": "screen capture refused" if result.get("capture_denied") else "no reading"},
+            ))
+            return result
         observation = Observation(
             kind=ObservationKind.SCREEN_TEXT,
             capture=text,
