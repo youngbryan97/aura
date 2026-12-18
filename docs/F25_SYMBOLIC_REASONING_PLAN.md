@@ -4523,7 +4523,11 @@ strategy open.
 The [region probe replay](evidence/F25_SUPPLIED_REGION_PROBES_2026-12-17.json)
 covered 11,967,880 locally legal three- and four-piece placements across the
 supplied board variants. Its independent reference check matched legality,
-legal moves and WDL for 9,249 sampled 8×8 positions. The finite probe
+legal moves and WDL for 9,249 sampled 8×8 positions. A [separate four-piece
+sample](evidence/F25_SUPPLIED_FOUR_PIECE_MOVE_SAMPLE_2026-12-17.json)
+checked 26,000 standard board addresses. All 15,307 legal positions agreed
+on their noncapture successors, 5,954 capture boundaries matched the
+reference, and 6,558 reflected outcomes agreed. The finite probe
 checker still examines concrete region members. The guarded affine worker
 establishes an algebraic result for its declared rules. Automatically
 compiling actual board legality, rights and history into a complete

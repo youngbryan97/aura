@@ -1,0 +1,28 @@
+{
+  "source_receipt": "F25_SUPPLIED_REGION_PROBES_2026-12-17.json",
+  "source_member": "aura_chess_four_piece_probe.cpp",
+  "source_member_sha256": "81e828ff3df4bf0f01073a4f91ab70a026dde623fc13c2d2c3b061a09be95bcc",
+  "scope": "Standard 8 by 8 king and queen against king and rook with no transient rights or move history.",
+  "sampling": {
+    "generator": "Unsigned 64-bit linear congruential sequence",
+    "seed_hex": "5201259108241221",
+    "multiplier": 6364136223846793005,
+    "increment": 1442695040888963407,
+    "address": "Upper 25 bits of the updated state, decoded as four base-64 squares followed by side to move",
+    "addresses": 26000,
+    "address_sample_sha256": "4a6c2707b809edda421dd73872fca99beb47340a81e55065737de7c9679c3d4e"
+  },
+  "independent_checks": {
+    "legality_and_moves": "python-chess validity with exactly four occupied squares, and complete sets of noncapture successors",
+    "capture_boundaries": "Outcome signs of capture successors from local Syzygy, converted from side-to-move to White perspective",
+    "symmetry": "Horizontal, vertical, and diagonal reflections on every seventh legal sample, compared through local Syzygy",
+    "legal_positions": 15307,
+    "legality_mismatches": 0,
+    "move_set_mismatches": 0,
+    "capture_boundary_checks": 5954,
+    "symmetry_checks": 6558,
+    "symmetry_outcome_mismatches": 0
+  },
+  "peak_probe_rss_bytes": 355303424,
+  "limits": "This sampled check does not evaluate the prototype's full four-piece outcome partition, prove preservation of omitted history, or solve chess."
+}
