@@ -1132,6 +1132,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             )
             plan.status = "waiting_for_approval"
             await self._persist_plan_state(plan)
+            await asyncio.to_thread(self._update_state_goals, plan)
             event = asyncio.Event()
             self._approval_events[plan.plan_id] = event
             try:
@@ -1162,9 +1163,11 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         except asyncio.CancelledError:
             plan.status = "interrupted"
             await self._persist_plan_state(plan)
+            await asyncio.to_thread(self._update_state_goals, plan)
             raise
 
         if any(step.status == StepStatus.RECONCILIATION_REQUIRED for step in plan.steps):
+            await asyncio.to_thread(self._update_state_goals, plan)
             return self._reconciliation_result(plan, trace_id)
         if plan.status == "deferred":
             deferred_reason = str(
@@ -1183,6 +1186,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 },
             )
             await self._persist_plan_state(plan)
+            await asyncio.to_thread(self._update_state_goals, plan)
             return TaskResult(
                 plan_id=plan.plan_id,
                 goal=goal,
@@ -1212,7 +1216,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 plan.context["evidence"] = list(result.evidence)
             await asyncio.to_thread(self._update_state_goals, plan)
             # Mark the associated goal as completed via lifecycle when plan succeeded
-            if result.succeeded:
+            if result.succeeded and not plan.is_shadow:
                 try:
                     from core.container import ServiceContainer
 
@@ -2493,6 +2497,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
     def _update_state_goals(self, plan: TaskPlan) -> None:
         """Keep AuraState.cognition.active_goals in sync with running plans."""
+        if plan.is_shadow:
+            return
         try:
             from core.container import ServiceContainer
 

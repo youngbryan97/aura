@@ -104,7 +104,9 @@ def held(goal: Any, holding: Holding) -> bool | None:
 
 def ended_elsewhere(goal: Any) -> bool:
     """Whether something else says when a goal is over: one she always has, or part of a project or of another goal."""
-    return bool((goal.metadata or {}).get("default_goal") or goal.project_id or goal.parent_goal_id or goal.intention_id)
+    metadata = goal.metadata or {}
+    return bool(metadata.get("default_goal") or metadata.get("manual_reconciliation_required")
+                or goal.project_id or goal.parent_goal_id or goal.intention_id)
 
 
 def put_down(goal: Any) -> Ending:
@@ -128,7 +130,13 @@ def worded(text: Any) -> str:
     return " ".join(str(text or "").casefold().split()).rstrip(" .,:;!?")
 
 
-def endings(open_goals: Iterable[Any], done: Mapping[str, tuple[float, str]], holding: Holding,
+def goal_scope(goal: Mapping[str, Any]) -> tuple[str, ...]:
+    return tuple(str(goal.get(field) or "") for field in (
+        "project_id", "parent_goal_id", "intention_id", "commitment_id",
+    ))
+
+
+def endings(open_goals: Iterable[Any], done: Mapping[tuple[str, ...], tuple[float, str]], holding: Holding,
             *, left_before: float) -> list[Ending]:
     """What ends of her open goals, of those last changed before ``left_before``. ``done`` is, for the wording of each
     goal shown to be done, when it was done and its id."""
@@ -140,16 +148,18 @@ def endings(open_goals: Iterable[Any], done: Mapping[str, tuple[float, str]], ho
     out: dict[str, Ending] = {}
 
     for goal in loose:
-        when, by = done.get(worded(goal.objective or goal.name), (0.0, ""))
+        key = (worded(goal.objective or goal.name), str(goal.horizon or ""), *goal_scope(vars(goal)),
+               str(goal.plan_id or ""), str(goal.task_id or ""))
+        when, by = done.get(key, (0.0, ""))
         if shown_done(goal):
             out[goal.id] = Ending(goal.id, DONE, "completed", _WHY[DONE])
         elif by and when > taken_up_at(goal):
             out[goal.id] = Ending(goal.id, DONE_ALREADY, "abandoned", _WHY[DONE_ALREADY], by)
 
-    alike: dict[tuple[str, str], list[Any]] = {}
+    alike: dict[tuple[str, ...], list[Any]] = {}
     for goal in open_goals:
         if goal.id not in out and (wording := worded(goal.objective or goal.name)):
-            alike.setdefault((str(goal.horizon or ""), wording), []).append(goal)
+            alike.setdefault((str(goal.horizon or ""), wording, *goal_scope(vars(goal))), []).append(goal)
     for same in alike.values():
         # Nothing this sweep writes can change which is kept: what may be held or ends elsewhere, then the furthest
         # on, then the first made.
@@ -157,7 +167,9 @@ def endings(open_goals: Iterable[Any], done: Mapping[str, tuple[float, str]], ho
                                            -int(goal.steps_done or 0), -len(goal.evidence or []),
                                            float(goal.created_at or 0.0), goal.id))
         for goal in same:
-            if goal.id in may_end and goal.id != kept.id:
+            if (goal.id in may_end and goal.id != kept.id
+                    and (not goal.plan_id or goal.plan_id == kept.plan_id)
+                    and (not goal.task_id or goal.task_id == kept.task_id)):
                 out[goal.id] = Ending(goal.id, COPY, "abandoned", _WHY[COPY], kept.id)
 
     for goal in loose:

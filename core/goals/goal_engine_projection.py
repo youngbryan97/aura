@@ -9,19 +9,21 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from .what_ends_a_goal import goal_scope, worded
+
 
 class _GoalProjectionMixin:
     """Lifted whole out of GoalEngine; see goal_engine.py."""
 
     def _deduplicated(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """In priority order, each goal once, and one active goal per objective and horizon."""
+        """Project each goal once while preserving independently tracked work."""
         from .goal_engine import (
             ACTIVE_GOAL_STATUSES,
         )
 
         deduped: list[dict[str, Any]] = []
         seen_ids: set[str] = set()
-        seen_active_signatures: set[str] = set()
+        seen_active_signatures: set[tuple[str, ...]] = set()
         for item in self._sort_items(items):
             item_id = str(item.get("id", "") or f"{item.get('source','goal')}::{item.get('objective') or item.get('name')}")
             if item_id in seen_ids:
@@ -29,9 +31,10 @@ class _GoalProjectionMixin:
             seen_ids.add(item_id)
             status = str(item.get("status", "") or "")
             if status in ACTIVE_GOAL_STATUSES:
-                signature = self._goal_signature(item.get("objective") or item.get("name") or "")
+                signature = worded(item.get("objective") or item.get("name") or "")
                 horizon = str(item.get("horizon", "") or "")
-                active_key = f"{horizon}::{signature}" if signature else ""
+                active_key = (horizon, signature, *goal_scope(item), str(item.get("plan_id") or ""),
+                              str(item.get("task_id") or "")) if signature else ()
                 if active_key and active_key in seen_active_signatures:
                     continue
                 if active_key:

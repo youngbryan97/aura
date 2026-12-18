@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from .goal_engine_projection import _GoalProjectionMixin
 import asyncio
 import json
 import logging
@@ -19,14 +18,21 @@ from core.cognition.the_same_problem_one_size_down import solve_by_the_size_belo
 from core.cognition.what_it_is_worth_by_the_time_it_comes import HowFarSheUsuallyGets
 from core.cognition.where_to_spend_the_next_one import where_to_spend_it
 from core.container import ServiceContainer
+from core.goals.goal_engine_projection import _GoalProjectionMixin
 from core.goals.goal_engine_reconciliation import _GoalReconciliationMixin
-from core.goals.goal_text import is_actionable_goal_text, is_intrinsic_goal_text  # noqa: F401 - goal_engine_projection reads the second at call time
+from core.goals.goal_serving_order import _add_the_serving_order, serving_order
+from core.goals.goal_text import (  # noqa: F401 - goal_engine_projection reads the second at call time
+    is_actionable_goal_text,
+    is_intrinsic_goal_text,
+)
 from core.goals.objective_lifecycle import is_transient_foreground_projection
+from core.goals.what_ends_a_goal import worded
 from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.state_ownership import state_root
-from core.state.aura_state import _origin_is_user_anchored  # noqa: F401 - goal_engine_projection reads it at call time
-from core.goals.goal_serving_order import _add_the_serving_order, serving_order
+from core.state.aura_state import (
+    _origin_is_user_anchored,  # noqa: F401 - goal_engine_projection reads it at call time
+)
 
 logger = logging.getLogger("Aura.GoalEngine")
 
@@ -759,6 +765,7 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
             "queued": GoalStatus.QUEUED.value,
             "rejected": GoalStatus.ABANDONED.value,
             "running": GoalStatus.IN_PROGRESS.value,
+            "starting": GoalStatus.IN_PROGRESS.value,
             "started": GoalStatus.IN_PROGRESS.value,
             "succeeded": GoalStatus.COMPLETED.value,
             "waiting_for_approval": GoalStatus.BLOCKED.value,
@@ -781,26 +788,22 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
             normalized.append(text)
         return normalized
 
-    @classmethod
-    def _goal_signature(cls, value: Any) -> str:
-        raw = re.sub(r"\s+", " ", str(value or "").strip().lower())
-        if not raw:
-            return ""
-        tokens = cls._normalize_tokens(raw)
-        if tokens:
-            return " ".join(tokens)
-        return raw.strip(" .,:;!?")
-
     def _find_matching_record_by_objective(
         self,
         *,
         objective: str,
         source: str,
         horizon: Any,
+        project_id: str,
+        parent_goal_id: str,
+        intention_id: str,
+        commitment_id: str,
+        plan_id: str,
+        task_id: str,
         statuses: Iterable[str] | None = None,
         limit: int = 200,
     ) -> GoalRecord | None:
-        target_signature = self._goal_signature(objective)
+        target_signature = worded(objective)
         if not target_signature:
             return None
 
@@ -815,7 +818,13 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
                 continue
             if normalized_horizon and str(record.horizon or "") != normalized_horizon:
                 continue
-            record_signature = self._goal_signature(record.objective or record.name)
+            if (record.project_id, record.parent_goal_id, record.intention_id, record.commitment_id) != (
+                project_id, parent_goal_id, intention_id, commitment_id,
+            ):
+                continue
+            if record.plan_id not in ("", plan_id) or record.task_id not in ("", task_id):
+                continue
+            record_signature = worded(record.objective or record.name)
             if record_signature != target_signature:
                 continue
             key = (
@@ -993,31 +1002,19 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
         goal_id: str = "",
         plan_id: str = "",
         task_id: str = "",
-        project_id: str = "",
-        intention_id: str = "",
-        commitment_id: str = "",
     ) -> GoalRecord | None:
         if self._conn is None:
             return None
-        clauses = []
-        params: list[Any] = []
-        for field_name, value in (
-            ("id", goal_id),
-            ("plan_id", plan_id),
-            ("task_id", task_id),
-            ("project_id", project_id),
-            ("intention_id", intention_id),
-            ("commitment_id", commitment_id),
-        ):
-            if value:
-                clauses.append(f"{field_name} = ?")
-                params.append(str(value))
-        if not clauses:
-            return None
-        query = f"SELECT * FROM goals WHERE {' OR '.join(clauses)} ORDER BY updated_at DESC LIMIT 1"
         with self._lock:
-            row = self._conn.execute(query, params).fetchone()
-        return self._row_to_record(row) if row else None
+            for field_name, value in (("id", goal_id), ("plan_id", plan_id), ("task_id", task_id)):
+                if value:
+                    row = self._conn.execute(
+                        f"SELECT * FROM goals WHERE {field_name} = ? ORDER BY updated_at DESC LIMIT 1",
+                        (value,),
+                    ).fetchone()
+                    if row:
+                        return self._row_to_record(row)
+        return None
 
     def _upsert_goal(
         self,
@@ -1032,8 +1029,8 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
         progress: float | None = None,
         quick_win: bool = False,
         attention_policy: str = "sustained",
-        steps_done: int = 0,
-        steps_total: int = 0,
+        steps_done: int | None = None,
+        steps_total: int | None = None,
         success_criteria: str = "",
         summary: str = "",
         error: str = "",
@@ -1056,23 +1053,28 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
         normalized_status = self._coerce_status(status)
         existing = self._find_existing_record(
             goal_id=str(goal_id or ""),
-            plan_id=str(plan_id or ""),
-            task_id=str(task_id or ""),
-            project_id=str(project_id or ""),
-            intention_id=str(intention_id or ""),
-            commitment_id=str(commitment_id or ""),
+            plan_id="" if goal_id else plan_id,
+            task_id="" if goal_id else task_id,
         )
-        if existing is None:
+        if existing is None and not goal_id:
             existing = self._find_matching_record_by_objective(
                 objective=str(objective or name or ""),
                 source=str(source or ""),
                 horizon=horizon,
+                project_id=project_id,
+                parent_goal_id=parent_goal_id,
+                intention_id=intention_id,
+                commitment_id=commitment_id,
+                plan_id=plan_id,
+                task_id=task_id,
                 statuses=ACTIVE_GOAL_STATUSES,
             )
 
+        actual_done = int(getattr(existing, "steps_done", 0) if steps_done is None else steps_done)
+        actual_total = int(getattr(existing, "steps_total", 0) if steps_total is None else steps_total)
         if progress is None:
-            if steps_total > 0:
-                progress = max(0.0, min(1.0, float(steps_done) / float(steps_total)))
+            if actual_total > 0:
+                progress = actual_done / actual_total
             elif existing is not None:
                 progress = existing.progress
             else:
@@ -1089,8 +1091,8 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
             progress=max(0.0, min(1.0, float(progress or 0.0))),
             quick_win=bool(quick_win or getattr(existing, "quick_win", False)),
             attention_policy=str(attention_policy or getattr(existing, "attention_policy", "sustained")),
-            steps_done=max(int(steps_done or 0), int(getattr(existing, "steps_done", 0) or 0) if normalized_status in ACTIVE_GOAL_STATUSES else int(steps_done or 0)),
-            steps_total=max(int(steps_total or 0), int(getattr(existing, "steps_total", 0) or 0)),
+            steps_done=actual_done,
+            steps_total=actual_total,
             success_criteria=str(success_criteria or getattr(existing, "success_criteria", "")),
             summary=str(summary or getattr(existing, "summary", ""))[:2400],
             error=str(error or getattr(existing, "error", ""))[:2400],
@@ -1369,37 +1371,49 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
     def sync_task_plan(self, plan: Any, context: dict[str, Any] | None = None) -> dict[str, Any]:
         plan_context = dict(getattr(plan, "context", {}) or {})
         plan_context.update(dict(context or {}))
-        tools = self._normalize_strings(
-            getattr(step, "tool", "")
-            for step in list(getattr(plan, "steps", []) or [])
-        )
-        steps_total = len(list(getattr(plan, "steps", []) or []))
+        goal_id = str(plan_context.get("goal_id") or "")
+        existing = self._find_existing_record(goal_id=goal_id) if goal_id else None
+        steps = list(getattr(plan, "steps", []) or [])
+        tools = self._normalize_strings(getattr(step, "tool", "") for step in steps)
+        steps_total = len(steps)
         steps_done = len(list(getattr(plan, "succeeded_steps", []) or []))
-        quick_win = bool(plan_context.get("quick_win")) or steps_total <= 2
-        attention_policy = str(plan_context.get("attention_policy") or ("interruptible" if quick_win else "sustained"))
+        plan_status = str(getattr(plan, "status", "") or GoalStatus.QUEUED.value)
+        status = self._coerce_status(plan_status)
+        awaiting_effect = next((step for step in steps if getattr(
+            getattr(step, "status", None), "value", None,
+        ) == "reconciliation_required"), None)
+        if (awaiting_effect is not None or plan_status == "partial"
+                or (status == GoalStatus.COMPLETED.value and (not steps_total or steps_done != steps_total))):
+            status = GoalStatus.BLOCKED.value
+        quick_win = bool(plan_context.get("quick_win", getattr(existing, "quick_win", steps_total <= 2)))
+        attention_policy = str(plan_context.get("attention_policy") or getattr(
+            existing, "attention_policy", "interruptible" if quick_win else "sustained",
+        ))
         record = self._upsert_goal(
-            goal_id=str(plan_context.get("goal_id") or ""),
-            name=str(getattr(plan, "goal", "") or "Goal")[:160],
+            goal_id=goal_id,
+            name=str(getattr(existing, "name", "") or getattr(plan, "goal", "") or "Goal")[:160],
             objective=str(getattr(plan, "goal", "") or ""),
-            status=str(getattr(plan, "status", GoalStatus.QUEUED.value) or GoalStatus.QUEUED.value),
-            horizon=plan_context.get("horizon", GoalHorizon.SHORT_TERM.value),
-            source=str(plan_context.get("source", "task_engine")),
-            priority=float(plan_context.get("priority", 0.75) or 0.75),
-            progress=float((steps_done / steps_total) if steps_total else (1.0 if getattr(plan, "status", "") == "succeeded" else 0.0)),
+            status=status,
+            horizon=plan_context.get("horizon", getattr(existing, "horizon", GoalHorizon.SHORT_TERM.value)),
+            source=str(plan_context.get("source", getattr(existing, "source", "task_engine"))),
+            priority=float(plan_context.get("priority", getattr(existing, "priority", 0.75))),
+            progress=steps_done / steps_total if steps_total else 0.0,
             quick_win=quick_win,
             attention_policy=attention_policy,
             steps_done=steps_done,
             steps_total=steps_total,
             success_criteria=str(plan_context.get("success_criteria", "")),
             summary=str(getattr(plan, "final_result", "") or plan_context.get("summary", "")),
-            error=str(plan_context.get("error", "")),
+            error=str(getattr(awaiting_effect, "error", "") or plan_context.get("error", "")),
             required_tools=tools,
             required_skills=plan_context.get("required_skills"),
             evidence=plan_context.get("evidence"),
             metadata={
+                **dict(plan_context.get("metadata", {}) or {}),
                 "trace_id": getattr(plan, "trace_id", ""),
                 "requires_approval": bool(getattr(plan, "requires_approval", False)),
-                **dict(plan_context.get("metadata", {}) or {}),
+                "plan_status": plan_status,
+                "manual_reconciliation_required": awaiting_effect is not None,
             },
             project_id=str(plan_context.get("project_id", "")),
             parent_goal_id=str(plan_context.get("parent_goal_id", "")),
@@ -1407,7 +1421,6 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
             task_id=str(plan_context.get("task_id", "")),
             intention_id=str(plan_context.get("intention_id", "")),
             commitment_id=str(plan_context.get("commitment_id", "")),
-            started_at=(self._now() if self._coerce_status(getattr(plan, "status", "")) == GoalStatus.IN_PROGRESS.value else None),
         )
         self._sync_state_view()
         return record.to_dict()

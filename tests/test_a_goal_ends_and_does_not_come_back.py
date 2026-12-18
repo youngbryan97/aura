@@ -102,14 +102,25 @@ def test_the_copy_kept_is_the_one_that_is_held_and_then_the_furthest_on(her) -> 
     assert _how(engine, first) == _how(engine, further) == ("abandoned", COPY)
 
 
-def test_no_word_is_left_out_when_two_goals_are_told_apart(her) -> None:
+@pytest.mark.asyncio
+async def test_no_word_is_left_out_when_two_goals_are_told_apart(her) -> None:
     """The words it once left out were "a", "on", "to", "and" and the like, and they change what is asked."""
     engine = her.begins()
-    assert engine._goal_signature("Turn on the lamp") == engine._goal_signature("Turn the lamp")
     assert worded("Turn on the lamp") != worded("Turn the lamp")
-    both = [_made(engine, words, status="queued") for words in ("Turn on the lamp", "Turn the lamp")]
+    both = [(await engine.add_goal(words))["id"] for words in ("Turn on the lamp", "Turn the lamp")]
+    assert len(set(both)) == 2
     assert engine.end_what_was_left_open() == []
     assert [_how(engine, one)[0] for one in both] == ["queued", "queued"]
+
+
+def test_unreconciled_plan_survives_recovery_and_unrelated_completion(her) -> None:
+    engine = her.begins()
+    blocked = _made(engine, "Update the procedure", plan_id="first", status="blocked",
+                    metadata={"manual_reconciliation_required": True})
+    _made(engine, "Update the procedure", plan_id="second", status="completed", steps_done=1, steps_total=1)
+    _made(engine, "Update the procedure", project_id="studio", status="queued")
+    assert engine.end_what_was_left_open() == []
+    assert _how(engine, blocked) == ("blocked", "")
 
 
 # ── done ────────────────────────────────────────────────────────────────────

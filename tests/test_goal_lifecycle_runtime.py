@@ -189,6 +189,67 @@ async def test_goal_engine_reuses_existing_active_record_for_same_objective_and_
 
 
 @pytest.mark.asyncio
+async def test_same_named_project_steps_keep_their_own_progress_through_restart(tmp_path):
+    db = str(tmp_path / "goal_lifecycle.db")
+    engine = GoalEngine(db_path=db)
+    source = "task_engine"
+    parents = [
+        await engine.add_goal(f"Maintain {project}", source=source, project_id="studio")
+        for project in ("the schedule", "the inventory")
+    ]
+    children = [
+        await engine.add_goal(
+            "Check updated records", source=source, project_id="studio", parent_goal_id=parent["id"],
+            commitment_id="maintenance", intention_id="keep current", evidence=[f"original-{index}"],
+        )
+        for index, parent in enumerate(parents)
+    ]
+
+    assert len({record["id"] for record in [*parents, *children]}) == 4
+    active = engine.get_active_goals(limit=10, include_external=False, fresh=True)
+    assert {record["id"] for record in children} <= {record["id"] for record in active}
+
+    step = SimpleNamespace(tool="observe_records")
+    plan = SimpleNamespace(
+        plan_id="check-schedule", goal="Check updated records", steps=[step], succeeded_steps=[step],
+        status="succeeded", context={"goal_id": children[0]["id"], "project_id": "studio"},
+    )
+    engine.sync_task_plan(plan)
+    reopened = GoalEngine(db_path=db)
+    settled, queued = (reopened.get_goal(child["id"]) for child in children)
+    assert settled["status"] == "completed" and settled["steps_done"] == 1
+    assert settled["parent_goal_id"] == parents[0]["id"]
+    assert settled["evidence"] == ["original-0"]
+    assert queued["status"] == "queued" and queued["steps_done"] == 0
+    assert queued["parent_goal_id"] == parents[1]["id"]
+    assert queued["evidence"] == ["original-1"]
+
+
+def test_one_plan_cannot_inherit_progress_from_another_plan_with_the_same_title(tmp_path):
+    engine = GoalEngine(db_path=str(tmp_path / "goal_lifecycle.db"))
+    step = SimpleNamespace(tool="observe_records")
+    other = SimpleNamespace(tool="publish_local_report")
+    first = engine.sync_task_plan(SimpleNamespace(
+        plan_id="a", goal="Investigate the change", steps=[step, other], succeeded_steps=[step],
+        status="running", context={"project_id": "weekly"},
+    ))
+    second_plan = SimpleNamespace(
+        plan_id="b", goal="Investigate the change", steps=[step, other], succeeded_steps=[],
+        status="running", context={"project_id": "weekly"},
+    )
+    second = engine.sync_task_plan(second_plan)
+    assert second["id"] != first["id"]
+    assert second["steps_done"] == 0
+    assert len(engine.get_active_goals(limit=10, include_external=False, fresh=True)) == 2
+
+    second_plan.status = "succeeded"
+    held = engine.sync_task_plan(second_plan)
+    assert held["id"] == second["id"]
+    assert held["status"] == "blocked" and held["completed_at"] is None
+    assert engine.get_goal(first["id"])["progress"] == 0.5
+
+
+@pytest.mark.asyncio
 async def test_goal_engine_reconciles_stale_task_engine_plan_records(tmp_path, monkeypatch):
     engine = GoalEngine(db_path=str(tmp_path / "goal_lifecycle.db"))
 

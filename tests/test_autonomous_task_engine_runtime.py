@@ -1722,7 +1722,12 @@ async def test_task_engine_keeps_an_unreconciled_action_from_running_twice():
 
 
 @pytest.mark.asyncio
-async def test_task_engine_reconciles_live_effect_before_any_later_step_or_retry(tmp_path):
+async def test_task_engine_reconciles_live_effect_before_any_later_step_or_retry(tmp_path, service_container):
+    from core.container import ServiceContainer
+    from core.goals.goal_engine import GoalEngine
+
+    goals = GoalEngine(db_path=str(tmp_path / "goals.db"))
+    ServiceContainer.register_instance("goal_engine", goals, required=False)
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._persist_path = tmp_path / "active_plans.json"
     engine._active_plans = {}
@@ -1731,26 +1736,34 @@ async def test_task_engine_reconciles_live_effect_before_any_later_step_or_retry
         "ok": True, "verified": True, "result": {"manual_reconciliation_required": True},
     })
     requested = "Change the recorded position, then read the label."
+    goal = await goals.add_goal(requested, horizon="long_term", priority=0.9)
     plan = TaskPlan("change", requested, [
         TaskStep("change-a", "Change the position", "write_file", {"path": "position", "content": "new"}, "verified change"),
         TaskStep("read-b", "Read the label", "read_file", {"path": "label"}, "verified label", depends_on=["change-a"]),
     ], "trace")
     engine._decompose_goal = AsyncCallRecorder(return_value=plan)
 
-    first = await engine.execute_goal(requested, context={"task_id": "requested-change"})
+    context = {"task_id": "requested-change", "goal_id": goal["id"]}
+    first = await engine.execute_goal(requested, context=context)
     assert not first.succeeded and first.manual_reconciliation_required
     assert "reconciliation" in first.summary
     assert engine._invoke_tool.await_count == 1
     assert plan.steps[1].status == StepStatus.PENDING
     assert plan.plan_id in engine._active_plans
+    waiting = goals.get_goal(goal["id"])
+    assert waiting["status"] == "blocked" and waiting["plan_id"] == plan.plan_id
+    assert waiting["metadata"]["manual_reconciliation_required"] is True
+    assert waiting["horizon"] == "long_term" and waiting["priority"] == 0.9
+    assert waiting["steps_done"] == 0 and waiting["completed_at"] is None
 
     engine._active_plans.clear()
     engine._load_persisted_active_plans()
-    later = await engine.execute_goal(requested, context={"task_id": "requested-change"})
+    later = await engine.execute_goal(requested, context=context)
     assert not later.succeeded and later.plan_id == plan.plan_id
     assert "reconciliation" in later.summary
     assert engine._invoke_tool.await_count == 1
     assert engine._decompose_goal.await_count == 1
+    assert goals.get_goal(goal["id"])["status"] == "blocked"
 
 
 @pytest.mark.asyncio

@@ -24,6 +24,7 @@ from core.goals.what_ends_a_goal import (
     Holding,
     ended_elsewhere,
     endings,
+    goal_scope,
     held,
     its_work_ended,
     put_down,
@@ -150,17 +151,20 @@ class _GoalReconciliationMixin:
             objective = frozenset({str(modifiers.get("current_goal_id") or "")} - {""})
         return Holding(plans=None if plans is None else frozenset(plans), promises=promises, objective=objective)
 
-    def _shown_done(self, since: float) -> dict[str, tuple[float, str]]:
-        """The wording of each goal shown to be done since ``since``, with when it was done and its id."""
+    def _shown_done(self, since: float) -> dict[tuple[str, ...], tuple[float, str]]:
+        """Completion evidence keyed by goal wording, horizon, and scope."""
         with self._lock:
             rows = self._conn.execute(
-                "SELECT id, name, objective, completed_at FROM goals WHERE status = 'completed' AND completed_at > ? "
+                "SELECT id, name, objective, completed_at, horizon, project_id, parent_goal_id, intention_id, "
+                "commitment_id, plan_id, task_id FROM goals WHERE status = 'completed' AND completed_at > ? "
                 "AND steps_total > 0 AND steps_done >= steps_total", (since,)).fetchall()
-        done: dict[str, tuple[float, str]] = {}
+        done: dict[tuple[str, ...], tuple[float, str]] = {}
         for row in rows:
             wording = worded(row["objective"] or row["name"])
             if wording:
-                done[wording] = max(done.get(wording, (0.0, "")), (float(row["completed_at"]), str(row["id"])))
+                key = (wording, str(row["horizon"] or ""), *goal_scope(dict(row)),
+                       str(row["plan_id"] or ""), str(row["task_id"] or ""))
+                done[key] = max(done.get(key, (0.0, "")), (float(row["completed_at"]), str(row["id"])))
         return done
 
     def _bring_out(self, found: list[Ending], as_read: dict[str, GoalRecord]) -> list[Ending]:
