@@ -4294,6 +4294,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         completion_floor: object,
         budget_tokens: object,
         seconds_remaining: object = 0.0,
+        private_channel_budget: int | None = None,
     ) -> int:
         """The reserve this exact generation role will receive in the worker."""
 
@@ -4332,6 +4333,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                     seconds_left=seconds_remaining,
                     answer_floor=completion_floor,
                     model=model,
+                    asked_for=private_channel_budget,
                 )
             )
         except (ImportError, TypeError, ValueError) as exc:
@@ -4342,6 +4344,10 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                 exc,
             )
             bounded = 0
+        if type(private_channel_budget) is int and private_channel_budget > 0:
+            # A declared private ceiling bounds decoded work even if the worker
+            # allocates more room for its usual measured reserve.
+            return private_channel_budget
         return max(cls._reasoning_reserve(model), bounded)
 
     @staticmethod
@@ -9647,6 +9653,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                     completion_floor=_answer_floor_final,
                     budget_tokens=max_tokens,
                     seconds_remaining=float(timeout_val or 0.0),
+                    private_channel_budget=context.get("private_channel_budget"),
                 )
                 _tokens_to_pay_for = max_tokens + _reserve_the_worker_adds
                 _decode_s, _read_s = self._generate_with_metadata_sink__decode_s(_tokens_to_pay_for, messages, system_prompt, _model_for_clock)

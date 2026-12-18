@@ -2175,7 +2175,10 @@ async def _run_cognitive_engine_chat_turn_discourse_repair_contract(conversation
     return discourse_repair_contract, live_mind_context
 
 def _run_cognitive_engine_chat_turn_bind_user_surface_prompt(bounded_planning_contract, capability_inventory_contract, context, memory_state_contract, memory_state_contract_covers_turn, principal_id, require_engine, visible):
-    from core.conversation.supporting_evidence import remaining_composition_budget
+    from core.conversation.supporting_evidence import (
+        question_after_source_computation,
+        remaining_composition_budget,
+    )
     from core.conversation.user_surface_contract import bind_user_surface_prompt
 
     bind_user_surface_prompt(
@@ -2196,16 +2199,18 @@ def _run_cognitive_engine_chat_turn_bind_user_surface_prompt(bounded_planning_co
         # cancelled an otherwise healthy model and repeated the same oversized
         # attempt.  Depth may change the work performed, but it may not silently
         # discard the foreground completion envelope.
+        remaining_question = question_after_source_computation(visible)
+        remaining_surface = remaining_question or visible
         live_reply_token_budget = _desktop_live_reply_token_budget(
-            visible,
+            remaining_surface,
             capability_inventory_contract=capability_inventory_contract,
-            bounded_planning_contract=bounded_planning_contract,
+            bounded_planning_contract=bounded_planning_contract and not remaining_question,
             memory_state_contract=memory_state_contract,
             memory_state_contract_covers_turn=memory_state_contract_covers_turn,
         )
         context["max_tokens"] = live_reply_token_budget
         context["num_predict"] = live_reply_token_budget
-        context["user_surface_completion_floor"] = answer_surface_token_floor(visible)
+        context["user_surface_completion_floor"] = answer_surface_token_floor(remaining_surface)
         remaining_budget = remaining_composition_budget(visible)
         if remaining_budget is not None:
             context["private_channel_budget"] = min(

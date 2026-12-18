@@ -19738,9 +19738,11 @@ async def test_owner_conversation_uses_a_checked_source_computation_in_a_broader
 
     from core.cognition import invoking_herself
     from core.conversation.supporting_evidence import (
+        fenced_specialist_findings,
         remaining_composition_budget,
         supporting_reply_dispositions,
         supporting_reply_evidence,
+        the_question_after_specialist_inputs,
     )
     from core.runtime.structured_input import answer_surface_planning_tokens
     from core.ethics.conscience import Verdict
@@ -19779,6 +19781,9 @@ async def test_owner_conversation_uses_a_checked_source_computation_in_a_broader
     async def no_cognitive_reply(*_args, **_kwargs):
         assert remaining_composition_budget(message) == answer_surface_planning_tokens(follow_up)
         assert remaining_composition_budget(f"Different turn. {message}") is None
+        findings_for_generation = fenced_specialist_findings(message)
+        assert the_question_after_specialist_inputs(message, message, findings_for_generation) == follow_up
+        assert the_question_after_specialist_inputs(message, message, "") == message
         asked = this_turn()
         assert asked is not None and asked.said == message and not asked.acts
         finding = supporting_reply_evidence(message, producer="source_computation")

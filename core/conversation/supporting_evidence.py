@@ -276,6 +276,10 @@ def the_question_after_specialist_inputs(request: str, message: str, delivered_e
     from core.security.prompt_fencing import fence
 
     request_digest = sha256(request.encode()).hexdigest()
+    source_question = question_after_source_computation(request)
+    source_hashes = {item["source_sha256"] for item in _supporting_observations("source_computation_for_question")
+                     if item.get("request_sha256") == request_digest}
+    carried_sources = set()
     consumed: dict[str, list[str]] = {}
     answered: dict[str, list[str]] = {}
     for kind in (_RECEIPT_KIND, _DISPOSITION_KIND):
@@ -285,11 +289,15 @@ def the_question_after_specialist_inputs(request: str, message: str, delivered_e
             observed = _composition_observation(item) if kind == _RECEIPT_KIND else item["observation"]
             if not observed or observed not in delivered_evidence:
                 continue
+            if source_question and (item.get("producer") == "source_computation" or kind == _DISPOSITION_KIND):
+                carried_sources.add(item["source_sha256"])
             result = "\n".join(filter(None, (observed, item["scope"])))
             if item.get("input_consumed_by_specialist") is True:
                 consumed.setdefault(item["source_sha256"], []).append(result)
             if kind == _RECEIPT_KIND and item.get("clause_completed_by_specialist") is True:
                 answered.setdefault(item["source_sha256"], []).append(result)
+    if source_hashes and source_hashes <= carried_sources and message.count(request) == 1:
+        return message.replace(request, source_question, 1)
     if not consumed and not answered:
         return message
 

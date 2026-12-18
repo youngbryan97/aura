@@ -449,11 +449,12 @@ class _ServesTheTurn:
         # two.
         _generations = 1
         try:
-            from core.intent.capability_selection import (
-                points_at_something_real,
-            )
+            from core.conversation.supporting_evidence import question_after_source_computation
+            from core.intent.capability_selection import points_at_something_real
 
-            if points_at_something_real(initial_visible_user_prompt):
+            visible = str(initial_visible_user_prompt or "")
+            unserved = question_after_source_computation(visible) or visible
+            if points_at_something_real(unserved):
                 _generations = 2
         except (ImportError, AttributeError, OSError, TypeError, ValueError):
             _generations = 1
