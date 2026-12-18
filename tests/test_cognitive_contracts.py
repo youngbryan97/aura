@@ -18,8 +18,10 @@ these tests hold the mechanism to the standard that makes it worth having:
 from __future__ import annotations
 
 import ast
+import hashlib
 import importlib
 import inspect
+import json
 import textwrap
 from contextvars import copy_context
 
@@ -29,6 +31,7 @@ from core.runtime.cognitive_contract import (
     UNCONTRACTED_PHASES,
     BranchSpec,
     CognitiveTransformContract,
+    TransformationReceipt,
     all_contracts,
     contract_coverage_report,
     contract_for,
@@ -38,6 +41,7 @@ from core.runtime.cognitive_contract import (
 from core.runtime.cognitive_provenance import (
     begin_transformation,
     close_tick,
+    export_operational_evidence,
     last_writer_since,
     open_tick,
     recent_graphs,
@@ -96,6 +100,31 @@ def _clean_provenance():
     reset_provenance_for_test()
     yield
     reset_provenance_for_test()
+
+
+def test_operational_evidence_exports_closed_background_observations_without_private_values() -> None:
+    contract = next(iter(all_contracts().values()))
+    stage = TransformationReceipt(
+        transform=contract.name, contract_hash=contract.content_hash, contract_version=contract.version,
+        state_before_hash="private-state-a", state_after_hash="private-state-b",
+        inputs={"private": "private-input"}, criteria={"private": "private-criterion"},
+        branch="private-branch", observed_writes=("private-field",),
+    )
+    with recording_tick(objective="private-objective") as complete:
+        complete.add(stage)
+    with recording_tick(priority=True) as interactive:
+        interactive.add(stage)
+    open_tick(objective="private-active").add(stage)
+
+    evidence = export_operational_evidence()
+    digest = evidence.pop("content_sha256")
+    serialized = json.dumps(evidence, sort_keys=True, separators=(",", ":"))
+    assert "private" not in serialized
+    assert digest == hashlib.sha256(serialized.encode()).hexdigest()
+    (tick,) = evidence["ticks"]
+    assert tick["complete"] and tick["recorded_stages"] == 1
+    assert tick["stages"] == [{"contract": contract.content_hash, "status": "checked", "changed_state": True,
+                               "write_count": 1, "undeclared_write_count": 0}]
 
 
 # ── The ratchet ────────────────────────────────────────────────────────────

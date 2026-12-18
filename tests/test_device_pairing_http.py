@@ -242,6 +242,17 @@ def test_paired_chat_projects_owner_only_metadata_and_ignores_internal_headers(c
     assert "required_subsystems" not in serialized
 
 
+def test_operational_evidence_export_requires_owner_and_disables_caching(client):
+    route = "/api/health/operational-evidence"
+    owner = client.get(route, headers={"Authorization": f"Bearer {MASTER}"})
+    assert owner.status_code == 200
+    assert owner.json()["schema"] == "aura.operational_evidence.v1"
+    assert owner.headers["cache-control"] == "no-store"
+
+    _pair(client)
+    assert client.get(route).status_code == 403
+
+
 def test_revocation_cuts_off_device(client):
     issued = _pair(client)
     revoke = client.post(

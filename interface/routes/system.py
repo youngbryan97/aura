@@ -65,6 +65,7 @@ from core.runtime.version import VERSION, version_string
 from core.scheduler import scheduler
 from core.tools.runtime_tools import get_runtime_state
 from interface.auth import (
+    _check_rate_limit,
     _require_internal,
     _restore_owner_session_from_request,
     request_access_profile,
@@ -6302,6 +6303,18 @@ async def api_mind_tick_diagnostics():
         value = float(status.get(key) or 0.0)
         status[key + "_age_s"] = round(now - value, 1) if value > 0 else None
     return JSONResponse(_json_safe(status) if "_json_safe" in globals() else status)
+
+
+@router.get("/health/operational-evidence")
+async def api_operational_evidence(request: Request, limit: int = 8) -> JSONResponse:
+    """Export a bounded observation of autonomous work for the owner to review."""
+    if not _owner_authenticated(request):
+        raise HTTPException(status_code=403, detail="Operational evidence is owner-only")
+    _check_rate_limit(request)
+    from core.runtime.cognitive_provenance import export_operational_evidence
+
+    receipt = await asyncio.to_thread(export_operational_evidence, limit)
+    return JSONResponse(receipt, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/health/heartbeat")

@@ -35,6 +35,8 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import hashlib
+import json
 import logging
 import math
 import time
@@ -59,6 +61,7 @@ __all__ = [
     "begin_transformation",
     "close_tick",
     "current_graph",
+    "export_operational_evidence",
     "last_writer_since",
     "note_branch",
     "note_maintenance",
@@ -376,6 +379,36 @@ def recording_tick(
 def recent_graphs(limit: int = 8) -> list[CognitiveProvenanceGraph]:
     with _RING_LOCK:
         return list(_RING)[-max(1, int(limit)) :]
+
+
+def export_operational_evidence(limit: int = 8) -> dict[str, Any]:
+    """Project closed background work into a receipt suitable for owner review."""
+    graphs = [graph for graph in recent_graphs(_RING_SIZE)
+              if graph.ended_at and not graph.priority and not graph.turn_id and graph.receipts]
+    ticks = []
+    for graph in graphs[-max(1, min(16, limit)):]:
+        receipts = tuple(graph.receipts)
+        stages = []
+        for receipt in receipts[:64]:
+            declared = contract_for(receipt.transform)
+            digest = declared.content_hash if declared else None
+            identity = digest if digest == receipt.contract_hash else None
+            status = "skipped" if receipt.skipped else "observed"
+            if not receipt.skipped and not receipt.honoured_contract:
+                status = "failed"
+            elif not receipt.skipped and identity is not None:
+                status = "checked"
+            stages.append({
+                "contract": identity,
+                "status": status,
+                "changed_state": bool(receipt.changed_state and not receipt.skipped),
+                "write_count": len(receipt.observed_writes),
+                "undeclared_write_count": len(receipt.undeclared_writes),
+            })
+        ticks.append({"stages": stages, "recorded_stages": len(receipts), "complete": len(stages) == len(receipts)})
+    payload = {"schema": "aura.operational_evidence.v1", "scope": "closed_background_transformations", "ticks": ticks}
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return {**payload, "content_sha256": hashlib.sha256(canonical).hexdigest()}
 
 
 def write_profile(*, within: int = 64) -> dict[str, dict[str, Any]]:

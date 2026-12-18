@@ -233,3 +233,41 @@ app checks above exercised supplied captures and read-only plans.
 
 See the [continuous social cognition ledger](CONTINUOUS_SOCIAL_COGNITION.md)
 for tests of speech, shared attention, collaboration and social development.
+
+## Operational autonomy
+
+Evaluate observed work through the ordinary control paths. Keep permission,
+actual execution, independent verification, delivery and retention separately
+observable even when they occur in one run. Give competing conditions the
+same task access and resource budgets. Keep evaluator and recorder controls
+outside the candidate's modification authority.
+
+| Challenge | Closure evidence |
+| --- | --- |
+| GOA-01 Unfamiliar application | Establish the interface through observation, complete held-out tasks and check resulting artifacts. |
+| GOA-02 Missing capability | Identify an actual unmet requirement, acquire a working procedure, verify it and reuse it on a different instance. |
+| GOA-03 Engineering | Derive an acceptance contract from a high-level objective, implement the product and satisfy independent quality checks. |
+| GOA-04 Deployment | Reconcile scope and resource limits, deploy an authorized artifact, and verify what the destination actually serves. |
+| GOA-05 Recovery | Detect an injected fault, identify its cause, recover with preserved custody, and verify the corrected behavior. |
+| GOA-06 Maintenance | Keep a service usable for 30 days with attributable upkeep and independently sampled failures and recovery. |
+| GOA-07 Concurrent projects | Maintain distinct goals, verified dependencies and artifacts during resource contention and restart. |
+| GOA-08 Self-directed project | Record the originating observation, independent initiation, substantive execution and verified useful result. |
+| GOA-09 Coordination | Collaborate with consenting participants across separate audiences. Track commitments and verify agreed outcomes. |
+| GOA-10 Scientific investigation | Develop discriminating tests and verify the conclusion from independently replayable observations. |
+| GOA-11 Development and transfer | Stage and independently evaluate a candidate capability improvement. Measure its contribution to unseen tasks in another domain. |
+| GOA-12 Full lifecycle | Complete a fresh project from interpretation through checked delivery and recovery with no developer intervention. |
+
+The [signed simulator and dependency checks](evidence/F25_SIGNED_DEPENDENCIES_AND_ACQUISITION_2026-12-18.json)
+provide bounded GOA-02 and GOA-07 evidence. The [goal lifecycle controls](../tests/test_goal_lifecycle_runtime.py)
+test coexisting project records with the same task title and exact progress
+after reopening the store. A treatment that loses effect custody withholds
+completion. These scoped checks leave the independent end-to-end trials open.
+
+The owner can inspect a bounded export at `GET /api/health/operational-evidence`.
+It includes ordered transformation observations from completed background
+ticks and identifies contracts that match the current registry. The export
+contains outcome labels and observed write counts. Objectives, input content,
+state hashes, criteria, errors and private turn identifiers stay inside the
+runtime. The content digest supports integrity checks on the exported object.
+A separate attestation and independent challenge custody are still required
+for outside proof of origin or generalization.
