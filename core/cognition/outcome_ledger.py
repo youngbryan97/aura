@@ -589,6 +589,23 @@ class OutcomeLedger:
         self._persist(receipt)
         return receipt.receipt_id
 
+    async def open_async(
+        self,
+        action: str,
+        expected: float,
+        *,
+        category: str,
+        context: Dict[str, Any],
+        collapse_window_s: float | None = None,
+    ) -> str:
+        """Open a receipt from an async caller without doing persistence work on its loop."""
+        import asyncio
+
+        return await asyncio.to_thread(
+            self.open, action, expected, category=category, context=context,
+            collapse_window_s=collapse_window_s,
+        )
+
     def _collapse_open(
         self,
         action: str,

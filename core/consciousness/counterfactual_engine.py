@@ -126,8 +126,8 @@ class CounterfactualEngine:
         statistics = await asyncio.to_thread(ledger.measured_action_stats, category="objective_hedonic")
         reading = statistics.get(key)
         expected = reading["mean"] if reading is not None else 0.5
-        receipt = await asyncio.to_thread(
-            ledger.open, key, expected, category="objective_hedonic", collapse_window_s=0,
+        receipt = await ledger.open_async(
+            key, expected, category="objective_hedonic", collapse_window_s=0,
             context={"state": ActionValueModel.state_key(context), "predicted": reading is not None},
         )
         return ActionCandidate(
