@@ -87,3 +87,38 @@ class TestTheEngineAsksTheSkill:
         assert "if requested_budget > timeout_budget:" in source, (
             "a smaller request must not shrink the declared floor"
         )
+
+
+class TestATaskGivenItsStepsIsSizedByThem:
+    """LIVE 17 December 2026: a kept game was gone on with, and cut off at 180 s, three moves in."""
+
+    ASKED = "Continue the game against Stockfish."
+
+    def _resumed(self) -> dict:
+        import json
+
+        from core.runtime.watched_goal import WatchedGoal
+
+        goal = WatchedGoal(goal=self.ASKED, success_when="", target_app="a board", resume=True, resume_window=(1, 2))
+        return {"action": "pursue_on_screen", "target": json.dumps(goal.as_target()), "critical": True}
+
+    def test_a_resumed_game_has_the_time_its_own_step_was_given(self, Skill):
+        import json
+
+        step = self._resumed()
+        allowed = json.loads(step["target"])["finishing_seconds"]
+        assert Skill.timeout_for({"objective": self.ASKED}) < allowed
+        assert Skill.timeout_for({"objective": self.ASKED, "steps": [step]}) > allowed
+
+    def test_a_step_given_as_an_object_is_sized_as_one_given_as_a_dict(self, Skill):
+        from types import SimpleNamespace
+
+        step = self._resumed()
+        assert (Skill.timeout_for({"objective": self.ASKED, "steps": [SimpleNamespace(**step)]})
+                == Skill.timeout_for({"objective": self.ASKED, "steps": [step]}))
+
+    def test_a_short_step_keeps_the_floor_and_the_words_still_count(self, Skill):
+        short = {"action": "open_app", "target": "Notes"}
+        assert Skill.timeout_for({"objective": "Open Notes.", "steps": [{"action": "press_key"}]}) == Skill.timeout_seconds
+        assert (Skill.timeout_for({"objective": THE_OBJECTIVE, "steps": [short]})
+                >= Skill.timeout_for({"objective": THE_OBJECTIVE}))

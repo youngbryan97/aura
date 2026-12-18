@@ -463,8 +463,27 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
 
         Reading is the cost and the request says how much reading there is, so
         the budget follows the request the same way the source count does.
+
+        A request that comes with its steps is sized by them as well: what it says may not name how long they take.
         """
         payload = params if isinstance(params, dict) else {}
+        return max(cls._what_its_steps_need(payload.get("steps")), cls._what_its_words_need(payload))
+
+    @classmethod
+    def _what_its_steps_need(cls, steps: Any) -> float:
+        """The time of every step given, each as the action it is says it needs, with room to finish and report. LIVE 17
+        December 2026 a kept game was gone on with: its one step was given the time a game may take, "Continue the
+        game against Stockfish" was read as nothing to watch, and the game was cut off at 180 s, three moves in."""
+        if not isinstance(steps, (list, tuple)) or not steps:
+            return cls.timeout_seconds
+        from core.skills.computer_use import ComputerUseSkill
+
+        return max(cls.timeout_seconds,
+                   sum(ComputerUseSkill.timeout_for(step) for step in steps) + cls._WATCHED_GOAL_GRACE_S)
+
+    @classmethod
+    def _what_its_words_need(cls, payload: dict[str, Any]) -> float:
+        """What the objective, read, says the work will take."""
         objective = str(payload.get("objective") or payload.get("task") or "")
         if not objective:
             return cls.timeout_seconds
