@@ -17,7 +17,7 @@ def _vault(monkeypatch):
     vault.key = "test-vault-key"
     vault.memories = [{"id": "a"}, {"id": "b"}]
     vault._dirty = True
-    monkeypatch.setattr(vault, "_ensure_ready", lambda: True)
+    monkeypatch.setattr(vault, "_ensure_ready", lambda **_: True)
     return vault
 
 
@@ -321,3 +321,45 @@ def test_a_locked_vault_bounds_passive_recovery_and_allows_an_explicit_retry(mon
     assert vault._run_initialize_blocking(explicit=True)
     assert vault._ensure_ready()
     assert attempts == [0.0, clock[0], clock[0]]
+
+
+
+def test_recall_does_not_join_an_in_flight_vault_recovery(monkeypatch, tmp_path):
+    directory = tmp_path / "vault"
+    with monkeypatch.context() as cold:
+        cold.setattr(black_hole_vault.BlackHoleVault, "_ensure_ready", lambda _self: False)
+        vault = black_hole_vault.BlackHoleVault(str(directory))
+
+    recovery_entered = threading.Event()
+    finish_recovery = threading.Event()
+    starts = []
+
+    async def open_vault():
+        starts.append(True)
+        recovery_entered.set()
+        assert finish_recovery.wait(timeout=5)
+        vault.horcrux.derived_key = b"test-key"
+        vault.memories = [{"id": "remembered", "text": "remembered trail", "metadata": {}, "created": 1}]
+        vault._initialized = True
+        return True
+
+    def rank(_query, records, **_kwargs):
+        return [{**row, "score": 1.0} for row in records]
+
+    monkeypatch.setattr(vault, "_open_vault", open_vault)
+    monkeypatch.setattr(black_hole_vault, "retrieve_memories", rank)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        opening = pool.submit(vault._run_initialize_blocking, explicit=True)
+        try:
+            assert recovery_entered.wait(timeout=5)
+            second_initializer = pool.submit(vault._run_initialize_blocking, explicit=True)
+            searching = pool.submit(vault.search, "remembered")
+            assert searching.result(timeout=1) == []
+            assert not opening.done() and not second_initializer.done()
+        finally:
+            finish_recovery.set()
+        assert opening.result(timeout=5) and second_initializer.result(timeout=5)
+
+    assert starts == [True]
+    [result] = vault.search("remembered")
+    assert result["content"] == "remembered trail"

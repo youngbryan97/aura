@@ -687,7 +687,7 @@ def test_black_hole_vault_delete_memories_supports_episode_metadata(monkeypatch)
     ]
     vault._dirty = False
     saves = []
-    monkeypatch.setattr(vault, "_ensure_ready", lambda: True)
+    monkeypatch.setattr(vault, "_ensure_ready", lambda **_: True)
     monkeypatch.setattr(vault, "_save_vault", lambda: saves.append(True))
 
     deleted = BlackHoleVault.delete_memories(
@@ -755,7 +755,7 @@ def test_black_hole_vault_recovers_an_encrypted_record_after_rejected_key_admiss
     assert keys.derived_key is None and path.read_text(encoding="utf-8") == ciphertext
 
     keys.candidate = matching_key
-    assert vault._ensure_ready()
+    assert asyncio.run(vault.initialize())
     assert vault.get_stats()["status"] == "active"
     assert vault.get("retained")["text"] == "Checked years ago."
     assert path.read_text(encoding="utf-8") == ciphertext

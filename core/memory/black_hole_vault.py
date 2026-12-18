@@ -98,7 +98,7 @@ class BlackHoleVault(_LetsMemoriesGo):
         """Async initialization for Horcrux and Vault."""
         return await asyncio.to_thread(self._run_initialize_blocking, explicit=True)
 
-    def _run_initialize_blocking(self, *, explicit: bool = False) -> bool:
+    def _run_initialize_blocking(self, *, explicit: bool = False, join_in_flight: bool = True) -> bool:
         """One initializer owns recovery, without holding a lock during I/O."""
         with self._initialization_lock:
             if self._initialized and self.horcrux.derived_key:
@@ -110,7 +110,7 @@ class BlackHoleVault(_LetsMemoriesGo):
                 flight: Future[bool] = Future()
                 self._initialization = flight
         if pending is not None:
-            return pending.result()
+            return pending.result() if join_in_flight else False
         available = False
         try:
             available = asyncio.run(self._open_vault())
@@ -126,13 +126,13 @@ class BlackHoleVault(_LetsMemoriesGo):
                 self._initialization = None
         return available
 
-    def _ensure_ready(self) -> bool:
+    def _ensure_ready(self, *, join_in_flight: bool = True) -> bool:
         if self._initialized and self.horcrux.derived_key:
             return True
         try:
             asyncio.get_running_loop()
         except RuntimeError:
-            return self._run_initialize_blocking()
+            return self._run_initialize_blocking(join_in_flight=join_in_flight)
         # Async callers use the lifecycle initializer rather than joining a
         # Keychain reader on the application loop.
         return False
@@ -408,7 +408,9 @@ class BlackHoleVault(_LetsMemoriesGo):
         self, query: str, limit: int, *, admits: Callable[[str, Mapping[str, Any]], bool] | None,
     ) -> List[Dict[str, Any]]:
         """Rank and rehearse only records admitted by the current reader."""
-        if limit <= 0 or not self._ensure_ready():
+        # A concurrent recovery has custody of the key. Recall can proceed
+        # through its other stores while that attempt finishes.
+        if limit <= 0 or not self._ensure_ready(join_in_flight=False):
             return []
         snapshot = self._snapshot()
         if admits is not None:

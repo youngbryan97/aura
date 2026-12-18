@@ -463,7 +463,7 @@ def test_black_hole_vault_persists_without_carrying_the_mutation_lock(monkeypatc
     vault.key = "test-key"
     vault._dirty = True
     vault._mutation_lock = checked_lock("test.black_hole_vault", reentrant=True)
-    monkeypatch.setattr(vault, "_ensure_ready", lambda: True)
+    monkeypatch.setattr(vault, "_ensure_ready", lambda **_: True)
     observed = []
 
     def _persist(_payload):
