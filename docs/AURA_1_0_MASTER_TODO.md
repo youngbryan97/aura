@@ -10831,7 +10831,15 @@ needs her 27B free (her app down, or her app's own influence trials).
     there to go on with, and she only talked. Going on with what the person's own words put in a program on this
     machine is now work on this machine. Asked again in one sentence, she started the game and read it as under way.
     The application then turned its board round for her side, and she went on taking the other side's pieces for hers
-    until she left the game. Her seat is now turned with the board. Neither repair has been seen live yet.
+    until she left the game. Her seat is now turned with the board, which has not been seen live yet: she had
+    recovered by herself, going back a minute later and reading the board as it then stood. From there she played ten
+    legal moves as Black, and Stockfish's score for itself went from 0.8 of a pawn to 1.0. The first repair has been
+    seen live: told the game was still open and asked to carry on, she went to the screen and took it up ten moves in.
+    At the eleventh move she gave up a legal move she had looked at for four minutes, because the board marked nothing
+    the one time she picked the piece up. Her look had used all the time a turn allows, so what she played instead came
+    of 1,024 positions, and Stockfish's score went to 2.0. A move is now given up only where the game does not offer it
+    twice, and the look that replaces it has a turn's share of time. On a clock she asks the second time only where
+    asking takes less than her look did. Not seen live yet.
     Still open: what may be taken in passing and the count toward a draw in a game she did not see begin, and whether
     a step asks for a switch on or off.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.

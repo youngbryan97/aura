@@ -781,6 +781,29 @@ async def _offers_for(seat: Seat, look: Look, click: Click, picture: Any, square
     return None
 
 
+async def _offers_for_a_move(seat: Seat, look: Look, click: Click, picture: Any, move: Move, *,
+                             spares_s: float = float("inf")) -> set | None:
+    """Where the game lets the piece ``move`` moves go, asked a second time before it is believed that it may not go
+    where ``move`` has it going: None where the last answer could not be read.
+
+    One answer is too little to give up a move a whole look has settled on. A press can do no more than bring a window
+    forward, and what is read then is a piece that may go nowhere. LIVE 18 December 2026, eleven moves into a game
+    against Stockfish at full strength, a legal move found by four minutes' look was given up on one such answer.
+
+    Asking again takes time, and ``spares_s`` is the most it may: on her clock, what the look that found ``move`` took,
+    for a quick look is sooner done over than checked. The first answer says how long asking takes."""
+    began = monotonic_time()
+    squares = await _offers_for(seat, look, click, picture, move.start)
+    if squares is None or _landing(move) in squares or monotonic_time() - began >= spares_s:
+        return squares
+    again = await _offers_for(seat, look, click, picture, move.start)
+    logger.info("the piece on %s was not offered %s, with %d square(s) marked; asked again, %s", move.start,
+                _landing(move), len(squares), "it gave no answer that can be read" if again is None else
+                f"it was offered it, with {len(again)} marked" if _landing(move) in again else
+                f"nor was it, with {len(again)} marked")
+    return again
+
+
 async def _put_down(seat: Seat, look: Look, click: Click, picture: Any, square: tuple[int, int],
                     marked: set[tuple[int, int]], *, picked: bool = True) -> bool:
     """Put a piece picked up down again, and see the board as it was before. A second click on it puts it down in some
@@ -1510,6 +1533,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
     more_since: float | None = None
     budget_position = None
     search_deadline = 0.0
+    #: Whether a move she settled on was refused since her last look, and the look that replaces it is still to come.
+    look_owed = False
     while monotonic_time() - began < seconds:
         _names_read_since(seat, game.learned)
         if still_hers is not None and not still_hers():
@@ -1886,7 +1911,14 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                       else share)
             if set_aside and on_her_clock:
                 thinks = max(thinks, share)
-            # Retries and comparisons spend from the same allowance as the first search.
+            # Comparisons spend from the same allowance as the first search. What replaces a move the game refused is a
+            # decision of its own and gets a turn's share, however much of the allowance went on finding the refused one.
+            # LIVE 18 December 2026 the first look took all of it, and the move played instead came of a glance at 1,024
+            # positions: by Stockfish's own score it cost her a pawn.
+            looked_before = look_s
+            if look_owed:
+                look_owed = False
+                search_deadline = max(search_deadline, min(began + seconds, monotonic_time() + share))
             most = min(_the_most_a_look_may_take(thinks, on_her_clock, time_left),
                        search_deadline - monotonic_time())
             ready = None
@@ -2007,7 +2039,9 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 if not _looks_first(game, pressed=pressed, unseen=unseen, away=away):
                     break
                 check_began = monotonic_time()
-                squares = await _offers_for(seat, look, click, picture, found.move.start)
+                squares = await _offers_for_a_move(
+                    seat, look, click, picture, found.move,
+                    spares_s=look_s - looked_before if on_her_clock else float("inf"))
                 checked_s += monotonic_time() - check_began
                 if squares is not None:
                     offered[found.move.start] = squares
@@ -2031,6 +2065,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             else:
                 game.untaken.append((game.believed, found.move, family))
             set_aside.append(found.move)
+            look_owed = True
             family = game.learned.family(unseen_go_every_way=True)
             legal = moves(family, game.believed)
             weights = rehearsing.weights_to_play(family)
@@ -2216,6 +2251,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                                 os.cpu_count() or 1)
         if not made:
             game.untaken.append((game.believed, move, family))
+            look_owed = True
             # The game refusing a move her board allows is evidence against her board: what she read and set aside is
             # weighed again.
             game.outweighed.clear()
