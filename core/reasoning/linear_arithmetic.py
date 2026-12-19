@@ -80,6 +80,29 @@ class LinConstraint:
         )
 
 
+type ConstraintDirection = tuple[tuple[str, Fraction], ...]
+
+
+def normalize_constraint_direction(row: LinConstraint) -> tuple[ConstraintDirection, Fraction]:
+    """Factor out a positive scale while preserving an inequality's direction."""
+    scale = abs(row.coeffs[0][1]) if row.coeffs else Fraction(1)
+    return tuple((axis, value / scale) for axis, value in row.coeffs), scale
+
+
+def strongest_parallel_constraints(
+    rows: Sequence[LinConstraint],
+) -> dict[ConstraintDirection, tuple[int, Fraction, tuple[Fraction, bool]]]:
+    """Index the tightest observed inequality in each positively scaled direction."""
+    strongest = {}
+    for index, row in enumerate(rows):
+        direction, scale = normalize_constraint_direction(row)
+        strength = row.rhs / scale, not row.strict
+        previous = strongest.get(direction)
+        if previous is None or strength < previous[2]:
+            strongest[direction] = index, scale, strength
+    return strongest
+
+
 def _make(coeffs: Mapping[str, Fraction], rhs: Fraction, strict: bool) -> LinConstraint:
     clean = tuple(sorted((v, c) for v, c in coeffs.items() if c != 0))
     return LinConstraint(clean, rhs, strict)
@@ -368,7 +391,7 @@ def _reuse_linear_certificate(
 ) -> tuple[FarkasCertificate, KernelVerdict] | None:
     from core.reasoning.proof_kernel import get_theorem_ledger
 
-    supplied = {premise: index for index, premise in enumerate(premises)}
+    supplied = strongest_parallel_constraints(premises)
     encoded_proofs = get_theorem_ledger().external_proof_encodings("farkas_linear", str(goal))
     for encoded in encoded_proofs:
         try:
@@ -382,8 +405,12 @@ def _reuse_linear_certificate(
                     continue
                 if weight < 0 or not 0 <= index <= len(original):
                     raise ValueError("invalid stored multiplier")
-                current = len(premises) if index == len(original) else supplied[original[index]]
-                weights[current] += weight
+                if index == len(original):
+                    weights[len(premises)] += weight
+                else:
+                    direction, scale = normalize_constraint_direction(original[index])
+                    current, current_scale, _ = supplied[direction]
+                    weights[current] += weight * scale / current_scale
         except (TypeError, ValueError, KeyError, ZeroDivisionError):
             continue
         translated = FarkasCertificate(tuple(sorted(weights.items())))
@@ -438,23 +465,31 @@ def check_feasible(constraints: Iterable[str | LinConstraint]) -> LinearProof:
 
 
 def compose_linear(producer: LinearProof, consumer: LinearProof) -> LinearProof:
-    """Discharge an exact premise of the consumer with a checked linear proof.
+    """Discharge a consumer premise implied by the producer's checked conclusion.
 
-    Substitution scales the producer's multipliers into the consumer's
-    certificate. The kernel checks the combined conclusion under the remaining
-    premises. Neither premise may be substituted by textual similarity.
+    A positive rescaling or weaker parallel bound admits substitution with
+    adjusted multipliers. The kernel checks the combined conclusion again.
     """
     left, right = tuple(producer.premises), tuple(consumer.premises)
-    if producer.goal is None or producer.goal not in right:
-        raise ValueError("composition requires the producer's conclusion as a consumer premise")
-    replaced = {index for index, premise in enumerate(right) if premise == producer.goal}
+    if producer.goal is None:
+        raise ValueError("composition requires a producer conclusion")
+    direction, scale = normalize_constraint_direction(producer.goal)
+    strength = producer.goal.rhs / scale, not producer.goal.strict
+    replaced = {}
+    for index, premise in enumerate(right):
+        other_direction, other_scale = normalize_constraint_direction(premise)
+        if other_direction == direction and strength <= (premise.rhs / other_scale, not premise.strict):
+            replaced[index] = other_scale / scale
+    if not replaced:
+        raise ValueError("composition requires a consumer premise implied by the producer's conclusion")
     left_certificate, right_certificate = producer.certificate, consumer.certificate
     if (left_certificate is None or right_certificate is None
             or not _kernel_check_farkas(left, producer.goal, left_certificate).verified
             or not _kernel_check_farkas(right, consumer.goal, right_certificate).verified):
         return LinearProof([], consumer.goal, False, None, None)
 
-    needed = sum((weight for index, weight in right_certificate.multipliers if index in replaced), Fraction())
+    needed = sum((weight * replaced[index] for index, weight in right_certificate.multipliers if index in replaced),
+                 Fraction())
     denominator = sum((weight for index, weight in left_certificate.multipliers if index == len(left)), Fraction())
     if needed and denominator == 0:
         # The producer's premises are already contradictory.
@@ -553,6 +588,8 @@ __all__ = [
     "check_feasible",
     "find_farkas",
     "negate_constraint",
+    "normalize_constraint_direction",
     "parse_constraint",
+    "strongest_parallel_constraints",
     "prove_linear",
 ]

@@ -13,10 +13,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.cognition.finite_nonloss import Side
 from core.reasoning.linear_arithmetic import (
+    ConstraintDirection,
     FarkasCertificate,
     LinConstraint,
     check_farkas,
     find_farkas,
+    normalize_constraint_direction,
+    strongest_parallel_constraints,
 )
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
@@ -25,8 +28,7 @@ _MAX_OBLIGATIONS = 512
 _MAX_RANK_TEMPLATES = 32
 type _Multipliers = dict[str, list[list[int | str]]]
 type _Proof = tuple[str, tuple[LinConstraint, ...]]
-type _Direction = tuple[tuple[str, Fraction], ...]
-type _SupportedWitness = tuple[tuple[_Direction, Fraction], ...]
+type _SupportedWitness = tuple[tuple[ConstraintDirection, Fraction], ...]
 _Integer = Annotated[int, Field(gt=-(1 << 256), lt=1 << 256)]
 _Name = Annotated[str, Field(min_length=1, max_length=80)]
 _Interval = Annotated[list[_Integer], Field(min_length=2, max_length=2)]
@@ -314,13 +316,7 @@ def _scope(spec: SymbolicStrategy) -> dict[str, Any]:
     }
 
 
-def _row_direction(row: LinConstraint) -> tuple[_Direction, Fraction]:
-    """Normalize positive rescalings without changing an inequality's direction."""
-    scale = abs(row.coeffs[0][1]) if row.coeffs else Fraction(1)
-    return tuple((axis, value / scale) for axis, value in row.coeffs), scale
-
-
-def _source_witnesses(sources: list[SymbolicStrategySource]) -> dict[_Direction, list[tuple[_SupportedWitness, str]]]:
+def _source_witnesses(sources: list[SymbolicStrategySource]) -> dict[ConstraintDirection, list[tuple[_SupportedWitness, str]]]:
     """Index checked contradictions by their positively normalized premise directions."""
     known = defaultdict(list)
     seen = set()
@@ -334,7 +330,7 @@ def _source_witnesses(sources: list[SymbolicStrategySource]) -> dict[_Direction,
             supported = defaultdict(Fraction)
             for index, weight in witness.multipliers:
                 if weight > 0:
-                    direction, scale = _row_direction(rows[index])
+                    direction, scale = normalize_constraint_direction(rows[index])
                     supported[direction] += weight * scale
             support = tuple(sorted(supported.items()))
             if support not in seen:
@@ -358,13 +354,7 @@ def prove_symbolic_strategy(
             if len(proofs) >= _MAX_OBLIGATIONS:
                 raise ValueError("the symbolic proof budget was exhausted")
             if known:
-                positions = {}
-                for index, row in enumerate(constraints):
-                    direction, scale = _row_direction(row)
-                    strength = (row.rhs / scale, not row.strict)
-                    previous = positions.get(direction)
-                    if previous is None or strength < previous[2]:
-                        positions[direction] = index, scale, strength
+                positions = strongest_parallel_constraints(constraints)
                 for direction in positions:
                     for support, source in known.get(direction, ()):
                         if all(premise in positions for premise, _ in support):

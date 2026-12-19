@@ -364,3 +364,22 @@ def test_linear_proof_reuse_requires_every_used_premise_and_checks_the_rebased_w
     changed = linear_arithmetic.prove_linear(["right <= 10", "left <= right"], goal)
     assert not changed.verified
     assert len(attempted) == 1
+
+
+def test_linear_proof_reuses_scaled_premises_and_composes_proportionate_conclusions(monkeypatch):
+    from core.reasoning import linear_arithmetic as linear
+
+    first = linear.prove_linear(["x <= y", "y < 10"], "x < 10")
+    producer = linear.prove_linear(["x < a", "a <= z"], "x < z")
+    consumer = linear.prove_linear(["6*x - 6*z <= 0", "z < 10"], "x < 10")
+    assert first.verified and producer.verified and consumer.verified
+
+    def unexpected_search(*_args):
+        raise AssertionError("a proportionate certificate should be reusable")
+
+    monkeypatch.setattr(linear, "find_farkas", unexpected_search)
+    reused = linear.prove_linear(["37*x <= 37*y", "11*y < 110"], "x < 10")
+    assert reused.verified
+    composed = linear.compose_linear(producer, consumer)
+    assert composed.verified
+    assert composed.premises == [*producer.premises, consumer.premises[1]]
