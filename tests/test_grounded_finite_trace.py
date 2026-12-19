@@ -338,3 +338,55 @@ def test_a_grounded_adversary_claim_checks_all_observed_choices():
     missing_response = ground_finite_trace(spec.model_copy(update={"trials": trials[:2]}))
     assert missing_response["status"] == "unresolved" and "outcome" not in missing_response
     assert missing_response["next_observation"]["action"] == "delay"
+
+
+def test_foreground_grounding_transfers_with_the_controls_across_display_origins(monkeypatch):
+    from core.agency import measure_window_transitions as instrument
+    from core.perception.element_inventory import (
+        ElementInventory,
+        ForegroundInventory,
+        ScreenElement,
+    )
+
+    ruler = ScreenElement("ruler", "slider", "Origin", -99.5, 71.25, 20, 10, "accessibility", in_view=True)
+    pointer = ScreenElement("pointer", "slider", "Handle", -102.25, 94.125, 12.5, 10, "accessibility", in_view=True)
+    inventory = ElementInventory((ruler, pointer), app="Layout editor", window="Position test")
+    request = instrument.WindowGroundingRequest.model_validate_json(json.dumps({
+        "schema": "aura.window_grounding.v1", "application": "Layout editor",
+        "features": {
+            "horizontal": {"role": "slider", "name": "Handle", "property": "x", "scale": 4,
+                           "relative_to": {"role": "slider", "name": "Origin"}},
+            "vertical": {"role": "slider", "name": "Handle", "property": "y",
+                         "relative_to": {"role": "slider", "name": "Origin"}},
+            "width": {"role": "slider", "name": "Handle", "property": "width", "scale": 2},
+        },
+        "anchors": {
+            "aligned": {"horizontal": [-11, -11], "vertical": [22, 23], "width": [25, 25]},
+            "reversed": {"horizontal": [11, 11], "vertical": [22, 23], "width": [25, 25]},
+        },
+    }))
+
+    def observe(elements):
+        observed = replace(inventory, elements=elements)
+        monkeypatch.setattr(instrument, "read_foreground_inventory", lambda *_, **__:
+                            ForegroundInventory("observed", inventory=observed, window_identity=(42, 25)))
+        return instrument.read_window_grounding(request)
+
+    result = observe(inventory.elements)
+    assert result.anchor == "aligned"
+    assert result.measurement.measurements == {"horizontal": [-11, -11], "vertical": [22, 23], "width": [25, 25]}
+    shifted = observe(tuple(replace(element, x=element.x + 400, y=element.y - 300)
+                            for element in inventory.elements))
+    assert shifted.anchor == result.anchor and shifted.measurement.measurements == result.measurement.measurements
+    assert shifted.measurement.epoch == result.measurement.epoch
+    for invalid in ((replace(ruler, in_view=False), pointer), (replace(ruler, x=float("nan")), pointer),
+                    (ruler, pointer, replace(ruler, element_id="duplicate")), (pointer,)):
+        unresolved = observe(invalid)
+        assert unresolved.anchor is None and unresolved.measurement.measurements == {"width": [25, 25]}
+
+    absolute = instrument.measure_window(
+        inventory, {"horizontal": replace(request.features["horizontal"], relative_to=None)},
+        window_scope="owner", sequence=1,
+    )
+    assert absolute is not None and absolute.measurements == {"horizontal": [-409, -409]}
+    assert absolute.epoch != result.measurement.epoch

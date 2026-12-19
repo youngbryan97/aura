@@ -228,6 +228,13 @@ requires independent repeated readings of each outcome and holds the model
 open after a single contrary capture. Discovery of complete inventories in
 unfamiliar physical environments still needs evidence.
 
+The [window grounding checks](../tests/test_grounded_finite_trace.py) also
+measure the position of an accessible control relative to another visible
+control in the same capture. Translating both controls preserves the measured
+state, even when coordinates cross zero. Fractional measurements retain
+their bounds. Missing, hidden and ambiguous references leave the affected
+coordinate open. The request supplies the selectors and state definitions.
+
 The [intention controls](../tests/test_agency_comparator_wiring.py) keep
 predictions from parallel intentions and the executive distinct, even
 when their goals have identical text. Prediction scoring uses measured
