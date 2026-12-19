@@ -15,9 +15,19 @@ if TYPE_CHECKING:  # annotation only; that module imports this one
 
 import inspect
 import re
+from collections.abc import Collection
 from typing import Any
 
 from core.agency.task_result_bindings import ResultPort, ResultTransform, unique_result_binding
+
+
+def _what_it_has_to_come_to(scope: Any) -> str:
+    """The test of a step by what it does: an act is shown by evidence of its effect, and a reading by its answer."""
+    from core.skills.action_scope import within_scope
+
+    from .autonomous_task_engine import IT_ANSWERED
+
+    return IT_ANSWERED if within_scope(scope, "read_only") else "The registered operation returned verified evidence."
 
 
 class _BuildsAPlanWithoutTheModel:
@@ -739,8 +749,10 @@ class _BuildsAPlanWithoutTheModel:
                 return desktop
         return self._build_single_skill_fallback_plan(goal, plan_id, context)
 
-    def _build_worked_out_plan(self, goal: str, plan_id: str, context: dict[str, Any] | None) -> TaskPlan | None:
-        """The steps of an objective in any words (core/agency/steps_worked_out.py), or what is still open in them."""
+    def _build_worked_out_plan(self, goal: str, plan_id: str, context: dict[str, Any] | None,
+                               without: Collection[tuple[str, str]] = ()) -> TaskPlan | None:
+        """The steps of an objective in any words (core/agency/steps_worked_out.py), or what is still open in them. With what
+        came to nothing given as ``without``, they are the steps of doing it another way, and all of them only read."""
         from core.agency.task_result_bindings import ResultBinding
         from core.cognition.floor_execution import FLOOR_TASK_TOOL
         from core.cognition.invoking_herself import skills_ready_to_be_asked_for
@@ -752,7 +764,8 @@ class _BuildsAPlanWithoutTheModel:
 
         registry = self._tool_registry
         catalog = skills_ready_to_be_asked_for()
-        found = steps_worked_out(goal, catalog, solver=FLOOR_TASK_TOOL if FLOOR_TASK_TOOL in registry else "", local=registry.keys())
+        found = steps_worked_out(goal, catalog, solver=FLOOR_TASK_TOOL if FLOOR_TASK_TOOL in registry else "", local=registry.keys(),
+                                 without=without)
         if found is None:
             return None
         admitted = dict(context or {})
@@ -779,12 +792,13 @@ class _BuildsAPlanWithoutTheModel:
                     return open_plan("The operation inputs could not be retained for execution.")
                 digest, scope = contract.digest, contract.effect_scope
             # As her scopes are ranked, what only reports ("status", her clock) does no more than reading does.
-            if len(found.steps) > 1 and not within_scope(scope, "read_only"):
+            if (len(found.steps) > 1 or without) and not within_scope(scope, "read_only"):
                 return open_plan("This set includes an effect that needs its own operation.")
             steps.append(TaskStep(
-                f"{plan_id}_s{index}", step.said, step.tool, arguments, "The registered operation returned verified evidence.",
+                f"{plan_id}_s{index}", step.said, step.tool, arguments, _what_it_has_to_come_to(scope),
                 depends_on=[f"{plan_id}_s{before}" for before in step.after], bound_operation_digest=digest,
                 result_bindings={name: ResultBinding(f"{plan_id}_s{giver}", given) for name, (giver, given) in step.takes.items()},
+                asked=step.said,
             ))
         return TaskPlan(plan_id, goal, steps, "", context=admitted)
 
@@ -836,7 +850,7 @@ class _BuildsAPlanWithoutTheModel:
             dependency = [steps[prior].step_id for prior in clauses.dependencies(index)] if clauses is not None else []
             steps.append(TaskStep(
                 f"{plan_id}_s{index}", f"Perform the observed {reading.operation} operation", reading.name,
-                reading.arguments, "The registered operation returned verified evidence.",
-                depends_on=dependency, bound_operation_digest=contract.digest,
+                reading.arguments, _what_it_has_to_come_to(contract.effect_scope),
+                depends_on=dependency, bound_operation_digest=contract.digest, asked=parts[index],
             ))
         return TaskPlan(plan_id, goal, steps, "", context=admitted)

@@ -11025,6 +11025,19 @@ needs her 27B free (her app down, or her app's own influence trials).
     where her own ranking of effects holds them all. What she plans on TaskBench did not change.
     Open: of the 50 that ask for something, 24 are met with what is still open and 19 with nothing. Most of the abilities
     they want change something, which still needs her binder's exact reading. Not seen live.
+  - 19 December, morning. Plans of hers run from start to finish for the first time, and what came of it. Run through her
+    own way of using an ability, every step that only reads was said to have failed, though the clock had told the time: it
+    was asked for the verified evidence of an act, which no reading gives. A reading is now shown by its answer, in the
+    form its ability declares. An act still needs evidence of its effect. And a plan no longer ends with the first ability
+    that comes to nothing (`AutonomousTaskEngine._by_another_way`). Where one ran and failed, ran out of time or found
+    nothing, the same words are worked out again without it, what was finished is kept, and every step of the other way
+    only reads. What was tried is told. With the web cut off, "Look up photosynthesis, and what time is it?" was done by
+    another ability of hers, with the clock read once. A refusal is never got round: only an ability her engine shows to
+    have run can have come to nothing. In the same test her self-preservation refused the second ability, and the plan
+    stopped there.
+    Also mended: her health report counted her clock as breaking its word at every use, since what her engine writes beside
+    an answer was held against it.
+    Open: the other way is chosen by fit and not by how well each has done before. Not seen live.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act

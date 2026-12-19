@@ -230,8 +230,8 @@ class FindInSourceSkill(BaseSkill):
             return {"ok": False, "error": out.strip()[:500]}
         found = [line[:200] for line in out.splitlines() if not _SECRET.search(line.split(":", 1)[0])]
         summary = f"{len(found)} line(s) match; the first {len(found)} shown"
-        shown = _what_fits(found, {"ok": True, "matches": len(found), "summary": summary})
-        return {"ok": True, "matches": len(found), "text": "\n".join(shown),
+        shown = _what_fits(found, {"ok": True, "found": len(found), "matches": len(found), "summary": summary})
+        return {"ok": True, "found": len(found), "matches": len(found), "text": "\n".join(shown),
                 "summary": f"{len(found)} line(s) match" + (f"; the first {len(shown)} shown" if len(shown) < len(found)
                                                              else "")}
 

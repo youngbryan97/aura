@@ -23,6 +23,8 @@ What it will not do:
 - It is less sure of an ability than it has to be, and takes it, only where the ability fits all of what is said.
 - A step chosen by the planner can only read or compute. What changes anything needs the binder's exact reading, in a
   request of its own, as before.
+- Where an ability came to nothing, the same words are worked out again without it, and every step of that only reads. An
+  ability that would pass over any of the words is no other way of doing them: "in your own library" is not the web.
 """
 from __future__ import annotations
 
@@ -171,12 +173,14 @@ def _filled(tool: str, registration: Any, words: str, before: Sequence[Given], c
     return Given(tool, words, given, takes)
 
 
-def steps_worked_out(said: str, catalog: Mapping[str, Any], *, solver: str = "", local: Collection[str] = ()) -> WorkedOut | None:
+def steps_worked_out(said: str, catalog: Mapping[str, Any], *, solver: str = "", local: Collection[str] = (),
+                     without: Collection[tuple[str, str]] = ()) -> WorkedOut | None:
     """The steps ``said`` takes of the abilities in ``catalog``, with what each is given. ``solver`` is the tool a formal
-    problem goes to, and ``local`` the tools that run in the engine itself, whose results pass on by ports of their own. None
-    where nothing of hers is called for, or it cannot be read now. Not on her event loop."""
+    problem goes to, and ``local`` the tools that run in the engine itself, whose results pass on by ports of their own.
+    ``without`` is what came to nothing: words of ``said``, and the ability that was used for them. None where nothing of hers
+    is called for, or it cannot be read now. Not on her event loop."""
     from core.cognition.floor_source import floor_problem_from_message
-    from core.cognition.invoking_herself import share_registered_argument_schemas
+    from core.cognition.invoking_herself import _can_stay_within, share_registered_argument_schemas
     from core.cognition.native_problem import native_directive_input
     from core.cognition.operation_requests import read_operations
     from core.cognition.what_each_input_is import share_held_observations
@@ -185,12 +189,17 @@ def steps_worked_out(said: str, catalog: Mapping[str, Any], *, solver: str = "",
     parts = _the_parts(said)
     if not parts:
         return None
+    if without:
+        catalog = {name: one for name, one in catalog.items() if _can_stay_within(one, "read_only")}
+    came_to_nothing = [{tool for used_for, tool in without if words in used_for or used_for in words} for words, _at, _after in parts]
     with share_registered_argument_schemas(), share_held_observations():
-        exact = [read_operations(words, catalog) for words, _at, _after in parts]
+        exact = [read_operations(words, {name: one for name, one in catalog.items() if name not in out} if out else catalog)
+                 for (words, _at, _after), out in zip(parts, came_to_nothing, strict=True)]
         formal = [bool(solver) and (native_directive_input(words) is not None or floor_problem_from_message(words) is not None)
                   for words, _at, _after in parts]
         settled = [len(readings) == 1 or solved for readings, solved in zip(exact, formal, strict=True)]
-        purposes = {name: str(getattr(one, "description", "") or "") for name, one in catalog.items()}
+        left_out = {solver, *(tool for _used_for, tool in without)} if without else ()
+        purposes = {name: str(getattr(one, "description", "") or "") for name, one in catalog.items() if name not in left_out}
         planned = [] if all(settled) else worked_out(said, purposes, called_for=CALLED_FOR, down_to=WHERE_IT_FITS)
         if planned is None or not (planned or any(settled)):
             return None
@@ -201,7 +210,7 @@ def steps_worked_out(said: str, catalog: Mapping[str, Any], *, solver: str = "",
             for place, (words, at, after) in enumerate(parts):
                 end = parts[place + 1][1] if place + 1 < len(parts) else len(said)
                 mine: list[Given] = []
-                if formal[place]:
+                if formal[place] and solver not in came_to_nothing[place]:
                     mine.append(Given(solver, words, {"problem": words}))
                 elif len(exact[place]) == 1:
                     reading, = exact[place]
@@ -211,11 +220,12 @@ def steps_worked_out(said: str, catalog: Mapping[str, Any], *, solver: str = "",
                     mine.append(Given(reading.name, words, reading.arguments))
                 else:
                     taken = {step.tool for step in steps}
-                    for one in sure:
+                    again = bool(came_to_nothing[place])
+                    for one in () if again else sure:
                         if at <= one.at < end and one.way not in taken:
                             mine.append(_filled(one.way, catalog[one.way], words, [*steps, *mine], catalog, local))
                     for one in () if mine else planned:
-                        if not one.sure and at <= one.at < end and one.way not in taken:
+                        if (again or not one.sure) and at <= one.at < end and one.way not in taken:
                             try:
                                 mine.append(_filled(one.way, catalog[one.way], words, steps, catalog, local))
                                 break

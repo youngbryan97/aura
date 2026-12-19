@@ -135,16 +135,22 @@ def came_back(skill: str, registration: Any, result: Any) -> None:
     """A skill of hers came back with ``result``: what it holds is noted, by name and type alone, with anything new kept
     off this loop; and it is held beside what the skill declares, where it declares something. It never raises and never
     changes the result: noting what a result holds must cost nobody the result."""
-    from core.skills.what_every_skill_gives_back import check_a_result
-
     try:
         if note(skill, str(getattr(registration, "module_path", "") or ""), result):
             _keep_off_the_loop(skill)
-        declared = getattr(registration, "result_schema_def", None)
-        if declared and getattr(registration, "declares_its_result", False):
-            check_a_result(skill, declared, result)
+        not_as_declared(skill, registration, result)
     except Exception as exc:  # noqa: BLE001 - whatever a skill's module or its declaration holds, its result is given back
         logger.info("what %s gave back could not be noted: %s", skill, type(exc).__name__)
+
+
+def not_as_declared(skill: str, registration: Any, result: Any) -> list[str]:
+    """Where ``result`` is not what ``skill`` declares it gives back. A skill that declares nothing is held to nothing."""
+    from core.skills.what_every_skill_gives_back import check_a_result
+
+    declared = getattr(registration, "result_schema_def", None)
+    if not declared or not getattr(registration, "declares_its_result", False):
+        return []
+    return check_a_result(skill, declared, result)
 
 
 def _keep_off_the_loop(skill: str) -> None:

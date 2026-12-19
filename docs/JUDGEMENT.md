@@ -280,8 +280,21 @@ of situation they are in. The order of work follows from it:
    | And new ones drawn at random | 9.9% |
 
    Repeating lessons made it worse. New ones of any kind helped, and a diet of this kind helped no more than chance
-   would allow over a random one. Open: how far new lessons of every kind go, and whether the network that learns from
-   them is too small to hold more.
+   would allow over a random one.
+
+   How far new lessons of every kind go, and whether a wider network holds more of them, on the same 246,645 held-out
+   positions (two seeds averaged; misread is the share of positions with 11 to 17 pieces called level that are decided):
+
+   | Lessons | Width 128, hers now | Width 256 | Width 512 |
+   | --- | --- | --- | --- |
+   | Half a million | 13.2% | | |
+   | One million | 11.3% | 10.7% | 11.1% |
+   | Two million | 11.1% | | |
+   | 4.2 million, all she has gathered | 9.3% | 9.6% | 9.3% |
+
+   More lessons still help, and less each time: eight times as many took off under a third of the misreadings. A wider
+   network holds no more of these positions. Over every position its error falls by 4.5%, and it would also slow her
+   search, so hers stays as it is. Lessons alone will not close this gap at a rate she can gather them.
 4. **A pass of her search begun only where it can finish.** Built as a habit of her compiled search
    (`predicts_the_next`): measured on 600 of the bench's positions at a 2 s share, it chose as well as the present rule
    (8.7 centipawns a move against 9.0 at equal time; 18 moves differed) with a shorter slow tail. It is off until

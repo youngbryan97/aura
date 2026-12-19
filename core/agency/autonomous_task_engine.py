@@ -67,6 +67,12 @@ HER_GOALS_WORKED_BY_HER = declare("AURA_HER_GOALS_WORKED_BY_HER", kind=FlagKind.
                                   description="Let the own-time reader resolve a self-set goal without a compiled plan",
                                   owner="core.agency.autonomous_task_engine")
 
+#: What a step that only reads has to come to. Nothing is changed by it, so there is no effect to observe and no receipt:
+#: what it can show is its answer. To 19 December 2026 such a step was asked for the verified evidence of an act, which no
+#: reading gives, so the clock told the time and the plan was said to have failed.
+IT_ANSWERED = "The registered operation answered in the form it declares."
+
+
 class StepStatus(Enum):
     PENDING = "pending"
     RUNNING = "running"
@@ -153,6 +159,11 @@ class TaskStep:
     observed_input_digests: dict[str, str] = field(default_factory=dict)
     bound_operation_digest: str = ""
     bound_transform_digest: str = ""
+    #: The words of the request this step is for, where its planner read them there.
+    asked: str = ""
+    #: The ability ran, and what was asked is still not known: it failed at it, ran out of time, or found nothing. A step
+    #: that was refused, or never reached its ability, has not come to nothing, and nothing is tried in its place.
+    came_to_nothing: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -188,6 +199,8 @@ class TaskStep:
                 "observed_input_digests": self.observed_input_digests,
                 "bound_operation_digest": self.bound_operation_digest,
                 "bound_transform_digest": self.bound_transform_digest,
+                "asked": self.asked,
+                "came_to_nothing": self.came_to_nothing,
             }
         )
         return payload
@@ -218,6 +231,8 @@ class TaskStep:
             observed_input_digests=dict(payload.get("observed_input_digests") or {}),
             bound_operation_digest=str(payload.get("bound_operation_digest") or ""),
             bound_transform_digest=str(payload.get("bound_transform_digest") or ""),
+            asked=str(payload.get("asked") or ""),
+            came_to_nothing=payload.get("came_to_nothing") is True,
             parallel_safe=payload.get("parallel_safe") is True,
             status=status,
             attempts=int(payload.get("attempts", 0) or 0),
@@ -376,6 +391,24 @@ def _matched_skills_from_context(context: dict[str, Any] | None) -> list[str]:
     if not isinstance(context, dict):
         return []
     return normalize_matched_skills(context.get("matched_skills"))
+
+
+def _came_to_nothing(result: Any) -> bool:
+    """Whether an ability that ran fell short of what was asked, by its own account.
+
+    What shows that it ran is the count of its attempts, which the capability engine writes only after it has used an ability.
+    A refusal by her Will or any other gate comes back without one. An ability can refuse as well, and says so with a status
+    of its own; only one that says plainly that it failed, or that it found nothing, is taken to have come to nothing."""
+    from core.runtime.skill_contract import SkillStatus
+    from core.skills.what_every_skill_gives_back import found_nothing
+
+    if not isinstance(result, Mapping) or "retries" not in result:
+        return False
+    if found_nothing(dict(result)):
+        return True
+    status = str(getattr(result.get("status"), "value", result.get("status")) or "").casefold()
+    return result.get("ok") is False and status in {"", "error", "failed", "failure", "timeout", SkillStatus.FAILED_RECOVERABLE,
+                                                    SkillStatus.FAILED_FATAL}
 
 
 def _not_planned(engine: Any, goal: str, plan_id: str, context: dict | None, why: str) -> TaskPlan:
@@ -1162,6 +1195,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
         try:
             await self._execute_plan(plan, on_progress)
+            plan = await self._by_another_way(plan, on_progress)
         except asyncio.CancelledError:
             plan.status = "interrupted"
             await self._persist_plan_state(plan)
@@ -1623,6 +1657,61 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         await self._persist_plan_state(plan)
 
     # ── Execution ─────────────────────────────────────────────────────────────
+
+    async def _by_another_way(self, plan: TaskPlan, on_progress: Callable | None) -> TaskPlan:
+        """``plan``, or the same goal done by others of her abilities where one of them came to nothing.
+
+        To 19 December 2026 a plan ended with the first ability that fell short, though another of hers fitted the same words:
+        with no internet, what her own library holds was not looked up there. Only a plan that reads is gone on with, so
+        nothing is done twice, and only where no step was refused. What was finished is kept. It ends by itself: each time
+        round, an ability is left out for good. Of all the ways tried, the one that came to most is told."""
+        best, tried, over = plan, [], {"deferred", "interrupted"}
+
+        def came_to(one: TaskPlan) -> tuple[int, int]:
+            done = one.succeeded_steps
+            return sum(not step.came_to_nothing for step in done), len(done)
+
+        while plan.status not in over and (short := [step for step in plan.steps if step.came_to_nothing]):
+            if (not plan._read_only_schedule or plan.is_shadow or plan.requires_approval
+                    or any(step.status == StepStatus.FAILED and not step.came_to_nothing for step in plan.steps)):
+                break
+            for step in short:
+                # A plan of one step is for all that was asked, whichever planner made it.
+                asked = step.asked or (plan.goal if len(plan.steps) == 1 else "")
+                tried.append({"asked": asked, "tool": step.tool, "why": step.error or step.result_summary or "it found nothing"})
+            if not all(one["asked"] for one in tried):
+                break
+            again = await asyncio.to_thread(self._build_worked_out_plan, plan.goal, plan.plan_id, plan.context,
+                                            [(one["asked"], one["tool"]) for one in tried])
+            if again is None or not again.steps:
+                break
+            kept: dict[str, TaskStep] = {}
+            before = {step.step_id: step for step in plan.succeeded_steps if not step.came_to_nothing}
+            for step in again.steps:
+                was = before.get(step.step_id)
+                if (was is not None and all(one in kept for one in step.depends_on)
+                        and (was.tool, was.args, was.result_bindings, was.depends_on, was.bound_operation_digest)
+                        == (step.tool, step.args, step.result_bindings, step.depends_on, step.bound_operation_digest)):
+                    kept[step.step_id] = was
+            again.steps = [kept.get(step.step_id, step) for step in again.steps]
+            again.trace_id, again.created_at = plan.trace_id, plan.created_at
+            again.token_id = self._capability_manager.generate_token([step.tool for step in again.steps]).token_id
+            self._record_coding_execution("record_execution_repair", step_description=short[0].asked or plan.goal,
+                                          reason=f"{short[0].tool} came to nothing: {tried[-1]['why']}"[:400],
+                                          new_args={"tools": [step.tool for step in again.steps]})
+            logger.info("TaskEngine: %s came to nothing; trying %s", ", ".join(step.tool for step in short),
+                        ", ".join(step.tool for step in again.steps if step.step_id not in kept))
+            plan = again
+            self._active_plans[plan.plan_id] = plan
+            await self._persist_plan_state(plan)
+            await self._execute_plan(plan, on_progress)
+            if plan.status in over or came_to(plan) > came_to(best):
+                best = plan
+        used = {step.tool for step in best.steps}
+        if others := [one for one in tried if one["tool"] not in used]:
+            best.context["came_to_nothing"] = others
+        self._active_plans[best.plan_id] = best
+        return best
 
     async def _execute_plan(
         self,
@@ -2118,6 +2207,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     steps_completed=len(plan.succeeded_steps),
                     steps_total=len(plan.steps),
                 )
+                step.came_to_nothing = step.read_only_at_dispatch is True and _came_to_nothing(raw_result)
                 verified = not requires_reconciliation and await self._verify_step(step, raw_result)
                 if verified and isinstance(raw_result, Mapping) and "computation_receipt" in raw_result:
                     verified = self._checked_computation_receipt(raw_result, resolved_args.get("problem"))
@@ -2244,6 +2334,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 return
             except TimeoutError:
                 step.error = f"timeout after {step_timeout}s"
+                step.came_to_nothing = step.read_only_at_dispatch is True
                 self._record_coding_execution(
                     "record_execution_step",
                     step_description=step.description,
@@ -2387,6 +2478,18 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             and admitted == (receipt.get("backend"), receipt.get("way"), receipt.get("inputs"))
         )
 
+    @staticmethod
+    def _answered(tool_name: str, result: Any) -> bool:
+        """Whether an ability says it succeeded and gave back what it declares it gives back."""
+        from core.container import ServiceContainer
+        from core.skills.what_each_gives import not_as_declared
+
+        if not isinstance(result, Mapping) or result.get("ok") is not True:
+            return False
+        capabilities = ServiceContainer.peek("capability_engine", default=None)
+        meta = capabilities.skills.get(capabilities.resolve_skill_name(tool_name)) if capabilities is not None else None
+        return not not_as_declared(tool_name, meta, dict(result))
+
     async def _verify_step(self, step: TaskStep, result: Any) -> bool:
         """Check the result against the execution evidence for this step."""
         if step.tool in self.NON_EXECUTING_TOOLS or not result or tool_requires_reconciliation(result):
@@ -2445,6 +2548,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         # Legacy content criteria still describe observations made by read-only steps.
         if effect_possible:
             return False
+        if step.success_criterion == IT_ANSWERED:
+            return step.read_only_at_dispatch is True and await asyncio.to_thread(self._answered, step.tool, result)
         result_str = str(result)[:1000]
         criterion = str(step.success_criterion or "").lower()
         if isinstance(result, Mapping):
@@ -2566,6 +2671,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         if plan.status != "succeeded":
             reason = lost_dependency or next((step.error for step in plan.steps if step.error), None)
             summary = f"{summary} {reason or f'The goal ended with status {plan.status}.'}"
+        if others := plan.context.get("came_to_nothing"):
+            summary = f"{summary} Tried and came to nothing: " + "; ".join(f"{one['tool']} ({str(one['why'])[:160]})" for one in others) + "."
         plan.final_result = summary
         succeeded = plan.status == "succeeded"
         return TaskResult(

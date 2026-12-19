@@ -30,8 +30,10 @@ logger = logging.getLogger("Aura.WhatEverySkillGivesBack")
 
 __all__ = [
     "THE_SHARED_RESULT",
+    "WRITTEN_BESIDE_IT",
     "TakesNothing",
     "check_a_result",
+    "found_nothing",
     "how_results_have_differed",
 ]
 
@@ -55,6 +57,11 @@ THE_SHARED_RESULT: dict[str, Any] = {
     "required": ["ok"],
     "additionalProperties": True,
 }
+
+#: What using a skill writes beside its answer (BaseSkill.safe_execute and the capability engine): the skill has not given
+#: these, so they are no part of whether it kept its word. To 19 December 2026 they were held against it, and her clock, which
+#: says it gives nothing more than it lists, was counted as breaking its word at every use.
+WRITTEN_BESIDE_IT = frozenset({"authority_closure", "duration_ms", "retries", "skill"})
 
 _DIFFERED: dict[str, dict[str, int]] = {}
 
@@ -106,10 +113,16 @@ def _differences(declared: Any, result: Any) -> list[str]:
         elif wanted == "array" and not isinstance(value, list):
             complaints.append(f"{name} was declared an array and is a {type(value).__name__}")
     if not declared.get("additionalProperties", True) and properties:
-        extra = sorted(set(result) - set(properties))
+        extra = sorted(set(result) - set(properties) - WRITTEN_BESIDE_IT)
         if extra:
             complaints.append(f"gave back fields it did not declare: {', '.join(extra)}")
     return complaints
+
+
+def found_nothing(result: Any) -> bool:
+    """Whether a skill that looks for something says it found none of it. It says so under ``found``: how many, or whether any.
+    It did what it was asked, and what was asked about is still not known."""
+    return isinstance(result, dict) and result.get("ok") is True and result.get("found", True) in (0, False)
 
 
 def how_results_have_differed() -> dict[str, dict[str, int]]:
