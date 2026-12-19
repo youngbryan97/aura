@@ -227,8 +227,12 @@ closed model, the environment selects any admitted outcome, and the ordinary
 policy verifier checks how the strategy fares under that choice. This verifies
 the policy against the supplied outcome inventory. The capture path also
 requires independent repeated readings of each outcome and holds the model
-open after a single contrary capture. Discovery of complete inventories in
-unfamiliar physical environments still needs evidence.
+open after a single contrary capture. Consecutive transitions can share
+an identical boundary capture. Repeated trials of the same transition still
+need disjoint capture pairs. The native worker test checks a two-step trace
+with shared boundaries and withholds a proof when a shared capture disagrees
+with its earlier reading. Discovery of complete inventories in unfamiliar
+physical environments still needs evidence.
 
 The [bounded acquisition tests](../tests/test_finite_state_abstraction.py)
 also exercise reset trials with variable outcomes and declared successor

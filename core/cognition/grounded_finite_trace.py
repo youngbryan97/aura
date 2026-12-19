@@ -159,19 +159,25 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
                      **({"next_measurement": next_measurement} if next_measurement else {})})
     scope = spec.starting_read.surface, spec.starting_read.epoch
     capture_sequences = {spec.starting_read.capture_sha256: spec.starting_read.sequence}
-    occurrences: dict[tuple[str, str, str], set[tuple[int, int]]] = defaultdict(set)
-    last_capture = -1
+    occurrences: dict[tuple[str, str, str], list[tuple[int, int]]] = defaultdict(list)
+    last_sequence = -1
     for number, trial in sorted(enumerate(spec.trials), key=lambda item: item[1].before.sequence):
         a, b = trial.before, trial.after
-        if (a.sequence < spec.starting_read.sequence or not last_capture < a.sequence < b.sequence
+        if (a.sequence < spec.starting_read.sequence or not last_sequence <= a.sequence < b.sequence
                 or (a.surface, a.epoch) != scope or (b.surface, b.epoch) != scope):
             gaps.append({"kind": "capture_scope_or_order", "trial": number})
             continue
-        last_capture = b.sequence
-        if any(capture_sequences.setdefault(sample.capture_sha256, sample.sequence) != sample.sequence
-               for sample in (a, b)):
+        if any(captures.get((*scope, sample.sequence), sample) != sample for sample in (a, b)):
+            gaps.append({"kind": "reconcile_capture", "trial": number})
+            continue
+        if a.capture_sha256 == b.capture_sha256 or any(
+            capture_sequences.get(sample.capture_sha256, sample.sequence) != sample.sequence
+            for sample in (a, b)
+        ):
             gaps.append({"kind": "repeated_capture", "trial": number})
             continue
+        last_sequence = b.sequence
+        capture_sequences.update((sample.capture_sha256, sample.sequence) for sample in (a, b))
         before, from_candidates = bound(a)
         after, to_candidates = bound(b)
         if before is None or after is None:
@@ -183,7 +189,7 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
                          **({"before_next_measurement": before_measurement} if before_measurement else {}),
                          **({"after_next_measurement": after_measurement} if after_measurement else {})})
             continue
-        occurrences[before, trial.action, after].add((a.sequence, b.sequence))
+        occurrences[before, trial.action, after].append((a.sequence, b.sequence))
     successors: dict[tuple[str, str], set[str]] = defaultdict(set)
     observations = []
     for before, action, after in occurrences:
@@ -205,11 +211,19 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
     for (before, action, after), samples in sorted(occurrences.items()):
         if (before, action) in inconsistent:
             continue
-        if len(samples) >= spec.repetitions:
+        # Neighboring transitions may share a boundary reading. An edge
+        # needs disjoint capture pairs to count as independently repeated.
+        last_used = -1
+        independent = 0
+        for first, last in samples:
+            if first > last_used:
+                independent += 1
+                last_used = last
+        if independent >= spec.repetitions:
             observations.append(TransitionObservation(before=before, action=action, after=after))
         else:
             gaps.append({"kind": "repeat_transition", "state": before, "action": action, "successor": after,
-                         "observations": len(samples)})
+                         "observations": independent})
 
     attempted_actions: dict[str, set[str]] = defaultdict(set)
     for name, action, _ in occurrences:
@@ -240,7 +254,9 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
     }
     model = None
     if start is not None:
-        contradictions = [gap for gap in gaps if gap["kind"] in {"reconcile_transition", "reconcile_controls", "reconcile_outcomes"}]
+        contradictions = [gap for gap in gaps if gap["kind"] in {
+            "reconcile_transition", "reconcile_controls", "reconcile_outcomes", "reconcile_capture",
+        }]
         contradiction = ContradictoryTraceRead(
             reason="contradictory_grounding", evidence={"gaps": contradictions},
         ) if contradictions else None

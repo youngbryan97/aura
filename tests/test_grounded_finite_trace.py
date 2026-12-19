@@ -71,6 +71,52 @@ async def test_grounded_trace_replays_the_same_native_outcome_proof_and_keeps_am
             assert stopped["next_observation"]["after_sample_axes"] == ["indicator"]
 
 
+@pytest.mark.asyncio
+async def test_grounding_reuses_a_shared_boundary_across_different_transitions():
+    anchors = _anchors()
+    anchors["aligned"] = StateAnchor(
+        measurements={"indicator": [40, 80]},
+        reading=StateObservation(observation="aligned", legal_actions=["finish"]),
+    )
+    captured = [_measurement(index, bounds) for index, bounds in enumerate(
+        [[4, 5], [45, 47], [230, 233], [3, 6], [51, 52], [238, 241]],
+    )]
+    trials = [
+        MeasuredTrial(before=captured[index], after=captured[index + 1], action=action)
+        for index, action in ((0, "step"), (1, "finish"), (3, "step"), (4, "finish"))
+    ]
+    spec = GroundedFiniteTrace(anchors=anchors, starting_read=captured[0], trials=trials)
+    result = await work_out_native_problem(json.dumps({
+        "schema": "aura.native_problem.v1", "backend": "grounded finite trace", "inputs": spec.model_dump(mode="json"),
+    }), within_s=8)
+    assert result is not None and result.complete
+    proof = result.receipt["worker_evidence"]
+    assert proof["model"]["world"]["states"]["ready"]["transitions"] == {"step": "aligned"}
+    assert proof["model"]["world"]["states"]["aligned"]["transitions"] == {"finish": "finished"}
+
+    # A different value at the exact same capture identity invalidates the sequence.
+    trials[1] = trials[1].model_copy(update={
+        "before": captured[1].model_copy(update={"measurements": {"indicator": [54, 56]}}),
+    })
+    conflicting = ground_finite_trace(spec.model_copy(update={"trials": trials}))
+    assert conflicting["status"] == "unresolved"
+    assert conflicting["next_observation"] == {"kind": "reconcile_capture", "trial": 1}
+    assert conflicting["model"]["contradictory_read"] == "contradictory_grounding"
+
+
+def test_grounding_requires_disjoint_pairs_when_the_same_edge_repeats():
+    anchors = {"ready": _anchors()["ready"]}
+    captured = [_measurement(index, [index, index]) for index in range(4)]
+    trials = [MeasuredTrial(before=a, after=b, action="step") for a, b in zip(captured, captured[1:], strict=False)]
+    spec = GroundedFiniteTrace(anchors=anchors, starting_read=captured[0], trials=trials)
+    overlapping = ground_finite_trace(spec.model_copy(update={"trials": trials[:2]}))
+    assert overlapping["status"] == "unresolved"
+    assert overlapping["next_observation"] == {
+        "kind": "repeat_transition", "state": "ready", "action": "step", "successor": "ready", "observations": 1,
+    }
+    assert ground_finite_trace(spec)["status"] == "proved"
+
+
 def test_grounded_model_distinguishes_assumed_from_independently_observed_legal_controls():
     readings = [_measurement(index, list(bounds)) for index, bounds in enumerate(
         [(0, 7), (3, 9), (240, 245), (0, 15), (232, 245)]
