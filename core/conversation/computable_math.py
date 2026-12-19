@@ -149,6 +149,12 @@ _WORD_OPERATORS: tuple[tuple[re.Pattern[str], str], ...] = (
 # Numbers with commas must have complete thousands groups. Decimal points
 # belong to the number only when followed by digits.
 _NUMBER = r"(?:(?:[0-9]{1,3}(?:,[0-9]{3})+(?![0-9])|[0-9]+)(?:\.[0-9]+)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?"
+_ARITHMETIC_LIST_HEAD = re.compile(
+    rf"(?:\b(?:what(?:'s|\s+is)\s+|(?:calculate|compute|find)\s+)?(?:the\s+)?"
+    rf"(?P<aggregate>sum|total|product)\s+of|\b(?P<verb>add|multiply))\s+(?=[+-]?{_NUMBER})",
+    re.IGNORECASE,
+)
+_SIGNED_LITERAL = re.compile(rf"[+-]?{_NUMBER}")
 _ARITHMETIC_MARKS = r"[+*/%()^-]"
 _ARITHMETIC_EXPRESSION_RE = re.compile(
     rf"(?<![\w./-])(?=(?:[+(\-]\s*)*(?:{_NUMBER}))"
@@ -227,7 +233,7 @@ def contains_arithmetic_notation(text: str) -> bool:
     """Detect a potential written term before reading the request's question clauses."""
     if len(text) > 4096:
         return False
-    return any(
+    return _ARITHMETIC_LIST_HEAD.search(_normalize_notation(text)) is not None or any(
         any(mark in match[0] for mark in "+-*/%")
         for match in _ARITHMETIC_EXPRESSION_RE.finditer(_arithmetic_notation(text))
     )
@@ -285,6 +291,19 @@ class _ArithmeticPattern:
 
 def complete_arithmetic_term(question: str) -> tuple[str, Fraction] | None:
     """Read the full requested term together with its exact rational value."""
+    if len(question) > 4096:
+        return None
+    text = _normalize_notation(question).strip()
+    if head := _ARITHMETIC_LIST_HEAD.match(text):
+        # A single operator distributes over an explicit list of literals.
+        # A unit, an unknown term or a condition leaves this reader open.
+        literals = re.split(r"(?:,\s+(?:and\s+)?|\s+and\s+)", text[head.end():].rstrip("?."), flags=re.IGNORECASE)
+        if 2 <= len(literals) <= 16 and all(_SIGNED_LITERAL.fullmatch(value) for value in literals):
+            operator = " * " if (head["aggregate"] or head["verb"]).lower() in {"product", "multiply"} else " + "
+            expression = operator.join(literals)
+            value = _exact_arithmetic(expression)
+            if value is not None:
+                return expression, value
     match = _ArithmeticPattern().search(question, entire_request=True)
     if match is None:
         return None

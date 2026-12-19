@@ -57,6 +57,22 @@ def test_shared_arithmetic_operator_applies_to_every_complete_coordinated_term(q
     assert tuple(str(value) for _, value in complete_arithmetic_terms(question)) == expected
 
 
+@pytest.mark.parametrize("question,expected", [
+    ("What is the sum of 1,024, -2, and 5.5?", ("1,024 + -2 + 5.5", "2055/2")),
+    ("Compute the product of 2.5 and -3 and 4.", ("2.5 * -3 * 4", "-30")),
+    ("Add 2 and 3", ("2 + 3", "5")),
+    ("What is the sum of 2 and 3 after fees?", None),
+    ("Calculate the total of 2 or 3.", None),
+    ("Someone said to multiply 2 and 3.", None),
+    ("Add 2 and 3 to my list.", None),
+])
+def test_aggregate_operator_binds_only_a_closed_list_of_literals(question, expected):
+    from core.conversation.computable_math import complete_arithmetic_term
+
+    result = complete_arithmetic_term(question)
+    assert (None if result is None else (result[0], str(result[1]))) == expected
+
+
 @pytest.mark.parametrize(
     "text",
     [

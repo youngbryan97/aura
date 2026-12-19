@@ -18648,6 +18648,8 @@ async def test_owner_receives_a_closed_fraction_without_generation(monkeypatch):
     ("What is 2400 * 37? What is 84 divided by 16?", "2400 * 37 = 88800.\n\n84 / 16 = 21/4."),
     ("For a workshop, what are 73 times 29 and 135 divided by 24? Give both exact results.",
      "73 * 29 = 2117.\n135 / 24 = 45/8."),
+    ("What is the sum of 1,024, -2, and 5.5? What is the product of 2.5 and -3 and 4?",
+     "1,024 + -2 + 5.5 = 2055/2.\n\n2.5 * -3 * 4 = -30."),
 ])
 async def test_owner_receives_multiple_closed_calculations_without_generation(monkeypatch, message, expected):
     from interface import server as server_module
