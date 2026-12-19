@@ -106,6 +106,20 @@ def test_a_step_takes_what_it_lacks_from_the_step_before_that_gives_it(monkeypat
     assert found.steps[1].takes == {"path": (0, "path")} and found.steps[1].after == (0,)
 
 
+def test_two_prior_results_leave_an_unnamed_input_open(monkeypatch):
+    first = "Find a page in the atlas"
+    second = "Find a page in the guide"
+    reader = "read the page"
+    planned(monkeypatch, ("finder", first), ("guide", second), ("reader", reader))
+    found = joined.steps_worked_out(
+        f"{first}, {second}, and {reader}.",
+        {**CATALOG, "guide": skill("guide", "Find a page in the guide.", Finder)},
+    )
+    assert found.steps == ()
+    assert "Which path" in found.still_open
+    assert first in found.still_open and second in found.still_open
+
+
 def test_what_is_left_open_is_said_and_nothing_is_run(monkeypatch):
     planned(monkeypatch, ("reader", "Read the page"))
     missing = joined.steps_worked_out("Read the page.", CATALOG)

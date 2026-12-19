@@ -181,9 +181,12 @@ def _filled(tool: str, registration: Any, words: str, before: Sequence[Given], c
                 continue
             givers = [place for place, step in enumerate(before) if step.tool in catalog and not {tool, step.tool} & set(local)
                       and name in _gives(step.tool, catalog[step.tool])]
-            giver = givers[-1] if givers else None
-            if giver is None:
+            if not givers:
                 raise _Open(f"{tool} needs {name.replace('_', ' ')}: {why}")
+            if len(givers) != 1:
+                choices = ", ".join(before[place].said for place in givers)
+                raise _Open(f"Which {name.replace('_', ' ')} should I use for {words}? It could come from: {choices}")
+            giver, = givers
             takes[name] = (giver, name)
     if not takes and any(one.reference for one in has):
         raise _Open(f"What does this refer to: {words}")
