@@ -410,15 +410,24 @@ class IdentityService:
                 action_type="UPDATE_BELIEF",
             ):
                 return "denied"
-            self.state.long_term_goals.append(goal)
-            # Keep only the top 5 goals for persistence; sort with a safe key so
-            # mixed/NaN priority values cannot raise or reorder unpredictably.
-            self.state.long_term_goals.sort(
+            previous = self.state.long_term_goals
+            if any(item is goal for item in previous):
+                return "duplicate"
+            retained = sorted(
+                [*previous, goal],
                 key=lambda x: self._safe_priority(x.get("priority", 0)) if isinstance(x, dict) else 0.0,
                 reverse=True,
-            )
-            self.state.long_term_goals = self.state.long_term_goals[:5]
-            return "saved" if self.save() else "persist_failed"
+            )[:5]
+            if not any(item is goal for item in retained):
+                return "retention_limit"
+            self.state.long_term_goals = retained
+            if not self.save():
+                self.state.long_term_goals = previous
+                return "persist_failed"
+            for item in previous:
+                if isinstance(item, dict) and item.get("durable") is True and not any(kept is item for kept in retained):
+                    item["durable"] = False
+            return "saved"
 
     def get_recent_insights(self, count: int = 5) -> List[str]:
         """Fetch the most recent inner insights."""

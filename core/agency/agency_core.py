@@ -1540,6 +1540,12 @@ class AgencyCore:
         """
         if not isinstance(goal, dict):
             return False
+        goal_id = goal.get("id")
+        for retained in self.state.pending_goals:
+            if retained is goal:
+                return True
+            if goal_id is not None and retained.get("id") == goal_id:
+                return False
         if len(self.state.pending_goals) >= _MAX_PENDING_GOALS:
             return False
         if not self._approve_agency_state_mutation(
@@ -2114,7 +2120,7 @@ class AgencyCore:
             priority = (priority + alignment_score) / 2
 
         new_goal = {
-            "id": f"goal_{int(now)}",
+            "id": f"goal_{uuid.uuid4().hex}",
             "text": goal_text,
             "created_at": now,
             "status": "incubating",

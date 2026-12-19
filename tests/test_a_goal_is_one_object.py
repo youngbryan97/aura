@@ -16,6 +16,7 @@ indistinguishable from one that approved.
 from __future__ import annotations
 
 import asyncio
+from threading import RLock
 from types import SimpleNamespace
 
 import pytest
@@ -97,6 +98,38 @@ def test_a_refused_durable_write_is_not_reported_as_durable():
     core.add_goal(goal)
 
     assert goal["durable"] is False
+
+
+def test_retention_and_failed_writes_do_not_claim_a_goal_was_saved(monkeypatch):
+    from core.brain.identity import IdentityService, IdentityState
+
+    identity = IdentityService.__new__(IdentityService)
+    identity._lock = RLock()
+    oldest = [{"id": str(i), "text": f"Goal {i}", "priority": 0.8, "durable": True} for i in range(5)]
+    identity.state = IdentityState(long_term_goals=oldest)
+    outcomes = iter((False, True))
+    writes = []
+
+    def save():
+        writes.append(tuple(item["id"] for item in identity.state.long_term_goals))
+        return next(outcomes)
+
+    monkeypatch.setattr(identity, "save", save)
+    monkeypatch.setattr(identity, "_approve_identity_write", lambda **kwargs: True)
+    ServiceContainer.register_instance("identity_service", identity, required=False)
+    agency = _core()
+    low_priority = {"id": "low", "text": "Lower priority", "priority": 0.1}
+    unavailable = {"id": "unavailable", "text": "Save will fail", "priority": 0.9}
+    retained = {"id": "retained", "text": "Save will succeed", "priority": 0.9}
+
+    assert agency.add_goal(low_priority) and not low_priority["durable"]
+    assert agency.add_goal(unavailable) and not unavailable["durable"]
+    assert identity.state.long_term_goals is oldest and oldest[-1]["durable"]
+    assert agency.add_goal(retained) and retained["durable"]
+    assert identity.state.long_term_goals == [retained, *oldest[:-1]]
+    assert not oldest[-1]["durable"]
+    assert agency.add_goal(retained) and not agency.add_goal(retained.copy())
+    assert [row[0] for row in writes] == ["unavailable", "retained"]
 
 
 def test_the_working_set_ceiling_is_named_and_enforced():
