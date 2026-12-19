@@ -11079,8 +11079,28 @@ needs her 27B free (her app down, or her app's own influence trials).
     Also mended: before her encoder is in, a question of one or two words was never checked against what an engine sent,
     and "the theremin" was answered with a page about the health of a PC.
     Open: "Look up Gustav Holst" and "Search for the Voynich manuscript" are read by her grammar as something other than
-    an act, so those two get no plan. A question left in the words of somebody not named ("who painted it and when he died") needs the first
-    answer before the second can be asked, and no step yet takes a name out of what a page says. Not seen live.
+    an act, so those two get no plan. A question about somebody not named ("who painted it and when he died") needs the first
+    answer before the second can be asked, which the next entry takes up. Not seen live.
+  - 19 December, mid-morning. A question about somebody not yet named now waits for the name: "look up who painted Guernica
+    and tell me when he died" looks up who painted it, takes the name its pages agree on, and looks up when Pablo Picasso
+    died. Each person a page names is put where the question asks ("Pablo Picasso painted Guernica"), and her reader of
+    entailment says whether that follows from the sentence (`core/search/who_it_was.py`). A name is used only where two pages
+    bear it out and nobody else has as many. The answer opens with the question as it was put, so a wrong name can be seen.
+    Where the pages settle on nobody, the question goes to another of her abilities, and if none settles it she says so.
+    On 27 questions recorded earlier it gave 20 right names, 1 wrong one and no name for 6, in about 2 seconds each. On 20
+    two-question requests written with their answers before any was run, the right person was settled for 15 and the answer
+    to the second question was in what came back for 11. Main planned none of 20 such requests.
+    Two names were wrong. "She" in "who wrote Gone with the Wind, and how did she die" was read as the Wind, now mended. "Who
+    discovered radium? Look up where she was born" went to Pierre Curie, and is open: nothing yet weighs "she" against whom
+    the pages name. Of three questions with more than one right name, one was left unsaid and two were given one of them.
+    Holding a name back wherever a second person also has two pages would have stopped none of the wrong names, and cost 3
+    right ones of the 27, so it is not done.
+    What her library finds is now quoted as a search of the web is, where its whole record was printed.
+    No better: the check that turns away an engine's decoys would have turned away 27 of the 34 sets from her library that
+    held the answer, so her library is not put through it.
+    Open: "Things Fall Apart" is a sentence to her grammar, so the question after it is not taken apart; "Search" at the
+    start of a request can be read as a thing. Of the 60 requests for her own abilities she plans
+    10 rightly and none wrongly, as before. Not seen live.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act

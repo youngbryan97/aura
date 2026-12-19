@@ -63,6 +63,8 @@ class Given:
     arguments: dict[str, Any]
     takes: dict[str, tuple[int, str]] = field(default_factory=dict)
     after: tuple[int, ...] = ()
+    #: The words a thing taken is put in, at {}: "when {} died".
+    put_in: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,14 +88,33 @@ def _the_parts(said: str) -> list[tuple[str, int, tuple[int, ...]]] | None:
     clauses = operation_clauses(said)
     if clauses is not None and clauses.denied:
         return None
+    parts: list[tuple[str, int, tuple[int, ...]]] = []
     if clauses is not None and len(clauses.parts) > 1:
-        parts, start = [], 0
+        start = 0
         for index, words in enumerate(clauses.parts):
             start = said.index(words, start)
             parts.append((words, start, clauses.dependencies(index)))
             start += len(words)
-        return parts
-    return [(words, at, ()) for words, at in what_is_asked(said)]
+    else:
+        parts = [(words, at, ()) for words, at in what_is_asked(said)]
+    return _with_joined_questions_apart(parts)
+
+
+def _with_joined_questions_apart(parts: Sequence[tuple[str, int, tuple[int, ...]]]) -> list[tuple[str, int, tuple[int, ...]]]:
+    """``parts``, with each question joined to another under one act as a part of its own."""
+    from core.language.questions_in_full import joined_questions
+
+    apart: list[tuple[str, int, tuple[int, ...]]] = []
+    now_at: list[list[int]] = []
+    for words, at, after in parts:
+        waits = tuple(sorted(place for part in after for place in now_at[part]))
+        begins, now = 0, []
+        for stop, start in [*joined_questions(words), (len(words), len(words))]:
+            now.append(len(apart))
+            apart.append((words[begins:stop], at + begins, waits))
+            begins = start
+        now_at.append(now)
+    return apart
 
 
 @lru_cache(maxsize=256)
@@ -202,6 +223,39 @@ def _filled(tool: str, registration: Any, words: str, before: Sequence[Given], c
     return Given(tool, words, given, takes)
 
 
+def _asked_about_them(step: Given, before: Sequence[Given], giver: int, whom: Sequence[tuple[int, int, bool]],
+                      registration: Any) -> Given:
+    """``step``, which asks about whoever the question before it was after ("when he died"), to be given who that was once it
+    is known. ``whom`` is where its words say so. Raises ``_Open`` where the step before was not asked who."""
+    from core.agency.task_result_bindings import WHO_IT_WAS
+    from core.cognition.invoking_herself import form_of
+    from core.cognition.what_each_input_is import _argument_metadata
+    from core.language.questions_in_full import the_question_in
+    from core.runtime.argument_types import InquiryContent
+    from core.search.who_it_was import put_as_said
+
+    def its_question(given: Given, info: Any) -> str | None:
+        fields = dict(getattr(form_of(info), "model_fields", None) or {})
+        return next((name for name, one in fields.items() if name in given.arguments
+                     and any(isinstance(rule, InquiryContent) for rule in _argument_metadata(one))), None)
+
+    name = its_question(step, registration)
+    asks = str(step.arguments[name]) if name is not None else ""
+    # By itself: a full stop after it can change what her grammar makes of it.
+    alone = the_question_in(asks)
+    first = its_question(before[giver], registration) if before[giver].tool == step.tool else None
+    asked = str(before[giver].arguments[first]) if first is not None else ""
+    if (name is None or alone is None or asks[slice(*alone[:2])] != asks or put_as_said(asked) is None
+            or step.said.count(asks) != 1 or "{" in step.said or "}" in step.said):
+        raise _Open(f"Who does this ask about: {step.said}")
+    begins = step.said.index(asks)
+    words = step.said[:begins + len(asks)]
+    for start, stop, whose in reversed(whom):
+        words = words[:start] + ("{}'s" if whose else "{}") + words[stop:]
+    return Given(step.tool, step.said, {key: value for key, value in step.arguments.items() if key != name},
+                 {**step.takes, name: (giver, f"{WHO_IT_WAS}{asked}")}, step.after, put_in={name: words[begins:]})
+
+
 def steps_worked_out(said: str, catalog: Mapping[str, Any], *, solver: str = "", local: Collection[str] = (),
                      without: Collection[tuple[str, str]] = ()) -> WorkedOut | None:
     """The steps ``said`` takes of the abilities in ``catalog``, with what each is given. ``solver`` is the tool a formal
@@ -222,7 +276,7 @@ def _worked_out(said: str, spoken: str, catalog: Mapping[str, Any], solver: str,
     from core.cognition.operation_requests import read_operations
     from core.cognition.what_each_input_is import share_held_observations
     from core.cognition.working_out_how import worked_out
-    from core.language.questions_in_full import in_full, points_back
+    from core.language.questions_in_full import in_full, points_back, whoever_it_was
 
     parts = _the_parts(said)
     if not parts:
@@ -246,8 +300,12 @@ def _worked_out(said: str, spoken: str, catalog: Mapping[str, Any], solver: str,
         sure = [one for one in planned if one.sure]
         # What a question still points back to. "It" can stand for nothing ("what time it is"), so as a question's subject it is
         # put in full only where nothing is sure of the question as it stands.
-        back = [[may_be_nothing for start, _stop, may_be_nothing in points_back(said) if at <= start < end] if not known else []
-                for (_words, at, _after), end, known in zip(parts, ends, settled, strict=True)]
+        somebody = whoever_it_was(said)
+        whom = [[(start - at, stop - at, whose) for start, stop, whose in somebody if place and at <= start < end]
+                for place, ((_words, at, _after), end) in enumerate(zip(parts, ends, strict=True))]
+        back = [[may_be_nothing for start, _stop, may_be_nothing in points_back(said)
+                 if at <= start < end and start - at not in {begins for begins, _ends, _whose in theirs}] if not known else []
+                for (_words, at, _after), end, known, theirs in zip(parts, ends, settled, whom, strict=True)]
         unread = [(at, end) for (_words, at, _after), end, words_back in zip(parts, ends, back, strict=True)
                   if any(words_back) and not any(at <= one.at < end for one in sure)]
         if unread and (fuller := in_full(said, stands_for_something_in=unread)) != said:
@@ -268,16 +326,21 @@ def _worked_out(said: str, spoken: str, catalog: Mapping[str, Any], solver: str,
                     mine.append(Given(reading.name, words, reading.arguments))
                 else:
                     # A question put in full asks more of what the part before was about, so it goes first to what that went to.
-                    on = words not in spoken
+                    on = words not in spoken or bool(whom[place])
                     taken = set() if on else {step.tool for step in steps}
                     again = bool(came_to_nothing[place])
                     for tool in [steps[before].tool for before in of_part[place - 1]] if on and place else ():
                         if tool in catalog and tool not in came_to_nothing[place] and not mine:
                             with suppress(_Open):
                                 mine.append(_filled(tool, catalog[tool], words, steps, catalog, local))
+                    if whom[place]:
+                        givers = of_part[place - 1]
+                        mine = [_asked_about_them(one, steps, givers[-1], whom[place], catalog[one.tool]) for one in mine if givers]
+                        if not mine:
+                            raise _Open(f"Who does this ask about: {words}")
                     # And the part before goes to what that question calls for, where it calls for nothing itself.
                     after_it = parts[place + 1:place + 2]
-                    further = ends[place + 1] if after_it and after_it[0][0] not in spoken else end
+                    further = ends[place + 1] if after_it and (after_it[0][0] not in spoken or whom[place + 1]) else end
                     for one in () if mine or again else sure:
                         if at <= one.at < end and one.way not in taken:
                             mine.append(_filled(one.way, catalog[one.way], words, [*steps, *mine], catalog, local))
@@ -299,13 +362,13 @@ def _worked_out(said: str, spoken: str, catalog: Mapping[str, Any], solver: str,
                 of_part.append([])
                 for step in mine:
                     # What is already being done is not done twice: the same look at the screen answers what is on it.
-                    same = next((index for index, one in enumerate(steps) if (one.tool, one.arguments, one.takes) == (
-                        step.tool, step.arguments, step.takes)), len(steps))
+                    same = next((index for index, one in enumerate(steps) if (one.tool, one.arguments, one.takes, one.put_in) == (
+                        step.tool, step.arguments, step.takes, step.put_in)), len(steps))
                     of_part[-1].append(same)
                     if same < len(steps):
                         continue
                     needs = waits | {giver for giver, _name in step.takes.values()}
-                    steps.append(Given(step.tool, step.said, step.arguments, step.takes, tuple(sorted(needs))))
+                    steps.append(Given(step.tool, step.said, step.arguments, step.takes, tuple(sorted(needs)), put_in=step.put_in))
         except _Open as why:
             logger.info("worked out %d of the steps of what was asked; one is still open", len(steps))
             return WorkedOut(still_open=str(why))

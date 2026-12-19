@@ -46,6 +46,7 @@ class LocalReferenceSearchSkill(BaseSkill):
         "properties": {
             "success": {"type": "boolean"},
             "results": {"type": "array"},
+            "summary": {"type": "string"},
             "message": {"type": "string"},
         },
         "required": ["success", "results"],
@@ -135,9 +136,13 @@ class LocalReferenceSearchSkill(BaseSkill):
                 "message": f"No local corpus match for: {params.query!r}",
                 "provenance": "local_corpus",
             }
+        from core.search.research_pipeline import quoted_for
+
         return {
             "success": True,
             "results": [hit.source_result() for hit in hits],
+            # What the entries say that answers it, as a search of the web gives.
+            "summary": quoted_for(params.query, [(f"{hit.source}:{hit.doc_id}", hit.snippet) for hit in hits]),
             "count": len(hits),
             "provenance": "local_corpus",
         }

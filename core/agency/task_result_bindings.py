@@ -50,10 +50,18 @@ def observed_file_text(result: Any) -> ObservedFileText:
 class ResultBinding:
     source_step: str
     output: str
+    #: The words the output is put in, at {}: "when {} died". The output by itself where empty.
+    put_in: str = ""
 
     def __post_init__(self) -> None:
         if not all(isinstance(value, str) and value for value in (self.source_step, self.output)):
             raise ValueError("a result binding needs a step and a declared output")
+        if self.put_in and "{}" not in self.put_in:
+            raise ValueError("the words an output is put in need a place for it")
+
+    def said_with(self, value: Any) -> Any:
+        """``value`` as the input is to have it."""
+        return self.put_in.replace("{}", str(value)) if self.put_in else value
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,8 +140,30 @@ class TheOneCalled:
         return texts.pop()
 
 
+#: What a search that was asked who gives a later step: the one name its pages agree on. What it was asked follows.
+WHO_IT_WAS = "who_it_was:"
+
+
+@dataclass(frozen=True, slots=True)
+class WhoItWas:
+    asked: str
+
+    def __call__(self, result: Any) -> str:
+        from core.search.who_it_was import who_the_pages_say
+
+        return who_the_pages_say(self.asked, result)
+
+
 def named_port(name: str) -> ResultPort:
+    if name.startswith(WHO_IT_WAS):
+        return ResultPort(NamedText, WhoItWas(name.removeprefix(WHO_IT_WAS)), contract_version=f"named:{name}")
     return ResultPort(NamedText, TheOneCalled(name), contract_version=f"named:{name}")
+
+
+def port_among(ports: Mapping[str, ResultPort], name: str) -> ResultPort | None:
+    """The port called ``name`` of those a local executor declares. One that gives what its sources say can also be asked who
+    they say it was."""
+    return named_port(name) if name.startswith(WHO_IT_WAS) and "source_text" in ports else ports.get(name)
 
 
 def unique_result_binding(
@@ -159,7 +189,8 @@ def output_digest(
     *, arguments: Mapping[str, Any], inputs: Mapping[str, ResultBinding], parents: Mapping[str, str],
     outputs: Mapping[str, Any], ports: Mapping[str, str],
 ) -> str:
-    bindings = {key: (binding.source_step, binding.output) for key, binding in inputs.items()}
+    bindings = {key: (binding.source_step, binding.output, *([binding.put_in] if binding.put_in else []))
+                for key, binding in inputs.items()}
     return _digest(("aura.task_output.v3", plan_id, step_id, tool, attempt, arguments, bindings, parents, outputs, ports))
 
 

@@ -31,6 +31,7 @@ from core.agency.task_result_bindings import (
     named_port,
     observed_file_text,
     output_digest,
+    port_among,
     search_source_text,
 )
 from core.config import config
@@ -1945,7 +1946,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         def declared_port(owner: TaskStep, field: str, binding: ResultBinding) -> tuple[TaskStep, ResultPort]:
             source = steps.get(binding.source_step) if binding.source_step in owner.depends_on else None
             producer = registry.get(source.tool) if source is not None else None
-            port = (getattr(producer, "result_ports", {}).get(binding.output) if producer is not None or source is None
+            port = (port_among(getattr(producer, "result_ports", {}), binding.output) if producer is not None or source is None
                     else named_port(binding.output))
             # Only a step admitted under its operation's contract can take one, since that is what holds it to reading.
             accepts = (getattr(registry[owner.tool], "result_input_types", {}) if owner.tool in registry
@@ -1991,7 +1992,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             ):
                 continue
             check_output(source, port, field, binding.output)
-            resolved[field] = port.restore(source.observed_outputs[binding.output])
+            resolved[field] = binding.said_with(port.restore(source.observed_outputs[binding.output]))
             if input_digests is not None:
                 input_digests[field] = source.observed_output_digest
         return resolved
@@ -2055,8 +2056,9 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         }
         if not uses:
             return
-        ports = (getattr(self._tool_registry[step.tool], "result_ports", {}) if step.tool in self._tool_registry
-                 else {key: named_port(key) for key in uses})
+        declared = getattr(self._tool_registry[step.tool], "result_ports", {}) if step.tool in self._tool_registry else None
+        ports = {key: port for key in uses
+                 if (port := named_port(key) if declared is None else port_among(declared, key)) is not None}
         values, contracts = {}, {}
         first_failure = None
         for key in sorted(uses):
@@ -2191,6 +2193,9 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 says = raw_result.get("text") if step.success_criterion == IT_ANSWERED and isinstance(raw_result, Mapping) else None
                 if isinstance(says, str) and says.strip():
                     step.result_summary = self._compact_tool_result(f"{summary}: {says}" if isinstance(summary, str) and summary else says)
+                # The question as it was put, so that what she found in the step before can be seen, and seen to be wrong.
+                if put := [str(resolved_args[field]) for field, one in step.result_bindings.items() if one.put_in]:
+                    step.result_summary = self._compact_tool_result(f"{'; '.join(put)}: {step.result_summary}")
                 if isinstance(raw_result, Mapping) and raw_result.get("simulated") is True:
                     step.status = StepStatus.SKIPPED
                     step.verified = False
@@ -2222,9 +2227,12 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                             encoded_receipt = json.dumps(raw_result, ensure_ascii=False, allow_nan=False).encode()
                             if len(encoded_receipt) <= self.MAX_BOUND_RESULT_BYTES:
                                 step.raw_result = raw_result
-                        self._capture_bound_outputs(step, plan, raw_result)
+                        # Off her event loop: who a search was after is read from its pages by her grammar and her reader.
+                        await asyncio.to_thread(self._capture_bound_outputs, step, plan, raw_result)
                     except (KeyError, TypeError, ValueError) as exc:
                         step.error = f"The step verified, but its required output could not be retained: {exc}"
+                        # A reading without what the next step needs of it came to nothing, and another of hers may have it.
+                        step.came_to_nothing = step.read_only_at_dispatch is True
                         break
                     step.status = StepStatus.SUCCEEDED
                     step.verified = True
@@ -2963,6 +2971,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             return {"ok": False, "error": "Knowledge graph unavailable"}
 
         _web_search.effect_scope = "read_only"
+        # What an earlier step found can be what is looked up next.
+        _web_search.result_input_types = _local_reference_search.result_input_types = {"query": NamedText}
         _web_search.result_ports = {"source_text": ResultPort(AttributedSourceText, search_source_text)}
         _local_reference_search.effect_scope = "read_only"
         _local_reference_search.result_ports = {"source_text": ResultPort(AttributedSourceText, local_corpus_source_text)}

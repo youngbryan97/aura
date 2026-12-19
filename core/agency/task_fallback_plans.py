@@ -797,7 +797,8 @@ class _BuildsAPlanWithoutTheModel:
             steps.append(TaskStep(
                 f"{plan_id}_s{index}", step.said, step.tool, arguments, _what_it_has_to_come_to(scope),
                 depends_on=[f"{plan_id}_s{before}" for before in step.after], bound_operation_digest=digest,
-                result_bindings={name: ResultBinding(f"{plan_id}_s{giver}", given) for name, (giver, given) in step.takes.items()},
+                result_bindings={name: ResultBinding(f"{plan_id}_s{giver}", given, step.put_in.get(name, ""))
+                                 for name, (giver, given) in step.takes.items()},
                 asked=step.said,
             ))
         return TaskPlan(plan_id, goal, steps, "", context=admitted)

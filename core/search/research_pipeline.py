@@ -214,6 +214,8 @@ def _normalize_query(text: str) -> str:
 
 #: The passages an answer is quoted from: as many as are kept as evidence.
 _CHUNKS_QUOTED = 5
+#: How many sentences of them are quoted.
+_SENTENCES_QUOTED = 3
 
 
 def _tokenize(text: str) -> list[str]:
@@ -222,6 +224,26 @@ def _tokenize(text: str) -> list[str]:
         for token in re.findall(r"[a-z0-9]+", str(text or "").lower())
         if len(token) >= 3 and token not in _STOP_WORDS
     ]
+
+
+def sentences_read_in(readings: Iterable[tuple[str, str]], *, longest: int = 200, shortest: int = 35) -> dict[str, str]:
+    """Each sentence of ``readings``, each (the page it is from, its text), once, with the first page that says it."""
+    said: dict[str, str] = {}
+    for page, text in readings:
+        for sentence in re.split(r"(?<=[.!?])\s+", text):
+            clean = _normalize_text(sentence, limit=longest)
+            if len(clean) >= shortest:
+                said.setdefault(clean, page)
+    return said
+
+
+def quoted_for(asked: str, readings: Iterable[tuple[str, str]]) -> str:
+    """What ``readings`` say that answers ``asked``: the three sentences nearest to it that other pages bear out. Empty where
+    none holds a word of it."""
+    said = sentences_read_in(readings)
+    sentences = list(said)
+    order = borne_out(asked, [(page, sentence) for sentence, page in said.items()], _tokenize)
+    return " ".join(sentences[place] for place in order[:_SENTENCES_QUOTED])
 
 
 def _domain(url: str) -> str:
@@ -1516,22 +1538,18 @@ class ResearchSearchPipeline:
         query: str,
         chunks: list[dict[str, Any]],
     ) -> tuple[str, list[str]]:
-        said: dict[str, str] = {}
         standing: dict[str, float] = {}
         for item in chunks[:_CHUNKS_QUOTED]:
             page = str(item.get("url") or "")
             standing[page] = max(standing.get(page, 0.0), float(item.get("score", 0.0) or 0.0))
-            for sentence in re.split(r"(?<=[.!?])\s+", item["text"]):
-                clean = _normalize_text(sentence, limit=200)
-                if len(clean) >= 35:
-                    said.setdefault(clean, page)
+        said = sentences_read_in((str(item.get("url") or ""), item["text"]) for item in chunks[:_CHUNKS_QUOTED])
         sentences_read = list(said)
         order = borne_out(query, [(page, sentence) for sentence, page in said.items()], _tokenize, standing)
         if query_requires_source_reading(query):  # one page was asked for: all it says counts, and before any other page
             rank = {place: at for at, place in enumerate(order)}
             order = sorted(range(len(sentences_read)), key=lambda place: (
                 -standing[said[sentences_read[place]]], rank.get(place, len(rank) + place)))
-        best_sentences = [sentences_read[place] for place in order[:3]]
+        best_sentences = [sentences_read[place] for place in order[:_SENTENCES_QUOTED]]
 
         # Where no sentence holds a word of the question, what the pages open with.
         if not best_sentences:

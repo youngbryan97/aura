@@ -16,7 +16,8 @@ from __future__ import annotations
 from collections.abc import Collection, Sequence
 from typing import Any
 
-__all__ = ["hangs_as_a_question", "in_full", "opens_by_asking", "points_back", "the_question_in", "what_follows"]
+__all__ = ["hangs_as_a_question", "in_full", "joined_questions", "opens_by_asking", "points_back", "the_question_in", "what_follows",
+           "whoever_it_was"]
 
 #: The grammar's tags for the words a question opens with.
 _ASKING_WORDS = frozenset({"WP", "WP$", "WDT", "WRB"})
@@ -79,9 +80,10 @@ def _what_it_stands_for(word: Any, question: Any) -> tuple[int, int, bool] | Non
         return None
     thing, = here
     # Who did it is named there too, though not told: "who painted it and when he died". "Who was she" names one person.
-    does = next((above for above in thing.ancestors if above.pos_ in ("VERB", "AUX")), None)
-    if does is not None and does.lemma_ != "be" and any(one.tag_ == "WP" and one.dep_ in _NAMED_IN for one in does.children):
-        return None
+    # A title can hold an act of its own below that one: "who wrote Gone with the Wind".
+    for does in (above for above in thing.ancestors if above.pos_ in ("VERB", "AUX") and above.lemma_ != "be"):
+        if any(one.tag_ == "WP" and one.dep_ in _NAMED_IN for one in does.children):
+            return None
     joined = any(one.dep_ == "conj" for one in thing.children)
     many = joined or "Plur" in thing.morph.get("Number")
     several = "Plur" in word.morph.get("Number")
@@ -91,7 +93,48 @@ def _what_it_stands_for(word: Any, question: Any) -> tuple[int, int, bool] | Non
     inside = [one for one in thing.subtree if one.i < starts]
     while inside[-1].dep_ in ("cc", "punct"):
         inside.pop()
+    # What is only asked there is not named: "search for who invented it, then look up where he lived".
+    if any(opens_by_asking(one) for one in inside):
+        return None
     return inside[0].idx, inside[-1].idx + len(inside[-1].text), many
+
+
+def _asks_who(word: Any) -> bool:
+    """Whether ``word`` asks for somebody not named there. "Who was the architect of it" names them, though not by name."""
+    does = next((above for above in word.ancestors if above.pos_ in ("VERB", "AUX")), None)
+    return word.tag_ == "WP" and word.lemma_.casefold() in ("who", "whom") and does is not None and does.lemma_ != "be"
+
+
+def whoever_it_was(said: str) -> list[tuple[int, int, bool]]:
+    """Where a question in ``said`` has a word for whoever the question before it asks after, and whether the word says
+    whose: "he", in "who painted Guernica and when he died"."""
+    from core.language.english_grammar import parse
+
+    read = parse(str(said or ""))
+    if read is None:
+        return []
+    return [(word.idx, word.idx + len(word.text), word.tag_ == "PRP$") for word, question in _pointing_back(read)
+            if "Neut" not in word.morph.get("Gender") and _what_it_stands_for(word, question) is None
+            and any(_asks_who(one) for one in read[:question.left_edge.i])]
+
+
+def joined_questions(said: str) -> list[tuple[int, int]]:
+    """Where a question handed on by an act ends and another joined to it begins: "find out who painted it and when he died"
+    asks two things."""
+    from core.language.english_grammar import parse
+
+    read = parse(str(said or ""))
+    found = []
+    for word in read if read is not None else ():
+        # By the "and" before it: without a full stop after it her grammar hangs the second question on the act.
+        start = word.left_edge.i
+        if (word.pos_ in ("VERB", "AUX") and opens_by_asking(word.left_edge) and start and read[start - 1].pos_ == "CCONJ"
+                and any(one.pos_ in ("VERB", "AUX") and hangs_as_a_question(one) for one in read[:start])):
+            before = start - 1
+            while before > 0 and read[before].pos_ in ("CCONJ", "PUNCT"):
+                before -= 1
+            found.append((read[before].idx + len(read[before].text), read[start].idx))
+    return found
 
 
 def the_question_in(said: str) -> tuple[int, int, bool] | None:
@@ -104,7 +147,8 @@ def the_question_in(said: str) -> tuple[int, int, bool] | None:
         opens_by_asking(word.left_edge) and word.dep_ == "ROOT" or hangs_as_a_question(word))]
     if len(asks) != 1:
         return None
-    inside = list(asks[0].subtree)
+    # In order: what a preposition left at the end goes with stands first ("which country he came from").
+    inside = sorted(asks[0].subtree, key=lambda word: word.i)
     while inside[-1].is_punct or inside[-1].is_space:
         inside.pop()
     ours = any({"1", "2"} & set(word.morph.get("Person")) for word in inside if word.pos_ == "PRON")

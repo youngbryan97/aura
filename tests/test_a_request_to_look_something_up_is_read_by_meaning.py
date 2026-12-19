@@ -153,7 +153,7 @@ def test_each_thing_the_request_names_is_searched_for_itself():
 
 
 @pytest.mark.asyncio
-async def test_looking_something_up_comes_on_top_of_the_time_her_answer_needs(monkeypatch):
+async def test_looking_something_up_comes_on_top_of_the_time_her_answer_needs(monkeypatch, her_encoder):
     """LIVE 17 November 2026, typed into her window: four searches and their pages left 59.8 s of a turn whose answer
     needs 60 s held for it, so her model was never asked and a smaller model's line went to the person."""
     from core.conversation import what_the_world_says
