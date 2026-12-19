@@ -57,10 +57,14 @@ def _sentences(description: str) -> list[str]:
 class Meanings:
     """The meanings of the capabilities, as vectors, and the requests each has served."""
 
-    def __init__(self, embed: Callable[[list[str]], np.ndarray], store: Path | None = None,
-                 embed_query: Callable[[str], np.ndarray] | None = None) -> None:
+    def __init__(
+        self, embed: Callable[[list[str]], np.ndarray], store: Path | None = None,
+        embed_query: Callable[[str], np.ndarray] | None = None, *,
+        read_core_vectors: Callable[[tuple[str, ...], Callable[[], list[np.ndarray]]], list[np.ndarray]] | None = None,
+    ) -> None:
         self._embed = embed
         self._embed_query = embed_query
+        self._read_core_vectors = read_core_vectors
         self._store = store
         self._vectors: dict[str, np.ndarray] = {}
         self._lock = checked_lock("capability_by_meaning.meanings")
@@ -94,6 +98,20 @@ class Meanings:
 
     def warm(self, skills: Mapping[str, Any]) -> int:
         """Embed every meaning of ``skills`` now, so the first request read by meaning does not wait on it; how many."""
+        if self._read_core_vectors is not None:
+            authored = tuple(sorted({
+                text
+                for skill in skills.values()
+                if getattr(skill, "source_kind", "") == "core" and getattr(skill, "source_sha256", "")
+                for text in _sentences(getattr(skill, "description", ""))
+            }))
+            if authored:
+                def measure() -> list[np.ndarray]:
+                    return [row for group in batched(authored, 12) for row in self._vector(list(group))]
+
+                vectors = self._read_core_vectors(authored, measure)
+                with self._lock:
+                    self._vectors.update(zip(authored, vectors, strict=True))
         texts = [text for said in self.meanings_of(skills).values() for text in said]
         for group in batched(dict.fromkeys(texts), 12):
             self._vector(list(group))

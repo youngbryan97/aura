@@ -353,6 +353,13 @@ to the actual items. Scope changes and additional conditions remain open.
 The owner ingress tests exercise two inventories and the separate
 language-generation path. Open-world scientific inference remains open.
 
+On the same signed launch, foreground dependency warmup took 202.37 seconds.
+Reading the capability catalogue accounted for 130.02 seconds. The boot
+reader can now reuse vectors for core capability descriptions when the
+encoder identity and source text match. Learned request examples and runtime
+skill descriptions still encode in process. The cache tests exercise fresh
+readers, changed encoder identities, and separation from learned material.
+
 ## Operational autonomy
 
 Evaluate observed work through the ordinary control paths. Keep permission,

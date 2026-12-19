@@ -49,7 +49,17 @@ def _the_meanings() -> Meanings | None:
                 raise RuntimeError("capability request encoder is unavailable")
             return np.asarray(vector, dtype=np.float32)
 
-        _SHARED["it"] = Meanings(embed, state_root() / "capability_meanings.json", embed_query)
+        def previously_measured(texts, measure):
+            from core.memory.static_meaning_cache import measure_static_evidence
+
+            vectors, publish = measure_static_evidence(texts, engine, measure, cache_kind="core_capabilities")
+            if publish is not None:
+                publish()
+            return vectors
+
+        _SHARED["it"] = Meanings(
+            embed, state_root() / "capability_meanings.json", embed_query, read_core_vectors=previously_measured,
+        )
     except Exception as why:  # noqa: BLE001 - no embedding model here: no reading by meaning, the words still route
         logger.info("no embedding model to read requests by meaning: %s", why)
         return None

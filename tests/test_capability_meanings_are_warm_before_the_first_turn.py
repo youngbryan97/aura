@@ -65,6 +65,54 @@ def test_capability_warmup_releases_the_encoder_between_bounded_cohorts():
     assert len(submissions) == 3
 
 
+def test_boot_reuses_authored_vectors_but_not_learned_or_runtime_text(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    from core.brain import requests_by_meaning
+    from core.container import ServiceContainer
+    from core.memory import embedding_runtime, static_meaning_cache
+    from core.runtime import state_ownership
+
+    calls = []
+
+    class Encoder:
+        VECTOR_DIM = 2
+
+        def static_embedding_space(self):
+            return {"model": "example", "revision": "one"}
+
+        def embed_batch_by_meaning(self, texts):
+            calls.append(list(texts))
+            return np.tile([1, 0], (len(texts), 1))
+
+    core = "Reads records about the working environment."
+    learned = "A privately recorded request for those records."
+    dynamic = "A runtime skill description from this session."
+    skills = {
+        "reader": SimpleNamespace(description=core, source_kind="core", source_sha256="source-digest"),
+        "runtime": SimpleNamespace(description=dynamic, source_kind="runtime", source_sha256="runtime-digest"),
+    }
+    (tmp_path / "capability_meanings.json").write_text(json.dumps({"reader": [learned]}))
+    monkeypatch.setattr(requests_by_meaning, "_SHARED", {})
+    monkeypatch.setattr(embedding_runtime, "shared_embedding_runtime_snapshot", lambda: {"engine_live": True})
+    monkeypatch.setattr(embedding_runtime, "acquire_shared_embedding_engine", lambda _owner: Encoder())
+    monkeypatch.setattr(state_ownership, "state_root", lambda: tmp_path)
+    monkeypatch.setattr(static_meaning_cache, "config", SimpleNamespace(paths=SimpleNamespace(data_dir=tmp_path)))
+    monkeypatch.setattr(ServiceContainer, "get", staticmethod(lambda *_args, **_kwargs: SimpleNamespace(skills=skills)))
+
+    assert requests_by_meaning.prewarm_capability_meanings()["embedded"] == 3
+    assert calls == [[core], [learned, dynamic]]
+    record = json.loads((tmp_path / "core-capability-vectors-v1.json").read_text())
+    assert len(record["rows"]) == 1
+    assert not (tmp_path / "evidence-anchor-vectors-v1.json").exists()
+
+    calls.clear()
+    requests_by_meaning._SHARED.clear()
+    assert requests_by_meaning.prewarm_capability_meanings()["embedded"] == 3
+    assert calls == [[learned, dynamic]]
+
+
 def test_capability_ranking_cannot_use_hashed_fallback_vectors(monkeypatch, tmp_path):
     from core.brain import requests_by_meaning
     from core.memory import embedding_runtime
