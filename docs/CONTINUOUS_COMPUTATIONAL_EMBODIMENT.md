@@ -241,7 +241,12 @@ transition took a different branch. A missing outcome leaves an
 observation gap when the budget ends. When two observed routes take the
 same number of steps, acquisition prefers the route with fewer outcome
 branches. The acquired trace goes through the ordinary verifier. These
-trials use supplied simulators with identifiable states.
+trials use supplied simulators with identifiable states. Public-history
+acquisition also accepts a caller-owned stepwise reset and observation
+instrument. It reconciles the reset and each intermediate observation before
+the next action is attempted. The same native simulator path uses this
+interface. An injected changed screen at either stage leaves the acquired
+model unresolved and withholds the remaining actions.
 
 The [window grounding checks](../tests/test_grounded_finite_trace.py) also
 measure the position of an accessible control relative to another visible
@@ -294,8 +299,18 @@ conversation clause remains open. The terminal [claim check](../core/conversatio
 withholds explicit prose promises of execution and false claims about a
 system-wide floating-point ceiling. Any accepted work still comes through
 its operation's actual admission and delivery path. These checks use
-isolated owner ingress. Open-world scientific inference and current
-signed-app behavior need their own evidence.
+isolated owner ingress. The [signed delivery receipt](evidence/F25_SIGNED_NATIVE_SCIENTIFIC_MODEL_2026-12-18.json)
+then captured the thermal model in 0.552 seconds, the integer demonstration
+in 0.481 seconds, and the factorial output bound in 0.273 seconds. All three
+used no model generation and survived durable delivery. Browser checks used
+the actual thermal reply with the renderer served by the signed app. The
+mixed workshop reply took 61.138 seconds and returned the native bound and
+the packaging guidance, but a draft sentence overstated the effect of
+choosing which rolls to use. The specialist input projection now replaces
+the answered span at the language-worker boundary while retaining the user's
+separate premises. The new projection has isolated regression coverage.
+Open-world scientific inference and live verification of that later change
+remain open.
 
 ## Operational autonomy
 

@@ -72,6 +72,21 @@ class PublicTraceRead:
     rejected_action: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class PublicObservation:
+    reading: StateObservation
+    action_hints: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class PublicHistoryInstrument:
+    """Caller-owned reset, one observed trial, and an optional control read."""
+
+    reset: Callable[[], PublicObservation]
+    attempt: Callable[[str], tuple[bool, PublicObservation]]
+    read_controls: Callable[[], PublicObservation] | None = None
+
+
 class TraceReadStopped(ValueError):
     """The instrument could not obtain the expected reading."""
 
@@ -366,24 +381,62 @@ def explore_finite_snapshot(spec: FiniteTraceAcquisitionSpec) -> dict[str, Any]:
 
 
 def acquire_public_history(
-    read: Callable[[tuple[str, ...]], tuple[StateObservation, ...] | PublicTraceRead],
+    read: Callable[[tuple[str, ...]], tuple[StateObservation, ...] | PublicTraceRead] | None = None,
     *, observation_budget: int, transition_budget: int, history_depth: int, stop_at_success: bool = False,
     read_controls: Callable[[tuple[str, ...]], PublicTraceRead] | None = None,
+    instrument: PublicHistoryInstrument | None = None,
 ) -> dict[str, Any]:
     """Construct states from observable action histories within a reset episode.
 
     A separate read can supply newly observed control candidates at a typed
-    inventory gap. Its suggestions have to survive actual action trials.
+    inventory gap. A stepwise instrument verifies each retained prefix before
+    it sends the next action. The older batch input validates complete visits.
     """
+    if (read is None) == (instrument is None) or (read_controls is not None and instrument is not None):
+        raise ValueError("Acquisition needs exactly one observation interface.")
     histories: dict[tuple[str, ...], StateObservation] = {}
 
     def name(path: tuple[str, ...]) -> str:
         return canonical_request_hash(path)
 
+    def reconcile(path: tuple[str, ...], reading: StateObservation) -> None:
+        previous = histories.get(path)
+        merged = _merge_state_readings(previous, reading)
+        if merged is None:
+            assert previous is not None
+            raise TraceReadStopped("public_reading_changed", {
+                "actions": path, "earlier": previous.model_dump(mode="json"), "later": reading.model_dump(mode="json"),
+            })
+        histories[path] = merged
+
+    def guarded_read(steps: tuple[str, ...], *, controls: bool) -> PublicTraceRead:
+        assert instrument is not None
+        sample = instrument.reset()
+        reconcile((), sample.reading)
+        readings = [sample.reading]
+        for index, action in enumerate(steps):
+            accepted, sample = instrument.attempt(action)
+            if type(accepted) is not bool:
+                raise TraceReadStopped("unconfirmed_action_trial", {"actions": steps[:index], "action": action})
+            reached = steps[:index + int(accepted)]
+            reconcile(reached, sample.reading)
+            if not accepted:
+                return PublicTraceRead(tuple(readings), sample.action_hints, action)
+            readings.append(sample.reading)
+        if controls and instrument.read_controls is not None:
+            sample = instrument.read_controls()
+            reconcile(steps, sample.reading)
+            readings[-1] = sample.reading
+        return PublicTraceRead(tuple(readings), sample.action_hints)
+
     def visit(steps: tuple[str, ...], *, controls: bool = False) -> TraceVisit:
-        observed = read_controls(steps) if controls and read_controls is not None else read(steps)
-        if not isinstance(observed, PublicTraceRead):
-            observed = PublicTraceRead(observed)
+        if instrument is not None:
+            observed = guarded_read(steps, controls=controls)
+        else:
+            assert read is not None
+            observed = read_controls(steps) if controls and read_controls is not None else read(steps)
+            if not isinstance(observed, PublicTraceRead):
+                observed = PublicTraceRead(observed)
         readings = observed.readings
         completed = len(readings) - 1
         rejected = observed.rejected_action
@@ -392,16 +445,9 @@ def acquire_public_history(
             or (rejected is not None and 0 <= completed < len(steps) and steps[completed] == rejected)
         ):
             raise TraceReadStopped("incomplete_public_history", {"actions": steps, "readings": len(readings)})
-        for depth, reading in enumerate(readings):
-            path = steps[:depth]
-            previous = histories.get(path)
-            merged = _merge_state_readings(previous, reading)
-            if merged is None:
-                assert previous is not None
-                raise TraceReadStopped("public_reading_changed", {
-                    "actions": path, "earlier": previous.model_dump(mode="json"), "later": reading.model_dump(mode="json"),
-                })
-            histories[path] = merged
+        if instrument is None:
+            for depth, reading in enumerate(readings):
+                reconcile(steps[:depth], reading)
         reached = steps[:completed]
         state = name(reached)
         rejection = ActionRejectionObservation(state=state, action=rejected) if rejected is not None else None
@@ -410,10 +456,11 @@ def acquire_public_history(
             for i, action in enumerate(reached)
         ), rejection, tuple(sorted(set(observed.action_hints))))
 
+    can_read_controls = read_controls is not None or (instrument is not None and instrument.read_controls is not None)
     result = acquire_finite_trace(name(()), visit, observation_budget=observation_budget,
                                   transition_budget=transition_budget, history_depth=history_depth,
                                   stop_at_success=stop_at_success,
-                                  discover_controls=partial(visit, controls=True) if read_controls is not None else None)
+                                  discover_controls=partial(visit, controls=True) if can_read_controls else None)
     body = {key: value for key, value in result.items() if key != "receipt_sha256"}
     body.update(state_representation="public_action_history", history_depth=history_depth,
                 histories={name(path): list(path) for path in histories})
@@ -423,27 +470,31 @@ def acquire_public_history(
 def _explore_public_snapshot(
     spec: FiniteTraceAcquisitionSpec, states: dict[str, FiniteStateObservation],
 ) -> dict[str, Any]:
-    def read(steps: tuple[str, ...], *, controls: bool = False) -> PublicTraceRead:
-        state = spec.world.start
-        seen = []
-        rejected = None
-        for step in (*steps, None):
-            row = states[state]
-            seen.append(StateObservation(observation=row.observation, owner=row.owner, terminal=row.terminal,
-                                         legal_actions=sorted(row.transitions) if spec.reveal_action_inventories else None))
-            if step is None:
-                break
-            if (following := row.transitions.get(step)) is None:
-                rejected = step
-                break
-            state = following
+    state = spec.world.start
+
+    def observe(*, controls: bool = False) -> PublicObservation:
+        row = states[state]
+        inventory = sorted(row.transitions) if spec.reveal_action_inventories else None
+        reading = StateObservation(observation=row.observation, owner=row.owner, terminal=row.terminal, legal_actions=inventory)
         hints = tuple(sorted(row.transitions)) if not spec.reveal_action_inventories and (
             controls or not spec.separate_control_reads
         ) else ()
-        return PublicTraceRead(tuple(seen), hints, rejected)
+        return PublicObservation(reading, hints)
 
+    def reset() -> PublicObservation:
+        nonlocal state
+        state = spec.world.start
+        return observe()
+
+    def attempt(action: str) -> tuple[bool, PublicObservation]:
+        nonlocal state
+        following = states[state].transitions.get(action)
+        if following is not None:
+            state = following
+        return following is not None, observe()
+
+    instrument = PublicHistoryInstrument(reset, attempt, partial(observe, controls=True) if spec.separate_control_reads else None)
     assert spec.history_depth is not None
-    return acquire_public_history(read, observation_budget=spec.observation_budget,
+    return acquire_public_history(instrument=instrument, observation_budget=spec.observation_budget,
                                   transition_budget=spec.transition_budget, history_depth=spec.history_depth,
-                                  stop_at_success=spec.stop_at_success,
-                                  read_controls=partial(read, controls=True) if spec.separate_control_reads else None)
+                                  stop_at_success=spec.stop_at_success)

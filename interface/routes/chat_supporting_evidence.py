@@ -326,9 +326,11 @@ async def record_computational_support(request: str, *, allow_named: bool = True
                     proof = None
                 if proof is not None:
                     source, finding, scope, digest, premises = proof
+                    start = request.find(source)
+                    span = (start, start + len(source)) if start >= 0 and request.count(source) == 1 else None
                     record_supporting_reply_evidence(
                         request, producer="quantity bounds", source=source, observed=finding,
-                        scope=scope,
+                        scope=scope, source_span=span,
                         evidence_roots=(digest,), completes_clause=True, premises=premises,
                     )
             if _MARKED_MATH.search(request):

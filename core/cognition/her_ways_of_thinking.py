@@ -71,14 +71,14 @@ from core.cognition.integer_list_function import IntegerListFunction
 from core.cognition.invoking_herself import Concern, a_way_she_can
 from core.cognition.lattice_paths import LatticePathSpec
 from core.cognition.lattice_tiles import LatticeTilesSpec
-from core.cognition.numeric_scale import NumericScale
+from core.cognition.numeric_scale import NumericScale, read_numeric_scale_request
 from core.cognition.observed_dynamics import MotionInvestigation
 from core.cognition.plot_integer_function import IntegerFunctionPlot
 from core.cognition.ranked_threshold_game import RankedThresholdGame
 from core.cognition.stochastic_choice_acquisition import StochasticChoiceWorld
 from core.cognition.strict_comparisons import StrictComparisonProblem
 from core.cognition.symbolic_strategy import SymbolicStrategyInput, SymbolicStrategyTransfer
-from core.cognition.thermal_equilibration import ThermalEquilibration
+from core.cognition.thermal_equilibration import ThermalEquilibration, read_thermal_request
 from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
 
 __all__ = ["Advised", "Form", "the_calculation_asked"]
@@ -359,6 +359,7 @@ async def _put_to(engine: str, form: type[BaseModel], concern: Concern) -> Worke
 
 
 _NATIVE_FORMS: dict[str, tuple[str, type[BaseModel]]] = {}
+_NATIVE_SURFACES: dict[str, Callable[[str], dict[str, Any] | None]] = {}
 
 
 def native_problem_form(backend: str) -> tuple[str, type[BaseModel]] | None:
@@ -366,8 +367,19 @@ def native_problem_form(backend: str) -> tuple[str, type[BaseModel]] | None:
     return _NATIVE_FORMS.get(backend)
 
 
-def _exact_way(engine: str, form: type[BaseModel], name: str, purpose: str) -> Callable:
+def native_surface_readings(said: str) -> tuple[tuple[str, dict[str, Any]], ...]:
+    """Only a registered specialist may bind its own complete public input."""
+    return tuple((backend, inputs) for backend, reader in _NATIVE_SURFACES.items()
+                 if (inputs := reader(said)) is not None)
+
+
+def _exact_way(
+    engine: str, form: type[BaseModel], name: str, purpose: str, *,
+    read_surface: Callable[[str], dict[str, Any] | None] | None = None,
+) -> Callable:
     _NATIVE_FORMS[engine] = name, form
+    if read_surface is not None:
+        _NATIVE_SURFACES[engine] = read_surface
     return a_way_she_can(name, purpose, exact_input=True, input_form=form, backend=engine,
                          available=lambda concern: _problem(engine, form, concern) is not None)
 
@@ -658,13 +670,15 @@ async def integer_function_plot(concern: Concern) -> Worked | DeferredWork | Non
 
 
 @_exact_way("thermal equilibration", ThermalEquilibration, "checking a thermal relaxation model",
-            "cross-checks a closed form against exact heat exchange and plots the temperature gap closing")
+            "cross-checks a closed form against exact heat exchange and plots the temperature gap closing",
+            read_surface=read_thermal_request)
 async def thermal_equilibration(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("thermal equilibration", ThermalEquilibration, concern)
 
 
 @_exact_way("numeric scale", NumericScale, "checking the reach of exact arithmetic",
-            "demonstrates exact large integers and checks whether factorial output fits the calculation budget")
+            "demonstrates exact large integers and checks whether factorial output fits the calculation budget",
+            read_surface=read_numeric_scale_request)
 async def numeric_scale(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("numeric scale", NumericScale, concern)
 

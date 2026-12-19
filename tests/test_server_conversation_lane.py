@@ -20107,7 +20107,10 @@ async def test_speculative_inventory_stays_conditional_alongside_practical_quest
         assert "pack" not in receipt["observation"].casefold()
         evidence = fenced_specialist_findings(message)
         projected = the_question_after_specialist_inputs(message, message, evidence)
-        assert projected == message
+        assert projected.startswith("Suppose I have four ropes, each between 6 and 10 metres.")
+        assert projected.endswith("How should we pack the leftovers?")
+        assert "can I be sure" not in projected
+        assert "In that scenario, with 2 of the original 4 left" in projected
         assert "conditional on the assumed inventory" in evidence
         assert the_question_after_specialist_inputs(message, projected, evidence) == projected
         assert the_question_after_specialist_inputs(message, message, "") == message
@@ -20199,6 +20202,15 @@ async def test_mixed_inventory_draft_does_not_retry_an_already_checked_question(
         )
         assert reply is not None
         assert len(calls) == 1
+        # The cognitive engine receives the original turn for evidence custody.
+        # The projection belongs to the later language-worker boundary.
+        from core.conversation.supporting_evidence import fenced_specialist_findings, the_question_after_specialist_inputs
+
+        projected = the_question_after_specialist_inputs(prompt, calls[0], fenced_specialist_findings(prompt))
+        assert "can I be sure" not in projected
+        assert "How should I package the remaining rolls" in projected
+        assert "each between 6 and 10 metres" in projected
+        assert "isn't guaranteed to be at least 15 metres" in projected
         final, packet = source_findings_for_delivery(prompt, reply)
         assert not packet and "12 to 20 metres" in final and advice in final
         assert trace.get("completion_retry_count", 0) == 0
@@ -20368,3 +20380,14 @@ async def test_unbacked_action_prose_cannot_escape_when_the_other_claim_reader_i
     assert settled == good + " I can outline the assumptions if you want."
     fictional = "I will send the message tonight."
     assert await _what_her_record_leaves("Write a monologue for the witness.", fictional) == fictional
+
+
+def test_native_surface_admission_never_uses_order_to_choose_between_specialists(monkeypatch):
+    from core.cognition import her_ways_of_thinking
+    from core.cognition.native_problem import read_native_request
+
+    said = "Model thermal equilibrium."
+    readings = her_ways_of_thinking.native_surface_readings(said)
+    assert readings == (("thermal equilibration", {"framing": "thermal_equilibration"}),)
+    monkeypatch.setitem(her_ways_of_thinking._NATIVE_SURFACES, "numeric scale", lambda _: {"operation": "backend_scale"})
+    assert read_native_request(said) is None

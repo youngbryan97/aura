@@ -32,13 +32,15 @@ def directed_equation_input(equation: tuple[str, str]) -> str:
 
 def read_native_request(said: str) -> str | None:
     """Route a complete natural request to one checked pure specialist."""
-    from core.cognition.numeric_scale import read_numeric_scale_request
-    from core.cognition.thermal_equilibration import read_thermal_request
+    from core.cognition.her_ways_of_thinking import native_surface_readings
 
-    for backend, reader in (("numeric scale", read_numeric_scale_request), ("thermal equilibration", read_thermal_request)):
-        if (inputs := reader(said)) is not None:
-            return json.dumps({"schema": "aura.native_problem.v1", "backend": backend, "inputs": inputs})
-    return None
+    # A bit of ordinary punctuation or phrasing must never break a tie
+    # between two distinct specialists by their registration order.
+    candidates = native_surface_readings(said)
+    if len(candidates) != 1:
+        return None
+    (backend, inputs), = candidates
+    return json.dumps({"schema": "aura.native_problem.v1", "backend": backend, "inputs": inputs})
 
 
 async def work_out_directed_equation(

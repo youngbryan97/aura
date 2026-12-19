@@ -2653,3 +2653,42 @@ def test_acquisition_discovers_a_longer_stable_route_before_requiring_conditiona
     assert result["status"] == "proved"
     assert routes == [(), ("ask",), ("ask",), ("retry",), ("retry", "proceed"), ("retry", "proceed", "poll")]
     assert result["model"]["world"]["states"]["waiting"]["transitions"] == {"poll": "done"}
+
+
+@pytest.mark.parametrize("drift", ["reset", "intermediate", "none"])
+def test_a_stepwise_history_instrument_withholds_actions_after_public_state_changes(drift):
+    from core.cognition.finite_trace_acquisition import PublicHistoryInstrument, PublicObservation, acquire_public_history
+    from core.cognition.finite_trace_model import StateObservation
+
+    def sample(label, actions=None, terminal=None):
+        return PublicObservation(StateObservation(observation=label, legal_actions=actions, terminal=terminal))
+
+    episode = 0
+    calls = []
+
+    def reset():
+        nonlocal episode
+        episode += 1
+        return sample("unfamiliar warning" if drift == "reset" and episode > 1 else "main view", ["open"])
+
+    def attempt(action):
+        calls.append((episode, action))
+        if action == "open":
+            return True, sample("locked" if drift == "intermediate" and episode > 2 else "workspace", ["check"])
+        assert action == "check"
+        return True, sample("verified outcome", terminal=1)
+
+    result = acquire_public_history(
+        instrument=PublicHistoryInstrument(reset, attempt),
+        observation_budget=6, transition_budget=6, history_depth=2,
+    )
+    if drift == "none":
+        assert result["status"] == "proved"
+        assert calls == [(2, "open"), (3, "open"), (3, "check")]
+        assert result["model"]["abstraction"]["outcomes"]
+    else:
+        assert result["status"] == "unresolved"
+        assert result["termination"] == "public_reading_changed"
+        assert result["model"]["contradictory_read"] == "public_reading_changed"
+        assert result["stopped_read"]["actions"] == (() if drift == "reset" else ("open",))
+        assert calls == ([] if drift == "reset" else [(2, "open"), (3, "open")])

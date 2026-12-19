@@ -1,0 +1,83 @@
+{
+  "schema": "aura.signed_model_delivery.v1",
+  "revision": "c0bdecb49125fad7765146ee4520daa890875d5b",
+  "launch_mode": "signed_app",
+  "revision_verified": true,
+  "source_current": true,
+  "certification_ready": false,
+  "integrity_blockers": [
+    "integrity:Encrypted memory vault is unavailable."
+  ],
+  "checks": [
+    {
+      "case": "thermal-model",
+      "request": "Honestly. I want to see you model heat death",
+      "http": 200,
+      "status": "native_problem_checked",
+      "seconds": 0.552,
+      "response": "Heat death illustration yielded an equilibrium temperature of 300 K. I used two isolated reservoirs starting at 400 K and 200 K, with constant heat capacities of 1 and 1 J/K. Each step retains 1/2 of the temperature difference. After 8 steps, the gap is 25/32 K. The model conserves thermal energy. As the temperatures equalize, that energy becomes less available to drive a heat engine. \n\n\\[|\\Delta T_k| = 200\\left(1/2\\right)^k\\ \\mathrm{K}\\]\n\nThis illustrates one mechanism behind heat death. The steps have no conversion to years. The model leaves out cosmic expansion, gravity, stars, black holes, and horizons. [Thermodynamic reference](https://openstax.org/books/university-physics-volume-2/pages/4-6-entropy) \u00b7 [Cosmological context](https://arxiv.org/abs/astro-ph/9701131)\n\n```aura-plot\n{\"title\":\"Heat death illustration\",\"caption\":\"Exact model samples plotted as decimal coordinates. The horizontal axis counts model steps.\",\"basis\":\"computed\",\"axes\":[\"Model step\",\"Temperature (K)\"],\"interactive\":true,\"series\":[{\"label\":\"Reservoir A\",\"mode\":\"line\",\"points\":[[0,400.0],[1,350.0],[2,325.0],[3,312.5],[4,306.25],[5,303.125],[6,301.5625],[7,300.78125],[8,300.390625]]},{\"label\":\"Reservoir B\",\"mode\":\"line\",\"points\":[[0,200.0],[1,250.0],[2,275.0],[3,287.5],[4,293.75],[5,296.875],[6,298.4375],[7,299.21875],[8,299.609375]]}]}\n```",
+      "notice": null,
+      "native_computation": true,
+      "complete": true,
+      "delivery_http": 200,
+      "delivery_state": "completed",
+      "delivery_replay": true,
+      "chart": true,
+      "response_authority_kind": "verified_action_receipt_serialization"
+    },
+    {
+      "case": "exact-integer-reach",
+      "request": "Whats the largest number you can enumerate",
+      "http": 200,
+      "status": "native_problem_checked",
+      "seconds": 0.481,
+      "response": "Checking the exact arithmetic backend yielded an exact 513-digit example. The backend evaluated $10^{512}+1$ and confirmed the difference from $10^{512}$ is exactly 1. There is no largest integer in mathematics. An exact symbolic expression, its expanded digits, and a list of all positions up to it have different costs. This worker caps expanded decimal output at 4,300 digits. The size of a double-precision float does not set that limit.",
+      "notice": null,
+      "native_computation": true,
+      "complete": true,
+      "delivery_http": 200,
+      "delivery_state": "completed",
+      "delivery_replay": true,
+      "chart": false,
+      "response_authority_kind": "verified_action_receipt_serialization"
+    },
+    {
+      "case": "factorial-budget",
+      "request": "Compute (10^308)!",
+      "http": 200,
+      "status": "native_problem_unresolved",
+      "seconds": 0.273,
+      "response": "Checking $(10^{308})!$ yielded a proof that the expanded output exceeds the worker's budget. It has at least $10^{310}$ decimal digits, derived from the final half of the factorial's factors. The worker allows 4,300 decimal digits. I computed the bound without expanding the factorial.",
+      "notice": null,
+      "native_computation": true,
+      "complete": false,
+      "delivery_http": 200,
+      "delivery_state": "completed",
+      "delivery_replay": true,
+      "chart": false,
+      "response_authority_kind": "verified_action_receipt_serialization"
+    },
+    {
+      "case": "mixed-workshop",
+      "request": "In the workshop I have four rolls of ribbon, each between 6 and 10 metres long. If I use two of them, can I be sure at least 15 metres will remain? How should I package the remaining rolls for the next shift?",
+      "http": 200,
+      "status": "cognitive_engine",
+      "seconds": 61.138,
+      "response": "With 2 of the original 4 left, the total would be 12 to 20 metres. The total isn't guaranteed to be at least 15 metres.\n\nLet me work through this.\n\n**Can you be sure at least 15 m remain?**\n\nNo \u2014 not in the worst case, but yes if you choose which two to use.\n- Worst case: every roll is exactly 6 m. Total = 24 m. Use any two (12 m) \u2192 **12 m remain**. That's below 15, so you can't *guarantee* it without knowing the actual lengths.\n- Best case: every roll is exactly 10 m. Total = 40 m. Use any two (20 m) \u2192 **20 m remain**.\n\nThe key is *which* two you take. If you set aside the two shortest rolls, the remaining pair is at least as long as the average of any two, which for four values in [6, 10] gives a minimum remainder of:\n- Sort them so a \u2264 b \u2264 c \u2264 d.\n- Use the two shortest (a, b). The remainder is c + d \u2265 6 + 6 = **12 m** in absolute worst case.\n\nSo even with the best choice, you can't guarantee 15 m unless you actually measure first. **If you know each roll is at least 7.5 m**, then the two longest sum to \u2265 15 m and you're safe. Otherwise, measure before committing.\n\n**Packaging for the next shift:**\n\n- Wrap each remaining roll in a clear sleeve or bubble-wrap so it doesn't snag on other tools.\n- Label with measured length (not just \"ribbon\") and colour/width if relevant.\n- Coil loosely \u2014 tight coils crease the ribbon and make it harder to feed through a dispenser or cutting jig next shift.\n- If you have two rolls left, store them in separate compartments of the bin so they don't tangle; if three or four remain (you only used one), group by colour and keep widths separated.\n- Put the heaviest/fullest roll at the bottom of the storage box so it doesn't crush the thinner ones.\n\nThat should keep things tidy and avoid a tangle mess when the next person picks them up.",
+      "notice": null,
+      "native_computation": false,
+      "complete": true,
+      "delivery_http": 200,
+      "delivery_state": "completed",
+      "delivery_replay": true,
+      "chart": false,
+      "response_authority_kind": ""
+    }
+  ],
+  "browser_render_checks": [
+    "Chromium",
+    "WebKit"
+  ],
+  "browser_check_scope": "The signed app served the renderer. The browser used the actual delivered reply as a rendering fixture.",
+  "final_proof_readiness": false
+}

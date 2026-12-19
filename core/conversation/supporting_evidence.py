@@ -384,13 +384,11 @@ def the_question_after_specialist_inputs(request: str, message: str, delivered_e
             if item.get("input_consumed_by_specialist") is True:
                 consumed.setdefault(item["source_sha256"], []).append(result)
             if kind == _RECEIPT_KIND and item.get("clause_completed_by_specialist") is True:
-                # Keep the user's scenario with the remaining question.
-                # The result and its assumptions already travel as evidence.
-                if item.get("premises_sha256"):
-                    continue
+                # The exact span can be replaced without removing the user's
+                # separately supplied premises or touching the next question.
                 if span := item.get("source_span"):
                     bound_clauses.setdefault(tuple(span), []).append(result)
-                else:
+                elif not item.get("premises_sha256"):
                     answered.setdefault(item["source_sha256"], []).append(result)
     if source_hashes and source_hashes <= carried_sources and message.count(request) == 1:
         return message.replace(request, source_question, 1)
