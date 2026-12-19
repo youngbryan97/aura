@@ -800,7 +800,9 @@ def imagined_once(spark: Name | None = None) -> Any:
             doing = {}
         ideas = imagine(holding.held, imagined, random.Random(), spark=spark, room=_room(), doing=doing)
         if not keep(imagined):
-            return CameOf(put_down=True, what="the ideas could not be retained", seconds=time.monotonic() - began)
+            # Nothing outside stopped it, so it came to nothing and is learned from as that. Kept as put down it taught her
+            # nothing, and LIVE 17 and 18 December 2026 she chose it 56 times.
+            return CameOf(got=0.0, what="the ideas could not be retained", seconds=time.monotonic() - began)
     bore_out = sum(h > c for _, h, c in ideas)
     unread = f"; not read: {', '.join(sorted(holding.unread))}" if holding.unread else ""
     return CameOf(got=bore_out / len(ideas) if ideas else 0.0,
@@ -988,7 +990,7 @@ def tried_once(idea_id: str, budget_s: float) -> Any:
         }
         imagined.trials.append(trial)
         if not keep(imagined):
-            return CameOf(put_down=True, what="the prediction could not be retained", seconds=time.monotonic() - began)
+            return CameOf(got=0.0, what="the prediction could not be retained", seconds=time.monotonic() - began)
     try:
         came = try_it.run(kept, times, budget_s, random.Random())
     except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, RuntimeError) as why:
@@ -999,14 +1001,14 @@ def tried_once(idea_id: str, budget_s: float) -> Any:
         imagined = load()
         kept_trial = next((row for row in reversed(imagined.trials) if row.get("id") == trial_id), None)
         if kept_trial is None:
-            return CameOf(put_down=True, what="the trial record could not be recovered", seconds=time.monotonic() - began)
+            return CameOf(got=0.0, what="the trial record could not be recovered", seconds=time.monotonic() - began)
         kept_trial["came"], kept_trial["seconds"] = came, time.monotonic() - began
         if "borne out" in came:
             for way in trial["ways"]:
                 borne_n, out_n = imagined.borne.get(way, [0, 0])
                 imagined.borne[way] = [borne_n + int(came["borne out"]), out_n + 1]
         if not keep(imagined):
-            return CameOf(put_down=True, what="the trial result could not be retained", seconds=time.monotonic() - began)
+            return CameOf(got=0.0, what="the trial result could not be retained", seconds=time.monotonic() - began)
     if "rank" not in came:
         return CameOf(what=str(came.get("unknown", "")), seconds=time.monotonic() - began)
     return CameOf(got=float(came["rank"]), seconds=time.monotonic() - began,

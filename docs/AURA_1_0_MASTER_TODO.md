@@ -10000,6 +10000,19 @@ needs her 27B free (her app down, or her app's own influence trials).
     dream insights, two reflections of hers and two records from what she read. Left: whether her own dream insights
     and reflections are hers to send to a web search; the 33 records left still go in id order; and why part of her
     is hard to predict, since her predictor's errors are kept only in her running process.
+  - 18 December: a day of it, live, read from the record she keeps of her choices. On 16 December she made 81 choices among
+    53 different acts. The commonest was 17 of them, and 75 were carried out to an end. On 24 November 205 of 220 were one
+    string that nothing carried out. Of her own she has begun 19 things since she could, and 6 stand as met. What she
+    expects of an act before she does it was held against what came, over her last 294 scored acts: a mean squared error of
+    0.147, where the mean of that sort of act so far gives 0.196 and the mean of every act 0.251. Between the first half of
+    them and the second hers fell from 0.184 to 0.109, and the mean of that sort fell nearly as much, from 0.243 to 0.150,
+    so most of that fall is that the acts became easier to tell.
+    - On 17 and 18 December one act was 56 of her 224 choices: imagining whose record was refused (F26). It was kept as put
+      down, which is for what something else stopped and teaches her nothing, so it was as likely to be chosen after the
+      fiftieth time as the first. Failing to keep her own record is now an act that came to nothing, and is learned from
+      (`tests/test_an_idea_of_hers_is_tried.py`).
+    - Left: no work of hers has been handed to an agent yet, so what that takes off her runtime is not measured; and what
+      is left of 15 and 17 December above.
 - [ ] F21 Her loop from seeing to acting is tight. Added 24 November, Bryan, from Aura's own words: a channel that answers
     in 200 ms is more alive than five that answer in 5 s. Left: measured end to end, and each part of it brought down.
   - 25 November, measured on three typed turns at 19:20 the evening before: 102 s, the smaller model's words; 109 s; 62 s.

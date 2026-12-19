@@ -7,6 +7,7 @@ import json
 import random
 import sqlite3
 from contextlib import closing
+from types import SimpleNamespace
 
 import pytest
 
@@ -150,9 +151,26 @@ def test_a_trial_requires_durable_prediction_and_outcome(hers, monkeypatch, fail
     monkeypatch.setitem(imagining.TRIED_IN, "knowledge", Trying(lambda kept, times: True, run))
     came = imagining.tried_once("i1", 30.0)
     row = imagining.load()
-    assert came.put_down and not came.evidence and not row.borne
+    assert came.got == 0.0 and not came.put_down and not came.evidence and not row.borne
     assert len(calls) == len(row.trials) == fail_at - 1
     assert all("came" not in trial for trial in row.trials)
+
+
+def test_imagining_she_cannot_keep_is_expected_to_come_to_less(hers, monkeypatch, tmp_path):
+    """LIVE 17 and 18 December 2026 it was kept as put down, which teaches her nothing, and she chose it 56 times."""
+    from core.agency.what_she_does_next import Option, WhatSheDoesNext
+
+    monkeypatch.setattr(imagining, "what_she_holds", lambda: SimpleNamespace(held={}, times={}, unread=()))
+    monkeypatch.setattr(imagining, "imagine", lambda *args, **kwargs: [])
+    monkeypatch.setattr(imagining, "keep", lambda imagined: False)
+    chooser = WhatSheDoesNext(tmp_path / "next.json", seed=0)
+    option = Option("imagine:from what she holds", "imagine", "imagine from what she holds", "she can",
+                    does=lambda: None)
+    before, _ = chooser.expected(option)
+    _, chosen = chooser.choose([option], can_rest=False)
+    came = imagining.imagined_once(("world", "spark"))
+    assert came.what == "the ideas could not be retained" and chooser.learn(chosen, came) < 0.0
+    assert chooser.expected(option)[0] < before
 
 
 def test_an_idea_its_part_cannot_try_is_not_tried(hers):
