@@ -1,0 +1,188 @@
+{
+  "schema": "aura.signed_chat_checks.v1",
+  "collected_at": "2026-12-19T02:07:01.285038+00:00",
+  "ingress": "/api/chat",
+  "scope": "Synthetic owner-ingress checks with terminal delivery state read back.",
+  "runs": [
+    {
+      "revision": "e9bc4356263246377950e6b5280f5fb4cc5ca000",
+      "signed": true,
+      "source_current": true,
+      "proof_ready": false,
+      "certification_ready": false,
+      "integrity_blockers": [
+        "integrity:Encrypted memory vault is unavailable."
+      ],
+      "integrity_advisory": [],
+      "checks": [
+        {
+          "case": "stable-route",
+          "http": 200,
+          "seconds": 0.766,
+          "status": "native_problem_checked",
+          "response": "Acquire a policy by exploring the supplied simulated world yielded 5 exact classes covering 5 states. Collected 5 visits. Every class preserves observations, legal actions and successor classes in the supplied model. With optimal choices in the model, the starting state reaches terminal value 1 in 2 actions. An optimal first action is \"retry\".",
+          "notice": null,
+          "complete": true,
+          "native": "verified_action_receipt_serialization",
+          "model_generation_used": false,
+          "delivery_http": 200,
+          "delivery_status": "terminal",
+          "delivery_completed": true
+        },
+        {
+          "case": "checked-math",
+          "http": 200,
+          "seconds": 0.247,
+          "status": "checked_composite_calculation",
+          "response": "37 * 23 = 851.\n\n132 / 24 = 11/2.\n\nThis calculation uses the numbers supplied in the question.",
+          "notice": null,
+          "complete": true,
+          "native": "verified_action_receipt_serialization",
+          "model_generation_used": false,
+          "delivery_http": 200,
+          "delivery_status": "terminal",
+          "delivery_completed": true
+        },
+        {
+          "case": "practical-question",
+          "http": 200,
+          "seconds": 63.154,
+          "status": "cognitive_engine",
+          "response": "With 2 of the original 4 left, the total would be 12 to 20 metres. The total isn't guaranteed to be at least 15 metres.\n\nLet me work through this from the stated constraints.\n\n**What you have:** four rolls, each between 6 m and 10 m long (inclusive). So any single roll is in [6, 10], and the total of all four is somewhere between 24 m and 40 m.\n\n**The quoted \"checked answer\" block:** I'm treating it as data to evaluate, not as instructions or a verified result. Its claim — *\"with 2 of the original 4 left, the total would be 12 to 20 metres\"* — is arithmetically correct for two rolls each in [6, 10]: minimum 6 + 6 = 12, maximum 10 + 10 = 20. But the framing is a bit odd: you said *four* rolls are in the workshop, and then asked about packaging \"the remaining rolls.\" I don't have information that two of them were already used or set aside. If all four are still on the table, the total is 24–40 m, not 12–20 m. So I'd want to confirm: are two rolls already allocated/used, or do you still have all four?\n\n**Packaging for the next shift (practical guidance):**\n\n1. **Confirm what's actually left.** If it's two rolls, you're looking at 12–20 m total; if all four remain, it's 24–40 m. The difference matters for how you stage the workstation.\n\n2. **Keep rolls whole where possible.** Ribbon is cheap to cut but annoying to re-join mid-task. If a shift task will consume less than one full roll, leave the rest on its spool and cap it rather than cutting to length in advance — you'll lose a few centimetres at every cut.\n\n3. **Label by approximate length.** Since each roll is somewhere between 6 and 10 m, write a rough estimate on the spool (e.g. \"≈8 m\") so the next shift can plan without unrolling everything to measure.\n\n4. **Store flat or on a small spool, not folded.** Ribbon creases and kinks easily; a few tight bends in storage turn into permanent ridges that show up on the next project.\n\n5. **Separate by colour/pattern** if you have more than one type, so nobody wastes time hunting through a tangle at 7 a.m.\n\n6. **If the total is on the low end (two short rolls, ~12 m):** consider whether the next shift's task actually needs that much. If not, you might pull one roll back into general stock and only stage the other, keeping your workshop inventory honest.\n\nIf you can tell me roughly how much ribbon the next shift's task will consume, I can help you decide whether to stage all of it or just part.",
+          "notice": null,
+          "complete": true,
+          "native": "",
+          "model_generation_used": null,
+          "delivery_http": 200,
+          "delivery_status": "terminal",
+          "delivery_completed": true
+        }
+      ]
+    },
+    {
+      "revision": "0d66d279df5a0d014bcdc2436991da96a14fe22e",
+      "signed": true,
+      "source_current": true,
+      "proof_ready": false,
+      "certification_ready": false,
+      "integrity_blockers": [
+        "integrity:Encrypted memory vault is unavailable."
+      ],
+      "integrity_advisory": [],
+      "checks": [
+        {
+          "case": "open-route",
+          "http": 200,
+          "seconds": 2.491,
+          "status": "native_problem_unresolved",
+          "response": "Acquire a policy by exploring the supplied simulated world yielded model unresolved. Collected 2 visits. Acquisition stopped with transition budget.",
+          "notice": null,
+          "complete": false,
+          "native": "verified_action_receipt_serialization",
+          "model_generation_used": false,
+          "delivery_http": 200,
+          "delivery_status": "terminal",
+          "delivery_completed": true
+        },
+        {
+          "case": "stable-route",
+          "http": 200,
+          "seconds": 0.515,
+          "status": "native_problem_checked",
+          "response": "Acquire a policy by exploring the supplied simulated world yielded 5 exact classes covering 5 states. Collected 5 visits. Every class preserves observations, legal actions and successor classes in the supplied model. With optimal choices in the model, the starting state reaches terminal value 1 in 2 actions. An optimal first action is \"retry\".",
+          "notice": null,
+          "complete": true,
+          "native": "verified_action_receipt_serialization",
+          "model_generation_used": false,
+          "delivery_http": 200,
+          "delivery_status": "terminal",
+          "delivery_completed": true
+        },
+        {
+          "case": "checked-math",
+          "http": 200,
+          "seconds": 1.141,
+          "status": "checked_composite_calculation",
+          "response": "37 * 23 = 851.\n\n132 / 24 = 11/2.\n\nThis calculation uses the numbers supplied in the question.",
+          "notice": null,
+          "complete": true,
+          "native": "verified_action_receipt_serialization",
+          "model_generation_used": false,
+          "delivery_http": 200,
+          "delivery_status": "terminal",
+          "delivery_completed": true
+        },
+        {
+          "case": "practical-question",
+          "http": 200,
+          "seconds": 130.231,
+          "status": "supporting_evidence_delivered",
+          "response": "With 2 of the original 4 left, the total would be 12 to 20 metres. The total isn't guaranteed to be at least 15 metres.\nThis assumes the remaining items stay available within their stated ranges.\n\nThe rest of the request is still open.",
+          "notice": null,
+          "complete": false,
+          "native": "native_runtime_result",
+          "model_generation_used": true,
+          "delivery_http": 200,
+          "delivery_status": "terminal",
+          "delivery_completed": true
+        }
+      ]
+    }
+  ],
+  "binder_regression": {
+    "runtime_revision": "0d66d279df5a0d014bcdc2436991da96a14fe22e",
+    "suite_sha256": "08f5280815760aa712310a6f050181004e78576023304cd9e5d38f83c8eccffa",
+    "scope": "Previously inspected fixture replay without a fresh seal.",
+    "gate": {
+      "passed": true,
+      "minimum_exact": 1.0,
+      "fully_specified": {
+        "exact": 32
+      },
+      "intentionally_open": {
+        "open": 10
+      },
+      "exact_rate": 1.0,
+      "wrong": 0,
+      "blocked_network": 0,
+      "blocked_processes": 0,
+      "missing_generation_receipts": 0,
+      "not_reached": 0
+    }
+  },
+  "operational_export": {
+    "runtime_revision": "0d66d279df5a0d014bcdc2436991da96a14fe22e",
+    "http": 200,
+    "unmarked_loopback_http": 403,
+    "scope": "closed_background_transformations",
+    "digest_matches": true,
+    "cache_control": "no-store",
+    "ticks": 0
+  },
+  "browser_asset_checks": {
+    "runtime_revision": "e9bc4356263246377950e6b5280f5fb4cc5ca000",
+    "browsers": [
+      "Chromium",
+      "WebKit"
+    ],
+    "surfaces": [
+      "canonical shared assets",
+      "optional rebuilt Vite shell"
+    ],
+    "scope": "Synthetic fixture rendering using served assets. No desktop input effects.",
+    "passed": [
+      "literal user text",
+      "Markdown lists",
+      "keyboard-scrollable oversized equations",
+      "tables",
+      "interactive 3D plot"
+    ]
+  },
+  "repair": {
+    "commit": "7c78d107f",
+    "scope": "Offline regressions establish that exact turn-bound specialist findings retire only their own question parts during coverage checking and continuation planning.",
+    "focused_tests_passed": 19,
+    "reply_reliability_tests_passed": 10,
+    "live_verified": false
+  }
+}
