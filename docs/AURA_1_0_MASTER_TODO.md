@@ -8116,6 +8116,15 @@ needs her 27B free (her app down, or her app's own influence trials).
     trials. Fixed, with a test through the real file, and
     two other stores of the same fault with it (her durable learning ledger and her release certificates, which also
     never wrote). Left: verdicts, which now accumulate from her next restart.
+  - 18 December, evening. The verdicts so far, read off her influence ledger as kept at 19:02 by the ledger's own rule
+    (`InfluenceLedger.verdict`, core/verify/causal_influence.py). Ten channels have paired trials: 6 each, and 8 and 9
+    for the two affect channels. Six are inert, their lesion changing nothing beyond what two runs without it differ
+    by: affect circumplex sampling, the bicameral and spiking sampling biases, and her live mind's generation controls,
+    recurrent loops and steering alpha. Four are still underpowered: affect generation controls, the imagination
+    sampling bias, her live mind's context block and qualia richness. None is influential, so no module of hers is yet
+    shown by lesion to drive what she says. Circumplex sampling diverged less with its lesion than without (interval
+    -0.064 to -0.007), which the rule counts as inert. Left: the four underpowered channels, and a module whose lesion
+    changes what she says.
 - [ ] F15 She maintains herself while she runs. Added 14 November, Bryan:
   "Aura could maintain herself and fix her faults as she's running if issues
   pop up", by systems built to do it, not by training her to code. F05 is one
@@ -11050,6 +11059,13 @@ needs her 27B free (her app down, or her app's own influence trials).
     0.540 against 0.516); ideas of it being otherwise came above it 115 times of 158 against 106, with the same mean
     rank (0.517 against 0.515); and like it and put together made no idea there, since nothing elsewhere in what she holds has the shape of a kind
     on the board, and no other part of her holds the board's kinds. Left: a trial seen live after a game.
+  - 18 December, evening. What she feels about a thing keeps when it was first and last felt
+    (core/affect/feelings_about.py), and her imagining reads her feelings about a thing only where no time not to be
+    read lies between the two. Every time a thing was present stays in its running mean, so the whole span has to be
+    readable. Until now none of her feelings was read while any time was not to be read. Her ledger kept across
+    restarts holds 166 things (herself, 34 topics and 131 sources of her attention), all first felt before times were
+    kept, so they stay unread while one time is closed; what she comes to feel about anything new after her next start
+    is read. Open: how she feels about an idea, shown on her page.
 
 ## Live session 2026-09-07: what the runtime showed
 
