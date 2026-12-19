@@ -58,6 +58,10 @@ count advanced from 1,041 to 1,065. Its primary estimate was marked
 non-citable. The retained En Croissant checkpoint was readable and belonged
 to a different process from the one with the current window. The check
 left the game untouched. [Signed readback](evidence/F25_SIGNED_DESKTOP_READBACK_2026-12-19.json)
+The owner-ingress regression now exercises a named retained game whose
+application window belongs to a different process, with and without a
+recorded interruption. Both cases report unavailable before governed
+desktop execution. [Retained-game ingress tests](../tests/test_a_turn_is_read_by_what_was_typed_of_it.py)
 
 The
 [embodiment](CONTINUOUS_COMPUTATIONAL_EMBODIMENT.md),

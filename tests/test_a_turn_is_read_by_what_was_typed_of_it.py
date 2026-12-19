@@ -133,12 +133,13 @@ async def test_told_to_go_on_she_goes_on_with_the_game_she_stopped_for_them(chat
 @needs_wordnet
 @pytest.mark.asyncio
 @pytest.mark.parametrize("interrupted", [False, True])
-async def test_named_retained_game_reaches_governed_resume_without_request_model(chat, monkeypatch, interrupted):
+@pytest.mark.parametrize("same_owner", [False, True])
+async def test_named_retained_game_reaches_governed_resume_without_request_model(chat, monkeypatch, interrupted, same_owner):
     from interface.routes import chat_desktop_objective as objective, chat_what_is_asked
     from core.state.stopping_and_starting_again import WhyItStopped, interrupt
 
     app = "Example Board"
-    window = SimpleNamespace(owner=app, pid=12, number=34, layer=0, width=500, height=400)
+    window = SimpleNamespace(owner=app, pid=12 if same_owner else 13, number=34, layer=0, width=500, height=400)
     monkeypatch.setattr(chat_what_is_asked, "her_client", lambda: pytest.fail("native resume consulted the model"))
     monkeypatch.setattr("core.capabilities.window_server.windows", lambda **_: (window,))
     monkeypatch.setattr("core.capabilities.window_server.window_of", lambda name: window if name == app else None)
@@ -155,7 +156,13 @@ async def test_named_retained_game_reaches_governed_resume_without_request_model
     reply = await chat.api_chat(chat.ChatRequest(message="Keep playing against Orion", session_id="orion"),
                                 _sent("orion"), None, None)
 
-    assert json.loads(reply.body)["status"] == "approval_required"
+    payload = json.loads(reply.body)
+    if not same_owner:
+        assert payload["status"] == "desktop_objective_resume_unavailable"
+        assert app in payload["response"]
+        run.assert_not_awaited()
+        return
+    assert payload["status"] == "approval_required"
     run.assert_awaited_once()
     skill, params = run.await_args.args
     [step] = params["steps"]

@@ -252,13 +252,17 @@ def _retained_board_for(said: str, *, named_only: bool = False) -> tuple[str, Wa
     if not named or watching_with() or _blocks_consequential_desktop_execution(said) or _desktop_question_waiting():
         return None
     matches = {}
+    unverified = set()
+    retained_by_app = {}
     for window in window_server.windows(on_screen_only=False):
         if window.layer != 0 or window.width < 50 or window.height < 50:
             continue
         key = window.owner.casefold()
         identity = (window.pid, window.number)
-        retained = kept_for(key)
-        if retained is None or retained[0] != identity:
+        if key not in retained_by_app:
+            retained_by_app[key] = kept_for(key)
+        retained = retained_by_app[key]
+        if retained is None:
             continue
         app = retained[1].get("target_app")
         if not isinstance(app, str) or not app:
@@ -266,12 +270,17 @@ def _retained_board_for(said: str, *, named_only: bool = False) -> tuple[str, Wa
         labels = set(re.findall(r"\w+", f"{app} {what_its_window_said(key)}".casefold()))
         generic = {"board", "game", "match", "player"}
         if named - generic and named <= labels | generic:
-            matches[identity] = app
-    if len(matches) > 1:
+            if retained[0] == identity:
+                matches[identity] = app
+            else:
+                unverified.add(app)
+    if len(matches) > 1 or (matches and unverified.difference(matches.values())):
         return "", None
     if len(matches) == 1:
         (identity, app), = matches.items()
         return app, WatchedGoal(goal=said, success_when="", target_app=app, resume=True, resume_window=identity)
+    if unverified:
+        return (next(iter(unverified)) if len(unverified) == 1 else ""), None
     return None
 
 
