@@ -21,6 +21,10 @@ Kept per object, as a running mean over the turns it was present in:
               * (1 - arousal); and warmth, Plutchik's love, the lesser of joy
               and trust
     seen      how many turns it has been present in
+    first_at  when it was first present, and last_at when last, so a part of her
+    last_at   that may not read some time can tell whether any of it is from
+              then; both are 0.0 where it was first present before times were
+              kept (17 December 2026), and nothing can say so of it
 
 Objects are what a turn is about: the person, on their turn; the topic under
 discussion; whatever won her attention; the thing she did and how it came out;
@@ -46,6 +50,7 @@ about a thing decides how much of her it gets.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
 
@@ -87,10 +92,18 @@ class Profile:
 
     feelings: dict[str, float] = field(default_factory=dict)
     seen: int = 0
+    #: When it was first and last present. Every time it was present stays in
+    #: the mean, so what may be read of it is the whole span between.
+    first_at: float = 0.0
+    last_at: float = 0.0
 
-    def settle(self, feelings: Mapping[str, float]) -> None:
+    def settle(self, feelings: Mapping[str, float], at: float | None = None) -> None:
         """A running mean over the last `_WINDOW` times it was present, so an
         association keeps learning rather than freezing once it is old."""
+        at = time.time() if at is None else float(at)
+        if self.seen == 0:
+            self.first_at = at
+        self.last_at = at
         self.seen += 1
         rate = 1.0 / min(self.seen, _WINDOW)
         for key, value in feelings.items():
@@ -181,11 +194,13 @@ class FeelingsAbout:
         profile = {key: value / weight_total for key, value in pooled.items()}
         return profile, weight_total / (weight_total + 1.0)
 
-    def attach(self, present: Iterable[str], feelings: Mapping[str, float], valence: float, arousal: float) -> None:
+    def attach(self, present: Iterable[str], feelings: Mapping[str, float], valence: float, arousal: float, *,
+               at: float | None = None) -> None:
         """This turn's feeling, attached to everything the turn was about."""
         felt = _derived(feelings, valence, arousal)
+        at = time.time() if at is None else float(at)
         for name in present:
-            self._objects.setdefault(name, Profile()).settle(felt)
+            self._objects.setdefault(name, Profile()).settle(felt, at)
 
     def pull_for_text(self, text: str) -> float:
         """The strongest pull among the objects a piece of text names."""

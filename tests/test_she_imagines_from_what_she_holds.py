@@ -60,11 +60,27 @@ def test_where_what_is_not_to_be_read_cannot_be_told_nothing_is_read(monkeypatch
     assert read == []
 
 
-def test_the_feelings_ledger_is_named_unread_while_a_time_is_kept(monkeypatch):
+def test_what_she_felt_about_a_thing_across_a_time_not_to_be_read_is_not_read(monkeypatch):
+    from core.affect import feelings_about
+
+    feelings_about.reset_for_test()
+    ledger = feelings_about.get_feelings_about()
+    felt = {"joy": 0.8, "trust": 0.6}
+    ledger.attach(["topic:after"], felt, 0.5, 0.2, at=2_500.0)
+    ledger.attach(["topic:across"], felt, 0.5, 0.2, at=500.0)
+    ledger.attach(["topic:across"], felt, 0.5, 0.2, at=2_500.0)
+    ledger.attach(["topic:within"], felt, 0.5, 0.2, at=1_500.0)
+    ledger._objects["topic:kept before times"] = feelings_about.Profile(feelings=dict(felt), seen=3)
     monkeypatch.setattr(imagining, "_times", lambda: WINDOW)
+
     holding = imagining.what_she_holds({"feelings": imagining.feelings, "worlds": lambda times: [
         _element("w", ("answers right", "slides"))]})
-    assert "feelings" in holding.unread and ("world", "w") in holding.held.elements
+    assert "feelings" not in holding.unread and ("world", "w") in holding.held.elements
+    assert {key for part, key in holding.held.elements if part == "feelings"} == {"topic:after"}
+    assert holding.held.elements[("feelings", "topic:after")].came_from[2] == 2_500.0
+
+    every = {e.key for e in imagining.feelings(())}
+    assert every == {"topic:after", "topic:across", "topic:within", "topic:kept before times"}
 
 
 def test_a_part_that_cannot_say_what_it_holds_is_named_and_the_rest_read(monkeypatch):

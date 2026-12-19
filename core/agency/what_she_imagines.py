@@ -537,26 +537,24 @@ def source(times: tuple[tuple[float, float], ...]) -> list[Element]:
     return read
 
 
-class TimesNotKeptError(RuntimeError):
-    """A part keeps no time for what it holds, while some time is not to be read."""
-
-
 def feelings(times: tuple[tuple[float, float], ...]) -> list[Element]:
-    """What she has come to feel about each thing. The ledger keeps no time for anything in it, so where any time is
-    not to be read none of it may be, since any of it may be from then."""
+    """What she has come to feel about each thing. Every time a thing was present stays in what she feels about it, so
+    it is read only where no time not to be read lies between when it was first present and when last. A thing first
+    present before her ledger kept times keeps none, and is read only where every time may be."""
     from core.affect.feelings_about import get_feelings_about
+    from core.runtime.what_is_not_to_be_read import may_read_exchange
 
-    if times:
-        raise TimesNotKeptError("the feelings ledger keeps no time for what it holds")
     ledger = get_feelings_about()
     now = time.time()
     out = []
     for name in ledger.status():
         profile = ledger.profile(name)
-        felt = frozenset(("feels", kind) for kind, value in (profile.feelings if profile else {}).items() if value > 0)
+        if profile is None or not may_read_exchange(profile.first_at, profile.last_at, times):
+            continue
+        felt = frozenset(("feels", kind) for kind, value in profile.feelings.items() if value > 0)
         if felt:
             out.append(Element("feelings", name, name.split(":", 1)[0] if ":" in name else "thing", felt,
-                               ("feelings_about", name, now)))
+                               ("feelings_about", name, profile.last_at or now)))
     return out
 
 
