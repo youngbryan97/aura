@@ -338,10 +338,8 @@ class EventGraph:
     @staticmethod
     def _causal_gaps(events: Sequence[CognitiveEvent]) -> tuple[tuple[int, ...], tuple[str, ...]]:
         retained = {event.seq for event in events}
-        missing_parents = {
-            parent for event in events for parent in (*event.parents, *event.unavailable_parents)
-            if parent not in retained
-        }
+        missing_parents = {parent for event in events for parent in event.unavailable_parents}
+        missing_parents.update(parent for event in events for parent in event.parents if parent not in retained)
         unlinked = {ref for event in events for ref in event.unlinked_consumes}
         return tuple(sorted(missing_parents)), tuple(sorted(unlinked))
 
@@ -457,7 +455,13 @@ class EventGraph:
             unobserved = sum(
                 1 for e in self._events.values() for r in e.reads if not r.supportable
             )
-            rooted = sum(1 for e in self._events.values() if e.parents)
+            rooted = 0
+            incomplete: set[int] = set()
+            for event in self._events.values():
+                rooted += any(parent in self._events for parent in event.parents)
+                if (event.unavailable_parents or event.unlinked_consumes
+                        or any(parent in incomplete or parent not in self._events for parent in event.parents)):
+                    incomplete.add(event.seq)
             return {
                 "events": len(self._events),
                 "dropped": self._dropped,
@@ -466,6 +470,7 @@ class EventGraph:
                 "reads": total_reads,
                 "unsupportable_reads": unobserved,
                 "events_with_a_causal_parent": rooted,
+                "events_with_incomplete_ancestry": len(incomplete),
                 "causal_coverage": (rooted / len(self._events)) if self._events else None,
             }
 

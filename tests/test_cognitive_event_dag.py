@@ -296,9 +296,26 @@ def test_incomplete_causal_history_cannot_become_a_compiled_trace():
     graph.record(Phase.PERCEIVE, "perception", "later condition")
     assert graph.bundle(action.seq)["unavailable_parent_ids"] == [read.seq]
     assert compiler.observe(graph, "act", action.seq) is None
+    assert graph.report()["events_with_a_causal_parent"] == 0
+    assert graph.report()["events_with_incomplete_ancestry"] == 1
 
     incomplete = graph.record(Phase.APPLY, "execution", "act again",
                               parents=(123456,), consumes=("missing",))
     assert graph.bundle(incomplete.seq)["unavailable_parent_ids"] == [123456]
     assert graph.bundle(incomplete.seq)["unlinked_consumes"] == ["missing"]
     assert compiler.observe(graph, "act", incomplete.seq) is None
+
+    descendant = graph.record(Phase.LEARN, "learning", "outcome", parents=(incomplete.seq,))
+    assert graph.bundle(descendant.seq)["unavailable_parent_ids"] == [123456]
+    assert graph.report()["events_with_a_causal_parent"] == 1
+    assert graph.report()["events_with_incomplete_ancestry"] == 2
+
+
+
+def test_a_later_matching_event_cannot_retroactively_supply_a_missing_parent():
+    graph = EventGraph()
+    first = graph.record(Phase.APPLY, "execution", "first", parents=(2,))
+    later = graph.record(Phase.PERCEIVE, "observation", "arrived afterwards")
+    joined = graph.record(Phase.LEARN, "learning", "uses both", parents=(first.seq, later.seq))
+    assert graph.bundle(joined.seq)["unavailable_parent_ids"] == [later.seq]
+    assert graph.complete_trace(joined.seq) is None
