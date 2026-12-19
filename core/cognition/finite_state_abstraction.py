@@ -242,13 +242,14 @@ def _checked_representatives(
         raise ValueError("the abstraction must cover every observed state")
     if set(partition.values()) != set(range(len(set(partition.values())))):
         raise ValueError("abstract class identities must be contiguous")
-    by_class: dict[int, FiniteStateObservation] = {}
+    by_class: dict[int, tuple[FiniteStateObservation, tuple]] = {}
     for name, group in partition.items():
         member = states[name]
-        first = by_class.setdefault(group, member)
-        if _signature(member, partition) != _signature(first, partition):
+        signature = _signature(member, partition)
+        _, expected = by_class.setdefault(group, (member, signature))
+        if signature != expected:
             raise ValueError("an abstract class changes an observation, action or successor")
-    return tuple(by_class[index] for index in range(len(by_class)))
+    return tuple(by_class[index][0] for index in range(len(by_class)))
 
 
 Outcome = tuple[int, int]
@@ -370,12 +371,13 @@ def _check_outcome_partition(
             or any(type(group) is not int for group in groups.values())
             or set(groups.values()) != set(range(len(set(groups.values()))))):
         raise ValueError("each observed state needs one bounded, contiguous outcome class")
-    witnesses = {}
+    witnesses: dict[int, tuple[FiniteStateObservation, tuple]] = {}
     for name, row in states.items():
-        witness = witnesses.setdefault(groups[name], row)
-        if _outcome_signature(witness, groups) != _outcome_signature(row, groups):
+        signature = _outcome_signature(row, groups)
+        _, expected = witnesses.setdefault(groups[name], (row, signature))
+        if expected != signature:
             raise ValueError("a class changes an owner, terminal value or available successor class")
-    return tuple(witnesses[index] for index in range(len(witnesses)))
+    return tuple(witnesses[index][0] for index in range(len(witnesses)))
 
 
 def _outcome_certificate(

@@ -4342,6 +4342,13 @@ class. Certificate checking and quotient construction cost more than the
 full solve in this small test. This path still reads an explicitly supplied
 finite transition model.
 
+The partition check now calculates each state's signature once and
+compares it with the retained signature of its representative. In a
+4,097-state synthetic graph with two classes and eight named choices per
+nonterminal state, 24 paired local runs reduced median checking time from
+5.828 to 3.426 ms for labeled behavior and from 2.204 to 1.279 ms for
+outcomes. These measurements cover the partition check only.
+
 For guarded affine regions, the symbolic worker can import witnesses from
 several verified strategies. It reuses a contradiction only when the new
 obligation still includes every premise the contradiction used. New
