@@ -2187,6 +2187,10 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 step.raw_result = self._compact_tool_result(raw_result)
                 summary = raw_result.get("summary") if isinstance(raw_result, Mapping) else None
                 step.result_summary = self._compact_tool_result(summary) if isinstance(summary, str) and summary else step.raw_result
+                # What was read is what was asked for, and the line about it can be a count: "5 passage(s) in her library".
+                says = raw_result.get("text") if step.success_criterion == IT_ANSWERED and isinstance(raw_result, Mapping) else None
+                if isinstance(says, str) and says.strip():
+                    step.result_summary = self._compact_tool_result(f"{summary}: {says}" if isinstance(summary, str) and summary else says)
                 if isinstance(raw_result, Mapping) and raw_result.get("simulated") is True:
                     step.status = StepStatus.SKIPPED
                     step.verified = False

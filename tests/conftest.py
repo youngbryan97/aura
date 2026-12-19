@@ -1030,6 +1030,13 @@ def _measured_host_rates_do_not_leak(request):
 
 
 @pytest.fixture(autouse=True)
+def _a_search_engine_is_not_left_alone_for_an_earlier_test(monkeypatch):
+    """An engine that did not answer one test is still asked by the next (core/search/engines_in_her_browser.py)."""
+    if engines := sys.modules.get("core.search.engines_in_her_browser"):
+        monkeypatch.setattr(engines, "_LEFT_ALONE", {})
+
+
+@pytest.fixture(autouse=True)
 def _mlx_default_device_does_not_leak():
     """A test that moves MLX to the CPU puts it back.
 

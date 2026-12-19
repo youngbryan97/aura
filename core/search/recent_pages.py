@@ -8,12 +8,18 @@ one that is not.
 """
 from __future__ import annotations
 
-__all__ = ["ddg_within", "ddgs_timelimit", "recency_key"]
+__all__ = ["ddg_within", "ddgs_timelimit", "recency_key", "startpage_within"]
 
 
 def ddg_within(days: int) -> str:
     """DuckDuckGo's time filter for pages from the last ``days``: the smallest of its steps that covers them."""
     return "" if days <= 0 else "&df=d" if days <= 1 else "&df=w" if days <= 7 else "&df=m"
+
+
+def startpage_within(days: int) -> str:
+    """Startpage's, which has the same steps. With only DuckDuckGo to ask and it silent, "latest SpaceX launch" took 32
+    seconds and found nothing (19 December 2026)."""
+    return f"&with_date={ddg_within(days)[4:]}" if days > 0 else ""
 
 
 def ddgs_timelimit(days: int) -> dict[str, str]:

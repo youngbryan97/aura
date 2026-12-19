@@ -10,24 +10,27 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 import urllib.parse
 from collections.abc import Sequence
 from typing import Any
 
 from core.runtime.errors import record_degradation
 from core.runtime.page_gateway import get_page_gateway, page_script
-from core.search.recent_pages import ddg_within
+from core.search.how_near import mostly_about_something_else
+from core.search.recent_pages import ddg_within, startpage_within
 from core.security.search_query_privacy import has_private_search_address
 
 logger = logging.getLogger("Aura.Search.Browser")
 
-__all__ = ["ENGINES", "are_decoys", "hits_in_her_browser", "result_links", "search_in_her_browser"]
+__all__ = ["ENGINES", "are_decoys", "hits_in_her_browser", "left_alone", "result_links", "search_in_her_browser", "whether_it_answered"]
 
 #: The engines asked, in order, by the address of a search.
 _DUCKDUCKGO = "https://duckduckgo.com/?q={}"
+_STARTPAGE = "https://www.startpage.com/do/search?q={}"
 ENGINES: tuple[str, ...] = (
     "https://search.yahoo.com/search?p={}",
-    "https://www.startpage.com/do/search?q={}",
+    _STARTPAGE,
     _DUCKDUCKGO,
 )
 #: What a page's links are read as: each with its words and the words around it.
@@ -72,11 +75,42 @@ def result_links(rows: Sequence[dict[str, Any]], *, engine: str, at_most: int) -
     return list(found.values())
 
 
+#: An engine that did not answer, by its own site: when it is asked again, and how long it was left this time.
+_LEFT_ALONE: dict[str, tuple[float, float]] = {}
+_LEFT_AT_FIRST_S, _LEFT_AT_MOST_S = 60.0, 3600.0
+
+
+def _its_site(address: str) -> str:
+    return ".".join(urllib.parse.urlsplit(address).netloc.split(".")[-2:])
+
+
+def left_alone(address: str) -> bool:
+    """Whether this engine did not answer lately and is not asked yet. Each look-up waited out two addresses of one engine
+    that answered nothing, 20 seconds of the 25 it took (19 December 2026)."""
+    return time.monotonic() < _LEFT_ALONE.get(_its_site(address), (0.0, 0.0))[0]
+
+
+def whether_it_answered(address: str, answered: bool) -> None:
+    """Keep whether an engine answered. One that did not is left alone twice as long each time."""
+    site = _its_site(address)
+    if answered:
+        _LEFT_ALONE.pop(site, None)
+        return
+    wait = min(2 * _LEFT_ALONE.get(site, (0.0, _LEFT_AT_FIRST_S / 2))[1], _LEFT_AT_MOST_S)
+    _LEFT_ALONE[site] = (time.monotonic() + wait, wait)
+
+
 def are_decoys(query: str, hits: Sequence[Any], words_of: Any) -> bool:
     """Whether results are about one word of a query of several and not about the query: what an engine gives a fetch it
-    takes for a machine. ``words_of`` reads the content words of a text."""
+    takes for a machine. By how near they are to it, and by the words they share, which ``words_of`` reads, where that
+    cannot be measured."""
+    if not hits:
+        return False
+    elsewhere = mostly_about_something_else(query, [f"{hit.title}. {hit.snippet}" for hit in hits])
+    if elsewhere is not None:
+        return elsewhere
     wanted = set(words_of(query))
-    if len(wanted) < 3 or not hits:
+    if len(wanted) < 3:
         return False
     shared = sorted(len(wanted & set(words_of(f"{hit.title} {hit.snippet} {hit.url}"))) for hit in hits)
     return shared[len(shared) // 2] <= 1
@@ -95,13 +129,14 @@ async def search_in_her_browser(queries: Sequence[str], *, at_most: int = 10, pr
     own = browser is None
     browser = browser or PhantomBrowser(visible=False, principal=principal)
     refused: set[str] = set()
-    engines = (_DUCKDUCKGO + ddg_within(recent_days),) if recent_days else ENGINES
+    engines = ((_STARTPAGE + startpage_within(recent_days), _DUCKDUCKGO + ddg_within(recent_days)) if recent_days
+               else ENGINES)
     try:
         if not await browser.ensure_ready():
             return answers
         for query in admitted:
             for engine in engines:
-                if engine in refused:
+                if engine in refused or left_alone(engine):
                     continue
                 try:
                     if not await browser.browse(engine.format(urllib.parse.quote_plus(query))) or browser.page is None:

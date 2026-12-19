@@ -25,6 +25,7 @@ from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.lockdep import checked_lock
 from core.runtime.network_gateway import get_network_gateway
 from core.runtime.state_ownership import state_root
+from core.search.how_near import nothing_about
 from core.search.page_text import observed_page_passages
 from core.search.recent_pages import ddg_within, ddgs_timelimit, recency_key
 from core.security.search_query_privacy import LOCAL_ADDRESS_ERROR, has_private_search_address
@@ -526,6 +527,11 @@ class ResearchSearchPipeline:
             observed = {row.get("resolved_url") or row["url"] for row in observed_page_passages(cached.evidence)}
             if len(observed) < num_results:
                 cached = None
+        if cached is not None and await asyncio.to_thread(
+            nothing_about, cleaned_query,
+            [f"{row.get('title') or ''}. {str(row.get('text') or '')[:360]}" for row in cached.evidence],
+        ):
+            cached = None  # kept from an engine that answered about something else
         if cached is not None:
             emitter.emit("Search Reopened", f"Retrieved an earlier search for '{cleaned_query}'.", category="Research")
             result = self._artifact_to_result(cached, cached=True)
@@ -549,6 +555,9 @@ class ResearchSearchPipeline:
             1,
         )
         hits = self._rerank_hits(cleaned_query, hits)[:candidate_count]
+        if hits and await asyncio.to_thread(nothing_about, cleaned_query, [f"{hit.title}. {hit.snippet}" for hit in hits]):
+            logger.info("Nothing found is about the query, and none of it is taken.")
+            hits = []
         if not hits:
             emitter.emit("Search Failed", f"No results found for '{cleaned_query}'.", level="warning", category="Research")
             return {
@@ -825,6 +834,8 @@ class ResearchSearchPipeline:
 
         from bs4 import BeautifulSoup
 
+        from core.search.engines_in_her_browser import are_decoys, left_alone, whether_it_answered
+
         encoded = urllib.parse.quote_plus(query)
         endpoints = (
             ("https://html.duckduckgo.com/html/?q=", "ddg_html", self._parse_ddg_html_results),
@@ -838,7 +849,7 @@ class ResearchSearchPipeline:
 
         for base_url, source_engine, parser in endpoints:
             filter_suffix = ddg_within(recent_days)
-            if filter_suffix and not source_engine.startswith("ddg"):
+            if left_alone(base_url) or (filter_suffix and not source_engine.startswith("ddg")):
                 continue
             url = f"{base_url}{encoded}{filter_suffix}"
 
@@ -855,18 +866,18 @@ class ResearchSearchPipeline:
                     from core.runtime.network_gateway import failure_of
 
                     raise failure_of(response, otherwise="legacy search request failed")
+                whether_it_answered(base_url, True)
                 raw_html = bytes(response.get("content") or b"").decode("utf-8", errors="replace")
             except (ConnectionError, OSError, TimeoutError) as exc:
+                whether_it_answered(base_url, False)
                 record_degradation('research_pipeline', exc)
                 logger.debug("Legacy HTML search failed for %s via %s: %s", query, source_engine, exc)
                 continue
 
             soup = None if source_engine == "bing_rss" else BeautifulSoup(raw_html, "html.parser")
             results = parser(raw_html, soup, source_engine=source_engine, limit=num_results)
-            from core.search.engines_in_her_browser import are_decoys
-
             if are_decoys(query, results, _tokenize):
-                logger.info("%s gave results about one word of the query, and none of them is taken.", source_engine)
+                logger.info("%s gave results that are not about the query, and none of them is taken.", source_engine)
                 continue
             for hit in results:
                 normalized_url = hit.url.rstrip("/")
@@ -1503,7 +1514,7 @@ class ResearchSearchPipeline:
         query_tokens = set(_tokenize(query))
         source_reading = query_requires_source_reading(query)
         quoted_phrases = _quoted_phrases(query)
-        
+
         # Extract sentences with keyword matches
         scored_sentences = []
         for item in chunks[:4]:

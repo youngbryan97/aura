@@ -146,6 +146,14 @@ async def test_finding_nothing_is_an_answer_where_no_other_way_finds_it(hers, mo
     assert came.succeeded and "page 9" in came.summary
 
 
+@pytest.mark.asyncio
+async def test_what_was_read_is_told_and_not_only_how_much_of_it(hers, monkeypatch):
+    plans(monkeypatch, ATLAS)
+    hers.gives["atlas"] = {"ok": True, "found": 2, "summary": "2 page(s)", "text": "Page 9: the fen country", **RAN}
+    came = await hers.execute_goal("Find a page in the atlas.")
+    assert came.succeeded and "2 page(s)" in came.summary and "the fen country" in came.summary
+
+
 def test_what_an_ability_finds_is_read_where_it_says_so():
     assert found_nothing({"ok": True, "found": 0}) and found_nothing({"ok": True, "found": False})
     assert not any(map(found_nothing, ({"ok": True}, {"ok": True, "found": 2}, {"ok": False, "found": 0}, "nothing")))

@@ -16,6 +16,7 @@ from core.runtime.argument_types import (
 from core.runtime.errors import record_degradation
 from core.runtime.inquiry_source_contract import InquirySource
 from core.search import ResearchSearchPipeline
+from core.search.how_near import what_is_about
 from core.search.research_pipeline import query_requires_source_reading
 from core.security.search_query_privacy import LOCAL_ADDRESS_ERROR, has_private_search_address
 from core.skills.base_skill import BaseSkill
@@ -293,6 +294,7 @@ class EnhancedWebSearchSkill(BaseSkill):
             if not store.has_documents():
                 return None
             hits = store.search(query, limit=max(1, min(int(num_results), 10)), witness_documents=True)
+            hits = [hits[place] for place in what_is_about(query, [f"{hit.title}. {hit.snippet}" for hit in hits])]
             if not hits:
                 return None
             logger.info(
@@ -305,8 +307,9 @@ class EnhancedWebSearchSkill(BaseSkill):
                 "provenance": "local_corpus",
                 "offline_fallback": True,
                 "results": [hit.source_result() for hit in hits],
+                "answer": f"{hits[0].title}: {hits[0].snippet}",
                 "summary": (
-                    "Web search was unavailable; answered from the local "
+                    "The web gave no answer; this is from the local "
                     f"offline reference corpus ({len(hits)} matches, dated snapshot)."
                 ),
             }

@@ -11038,6 +11038,22 @@ needs her 27B free (her app down, or her app's own influence trials).
     Also mended: her health report counted her clock as breaking its word at every use, since what her engine writes beside
     an answer was held against it.
     Open: the other way is chosen by fit and not by how well each has done before. Not seen live.
+  - 19 December, later that morning. What a plan looks up was often about something else: 13 of 48 answers to 24 plain
+    questions. "The rules of cribbage" came back with the rules of Outlook. The engine had sent pages about one word of
+    the question, which is what it sends a machine, and her check for that read shared words and passed every one. Her
+    own measure of evidence now reads what an engine gives (`core/search/how_near.py`). Where most of it is about
+    something else the next engine is asked, and where nothing found is about the question she says so, which lets a plan
+    try another way. Her library is held to the same limit.
+    Measured on 60 questions written with their answers beforehand: the answer was right for 14 of the 30 it was settled
+    on and is now right for 23; for the 30 held back, 16 and now 22. Some page she opened held the answer for all 60. On
+    20 questions of other kinds (error messages, news, names, a quotation) nothing good was turned away. In her library
+    the right article comes first for 26 of the 60, where it was 14.
+    A look-up took 25.5 seconds and takes 6.7: most of it went on waiting out two addresses of an engine that answers
+    nothing. One that does not answer is now left alone, for twice as long each time. A question about this week rested on
+    that engine alone and found nothing; a second engine is asked now.
+    No better: choosing pages, passages and sentences by the same measure came to 22 to 25 of the 30, where shared words
+    give 23, for up to 14 seconds a question. It is not done.
+    Open: in 15 of the 60 the page is right and the sentence she quotes from it is not. Not seen live.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act

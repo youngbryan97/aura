@@ -92,7 +92,7 @@ class GroundedSearchSkill(EnhancedWebSearchSkill):
             result = {"ok": False, "error": str(exc)[:240]}
 
         if not result.get("ok"):
-            offline = self._local_corpus_fallback(query, num_results)
+            offline = await self._local_corpus_fallback_async(query, num_results)
             if offline is not None:
                 offline["web_error"] = str(
                     result.get("error") or result.get("message") or "web search failed"
