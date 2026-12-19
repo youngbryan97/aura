@@ -303,6 +303,13 @@ def test_scoped_pixel_trials_feed_the_transition_model_from_measured_pixels(monk
     result = ground_pixel_transitions(start, trials, regions=regions, anchors=_anchors())
     assert result["model"]["status"] == "proved"
     assert decoded == [trials[0].before.sequence, trials[0].after.sequence]
+    discovered = ground_pixel_transitions(start, trials, regions=regions)
+    assert discovered["status"] == "unresolved"
+    assert discovered["model"]["observed_state_actions"] == 1
+    assert discovered["next_observation"]["kind"] == "observe_actions"
+    assert {tuple(reading["indicator"]) for reading in discovered["observed_state_signatures"].values()} == {
+        (5, 5), (242, 242),
+    }
     forged = replace(trials[0].after, pixels=trials[0].before.pixels)
     with pytest.raises(ValueError, match="capture_values"):
         ground_pixel_transitions(start, [replace(trials[0], after=forged)], regions=regions, anchors=_anchors())

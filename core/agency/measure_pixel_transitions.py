@@ -22,7 +22,7 @@ def ground_pixel_transitions(
     trials: Sequence[PixelPress],
     *,
     regions: Mapping[str, PixelRegion],
-    anchors: Mapping[str, StateAnchor],
+    anchors: Mapping[str, StateAnchor] | None = None,
 ) -> dict[str, Any]:
     """Compile observed framebuffer intervals without treating raw pixels as directives."""
     if not 1 <= len(regions) <= 16 or len(trials) > 512 or not start.valid():
@@ -65,4 +65,8 @@ def ground_pixel_transitions(
         ordinals.add(press.schedule.ordinal)
         last_release = press.up_ack
         measured.append(MeasuredTrial(before=measure(press.before), after=measure(press.after), action=press.schedule.key))
-    return ground_finite_trace(GroundedFiniteTrace(anchors=dict(anchors), starting_read=measure(start), trials=measured))
+    return ground_finite_trace(GroundedFiniteTrace(
+        anchors=dict(anchors) if anchors is not None else None,
+        starting_read=measure(start),
+        trials=measured,
+    ))
