@@ -1,0 +1,58 @@
+{
+  "schema": "aura.signed_runtime_probe.v1",
+  "observed_at": "2026-12-19T12:04:42-08:00",
+  "revision": "f10a64ff0350f8501393262dbb6bf05a106735e6",
+  "signed": true,
+  "source_current": true,
+  "certification_ready": false,
+  "checks": [
+    {
+      "request": "In the workshop I have four rolls of ribbon, each between 6 and 10 metres long. If I use two of them, can I be sure at least 15 metres will remain? How should I package the remaining rolls for the next shift?",
+      "initial_http": 200,
+      "direct_seconds": 1.786,
+      "durable_elapsed_seconds": 1.872,
+      "status": "checked_composite_calculation",
+      "response": "With 2 of the original 4 left, the total would be 12 to 20 metres. The total isn't guaranteed to be at least 15 metres. If each item measures 6 metres, any choice leaves 12 metres.\n\nPack the 2 remaining rolls so each can be taken out separately. Label each with its measured amount in metres. Choose packaging to fit the actual rolls.\n\nThis assumes the remaining items stay available within their stated ranges.",
+      "turn_id": "7b94093d13844dc589d0aca95158717b",
+      "delivery_http": 200,
+      "durable": true,
+      "replay_http": 200,
+      "durable_replay": true,
+      "checked_bounds": true,
+      "checked_packaging": true,
+      "semantic_completion": true,
+      "generated": false,
+      "passed": true
+    },
+    {
+      "request": "Suppose we have seven spools of cord, each between 4 and 9 feet long. If I use three spools, can I be sure at least 18 feet will remain? How should we store the remaining spools for handoff?",
+      "initial_http": 200,
+      "direct_seconds": 0.686,
+      "durable_elapsed_seconds": 0.72,
+      "status": "checked_composite_calculation",
+      "response": "In that scenario, with 4 of the original 7 left, the total would be 16 to 36 feet. The total isn't guaranteed to be at least 18 feet. If each item measures 4 feet, any choice leaves 16 feet.\n\nStore the 4 remaining spools so each can be taken out separately. Label each with its measured amount in feet. Choose packaging to fit the actual spools.\n\nThis is conditional on the assumed inventory and per-item range.",
+      "turn_id": "b1eef30b65ae47288773316a395e1b45",
+      "delivery_http": 200,
+      "durable": true,
+      "replay_http": 200,
+      "durable_replay": true,
+      "checked_bounds": true,
+      "checked_packaging": true,
+      "semantic_completion": true,
+      "generated": false,
+      "passed": true
+    }
+  ],
+  "integrity_blockers": [
+    "integrity:Encrypted memory vault is unavailable."
+  ],
+  "vault": {
+    "state": "unavailable",
+    "failure": "existing_payload_unverified"
+  },
+  "shutdown": {
+    "previous_pid": 50485,
+    "replacement_pid": 99636,
+    "clean": true
+  }
+}

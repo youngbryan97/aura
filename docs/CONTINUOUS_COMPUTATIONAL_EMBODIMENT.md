@@ -351,7 +351,13 @@ packing or storage question about the same items. It recommends separate
 handling and labelling with measured quantities, leaving container size
 to the actual items. Scope changes and additional conditions remain open.
 The owner ingress tests exercise two inventories and the separate
-language-generation path. Open-world scientific inference remains open.
+language-generation path. The [signed replay](evidence/F25_SIGNED_WORKSHOP_NATIVE_2026-12-19.json)
+returned the 12–20 metre bound and advice for the two remaining rolls in
+1.786 seconds. A second request returned the 16–36 foot bound and storage
+advice for the four remaining spools in 0.686 seconds. Both replies used
+zero model generations and replayed from their durable delivery records.
+Proof certification remained blocked by the unavailable encrypted memory
+vault. Open-world scientific inference remains open.
 
 On the same signed launch, foreground dependency warmup took 202.37 seconds.
 Reading the capability catalogue accounted for 130.02 seconds. The boot
