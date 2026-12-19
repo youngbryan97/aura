@@ -70,7 +70,7 @@ class CodeWriter:
                     )
                 )
             except (AttributeError, RuntimeError, TypeError, ValueError) as e:
-                record_degradation("code_writer", e, action="used fallback patch after LLM failed")
+                record_degradation("code_writer", e, action="left the edit without a draft")
 
         # Clean up markdown code wrapping if the model returned it
         if patch_content:
@@ -82,9 +82,17 @@ class CodeWriter:
                     lines = lines[:-1]
                 patch_content = "\n".join(lines)
 
-        # Real code fallback instead of empty comment
-        if not patch_content:
-            patch_content = current_content + f"\n\n# Autonomously patched by Aura Software Factory at {time.time()}\ndef aura_factory_diagnostic() -> str:\n    return 'functional_edit_success'\n"
+        if not patch_content.strip() or patch_content == current_content:
+            return {
+                "module": module,
+                "patch": "",
+                "syntax_valid": False,
+                "applied": False,
+                "timestamp": time.time(),
+                "rationale": rationale,
+                "method": "unavailable",
+                "error": "no_changed_draft",
+            }
 
         # Validate syntax
         syntax_ok = True
@@ -120,5 +128,5 @@ class CodeWriter:
             "applied": applied_ok,
             "timestamp": time.time(),
             "rationale": rationale,
-            "method": "llm" if router else "fallback",
+            "method": "llm",
         }

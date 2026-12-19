@@ -1,14 +1,18 @@
 import shutil
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
 from core.body.cloud_body import CloudBody
 from core.config import config
+from core.container import ServiceContainer
 from core.council.god_council import GodCouncil
 from core.epistemics import get_truth_engine
 from core.factory.software_factory import SoftwareFactory
+from core.factory.code_writer import CodeWriter
 from core.forge import get_self_improvement_forge
 from core.kernel.leviathan_kernel import get_leviathan_kernel
 from core.memory.memory_civilization import get_memory_civilization
@@ -83,7 +87,52 @@ async def test_swarm_subtasks():
 
 
 @pytest.mark.asyncio
-async def test_end_to_end_kernel_mission():
+async def test_swarm_checks_python_without_a_model_or_inventing_worker_results(monkeypatch):
+    think = AsyncMock(side_effect=AssertionError("A worker cannot delegate its verdict to a model"))
+    monkeypatch.setattr(
+        ServiceContainer, "get",
+        staticmethod(lambda name, default=None: SimpleNamespace(think=think) if name == "llm_router" else default),
+    )
+    clean, invalid, unsupported = await SwarmRuntime().dispatch_mission_tasks([
+        {"worker_type": "critic", "payload": {"proposal": "def mean(a, b):\n    return (a + b) / 2"}},
+        {"worker_type": "critic", "payload": {"proposal": "def mean(:"}},
+        {"worker_type": "verifier", "payload": {}},
+    ])
+    assert clean.evidence["scope"] == "python_syntax_and_configured_static_checks"
+    assert clean.evidence["passed"] is True
+    assert invalid.evidence["passed"] is False
+    assert unsupported.evidence == {"status": "unavailable"}
+    assert all(result.requires_authorization for result in (clean, invalid, unsupported))
+    think.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_factory_does_not_certify_missing_edits_or_failed_checks(monkeypatch, tmp_path):
+    target = tmp_path / "calculation.py"
+    target.write_text("result = 2\n", encoding="utf-8")
+    monkeypatch.setattr(ServiceContainer, "get", staticmethod(lambda name, default=None: default))
+    draft = await CodeWriter().write_patch({"module": target.name}, str(tmp_path))
+    assert draft["error"] == "no_changed_draft"
+    assert draft["applied"] is False
+    assert target.read_text(encoding="utf-8") == "result = 2\n"
+
+    factory = SoftwareFactory()
+    factory.cartographer.map_repo = AsyncMock(return_value={"files": [target.name]})
+    factory.rollback.create_workspace = AsyncMock(return_value=True)
+    factory.writer.write_patch = AsyncMock(return_value=draft)
+    factory.tester.run_tests = AsyncMock(return_value={"all_passed": False})
+    failed = await factory.run_pipeline(str(tmp_path), f"Revise {target.name}")
+    assert not failed["ok"] and failed["error"] == "patch_not_applied"
+    assert failed["patches_applied"] == 0
+    factory.tester.run_tests.assert_not_awaited()
+
+    factory.writer.write_patch.return_value = {**draft, "applied": True}
+    failed = await factory.run_pipeline(str(tmp_path), f"Revise {target.name}", auto_approve=True)
+    assert not failed["ok"] and failed["error"] == "test_failure"
+
+
+@pytest.mark.asyncio
+async def test_end_to_end_kernel_mission(monkeypatch):
     """Executes a real campaign mission through the unified cognition spine."""
     kernel = get_leviathan_kernel()
 
@@ -121,6 +170,19 @@ async def test_end_to_end_kernel_mission():
     weakness_file.write_text("# Weakness Module target\n", encoding="utf-8")
 
     try:
+        revised_source = "def area(width, height):\n    return width * height\n"
+        service_get = ServiceContainer.get
+        monkeypatch.setattr(
+            ServiceContainer, "get",
+            staticmethod(lambda name, default=None: SimpleNamespace(think=AsyncMock(return_value=revised_source))
+                         if name == "llm_router" else service_get(name, default=default)),
+        )
+
+        async def check_artifact(repo_path):
+            source = (Path(repo_path) / weakness_file.name).read_text(encoding="utf-8")
+            return {"all_passed": source == revised_source}
+
+        factory.tester.run_tests = check_artifact
         # 2. Execute the mission targeting this temporary directory/file!
         #
         # The objective names the gate the mission promises to run. The
@@ -152,7 +214,7 @@ async def test_end_to_end_kernel_mission():
 
         # Verify the patch is actually written to our temporary file!
         content = weakness_file.read_text(encoding="utf-8")
-        assert "aura_factory_diagnostic" in content or "patched" in content.lower()
+        assert content == revised_source
 
         # 3. Verify Cockpit Status / Mission Control response
         response = await status(None)

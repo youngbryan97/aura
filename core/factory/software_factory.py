@@ -111,26 +111,37 @@ class SoftwareFactory:
 
             # 4. PATCH: Write code changes
             job.stage = PipelineStage.PATCHING
-            for change in job.plan.get("changes", []):
+            changes = job.plan.get("changes", [])
+            if not changes:
+                job.stage = PipelineStage.FAILED
+                job.error = "no_bound_changes"
+                return self._finalize(job)
+            for change in changes:
                 patch = await self.writer.write_patch(change, repo_path)
                 job.patches.append(patch)
-            logger.info(" Applied %d patches", len(job.patches))
+                if patch.get("applied") is not True:
+                    job.stage = PipelineStage.FAILED
+                    job.error = "patch_not_applied"
+                    return self._finalize(job)
+            logger.info("Applied %d patches", len(job.patches))
 
             # 5. TEST: Run test suite
             job.stage = PipelineStage.TESTING
             job.test_results = await self.tester.run_tests(repo_path)
             if not job.test_results.get("all_passed", False):
                 logger.warning("Tests failed: %s", job.test_results.get("summary"))
-                if not auto_approve:
-                    job.stage = PipelineStage.FAILED
-                    job.error = "test_failure"
-                    return self._finalize(job)
+                job.stage = PipelineStage.FAILED
+                job.error = "test_failure"
+                return self._finalize(job)
 
             # 6. GUARD: Run lint, security, regression checks
             job.stage = PipelineStage.GUARDING
             job.guard_results = await self.guard.run_checks(repo_path, job.patches)
-            if job.guard_results.get("regressions_found", 0) > 0:
+            if job.guard_results.get("passed") is not True:
                 logger.warning("Regression guard found issues: %s", job.guard_results)
+                job.stage = PipelineStage.FAILED
+                job.error = "regression_guard_failed"
+                return self._finalize(job)
 
             # 7. DIFF: Generate summary
             job.stage = PipelineStage.DIFFING
@@ -158,7 +169,7 @@ class SoftwareFactory:
             "job_id": job.job_id,
             "stage": str(job.stage),
             "duration_s": job.completed_at - job.started_at,
-            "patches_applied": len(job.patches),
+            "patches_applied": sum(patch.get("applied") is True for patch in job.patches),
             "tests": job.test_results,
             "guard": job.guard_results,
             "diff_summary": job.diff_summary[:500] if job.diff_summary else "",
