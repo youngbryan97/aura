@@ -32,10 +32,7 @@
     const state = {
         active: false,
         // Ambient: the microphone is open and she is in the room, but there
-        // is no modal, no orb taking over the screen, and every turn lands in
-        // the chat thread like any other. The full-screen surface below still
-        // exists and is still what the VOICE button opens — it is now the
-        // *focused* mode rather than the only mode.
+        // is no modal. Only focused speech belongs in the private chat.
         ambient: false,
         ws: null,
         captureCtx: null,
@@ -61,6 +58,7 @@
         ready: false,
         serverReady: false,
         audioStartPromise: null,
+        modeHandoff: false,
         captureGeneration: 0,
         captureRecoveryPromise: null,
         captureMuteTimer: null,
@@ -86,9 +84,8 @@
     // ── ambient presence ─────────────────────────────────────────────────
     //
     // Everything that makes an open microphone legible without making it
-    // loud. Three jobs: put spoken turns into the chat thread where every
-    // other turn lives, show what she heard but let pass, and never once
-    // prompt for anything the user did not ask for.
+    // loud. Focused turns can appear in private chat. Shared-room words stay
+    // with the room's connection.
 
     const AMBIENT_PREF_KEY = 'aura.voice.ambient';
 
@@ -110,7 +107,7 @@
                 '<div class="ambient-overheard" id="ambient-overheard"></div>';
             // Clicking the indicator opens the focused surface — the fastest
             // route from "she is around" to "I want the full thing".
-            indicator.addEventListener('click', () => { surface(true); });
+            indicator.addEventListener('click', () => { void enterVoiceMode(); });
             document.body.appendChild(indicator);
             overheardEl = indicator.querySelector('#ambient-overheard');
             return indicator;
@@ -140,7 +137,9 @@
 
             setEnabled(on) {
                 if (!on) {
-                    if (indicator) indicator.classList.remove('ambient-on');
+                    clearTimeout(overheardTimer);
+                    if (overheardEl) overheardEl.textContent = '';
+                    if (indicator) indicator.classList.remove('ambient-on', 'ambient-overheard-show');
                     return;
                 }
                 ensureIndicator().classList.add('ambient-on');
@@ -158,11 +157,8 @@
                                 : 'listening';
             },
 
-            // A turn she took. It belongs in the chat thread exactly like a
-            // typed one — same bubble, same history, same everything. That
-            // identity is the point of the whole feature: there is no
-            // separate place where the spoken conversation lives.
             userSaid(text) {
+                if (state.ambient) return false;
                 if (typeof window.auraAppendVoiceTurn === 'function') {
                     window.auraAppendVoiceTurn('user', text);
                     return true;
@@ -172,7 +168,7 @@
             },
 
             auraChunk(text) {
-                if (!text) return false;
+                if (state.ambient || !text) return false;
                 if (typeof window.auraStreamVoiceReply !== 'function') return false;
                 window.auraStreamVoiceReply(text, !streaming);
                 streaming = true;
@@ -189,6 +185,7 @@
             },
 
             interrupted(spoken) {
+                if (state.ambient) return;
                 if (typeof window.auraInterruptVoiceReply === 'function') {
                     window.auraInterruptVoiceReply(spoken || '');
                 } else {
@@ -369,6 +366,7 @@
     }
 
     async function startCapture({ reason = 'capture_started' } = {}) {
+        const socket = state.ws;
         const currentTrack = state.micStream && state.micStream.getAudioTracks()[0];
         if (
             currentTrack
@@ -391,11 +389,13 @@
                     sampleRate: CAPTURE_RATE,
                 },
             });
+            if (state.ws !== socket || !state.serverReady) throw new DOMException('Voice session ended', 'AbortError');
             const track = stream.getAudioTracks()[0];
             if (!track) throw new Error('microphone stream has no audio track');
 
             ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: CAPTURE_RATE });
             await ctx.audioWorklet.addModule('/static/voice-capture-processor.js');
+            if (state.ws !== socket || !state.serverReady) throw new DOMException('Voice session ended', 'AbortError');
             const source = ctx.createMediaStreamSource(stream);
             node = new AudioWorkletNode(ctx, 'voice-capture-processor', {
                 processorOptions: { targetSampleRate: CAPTURE_RATE },
@@ -433,8 +433,8 @@
             node.port.onmessage = (e) => {
                 const d = e.data;
                 if (d.type === 'pcm') {
-                    if (state.ready && state.ws && state.ws.readyState === WebSocket.OPEN && !state.muted) {
-                        state.ws.send(d.pcm);
+                    if (state.ready && socket && state.ws === socket && socket.readyState === WebSocket.OPEN && !state.muted) {
+                        socket.send(d.pcm);
                     }
                 } else if (d.type === 'level') {
                     state.micLevel = d.level;
@@ -477,6 +477,7 @@
 
     async function recoverCapture(reason) {
         if (state.captureRecoveryPromise) return state.captureRecoveryPromise;
+        const socket = state.ws;
         state.captureRecoveryPromise = (async () => {
             state.ready = false;
             setStatus('recovering');
@@ -489,12 +490,15 @@
                     !state.active
                     || state.muted
                     || !state.serverReady
-                    || !state.ws
-                    || state.ws.readyState !== WebSocket.OPEN
+                    || !socket
+                    || state.ws !== socket
+                    || socket.readyState !== WebSocket.OPEN
                 ) return false;
                 if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+                if (state.ws !== socket) return false;
                 try {
                     await startCapture({ reason: `recovered:${reason}` });
+                    if (state.ws !== socket) return false;
                     state.ready = true;
                     setStatus(state.serverState === 'idle' ? 'listening' : state.serverState);
                     showMeta('microphone recovered');
@@ -503,6 +507,7 @@
                     lastError = err;
                 }
             }
+            if (state.ws !== socket) return false;
             sendDeviceState(
                 'unavailable',
                 `${reason}:${lastError && lastError.name ? lastError.name : 'reopen_failed'}`,
@@ -514,7 +519,7 @@
         try {
             return await state.captureRecoveryPromise;
         } finally {
-            state.captureRecoveryPromise = null;
+            if (state.ws === socket) state.captureRecoveryPromise = null;
         }
     }
 
@@ -543,6 +548,7 @@
         const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: PLAYBACK_RATE });
         state.playbackCtx = ctx;
         await ctx.audioWorklet.addModule('/static/voice-playback-processor.js');
+        if (state.playbackCtx !== ctx) return false;
 
         // Two independent lanes so a backchannel can overlap speech without
         // either one flushing the other.
@@ -614,6 +620,9 @@
         state.ready = false;
         state.serverReady = false;
         state.serverState = 'idle';
+        state.audioStartPromise = null;
+        state.captureRecoveryPromise = null;
+        state.currentReplyMirrored = false;
         state.interruptedUtterances.clear();
         state.rejectPendingSpeech = false;
         state.rejectAsides = false;
@@ -623,13 +632,14 @@
         state.ws = ws;
 
         ws.onopen = () => {
-            state.reconnectAttempts = 0;
+            if (state.ws !== ws) return;
             setStatus('preparing');
             const token = (window.AURA_API_TOKEN || '');
             if (token) ws.send(JSON.stringify({ type: 'auth', token }));
         };
 
         ws.onmessage = (e) => {
+            if (state.ws !== ws) return;
             if (typeof e.data === 'string') {
                 let msg;
                 try { msg = JSON.parse(e.data); } catch (_err) { return; }
@@ -648,24 +658,28 @@
         if (state.ws !== closedSocket) return;
         state.ready = false;
         state.serverReady = false;
+        if (state.ambient) {
+            clearTranscript();
+            ambient.setEnabled(false);
+        } else {
+            ambient.replyDone();
+        }
         await teardownAudio();
-        if (state.closingIntentionally || state.terminalFailure || !state.active) return;
+        if (state.ws !== closedSocket || state.closingIntentionally || state.terminalFailure || !state.active) return;
         scheduleReconnect();
     }
 
     async function activateAudioAfterReady(msg) {
         if (state.audioStartPromise) return state.audioStartPromise;
+        const socket = state.ws;
         state.audioStartPromise = (async () => {
             try {
-                await startPlayback();
+                if (!await startPlayback() || state.ws !== socket) return false;
                 if (!state.muted) await startCapture();
+                if (state.ws !== socket) return false;
                 await ensureAudioRunning();
-                if (
-                    !state.active
-                    || !state.serverReady
-                    || !state.ws
-                    || state.ws.readyState !== WebSocket.OPEN
-                ) {
+                if (state.ws !== socket) return false;
+                if (!state.active || !state.serverReady || socket.readyState !== WebSocket.OPEN) {
                     await teardownAudio();
                     return false;
                 }
@@ -677,6 +691,7 @@
                 sendCommand('set_floor', { open: !state.ambient });
                 return true;
             } catch (err) {
+                if (state.ws !== socket) return false;
                 console.error('[voice] authenticated audio init failed', err);
                 const denied = err && err.name === 'NotAllowedError';
                 state.ready = false;
@@ -695,7 +710,7 @@
                 }
                 return false;
             } finally {
-                state.audioStartPromise = null;
+                if (state.ws === socket) state.audioStartPromise = null;
             }
         })();
         return state.audioStartPromise;
@@ -731,6 +746,8 @@
                 // server-side microphone lease admission, and ASR/TTS warmup.
                 // Before this event getUserMedia is never called.
                 state.serverReady = true;
+                state.reconnectAttempts = 0;
+                state.modeHandoff = false;
                 // "hers": she takes her own voice out of the microphone against what she played, so the
                 // browser's echo cancellation stays off. On a Mac that is Apple's voice processing, which turns
                 // down and thins every other app's sound while the microphone is open (11 November 2026).
@@ -862,6 +879,11 @@
                 break;
 
             case 'voice.error':
+                if (state.modeHandoff && state.reconnectAttempts < 6 &&
+                    ['voice_session_capacity_reached', 'microphone_device_busy'].includes(msg.status)) {
+                    setStatus('reconnecting');
+                    break;
+                }
                 showMeta(msg.message || 'Voice error');
                 setStatus('error');
                 if (new Set([
@@ -869,6 +891,7 @@
                     'paired_device_session_revoked',
                     'owner_session_revoked',
                     'voice_disabled_in_settings',
+                    'ambient_voice_unavailable',
                     'voice_session_capacity_reached',
                     'microphone_owner_disabled',
                     'microphone_device_busy',
@@ -1160,17 +1183,25 @@
     // shows it. Guarding twenty `el.*` references on a flag is how a UI grows
     // two subtly different code paths; building the DOM and simply not
     // revealing it costs a few nodes and keeps one path.
-    async function openSession({ ambient: wantAmbient }) {
-        if (state.active) {
-            // Already listening. A focused request just reveals the surface.
-            if (!wantAmbient && state.ambient) surface(true);
-            return true;
-        }
+    let modeChange = Promise.resolve();
+
+    function openSession(wantAmbient) {
+        const change = modeChange.then(() => startSession(wantAmbient));
+        modeChange = change.catch(() => {});
+        return change;
+    }
+
+    async function startSession(wantAmbient) {
+        if (state.active && state.ambient === wantAmbient) return true;
+        const changingMode = state.active;
+        if (changingMode) await closeSession();
         buildSurface();
         state.active = true;
         state.ambient = Boolean(wantAmbient);
         state.closingIntentionally = false;
         state.terminalFailure = false;
+        state.modeHandoff = changingMode;
+        state.reconnectAttempts = 0;
         state.serverReady = false;
         setStatus('connecting');
         surface(!state.ambient);
@@ -1191,41 +1222,35 @@
             root.hidden = false;
             requestAnimationFrame(() => { root.classList.add('vm-open'); el.mute.focus(); });
             document.body.classList.add('vm-active');
-            state.ambient = false;
         } else {
             root.classList.remove('vm-open');
             root.hidden = true;
             document.body.classList.remove('vm-active');
             state.returnFocus?.focus?.();
         }
-        // Opening the focused surface is the user saying "everything I say
-        // now is for you". The server stands its addressivity gate down for
-        // the duration; without this, focused voice mode would still be
-        // second-guessing whether it was being spoken to, which is the one
-        // place that judgement is not wanted.
-        sendCommand('set_floor', { open: Boolean(show) });
     }
 
     async function enterVoiceMode() {
-        return openSession({ ambient: false });
+        return openSession(false);
     }
 
     async function enterAmbient() {
-        return openSession({ ambient: true });
+        return openSession(true);
     }
 
     async function teardownAudio() {
-        await stopCapture();
-        if (state.speechNode) { try { state.speechNode.disconnect(); } catch (_e) { /* already gone */ } state.speechNode = null; }
-        if (state.asideNode) { try { state.asideNode.disconnect(); } catch (_e) { /* already gone */ } state.asideNode = null; }
-        for (const key of ['playbackCtx']) {
-            const ctx = state[key];
-            if (ctx && ctx.state !== 'closed') { try { await ctx.close(); } catch (_e) { /* already closed */ } }
-            state[key] = null;
-        }
+        const { speechNode, asideNode, playbackCtx } = state;
+        state.speechNode = state.asideNode = state.playbackCtx = null;
         state.ready = false;
         state.serverReady = false;
         resetSpeechPlayback();
+        for (const node of [speechNode, asideNode]) {
+            if (node) { try { node.disconnect(); } catch (_e) { /* already gone */ } }
+        }
+        await stopCapture();
+        if (playbackCtx && playbackCtx.state !== 'closed') {
+            try { await playbackCtx.close(); } catch (_e) { /* already closed */ }
+        }
     }
 
     async function ensureAudioRunning() {
@@ -1239,57 +1264,77 @@
         return !suspended;
     }
 
-    // Leaving the focused surface is not the same as ending the conversation.
-    // If ambient listening is on, closing the modal drops back to it rather
-    // than shutting the microphone — otherwise "End" would silently turn off
-    // a setting the user never touched.
     async function leaveFocusedMode() {
         if (!state.active) return;
-        if (ambient.enabledByUser()) {
-            surface(false);
-            state.ambient = true;
-            exportTranscript();
-            return;
-        }
+        if (ambient.enabledByUser()) return enterAmbient();
         await exitVoiceMode();
     }
 
-    async function exitVoiceMode() {
-        if (!state.active) return;
+    function endVoiceSocket(ws) {
+        if (!ws || ws.readyState === WebSocket.CLOSED) return Promise.resolve();
+        return new Promise((resolve) => {
+            const timer = setTimeout(() => {
+                if (ws.readyState === WebSocket.OPEN) ws.close(1000, 'user ended voice mode');
+                resolve();
+            }, 2000);
+            ws.addEventListener('close', () => {
+                clearTimeout(timer);
+                resolve();
+            }, { once: true });
+            if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ command: 'close_session' }));
+            else if (ws.readyState === WebSocket.CONNECTING) ws.close();
+        });
+    }
+
+    function exitVoiceMode() {
+        const change = modeChange.then(closeSession);
+        modeChange = change.catch(() => {});
+        return change;
+    }
+
+    async function closeSession() {
+        if (!state.active && !state.ws) return;
         state.active = false;
-        state.ambient = false;
         state.closingIntentionally = true;
         state.serverReady = false;
         clearTimeout(state.reconnectTimer);
         if (state.rafHandle) cancelAnimationFrame(state.rafHandle);
 
-        if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-            sendCommand('stop');
-            state.ws.close(1000, 'user ended voice mode');
-        }
+        const socket = state.ws;
         state.ws = null;
+        state.audioStartPromise = null;
+        const closingSocket = endVoiceSocket(socket);
         await teardownAudio();
-
-        // Hand the conversation back to the text thread so nothing said out
-        // loud is lost when the surface closes.
+        ambient.replyDone();
         exportTranscript();
+        ambient.setEnabled(false);
+        state.ambient = false;
 
         root.classList.remove('vm-open');
         root.hidden = true;
         document.body.classList.remove('vm-active');
         state.returnFocus?.focus?.();
         setTimeout(() => { if (!state.active && root) root.classList.remove('vm-show-transcript'); }, 400);
+        await closingSocket;
+    }
+
+    function clearTranscript() {
+        state.transcript = [];
+        state.partialStable = state.partialTentative = state.spokenSoFar = '';
+        if (el.transcript) el.transcript.replaceChildren();
+        if (el.captionUser) el.captionUser.textContent = '';
+        if (el.captionAura) el.captionAura.textContent = '';
     }
 
     function exportTranscript() {
-        if (!state.transcript.length) return;
-        const sink = window.auraAppendVoiceTranscript;
-        if (typeof sink === 'function') {
+        if (!state.ambient && state.transcript.length) {
+            const sink = window.auraAppendVoiceTranscript;
             const missing = state.transcript.filter((line) => !line.mirroredToChat);
-            try { if (missing.length) sink(missing); } catch (err) { console.warn('[voice] transcript export failed', err); }
+            try { if (missing.length && typeof sink === 'function') sink(missing); } catch (err) {
+                console.warn('[voice] transcript export failed', err);
+            }
         }
-        state.transcript = [];
-        if (el.transcript) el.transcript.innerHTML = '';
+        clearTranscript();
     }
 
     async function toggleMute() {
@@ -1403,7 +1448,7 @@
         ambientEnabled: () => ambient.enabledByUser(),
         setAmbient: async (on) => {
             ambient.setPreference(on);
-            if (on) return enterAmbient();
+            if (on) return state.active || enterAmbient();
             await exitVoiceMode();
             ambient.setEnabled(false);
             return false;

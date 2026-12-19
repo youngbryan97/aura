@@ -343,6 +343,16 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
             if candidate_mode.strip().lower() == "ambient":
                 requested_mode = "ambient"
 
+        session_config = DuplexConfig.load()
+        if requested_mode == "ambient" and not session_config.ambient.enabled:
+            await ws.send_text(json.dumps({
+                "type": "voice.error",
+                "status": "ambient_voice_unavailable",
+                "message": "Room listening is off. You can still open focused voice.",
+            }))
+            await ws.close(code=4004, reason="Ambient listening disabled")
+            return
+
         microphone_authority = get_microphone_authority()
         lease_result = await asyncio.to_thread(
             microphone_authority.acquire,
@@ -467,7 +477,6 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
             live.heard_elsewhere(transcript, reply or "")
             return reply
 
-        session_config = DuplexConfig.load()
         model_runtime = get_voice_model_runtime(session_config)
         await model_runtime.reserve_session(session_id)
         session = DuplexVoiceSession(
@@ -564,17 +573,18 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
 
         pinning: asyncio.Task | None = None
         opening: asyncio.Task | None = None
+        closing_requested = False
         held_for_voice = requested_mode == "focused"  # her voice mode, opened by the person; not ambient listening
         try:
             if held_for_voice:
                 a_voice_session(session_id, True)
             await session.start()
             logger.info("Voice session %s opened from %s", session_id, host)
-            # Her address reader loads now, so the first thing said in the session does not wait for it.
-            from core.voice.duplex.address_process import warm_her_address_process
+            if ambient_voice:
+                from core.voice.duplex.address_process import warm_her_address_process
 
-            get_task_tracker().create_task(asyncio.to_thread(warm_her_address_process),
-                                           name=f"VoiceAddressReader.warm:{session_id}")
+                get_task_tracker().create_task(asyncio.to_thread(warm_her_address_process),
+                                               name=f"VoiceAddressReader.warm:{session_id}")
             # History loading and worker pinning run beside audio intake so the
             # socket continues to service audio frames and keepalive while they wait.
             opening = get_task_tracker().create_task(her_live_context_opens(), name=f"VoiceLiveContext:{session_id}")
@@ -618,6 +628,12 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
                     except json.JSONDecodeError:
                         continue
                     if isinstance(payload, dict):
+                        if payload.get("command") == "close_session":
+                            closing_requested = True
+                            break
+                        if payload.get("command") == "set_floor" and not ambient_voice and payload.get("open") is False:
+                            closing_requested = True
+                            break
                         await session.handle_command(payload)
 
         finally:
@@ -636,6 +652,10 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
             microphone_lease = None
             _release_voice_session(session_id)
             reserved_session_id = ""
+            if closing_requested:
+                async with send_lock:
+                    with contextlib.suppress(*_VOICE_ERRORS, WebSocketDisconnect):
+                        await ws.close(code=1000, reason="Voice session ended")
             if opening is not None and not opening.done():
                 opening.cancel()
             if pinning is not None:

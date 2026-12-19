@@ -66,6 +66,9 @@ These are functional claims. Use the evidence stages in
   the owner's action or relational-memory authority from device authentication.
   Each shared-room connection has its own transcript. On a paired device,
   focused speech and typed chat use the device's private conversation.
+  Changing audiences closes the old socket and releases its microphone lease.
+  The [browser controls](../tests/test_voice_settings_lifetime.py) keep room
+  speech out of private chat and reject events from the old connection.
 - The admitted voice turn holds the existing foreground reservation until
   listening resumes or the session closes. The [initiative controls](../tests/test_autonomy_visibility.py)
   check that ongoing conversation inhibits visible autonomous delivery and that

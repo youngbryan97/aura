@@ -93,8 +93,8 @@ def test_microphone_denial_happens_before_voice_models_are_constructed(monkeypat
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("failed_model_admission", [False, True])
-def test_voice_transport_releases_microphone_and_capacity(monkeypatch, failed_model_admission):
+@pytest.mark.parametrize("stop", ["revoked", "model_failed", "close_session", "close_floor"])
+def test_voice_transport_releases_microphone_and_capacity(monkeypatch, stop):
     async def exercise() -> None:
         from core.voice.duplex import address_process
         from interface.routes import voice_duplex
@@ -158,12 +158,12 @@ def test_voice_transport_releases_microphone_and_capacity(monkeypatch, failed_mo
 
             async def reserve_session(self, session_id):
                 self.session_id = session_id
-                if failed_model_admission:
+                if stop == "model_failed":
                     raise RuntimeError("model admission unavailable")
 
             def release_session(self, session_id):
                 assert session_id == self.session_id
-                if failed_model_admission:
+                if stop == "model_failed":
                     raise RuntimeError("model release unavailable")
 
             @staticmethod
@@ -178,7 +178,7 @@ def test_voice_transport_releases_microphone_and_capacity(monkeypatch, failed_mo
 
             async def start(self):
                 nonlocal input_allowed
-                input_allowed = False
+                input_allowed = stop != "revoked"
 
             async def close(self):
                 return None
@@ -188,11 +188,29 @@ def test_voice_transport_releases_microphone_and_capacity(monkeypatch, failed_mo
 
         monkeypatch.setattr(voice_duplex, "DuplexVoiceSession", Session)
         socket = _Socket()
+        if stop in {"close_session", "close_floor"}:
+            close = socket.close
+
+            async def close_after_release(*, code, reason):
+                assert code == 1000 and not lease.active
+                assert not voice_duplex._SESSION_RESERVATIONS
+                await close(code=code, reason=reason)
+
+            async def read_close():
+                command = {"command": "close_session"} if stop == "close_session" else {
+                    "command": "set_floor", "open": False,
+                }
+                return {"type": "websocket.receive", "text": json.dumps(command)}
+
+            socket.close = close_after_release
+            socket.receive = read_close
 
         await asyncio.wait_for(voice_duplex.voice_duplex_endpoint(socket), timeout=2.0)
-        if failed_model_admission:
+        if stop == "model_failed":
             assert socket.close_code == 1011
             assert released == ["duplex_transport_closed"]
+        elif stop in {"close_session", "close_floor"}:
+            assert socket.close_code == 1000 and released == ["duplex_session_closed"]
         else:
             assert socket.close_code == 4004
             assert socket.close_reason == "Voice disabled"
@@ -200,5 +218,28 @@ def test_voice_transport_releases_microphone_and_capacity(monkeypatch, failed_mo
             assert released == ["duplex_session_closed"]
         assert voice_duplex._SESSION_RESERVATIONS == {}
         assert voice_duplex._SESSION_MICROPHONE_LEASES == {}
+
+    asyncio.run(exercise())
+
+
+def test_room_listening_requires_the_ambient_address_gate(monkeypatch):
+    async def exercise() -> None:
+        from interface.routes import voice_duplex
+
+        _local_auth(monkeypatch)
+        monkeypatch.setenv("AURA_VOICE_AMBIENT", "0")
+        monkeypatch.setattr(voice_duplex, "_voice_input_permitted", lambda: True)
+        monkeypatch.setattr(voice_duplex, "_voice_output_permitted", lambda: True)
+
+        def unexpected_microphone():
+            pytest.fail("The ambient connection reached microphone acquisition.")
+
+        monkeypatch.setattr(voice_duplex, "get_microphone_authority", unexpected_microphone)
+        socket = _Socket()
+        socket.query_params = {"mode": "ambient"}
+        await voice_duplex.voice_duplex_endpoint(socket)
+        assert socket.close_code == 4004
+        assert json.loads(socket.text[-1])["status"] == "ambient_voice_unavailable"
+        assert not voice_duplex._SESSION_RESERVATIONS
 
     asyncio.run(exercise())
