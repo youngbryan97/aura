@@ -315,8 +315,13 @@ mixed workshop reply took 61.138 seconds and returned the native bound and
 the packaging guidance, but a draft sentence overstated the effect of
 choosing which rolls to use. The specialist input projection now replaces
 the answered span at the language-worker boundary while retaining the user's
-separate premises. The new projection has isolated regression coverage.
-Open-world scientific inference and live verification of that later change
+separate premises. For a refuted guarantee, the calculation now carries an
+attainable endpoint at which choosing different items cannot change the
+answer. Delivery preserves this finding and the separate advice when a
+draft reopens that exact comparison and claims that selection alone can
+guarantee it. The source controls also distinguish attainable thresholds
+from guarantees and leave additional operations or constraints unresolved.
+Signed replay of these corrections and open-world scientific inference
 remain open.
 
 ## Operational autonomy

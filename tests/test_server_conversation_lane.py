@@ -19585,6 +19585,33 @@ async def test_chat_retains_a_checked_remainder_from_ordinary_quantity_language(
             assert remaining_composition_budget(message) is None
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("comparison", "finding"), [
+    ("could at least 15 metres remain?", "It is possible for the total to be at least 15 metres."),
+    ("is it possible for at least 21 metres to remain?", "The total cannot be at least 21 metres."),
+    ("could at most 12 metres remain?", "It is possible for the total to be at most 12 metres."),
+])
+async def test_chat_answers_attainability_without_changing_it_to_a_guarantee(comparison, finding):
+    from core.conversation.supporting_evidence import checked_specialist_observations, source_findings_for_delivery
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_supporting_evidence import record_computational_support
+
+    request = (
+        "I have four rolls, each between 6 and 10 metres long. "
+        f"If I use two of them, {comparison} How should I pack them?"
+    )
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="attainability", turn_id=turn.turn_id):
+        await record_computational_support(request)
+        receipt, = checked_specialist_observations()
+        assert receipt["clause_completed_by_specialist"]
+        assert "12 to 20 metres" in receipt["observation"] and finding in receipt["observation"]
+        packing = "Label the rolls and store them in separate compartments."
+        reply, packet = source_findings_for_delivery(request, packing)
+        assert not packet and finding in reply and reply.endswith(packing)
+
+
 @pytest.mark.parametrize("message", [
     'The note says, "I have three rolls, each between 5 and 7 metres long." '
     "If I use two rolls, can I guarantee at least six metres left?",
@@ -19592,6 +19619,12 @@ async def test_chat_retains_a_checked_remainder_from_ordinary_quantity_language(
     "If I use two straps, can I guarantee at least six metres left?",
     "I have three rolls, each between 5 and 7 metres long. "
     "If I do not use two rolls, can I guarantee at least six metres left?",
+    "I have four rolls, each between 6 and 10 metres long. "
+    "If I use two of them, can I be sure at least 15 metres will remain after trimming?",
+    "I have four rolls, each between 6 and 10 metres long. "
+    "If I use two of them, can I be sure at least 15 metres of the blue ribbon will remain?",
+    "I have four rolls, each between 6 and 10 metres long. "
+    "If I use two of them, is it likely that at least 15 metres will remain?",
 ])
 def test_unbound_inventory_facts_are_not_computed(message):
     from core.cognition.quantity_remainders import read_inventory_remainder
@@ -20151,6 +20184,25 @@ async def test_reply_coverage_uses_checked_clause_only_in_its_own_request():
         delivered, packet = source_findings_for_delivery(request, packaging)
         assert not packet
         assert "12 to 20 metres" in delivered and delivered.endswith(packaging)
+        replay = (
+            "Let me work through this.\n\n**Can you be sure at least 15 m remain?**\n\n"
+            "No — not in the worst case, but yes if you choose which two to use.\n\n"
+            + packaging
+        )
+        reconciled, packet = source_findings_for_delivery(request, replay)
+        assert not packet
+        assert reconciled == delivered
+        assert "any choice leaves 12 metres" in reconciled
+
+        for independently_scoped in (
+            replay.replace("Let me work through this.", "Suppose you measured the rolls and two are 9 m long."),
+            replay.replace("15 m", "12 m"),
+            replay.replace("15 m", "15 feet"),
+            replay.replace("choose which two to use", "measure two rolls at 8 metres each"),
+            "```text\n" + replay + "\n```",
+        ):
+            verified, packet = source_findings_for_delivery(request, independently_scoped)
+            assert not packet and verified.endswith(independently_scoped)
         assert reason in assess_user_facing_reply(request, delivered.removesuffix(packaging)).reasons
         changed = request.replace("four rolls", "five rolls")
         assert reason in assess_user_facing_reply(changed, packaging).reasons

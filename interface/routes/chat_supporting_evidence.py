@@ -43,6 +43,16 @@ class _ArithmeticFinding:
 
 
 @dataclass(frozen=True, slots=True)
+class _InventorySupport:
+    source: str
+    finding: str
+    scope: str
+    digest: str
+    premises: tuple[str, ...]
+    refuted_remainder: tuple[str, str, str] | None
+
+
+@dataclass(frozen=True, slots=True)
 class _WrittenSubproblems:
     arithmetic: tuple[_ArithmeticFinding, ...] = ()
     formal: tuple[_FormalSubproblem, ...] = ()
@@ -325,13 +335,14 @@ async def record_computational_support(request: str, *, allow_named: bool = True
                     )
                     proof = None
                 if proof is not None:
-                    source, finding, scope, digest, premises = proof
+                    source = proof.source
                     start = request.find(source)
                     span = (start, start + len(source)) if start >= 0 and request.count(source) == 1 else None
                     record_supporting_reply_evidence(
-                        request, producer="quantity bounds", source=source, observed=finding,
-                        scope=scope, source_span=span,
-                        evidence_roots=(digest,), completes_clause=True, premises=premises,
+                        request, producer="quantity bounds", source=source, observed=proof.finding,
+                        scope=proof.scope, source_span=span,
+                        evidence_roots=(proof.digest,), completes_clause=True, premises=proof.premises,
+                        refuted_remainder=proof.refuted_remainder,
                     )
             if _MARKED_MATH.search(request):
                 marked = await run_interactive_cpu(
@@ -347,7 +358,7 @@ async def record_computational_support(request: str, *, allow_named: bool = True
         record_degradation("chat.computational_support", exc, severity="info", enforce_failure_policy=False)
 
 
-def _inventory_support(plain: str) -> tuple[str, str, str, str, tuple[str, ...]] | None:
+def _inventory_support(plain: str) -> _InventorySupport | None:
     from fractions import Fraction
 
     from core.cognition.quantity_remainders import read_inventory_remainder
@@ -369,12 +380,26 @@ def _inventory_support(plain: str) -> tuple[str, str, str, str, tuple[str, ...]]
         f"the total would be {amount} {model.unit_words}."
     )
     guarantee = evidence["guarantee"]
-    relation = "at least" if model.relation == ">=" else "at most"
-    limit = f"{relation} {model.threshold} {model.threshold_unit_words}"
-    if guarantee["status"] == "proved":
+    edge = "least" if model.relation == ">=" else "most"
+    limit = f"at {edge} {model.threshold} {model.threshold_unit_words}"
+    refuted_remainder = None
+    if model.asks_possibility:
+        if guarantee["status"] == "refuted":
+            finding += f" It is possible for the total to be {limit}."
+        elif guarantee["status"] == "proved":
+            finding += f" The total cannot be {limit}."
+        else:
+            finding += f" The bounds leave it open whether the total can be {limit}."
+    elif guarantee["status"] == "proved":
         finding += f" That guarantees {limit}."
     elif guarantee["status"] == "refuted":
+        refuted_remainder = (edge, str(model.threshold), model.threshold_unit)
         finding += f" The total isn't guaranteed to be {limit}."
+        endpoint = model.lower if model.relation == ">=" else model.upper
+        finding += (
+            f" If each item measures {endpoint} {model.unit_words}, any choice leaves "
+            f"{endpoint * (model.total - model.removed)} {model.unit_words}."
+        )
     else:
         finding += f" The bounds leave it open whether the total will always be {limit}."
     if model.hypothetical:
@@ -385,7 +410,7 @@ def _inventory_support(plain: str) -> tuple[str, str, str, str, tuple[str, ...]]
     premises = tuple(sentence.rstrip(" .!?") for sentence in model.premises)
     digest = canonical_request_hash({"input": given, "evidence": evidence, "finding": finding, "scope": scope,
                                      "premises": premises})
-    return model.question.rstrip(" .!?"), finding, scope, digest, premises
+    return _InventorySupport(model.question.rstrip(" .!?"), finding, scope, digest, premises, refuted_remainder)
 
 
 async def _keep_written_subproblems(

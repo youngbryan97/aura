@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from fractions import Fraction
 from hashlib import sha256
 from typing import Literal
 
@@ -21,6 +23,7 @@ def record_supporting_reply_evidence(
     request: str, *, producer: str, source: str, observed: str, scope: str,
     evidence_roots: tuple[str, ...] = (), consumes_input: bool = False, completes_clause: bool = False,
     premises: tuple[str, ...] = (), source_span: tuple[int, int] | None = None,
+    refuted_remainder: tuple[str, str, str] | None = None,
 ) -> bool:
     """Bind a native observation and its scope to the request's exact turn."""
     if not scope:
@@ -28,6 +31,7 @@ def record_supporting_reply_evidence(
     return _record_scoped_support(
         _RECEIPT_KIND, request, producer, source, observed, scope, evidence_roots, consumes_input,
         completes_clause=completes_clause, premises=premises, source_span=source_span,
+        refuted_remainder=refuted_remainder,
     )
 
 
@@ -50,6 +54,7 @@ def _record_scoped_support(
     kind: str, request: str, producer: str, source: str, observed: str, scope: str, evidence_roots: tuple[str, ...],
     consumes_input: bool, *, gap: str | None = None, completes_clause: bool = False,
     premises: tuple[str, ...] = (), source_span: tuple[int, int] | None = None,
+    refuted_remainder: tuple[str, str, str] | None = None,
 ) -> bool:
     turn, custody = current_turn(), current_turn_evidence_custody()
     if (turn is None or custody is None or turn.turn_id != custody.turn_id
@@ -73,6 +78,8 @@ def _record_scoped_support(
                 payload["source_span"] = [left, right]
         if premises:
             payload["premises_sha256"] = tuple(sha256(premise.encode()).hexdigest() for premise in premises)
+        if refuted_remainder is not None:
+            payload["refuted_remainder_guarantee"] = refuted_remainder
     if gap and evidence_roots:
         payload["gap"] = gap
     turn.record_receipt(kind, {
@@ -155,6 +162,8 @@ def remaining_composition_budget(request: str) -> int | None:
     request_digest = sha256(request.encode()).hexdigest()
     receipts = [item for item in checked_specialist_observations() if item["request_sha256"] == request_digest]
     if not receipts:
+        return None
+    if complete_supported_reply(request):
         return None
     consumed = {item["source_sha256"] for item in receipts if item.get("input_consumed_by_specialist") is True}
     excluded = {tuple(item["source_span"]) for item in receipts if item.get("source_span")}
@@ -459,11 +468,57 @@ def checked_question_parts(request: str, parts: tuple[str, ...]) -> frozenset[st
     )
 
 
+_REMAINDER_QUESTION_HEADING = re.compile(
+    r"^[ \t]*(?:#{1,6}[ \t]+|\*\*)Can (?:you|we|I) be (?:sure|certain) "
+    r"(?:that )?at (?P<edge>least|most) (?P<value>\d{1,16}(?:\.\d{1,8})?) "
+    r"(?P<unit>[\wµ°]+) (?:will )?remain\?\*{0,2}[ \t]*\r?$",
+    re.IGNORECASE | re.MULTILINE,
+)
+_CHOICE_ALONE_ANSWER = re.compile(
+    r"(?:No\b[^.!?\r\n]{0,100},[ \t]+but[ \t]+)?Yes\b,?[ \t]+"
+    r"if (?:you|we) (?:choose|pick|select) which (?:\w+ )?to (?:use|keep|remove|take)\.",
+    re.IGNORECASE,
+)
+_ANALYSIS_LEAD = re.compile(r"(?:let me|let's) (?:work|think) (?:through|this through)(?: this)?\.", re.IGNORECASE)
+
+
+def _reconcile_remainder_guarantee(reply: str, findings: tuple[dict, ...]) -> str:
+    """Remove a replayed choice-only guarantee contradicted by a checked homogeneous endpoint."""
+    refuted = [item["refuted_remainder_guarantee"] for item in findings if item.get("refuted_remainder_guarantee")]
+    if len(refuted) != 1:
+        return reply
+    from core.conversation.request_coverage import protected_reply_material
+    from core.engineering.units import DimensionError, rational_unit_scale
+
+    edge, threshold, unit = refuted[0]
+    protected = protected_reply_material(reply)
+    for heading in _REMAINDER_QUESTION_HEADING.finditer(reply):
+        prefix = reply[:heading.start()].strip()
+        if prefix and not _ANALYSIS_LEAD.fullmatch(prefix):
+            return reply
+        if heading["edge"].casefold() != edge or protected(*heading.span()):
+            continue
+        try:
+            scale, dimension = rational_unit_scale(unit)
+            stated_scale, stated_dimension = rational_unit_scale(heading["unit"])
+        except (DimensionError, KeyError):
+            continue
+        if stated_dimension != dimension or Fraction(heading["value"]) * stated_scale != Fraction(threshold) * scale:
+            continue
+        body_start = len(reply) - len(reply[heading.end():].lstrip())
+        line_end = reply.find("\n", body_start)
+        line_end = line_end if line_end >= 0 else len(reply)
+        if not protected(body_start, line_end) and _CHOICE_ALONE_ANSWER.fullmatch(reply[body_start:line_end].strip()):
+            return reply[line_end:].lstrip()
+    return reply
+
+
 def source_findings_for_delivery(request: str, reply: str) -> tuple[str, bool]:
     """Keep the runtime's findings with a draft and recognize serialized effects in prose."""
     digest = sha256(request.encode()).hexdigest()
     observations = tuple(item for item in checked_specialist_observations() if item["request_sha256"] == digest)
-    known = [item["observation"] for item in _checked_clause_findings(request, observations)] if reply.strip() else []
+    findings = _checked_clause_findings(request, observations) if reply.strip() else ()
+    known = [item["observation"] for item in findings]
     if question_after_bound_sources(request):
         if _unexecuted_source_effect_packet(reply):
             return reply, True
@@ -472,8 +527,9 @@ def source_findings_for_delivery(request: str, reply: str) -> tuple[str, bool]:
             known.append(gaps)
         known.extend(_source_reading_status(item) for item in _supporting_observations(_SOURCE_READING_KIND)
                      if item["request_sha256"] == digest and not item["complete"])
+    reply = _reconcile_remainder_guarantee(reply, findings)
     rendered = tuple(dict.fromkeys(text for text in known if text and text not in reply))
-    return ("\n\n".join((*rendered, reply)) if rendered else reply), False
+    return ("\n\n".join(filter(None, (*rendered, reply))) if rendered else reply), False
 
 
 def _unexecuted_source_effect_packet(reply: str) -> bool:

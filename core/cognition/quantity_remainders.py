@@ -22,13 +22,16 @@ class InventoryRemainder:
     question: str
     hypothetical: bool = False
     premises: tuple[str, ...] = ()
+    asks_possibility: bool = False
 
     def inputs(self) -> dict[str, Any]:
+        # An attainable satisfying value refutes the universal complement.
+        relation = {">=": "<", "<=": ">"}[self.relation] if self.asks_possibility else self.relation
         return {
             "expression": f"({self.total} - {self.removed}) * amount",
             "inputs": {"amount": {"lower": str(self.lower), "upper": str(self.upper), "unit": self.unit}},
             "to": self.unit,
-            "guarantee": {"relation": self.relation, "value": str(self.threshold), "unit": self.threshold_unit},
+            "guarantee": {"relation": relation, "value": str(self.threshold), "unit": self.threshold_unit},
         }
 
 
@@ -71,7 +74,9 @@ def _range(sentence: Any) -> tuple[Fraction, Fraction, Any, str, Any, str] | Non
     """Bind the two numbers and the single unit in a complete interval expression."""
     tokens = tuple(sentence)
     bounds = []
-    for opening, first, conjunction, last, measure in zip(tokens, tokens[1:], tokens[2:], tokens[3:], tokens[4:]):
+    for opening, first, conjunction, last, measure in zip(
+        tokens, tokens[1:], tokens[2:], tokens[3:], tokens[4:], strict=False,
+    ):
         left, join = opening.lemma_, conjunction.lemma_
         if (left, join) not in {("between", "and"), ("from", "to")} and join not in {"to", "-", "–", "—"}:
             continue
@@ -98,6 +103,30 @@ def _unqualified_distribution(sentence: Any, quantifier: Any, start: Any, dimens
 
 def _is_negated(token: Any) -> bool:
     return any(child.dep_ == "neg" for child in token.children)
+
+
+def _remainder_question_mode(sentence: Any, measure: Any, outcome: Any, removal: Any) -> bool | None:
+    """Read the quantifier only when the calculation accounts for the whole comparison."""
+    root = sentence.root
+    understood = {root, outcome, *measure.ancestors}
+    if any(
+        word.dep_ == "neg"
+        or (word.dep_ == "acomp" and word.head in understood and word.lemma_ not in {"possible", "sure", "certain"})
+        or (word.pos_ == "VERB" and word not in understood and word != removal)
+        or (word.dep_ == "prep" and word.head in {measure, outcome} and removal not in word.subtree)
+        for word in sentence
+    ):
+        return None
+    if root.lemma_ not in {"be", "have", "remain", "leave", "guarantee"}:
+        return None
+    if root.lemma_ == "guarantee" or any(
+        word.lemma_ in {"sure", "certain", "always"} and word.head in understood for word in sentence
+    ):
+        return False
+    return any(
+        word.lemma_ in {"possible", "can", "could", "may", "might"} and word.head in understood
+        for word in sentence
+    )
 
 
 def _removed_count(action: Any, noun: Any) -> int | None:
@@ -227,7 +256,7 @@ def read_inventory_remainder(text: str) -> InventoryRemainder | None:
                 return None
             if any(child.dep_ in {"conj", "advcl", "parataxis"} and child.pos_ == "VERB" for child in action.children):
                 return None
-            differences.append(removed)
+            differences.append((removed, action))
             if action == sentence.root and not sentence.text.rstrip().endswith("?"):
                 premises.append(sentence.text)
         if not sentence.text.rstrip().endswith("?"):
@@ -236,20 +265,26 @@ def read_inventory_remainder(text: str) -> InventoryRemainder | None:
             continue
         limits = []
         words = tuple(sentence)
-        for at, extreme, numeral, measure in zip(words, words[1:], words[2:], words[3:]):
+        for at, extreme, numeral, measure in zip(words, words[1:], words[2:], words[3:], strict=False):
             if at.lemma_ != "at" or extreme.lower_ not in {"least", "most"} or numeral.head != measure:
                 continue
-            if not any(child.lemma_ in {"leave", "remain"} for child in measure.children) and (
-                measure.head.lemma_ not in {"leave", "remain"}
-            ):
+            outcomes = tuple(
+                word for word in (measure.head, *measure.children) if word.lemma_ in {"leave", "remain"}
+            )
+            if len(outcomes) != 1:
                 continue
             threshold, target_unit = _number(numeral), _unit(measure)
             if threshold is not None and target_unit is not None and target_unit[1] == dimension:
-                limits.append((">=" if extreme.lower_ == "least" else "<=", threshold, target_unit[0], measure.text))
-        if len(limits) != 1 or len(differences) != 1 or differences[0] > total:
+                limits.append((">=" if extreme.lower_ == "least" else "<=", threshold, target_unit[0], measure, outcomes[0]))
+        if len(limits) != 1 or len(differences) != 1 or differences[0][0] > total:
+            continue
+        relation, threshold, target_unit, measure, outcome = limits[0]
+        removed, removal = differences[0]
+        asks_possibility = _remainder_question_mode(sentence, measure, outcome, removal)
+        if asks_possibility is None:
             continue
         return InventoryRemainder(
-            total, differences[0], lower, upper, unit, unit_words, *limits[0],
-            sentence.text, hypothetical, tuple(premises),
+            total, removed, lower, upper, unit, unit_words, relation, threshold, target_unit, measure.text,
+            sentence.text, hypothetical, tuple(premises), asks_possibility,
         )
     return None
