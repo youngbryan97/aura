@@ -2257,6 +2257,31 @@ async def test_native_time_keeps_all_branches_and_respects_exact_vs_cumulative_h
     assert answer is not None and answer.complete and answer.receipt["worker_evidence"] == odd
 
 
+def test_finite_time_composes_only_states_closed_under_successors_from_the_starts():
+    from core.cognition.finite_time import FiniteTime, advance_finite_time
+
+    states = {
+        "low": {"observation": "low", "transitions": {"advance": "high"}},
+        "high": {"observation": "high", "transitions": {"return": "low"}},
+    }
+    spec = {"world": {"start": "low", "states": states}, "steps": 10**44 + 1, "max_work": 12}
+    reference = advance_finite_time(FiniteTime.model_validate(spec))
+    assert reference["destinations"] == ["high"]
+
+    states.update({
+        f"other:{i}": {"observation": "", "transitions": {"advance": f"other:{(i + 1) % 500}", "join": "low"}}
+        for i in range(500)
+    })
+    expanded = FiniteTime.model_validate(spec)
+    result = advance_finite_time(expanded)
+    assert result["status"] == "proved" and result["destinations"] == reference["destinations"]
+    assert result["relation_states"] == 2 and result["work"] == reference["work"]
+    chosen = expanded.model_copy(update={"initial": ["low", "other:0"], "steps": 1})
+    result = advance_finite_time(chosen)
+    assert result["destinations"] == ["high", "low", "other:1"]
+    assert result["relation_states"] == len(states)
+
+
 def test_outcome_repair_reuses_checked_values_when_a_move_keeps_its_successor_class():
     from core.cognition.finite_state_abstraction import (
         FiniteObservationWorld,

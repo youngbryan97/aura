@@ -72,6 +72,12 @@ relation becomes idempotent. A cyclic regression distinguishes outcomes
 at \(10^{44}+1\) steps from the next exact horizon. A separate comparison
 matched 2,800 direct traversals. Opponent choices contribute to what is
 possible, while a claim of guaranteed progress needs its own proof.
+Composition now takes the successor closure of its starting states before
+squaring the relation. In a 502-state regression, a query starting in a
+two-state cycle uses the same composition work as the isolated cycle.
+A query that starts outside that cycle can still enter it. A separate
+deterministic check matched 3,072 successive evaluations across exact
+and cumulative horizons, with and without terminal persistence.
 The ranked threshold game addresses a different question. When every
 move is an additive shift available throughout play and the stopping
 condition is linear, the condition determines a scalar rank. The engine

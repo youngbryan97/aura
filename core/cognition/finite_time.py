@@ -30,11 +30,21 @@ class _WorkExhausted(Exception):
 
 def advance_finite_time(spec: FiniteTime) -> dict[str, Any]:
     states = spec.world.checked()
-    names = tuple(sorted(states))
-    indices = {name: index for index, name in enumerate(names)}
-    starts = spec.initial or [spec.world.start]
-    if set(starts) - states.keys():
+    starts = set(spec.initial or [spec.world.start])
+    if starts - states.keys():
         raise ValueError("each initial state must be observed in the transition model")
+
+    # Successor composition cannot enter a component without a path from
+    # the initial states. Build the relation on that closed set.
+    reachable = set(starts)
+    pending = list(starts)
+    while pending:
+        name = pending.pop()
+        children = set(states[name].transitions.values()) - reachable
+        reachable.update(children)
+        pending.extend(children)
+    names = tuple(sorted(reachable))
+    indices = {name: index for index, name in enumerate(names)}
 
     def positions(mask: int) -> Iterator[int]:
         while mask:
@@ -46,9 +56,9 @@ def advance_finite_time(spec: FiniteTime) -> dict[str, Any]:
     rows = tuple(sum(1 << indices[child] for child in set(states[name].transitions.values()))
                  | ((1 << index) if spec.horizon == "within" or spec.hold_terminal and states[name].terminal is not None else 0)
                  for index, name in enumerate(names))
-    population = sum(1 << indices[name] for name in set(starts))
+    population = sum(1 << indices[name] for name in starts)
     body: dict[str, Any] = {"schema": "aura.finite_time.v1", "request_sha256": canonical_request_hash(spec.model_dump(mode="json")),
-                            "steps": str(spec.steps), "horizon": spec.horizon}
+                            "steps": str(spec.steps), "horizon": spec.horizon, "relation_states": len(names)}
     work = 0
 
     def follow(mask: int, relation: tuple[int, ...]) -> int:
