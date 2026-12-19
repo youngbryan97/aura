@@ -422,16 +422,16 @@ class AutonomyMixin:
                     from core.conversation.sitting import current_desk_conversation
 
                     conversation = current_desk_conversation()
-                    if conversation is None or getattr(agency, "_expression_pending", False):
+                    pending = getattr(agency, "_expression_task", None)
+                    if conversation is None or (pending is not None and not pending.done()):
                         await agency.settle_expression(raw_action, None)
                         return
-                    agency._expression_pending = True
                     task = self._fire_and_forget(
                         self._express_agency_reading(agency, raw_action, action, conversation),
                         name="agency.expression",
                     )
+                    agency._expression_task = task
                     if task is None:
-                        agency._expression_pending = False
                         await agency.settle_expression(raw_action, None)
                     return
                 decision = None
@@ -1014,7 +1014,6 @@ class AutonomyMixin:
                     metadata={"keep_in_transcript": True, "visible_presence": True},
                 )
         finally:
-            agency._expression_pending = False
             await agency.settle_expression(raw_action, decision)
 
     async def emit_spontaneous_message(

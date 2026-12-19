@@ -49,6 +49,10 @@ class _AgencyHarness(AutonomyMixin):
         self.thoughts.append(message)
 
     def _fire_and_forget(self, awaitable, name=None):
+        if name == "agency.expression":
+            task = asyncio.create_task(awaitable, name=name)
+            self.scheduled.append((name, task))
+            return task
         self.scheduled.append((name, awaitable))
         return SimpleNamespace(name=name)
 
@@ -115,8 +119,10 @@ async def test_expression_keeps_its_exact_words_and_settles_the_delivery(approve
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", [False, True])
-async def test_selected_expression_is_worded_once_and_stays_with_the_chosen_exchange(approve_agency, monkeypatch, change):
+@pytest.mark.parametrize("change,cancel_before_start", [(False, False), (True, False), (False, True)])
+async def test_selected_expression_is_worded_once_and_stays_with_the_chosen_exchange(
+    approve_agency, monkeypatch, change, cancel_before_start,
+):
     import json
     import time
     from dataclasses import replace
@@ -143,11 +149,19 @@ async def test_selected_expression_is_worded_once_and_stays_with_the_chosen_exch
 
     monkeypatch.setattr("core.brain.her_unprompted_turn.her_turn_at_the_desk", word)
     await harness._pulse_agency_core()
-    assert not composed and harness._agency_core._expression_pending
+    assert not composed and not harness._agency_core._expression_task.done()
     assert harness.scheduled[0][0] == "agency.expression"
-    await harness.scheduled[0][1]
+    if cancel_before_start:
+        first = harness.scheduled[0][1]
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        assert not composed and not harness._agency_core.settle_expression.calls
+        await harness._pulse_agency_core()
+        assert len(harness.scheduled) == 2
+    await harness.scheduled[-1][1]
     assert composed == [{"purpose": "emotional_expression", **proposal["expression_reading"]}]
-    assert not harness._agency_core._expression_pending
+    assert harness._agency_core._expression_task.done()
     assert harness._agency_core.settle_expression.calls == [((proposal, None if change else receipt), {})]
     assert bool(harness.emit_spontaneous_message.calls) is not change
 

@@ -584,6 +584,7 @@ class AgencyCore:
         self._last_viability_error: str | None = None
         self._last_tool_routing_error: str | None = None
         self._cognitive_loop_task: asyncio.Task[Any] | None = None
+        self._expression_task: asyncio.Task[Any] | None = None
         self._cognitive_loop_last_run: float | None = None
         self._last_cognitive_loop_receipt: dict[str, Any] | None = None
 
@@ -1046,7 +1047,7 @@ class AgencyCore:
                 logger.debug("Agency pathway %s failed: %s", name, e)
                 continue
 
-        if getattr(self, "_expression_pending", False):
+        if self._expression_task is not None and not self._expression_task.done():
             proposed_actions = [action for action in proposed_actions if action.get("type") not in EXPRESSION_ACTION_TYPES]
         if proposed_actions:
             proposed_actions.sort(key=lambda a: a.get("priority", 0), reverse=True)
