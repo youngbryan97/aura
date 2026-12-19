@@ -162,7 +162,11 @@ def answer_from_specialist(question: str, receipt: dict[str, Any] | None) -> Ans
     """Project a checked worker receipt only for the same input and registered specialist."""
     from hashlib import sha256
 
-    from core.cognition.native_problem import directed_equation_input, read_native_problem
+    from core.cognition.native_problem import (
+        directed_equation_input,
+        native_directive_input,
+        read_native_problem,
+    )
     from core.runtime.chat_delivery_journal import canonical_request_hash
 
     if not isinstance(receipt, dict) or receipt.get("schema") != "aura.native_problem_result.v1":
@@ -175,11 +179,12 @@ def answer_from_specialist(question: str, receipt: dict[str, Any] | None) -> Ans
         from core.brain.tool_augmented_reasoning import read_equation_request
 
         roots = receipt.get("source_roots")
-        if (not isinstance(roots, (list, tuple)) or tuple(roots) != (source_digest,)
-                or (equation := read_equation_request(question)) is None):
+        if not isinstance(roots, (list, tuple)) or tuple(roots) != (source_digest,):
             return None
-        source = directed_equation_input(equation)
-        if receipt.get("source_sha256") != sha256(source.encode()).hexdigest():
+        source = native_directive_input(question)
+        if source is None and (equation := read_equation_request(question)) is not None:
+            source = directed_equation_input(equation)
+        if source is None or receipt.get("source_sha256") != sha256(source.encode()).hexdigest():
             return None
     admitted = read_native_problem(source)
     if admitted is None or admitted != (receipt.get("backend"), receipt.get("way"), receipt.get("inputs")):

@@ -414,3 +414,61 @@ async def test_goal_equation_uses_a_checked_polynomial_result_with_its_original_
     assert receipt.completed and receipt.verification_complete
     assert matched in planner.last.answer
     assert "original domain" in receipt.steps[0].detail
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("goal", "finding", "complete"), [
+    ("Model thermal equilibrium.", "300 K", True),
+    ("What is the largest integer you can compute?", "513-digit example", True),
+    ("Compute (10^308)!", "expanded output exceeds", False),
+])
+async def test_one_registered_directive_reaches_task_pursuit_and_inquiry(monkeypatch, goal, finding, complete):
+    from hashlib import sha256
+    from types import SimpleNamespace
+
+    from core.agency.autonomous_task_engine import AutonomousTaskEngine
+    from core.agency.cognitive_loop_pathway import _ObservedInquiry
+    from core.agency.her_inquiries import Inquiry
+    from core.cognition.native_problem import native_directive_input, work_out_native_directive
+    from core.epistemics.checked_answer import answer_from_specialist
+    from interface.routes import her_own_time
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("The admitted directive reached an unrelated faculty.")
+
+    monkeypatch.setattr("core.agency.goal_planner.get_runtime_service", unexpected)
+    monkeypatch.setattr(her_own_time, "_pages", unexpected)
+    assert native_directive_input(goal) is not None
+    assert native_directive_input(f'A colleague said "{goal}"') is None
+    planner = GoalPlanner()
+    assert planner.classify(goal) == "native"
+    outcome = await GoalPursuitEngine(executor=executor()).pursue(goal)
+    assert outcome.completed is complete
+    assert finding in outcome.receipts[0].steps[0].detail
+
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    plan = await engine._decompose_goal(goal, "native", None)
+    step, = plan.steps
+    assert step.tool == "prove_floor" and step.args == {"problem": goal}
+
+    dispatch = await engine._tool_registry[step.tool](**step.args)
+    assert dispatch["ok"] is complete
+    assert finding in dispatch["summary"]
+    assert dispatch["computation_receipt"]["source_roots"] == (sha256(goal.encode()).hexdigest(),)
+
+    result = await work_out_native_directive(goal, within_s=6.0)
+    assert result is not None and result.complete is complete
+    assert result.receipt["source_roots"] == (sha256(goal.encode()).hexdigest(),)
+    evidence, status = await _ObservedInquiry()._answer(goal)
+    assert (evidence is not None) is complete
+    assert status == ("checked" if complete else "unresolved")
+    assert answer_from_specialist(goal + " Added words.", result.receipt) is None
+    if complete:
+        assert evidence.matches(goal)
+        assert finding in evidence.answer
+        assert await her_own_time._asks(goal) == "known"
+        inquiry = Inquiry(goal)
+        settled = await her_own_time._looks(inquiry, lambda _: None)
+        assert settled.got == 1.0 and inquiry.is_done
+        restored = Inquiry.of(inquiry.kept()).questions[0].evidence
+        assert restored is not None and restored.matches(goal)

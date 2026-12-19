@@ -1325,9 +1325,9 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         """Use the runtime's plan builders and report where they leave an objective unresolved."""
         from core.cognition.floor_execution import FLOOR_TASK_TOOL, FloorInputDeferred, read_floor_input
 
-        from core.cognition.native_problem import read_native_problem
+        from core.cognition.native_problem import native_directive_input
 
-        if FLOOR_TASK_TOOL in getattr(self, "_tool_registry", {}) and read_native_problem(goal) is not None:
+        if FLOOR_TASK_TOOL in getattr(self, "_tool_registry", {}) and await asyncio.to_thread(native_directive_input, goal) is not None:
             step = TaskStep(f"{plan_id}_s0", "Solve the supplied specialist problem", FLOOR_TASK_TOOL,
                             {"problem": goal}, "The specialist returns a checked finding", parallel_safe=True)
             return TaskPlan(plan_id, goal, [step], "", context=dict(context or {}))
@@ -2584,7 +2584,9 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             """Compile the admitted goal again and hand the observation to the shared proof worker."""
             from core.cognition.floor_execution import FloorInputDeferred, read_floor_input, work_out_floor_problem
 
-            from core.cognition.native_problem import INLINE_PROBLEM_CHARS, OBSERVED_PROBLEM_CHARS, work_out_native_problem
+            from core.cognition.native_problem import (
+                OBSERVED_PROBLEM_CHARS, work_out_native_directive, work_out_native_problem,
+            )
             from core.runtime.chat_delivery_journal import canonical_request_hash
 
             roots = frozenset()
@@ -2594,11 +2596,13 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 origin, problem = "task-floor-file", problem.text
             if not isinstance(problem, str):
                 return {"ok": False, "error": "The proof needs a supplied problem or an observed text file"}
-            native = await work_out_native_problem(
-                problem, within_s=60.0, source_roots=tuple(sorted(roots)),
-                max_chars=OBSERVED_PROBLEM_CHARS if roots else INLINE_PROBLEM_CHARS,
-                activity_task="task_engine",
-            )
+            if roots:
+                native = await work_out_native_problem(
+                    problem, within_s=60.0, source_roots=tuple(sorted(roots)),
+                    max_chars=OBSERVED_PROBLEM_CHARS, activity_task="task_engine",
+                )
+            else:
+                native = await work_out_native_directive(problem, within_s=60.0, activity_task="task_engine")
             if native is not None:
                 if native.receipt["status"] == "deferred":
                     return {"ok": False, "status": "deferred", "reason": native.text}

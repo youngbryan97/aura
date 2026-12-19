@@ -90,7 +90,7 @@ class _ObservedInquiry:
         )
         from core.cognition.native_problem import (
             work_out_directed_equation,
-            work_out_native_problem,
+            work_out_native_directive,
         )
         from core.epistemics.checked_answer import (
             answer_from_floor,
@@ -98,11 +98,10 @@ class _ObservedInquiry:
             checked_answer,
         )
 
-        if query.lstrip().startswith("{"):
-            worked_native = await work_out_native_problem(query, within_s=6.0, activity_task="cognitive_loop")
-            if worked_native is not None:
-                evidence = answer_from_specialist(query, worked_native.receipt) if worked_native.complete else None
-                return evidence, worked_native.receipt["status"]
+        worked_native = await work_out_native_directive(query, within_s=6.0, activity_task="cognitive_loop")
+        if worked_native is not None:
+            evidence = answer_from_specialist(query, worked_native.receipt) if worked_native.complete else None
+            return evidence, worked_native.receipt["status"]
         if (equation := read_equation_request(query)) is not None:
             worked_equation = await work_out_directed_equation(
                 query, equation, within_s=6.0, activity_task="cognitive_loop",

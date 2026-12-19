@@ -78,6 +78,29 @@ def read_native_problem(text: str, *, max_chars: int = INLINE_PROBLEM_CHARS) -> 
     return backend, way, inputs
 
 
+def native_directive_input(source: str) -> str | None:
+    """Bind one complete owner's directive, including a registered natural surface."""
+    if read_native_problem(source) is not None:
+        return source
+    notation = read_native_request(source)
+    return notation if notation is not None and read_native_problem(notation) is not None else None
+
+
+async def work_out_native_directive(
+    source: str, *, within_s: float, activity_task: str = "",
+) -> NativeProblemAnswer | None:
+    """Execute an admitted directive and retain the original wording as a proof root."""
+    import asyncio
+
+    notation = await asyncio.to_thread(native_directive_input, source)
+    if notation is None:
+        return None
+    roots = (hashlib.sha256(source.encode()).hexdigest(),) if notation != source else ()
+    return await work_out_native_problem(
+        notation, within_s=within_s, activity_task=activity_task, source_roots=roots,
+    )
+
+
 async def work_out_native_problem(
     text: str, *, within_s: float, source_roots: tuple[str, ...] = (),
     max_chars: int = INLINE_PROBLEM_CHARS, activity_task: str = "",

@@ -205,7 +205,11 @@ async def _looks(
     from core.brain.tool_augmented_reasoning import read_equation_request
     from core.cognition.asking_her_sources import LIBRARY, MEMORY, WEB, WITHIN_S, read_local_source
     from core.cognition.floor_execution import FloorInputDeferred, read_floor_input, work_out_floor_problem
-    from core.cognition.native_problem import read_native_problem, work_out_directed_equation, work_out_native_problem
+    from core.cognition.native_problem import (
+        native_directive_input,
+        work_out_directed_equation,
+        work_out_native_directive,
+    )
     from core.epistemics.checked_answer import answer_from_floor, answer_from_specialist, checked_passage_answer
     from core.epistemics.what_she_has_verified import SourceReading
     from core.security.search_query_privacy import has_private_search_address
@@ -213,10 +217,10 @@ async def _looks(
     pending = inquiry.next()
     asked = pending.question if pending is not None else inquiry.about.strip()
     equation = read_equation_request(asked)
-    if equation is not None or (asked.startswith("{") and await asyncio.to_thread(read_native_problem, asked) is not None):
+    if equation is not None or await asyncio.to_thread(native_directive_input, asked) is not None:
         async def solve(question: str) -> AnswerEvidence | None:
             if equation is None:
-                result = await work_out_native_problem(question, within_s=6.0, activity_task=ORIGIN)
+                result = await work_out_native_directive(question, within_s=6.0, activity_task=ORIGIN)
             else:
                 result = await work_out_directed_equation(question, equation, within_s=6.0, activity_task=ORIGIN)
             if result is None or result.receipt["status"] == "deferred":
@@ -304,12 +308,12 @@ async def _asks(goal: str) -> str:
 
 def _read_goal_effect(goal: str) -> str:
     from core.cognition.invoking_herself import discoverable_skills
-    from core.cognition.native_problem import read_native_problem
+    from core.cognition.native_problem import native_directive_input
     from core.conversation.computable_math import contains_arithmetic_notation
     from core.language.what_she_is_asked_to_do import grammatical_move, question_operator
     from interface.routes.chat_registered_binding import _read_once, _single_argument_reading
 
-    if read_native_problem(goal) is not None or (contains_arithmetic_notation(goal) and _checked_answer(goal) is not None):
+    if native_directive_input(goal) is not None or (contains_arithmetic_notation(goal) and _checked_answer(goal) is not None):
         return "known"
     readings = _read_once(goal, dict(discoverable_skills()), allow_excerpt=False)
     binding = _single_argument_reading(readings)
