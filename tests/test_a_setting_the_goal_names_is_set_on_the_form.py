@@ -38,6 +38,12 @@ def test_each_number_goes_with_the_label_beside_it() -> None:
     assert set(beside) == {"Depth", "Number of threads"}
 
 
+def test_numbers_on_either_side_of_the_float_integer_limit_stay_distinct():
+    assert setting._the_same_number("9007199254740993.000", "9007199254740993")
+    assert not setting._the_same_number("9007199254740992", "9007199254740993")
+    assert not setting._the_same_number("Infinity", "Infinity")
+
+
 class _Hand:
     def __init__(self, shown: dict, focused: str = "AXTextField") -> None:
         self.shown, self.done, self.focused = shown, [], focused
@@ -62,7 +68,8 @@ def _set(monkeypatch, label_for, start: str = "24", focused: str = "AXTextField"
     return _set_with(monkeypatch, _Hand(shown, focused), shown, label_for=label_for, start=start)
 
 
-def _set_with(monkeypatch, hand, shown, *, label_for="Depth", start="24", unread_after_typing=False):
+def _set_with(monkeypatch, hand, shown, *, label_for="Depth", start="24", unread_after_typing=False,
+              windows=(None, None), click_accepted=True):
     clicks = []
     typed = hand.type_text
 
@@ -75,11 +82,11 @@ def _set_with(monkeypatch, hand, shown, *, label_for="Depth", start="24", unread
 
     async def click(x, y, *, expect_app="", bounds=None):
         clicks.append((x, y))
-        return True
+        return click_accepted
 
     async def reading(read_screen, target_app, *, from_a_window=True):
         # A window's picture may miss what a field holds: a lone digit read as nothing.
-        return _form("" if shown.get("unread") else shown["depth"])
+        return {**_form("" if shown.get("unread") else shown["depth"]), "window_number": windows[1]}
 
     async def chosen(target_app, name, labels):
         return labels.index(label_for) if label_for in labels else None
@@ -97,7 +104,8 @@ def _set_with(monkeypatch, hand, shown, *, label_for="Depth", start="24", unread
     monkeypatch.setattr(pursuit, "_tell", lambda said: None)
     keep: dict = {}
     goal = "Play a game, with the other player's strength set to 8."
-    done = asyncio.run(setting.set_what_the_goal_sets("A Board App", goal, keep, _form(start), None, True))
+    before = {**_form(start), "window_number": windows[0]}
+    done = asyncio.run(setting.set_what_the_goal_sets("A Board App", goal, keep, before, None, True))
     return done, keep, hand, clicks
 
 
@@ -124,6 +132,22 @@ def test_a_setting_filled_in_is_known_as_what_changed_the_screen_until_a_way_on_
     assert setting.only_filled_in_since(keep)
     keep["ways_on_answered"] = ["Start game"]
     assert not setting.only_filled_in_since(keep) and not setting.only_filled_in_since({})
+
+
+@pytest.mark.parametrize("next_window", [12, 13, None])
+def test_typed_setting_accepts_readback_only_from_its_observed_window(monkeypatch, next_window):
+    shown = {"depth": "24"}
+    _, keep, hand, clicks = _set_with(monkeypatch, _Hand(shown), shown, windows=(12, next_window))
+    assert clicks == [(0.85, 0.40)] and ("type", "8") in hand.done
+    expected = {"the other player's strength": "8"} if next_window == 12 else {}
+    assert keep["settings_set"] == expected
+
+
+def test_a_refused_field_click_does_not_type_into_the_current_focus(monkeypatch):
+    shown = {"depth": "24"}
+    done, keep, hand, clicks = _set_with(monkeypatch, _Hand(shown), shown, click_accepted=False)
+    assert not done and clicks == [(0.85, 0.40)]
+    assert not hand.done and not keep["settings_set"]
 
 
 def test_a_setting_not_on_the_form_is_looked_down_for_once_and_scrolled_back(monkeypatch) -> None:

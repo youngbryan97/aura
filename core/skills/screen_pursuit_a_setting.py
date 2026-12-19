@@ -23,6 +23,7 @@ import contextvars
 import logging
 import re
 import time
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 logger = logging.getLogger("Aura.ScreenPursuit.ASetting")
@@ -186,8 +187,9 @@ def _all_of_it_is_chosen(target_app: str, window_number: Any, bounds: list[int],
 
 def _the_same_number(text: str, value: str) -> bool:
     try:
-        return float(text) == float(value)
-    except (TypeError, ValueError):
+        before, after = Decimal(text), Decimal(value)
+        return before.is_finite() and after.is_finite() and before == after
+    except (InvalidOperation, TypeError, ValueError):
         return False
 
 
@@ -213,9 +215,9 @@ def _noted(target_app: str, name: str, before: str | None, value: str) -> None:
 
     def noted(held: dict[str, Any]) -> dict[str, Any] | None:
         pending = dict(held.get(target_app) or {})
-        if name in pending and float(pending[name]) == float(value):
+        if name in pending and _the_same_number(pending[name], value):
             del pending[name]
-        elif for_her_practice and name not in pending and before is not None and float(before) != float(value):
+        elif for_her_practice and name not in pending and before is not None and not _the_same_number(before, value):
             pending[name] = before
         else:
             return None
@@ -503,6 +505,7 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
     tried[name] = tried.get(name, 0) + 1
     keep["filled_in_after"] = _ways_on_answered(keep)
     held_there = False
+    window_number = reading.get("window_number")
     is_choice = len(numbers) > 1 or "selected" in numbers[0]
     before = numbers[0]["text"] if not is_choice else next((n["text"] for n in numbers if n.get("selected")), None)
     if is_choice:
@@ -514,9 +517,10 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
         option, = same
         if not option.get("selected") and not await click_normalized(option["x"], option["y"], expect_app=window_app, bounds=bounds):
             return False
-    elif float(numbers[0]["text"]) != float(value):
+    elif not _the_same_number(numbers[0]["text"], value):
         field = numbers[0]
-        await click_normalized(field["x"], field["y"], expect_app=window_app, bounds=bounds)
+        if not await click_normalized(field["x"], field["y"], expect_app=window_app, bounds=bounds):
+            return False
         # A number shown is not always a number to type over: LIVE 27 November 2026 a finished game's window read
         # "Aura / Unknown ELO" with a number near it, and she pressed it, chose all and typed "1" into the game.
         await asyncio.sleep(SHOWS_IN_S / 3)
@@ -524,9 +528,10 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
         # application that draws its window as a web page may name the page, or nothing, whichever field has it. LIVE 7
         # to 13 December 2026 all twenty-odd presses of the "24" beside "Depth" were given up here, and every game of
         # her practice against the other player was played at its full strength.
-        window_number = reading.get("window_number")
-        if await _the_typing_goes_to_a_field(host) is False and not await asyncio.to_thread(
-                _typing_is_in, window_app, window_number, bounds, field):
+        field_focused = not (window_number and field.get("at")) and await _the_typing_goes_to_a_field(host) is True
+        if not field_focused:
+            field_focused = await asyncio.to_thread(_typing_is_in, window_app, window_number, bounds, field)
+        if not field_focused:
             not_fields.append(label)
             tried[name] = tried.get(name, 1) - 1
             has = await _what_has_the_typing(host)
@@ -544,25 +549,26 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
         # What the field holds is read from the field, as a person reads what they typed in it before going on: LIVE
         # 27 November 2026 a lone "1" typed in a field was not read back from the window's picture at 20:37, and was
         # at 21:53.
-        has = await _what_has_the_typing(host)
-        held_there = has is not None and has[0] in TAKES_TYPING and _the_same_number(has[1], value)
-        if not held_there:
+        if window_number:
             holds = await asyncio.to_thread(_the_field_holds, window_app, window_number, bounds, field)
             held_there = holds is not None and _the_same_number(holds, value)
+        else:
+            has = await _what_has_the_typing(host)
+            held_there = has is not None and has[0] in TAKES_TYPING and _the_same_number(has[1], value)
         await host.hotkey("tab", expect_app=window_app)
     await asyncio.sleep(SHOWS_IN_S)
     after = await _a_reading(read_screen, target_app, from_a_window=from_a_window) or {}
-    shown = numbers_beside_labels(after).get(label, [])
+    same_window = not window_number or after.get("window_number") == window_number
+    shown = numbers_beside_labels(after).get(label, []) if same_window else []
     if is_choice:
         selected = [n for n in shown if n.get("selected")]
         control = numbers[0].get("at")
-        window_number = reading.get("window_number")
         observed = (len(selected) == 1 and bool(control) and selected[0].get("at") == control
-                    and bool(window_number) and window_number == after.get("window_number")
+                    and bool(window_number)
                     and _the_same_number(selected[0]["text"], value))
     else:
         observed = len(shown) == 1 and _the_same_number(shown[0]["text"], value)
-    if held_there or observed:
+    if same_window and (held_there or observed):
         done[name] = value
         _noted(target_app, name, before, value)
         # Read back is not yet the control that sets it: that is told when what the goal asks begins, by whether this

@@ -190,7 +190,9 @@ affect record. The live intervention on self-report remains open.
 The [screen read regressions](../tests/test_hardened_computer_use.py)
 exercise CCE03 and CCE35 when a guarded capture refuses after the initial
 admission. Aura retains the refusal and the failed read supplies no screen
-observation. The [finite-trace tests](../tests/test_finite_state_abstraction.py)
+observation. The [setting controls](../tests/test_a_setting_the_goal_names_is_set_on_the_form.py)
+withhold typing after a refused click and withhold completion when readback
+comes from a different window. The [finite-trace tests](../tests/test_finite_state_abstraction.py)
 exercise CCE17 and CCE35 with a separate instrument that supplies a missing
 control inventory. A different complete inventory leaves the state
 unresolved and both readings are retained. These tests use instrumented
