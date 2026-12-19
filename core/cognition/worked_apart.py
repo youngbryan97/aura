@@ -1603,7 +1603,7 @@ def _symbolic_strategy_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
 
 
 def _finite_time(given: Mapping[str, Any]) -> _EngineAnswer:
-    from core.cognition.finite_time import FiniteTime, advance_finite_time
+    from core.cognition.finite_time import FiniteTime, advance_finite_time, verify_first_arrivals
 
     asked = "find the possible destinations after composing the supplied transitions"
     try:
@@ -1614,9 +1614,13 @@ def _finite_time(given: Mapping[str, Any]) -> _EngineAnswer:
     if result["status"] != "proved":
         return asked, "the time calculation is unresolved", result["reason"].capitalize() + ".", result
     if spec.horizon == "within":
+        if not verify_first_arrivals(spec, result["first_arrivals"]):
+            return asked, "the time calculation is unresolved", (
+                "The earliest steps did not pass the transition check."
+            ), {"status": "unresolved", "reason": "first_arrival_verification_failed"}
         return asked, f"{result['reachable_states']} possible destinations", (
             f"I found the states reachable within {result['steps']} steps by checking first arrivals "
-            f"in {result['frontier_rounds']} rounds. The receipt names every resulting state."
+            f"in {result['frontier_rounds']} rounds. The receipt gives the earliest step for each state."
         ), result
     return asked, f"{result['reachable_states']} possible destinations", (
         f"I computed the states reachable after exactly {result['steps']} steps by composing the transition relation "

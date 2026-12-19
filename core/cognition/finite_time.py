@@ -28,6 +28,34 @@ class _WorkBudgetExceededError(Exception):
     pass
 
 
+def verify_first_arrivals(spec: FiniteTime, arrivals: dict[str, int]) -> bool:
+    """Check the earliest possible times using only the declared edges and the proposed times."""
+    if spec.horizon != "within":
+        return False
+    states = spec.world.checked()
+    starts = set(spec.initial or [spec.world.start])
+    if starts - states.keys() or set(arrivals) - states.keys():
+        return False
+    if any(type(step) is not int or not 0 <= step <= spec.steps for step in arrivals.values()):
+        return False
+    if {name for name, step in arrivals.items() if step == 0} != starts:
+        return False
+
+    # The exact predecessor edge witnesses a path of the stated length.
+    # Closure over every earlier edge rules out an omitted or earlier arrival.
+    witnessed = set(starts)
+    for name, step in arrivals.items():
+        if step == spec.steps:
+            continue
+        for child in states[name].transitions.values():
+            child_step = arrivals.get(child)
+            if child_step is None or child_step > step + 1:
+                return False
+            if child_step == step + 1:
+                witnessed.add(child)
+    return witnessed == arrivals.keys()
+
+
 def advance_finite_time(spec: FiniteTime) -> dict[str, Any]:
     states = spec.world.checked()
     starts = set(spec.initial or [spec.world.start])
@@ -77,10 +105,12 @@ def advance_finite_time(spec: FiniteTime) -> dict[str, Any]:
             # Only first arrivals can improve a shortest path. Once the
             # frontier empties, additional time cannot add destinations.
             frontier = population
+            first_arrivals = dict.fromkeys(starts, 0)
             while horizon and frontier:
                 frontier = follow(frontier, rows) & ~population
                 population |= frontier
                 frontier_rounds += 1
+                first_arrivals.update(dict.fromkeys((names[index] for index in positions(frontier)), frontier_rounds))
                 horizon -= 1
         else:
             while horizon and population:
@@ -107,4 +137,5 @@ def advance_finite_time(spec: FiniteTime) -> dict[str, Any]:
                 squared_relations=squared, work=work)
     if spec.horizon == "within":
         body["frontier_rounds"] = frontier_rounds
+        body["first_arrivals"] = first_arrivals
     return {**body, "receipt_sha256": canonical_request_hash(body)}

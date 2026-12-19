@@ -2233,7 +2233,7 @@ async def test_native_strategic_progress_discovers_and_replays_a_joint_rank():
 
 @pytest.mark.asyncio
 async def test_native_time_keeps_all_branches_and_respects_exact_vs_cumulative_horizons():
-    from core.cognition.finite_time import FiniteTime, advance_finite_time
+    from core.cognition.finite_time import FiniteTime, advance_finite_time, verify_first_arrivals
     from core.cognition.native_problem import work_out_native_problem
 
     spec = FiniteTime.model_validate({
@@ -2250,17 +2250,27 @@ async def test_native_time_keeps_all_branches_and_respects_exact_vs_cumulative_h
     even = spec.model_copy(update={"steps": spec.steps + 1})
     assert advance_finite_time(even)["destinations"] == ["a"]
     assert advance_finite_time(even.model_copy(update={"hold_terminal": True}))["destinations"] == ["a", "done"]
-    cumulative = advance_finite_time(spec.model_copy(update={"horizon": "within"}))
+    within = spec.model_copy(update={"horizon": "within"})
+    cumulative = advance_finite_time(within)
     assert cumulative["destinations"] == ["a", "b", "done"]
     assert cumulative["frontier_rounds"] == 2 and cumulative["squared_relations"] == 0
+    assert cumulative["first_arrivals"] == {"a": 0, "b": 1, "done": 1}
+    assert verify_first_arrivals(within, cumulative["first_arrivals"])
+    assert not verify_first_arrivals(within, {"a": 0, "b": 1})
+    assert not verify_first_arrivals(within, {"a": 0, "b": 1, "done": 2})
+    assert not verify_first_arrivals(within, {"a": 0, "b": 0, "done": 1})
+    assert not verify_first_arrivals(spec, cumulative["first_arrivals"])
     assert advance_finite_time(spec.model_copy(update={"max_work": 1}))["status"] == "unresolved"
     request = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite time", "inputs": spec.model_dump(mode="json")})
     answer = await work_out_native_problem(request, within_s=5)
     assert answer is not None and answer.complete and answer.receipt["worker_evidence"] == odd
+    request = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite time", "inputs": within.model_dump(mode="json")})
+    answer = await work_out_native_problem(request, within_s=5)
+    assert answer is not None and answer.complete and answer.receipt["worker_evidence"] == cumulative
 
 
 def test_cumulative_horizon_visits_each_state_once_even_when_walks_multiply():
-    from core.cognition.finite_time import FiniteTime, advance_finite_time
+    from core.cognition.finite_time import FiniteTime, advance_finite_time, verify_first_arrivals
 
     size = 301
     states = {
@@ -2277,9 +2287,13 @@ def test_cumulative_horizon_visits_each_state_once_even_when_walks_multiply():
     result = advance_finite_time(spec)
     assert result["status"] == "proved" and set(result["destinations"]) == set(states)
     assert result["work"] == len(states) + result["frontier_rounds"]
-    assert advance_finite_time(spec.model_copy(update={"steps": 2}))["destinations"] == sorted(
-        str(index) for index in (*range(5), *range(10, 15))
-    )
+    assert verify_first_arrivals(spec, result["first_arrivals"])
+    assert result["first_arrivals"]["end"] == 4
+    short = spec.model_copy(update={"steps": 2})
+    partial = advance_finite_time(short)
+    assert partial["destinations"] == sorted(str(index) for index in (*range(5), *range(10, 15)))
+    assert verify_first_arrivals(short, partial["first_arrivals"])
+    assert not verify_first_arrivals(short, {**partial["first_arrivals"], "end": 2})
     assert advance_finite_time(spec.model_copy(update={"max_work": result["work"] - 1}))["status"] == "unresolved"
 
 

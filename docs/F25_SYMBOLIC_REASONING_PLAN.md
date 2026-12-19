@@ -4676,3 +4676,11 @@ read a foreground slider set to 4.125. Scaling by eight produced the exact
 integer 33 and identified the supplied state in 0.299 seconds. Scaling by
 ten enclosed the reading in [41, 42] and left overlapping states open.
 Each result was durable and required zero generations.
+
+Finite time queries for destinations within a horizon now retain the earliest
+possible step for every result. A second check uses the original model's
+edges to verify the time assignments. Every state reported after step zero
+needs a predecessor one step earlier, and every edge from a state reached
+before the horizon must lead to a reported state within one more step.
+This covers possible paths in the supplied model, with no claim about what
+one participant can force against another.
