@@ -645,6 +645,47 @@ def test_proactive_presence_allows_queued_visible_updates_during_away_mode(monke
     assert len(presence._queued_messages) == 1
 
 
+def test_presence_queue_preserves_every_accepted_message_when_full(monkeypatch):
+    _simulate_idle_background_runtime(monkeypatch)
+    presence = ProactivePresence(orchestrator=SimpleNamespace(
+        _last_user_interaction_time=0.0, _last_thought_time=0.0,
+    ))
+    accepted = [f"Pending observation {number}" for number in range(12)]
+    assert all(presence.queue_autonomous_message(text) for text in accepted)
+    assert not presence.queue_autonomous_message("An additional pending observation")
+    assert [row["content"] for row in presence._queued_messages] == accepted
+    in_flight = presence._next_ready_queued_message()
+    assert in_flight["content"] == accepted[0]
+    assert not presence.queue_autonomous_message("A concurrent pending observation")
+    presence._finish_queued_message(in_flight, held=True)
+    assert [row["content"] for row in presence._queued_messages] == accepted
+
+
+@pytest.mark.asyncio
+async def test_presence_retry_uses_its_reserved_slot_when_the_queue_is_full(monkeypatch):
+    _simulate_idle_background_runtime(monkeypatch)
+    presence = ProactivePresence(orchestrator=SimpleNamespace(
+        _last_user_interaction_time=0.0,
+        _last_thought_time=0.0,
+        emit_spontaneous_message=AsyncCallRecorder({
+            "ok": True, "action": "released", "target": "secondary",
+        }),
+    ))
+    accepted = [f"Pending observation {number}" for number in range(12)]
+    assert all(presence.queue_autonomous_message(text) for text in accepted)
+    active = presence._next_ready_queued_message()
+    assert not presence.queue_autonomous_message("A concurrent observation")
+    outcome = await presence._emit(active["content"], initiative_activity=True, queued_message=active)
+    assert outcome is None
+    presence._finish_queued_message(active, held=False)
+    assert [row["content"] for row in presence._queued_messages] == accepted[1:] + accepted[:1]
+    assert presence._queued_messages[-1]["retries"] == 1
+    following = presence._next_ready_queued_message()
+    assert following["content"] == accepted[1]
+    presence._finish_queued_message(following, held=False)
+    assert presence.queue_autonomous_message("A newly admitted observation")
+
+
 @pytest.mark.asyncio
 async def test_growth_ladder_advancement_routes_through_unified_will(tmp_path):
     orchestrator = SimpleNamespace(

@@ -25,6 +25,7 @@ from collections import deque
 from typing import Any
 
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
+from core.runtime.lockdep import LockRank, checked_lock
 from core.utils.concurrency import cancel_and_join
 from core.utils.queues import USER_FACING_ORIGINS
 from core.utils.task_tracker import get_task_tracker
@@ -74,6 +75,7 @@ MAX_SPONTANEOUS_PER_HOUR = 20    # [RELAXED] Hard cap on unsolicited outputs per
 PRESENCE_LOOP_INTERVAL_SECONDS = 10.0
 CHECKIN_IDLE_SECONDS = 300.0     # Quiet before a queued update is delivered
 AWAY_EXPIRY_SECONDS = 8 * 3600
+MAX_PENDING_MESSAGES = 12
 
 _PROACTIVE_PRESENCE_ERRORS = (
     AttributeError,
@@ -157,7 +159,9 @@ class ProactivePresence:
         # Away-mode: suppress all autonomous messaging when user has stepped out
         self._user_away: bool = False
         self._user_away_since: float = 0.0
-        self._queued_messages: deque[dict[str, Any]] = deque(maxlen=12)
+        self._queued_messages: deque[dict[str, Any]] = deque()
+        self._queue_lock = checked_lock("proactive_presence_queue", rank=LockRank.LEAF)
+        self._inflight_message: dict[str, Any] | None = None
         self._last_user_message_at: float = 0.0
         self._loop_failures: int = 0
         self._next_loop_attempt_at: float = 0.0
@@ -240,16 +244,19 @@ class ProactivePresence:
         text = str(content or "").strip()
         if len(text) < 5:
             return False
-        self._queued_messages.append(
-            {
-                "content": text,
-                "source": source,
-                "initiative_activity": bool(initiative_activity),
-                "allow_during_away": bool(allow_during_away),
-                "not_before": float(not_before or 0.0),
-                "retries": max(0, int(retries or 0)),
-            }
-        )
+        with self._queue_lock:
+            if len(self._queued_messages) + (self._inflight_message is not None) >= MAX_PENDING_MESSAGES:
+                return False
+            self._queued_messages.append(
+                {
+                    "content": text,
+                    "source": source,
+                    "initiative_activity": bool(initiative_activity),
+                    "allow_during_away": bool(allow_during_away),
+                    "not_before": float(not_before or 0.0),
+                    "retries": max(0, int(retries or 0)),
+                }
+            )
         return True
 
     # ── Main Loop ─────────────────────────────────────────────────────────
@@ -269,19 +276,22 @@ class ProactivePresence:
 
                 queued = self._next_ready_queued_message()
                 if queued is not None:
-                    outcome = await self._emit(
-                        queued["content"],
-                        source=str(queued.get("source") or "queued_autonomy"),
-                        initiative_activity=bool(queued.get("initiative_activity", False)),
-                        allow_during_away=bool(queued.get("allow_during_away", False)),
-                        retries=int(queued.get("retries", 0) or 0),
-                        visible_presence=bool(
-                            queued.get("initiative_activity", False)
-                            or str(queued.get("source") or "").strip().lower() != "queued_autonomy"
-                        ),
-                    )
-                    if outcome is False:
-                        self._queued_messages.appendleft(queued)
+                    outcome = None
+                    try:
+                        outcome = await self._emit(
+                            queued["content"],
+                            source=str(queued.get("source") or "queued_autonomy"),
+                            initiative_activity=bool(queued.get("initiative_activity", False)),
+                            allow_during_away=bool(queued.get("allow_during_away", False)),
+                            retries=int(queued.get("retries", 0) or 0),
+                            queued_message=queued,
+                            visible_presence=bool(
+                                queued.get("initiative_activity", False)
+                                or str(queued.get("source") or "").strip().lower() != "queued_autonomy"
+                            ),
+                        )
+                    finally:
+                        self._finish_queued_message(queued, held=outcome is False)
                     continue
 
                 self._loop_failures = 0
@@ -292,7 +302,7 @@ class ProactivePresence:
                 self._next_loop_attempt_at = time.time() + backoff_s
                 _record_presence_degradation(
                     e,
-                    action="backed off proactive presence loop and preserved queued messages",
+                    action="backed off proactive presence loop and retained messages still awaiting admission",
                     severity="warning",
                     extra={
                         "stage": "presence_loop",
@@ -415,14 +425,26 @@ class ProactivePresence:
         now = time.time()
         if not self._should_speak_now(queued=True, allow_during_away=True):
             return None
-        for _ in range(len(self._queued_messages)):
-            queued = self._queued_messages[0]
-            if (float(queued.get("not_before", 0.0) or 0.0) > now
-                    or (self._user_away and not queued.get("allow_during_away"))):
-                self._queued_messages.rotate(-1)
-                continue
-            return self._queued_messages.popleft()
+        with self._queue_lock:
+            if self._inflight_message is not None:
+                return None
+            for _ in range(len(self._queued_messages)):
+                queued = self._queued_messages[0]
+                if (float(queued.get("not_before", 0.0) or 0.0) > now
+                        or (self._user_away and not queued.get("allow_during_away"))):
+                    self._queued_messages.rotate(-1)
+                    continue
+                self._inflight_message = self._queued_messages.popleft()
+                return self._inflight_message
         return None
+
+    def _finish_queued_message(self, queued: dict[str, Any], *, held: bool) -> None:
+        with self._queue_lock:
+            if self._inflight_message is not queued:
+                return
+            if held:
+                self._queued_messages.appendleft(queued)
+            self._inflight_message = None
 
     def _foreground_lane_reserved(self, now: float | None = None) -> bool:
         """True when foreground conversation should not be interrupted."""
@@ -577,13 +599,22 @@ class ProactivePresence:
         allow_during_away: bool,
         retries: int,
         delay_s: float,
-    ) -> None:
-        self.queue_autonomous_message(
+        queued_message: dict[str, Any] | None,
+    ) -> bool:
+        retry_at = time.time() + max(1.0, delay_s)
+        with self._queue_lock:
+            if queued_message is not None and self._inflight_message is queued_message:
+                self._queued_messages.append({
+                    **queued_message, "content": content, "not_before": retry_at, "retries": retries + 1,
+                })
+                self._inflight_message = None
+                return True
+        return self.queue_autonomous_message(
             content,
             source=source,
             initiative_activity=initiative_activity,
             allow_during_away=allow_during_away,
-            not_before=time.time() + max(1.0, delay_s),
+            not_before=retry_at,
             retries=retries + 1,
         )
 
@@ -596,6 +627,7 @@ class ProactivePresence:
         allow_during_away: bool = False,
         retries: int = 0,
         visible_presence: bool = True,
+        queued_message: dict[str, Any] | None = None,
     ) -> bool | None:
         """Deliver spontaneous presence. Return false for a temporary admission hold."""
         if not content:
@@ -681,14 +713,17 @@ class ProactivePresence:
                     and (initiative_activity or retries > 0 or allow_during_away)
                     and retries < 6
                 ):
-                    self._requeue_visible_retry(
+                    queued = self._requeue_visible_retry(
                         content,
                         source=source,
                         initiative_activity=initiative_activity,
                         allow_during_away=allow_during_away,
                         retries=retries,
                         delay_s=6.0 + min(retries, 3) * 2.0,
+                        queued_message=queued_message,
                     )
+                    if not queued:
+                        return False
                     logger.debug(
                         "[ProactivePresence] Re-queued visible update after temporary hold: %s",
                         decision.get("reason", decision.get("target", "secondary")),
