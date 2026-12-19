@@ -75,6 +75,14 @@ These are functional claims. Use the evidence stages in
   changing estimates from observations. Its [relational memory owner](../core/social/relational_memory.py)
   manages read and write permission. A shared-room acoustic signature does not
   establish an individual's identity or grant access to their history.
+- [Shared activity controls](../tests/test_being_with_somebody_is_not_doing_a_task_for_them.py)
+  track separate conversations with the same participant. Ending an earlier
+  activity leaves its replacement and the concurrent activity open. Moving
+  on in conversation can indicate engagement. Explicit reference or a jointly
+  visible observation is required to mark the topic as common ground.
+  An activity draft loses its place when its observed situation changes or
+  the activity ends. Unverified board transitions stay open in the shared
+  record and do not score forecasts.
 - [Goal recovery controls](../tests/test_goal_lifecycle_runtime.py) keep
   same-titled sibling work separate. An unconfirmed effect in the [task engine
   controls](../tests/test_autonomous_task_engine_runtime.py) blocks dependent

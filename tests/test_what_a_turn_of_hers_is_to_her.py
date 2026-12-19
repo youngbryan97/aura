@@ -71,6 +71,8 @@ def test_the_reading_is_what_her_systems_hold_and_what_her_appraisal_made_of_it(
     # What was not measured is not given as anything.
     bare = the_reading(ATurnOfIt(doing=GAME, theirs="a move"))
     assert "chance" not in bare and "foreseen" not in bare and "valence" not in bare
+    uncertain = the_reading(ATurnOfIt(doing=GAME, unresolved_transition="The position changed without a clear move."))
+    assert "Unresolved transition" in uncertain and "What they did" not in uncertain
 
 
 class _Spoken:
@@ -194,6 +196,29 @@ def test_she_does_not_begin_another_turn_of_hers_while_she_is_putting_one_into_w
 
     asyncio.run(game())
     assert len(spoken.given) == 1 and len(going.weights) == 2
+    assert spoken.said == []
+
+
+def test_a_delayed_comment_cannot_revive_an_activity_that_was_replaced(interior, monkeypatch) -> None:
+    monkeypatch.setattr("core.together.a_with._on_her_record", lambda _held: None)
+    spoken, together = _Spoken(), Together()
+    going = _going(interior, spoken, together, invited=3)
+
+    async def exercise() -> None:
+        spoken.hold.clear()
+        turn = _turn(theirs="m", foreseen=False, chance_before=0.3, chance_now=0.1)
+        draft = asyncio.create_task(going.take(turn))
+        while not spoken.given:
+            await asyncio.sleep(0)
+        replacement = together.begin("person:someone", "looking at a sketch")
+        spoken.hold.set()
+        await draft
+        assert spoken.said == []
+        assert await going.take(turn) is None
+        await going.finished()
+        assert together.current("person:someone") is replacement and replacement.open
+
+    asyncio.run(exercise())
 
 
 def test_each_turn_of_a_game_goes_to_what_it_is_to_her_and_her_lines_carry_no_set_reaction(monkeypatch) -> None:
@@ -222,8 +247,9 @@ def test_each_turn_of_a_game_goes_to_what_it_is_to_her_and_her_lines_carry_no_se
     # move, is not searched and gives none.
     assert came["moves"] >= 2 and 2 <= len(mine) <= came["moves"]
     assert all(turn["because"] and turn["foresaw"] for turn in mine)
-    # After her first move each turn carries what they did, and whether she foresaw it where she foresaw anything.
-    assert all(turn.get("theirs") for turn in mine[1:])
+    # Each later turn carries an observed move or a typed gap. Only observed moves can score a forecast.
+    assert all(bool(turn.get("theirs")) != bool(turn.get("unresolved_transition")) for turn in mine[1:])
+    assert all(turn.get("foreseen") is None for turn in mine if turn.get("unresolved_transition"))
     assert all(turn.get("foreseen") in (True, False, None) for turn in mine)
     # Her own words are no longer a set reaction after each move, nor the reason in a set form.
     assert not any("as I expected" in line for line in said)

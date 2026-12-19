@@ -71,6 +71,8 @@ class ATurnOfIt:
     other: str = ""
     #: What the other did, in the words her systems use for it.
     theirs: str = ""
+    #: A transition for which the observation or legal rule is still open.
+    unresolved_transition: str = ""
     #: Whether she had foreseen what the other did: None where she foresaw nothing.
     foreseen: bool | None = None
     #: What she had foreseen instead, where it was something else.
@@ -220,11 +222,14 @@ def the_reading(turn: ATurnOfIt, felt: Felt | None = None) -> str:
         elif turn.foreseen is False:
             line += f" You had foreseen {turn.instead}." if turn.instead else " You had foreseen something else."
         lines.append(line)
+    elif turn.unresolved_transition:
+        lines.append(f"Unresolved transition: {turn.unresolved_transition}")
     right, asked = turn.foresaw
     if asked:
         lines.append(f"Of their turns you foresaw something for, {right} of {asked} came as you foresaw.")
     if turn.chance_now is not None:
-        before = f"{turn.chance_before:.0%} before their turn, " if turn.chance_before is not None else ""
+        when = "before their turn" if turn.theirs else "at your previous evaluated position"
+        before = f"{turn.chance_before:.0%} {when}, " if turn.chance_before is not None else ""
         lines.append(f"Your chance of what you want, read off what your judgements have come to: {before}"
                      f"{turn.chance_now:.0%} now.")
     if turn.mine:
@@ -336,6 +341,7 @@ class AsItGoes:
     _who_with: str = ""
     _began_it: bool = False
     _composing: bool = False
+    _finished: bool = False
     _last_at: float | None = None
     _tasks: set[asyncio.Task[Any]] = field(default_factory=set)
     _lock: Any = field(default_factory=lambda: checked_async_lock("core.together.as_it_goes.AsItGoes"))
@@ -364,22 +370,27 @@ class AsItGoes:
     async def finished(self, within_s: float = COMPOSE_LEAST_S * 2) -> None:
         """Wait, for at most ``within_s``, for what the turns given set going; a with begun for this undertaking ends
         with it, and goes on her record as every with does."""
+        self._finished = True
         if self._tasks:
             await asyncio.wait(list(self._tasks), timeout=within_s)
         if self._began_it and self._held is not None and self._held.open:
-            (self.together or get_together()).end(self._who_with, by=HER)
+            (self.together or get_together()).end(
+                self._who_with, by=HER, expected=self._held, session_id=self._held.session_id,
+            )
 
     async def _with(self, now: float) -> With | None:
-        if not self.watched:
+        if not self.watched or self._finished:
             return None
-        if self._held is not None and self._held.open:
-            return self._held
+        if self._held is not None:
+            return self._held if self._held.open else None
         try:
             who = await asyncio.to_thread(self.who)  # read off her record, which is not read on the loop
         except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation("together", exc, severity="info", action="her turns on what she did went unsaid")
             return None
         if not who:
+            return None
+        if self._finished:
             return None
         together = self.together or get_together()
         # Its own with, and not whichever was open. LIVE 4 December 2026, 22:31: the game's turns went into "keeping
@@ -423,7 +434,7 @@ class AsItGoes:
             # eye as a long pause does not.
             since = now - self._last_at if self._last_at is not None else None
             self._last_at = now
-            held.shown(key, now, change=None if since is None else 1.0 / max(since, 1e-3))
+            shown = held.shown(key, now, change=None if since is None else 1.0 / max(since, 1e-3))
             # Once the next turn comes this one is not there to point at, as a moment of a film is not
             # (core/skills/watching_together.py): all of what saying it is worth is lost by waiting.
             say = worth_saying_now(held, now, interest=weight * stands_out, thing=key, lost_by_waiting=1.0)
@@ -433,10 +444,15 @@ class AsItGoes:
                         "she is still putting the last into words" if busy else say.why)
             if not say.speak or busy:
                 return say
+            previous_turn = held.turns[-1] if held.turns else None
             self._composing = True
         try:
             text = await self.compose(HEADING, the_reading(turn, felt))
-            if text and await self.say(text):
+            latest_turn = held.turns[-1] if held.turns else None
+            ready_at = self.clock()
+            still_here = (not self._finished and held.open and held.in_view(ready_at) is shown
+                          and latest_turn is previous_turn and not held.speaking(ready_at))
+            if text and still_here and await self.say(text):
                 self.said.append(text)
                 at = self.clock()
                 held.said(HER, at, about=[key], until=at, unprompted=True)

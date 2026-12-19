@@ -150,11 +150,14 @@ def _keeping_company() -> Any:
     person says to her is a turn in it, and whether her remarks are taken up is learned from them.
     """
     try:
+        from core.conversation.sitting import current_desk_conversation
         from core.together.a_with import THEM, get_together
         from core.together.taking_it_up import the_person_she_is_with
 
+        desk = current_desk_conversation()
         who = the_person_she_is_with()
-        return get_together().begin(who, KEEPING_COMPANY, proposed_by=THEM) if who else None
+        return get_together().begin(who, KEEPING_COMPANY, proposed_by=THEM,
+                                    session_id=desk.session_id if desk else None) if who else None
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("ambient_presence", exc, severity="warning",
                            action="she sat beside the person without keeping company, so nothing on the screen reached her")
@@ -182,12 +185,14 @@ def _stop_keeping_company() -> None:
     """She was hidden: the company she was keeping at the desk ends. Her window opening does not end it; the person
     is still there, and so is she."""
     try:
+        from core.conversation.sitting import current_desk_conversation
         from core.together.a_with import THEM, get_together
 
+        desk = current_desk_conversation()
         together = get_together()
-        held = together.current()
+        held = together.current(session_id=desk.session_id if desk else None)
         if held is not None and held.what == KEEPING_COMPANY:
-            together.end(held.who, by=THEM)
+            together.end(held.who, by=THEM, expected=held, session_id=held.session_id)
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("ambient_presence", exc, severity="warning", action="company kept at the desk was left open")
 
@@ -1165,7 +1170,8 @@ class AmbientPresence(_CarriesTheBubble):
         from core.conversation.sitting import bind_desk_conversation, current_desk_conversation
         from core.together.a_with import get_together
 
-        held = get_together().current()
+        conversation = current_desk_conversation()
+        held = get_together().current(session_id=conversation.session_id if conversation else None)
         if held is None and self.mode is not PresenceMode.HIDDEN:
             held = _keeping_company()
         if held is None:
@@ -1173,7 +1179,6 @@ class AmbientPresence(_CarriesTheBubble):
         with self._lock:
             if self._pending_utterance:
                 return
-        conversation = current_desk_conversation()
         try:
             from core.perception.ambient_utterance import compose_at_the_desk
             from core.together.remarks import remark_in_a_with

@@ -49,6 +49,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.conversation.session_scope import current_conversation_session
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
 
@@ -277,7 +278,7 @@ class With:
     def in_common(self, key: str) -> bool:
         """Whether both can be taken to know of it: grounded in talk, or in view of both."""
         held = self.ground.get(key)
-        return bool(held is not None and held.evidence)
+        return held is not None and held.evidence in {"named", "in view"}
 
     def she_has_said_her_piece(self, key: str) -> bool:
         return key in self.remarked_on
@@ -296,7 +297,7 @@ class With:
         seen = Shown(at=at, what=str(what), where=where, change=change)
         self.field_of_view.append(seen)
         key = str(what).strip()
-        if key and key not in self.ground:
+        if key and not self.in_common(key):
             self.ground[key] = Grounded(by=IT, at=at, evidence="in view", taken_at=at)
         return seen
 
@@ -349,29 +350,29 @@ class With:
 
 
 class Together:
-    """The withs she is in, by who they are with."""
+    """The shared activities, identified by participant and conversation."""
 
     def __init__(self) -> None:
         self._lock = checked_lock("together.withs")
-        self._withs: dict[str, With] = {}
+        self._withs: dict[tuple[str, str], With] = {}
         self._past: deque[With] = deque(maxlen=_WINDOW)
 
-    def begin(self, who: str, what: str, *, proposed_by: str = THEM, at: float | None = None) -> With:
-        """She and `who` are doing `what` together from now. One with per party."""
-        from core.conversation.session_scope import current_conversation_session
-
+    def begin(self, who: str, what: str, *, proposed_by: str = THEM, at: float | None = None,
+              session_id: str | None = None) -> With:
+        """She and `who` are doing `what` together in this conversation."""
         at = time.time() if at is None else at
-        session_id = current_conversation_session()
+        session_id = current_conversation_session() if session_id is None else session_id
+        key = session_id, who
         left = None
         with self._lock:
-            held = self._withs.get(who)
+            held = self._withs.get(key)
             if held is not None and held.open:
-                if held.what == what and held.session_id == session_id:
+                if held.what == what:
                     return held
                 held.leave(HER, at)
                 self._past.append(held)
                 left = held
-            new = self._withs[who] = With(
+            new = self._withs[key] = With(
                 who=who, what=what, proposed_by=proposed_by, began=at, session_id=session_id,
             )
         if left is not None:
@@ -379,21 +380,26 @@ class Together:
             _on_her_record(left)
         return new
 
-    def current(self, who: str | None = None) -> With | None:
-        """The open with she is in with `who`, or the one she is in if there is one."""
+    def current(self, who: str | None = None, *, session_id: str | None = None) -> With | None:
+        """Find an activity in the given conversation."""
+        session_id = current_conversation_session() if session_id is None else session_id
         with self._lock:
             if who is not None:
-                held = self._withs.get(who)
+                held = self._withs.get((session_id, who))
                 return held if held is not None and held.open else None
-            open_now = [held for held in self._withs.values() if held.open]
+            open_now = [held for (scope, _), held in self._withs.items() if scope == session_id and held.open]
             return max(open_now, key=lambda held: held.began) if open_now else None
 
-    def end(self, who: str, *, by: str, at: float | None = None) -> With | None:
+    def end(self, who: str, *, by: str, at: float | None = None,
+            expected: With | None = None, session_id: str | None = None) -> With | None:
         at = time.time() if at is None else at
+        session_id = current_conversation_session() if session_id is None else session_id
+        key = session_id, who
         with self._lock:
-            held = self._withs.pop(who, None)
-            if held is None:
+            held = self._withs.get(key)
+            if held is None or (expected is not None and held is not expected):
                 return None
+            del self._withs[key]
             held.leave(by, at)
             self._past.append(held)
         _on_her_record(held)

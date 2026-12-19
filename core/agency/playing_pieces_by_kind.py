@@ -1659,6 +1659,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                     game.learned.knows_of({kind for _side, kind in cells.values()})
                     game.earlier.append(held)
                     game.followed_last, game.followed_from = [], None
+                    game.expected, game.their_last = None, {}
                     game.believed = Position(cells=cells, turn=turn, unmoved=frozenset(
                         sq for sq in held.unmoved if cells.get(sq) == held.cells.get(sq)))
                     if session is not None:
@@ -1681,14 +1682,14 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 if game.believed.turn != FIRST:
                     family = game.learned.family()
                     allowed = a_move_her_rules_allow(family, game.believed, move)
-                    foreseeing = game.expected
-                    foreseen = _was_expected(game, move)
                     theirs = said_of_a_move(family, game.believed, move, game.learned, game.first_is_hers,
                                             whose="their")
                     # What she foresaw goes to what the turn is to her, not into a set line: LIVE 4 December 2026 she
                     # said "as I expected" of 16 of 44 answers and nothing of the rest, and the turns she had not seen
                     # coming moved nothing in her.
                     if allowed:
+                        foreseeing = game.expected
+                        foreseen = _was_expected(game, move)
                         tell(f"They played {theirs}.")
                         game.their_last = {"theirs": theirs, "foreseen": None if foreseeing is None else foreseen,
                                            "instead": "" if foreseeing is None or foreseen else said_of_a_move(
@@ -1696,7 +1697,10 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                                                whose="their")}
                     else:
                         tell(f"The board could fit {theirs}. My current rules leave that move open.")
-                        game.their_last = {}
+                        game.expected = None
+                        game.their_last = {
+                            "unresolved_transition": f"The board could fit {theirs}. The current rules leave that move open.",
+                        }
                     game.theirs += 1
                     game.answers_s.append(monotonic_time() - game.waiting_since)
                     game.longest_answer_s = max(game.longest_answer_s, monotonic_time() - game.waiting_since)
@@ -3577,8 +3581,11 @@ def _goes_on(game: _Game, family: Family, move: Move, found: Any, mine: str, bec
         if game.expected is not None:
             expects = said_of_a_move(family, after(family, game.believed, move), game.expected[0], game.learned,
                                      game.first_is_hers, whose="their")
+        observed = game.their_last
+        if not observed and game.made > 1:
+            observed = {"unresolved_transition": "No intervening opposing move was verified from the observations."}
         try:
-            game.goes(**game.their_last, foresaw=(game.foreseen, game.foreseeable), chance_before=game.chance_was,
+            game.goes(**observed, foresaw=(game.foreseen, game.foreseeable), chance_before=game.chance_was,
                       chance_now=chance, mine=mine, because=because, expects=expects, hard=game.hard,
                       record=game.held.record())
         except (TypeError, ValueError, RuntimeError) as exc:

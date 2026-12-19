@@ -64,18 +64,48 @@ def test_while_somebody_is_speaking_it_is_nobodys_moment():
     assert held.quiet(ended + 15.0) == pytest.approx(1.0)
 
 
-def test_what_one_presents_is_grounded_when_the_other_names_it_or_goes_on():
+def test_going_on_to_another_subject_does_not_establish_shared_knowledge():
     held = With(who=INES, what=FILM, began=0.0)
     held.said(THEM, 1.0, about=[HERON, FILM], until=2.0)
     assert not held.in_common(HERON)  # presented, and nothing yet shows it was taken in
     held.said(HER, 3.0, about=[HERON], until=4.0)
     assert held.ground[HERON].evidence == "named"
     assert held.ground[FILM].evidence == "went on"
-    assert held.in_common(HERON) and held.in_common(FILM)
+    assert held.in_common(HERON) and not held.in_common(FILM)
+    held.said(HER, 5.0, about=[FILM], until=6.0)
+    assert held.in_common(FILM)
+
+
+def test_concurrent_shared_activities_and_late_completion_use_their_own_conversation(monkeypatch):
+    from core.conversation.session_scope import conversation_session_var
+    from core.together.a_with import Together
+
+    finished = []
+    monkeypatch.setattr("core.together.a_with._on_her_record", finished.append)
+    together = Together()
+    token = conversation_session_var.set("film")
+    try:
+        first = together.begin(INES, FILM, at=1.0)
+        first.shown(HERON, 2.0)
+        other = together.begin(INES, "sorting a collection", at=3.0, session_id="catalogue")
+        assert first.open and other.open
+        assert together.current(INES) is first
+        assert together.current(INES, session_id="catalogue") is other
+        assert not other.in_common(HERON)
+
+        successor = together.begin(INES, "read the cast list", at=4.0)
+        assert together.end(INES, by=HER, at=5.0, expected=first) is None
+        assert together.current(INES) is successor and successor.open
+        assert together.current(INES, session_id="catalogue") is other and other.open
+        assert finished == [first]
+    finally:
+        conversation_session_var.reset(token)
 
 
 def test_what_is_in_view_of_both_is_common_ground_without_being_said():
     held = With(who=INES, what=FILM, began=0.0)
+    held.said(HER, 1.0, about=["a kitchen at night"], until=2.0)
+    assert not held.in_common("a kitchen at night")
     held.shown("a boat on a lake", 5.0, change=0.2)
     held.shown("a kitchen at night", 9.0, change=0.9)
     held.shown("the same kitchen", 12.0, change=0.1)
@@ -955,7 +985,7 @@ def test_while_a_with_is_open_her_screen_looks_go_to_it():
     source = Path("core/perception/ambient_presence.py").read_text()
     body = source[source.index("async def _consider_speaking"):]
     body = body[:body.index("# ── what the UI reads")]
-    assert "held = get_together().current()" in body
+    assert "get_together().current(session_id=conversation.session_id if conversation else None)" in body
     # Unless she is hidden she keeps the person company, and with nobody to keep company with she says nothing:
     # there is no list of fault words to speak from instead (17 November 2026).
     assert "if held is None and self.mode is not PresenceMode.HIDDEN:" in body
