@@ -64,11 +64,11 @@ def test_the_outer_array_wins_over_a_nested_one() -> None:
     assert steps[0]["args"]["items"] == [1, 2]
 
 
-def test_the_planner_uses_the_shared_reader() -> None:
-    """A third parser would drift from the two that already exist."""
+def test_the_task_engine_reads_no_plan_of_her_models() -> None:
+    """Her task engine makes its plans itself, so there is nothing of her model's for it to read."""
 
     from pathlib import Path
 
     source = Path("core/agency/autonomous_task_engine.py").read_text(encoding="utf-8")
-    assert "extract_json_list(raw)" in source
+    assert "extract_json" not in source
     assert 'raw.find("[")' not in source

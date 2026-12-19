@@ -2928,7 +2928,10 @@ def _instrumented_command(
     if document is None or len(tuple(document.sents)) != 1:
         return None, False
     root = next(document.sents).root
-    if root.pos_ != "VERB" or root.lemma_ not in {operation, "use"}:
+    # What is asked can hang from a verb of its own: in "I need you to install it", "need" is the root.
+    requested = requested_predicates(document)
+    asked = document[next(iter(requested))] if len(requested) == 1 else root
+    if asked.pos_ != "VERB" or asked.lemma_ not in {operation, "use"}:
         if grammar != PARSER or not any(
             word.text.casefold() == executable and word.dep_ in {"dobj", "obj", "pobj"} for word in document
         ):
@@ -2938,7 +2941,6 @@ def _instrumented_command(
             if operand is not None or recognized:
                 return operand, recognized
         return None, False
-    requested = requested_predicates(document)
     if len(requested) != 1 or requested != directed_predicates(document):
         return None, False
     position, = requested

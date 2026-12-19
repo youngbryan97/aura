@@ -1820,6 +1820,7 @@ async def test_cancellation_during_durable_completion_recovers_verified_effect_o
     import core.brain.external_execute_coordinator as coordinator_module
     import core.brain.preaction_cortex as preaction
     import core.runtime.action_executor as executor
+    from core.runtime.post_action_receipt import PostActionReceiptStore
 
     entered = threading.Event()
     release = threading.Event()
@@ -1849,6 +1850,10 @@ async def test_cancellation_during_durable_completion_recovers_verified_effect_o
         executor.WelfareState,
         "get",
         classmethod(lambda _cls: SimpleNamespace(last_outputs=None)),
+    )
+    # The test home is kept from run to run, and the receipt of an earlier run has this action's id.
+    monkeypatch.setattr(
+        executor, "get_post_action_receipt_store", lambda: PostActionReceiptStore(tmp_path / "post_action.jsonl"),
     )
     effects: list[str] = []
 

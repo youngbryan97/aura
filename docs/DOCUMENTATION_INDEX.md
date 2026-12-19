@@ -14,13 +14,13 @@ Below is the full inventory. Use a guide for an explanation and a dated record f
 
 [Guides](#guide-or-reference) · [Open work](#living-status-or-append-only-ledger) · [Standards and policies](#standard-policy-or-contributor-reference) · [Generated references](#generated-reference) · [Historical records](#historical-or-frozen-record)
 
-**1020 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
+**1023 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
 
 Definitions, examples and reading notes come from [the reviewed topic catalogue](../config/documentation_reading_topics.json). Regenerate navigation with `python tools/render_reader_navigation.py`; verify it with `--check`.
 
 ## Guide or reference
 
-174 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
+177 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
 
 | Page | Plain-language context |
 |---|---|
@@ -59,6 +59,9 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [Cognitive architecture adoption: Soar, ACT-R, and a real competition](COGNITIVE_ARCHITECTURE_ADOPTION.md) | [Attention and competing concerns](PLAIN_ENGLISH_GUIDE.md#attention) |
 | [Coherence levers](COHERENCE_LEVERS.md) | [Attention and competing concerns](PLAIN_ENGLISH_GUIDE.md#attention) |
 | [The connectome](CONNECTOME.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
+| [Continuous computational embodiment](CONTINUOUS_COMPUTATIONAL_EMBODIMENT.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
+| [Continuous personal development](CONTINUOUS_PERSONAL_DEVELOPMENT.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
+| [Continuous social cognition](CONTINUOUS_SOCIAL_COGNITION.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [What Aura can do today](CURRENT_CAPABILITIES.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Deliberate Practice — the Practice Director](DELIBERATE_PRACTICE.md) | [Learning and kept procedures](PLAIN_ENGLISH_GUIDE.md#learning) |
 | [Demonstrations, evidence and related work](DEMOS_AND_RELATED_WORK.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |

@@ -119,6 +119,11 @@ REVIEWED: dict[str, tuple[str, str]] = {
         "she was given, each taken out or the turn not said.",
         "tests/test_she_is_not_told_of_in_the_third_person.py",
     ),
+    "core/orchestrator/mixins/autonomy.py:AutonomyMixin._express_agency_reading": (
+        "The model words a reading her agency had already chosen to express. What is read after is whether her Will, the "
+        "constitutional check, her bus and the executive let the message out, each by its own verdict.",
+        "tests/test_agency_execution_bridge.py",
+    ),
 }
 
 _NUMBERS = {"float", "int", "Decimal"}

@@ -110,4 +110,6 @@ async def test_the_goal_keeps_its_required_write_through_plan_compilation(monkey
     search, write = plan.steps
     assert search.args == {"query": "tidal cycles"}
     assert write.depends_on == [search.step_id]
-    assert write.args == {"path": "tides.md", "content": "{{step_result:bound_s0}}"}
+    # What it writes is what the search is to give, held by name until it has.
+    assert write.args == {"path": "tides.md"}
+    assert write.result_bindings["content"].source_step == search.step_id

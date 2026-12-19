@@ -1032,7 +1032,11 @@ class AutonomyMixin:
         from contextlib import nullcontext
 
         from core.conversation.said_unasked import new_remark_id
-        from core.conversation.sitting import bind_desk_conversation, current_desk_conversation, desk_context
+        from core.conversation.sitting import (
+            bind_desk_conversation,
+            current_desk_conversation,
+            desk_context,
+        )
 
         release_urgency = max(
             0.0,
