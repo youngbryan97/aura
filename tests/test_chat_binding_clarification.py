@@ -4337,6 +4337,43 @@ async def test_a_failed_observation_blocks_only_the_explicitly_dependent_chat_re
 
 
 @pytest.mark.asyncio
+async def test_a_removed_capability_blocks_its_dependency_without_stopping_other_reads(monkeypatch):
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_preflight, chat_registered_binding
+    from interface.routes.chat_http_shapes import OperationOutput
+    from tests.fixtures.binder_transfer_capabilities import DeviceEnergy, PanelGeometry
+
+    registrations = _registry(monkeypatch, _registration(PanelGeometry), _registration(DeviceEnergy))
+    attempted = []
+
+    async def perform(_clause, reading, **_kwargs):
+        panel = reading.arguments["panel"]
+        attempted.append((reading.name, panel))
+        if len(attempted) == 1:
+            registrations.pop(DeviceEnergy.name)
+        return OperationOutput(f"Measured {panel}.", complete=True, status="checked")
+
+    async def log(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(chat_registered_binding, "execute_bound_operation", perform)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", log)
+    turn = TurnOutcome()
+    said = "Measure 'birch panel'. Survey 'kiln'. Then measure 'maple panel'. Measure 'cedar panel'."
+    with _owned_turn(turn.turn_id), bind_turn(turn):
+        response = await chat_registered_binding.run_registered_binding(said)
+    payload = json.loads(response.body)
+    assert payload["status"] == "bound_operation_group_observed"
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
+    assert attempted == [(PanelGeometry.name, "birch panel"), (PanelGeometry.name, "cedar panel")]
+    members = [row["payload"] for row in turn.receipts() if row["kind"] == "operation_group_member"]
+    assert [row["status"] for row in members] == [
+        "checked", "operation_registration_changed", "operation_prerequisite_unmet", "checked",
+    ]
+    assert "Measured cedar panel." in payload["response"]
+
+
+@pytest.mark.asyncio
 async def test_a_group_preserves_an_earlier_result_when_the_next_member_needs_approval(monkeypatch):
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from interface.routes import chat_capability_inventory, chat_preflight, chat_registered_binding

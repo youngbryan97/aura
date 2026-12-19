@@ -427,13 +427,7 @@ async def _execute_operation_group(
     scope, custody, turn = current_shared_past_scope(), current_turn_evidence_custody(), current_turn()
     if scope is None or custody is None or turn is None or not _active_owner(said):
         return None
-    catalog = discoverable_skills()
     readings = tuple(map(_group_source, members))
-    if not all(catalog.get(reading.name) is reading.registration for reading in readings):
-        return await no_reply_response(
-            why="An operation changed before the group started. Send the request again to retry.",
-            status="operation_registration_changed", user_message=said,
-        )
     names = frozenset(reading.name for reading in readings) | frozenset(
         operation.computation_name for _, operation in members if isinstance(operation, SourceComputationRequest)
     )
@@ -462,13 +456,12 @@ async def _execute_operation_group(
     for (clause, operation), reading in zip(members, readings, strict=True):
         if loop.time() >= deadline:
             break
-        if discoverable_skills().get(reading.name) is not reading.registration:
-            outputs.append(OperationOutput("The registration changed before this operation could run.",
-                                           status="operation_registration_changed"))
-            break
         if any(not outputs[index].complete for index in reading.prerequisites):
             output = OperationOutput("A required earlier operation did not finish, so this operation was held.",
                                      status="operation_prerequisite_unmet")
+        elif discoverable_skills().get(reading.name) is not reading.registration:
+            output = OperationOutput("The registration changed before this operation could run.",
+                                     status="operation_registration_changed")
         else:
             try:
                 async with asyncio.timeout_at(deadline):
