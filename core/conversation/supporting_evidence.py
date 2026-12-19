@@ -432,20 +432,40 @@ def the_question_after_specialist_inputs(request: str, message: str, delivered_e
     return message
 
 
-def source_findings_for_delivery(request: str, reply: str) -> tuple[str, bool]:
-    """Keep the runtime's findings with a draft and recognize serialized effects in prose."""
+def _checked_clause_findings(request: str, observations: tuple[dict, ...]) -> tuple[dict, ...]:
     from core.runtime.structured_input import literal_sentence_segments
 
+    if not observations:
+        return ()
+    clause_hashes = {sha256(part.rstrip(" .!?").encode()).hexdigest() for part in literal_sentence_segments(request)}
+    return tuple(
+        item for item in observations
+        if item.get("clause_completed_by_specialist") is True
+        and not item.get("input_consumed_by_specialist")
+        and (item.get("source_span") or item["source_sha256"] in clause_hashes)
+    )
+
+
+def checked_question_parts(request: str, parts: tuple[str, ...]) -> frozenset[str]:
+    """Identify exact asks already answered by findings eligible for delivery."""
     digest = sha256(request.encode()).hexdigest()
-    observations = [item for item in checked_specialist_observations() if item["request_sha256"] == digest]
-    known = []
-    if observations and reply.strip():
-        clause_hashes = {sha256(part.rstrip(" .!?").encode()).hexdigest() for part in literal_sentence_segments(request)}
-        known.extend(
-            item["observation"] for item in observations
-            if item.get("clause_completed_by_specialist") and not item.get("input_consumed_by_specialist")
-            and (item.get("source_span") or item["source_sha256"] in clause_hashes)
-        )
+    observations = tuple(item for item in checked_specialist_observations() if item["request_sha256"] == digest)
+    findings = _checked_clause_findings(request, observations)
+    if not findings:
+        return frozenset()
+    answered = {item["source_sha256"] for item in findings}
+    return frozenset(
+        part for part in parts
+        if request.count(part.rstrip(" .!?")) == 1
+        and sha256(part.rstrip(" .!?").encode()).hexdigest() in answered
+    )
+
+
+def source_findings_for_delivery(request: str, reply: str) -> tuple[str, bool]:
+    """Keep the runtime's findings with a draft and recognize serialized effects in prose."""
+    digest = sha256(request.encode()).hexdigest()
+    observations = tuple(item for item in checked_specialist_observations() if item["request_sha256"] == digest)
+    known = [item["observation"] for item in _checked_clause_findings(request, observations)] if reply.strip() else []
     if question_after_bound_sources(request):
         if _unexecuted_source_effect_packet(reply):
             return reply, True

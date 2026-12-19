@@ -3199,12 +3199,15 @@ def _compound_request_coverage_reasons(
 ) -> list[str]:
     """Apply the shared multi-ask contract to every user-facing reply lane."""
 
+    from core.conversation.supporting_evidence import checked_question_parts
+
     user = visible_user_request(user_message)
     reply = str(reply_text or "").strip()
     if not user or not reply:
         return []
     shape = analyze_prompt_shape(user)
-    missed = unanswered_question_parts(reply, shape)
+    checked_parts = checked_question_parts(user, shape.question_segments) if shape.question_segments else frozenset()
+    missed = unanswered_question_parts(reply, shape, checked_parts=checked_parts)
     if not missed:
         return []
     # Say which part, and what the gate took as the question: a verdict

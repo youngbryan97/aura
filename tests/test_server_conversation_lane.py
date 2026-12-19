@@ -20115,6 +20115,43 @@ async def test_speculative_inventory_stays_conditional_alongside_practical_quest
         assert the_question_after_specialist_inputs(message, repeated, evidence) == repeated
 
 
+@pytest.mark.asyncio
+async def test_reply_coverage_uses_checked_clause_only_in_its_own_request():
+    from core.conversation.response_reliability import assess_user_facing_reply
+    from core.conversation.supporting_evidence import (
+        checked_question_parts,
+        source_findings_for_delivery,
+    )
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.structured_input import analyze_prompt_shape
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_common import _unanswered_user_surface_obligations
+    from interface.routes.chat_supporting_evidence import record_computational_support
+
+    request = (
+        "In the workshop I have four rolls of ribbon, each between 6 and 10 metres long. "
+        "If I use two of them, can I be sure at least 15 metres will remain? "
+        "How should I package the remaining rolls for the next shift?"
+    )
+    packaging = "Put the rolls in a labelled bin for the next shift. Secure and label each roll."
+    reason = "unanswered_question_part"
+    assert reason in assess_user_facing_reply(request, packaging).reasons
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="workshop", turn_id=turn.turn_id):
+        await record_computational_support(request)
+        assert reason not in assess_user_facing_reply(request, packaging).reasons
+        shape = analyze_prompt_shape(request)
+        checked = checked_question_parts(request, shape.question_segments)
+        assert not _unanswered_user_surface_obligations(packaging, shape, checked_parts=checked)
+        remaining, = _unanswered_user_surface_obligations("", shape, checked_parts=checked)
+        assert remaining.segment_index == 1
+        delivered, packet = source_findings_for_delivery(request, packaging)
+        assert not packet
+        assert "12 to 20 metres" in delivered and delivered.endswith(packaging)
+        assert reason in assess_user_facing_reply(request, delivered.removesuffix(packaging)).reasons
+        changed = request.replace("four rolls", "five rolls")
+        assert reason in assess_user_facing_reply(changed, packaging).reasons
+
 @pytest.mark.parametrize("following", [
     "Change how we plan for spare capacity.",
     "Tell me how to plan capacity and schedule it in the calendar.",

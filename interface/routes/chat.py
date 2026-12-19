@@ -3660,6 +3660,9 @@ async def _run_cognitive_engine_chat_turn(
         completion_attempt: int = 0,
         obligation: _UserSurfaceObligation | None = None,
     ) -> str | None:
+        from core.conversation.supporting_evidence import checked_question_parts
+
+        checked_parts = checked_question_parts(visible, shape.question_segments)
         completion_retry_reasons = _COMPLETION_REPAIR_REASONS
         normalized_reasons = {str(reason or "").strip().lower() for reason in (reasons or ())}
         # A mechanically interrupted candidate must first be completed before
@@ -3678,6 +3681,7 @@ async def _run_cognitive_engine_chat_turn(
             remaining = _unanswered_user_surface_obligations(
                 rejected_reply,
                 shape,
+                checked_parts=checked_parts,
             )
             # Semantic incompleteness and a physically interrupted generation
             # are independent typed states.  The former schedules a missing
@@ -4129,8 +4133,9 @@ async def _run_cognitive_engine_chat_turn(
                 rejected_reply,
                 retry_text,
                 shape,
+                checked_parts=checked_parts,
             )
-            remaining = _unanswered_user_surface_obligations(retry_text, shape)
+            remaining = _unanswered_user_surface_obligations(retry_text, shape, checked_parts=checked_parts)
             physical_failure = _reply_has_physical_completion_failure(
                 (*retry_failure_reasons, *retry_assessment.blocking_reasons)
             )

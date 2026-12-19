@@ -1261,7 +1261,9 @@ def declines_the_whole_request(body: Any) -> bool:
     return True
 
 
-def unanswered_question_parts(body: Any, contract: object | None) -> list[str]:
+def unanswered_question_parts(
+    body: Any, contract: object | None, *, checked_parts: frozenset[str] = frozenset(),
+) -> list[str]:
     """Return substantive asks a reply never engages with at all.
 
     This intentionally fails open unless the upstream prompt-shape contract
@@ -1308,7 +1310,7 @@ def unanswered_question_parts(body: Any, contract: object | None) -> list[str]:
     missed: list[str] = []
     done_this_turn = _what_the_turn_read()
     for index, segment in enumerate(segments):
-        if is_reply_shape_constraint_segment(segment):
+        if segment in checked_parts or is_reply_shape_constraint_segment(segment):
             continue
         # "Read the file CLAUDE.md" is covered by the reading, not by a
         # sentence about it. LIVE 2026-09-21: the reply quoted the rule the

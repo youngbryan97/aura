@@ -317,6 +317,7 @@ class _UserSurfaceObligation:
 def _unanswered_user_surface_obligations(
     reply: object,
     prompt_shape: object | None,
+    *, checked_parts: frozenset[str] = frozenset(),
 ) -> tuple[_UserSurfaceObligation, ...]:
     """Return uncovered asks with their original structural identity.
 
@@ -330,7 +331,7 @@ def _unanswered_user_surface_obligations(
     try:
         from core.conversation.request_coverage import unanswered_question_parts
 
-        missing = list(unanswered_question_parts(reply, prompt_shape))
+        missing = list(unanswered_question_parts(reply, prompt_shape, checked_parts=checked_parts))
     except (AttributeError, ImportError, RuntimeError, TypeError, ValueError):
         return ()
     if not missing:
@@ -436,6 +437,7 @@ def _continuation_made_semantic_progress(
     previous: object,
     candidate: object,
     prompt_shape: object | None,
+    *, checked_parts: frozenset[str] = frozenset(),
 ) -> bool:
     """Return whether an append-only retry retired a typed obligation.
 
@@ -449,8 +451,8 @@ def _continuation_made_semantic_progress(
     try:
         from core.conversation.request_coverage import unanswered_question_parts
 
-        before = frozenset(unanswered_question_parts(previous, prompt_shape))
-        after = frozenset(unanswered_question_parts(candidate, prompt_shape))
+        before = frozenset(unanswered_question_parts(previous, prompt_shape, checked_parts=checked_parts))
+        after = frozenset(unanswered_question_parts(candidate, prompt_shape, checked_parts=checked_parts))
     except (AttributeError, ImportError, RuntimeError, TypeError, ValueError):
         before = frozenset()
         after = frozenset()
