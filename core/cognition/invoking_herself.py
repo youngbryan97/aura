@@ -227,11 +227,11 @@ def discoverable_skills(*, explicit: Iterable[str] = ()) -> Mapping[str, Any]:
 
 def skills_ready_to_be_asked_for() -> dict[str, Any]:
     """Every skill a person's request can be turned to now: those she offers, that are switched on and say they can run."""
-    from core.skills.catalog_policy import DESK_COMPANY_TOOLS, NOT_OFFERED_TO_A_TURN
+    from core.skills.catalog_policy import DESK_COMPANY_TOOLS, NOT_OFFERED_TO_A_TURN, READS_OF_HER_RUNTIME
 
     readiness = getattr(_engine(), "read_skill_availability", None)
     return {name: one for name, one in discoverable_skills().items()
-            if name not in NOT_OFFERED_TO_A_TURN - DESK_COMPANY_TOOLS and getattr(one, "enabled", True)
+            if name not in NOT_OFFERED_TO_A_TURN - DESK_COMPANY_TOOLS - READS_OF_HER_RUNTIME and getattr(one, "enabled", True)
             and (not callable(readiness) or readiness(name, one)[0] is True)}
 
 

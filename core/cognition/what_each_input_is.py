@@ -64,6 +64,7 @@ import numpy as np
 from core.engineering.units import QuantityInput, UnitMagnitude
 from core.language.english_grammar import LARGE, PARSER, UNIVERSAL, fronted_preposition, held as grammar_is_loaded, parse
 from core.language.named_paths import trim_sentence_punctuation
+from core.language.stated_window import stretch_named
 from core.language.what_she_is_asked_to_do import (
     denied_predicates,
     directed_predicates,
@@ -84,6 +85,7 @@ from core.runtime.argument_types import (
     ClauseContent,
     CommandOperand,
     CommandOutcome,
+    HowFarBack,
     InquiryContent,
     IntervalEndpoint,
     IntervalSource,
@@ -6215,11 +6217,20 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
                     has.append(replace(one, value=text, at=(start, start + len(text))))
         reserved.extend(written)
     has = _without_addressed_adjunct(said, has, named_fields, addressed)
+    stretches = {name for name in names if any(isinstance(rule, HowFarBack) for rule in _argument_metadata(fields[name]))}
+    if stretches and (how_far := stretch_named(said)) is not None:
+        seconds, at = how_far
+        words = Held(said[slice(*at)], "stretch of time", "how far back", "what was said", at,
+                     utterance_digest=hashlib.sha256(said.encode("utf-8")).hexdigest())
+        given.update(dict.fromkeys(stretches, seconds))
+        came_from.update(dict.fromkeys(stretches, words))
+        reserved.append(words)
     for name, (value, source) in addressed.items():
         given[name], came_from[name] = value, source
     ambiguous.update(address_gaps)
     why.update(address_gaps)
     names = [name for name in names if name not in addressed and name not in address_gaps and name not in unspoken_bounds
+             and name not in stretches
              and not any(entry is ClauseContent.EXCLUSION or (isinstance(entry, ArgumentRole) and entry.requires_address)
                          for entry in _argument_metadata(fields[name]))]
     has = [one for one in has if not one.address_only

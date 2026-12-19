@@ -61,6 +61,12 @@ class ArgumentRole:
 
 
 @dataclass(frozen=True, slots=True)
+class HowFarBack:
+    """A stretch of time up to now, in seconds, for an ability that reads a record: "today", "in the last hour". Only words
+    that name such a stretch fill it, never a number said of something else."""
+
+
+@dataclass(frozen=True, slots=True)
 class InquiryContent:
     """A question to submit to the capability's existing lookup source."""
 

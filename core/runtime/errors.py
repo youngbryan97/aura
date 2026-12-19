@@ -236,6 +236,11 @@ class DegradationTracker:
                 records = [r for r in records if r.subsystem == subsystem]
             return records[-limit:]
 
+    def let_go_before(self) -> float | None:
+        """When the first record still held was made, where earlier ones have been let go to make room; None where all are held."""
+        with self._lock:
+            return self._records[0].timestamp if len(self._records) >= self._max else None
+
     def count(self, subsystem: str, severity: Severity | None = None) -> int:
         with self._lock:
             if severity:

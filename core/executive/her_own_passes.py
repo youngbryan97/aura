@@ -49,7 +49,7 @@ OWN_GOAL_TOOLS = frozenset({"check_draft", "edit_draft", "find_in_source", "how_
                             "nothing_to_change", "offer_draft", "read_source", "search_the_web", "what_went_wrong"})
 #: What each takes, and the arguments among them that name a place in her workspace.
 _OWN_GOAL_ARGUMENTS = {
-    "what_went_wrong": frozenset({"subsystem"}),
+    "what_went_wrong": frozenset({"subsystem", "since_seconds"}),
     "read_source": frozenset({"path", "from_line"}),
     "find_in_source": frozenset({"pattern", "where"}),
     # What she needs to know, in her library and, where she is online, on the web (Bryan, 26 November 2026: "Internet if

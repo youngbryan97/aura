@@ -14,7 +14,8 @@ Each could do one part of this and none could do it alone.
 
 So each part of a request goes to the surest of them that can read it: the binder where one ability reads it exactly, the
 Floor where it is a formal problem, and the planner for the rest. What a planned step needs comes from its own words, and
-what they leave out from an earlier step that gives a thing of that name.
+what they leave out from an earlier step that gives a thing of that name. A question that points back to another part ("what
+is on it") is put in full first (core/language/questions_in_full.py), since each part is read by itself.
 
 What it will not do:
 
@@ -30,6 +31,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
@@ -124,6 +126,26 @@ def _gives(name: str, registration: Any) -> frozenset[str]:
     return named_in_its_code(_the_class(registration)) | frozenset(what_each_has_given().get(name) or ())
 
 
+def _asked_of_it(info: Any, words: str) -> tuple[str, tuple[int, int]] | None:
+    """What ``words`` ask to have looked up, where the input takes that: what follows the act it declares ("look up"), or the
+    question they ask. One about her or whoever asks it is in no reference."""
+    from core.cognition.what_each_input_is import _argument_metadata
+    from core.language.questions_in_full import the_question_in, what_follows
+    from core.runtime.argument_types import InquiryContent
+
+    rule = next((rule for rule in _argument_metadata(info) if isinstance(rule, InquiryContent)), None)
+    if rule is None:
+        return None
+    if (topic := what_follows(words, rule.topic_particles)) is not None:
+        return words[slice(*topic)], topic
+    asks = the_question_in(words)
+    if asks is None:
+        return None
+    if asks[2]:
+        raise _Open(f"No reference holds {words[asks[0]:asks[1]]}")
+    return words[asks[0]:asks[1]], asks[:2]
+
+
 def _filled(tool: str, registration: Any, words: str, before: Sequence[Given], catalog: Mapping[str, Any],
             local: Collection[str]) -> Given:
     """A step chosen by the planner, with what it is to be given. Raises ``_Open`` with what is not settled."""
@@ -153,6 +175,10 @@ def _filled(tool: str, registration: Any, words: str, before: Sequence[Given], c
             raise _Open(f"{tool} has no settled input for {', '.join([*got.open, *got.hers_to_word])}")
         given, used = dict(got.given), [one.at for one in got.came_from.values() if one.at is not None]
         for name, why in got.open.items():
+            if (asks := _asked_of_it(form.model_fields[name], words)) is not None:
+                given[name], at = asks
+                used.append(at)
+                continue
             givers = [place for place, step in enumerate(before) if step.tool in catalog and not {tool, step.tool} & set(local)
                       and name in _gives(step.tool, catalog[step.tool])]
             giver = givers[-1] if givers else None
@@ -179,16 +205,27 @@ def steps_worked_out(said: str, catalog: Mapping[str, Any], *, solver: str = "",
     problem goes to, and ``local`` the tools that run in the engine itself, whose results pass on by ports of their own.
     ``without`` is what came to nothing: words of ``said``, and the ability that was used for them. None where nothing of hers
     is called for, or it cannot be read now. Not on her event loop."""
+    from core.language.questions_in_full import in_full
+
+    return _worked_out(in_full(said), said, catalog, solver, local, without)
+
+
+def _worked_out(said: str, spoken: str, catalog: Mapping[str, Any], solver: str, local: Collection[str],
+                without: Collection[tuple[str, str]]) -> WorkedOut | None:
+    """The steps ``said`` takes, where ``spoken`` is the request as it was said, before its questions were put in full."""
     from core.cognition.floor_source import floor_problem_from_message
     from core.cognition.invoking_herself import _can_stay_within, share_registered_argument_schemas
     from core.cognition.native_problem import native_directive_input
     from core.cognition.operation_requests import read_operations
     from core.cognition.what_each_input_is import share_held_observations
     from core.cognition.working_out_how import worked_out
+    from core.language.questions_in_full import in_full, points_back
 
     parts = _the_parts(said)
     if not parts:
         return None
+    ends = [at for _words, at, _after in parts[1:]] + [len(said)]
+    everything = catalog
     if without:
         catalog = {name: one for name, one in catalog.items() if _can_stay_within(one, "read_only")}
     came_to_nothing = [{tool for used_for, tool in without if words in used_for or used_for in words} for words, _at, _after in parts]
@@ -204,11 +241,19 @@ def steps_worked_out(said: str, catalog: Mapping[str, Any], *, solver: str = "",
         if planned is None or not (planned or any(settled)):
             return None
         sure = [one for one in planned if one.sure]
+        # What a question still points back to. "It" can stand for nothing ("what time it is"), so as a question's subject it is
+        # put in full only where nothing is sure of the question as it stands.
+        back = [[may_be_nothing for start, _stop, may_be_nothing in points_back(said) if at <= start < end] if not known else []
+                for (_words, at, _after), end, known in zip(parts, ends, settled, strict=True)]
+        unread = [(at, end) for (_words, at, _after), end, words_back in zip(parts, ends, back, strict=True)
+                  if any(words_back) and not any(at <= one.at < end for one in sure)]
+        if unread and (fuller := in_full(said, stands_for_something_in=unread)) != said:
+            return _worked_out(fuller, spoken, everything, solver, local, without)
         steps: list[Given] = []
         of_part: list[list[int]] = []
         try:
             for place, (words, at, after) in enumerate(parts):
-                end = parts[place + 1][1] if place + 1 < len(parts) else len(said)
+                end = ends[place]
                 mine: list[Given] = []
                 if formal[place] and solver not in came_to_nothing[place]:
                     mine.append(Given(solver, words, {"problem": words}))
@@ -219,25 +264,43 @@ def steps_worked_out(said: str, catalog: Mapping[str, Any], *, solver: str = "",
                         raise _Open(asks or f"What is needed for: {words}")
                     mine.append(Given(reading.name, words, reading.arguments))
                 else:
-                    taken = {step.tool for step in steps}
+                    # A question put in full asks more of what the part before was about, so it goes first to what that went to.
+                    on = words not in spoken
+                    taken = set() if on else {step.tool for step in steps}
                     again = bool(came_to_nothing[place])
-                    for one in () if again else sure:
+                    for tool in [steps[before].tool for before in of_part[place - 1]] if on and place else ():
+                        if tool in catalog and tool not in came_to_nothing[place] and not mine:
+                            with suppress(_Open):
+                                mine.append(_filled(tool, catalog[tool], words, steps, catalog, local))
+                    # And the part before goes to what that question calls for, where it calls for nothing itself.
+                    after_it = parts[place + 1:place + 2]
+                    further = ends[place + 1] if after_it and after_it[0][0] not in spoken else end
+                    for one in () if mine or again else sure:
                         if at <= one.at < end and one.way not in taken:
                             mine.append(_filled(one.way, catalog[one.way], words, [*steps, *mine], catalog, local))
-                    for one in () if mine else planned:
-                        if (again or not one.sure) and at <= one.at < end and one.way not in taken:
+                    own = [one for one in planned if (again or not one.sure) and at <= one.at < end]
+                    for one in () if mine else [*own, *(one for one in planned if end <= one.at < further)]:
+                        if one.way not in taken:
                             try:
                                 mine.append(_filled(one.way, catalog[one.way], words, steps, catalog, local))
                                 break
                             except _Open:
                                 continue
+                    if mine and not all(back[place]):
+                        raise _Open(f"What does this refer to: {words}")
                 if not mine and not (steps or sure or any(settled)):
                     return None
                 if not mine:
                     raise _Open(f"Nothing of hers was found that does this part: {words}")
                 waits = {step for part in after for step in of_part[part]}
-                of_part.append(list(range(len(steps), len(steps) + len(mine))))
+                of_part.append([])
                 for step in mine:
+                    # What is already being done is not done twice: the same look at the screen answers what is on it.
+                    same = next((index for index, one in enumerate(steps) if (one.tool, one.arguments, one.takes) == (
+                        step.tool, step.arguments, step.takes)), len(steps))
+                    of_part[-1].append(same)
+                    if same < len(steps):
+                        continue
                     needs = waits | {giver for giver, _name in step.takes.values()}
                     steps.append(Given(step.tool, step.said, step.arguments, step.takes, tuple(sorted(needs))))
         except _Open as why:

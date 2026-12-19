@@ -192,3 +192,19 @@ async def test_what_is_asked_about_this_week_is_not_left_to_one_engine():
     engines_in_her_browser.whether_it_answered("https://html.duckduckgo.com/html/?q=", False)
     await engines_in_her_browser.search_in_her_browser(["tides"], browser=Browser(), recent_days=1)
     assert len(asked) == 1 and asked[0].endswith("&with_date=d")
+
+
+@pytest.mark.parametrize("asked, titles, elsewhere", [
+    ("the theremin", ["How to use the PC Health Check app", "Azure network security", "Gaming forum"], True),
+    ("the theremin", ["Theremin", "How the theremin is played", "Gaming forum"], False),
+    ("who invented it", [], False),
+])
+def test_before_her_encoder_is_in_a_short_question_is_held_to_the_words_it_has(monkeypatch, asked, titles, elsewhere):
+    from types import SimpleNamespace
+
+    from core.search import engines_in_her_browser as engines
+
+    monkeypatch.setattr(engines, "mostly_about_something_else", lambda asked, found: None)
+    hits = [SimpleNamespace(title=title, snippet="", url="https://example.com/") for title in titles]
+    said = {"the", "who", "it", "to", "how", "is"}
+    assert engines.are_decoys(asked, hits, lambda text: {w for w in text.lower().split() if w not in said}) is elsewhere

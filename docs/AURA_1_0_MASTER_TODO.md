@@ -11060,6 +11060,27 @@ needs her 27B free (her app down, or her app's own influence trials).
     93 alone, counted once, 12 were gained and 6 lost, which is luck about one time in eight: a likely gain, and small. It costs two thousandths of a second.
     Open: for 24 of the 153 a page she opened is right and the sentences are not, most often where the answer is a name or a date.
     Not seen live.
+  - 19 December, later again. A question that points back to another part of a request is now put in full before its part is
+    worked out, since each part is read by itself: "Look up the Humber Bridge and tell me who designed it" asks who
+    designed the Humber Bridge (`core/language/questions_in_full.py`). It goes by the grammar alone: one thing named in
+    the clause before, and the same number. Where two could be meant, or the thing is a person not yet told ("who painted
+    Guernica and when he died"), nothing is run and she asks. The question goes first to the ability the part before went
+    to, and is given to it as asked. One about her or about whoever asks is never looked up.
+    Of the 15 look-ups with such a question that it was settled on, 12 are planned with the question in full. On 20 more
+    written after the rules were settled, 12 of the 15 that could be looked up are planned rightly, where main planned
+    none. The other 5 were written to be left alone, and 3 were. One of the two was a fault, now mended: "tell me when I
+    was there" was searched for. The other ("which of Monet and Manet was older") is a fair thing to look up.
+    "What went wrong" and "how are you running" may now be planned for somebody who asks. Both only read, but they were
+    kept for her own goals with the tools that write. What went wrong and what she has made can be asked for a stretch of
+    time ("this week"), and where her record starts later than that she says so.
+    Of the 60 requests for her own abilities she now plans 10 rightly, from 7, none wrongly, and leaves alone the 10 that
+    ask for nothing. 24 more are met with what is still open and 16 with nothing. On TaskBench her steps moved by -0.8,
+    0.0 and 0.1 points over the three kinds of request, which is no better.
+    Also mended: before her encoder is in, a question of one or two words was never checked against what an engine sent,
+    and "the theremin" was answered with a page about the health of a PC.
+    Open: "Look up Gustav Holst" and "Search for the Voynich manuscript" are read by her grammar as something other than
+    an act, so those two get no plan. A question left in the words of somebody not named ("who painted it and when he died") needs the first
+    answer before the second can be asked, and no step yet takes a name out of what a page says. Not seen live.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act

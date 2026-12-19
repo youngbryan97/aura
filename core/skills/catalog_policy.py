@@ -180,6 +180,10 @@ INTERNAL_ONLY_SKILLS = frozenset(
 HER_GOAL_TOOLS = frozenset({"what_went_wrong", "how_i_am_running", "read_source", "find_in_source", "look_up", "search_the_web",
                             "nothing_to_change", "edit_draft", "check_draft", "offer_draft", "my_goal"})
 
+#: The two of them that act in no workspace: they read what her runtime records and measures of itself. A turn's own list still
+#: leaves them out, but a request her planner works out ("what went wrong today?") may go to them.
+READS_OF_HER_RUNTIME = frozenset({"what_went_wrong", "how_i_am_running"})
+
 #: Registered and run, but offered only to her turn at the desk while she keeps a person company
 #: (core/skills/at_the_desk.py), under its own standing grant.
 DESK_COMPANY_TOOLS = frozenset({"point_at_on_screen", "show_page", "reveal_file"})

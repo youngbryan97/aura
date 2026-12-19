@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
+from core.language.stated_window import describe_window
+from core.runtime.argument_types import HowFarBack
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
@@ -28,6 +31,14 @@ class WhatSheMadeInput(BaseModel):
     name: str = Field("", description="The program's name, or words from what it was asked as; empty for the list of what she has made.")
     part: Literal["", "how it stands", "design", "tests", "code"] = Field(
         "", description="What of it to read: how its checks stood when it was last tried (the first read), its design, its tests, or its code.")
+    since_seconds: Annotated[float | None, HowFarBack()] = Field(
+        None, gt=0, description="How far back the list goes, in seconds, by when each was begun; empty for all of them.")
+
+
+def _begun(folder: Path) -> float:
+    """When a program was begun: when its folder was made, or where the disk does not keep that, when its record was last kept."""
+    made = folder.stat()
+    return float(getattr(made, "st_birthtime", 0.0) or (folder / "program.json").stat().st_mtime)
 
 
 def _roots() -> list[Path]:
@@ -111,10 +122,14 @@ class WhatSheMadeSkill(BaseSkill):
         asked = _params(WhatSheMadeInput, params)
         made = await asyncio.to_thread(made_by_her)
         if not asked.name.strip():
+            if asked.since_seconds:
+                since = time.time() - asked.since_seconds
+                made = [one for one in made if _begun(one[0]) >= since]
             rows = [f"{record.get('title')}: {folder.name} ({(record.get('design') or {}).get('kind')}), "
                     f"{sum(1 for r in record.get('tried') or [] if r.get('ok'))} of {len(record.get('tried') or [])} checks held; "
                     f"asked as: {' '.join(str(record.get('asked') or '').split())[:160]}" for folder, record in made]
-            summary = f"she has made {len(made)} programs"
+            summary = f"she has made {len(made)} programs" + (
+                f" in {describe_window(asked.since_seconds)}" if asked.since_seconds else "")
             shown = _what_fits(rows, {"ok": True, "programs": len(made), "summary": summary})
             return {"ok": True, "programs": len(made), "text": "\n".join(shown), "summary": summary}
         one = _the_one(asked.name, made)

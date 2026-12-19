@@ -49,6 +49,7 @@ from typing import Any
 import numpy as np
 
 from core.cognition.what_fits import EVERYDAY
+from core.language.questions_in_full import hangs_as_a_question, opens_by_asking
 
 logger = logging.getLogger("Aura.Cognition.WorkingOutHow")
 
@@ -60,8 +61,6 @@ CALLED_FOR = 0.0
 AMONG = 40
 #: The forms of a verb that say when.
 _TENSED = frozenset({"VBD", "VBZ", "VBP"})
-#: The grammar's tags for the words a question opens with.
-_ASKING_WORDS = frozenset({"WP", "WP$", "WDT", "WRB"})
 #: How an ability being wanted is put to her reader of entailment.
 WANTED = "What is wanted is {}."
 #: What a chain counts against each step, and against a second step from the same part, in the same odds.
@@ -125,10 +124,11 @@ def _acts_of_their_own(read: Any) -> frozenset[int]:
 
 
 def _rests_on_being(word: Any) -> bool:
-    """Whether a whole clause rests on "is" or the like: "what time is it" has no other verb."""
+    """Whether a whole clause rests on "is" or the like: "what time is it" has no other verb, and nor has the question in "tell
+    me what time it is"."""
     while word.dep_ == "conj" and word.pos_ == "AUX":
         word = word.head
-    return word.dep_ == "ROOT"
+    return word.dep_ == "ROOT" or hangs_as_a_question(word)
 
 
 def _what_asks(read: Any, acts: frozenset[int]) -> set[int]:
@@ -139,9 +139,23 @@ def _what_asks(read: Any, acts: frozenset[int]) -> set[int]:
     asks = set(requested_predicates(read) | acts)
     for word in read:
         if (word.dep_ == "conj" and word.pos_ in ("VERB", "AUX") and word.head.i in asks
-                and (word.head.i not in acts or word.left_edge.tag_ in _ASKING_WORDS)):
+                and (word.head.i not in acts or opens_by_asking(word.left_edge))):
             asks.add(word.i)
     return asks
+
+
+def _the_question_it_hands_on(act: Any) -> tuple[Any, ...]:
+    """The question an act asks to have answered for whoever asks it, where that is all the act says, and then any clause it is
+    handed on through: "tell me what time it is" and "let me know what time it is" both ask what time it is."""
+    def for_them(verb: Any, places: tuple[str, ...]) -> bool:
+        return any(one.dep_ in places and one.pos_ == "PRON" and "1" in one.morph.get("Person") for one in verb.children)
+
+    asks = next((one for one in act.children if hangs_as_a_question(one)), None)
+    if asks is not None:
+        return (asks,) if for_them(act, ("dobj", "obj", "dative")) else ()
+    lets = next((one for one in act.children if one.dep_ == "ccomp" and one.tag_ == "VB" and for_them(one, ("nsubj",))), None)
+    asks = None if lets is None else next((one for one in lets.children if hangs_as_a_question(one)), None)
+    return () if asks is None else (asks, lets)
 
 
 def _parts_of(said: str) -> list[_Part]:
@@ -157,10 +171,14 @@ def _parts_of(said: str) -> list[_Part]:
     asked = directed_predicates(read) | apart
     asks = _what_asks(read, asked)
     found: dict[str, _Part] = {}
+    hands_on = {act: handed for act in read if act.i in asked and (handed := _the_question_it_hands_on(act))}
+    within = {one.i for handed in hands_on.values() for one in handed}
     for verb in read:
+        if verb.i in within:
+            continue
         if not (verb.pos_ == "VERB" or verb.pos_ == "AUX" and _rests_on_being(verb)) or all(one.dep_ in ("aux", "auxpass", "punct", "nsubj", "neg") for one in verb.children):
             continue
-        words = asked_clause(verb)
+        words = asked_clause(hands_on.get(verb, (verb,))[0])
         what = " ".join(one.text for one in words).strip()
         if what and what not in found:
             # Its own words, with what hangs off them ("look up who built it"), and not another act joined to it.

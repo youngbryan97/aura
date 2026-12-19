@@ -18,7 +18,7 @@ from datetime import date
 
 from dateutil.parser import parserinfo
 
-__all__ = ["seconds_named", "describe_window", "named_calendar_month", "calendar_month_bounds"]
+__all__ = ["seconds_named", "stretch_named", "describe_window", "named_calendar_month", "calendar_month_bounds"]
 
 _ENGLISH_CALENDAR = parserinfo()
 
@@ -84,6 +84,12 @@ def seconds_named(text: object) -> float | None:
     long one: a caller that reads history should keep its own default rather
     than being handed a made-up bound.
     """
+    named = stretch_named(text)
+    return named[0] if named is not None else None
+
+
+def stretch_named(text: object) -> tuple[float, tuple[int, int]] | None:
+    """How far back this message is asking, in seconds, and where in it that is said. None as above."""
     body = str(text or "")
     if not body.strip():
         return None
@@ -99,10 +105,10 @@ def seconds_named(text: object) -> float | None:
             else:
                 count = 1.0
             if count > 0:
-                return count * size
+                return count * size, match.span()
     for pattern, span in _NAMED:
-        if pattern.search(body):
-            return span
+        if match := pattern.search(body):
+            return span, match.span()
     return None
 
 

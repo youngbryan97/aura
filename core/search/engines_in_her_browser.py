@@ -110,10 +110,12 @@ def are_decoys(query: str, hits: Sequence[Any], words_of: Any) -> bool:
     if elsewhere is not None:
         return elsewhere
     wanted = set(words_of(query))
-    if len(wanted) < 3:
+    if not wanted:
         return False
     shared = sorted(len(wanted & set(words_of(f"{hit.title} {hit.snippet} {hit.url}"))) for hit in hits)
-    return shared[len(shared) // 2] <= 1
+    # A question of a word or two is answered by a page with one of them, and by none that has neither: on 19 December 2026,
+    # before her encoder was in, "the theremin" was answered with a page about the health of a PC.
+    return shared[len(shared) // 2] <= (1 if len(wanted) > 2 else 0)
 
 
 async def search_in_her_browser(queries: Sequence[str], *, at_most: int = 10, principal: str = "research_pipeline",

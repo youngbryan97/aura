@@ -19,7 +19,8 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
-from core.runtime.argument_types import InquiryContent
+from core.language.stated_window import describe_window
+from core.runtime.argument_types import HowFarBack, InquiryContent
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
@@ -264,6 +265,8 @@ class MyGoalSkill(BaseSkill):
 
 class WhatWentWrongInput(BaseModel):
     subsystem: str = Field("", description="Only what this subsystem recorded, or the start of its name, e.g. memory.")
+    since_seconds: Annotated[float | None, HowFarBack()] = Field(
+        None, gt=0, description="How far back to read, in seconds; empty for all that is recorded.")
 
 
 #: What a record of her runtime at these severities says is not a fault: expected waits and notes (CLAUDE.md, "log at
@@ -271,14 +274,15 @@ class WhatWentWrongInput(BaseModel):
 _NOT_A_FAULT = frozenset({"debug", "info"})
 
 
-def faults_recorded(subsystem: str = "") -> tuple[list[str], int]:
-    """What has gone wrong in her own running since it started, from the faults her runtime recorded: each kind once, the
-    most frequent first, as a line; and how many there were in all."""
+def faults_recorded(subsystem: str = "", since: float = 0.0) -> tuple[list[str], int]:
+    """What has gone wrong in her own running since it started, or since ``since``, from the faults her runtime recorded:
+    each kind once, the most frequent first, as a line; and how many there were in all."""
     from core.runtime.errors import get_degradation_tracker
 
     kinds: dict[tuple[str, str, str], dict[str, Any]] = {}
     for record in get_degradation_tracker().recent(limit=10_000):
-        if str(record.severity) in _NOT_A_FAULT or not str(record.subsystem).startswith(subsystem.strip()):
+        if (str(record.severity) in _NOT_A_FAULT or not str(record.subsystem).startswith(subsystem.strip())
+                or record.timestamp < since):
             continue
         call = record.failed_call
         where = (f"{call.file}:{call.line} in {call.qualname}" if getattr(call, "file", "")
@@ -291,6 +295,15 @@ def faults_recorded(subsystem: str = "") -> tuple[list[str], int]:
             + (f" (then: {kind['action']})" if kind["action"] else "")
             for (subsystem, error_type, where), kind in ranked]
     return rows, sum(kind["times"] for kind in kinds.values())
+
+
+def _the_record_starts() -> float:
+    """When the faults her runtime still holds begin: when she started, or the first one held once it let earlier ones go."""
+    import psutil
+
+    from core.runtime.errors import get_degradation_tracker
+
+    return max(psutil.Process().create_time(), get_degradation_tracker().let_go_before() or 0.0)
 
 
 class WhatWentWrongSkill(BaseSkill):
@@ -312,8 +325,13 @@ class WhatWentWrongSkill(BaseSkill):
             asked = _params(WhatWentWrongInput, params)
         except Refused as why:
             return {"ok": False, "error": str(why)}
-        rows, times = faults_recorded(asked.subsystem)
+        since = time.time() - asked.since_seconds if asked.since_seconds else 0.0
+        rows, times = faults_recorded(asked.subsystem, since)
         summary = f"{len(rows)} kind(s) of fault recorded, {times} in all"
+        if since:
+            summary += f", in {describe_window(asked.since_seconds)}"
+            if (starts := await asyncio.to_thread(_the_record_starts)) > since:
+                summary += f"; what is held starts at {time.strftime('%H:%M on %d %B', time.localtime(starts))}"
         shown = _what_fits(rows, {"ok": True, "kinds": len(rows), "summary": summary})
         return {"ok": True, "kinds": len(rows), "text": "\n".join(shown),
                 "summary": summary + (f"; the first {len(shown)} shown" if len(shown) < len(rows) else "")}
