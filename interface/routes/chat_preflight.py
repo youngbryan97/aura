@@ -2578,7 +2578,7 @@ async def _run_chat_preflight(
             # A file adds another obligation to the turn. The message's own
             # formal inputs can still produce scoped findings before any file
             # text is loaded into the composition below.
-            await record_computational_support(_original_user_message)
+            await record_computational_support(_original_user_message, allow_named=not body.pasted)
             _finish_timing("specialist_support")
             if not (body.attachments or body.pasted):
                 from core.conversation.supporting_evidence import complete_supported_reply

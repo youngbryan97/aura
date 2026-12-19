@@ -482,6 +482,83 @@ def _integer_function_plot(given: Mapping[str, Any]) -> _EngineAnswer:
     return asked, f"{len(result['points'])} checked points", f"{description} {values}\n\n{rendered}", result
 
 
+def _thermal_equilibration(given: Mapping[str, Any]) -> _EngineAnswer:
+    from fractions import Fraction
+
+    from core.cognition.thermal_equilibration import ThermalEquilibration, check_thermal_equilibration
+
+    spec = ThermalEquilibration.model_validate({key: value for key, value in given.items() if key != "within_s"})
+    result = check_thermal_equilibration(spec)
+    states = result["states"]
+    a, b = spec.initial_kelvin
+    capacity_a, capacity_b = spec.heat_capacity_j_per_k
+    retention = Fraction(*spec.retention)
+    last = states[-1]
+    initial_gap = result["initial_temperature_gap_kelvin"]
+    equation = rf"\[|\Delta T_k| = {initial_gap}\left({retention}\right)^k\ \mathrm{{K}}\]"
+    explanation = (
+        f"I used two isolated reservoirs starting at {a:,} K and {b:,} K, with constant heat capacities "
+        f"of {capacity_a:,} and {capacity_b:,} J/K. Each step retains {retention} of the temperature difference. "
+        f"After {spec.steps} steps, the gap is {last['gap_kelvin']} K. The model conserves thermal energy. "
+        "As the temperatures equalize, that energy becomes less available to drive a heat engine. "
+        "\n\n"
+        f"{equation}"
+    )
+    label = "Thermal equilibration"
+    caption = "Exact model samples plotted as decimal coordinates. The horizontal axis counts model steps."
+    if spec.framing == "heat_death_illustration":
+        label = "Heat death illustration"
+        explanation = (
+            f"{explanation}\n\n"
+            "This illustrates one mechanism behind heat death. The steps have no conversion to years. "
+            "The model leaves out cosmic expansion, gravity, stars, black holes, and horizons. "
+            "[Thermodynamic reference](https://openstax.org/books/university-physics-volume-2/pages/4-6-entropy) "
+            "· [Cosmological context](https://arxiv.org/abs/astro-ph/9701131)"
+        )
+    plot = {
+        "title": label, "caption": caption, "basis": "computed",
+        "axes": ["Model step", "Temperature (K)"], "interactive": True,
+        "series": [
+            {"label": name, "mode": "line",
+             "points": [[state["step"], float(Fraction(state[axis]))] for state in states]}
+            for name, axis in (("Reservoir A", "a_kelvin"), ("Reservoir B", "b_kelvin"))
+        ],
+    }
+    rendered = f"```aura-plot\n{json.dumps(plot, separators=(',', ':'))}\n```"
+    return label, f"an equilibrium temperature of {result['equilibrium_kelvin']} K", f"{explanation}\n\n{rendered}", result
+
+
+def _numeric_scale(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.numeric_scale import NumericScale, check_numeric_scale
+
+    spec = NumericScale.model_validate({key: value for key, value in given.items() if key != "within_s"})
+    result = check_numeric_scale(spec)
+    limit = result["decimal_budget_digits"]
+    if spec.exponent is None:
+        exponent = result["example_exponent"]
+        return (
+            "Checking the exact arithmetic backend",
+            f"an exact {result['example_decimal_digits']}-digit example",
+            f"The backend evaluated $10^{{{exponent}}}+1$ and confirmed the difference from $10^{{{exponent}}}$ is exactly 1. "
+            "There is no largest integer in mathematics. An exact symbolic expression, its expanded digits, and "
+            "a list of all positions up to it have different costs. "
+            f"This worker caps expanded decimal output at {limit:,} digits. "
+            "The size of a double-precision float does not set that limit.",
+            result,
+        )
+    asked = f"Checking $(10^{{{spec.exponent}}})!$"
+    if result["materialization"] == "exceeds_decimal_budget":
+        lower = int(result["digits_at_least"])
+        bound = f"{lower:,}" if lower < 10**12 else rf"$10^{{{len(str(lower)) - 1}}}$"
+        return asked, "a proof that the expanded output exceeds the worker's budget", (
+            f"It has at least {bound} decimal digits, derived from the final half of the factorial's factors. "
+            f"The worker allows {limit:,} decimal digits. I computed the bound without expanding the factorial."
+        ), result
+    if result["materialization"] == "exact":
+        return asked, f"an exact result with {result['digits']:,} digits", f"```text\n{result['value']}\n```", result
+    return asked, "an unresolved expansion", "The arithmetic backend declined to expand it within its resource bound.", result
+
+
 def _python_syntax(given: Mapping[str, Any]) -> _EngineAnswer:
     import ast
     import hashlib
@@ -1575,6 +1652,8 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "finite abstraction transfer": _finite_abstraction_transfer,
     "quantity bounds": bound_supplied_quantity, "python syntax": _python_syntax,
     "integer function plot": _integer_function_plot,
+    "thermal equilibration": _thermal_equilibration,
+    "numeric scale": _numeric_scale,
     "lattice path": _lattice_path, "lattice tiles": _lattice_tiles,
 }
 

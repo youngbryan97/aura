@@ -20284,3 +20284,87 @@ async def test_owner_inventory_guarantee_completes_without_generation_when_every
         with bind_turn(turn), bind_turn_evidence_custody(session_id="checked-inventory-mixed", turn_id=turn.turn_id):
             await record_computational_support(extra)
             assert not complete_supported_reply(extra)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("question", "expected_status", "finding"), [
+    ("Honestly. I want to see you model heat death", "native_problem_checked", "300 K"),
+    ("Whats the largest number you can enumerate", "native_problem_checked", "513-digit example"),
+    ("Compute (10^308)!", "native_problem_unresolved", r"10^{310}"),
+])
+async def test_native_scientific_and_numeric_requests_do_not_need_an_authored_promise(monkeypatch, question, expected_status, finding):
+    from core.conversation.request_coverage import markdown_fences
+    from interface import server as server_module
+    from interface.routes import chat as chat_routes
+
+    async def no_generation(*_args, **_kwargs):
+        pytest.fail("An admitted native calculation should never need to ask the language model.")
+
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", no_generation)
+    patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", no_generation)
+    patch_chat_lane(monkeypatch, "_collect_conversation_lane_status", lambda: {
+        "conversation_ready": True, "state": "ready", "desired_model": "Cortex",
+        "desired_endpoint": "Cortex", "foreground_endpoint": "Cortex",
+    })
+    _force_full_mind_runtime(monkeypatch, chat_routes)
+    response = await server_module.api_chat(
+        server_module.ChatRequest(message=question, session_id="bound-model-example"),
+        SimpleNamespace(headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
+                        client=SimpleNamespace(host="test")),
+        None, None,
+    )
+    payload = json.loads(response.body)
+    assert payload["status"] == expected_status, payload
+    assert finding in payload["response"]
+    assert not payload["live_turn_contract"]["model_generation_used"]
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] == (expected_status == "native_problem_checked")
+    if question.endswith("heat death"):
+        block, = markdown_fences(payload["response"])
+        plot = json.loads(block.body)
+        assert block.info == "aura-plot" and plot["interactive"]
+        assert [series["points"][0] for series in plot["series"]] == [[0, 400], [0, 200]]
+        assert "steps have no conversion to years" in payload["response"]
+
+
+@pytest.mark.asyncio
+async def test_named_science_work_survives_a_separate_question_and_respects_attribution():
+    from core.conversation.supporting_evidence import (
+        checked_question_parts,
+        restore_checked_reply_plots,
+        supporting_reply_evidence,
+    )
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_supporting_evidence import _named_specialist_inputs, record_computational_support
+
+    first = "Can you model thermal equilibrium?"
+    second = "Would the same explanation work for a house?"
+    request = f"{first} {second}"
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="mixed-science", turn_id=turn.turn_id):
+        await record_computational_support(request)
+        assert "300 K" in supporting_reply_evidence(request, producer="thermal equilibration")
+        assert checked_question_parts(request, (first, second)) == {first}
+        assert "aura-plot" in restore_checked_reply_plots(request, "A house exchanges energy with its surroundings.")
+    assert _named_specialist_inputs(f'She said "{first}"') == ()
+    assert _named_specialist_inputs(f"```text\n{first}\n```") == ()
+
+
+@pytest.mark.asyncio
+async def test_unbacked_action_prose_cannot_escape_when_the_other_claim_reader_is_unavailable(monkeypatch):
+    from interface.routes.chat_reply_repair import _what_her_record_leaves
+
+    def unavailable(*_args):
+        raise RuntimeError("reader unavailable")
+
+    monkeypatch.setattr("core.epistemics.what_her_record_refutes.sentences_her_record_refutes", unavailable)
+    good = "A thermal gradient lets an engine do work."
+    draft = (
+        good + " I will simulate the system and run the test suite. "
+        "I'll write the file to your desktop. I will send the document later today. "
+        "My hard ceiling is double precision. I can outline the assumptions if you want."
+    )
+    settled = await _what_her_record_leaves("What could you do with this model?", draft)
+    assert settled == good + " I can outline the assumptions if you want."
+    fictional = "I will send the message tonight."
+    assert await _what_her_record_leaves("Write a monologue for the witness.", fictional) == fictional

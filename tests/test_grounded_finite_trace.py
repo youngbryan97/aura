@@ -505,3 +505,22 @@ async def test_chat_reports_relative_window_grounding_from_the_owned_capture(mon
         assert '"aligned"' not in payload["response"]
     assert payload["live_turn_contract"]["model_generation_used"] is False
     assert captures == ["Track editor"]
+
+
+def test_thermal_relaxation_checks_weighted_conservation_and_swaps_the_reservoirs():
+    from core.cognition.thermal_equilibration import ThermalEquilibration, check_thermal_equilibration
+
+    inputs = dict(initial_kelvin=[300, 600], heat_capacity_j_per_k=[2, 1], retention=[1, 3], steps=2)
+    result = check_thermal_equilibration(ThermalEquilibration(**inputs))
+    assert result["equilibrium_kelvin"] == "400"
+    assert result["total_model_energy_j"] == 1200
+    assert result["states"][-1] == {
+        "step": 2, "a_kelvin": "3500/9", "b_kelvin": "3800/9", "gap_kelvin": "100/3",
+    }
+    opposite = check_thermal_equilibration(ThermalEquilibration(**{
+        **inputs, "initial_kelvin": [600, 300], "heat_capacity_j_per_k": [1, 2],
+    }))
+    assert opposite["equilibrium_kelvin"] == "400"
+    assert opposite["states"][-1]["a_kelvin"] == result["states"][-1]["b_kelvin"]
+    with pytest.raises(ValueError, match="positive"):
+        ThermalEquilibration(initial_kelvin=[0, 300])

@@ -1,0 +1,72 @@
+"""Separate prose promises from execution and durable work admission."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from core.conversation.request_coverage import protected_reply_material
+from core.runtime.structured_input import literal_sentence_segments
+
+_SELF_FUTURE = re.compile(
+    r"^(?:(?:now|then|next)\s*,?\s+)?"
+    r"(?:i(?:['’]ll| will|['’]m going to| am going to)|let me)\s+(?:now\s+)?"
+    r"(?P<verb>run|execute|calculate|compute|simulate|generate|test|write|save|create|send|publish|upload|install|repair|fix|check|inspect)\b",
+    re.IGNORECASE,
+)
+_WORK_OBJECT = re.compile(
+    r"\b(?:file|folder|directory|desktop|source|repository|script|command|test|simulation|code|spreadsheet|"
+    r"document|attachment|message|notification|email|patch|proof|calculation|factorial|workflow)s?\b",
+    re.IGNORECASE,
+)
+_SELF_COMPUTATION = re.compile(
+    r"\b(?:my\s+(?:arithmetic|computations?|numerical calculations?|(?:hard\s+)?(?:limit|ceiling))"
+    r"|(?:the\s+)?(?:largest|biggest)\s+(?:number|integer)\s+i\s+can"
+    r"|i\s+use\s+(?:only\s+)?(?:standard\s+)?(?:64.bit|double.precision))\b",
+    re.IGNORECASE,
+)
+_BINARY64 = re.compile(r"\b(?:binary64|ieee\s*754|double(?:[- ]precision)?|float64|1\.79|10\^308)\b", re.IGNORECASE)
+_NONCOMMITTAL = re.compile(r"\b(?:if|unless|assuming|once you|after you|when you|with your (?:approval|permission))\b", re.IGNORECASE)
+
+
+@dataclass(frozen=True, slots=True)
+class UnbackedWorkClaim:
+    sentence: str
+    reason: str
+
+    def said(self) -> str:
+        return self.reason
+
+
+def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[UnbackedWorkClaim, ...]:
+    """Find explicit execution promises and a false system-wide numeric limit.
+
+    The ordinary reply generator cannot admit work by describing it. Actual
+    execution and pending work use their own typed results and delivery paths.
+    This check only reads an authored draft. It never runs or queues anything.
+    """
+    if re.search(r"\b(?:roleplay|write (?:me )?(?:a story|a scene|a monologue|dialogue))\b", user_message, re.IGNORECASE):
+        return ()
+    protected = protected_reply_material(draft)
+    start = 0
+    claims = []
+    for sentence in literal_sentence_segments(draft):
+        offset = draft.find(sentence, start)
+        end = offset + len(sentence)
+        start = end
+        if offset < 0 or protected(offset, end) or sentence.endswith("?"):
+            continue
+        spoken = re.sub(r"^[\s>*_#-]+", "", sentence)
+        action = _SELF_FUTURE.match(spoken)
+        if action and not _NONCOMMITTAL.search(spoken) and _WORK_OBJECT.search(spoken, action.end()) and not re.search(
+            r"\b(?:below|in this (?:answer|reply)|here in (?:the )?chat)\b", spoken, re.IGNORECASE,
+        ):
+            claims.append(UnbackedWorkClaim(
+                sentence, "An authored execution promise does not establish an admitted operation or a pending job.",
+            ))
+        elif (_SELF_COMPUTATION.search(spoken) and _BINARY64.search(spoken)
+              and not re.search(r"\b(?:if|does not|doesn['’]t|is not|isn['’]t|is limited to the)\b", spoken, re.IGNORECASE)):
+            claims.append(UnbackedWorkClaim(
+                sentence, "The exact arithmetic backend uses integers and rationals. A binary64 limit only describes that floating-point format.",
+            ))
+    return tuple(claims)

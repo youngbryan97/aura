@@ -71,12 +71,14 @@ from core.cognition.integer_list_function import IntegerListFunction
 from core.cognition.invoking_herself import Concern, a_way_she_can
 from core.cognition.lattice_paths import LatticePathSpec
 from core.cognition.lattice_tiles import LatticeTilesSpec
+from core.cognition.numeric_scale import NumericScale
 from core.cognition.observed_dynamics import MotionInvestigation
 from core.cognition.plot_integer_function import IntegerFunctionPlot
 from core.cognition.ranked_threshold_game import RankedThresholdGame
 from core.cognition.stochastic_choice_acquisition import StochasticChoiceWorld
 from core.cognition.strict_comparisons import StrictComparisonProblem
 from core.cognition.symbolic_strategy import SymbolicStrategyInput, SymbolicStrategyTransfer
+from core.cognition.thermal_equilibration import ThermalEquilibration
 from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
 
 __all__ = ["Advised", "Form", "the_calculation_asked"]
@@ -653,6 +655,18 @@ async def lattice_tiles(concern: Concern) -> Worked | DeferredWork | None:
             "samples a declared function over an integer interval and renders the settled values")
 async def integer_function_plot(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("integer function plot", IntegerFunctionPlot, concern)
+
+
+@_exact_way("thermal equilibration", ThermalEquilibration, "checking a thermal relaxation model",
+            "cross-checks a closed form against exact heat exchange and plots the temperature gap closing")
+async def thermal_equilibration(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("thermal equilibration", ThermalEquilibration, concern)
+
+
+@_exact_way("numeric scale", NumericScale, "checking the reach of exact arithmetic",
+            "demonstrates exact large integers and checks whether factorial output fits the calculation budget")
+async def numeric_scale(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("numeric scale", NumericScale, concern)
 
 
 @_exact_way("python syntax", _PythonSyntax, "checking Python syntax",

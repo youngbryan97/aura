@@ -237,6 +237,9 @@ async def _through_the_record(user_message: str, reply_text: Any, refuted: Any =
     reply_text = _correct_unsourced_self_metrics(reply_text)
     reply_text = _flag_unstable_choice_commitment(user_message, reply_text)
     reply_text = await _correct_unfulfilled_write_claims(reply_text, user_message)
+    from core.conversation.unbacked_work_claims import unbacked_work_claims
+
+    refuted = (*tuple(refuted or ()), *unbacked_work_claims(str(reply_text or ""), user_message=user_message))
     # After the path check, so a reply that names a missing file is caught by that instrument first; this one catches
     # the completion claims that name no path and reach no lane with receipts.
     reply_text = _correct_unevidenced_action_claims(reply_text, user_message, refuted)
@@ -261,16 +264,17 @@ async def _through_the_record_off_the_loop(user_message: str, reply_text: Any) -
 async def _what_her_record_leaves(user_message: str, reply_text: Any, trace: Any = None) -> Any:
     """Apply the turn's findings to the exact draft presented for delivery."""
     from core.brain.her_turn_as_asked import carry_the_record_to_the_next_turn
+    from core.conversation.unbacked_work_claims import unbacked_work_claims
     from core.epistemics.what_her_record_refutes import sentences_her_record_refutes
 
     if not str(reply_text or "").strip():
         return reply_text
+    refuted = list(unbacked_work_claims(str(reply_text), user_message=user_message))
     try:
-        refuted = await asyncio.to_thread(sentences_her_record_refutes, str(reply_text), str(user_message or ""))
+        refuted.extend(await asyncio.to_thread(sentences_her_record_refutes, str(reply_text), str(user_message or "")))
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat.what_her_record_refutes", exc, severity="warning",
-                           action="her reply went out without being held against her record")
-        return reply_text
+                           action="kept the deterministic work-claim check")
     if not refuted:
         return reply_text
     checked = _correct_unevidenced_action_claims(reply_text, user_message, refuted)

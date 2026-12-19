@@ -153,16 +153,19 @@ async def _work_observed_problem(
     )
 
 
-async def run_explicit_native_problem(said: str) -> JSONResponse | None:
+async def run_explicit_native_problem(said: str, *, allow_named: bool = True) -> JSONResponse | None:
     """Deliver a whole typed problem through the same checked path as a source read."""
+    from core.cognition.native_problem import read_native_request
+    from core.cognition.plot_integer_function import read_written_plot
     from core.conversation.our_shared_past import current_shared_past_scope
     from interface.routes.chat_inquiry_clarification import _active_owner
 
-    from core.cognition.plot_integer_function import read_written_plot
-
     if not _active_owner(said):
         return None
-    notation = said if said.lstrip().startswith("{") else read_written_plot(said)
+    if said.lstrip().startswith("{"):
+        notation = said
+    else:
+        notation = (read_native_request(said) if allow_named else None) or read_written_plot(said)
     scope = current_shared_past_scope()
     if notation is None or scope is None:
         return None

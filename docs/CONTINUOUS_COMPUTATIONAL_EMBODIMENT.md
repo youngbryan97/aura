@@ -271,6 +271,32 @@ app checks above exercised supplied captures and read-only plans.
 See the [continuous social cognition ledger](CONTINUOUS_SOCIAL_COGNITION.md)
 for tests of speech, shared attention, collaboration and social development.
 
+The owner asked to model heat death after a reply promised a calculation.
+The delivery journal recorded a withheld 1,463-character draft. Foreground
+generation ownership could not be established, retries were exhausted, and
+generation was interrupted. One passage had been gathered. The turn produced
+no checked simulation.
+
+The [thermal worker](../core/cognition/thermal_equilibration.py) now derives
+a weighted equilibrium and checks exact recurrence against a closed-form
+temperature gap. The owner may request an illustration in ordinary chat.
+Its equations and plot use computed values, and the accompanying text
+states which assumptions and time units belong to the illustrative model.
+The [numeric scale worker](../core/cognition/numeric_scale.py) checks a
+large exact integer against the arithmetic backend, distinguishes symbolic
+representation from expansion, and proves an output-size lower bound before
+declining an infeasible factorial. A proved bound leaves the requested
+factorial expansion unresolved.
+
+The same [specialist path](../interface/routes/chat_supporting_evidence.py)
+can keep the finished calculation and its visualization while another
+conversation clause remains open. The terminal [claim check](../core/conversation/unbacked_work_claims.py)
+withholds explicit prose promises of execution and false claims about a
+system-wide floating-point ceiling. Any accepted work still comes through
+its operation's actual admission and delivery path. These checks use
+isolated owner ingress. Open-world scientific inference and current
+signed-app behavior need their own evidence.
+
 ## Operational autonomy
 
 Evaluate observed work through the ordinary control paths. Keep permission,

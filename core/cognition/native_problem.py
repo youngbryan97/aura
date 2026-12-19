@@ -30,6 +30,17 @@ def directed_equation_input(equation: tuple[str, str]) -> str:
                        "inputs": {"do": "solve", "expression": expression, "unknown": unknown}})
 
 
+def read_native_request(said: str) -> str | None:
+    """Route a complete natural request to one checked pure specialist."""
+    from core.cognition.numeric_scale import read_numeric_scale_request
+    from core.cognition.thermal_equilibration import read_thermal_request
+
+    for backend, reader in (("numeric scale", read_numeric_scale_request), ("thermal equilibration", read_thermal_request)):
+        if (inputs := reader(said)) is not None:
+            return json.dumps({"schema": "aura.native_problem.v1", "backend": backend, "inputs": inputs})
+    return None
+
+
 async def work_out_directed_equation(
     source: str, equation: tuple[str, str], *, within_s: float, activity_task: str = "",
     source_roots: tuple[str, ...] = (),
@@ -100,7 +111,11 @@ async def work_out_native_problem(
         words = f"{result.asked[:1].upper()}{result.asked[1:]} yielded {result.answer}. {result.how}"
     receipt = {**payload, "receipt_sha256": canonical_request_hash(payload)}
     if activity_task:
-        from core.cognition.invoking_herself import Concern, publish_closed_invocation, record_closed_invocation
+        from core.cognition.invoking_herself import (
+            Concern,
+            publish_closed_invocation,
+            record_closed_invocation,
+        )
         from core.runtime.errors import record_degradation
 
         concern = Concern(text, way, task=activity_task, private=True, has_s=within_s, no_more_than="pure_compute")

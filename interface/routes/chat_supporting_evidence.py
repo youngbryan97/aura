@@ -32,6 +32,7 @@ class _FormalSubproblem:
     notation: str
     marked: bool = False
     equation: tuple[str, str] | None = None
+    consumes_input: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,7 +184,7 @@ async def _work_typed_subproblem(request: str, problem: _FormalSubproblem) -> No
                 gap = "observation_budget_exhausted"
         record_supporting_computation_disposition(
             request, producer=result.backend, source=problem.source,
-            status=result.receipt["status"], evidence_roots=(result.receipt["receipt_sha256"],), consumes_input=True,
+            status=result.receipt["status"], evidence_roots=(result.receipt["receipt_sha256"],), consumes_input=problem.consumes_input,
             detail=detail, gap=gap,
         )
         publish_closed_invocation(concern, way, result.receipt, verified=False)
@@ -191,7 +192,7 @@ async def _work_typed_subproblem(request: str, problem: _FormalSubproblem) -> No
     record_supporting_reply_evidence(
         request, producer=result.backend, source=problem.source, observed=result.text,
         scope="This finding uses the supplied inputs. Its application depends on what those inputs represent.",
-        evidence_roots=(result.receipt["receipt_sha256"],), consumes_input=True, completes_clause=True,
+        evidence_roots=(result.receipt["receipt_sha256"],), consumes_input=problem.consumes_input, completes_clause=True,
     )
     await record_closed_invocation(concern, way, result.receipt, time.monotonic() - began, verified=True)
 
@@ -258,12 +259,39 @@ async def _prove_written_subproblem(request: str, problem: _FormalSubproblem) ->
         )
 
 
-async def record_computational_support(request: str) -> None:
+def _named_specialist_inputs(request: str) -> tuple[_FormalSubproblem, ...]:
+    """Bind complete independent clauses without reading them out of quoted examples."""
+    from core.cognition.native_problem import read_native_request
+    from core.conversation.request_coverage import markdown_fences
+    from core.language.typography import quotation_spans
+    from core.runtime.structured_input import literal_sentence_segments
+
+    if len(request) > 4096:
+        return ()
+    spans = (*quotation_spans(request, include_unclosed=True),
+             *((fence.start, fence.end) for fence in markdown_fences(request)))
+    found = []
+    for clause in literal_sentence_segments(request):
+        start = request.find(clause)
+        end = start + len(clause)
+        if start < 0 or request.find(clause, start + 1) >= 0 or any(
+            start < right and left < end for left, right in spans
+        ):
+            continue
+        if notation := read_native_request(clause):
+            found.append(_FormalSubproblem(clause.rstrip(" .!?"), notation, consumes_input=False))
+            if len(found) == 4:
+                break
+    return tuple(found)
+
+
+async def record_computational_support(request: str, *, allow_named: bool = True) -> None:
     """Carry independent native calculations or proofs into a mixed reply."""
     possibly_bounded = len(request) <= 4096 and "?" in request and bool(
         re.search(r"\beach\b|\ball\s+(?:between|from|[0-9])\b", request, re.IGNORECASE)
     )
-    if not ("aura-problem" in request or any(mark in request for mark in "+-*/%×÷−^=")
+    named = _named_specialist_inputs(request) if allow_named else ()
+    if not (named or "aura-problem" in request or any(mark in request for mark in "+-*/%×÷−^=")
             or contains_arithmetic_notation(request) or possibly_bounded):
         return
     try:
@@ -273,7 +301,7 @@ async def record_computational_support(request: str) -> None:
             )
             # A valid typed input only depends on the registered specialist.
             # Cold or contended parsing of prose cannot delay that worker.
-            for problem in typed:
+            for problem in (*typed, *named):
                 try:
                     await _work_typed_subproblem(request, problem)
                 except (OSError, RuntimeError, ValueError, TimeoutError) as exc:

@@ -8031,7 +8031,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
 
         from interface.routes.chat_floor_analysis import run_explicit_native_problem
 
-        if (native_problem := await run_explicit_native_problem(_semantic_user_message)) is not None:
+        if (native_problem := await run_explicit_native_problem(
+            _semantic_user_message, allow_named=not body.pasted,
+        )) is not None:
             return native_problem
 
         # A complete question about the runtime can use its own records even
