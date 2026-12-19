@@ -238,7 +238,9 @@ states.
 
 The [window grounding checks](../tests/test_grounded_finite_trace.py) also
 measure the position of an accessible control relative to another visible
-control in the same capture. Translating both controls preserves the measured
+control in the same capture. A measurement can compare two edges or centres
+along the same axis, for example the gap between one control's right edge
+and another's left edge. Translating both controls preserves the measured
 state, even when coordinates cross zero. Fractional measurements retain
 their bounds. Missing, hidden and ambiguous references leave the affected
 coordinate open. The request supplies the selectors and state definitions.

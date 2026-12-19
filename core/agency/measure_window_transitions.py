@@ -27,6 +27,15 @@ from core.runtime.chat_delivery_journal import canonical_request_hash
 
 _DECIMAL = re.compile(r"[+-]?[0-9]{1,19}(?:\.[0-9]{1,16})?")
 _Label = Annotated[str, Field(min_length=1, max_length=128)]
+_Position = Literal["x", "y", "center_x", "center_y", "right", "bottom"]
+_POSITION_OFFSETS = {
+    "x": ("x", "width", 0),
+    "y": ("y", "height", 0),
+    "center_x": ("x", "width", Fraction(1, 2)),
+    "center_y": ("y", "height", Fraction(1, 2)),
+    "right": ("x", "width", 1),
+    "bottom": ("y", "height", 1),
+}
 
 
 @validated_dataclass(frozen=True, slots=True, config=ConfigDict(extra="forbid", strict=True))
@@ -34,13 +43,14 @@ class WindowControlSelector:
     role: _Label
     name: _Label
     under: Annotated[tuple[_Label, ...], Field(max_length=8)] = ()
+    property: _Position | None = None
 
 
 @validated_dataclass(frozen=True, slots=True, config=ConfigDict(extra="forbid", strict=True))
 class WindowMeasurement:
     role: _Label
     name: _Label
-    property: Literal["value", "visible", "x", "y", "width", "height"] = "value"
+    property: Literal["value", "visible", "width", "height", _Position] = "value"
     under: Annotated[tuple[_Label, ...], Field(max_length=8)] = ()
     scale: Annotated[int, Field(ge=1, le=10**9)] | None = None
     relative_to: WindowControlSelector | None = None
@@ -48,8 +58,12 @@ class WindowMeasurement:
     def __post_init__(self) -> None:
         if self.scale is not None and self.property == "visible":
             raise ValueError("Visibility cannot use a measurement scale.")
-        if self.relative_to is not None and self.property not in {"x", "y"}:
-            raise ValueError("Only position coordinates can use another control as their origin.")
+        if self.relative_to is not None:
+            if self.property not in _POSITION_OFFSETS:
+                raise ValueError("Only position coordinates can use another control as their origin.")
+            origin = self.relative_to.property or self.property
+            if _POSITION_OFFSETS[origin][0] != _POSITION_OFFSETS[self.property][0]:
+                raise ValueError("The position and its reference must use the same axis.")
 
 
 class WindowGroundingRequest(BaseModel):
@@ -95,6 +109,9 @@ def _screen_coordinate(element: ScreenElement, name: str) -> Fraction | None:
         math.isfinite(part) for part in (element.x, element.y, element.width, element.height)
     ) or element.width <= 0 or element.height <= 0:
         return None
+    if name in _POSITION_OFFSETS:
+        origin, extent, fraction = _POSITION_OFFSETS[name]
+        return Fraction(str(getattr(element, origin))) + Fraction(str(getattr(element, extent))) * fraction
     return Fraction(str(getattr(element, name)))
 
 
@@ -134,7 +151,7 @@ def measure_window(
                 reference = _unique_control(inventory.elements, feature.relative_to)
                 if reference is None:
                     continue
-                origin = _screen_coordinate(reference, feature.property)
+                origin = _screen_coordinate(reference, feature.relative_to.property or feature.property)
                 if origin is None:
                     continue
                 value -= origin
@@ -152,7 +169,8 @@ def measure_window(
         surface=canonical_request_hash({"scope": window_scope, "app": inventory.app, "window": inventory.window}),
         epoch=canonical_request_hash({axis: {"role": f.role, "name": f.name, "under": f.under, "property": f.property,
                                              **({"scale": f.scale} if f.scale is not None else {}),
-                                             **({"relative_to": asdict(f.relative_to)} if f.relative_to is not None else {})}
+                                             **({"relative_to": {key: value for key, value in asdict(f.relative_to).items()
+                                                                 if value is not None}} if f.relative_to is not None else {})}
                                       for axis, f in features.items()}),
         sequence=sequence,
         capture_sha256=canonical_request_hash({"at": inventory.captured_at, "elements": witnesses, "observed": readings}),

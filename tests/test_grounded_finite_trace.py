@@ -358,11 +358,17 @@ def test_foreground_grounding_transfers_with_the_controls_across_display_origins
                            "relative_to": {"role": "slider", "name": "Origin"}},
             "vertical": {"role": "slider", "name": "Handle", "property": "y",
                          "relative_to": {"role": "slider", "name": "Origin"}},
+            "horizontal_gap": {"role": "slider", "name": "Handle", "property": "x", "scale": 4,
+                               "relative_to": {"role": "slider", "name": "Origin", "property": "right"}},
+            "vertical_alignment": {"role": "slider", "name": "Handle", "property": "center_y", "scale": 8,
+                                   "relative_to": {"role": "slider", "name": "Origin", "property": "bottom"}},
             "width": {"role": "slider", "name": "Handle", "property": "width", "scale": 2},
         },
         "anchors": {
-            "aligned": {"horizontal": [-11, -11], "vertical": [22, 23], "width": [25, 25]},
-            "reversed": {"horizontal": [11, 11], "vertical": [22, 23], "width": [25, 25]},
+            "aligned": {"horizontal": [-11, -11], "vertical": [22, 23], "width": [25, 25],
+                        "horizontal_gap": [-91, -91], "vertical_alignment": [143, 143]},
+            "reversed": {"horizontal": [11, 11], "vertical": [22, 23], "width": [25, 25],
+                         "horizontal_gap": [-91, -91], "vertical_alignment": [143, 143]},
         },
     }))
 
@@ -374,7 +380,10 @@ def test_foreground_grounding_transfers_with_the_controls_across_display_origins
 
     result = observe(inventory.elements)
     assert result.anchor == "aligned"
-    assert result.measurement.measurements == {"horizontal": [-11, -11], "vertical": [22, 23], "width": [25, 25]}
+    assert result.measurement.measurements == {
+        "horizontal": [-11, -11], "vertical": [22, 23], "width": [25, 25],
+        "horizontal_gap": [-91, -91], "vertical_alignment": [143, 143],
+    }
     shifted = observe(tuple(replace(element, x=element.x + 400, y=element.y - 300)
                             for element in inventory.elements))
     assert shifted.anchor == result.anchor and shifted.measurement.measurements == result.measurement.measurements
@@ -390,6 +399,9 @@ def test_foreground_grounding_transfers_with_the_controls_across_display_origins
     )
     assert absolute is not None and absolute.measurements == {"horizontal": [-409, -409]}
     assert absolute.epoch != result.measurement.epoch
+    with pytest.raises(ValueError, match="same axis"):
+        feature = request.features["horizontal_gap"]
+        replace(feature, relative_to=replace(feature.relative_to, property="bottom"))
 
 
 @pytest.mark.asyncio
@@ -431,16 +443,16 @@ async def test_chat_reports_relative_window_grounding_from_the_owned_capture(mon
         "application": "Track editor",
         "features": {"offset": {
             "role": "slider", "name": "Marker", "property": "x",
-            "relative_to": {"role": "slider", "name": "Origin"},
+            "relative_to": {"role": "slider", "name": "Origin", "property": "right"},
         }},
-        "anchors": {"aligned": {"offset": [16, 16]}, "elsewhere": {"offset": [17, 19]}},
+        "anchors": {"aligned": {"offset": [6, 6]}, "elsewhere": {"offset": [17, 19]}},
     }
     body = chat.ChatRequest(message=json.dumps(document), session_id="chat-window-relative")
     reply = await chat.api_chat(body, request, None, None)
     payload = json.loads(reply.body)
     if reference_visible:
         assert payload["status"] == "window_grounded", payload
-        assert '"offset" = 16' in payload["response"]
+        assert '"offset" = 6' in payload["response"]
         assert '"aligned"' in payload["response"]
     else:
         assert payload["status"] == "window_grounding_open", payload
