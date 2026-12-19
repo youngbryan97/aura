@@ -241,6 +241,7 @@ class ResultConsumer:
 
     destination: str | None
     predicate: str
+    result_number: int | None = None
 
 
 # Recognize an explicitly written relative path in a destination slot. The
@@ -250,6 +251,7 @@ _RELATIVE_DESTINATION = re.compile(r"(?:[\w.@%+-]+/)*[\w.@%+-]+\.[\w@%+-]+$")
 
 def result_consumer(
     said: str, *, predicate: str | None = None, destination_relation: str | None = None,
+    allow_numbered_results: bool = False,
 ) -> ResultConsumer | None:
     """Read a complete consumer clause without supplying either of its inputs."""
     clause = said.rstrip(" .!?")
@@ -277,10 +279,16 @@ def result_consumer(
         and ("Neut" in operand.morph.get("Gender")
              or ("Dem" in operand.morph.get("PronType") and "Sing" in operand.morph.get("Number")))
     )
-    names_result = (
-        operand.lemma_ == "result" and len(modifiers) == 1
-        and modifiers[0].dep_ == "det" and "Def" in modifiers[0].morph.get("Definite")
-    )
+    determiner = [word for word in modifiers if word.dep_ == "det" and "Def" in word.morph.get("Definite")]
+    names_result = operand.lemma_ == "result" and len(determiner) == 1 and len(modifiers) == 1
+    result_number = None
+    if allow_numbered_results and operand.lemma_ == "result" and len(determiner) == 1 and len(modifiers) == 2:
+        from core.voice.duplex.spoken_form import two_digit_ordinal
+
+        modifier, = (word for word in modifiers if word != determiner[0])
+        if modifier.dep_ in {"amod", "nummod"} and modifier.i + 1 == operand.i and not tuple(modifier.children):
+            result_number = two_digit_ordinal(modifier.text)
+            names_result = result_number is not None
     if not (points_back or names_result):
         return None
 
@@ -312,7 +320,7 @@ def result_consumer(
             covered.update(word.i for word in locator.subtree)
     if any(word.i not in covered and not (word.is_punct or word.is_space) for word in document if word.idx >= ahead):
         return None
-    return ResultConsumer(destination, root.lemma_)
+    return ResultConsumer(destination, root.lemma_, result_number)
 
 
 @dataclass(frozen=True, slots=True)

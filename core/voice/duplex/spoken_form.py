@@ -168,6 +168,20 @@ def _ordinal_words(value: int) -> str:
     return f"{_TENS[head]}-{_ORDINALS[tail]}"
 
 
+_TWO_DIGIT_ORDINALS = {_ordinal_words(value): value for value in range(1, 100)}
+
+
+def two_digit_ordinal(said: str) -> int | None:
+    """Read an exact spoken or written ordinal from first to ninety-ninth."""
+    canonical = " ".join(said.casefold().split()).translate(_CARDINAL_JOINERS)
+    match = re.fullmatch(r"([1-9][0-9]?)(st|nd|rd|th)", canonical)
+    if match is None:
+        return _TWO_DIGIT_ORDINALS.get(canonical)
+    value = int(match[1])
+    suffix = "th" if 11 <= value <= 13 else {1: "st", 2: "nd", 3: "rd"}.get(value % 10, "th")
+    return value if match[2] == suffix else None
+
+
 def _decimal_words(text: str) -> str:
     whole, _, fraction = text.partition(".")
     spoken = number_words(int(whole or 0))

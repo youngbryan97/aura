@@ -740,7 +740,8 @@ async def test_a_file_observation_supplies_a_formal_problem_to_later_steps(monke
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case", ["matching", "ambiguous", "changed_before_dispatch", "independent_sources",
-                                  "ambiguous_sources", "failed_independent_source", "failed_prerequisite"])
+                                  "ambiguous_sources", "failed_independent_source", "failed_prerequisite",
+                                  "first_result", "second_result", "missing_result", "wrong_result_type"])
 async def test_task_chain_discovers_a_registered_calculation_from_the_observation_type(monkeypatch, tmp_path, case):
     from core.cognition import invoking_herself
     from core.skills.file_operation import FileOperationSkill
@@ -753,6 +754,8 @@ async def test_task_chain_discovers_a_registered_calculation_from_the_observatio
     monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {file_skill.name: registration})
     path = tmp_path / "measurements.txt"
     path.write_text("5\n19\n21\n", encoding="utf-8")
+    other = tmp_path / "other.txt"
+    other.write_text("8\n17\n", encoding="utf-8")
     reads = []
     searches = []
 
@@ -775,7 +778,8 @@ async def test_task_chain_discovers_a_registered_calculation_from_the_observatio
 
     async def count_file(source):
         assert case != "changed_before_dispatch", "an incompatible calculation dispatched"
-        assert isinstance(source, ObservedFileText) and source.path == str(path)
+        expected = other if case == "second_result" else path
+        assert isinstance(source, ObservedFileText) and source.path == str(expected)
         return {"ok": True, "verified": True, "summary": f"Counted {len(source.text.splitlines())} entries."}
 
     async def count_corpus(source):
@@ -809,10 +813,17 @@ async def test_task_chain_discovers_a_registered_calculation_from_the_observatio
         assert plan.steps[-1].depends_on == ["independent_s1"]
         assert plan.steps[-1].result_bindings == {"source": ResultBinding("independent_s1", "file_text")}
     if case == "ambiguous_sources":
-        goal = f"Read {path}. Read {tmp_path / 'other.txt'}. Then count the result."
+        goal = f"Read {path}. Read {other}. Then count the result."
+    if (ordinal := {"first_result": "first", "second_result": "2nd", "missing_result": "third"}.get(case)) is not None:
+        goal = f"Read {path} and read {other}. Then count the {ordinal} result."
+    if case == "wrong_result_type":
+        goal = f"Search the web for atmospheric measurements. Read {path}. Then count the first result."
+        engine._tool_registry["web_search"].result_ports = {
+            "report": ResultPort(str, lambda result: result["summary"]),
+        }
     result = await engine.execute_goal(goal)
 
-    assert result.succeeded is (case in {"matching", "independent_sources"})
+    assert result.succeeded is (case in {"matching", "independent_sources", "first_result", "second_result"})
     if case == "ambiguous":
         assert not reads
         assert "More than one calculation" in result.summary
@@ -831,6 +842,16 @@ async def test_task_chain_discovers_a_registered_calculation_from_the_observatio
         assert result.steps_completed == 0 and result.steps_total == 3
     elif case == "ambiguous_sources":
         assert not reads
+        assert "no unique compatible output" in result.summary
+    elif case in {"first_result", "second_result"}:
+        assert sorted(reads) == sorted([str(path), str(other)])
+        entries = 2 if case == "second_result" else 3
+        assert f"Counted {entries} entries." in result.summary
+    elif case == "missing_result":
+        assert not reads
+        assert "result 3" in result.summary
+    elif case == "wrong_result_type":
+        assert not reads and not searches
         assert "no unique compatible output" in result.summary
     else:
         assert reads == [str(path)]

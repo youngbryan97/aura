@@ -454,22 +454,23 @@ class _BuildsAPlanWithoutTheModel:
         (producer, supplied), = reads.items()
         steps = [source_step(0, producer, supplied, [])]
         active = steps.copy()
+        produced = steps.copy()
         has_consumer = False
         for index, clause in enumerate(later, start=1):
             ordering = [steps[prior].step_id for prior in clauses.dependencies(index)]
-            save = result_consumer(clause, predicate="save", destination_relation="to")
+            save = result_consumer(clause, predicate="save", destination_relation="to", allow_numbered_results=True)
             if save is None:
-                save = result_consumer(clause, predicate="write", destination_relation="to")
+                save = result_consumer(clause, predicate="write", destination_relation="to", allow_numbered_results=True)
             destination = None
+            request = save or result_consumer(clause, allow_numbered_results=True)
             if save is not None:
                 if not save.destination:
                     return open_plan("A file destination is required for these results.")
                 candidates = {"write_file": "content"}
                 destination = save.destination
-            elif result_consumer(clause, predicate="remember") is not None:
+            elif request is not None and request.predicate == "remember":
                 candidates = {"remember": "content"}
             else:
-                request = result_consumer(clause)
                 candidates = {
                     name: operation.input_field for name, operation in transforms.items()
                     if request is not None and request.predicate == operation.predicate
@@ -481,14 +482,20 @@ class _BuildsAPlanWithoutTheModel:
                     (reader, arguments), = reads.items()
                     step = source_step(index, reader, arguments, ordering)
                     active.append(step)
+                    produced.append(step)
                     steps.append(step)
                     continue
             has_consumer = True
-            if len(active) != 1 and ("write_file" in candidates or "remember" in candidates):
+            selected = active
+            if request is not None and request.result_number is not None:
+                if request.result_number > len(produced):
+                    return open_plan(f"The plan has no earlier result {request.result_number}.")
+                selected = [produced[request.result_number - 1]]
+            if len(selected) != 1 and ("write_file" in candidates or "remember" in candidates):
                 return open_plan("Which earlier result should be used for this action?")
             ports = tuple(
                 (prior.step_id, getattr(registry.get(prior.tool), "result_ports", {}))
-                for prior in active
+                for prior in selected
             )
             bound = []
             for tool, field in candidates.items():
@@ -502,7 +509,7 @@ class _BuildsAPlanWithoutTheModel:
                     gap = "The requested operation has no unique compatible output from its dependencies."
                 return open_plan(gap)
             (tool, field, binding), = bound
-            source, = (prior for prior in active if prior.step_id == binding.source_step)
+            source, = (prior for prior in selected if prior.step_id == binding.source_step)
             required = list(dict.fromkeys([source.step_id, *ordering]))
             if tool == "write_file":
                 description = "Write the checked result to the requested file."
@@ -531,8 +538,10 @@ class _BuildsAPlanWithoutTheModel:
             steps.append(step)
             # A performed calculation supersedes its input as the active result.
             if getattr(registry.get(tool), "result_ports", None) and self._tool_is_read_only(tool):
-                active.remove(source)
+                if source in active:
+                    active.remove(source)
                 active.append(step)
+                produced.append(step)
 
         return TaskPlan(plan_id, goal, steps, "", context=admitted) if has_consumer else None
 
