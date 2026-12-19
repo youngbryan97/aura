@@ -516,7 +516,22 @@ async def _touch_control(region: dict[str, Any], reading: dict[str, Any], target
         press = _press_where_the_tree_has_it if region.get("at") else _press_native_button
         if await asyncio.to_thread(press, window, target_app, bounds, region):
             return True
-    return await click_normalized(region["x"], region["y"], expect_app=target_app, bounds=bounds)
+    if await click_normalized(region["x"], region["y"], expect_app=target_app, bounds=bounds):
+        return True
+    # Her hand does not press where another application has come in front. Hers is brought back, and pressed in then.
+    from .screen_pursuit_looking import _bring_the_thing_back_to_the_front
+
+    return (await _bring_the_thing_back_to_the_front(target_app)
+            and await click_normalized(region["x"], region["y"], expect_app=target_app, bounds=bounds))
+
+
+def _never_made(keep: dict[str, Any], label: str) -> None:
+    """A press refused before it was made is none. LIVE 19 December 2026 "Start game" was refused, and as it was counted
+    she took the board behind it for a game she had begun, and never pressed it again. It is tried again as often as a
+    press that was made and did nothing."""
+    keep["ways_on_taken"].remove(label)
+    keep.setdefault("ways_on_refused", []).append(label)
+    logger.info("the press of %r was refused before it was made", label[:80])
 
 
 async def _pressed(region: dict[str, Any], before: list[dict[str, Any]], target_app: str, reading: dict[str, Any],
@@ -529,6 +544,7 @@ async def _pressed(region: dict[str, Any], before: list[dict[str, Any]], target_
     retry = region["text"] in taken
     taken.append(region["text"])
     if not await _touch_control(region, reading, target_app, retry=retry):
+        _never_made(keep, region["text"])
         return False
     await asyncio.sleep(SHOWS_IN_S)
     after = await _a_reading(read_screen, target_app, from_a_window=from_a_window)
@@ -576,7 +592,7 @@ async def _a_way_through(target_app: str, act: str, regions: list[dict[str, Any]
     matrix /= np.linalg.norm(matrix, axis=1, keepdims=True) + 1e-12
     means = {label: float(score) for label, score in zip(labels, matrix[1:] @ matrix[0], strict=True)}
     # Pressed in this pursuit without what was asked coming of it, or led nowhere when pressed for this before.
-    spent = {text for done in [*keep.get("ways_on_taken", []), *keep.get("ways_on_answered", [])]
+    spent = {text for done in [*keep.get("ways_on_taken", []), *keep.get("ways_on_answered", []), *_refused_as_often(keep)]
              for text in str(done).split(" / ")} | held_against | unavailable
     found = await asyncio.to_thread(a_way_through, target_app, present, means, spent)
     if found is None:
@@ -834,7 +850,13 @@ async def _a_way_on_further_down(target_app: str, act: str, scores: list[float],
 def _answered(keep: dict[str, Any], taken: list[str], label: str) -> bool:
     """Whether a control has answered already in this pursuit: pressed as often as a way on is given, or pressed and
     changed the screen without what was asked coming of it."""
-    return taken.count(label) >= PRESSES_OF_A_WAY_ON or label in keep.get("ways_on_answered", [])
+    return (taken.count(label) >= PRESSES_OF_A_WAY_ON or label in keep.get("ways_on_answered", [])
+            or label in _refused_as_often(keep))
+
+
+def _refused_as_often(keep: dict[str, Any]) -> set[str]:
+    """The controls whose press was refused as often as a way on is given."""
+    return {label for label, times in Counter(keep.get("ways_on_refused", [])).items() if times >= PRESSES_OF_A_WAY_ON}
 
 
 async def _found_out_and_tried(target_app: str, goal: str, doing: str, step: tuple[int, str, int | None] | None,
@@ -901,7 +923,8 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
         # what she does now is still what she was told.
         acts = [how.what_it_is_part_of(keep, doing, step[0]), *acts]
     transitions = transitions or {}
-    spent = {text for done in [*taken, *keep.get("ways_on_answered", [])] for text in str(done).split(" / ")}
+    spent = {text for done in [*taken, *keep.get("ways_on_answered", []), *_refused_as_often(keep)]
+             for text in str(done).split(" / ")}
     eligible = {label: after for label, after in transitions.items() if label not in spent}
     remembered_words = list(dict.fromkeys(words for label, after in eligible.items() for words in (label, *after)))
     candidates = [*texts, *remembered_words]
@@ -1062,9 +1085,11 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
         closeness = near[1:] @ near[0]
         order = [control[i] for i in np.argsort(-closeness)]
     order.sort(key=lambda region: not region.get("native_button"))
+    made = False
     for region in order:
         if not await _touch_control(region, reading, target_app, retry=retry):
             continue
+        made = True
         await asyncio.sleep(SHOWS_IN_S)
         after = await _a_reading(read_screen, target_app, from_a_window=from_a_window)
         _what_it_led_to(target_app, regions, region, after)
@@ -1079,4 +1104,6 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
                 how.the_step_took(keep, doing, step[0], True)
             _tell(f"I pressed \"{region['text']}\": it's the nearest thing here to what you asked.")
             return True
+    if not made:
+        _never_made(keep, control_label)
     return False

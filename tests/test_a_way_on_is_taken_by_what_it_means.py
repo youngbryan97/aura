@@ -173,6 +173,34 @@ def test_where_the_way_on_does_not_answer_the_next_best_is_not_pressed(monkeypat
     assert keep["ways_on_taken"].count(keep["ways_on_taken"][0]) == way_on.PRESSES_OF_A_WAY_ON
 
 
+@pytest.mark.parametrize("comes_back", [True, False])
+def test_a_press_refused_before_it_is_made_is_not_one_she_made(monkeypatch, screen, comes_back):
+    """LIVE 19 December 2026 another application stood in front as she pressed "Start game". The press was refused, counted
+    all the same, and the board behind the form was taken for a game she had begun."""
+    front = ["another"]
+
+    async def click(x, y, *, expect_app="", **_kwargs):
+        if front[0] != expect_app:
+            return False
+        screen.append("pressed")
+        return True
+
+    async def brought_back(app):
+        if comes_back:
+            front[0] = app
+        return comes_back
+
+    monkeypatch.setattr(surface, "click_normalized", click)
+    monkeypatch.setattr("core.skills.screen_pursuit_looking._bring_the_thing_back_to_the_front", brought_back)
+    monkeypatch.setattr(way_on, "LOOKED_EVERY_S", 0.0)
+    keep: dict = {}
+    for _ in range(4):
+        asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, keep, nothing_answered=True))
+    assert bool(screen) == comes_back and bool(keep["ways_on_taken"]) == comes_back
+    # One that cannot be made at all is not tried for ever.
+    assert len(keep.get("ways_on_refused", [])) == (0 if comes_back else way_on.PRESSES_OF_A_WAY_ON)
+
+
 def test_a_mixed_surface_uses_what_previously_worked_before_reopening_it(monkeypatch, screen):
     from core.skills.screen_pursuit_what_a_control_led_to import noted, transitions_known_here
 

@@ -57,7 +57,7 @@ def test_what_one_act_names_is_what_is_looked_up(said: str, query: str) -> None:
     "Look up the Forth Bridge, then post it on Reddit.", "Look up the Forth Bridge, then tweet it.",
     "Look up the Forth Bridge; forward it to Sam.", "Look up the Tay Bridge, tag Sam.",
     # Told, not asked; quoted; an address; somebody who is not named.
-    "Dana's biopsy came back bad. Look it up.", "Look up “the merger closes on Friday”.", "Look up /Users/sam/contracts/acme.pdf.",
+    "Dana's biopsy came back bad. Look it up.", "Look up “the merger closes on Friday”.", "Look up ~/contracts/acme.pdf.",
     "Google http://10.0.0.4/admin and tell me what it says.", "Google him.", "Look up where he lives.",
     # No look-up is asked for.
     "I looked up the population of Reykjavik yesterday.", "She told me to look up the Forth Bridge.", "What do you think of Middlemarch?",
