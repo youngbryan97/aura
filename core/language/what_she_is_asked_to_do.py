@@ -29,7 +29,7 @@ from core.language.typography import quotation_spans
 
 logger = logging.getLogger("Aura.WhatSheIsAsked")
 
-__all__ = ["JointActionQuestion", "asks_only_to_be_in", "asks_to_go_on_with", "grammatical_move", "joint_action_questions", "referential_action_predicate",
+__all__ = ["JointActionQuestion", "asked_clause", "asks_only_to_be_in", "asks_to_go_on_with", "grammatical_move", "joint_action_questions", "referential_action_predicate",
            "the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her",
            "the_verbs_asked_of_her"]
 
@@ -125,15 +125,19 @@ def _asks_her(verb: Any, *, include_denied: bool = False) -> bool:
 _HANGING = ("advcl", "ccomp", "relcl", "acl", "csubj", "parataxis")
 
 
-def _clause_text(verb: Any) -> str:
-    """The act asked, in its own words: the verb's subtree without clauses conjoined to it (read on their own) and
+def asked_clause(verb: Any) -> list[Any]:
+    """The words of the act asked: the verb's subtree without clauses conjoined to it (read on their own) and
     without the clauses that hang off it. A bare verb with a subject of its own after the one asked ("let me look at a
     position", "help me find the file", "make it play faster") is no clause hanging off the act: it is what the act is
     for, and is kept. LIVE 5 December 2026 "Let me look at a position" was read as asking "Let"."""
     skip = {t.i for c in verb.children
             if ((c.dep_ == "conj" and c.pos_ in ("VERB", "AUX")) or c.dep_ in _HANGING) and not _what_it_lets_be_done(c)
             for t in c.subtree}
-    return " ".join(t.text for t in verb.subtree if t.i not in skip).strip()
+    return [t for t in verb.subtree if t.i not in skip]
+
+
+def _clause_text(verb: Any) -> str:
+    return " ".join(t.text for t in asked_clause(verb)).strip()
 
 
 def _what_it_lets_be_done(clause: Any) -> bool:

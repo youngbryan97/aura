@@ -272,6 +272,11 @@ async def test_capability_engine_executes_skill_inside_governed_scope(service_co
         lambda: SimpleNamespace(verify_tool_access=lambda _skill, _token: True),
     )
 
+    # What a skill gives is learned here, where every use of one ends (core/skills/what_each_gives.py). To 19 December 2026
+    # it was learned where hardly any use passes, and in nineteen days nothing was kept of any skill.
+    came_back = []
+    monkeypatch.setattr("core.capability_engine.came_back", lambda skill, registration, result: came_back.append(
+        (skill, registration.skill_class, result["ok"])))
     engine = CapabilityEngine.__new__(CapabilityEngine)
     engine.logger = SimpleNamespace(
         info=lambda *a, **k: None,
@@ -334,6 +339,10 @@ async def test_capability_engine_executes_skill_inside_governed_scope(service_co
 
     assert len(begin_tool_execution.calls) == 1
     assert len(finish_tool_execution.calls) == 1
+    assert [skill for skill, *_ in came_back] == ["demo_skill"], "once for each use, and not again where it is replayed"
+    assert came_back[0] == ("demo_skill", _DemoSkill, True)
+    refused = await engine.execute("demo_skill", "not arguments")
+    assert refused["ok"] is False and len(came_back) == 1, "one that was never begun gave nothing"
 
 
 def test_silent_failover_marks_fallback_as_inferred_and_uncommitted():

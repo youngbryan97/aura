@@ -126,8 +126,15 @@ def test_the_one_skill_with_a_different_shape_declares_that_shape():
     assert "ok" not in declared["properties"]
 
 
-def test_the_live_executor_checks_what_a_skill_gave_back():
-    source = (
-        ROOT / "core" / "runtime" / "action_executor.py"
-    ).read_text("utf-8")
-    assert "_check_what_the_skill_gave_back(engine, action_name, raw_result)" in source
+def test_what_a_skill_gave_back_is_held_beside_what_it_declared(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.skills import what_every_skill_gives_back as shape
+    from core.skills.what_each_gives import came_back
+
+    held = []
+    monkeypatch.setattr(shape, "check_a_result", lambda *args: held.append(args))
+    came_back("tides", SimpleNamespace(module_path="", result_schema_def=THE_SHARED_RESULT, declares_its_result=True), {"ok": "yes"})
+    came_back("shoals", SimpleNamespace(module_path="", result_schema_def=THE_SHARED_RESULT, declares_its_result=False), {"ok": "yes"})
+    assert held == [("tides", THE_SHARED_RESULT, {"ok": "yes"})]
+

@@ -341,46 +341,6 @@ def _what_stops_this(stopping: Any) -> Any:
         return None
 
 
-def _note_what_it_gives(name: str, module: str, result: Any) -> None:
-    """Note what a skill's result holds, by name and type alone (core/skills/what_each_gives.py), and have anything new
-    kept off this loop."""
-    from core.skills.what_each_gives import keep, note
-
-    if not note(name, module, result):
-        return
-    try:
-        asyncio.get_running_loop()
-    # not a failure: on no loop, there is none to hold up.
-    except RuntimeError:
-        keep(name)
-        return
-    from core.utils.task_tracker import get_task_tracker
-
-    get_task_tracker().create_task(asyncio.to_thread(keep, name), name=f"what_each_gives.{name}")
-
-
-def _check_what_the_skill_gave_back(engine: Any, name: str, result: Any) -> None:
-    """Compare a skill's result against the schema it declared.
-
-    Records, never raises, and never changes the result. Every one of the 82
-    tools now says what it gives back; a declaration nothing checks is a
-    comment, and a check that could cost the turn would be worse than the
-    comment.
-    """
-    try:
-        from core.skills.what_every_skill_gives_back import check_a_result
-
-        held = getattr(engine, "skills", None) or {}
-        metadata = held.get(name) if isinstance(held, dict) else None
-        _note_what_it_gives(str(name), str(getattr(metadata, "module_path", "") or ""), result)
-        declared = getattr(metadata, "result_schema_def", None)
-        if not declared or not getattr(metadata, "declares_its_result", False):
-            return
-        check_a_result(str(name), declared, result)
-    except Exception as exc:  # noqa: BLE001 — a contract check must cost nothing
-        logger.debug("could not check what %s gave back: %s", name, exc)
-
-
 class ActionExecutor(_RunsTheActionSteps):
     """Execute, observe, and receipt one consequential action."""
 
@@ -1225,7 +1185,6 @@ class ActionExecutor(_RunsTheActionSteps):
                     "action_expectation": expectation.to_dict(),
                 },
             )
-            _check_what_the_skill_gave_back(engine, action_name, raw_result)
             return _coerce_result(raw_result)
 
         if domain == ActionDomain.FILE_WRITE:

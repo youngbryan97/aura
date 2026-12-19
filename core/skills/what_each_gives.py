@@ -3,8 +3,10 @@ they hold.
 
 Of her 102 skills on 30 November 2026, 100 said nothing of what they give but what every skill does: whether it did what
 it was asked, why not, and a line about it. So the map of what she can do (core/cognition/what_she_can_do.py) could not
-say what any of them is for giving. Every result of hers passes one place (core/runtime/action_executor.py), and what
-was in it is noted there.
+say what any of them is for giving. Every result of hers passes one place, the end of a use of a skill in
+core/capability_engine.py, and what was in it is noted there. Until 19 December 2026 it was noted in
+core/runtime/action_executor.py, which hardly any use of a skill goes through: in nineteen days nothing had been kept of
+any of them.
 
 - A name is kept only where it is written in the code of the skill's own module, and is one a field can have. A result
   can be keyed by what somebody said, by a file of theirs or by an address, and no such name is hers.
@@ -13,15 +15,20 @@ was in it is noted there.
 """
 from __future__ import annotations
 
+import ast
+import asyncio
+import inspect
 import logging
 import sys
+import textwrap
 from collections.abc import Mapping
+from functools import lru_cache
 from types import CodeType, FunctionType
 from typing import Any
 
 from core.runtime.lockdep import checked_lock
 
-__all__ = ["KEPT", "keep", "note", "type_of", "what_each_has_given"]
+__all__ = ["KEPT", "came_back", "keep", "named_in_its_code", "note", "type_of", "what_each_has_given"]
 
 logger = logging.getLogger("Aura.Skills.WhatEachGives")
 
@@ -78,7 +85,7 @@ def _written_in(module: str) -> frozenset[str]:
 
 def note(skill: str, module: str, result: Any) -> bool:
     """Note what a result of ``skill``, which is in ``module``, holds. Whether any of it is new, and so is to be kept."""
-    if not module or not isinstance(result, Mapping) or result.get("ok") is not True:
+    if not module or not isinstance(result, Mapping) or result.get("ok", result.get("success")) is not True:
         return False
     with _LOCK:
         words = _WORDS.get(module)
@@ -122,6 +129,56 @@ def keep(skill: str) -> None:
 
     if seen:
         change(KEPT, kept)
+
+
+def came_back(skill: str, registration: Any, result: Any) -> None:
+    """A skill of hers came back with ``result``: what it holds is noted, by name and type alone, with anything new kept
+    off this loop; and it is held beside what the skill declares, where it declares something. It never raises and never
+    changes the result: noting what a result holds must cost nobody the result."""
+    from core.skills.what_every_skill_gives_back import check_a_result
+
+    try:
+        if note(skill, str(getattr(registration, "module_path", "") or ""), result):
+            _keep_off_the_loop(skill)
+        declared = getattr(registration, "result_schema_def", None)
+        if declared and getattr(registration, "declares_its_result", False):
+            check_a_result(skill, declared, result)
+    except Exception as exc:  # noqa: BLE001 - whatever a skill's module or its declaration holds, its result is given back
+        logger.info("what %s gave back could not be noted: %s", skill, type(exc).__name__)
+
+
+def _keep_off_the_loop(skill: str) -> None:
+    try:
+        asyncio.get_running_loop()
+    # not a failure: on no loop, there is none to hold up.
+    except RuntimeError:
+        keep(skill)
+        return
+    from core.utils.task_tracker import get_task_tracker
+
+    get_task_tracker().create_task(asyncio.to_thread(keep, skill), name=f"what_each_gives.{skill}")
+
+
+@lru_cache(maxsize=512)
+def named_in_its_code(skill_class: Any) -> frozenset[str]:
+    """Every name ``skill_class`` gives something under in a mapping it writes, read from its source without running it. It
+    can name what a use of it would not give, so whoever goes by it looks at the result before taking anything from it."""
+    from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
+
+    found: set[str] = set()
+    for one in getattr(skill_class, "__mro__", ()):
+        if str(one.__module__).split(".")[0] in sys.stdlib_module_names or one.__name__ == "BaseSkill":
+            continue
+        try:
+            read = ast.parse(textwrap.dedent(inspect.getsource(one)))
+        # not a failure: a class whose source is not there names nothing here, and what it gives is seen in its results.
+        except (OSError, TypeError, SyntaxError):
+            continue
+        for node in ast.walk(read):
+            keys = node.keys if isinstance(node, ast.Dict) else [
+                target.slice for target in node.targets if isinstance(target, ast.Subscript)] if isinstance(node, ast.Assign) else []
+            found |= {key.value for key in keys if isinstance(key, ast.Constant) and isinstance(key.value, str) and key.value.isidentifier()}
+    return frozenset(found - set(THE_SHARED_RESULT["properties"]))
 
 
 def what_each_has_given() -> dict[str, dict[str, str]]:

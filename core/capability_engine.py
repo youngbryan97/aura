@@ -167,6 +167,7 @@ from core.skills.base_skill import (  # noqa: E402
 )
 from core.skills.base_skill import BaseSkill  # noqa: E402
 from core.skills.catalog_policy import resolve_skill_policy  # noqa: E402
+from core.skills.what_each_gives import came_back  # noqa: E402
 from core.utils.intent_normalization import normalize_memory_intent_text  # noqa: E402
 
 #: Returned by an extracted block that did NOT return early. A unique
@@ -6347,6 +6348,8 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                     result = {**outcome, "ok": False, "retryable": False, "manual_reconciliation_required": True}
                 else:
                     result = outcome
+                if invocation_entered:
+                    came_back(skill_name, self.skills.get(skill_name), result)
                 return result
             finally:
                 # The caller owning the key closes authority before the replay

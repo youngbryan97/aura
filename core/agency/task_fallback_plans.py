@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:  # annotation only; that module imports this one
     from .autonomous_task_engine import TaskPlan
 
+import inspect
 import re
 from typing import Any
 
@@ -737,6 +738,53 @@ class _BuildsAPlanWithoutTheModel:
             if desktop is not None:
                 return desktop
         return self._build_single_skill_fallback_plan(goal, plan_id, context)
+
+    def _build_worked_out_plan(self, goal: str, plan_id: str, context: dict[str, Any] | None) -> TaskPlan | None:
+        """The steps of an objective in any words (core/agency/steps_worked_out.py), or what is still open in them."""
+        from core.agency.task_result_bindings import ResultBinding
+        from core.cognition.floor_execution import FLOOR_TASK_TOOL
+        from core.cognition.invoking_herself import skills_ready_to_be_asked_for
+        from core.cognition.operation_requests import registered_operation_contract
+
+        from .autonomous_task_engine import TaskPlan, TaskStep
+        from .steps_worked_out import steps_worked_out
+
+        registry = self._tool_registry
+        catalog = skills_ready_to_be_asked_for()
+        found = steps_worked_out(goal, catalog, solver=FLOOR_TASK_TOOL if FLOOR_TASK_TOOL in registry else "", local=registry.keys())
+        if found is None:
+            return None
+        admitted = dict(context or {})
+
+        def open_plan(reason: str) -> TaskPlan:
+            return TaskPlan(plan_id, goal, [], "", context={**admitted, "unbound_result": reason})
+
+        if found.still_open:
+            return open_plan(found.still_open)
+        if len(found.steps) > self.MAX_STEPS:
+            return open_plan("This request exceeds the plan's operation limit.")
+        steps = []
+        for index, step in enumerate(found.steps):
+            digest, arguments = "", step.arguments
+            if step.tool in registry:
+                # The engine's own executor of that name runs it, and takes what it names.
+                adapter = registry[step.tool]
+                arguments = {name: value for name, value in arguments.items() if name in inspect.signature(adapter).parameters}
+                scope = getattr(adapter, "effect_scope", None)
+            else:
+                try:
+                    contract = registered_operation_contract(step.tool, catalog[step.tool], arguments, goal)
+                except (TypeError, ValueError):
+                    return open_plan("The operation inputs could not be retained for execution.")
+                digest, scope = contract.digest, contract.effect_scope
+            if len(found.steps) > 1 and scope not in {"read_only", "pure_compute"}:
+                return open_plan("This set includes an effect that needs its own operation.")
+            steps.append(TaskStep(
+                f"{plan_id}_s{index}", step.said, step.tool, arguments, "The registered operation returned verified evidence.",
+                depends_on=[f"{plan_id}_s{before}" for before in step.after], bound_operation_digest=digest,
+                result_bindings={name: ResultBinding(f"{plan_id}_s{giver}", given) for name, (giver, given) in step.takes.items()},
+            ))
+        return TaskPlan(plan_id, goal, steps, "", context=admitted)
 
     def _build_bound_operation_plan(self, goal: str, plan_id: str, context: dict[str, Any] | None) -> TaskPlan | None:
         """Compile complete registered clauses against current declared operation contracts."""

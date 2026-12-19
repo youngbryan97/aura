@@ -225,6 +225,16 @@ def discoverable_skills(*, explicit: Iterable[str] = ()) -> Mapping[str, Any]:
     return skills if isinstance(skills, Mapping) else {}
 
 
+def skills_ready_to_be_asked_for() -> dict[str, Any]:
+    """Every skill a person's request can be turned to now: those she offers, that are switched on and say they can run."""
+    from core.skills.catalog_policy import DESK_COMPANY_TOOLS, NOT_OFFERED_TO_A_TURN
+
+    readiness = getattr(_engine(), "read_skill_availability", None)
+    return {name: one for name, one in discoverable_skills().items()
+            if name not in NOT_OFFERED_TO_A_TURN - DESK_COMPANY_TOOLS and getattr(one, "enabled", True)
+            and (not callable(readiness) or readiness(name, one)[0] is True)}
+
+
 def her_ways(concern: Concern, offered: tuple[AWay, ...] = ()) -> list[AWay]:
     """Every way she has of addressing ``concern``: those what she is doing offers for it, bound to what it holds now;
     those her cognition registered that belong to what she is doing; and every skill her capability engine holds and

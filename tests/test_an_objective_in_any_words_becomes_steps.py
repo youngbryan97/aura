@@ -1,0 +1,183 @@
+"""An objective in any words becomes steps of her own abilities, with no model asked (core/cognition/working_out_how.py and
+core/agency/steps_worked_out.py): which are called for, what each is given, and what is said where something is open."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from pydantic import BaseModel, Field
+
+from core.agency import steps_worked_out as joined
+from core.agency.autonomous_task_engine import AutonomousTaskEngine, StepStatus, TaskPlan, TaskStep
+from core.agency.task_result_bindings import NamedText, ResultBinding, TheOneCalled, named_port
+from core.cognition import working_out_how as planner
+from core.language.english_grammar import parse
+from core.skills.what_each_gives import named_in_its_code
+
+pytestmark = pytest.mark.skipif(parse("Read this.") is None, reason="there is no English grammar here")
+
+
+class Where(BaseModel):
+    path: str = Field(description="Where the page is kept")
+
+
+class Nothing(BaseModel):
+    pass
+
+
+class Finder:
+    input_model = Nothing
+
+    async def execute(self, params, context):
+        return {"ok": True, "path": "a/page.txt", "pages": [{"path": "a/page.txt", "line": 3}]}
+
+
+class Reader:
+    input_model = Where
+
+    async def execute(self, params, context):
+        return {"ok": True, "words": "what it says"}
+
+
+def skill(name, what_for, of, scope="read_only"):
+    return SimpleNamespace(name=name, description=what_for, enabled=True, effect_scope=scope, input_model=of.input_model,
+                           skill_class=of, module_path=of.__module__, class_name=of.__name__, instance=None)
+
+
+CATALOG = {"finder": skill("finder", "Find a page in the atlas.", Finder), "reader": skill("reader", "Read a page that was found.", Reader),
+           "painter": skill("painter", "Paint a page.", Finder, "read_write_artifacts")}
+
+
+def planned(monkeypatch, *steps):
+    monkeypatch.setattr(planner, "worked_out", lambda said, purposes, called_for=0.0: [
+        planner.Planned(way, words, (), 1.0, said.index(words)) for way, words in steps])
+
+
+def test_the_best_steps_are_found_exactly_and_no_ability_is_taken_twice():
+    rng = np.random.default_rng(19)
+    for _ in range(60):
+        odds = rng.normal(-1.0, 2.0, size=(3, 4))
+        steps = planner._best_steps(odds)
+        assert len({ability for ability, _part in steps}) == len(steps)
+        assert [part for _ability, part in steps] == sorted(part for _ability, part in steps)
+
+        def worth(chosen):
+            return (sum(odds[part, ability] - planner.EACH_STEP for ability, part in chosen)
+                    - planner.SAME_PART * (len(chosen) - len({part for _ability, part in chosen})))
+
+        # Every way there is of giving each ability one part or none.
+        every = [[(a, p) for a, p in enumerate((index // 4 ** a) % 4 for a in range(4)) if p < 3] for index in range(4 ** 4)]
+        assert worth(steps) == pytest.approx(max(worth(one) for one in every))
+
+
+def test_each_act_asked_keeps_its_own_words_and_what_hangs_off_them():
+    said = "Look up who designed the Forth Bridge and print the answer."
+    asked = planner.what_is_asked(said)
+    assert [said[at:at + len(words)] for words, at in asked] == [words for words, _at in asked]
+    assert [words for words, _at in asked] == ["Look up who designed the Forth Bridge", "print the answer"]
+    # One act, whose clause has two verbs of its own.
+    assert [words for words, _at in planner.what_is_asked("Find a man who sings and dances.")] == ["Find a man who sings and dances"]
+
+
+def test_nothing_is_planned_where_her_readers_are_not_there(monkeypatch):
+    monkeypatch.setattr(planner, "_vectors", lambda texts: None)
+    assert planner.worked_out("Find a page.", {"finder": "Find a page in the atlas."}) is None
+
+
+def test_a_step_takes_what_it_lacks_from_the_step_before_that_gives_it(monkeypatch):
+    planned(monkeypatch, ("finder", "Find a page in the atlas"), ("reader", "read the page"))
+    found = joined.steps_worked_out("Find a page in the atlas and read the page.", CATALOG)
+    assert [step.tool for step in found.steps] == ["finder", "reader"]
+    assert found.steps[1].takes == {"path": (0, "path")} and found.steps[1].after == (0,)
+
+
+def test_what_is_left_open_is_said_and_nothing_is_run(monkeypatch):
+    planned(monkeypatch, ("reader", "Read the page"))
+    missing = joined.steps_worked_out("Read the page.", CATALOG)
+    assert missing.steps == () and "path" in missing.still_open
+    # A word of the request the step would pass over.
+    planned(monkeypatch, ("finder", "Find a page about otters"))
+    over = joined.steps_worked_out("Find a page about otters.", CATALOG)
+    assert over.steps == () and "otters" in over.still_open
+    # A part that nothing does.
+    planned(monkeypatch, ("finder", "Find a page in the atlas"))
+    part = joined.steps_worked_out("Find a page in the atlas and wash the car.", CATALOG)
+    assert part.steps == () and "wash the car" in part.still_open
+
+
+def test_the_planner_alone_never_starts_anything_that_changes_something(monkeypatch):
+    planned(monkeypatch, ("painter", "Paint a page"))
+    found = joined.steps_worked_out("Paint a page.", CATALOG)
+    assert found.steps == () and found.still_open
+
+
+def test_nothing_called_for_is_no_plan(monkeypatch):
+    planned(monkeypatch)
+    assert joined.steps_worked_out("I love the sea.", CATALOG) is None
+
+
+def test_what_a_skill_gives_is_read_from_its_code():
+    from core.skills.her_draft import ReadSourceSkill
+
+    assert "path" in named_in_its_code(ReadSourceSkill) and "ok" not in named_in_its_code(ReadSourceSkill)
+
+
+def test_one_thing_by_a_name_is_taken_and_two_are_not():
+    path = TheOneCalled("path")
+    assert path({"ok": True, "path": "a"}) == "a"
+    assert path({"ok": True, "rows": [{"path": "a"}, {"path": "a"}]}) == "a"
+    for other in ({"ok": True, "rows": [{"path": "a"}, {"path": "b"}]}, {"ok": True}, {"ok": False, "path": "a"}, "a", {"ok": True, "path": 3}):
+        with pytest.raises(ValueError):
+            path(other)
+    assert named_port("path").identity() != named_port("url").identity() and named_port("path").annotation is NamedText
+
+
+def engine_with(monkeypatch, catalog):
+    monkeypatch.setattr("core.cognition.invoking_herself.discoverable_skills", lambda **_: catalog)
+    return AutonomousTaskEngine(None)
+
+
+def admitted(engine, tool, arguments, goal):
+    from core.cognition.operation_requests import registered_operation_contract
+
+    return registered_operation_contract(tool, CATALOG[tool], arguments, goal).digest
+
+
+def test_an_earlier_result_reaches_a_step_that_reads_and_never_one_that_acts(monkeypatch):
+    engine, goal = engine_with(monkeypatch, CATALOG), "Find a page in the atlas and read the page."
+    for tool, allowed in (("reader", True), ("painter", False)):
+        first = TaskStep("s0", "find", "finder", {}, "done", bound_operation_digest=admitted(engine, "finder", {}, goal))
+        second = TaskStep("s1", "use", tool, {}, "done", depends_on=["s0"], result_bindings={"path": ResultBinding("s0", "path")},
+                          bound_operation_digest=admitted(engine, tool, {}, goal))
+        plan = TaskPlan("p", goal, [first, second], "")
+        engine._capture_bound_outputs(first, plan, {"ok": True, "path": "a/page.txt"})
+        first.status, first.verified = StepStatus.SUCCEEDED, True
+        given = engine._resolve_step_args(second.args, plan, second, input_digests={})
+        assert given == {"path": "a/page.txt"}
+        if allowed:
+            assert engine._verify_bound_operation(plan, second, given) == "read_only"
+        else:
+            with pytest.raises(ValueError, match="cannot be acted on"):
+                engine._verify_bound_operation(plan, second, given)
+        # One that was not admitted under its contract takes nothing.
+        second.bound_operation_digest = ""
+        with pytest.raises(ValueError, match="compatible declared output"):
+            engine._resolve_step_args(second.args, plan, second, input_digests={})
+
+
+@pytest.mark.asyncio
+async def test_the_engine_plans_it_only_where_nothing_else_of_hers_did(monkeypatch):
+    engine = engine_with(monkeypatch, CATALOG)
+    planned(monkeypatch, ("finder", "Find a page in the atlas"), ("reader", "read the page"))
+    goal = "Find a page in the atlas and read the page."
+    plan = await engine._decompose_goal(goal, "p", {})
+    assert [(step.tool, step.depends_on) for step in plan.steps] == [("finder", []), ("reader", ["p_s0"])]
+    assert all(step.bound_operation_digest for step in plan.steps)
+    # A goal of her own is worked at by her, as before.
+    hers = await engine._decompose_goal(goal, "p", {"requested_by": "aura", "initiative": {"id": "one"}})
+    assert hers.steps == [] and hers.context.get("not_planned")
+    # What another builder of hers plans is kept.
+    kept = TaskPlan("p", goal, [TaskStep("p_s0", "x", "finder", {}, "done")], "")
+    monkeypatch.setattr(engine, "_build_bound_operation_plan", lambda *_: kept)
+    assert await engine._decompose_goal(goal, "p", {}) is kept

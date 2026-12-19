@@ -4495,6 +4495,11 @@ def _the_right_way_round(worth: np.ndarray, apart: Collection[tuple[int, int]], 
             return
 
 
+def placed_exactly(worth: np.ndarray) -> dict[int, int]:
+    """Which row takes which column, each at most once, for the most worth in all. Nothing is placed for no worth."""
+    return _placed(worth, deadline=time.monotonic() + _ASSIGNMENT_BUDGET_S)[1]
+
+
 _NEVER = -1e6
 #: How much each word of what was said counts for, so little that it only settles between two readings of one thing.
 _A_WORD = 1e-4

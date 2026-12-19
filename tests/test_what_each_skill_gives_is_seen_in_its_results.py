@@ -122,17 +122,17 @@ def test_no_more_is_kept_of_one_skill_than_there_is_room_for(monkeypatch, nothin
     assert len(nothing_seen[gives.KEPT]["tides"]) == 2
 
 
-def test_it_is_kept_off_her_event_loop_and_only_where_there_is_something_new(monkeypatch):
-    from core.runtime import action_executor
+A_REGISTRATION = SimpleNamespace(module_path=HERE, result_schema_def={}, declares_its_result=False)
 
+
+def test_it_is_kept_off_her_event_loop_and_only_where_there_is_something_new(monkeypatch):
     threads = []
     monkeypatch.setattr(gives, "keep", lambda skill: threads.append((skill, threading.get_ident())))
-    engine = SimpleNamespace(skills={"tides": SimpleNamespace(module_path=HERE, result_schema_def={}, declares_its_result=False)})
 
     async def results():
         for _ in range(3):
-            action_executor._check_what_the_skill_gave_back(engine, "tides", {"ok": True, "found": True})
-        action_executor._check_what_the_skill_gave_back(engine, "not there", {"ok": True, "found": True})
+            gives.came_back("tides", A_REGISTRATION, {"ok": True, "found": True})
+        gives.came_back("not there", None, {"ok": True, "found": True})
         for _ in range(50):
             await asyncio.sleep(0.01)
             if threads:
@@ -144,11 +144,13 @@ def test_it_is_kept_off_her_event_loop_and_only_where_there_is_something_new(mon
 
 
 def test_a_result_is_given_back_whatever_goes_wrong_in_noting_it(monkeypatch):
-    from core.runtime import action_executor
-
     monkeypatch.setattr(gives, "note", lambda *_args: (_ for _ in ()).throw(RuntimeError("no")))
-    engine = SimpleNamespace(skills={"tides": SimpleNamespace(module_path=HERE, result_schema_def={}, declares_its_result=False)})
-    assert action_executor._check_what_the_skill_gave_back(engine, "tides", {"ok": True}) is None
+    assert gives.came_back("tides", A_REGISTRATION, {"ok": True}) is None
+
+
+def test_one_that_says_success_where_others_say_ok_is_learned_from_too():
+    assert gives.note("tides", HERE, {"success": True, "note": "x"}) is True
+    assert gives.note("shoals", HERE, {"success": True, "ok": False, "note": "x"}) is False
 
 
 def test_the_map_of_what_she_can_do_says_what_each_has_given(monkeypatch):

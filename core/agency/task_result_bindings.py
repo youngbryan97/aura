@@ -12,6 +12,9 @@ from typing import Any, NewType
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 AttributedSourceText = NewType("AttributedSourceText", str)
+#: A line of text a skill gave under a name of its own. Whose words they are is not known, so it can be what is looked up
+#: or read, and never what is done.
+NamedText = NewType("NamedText", str)
 
 
 class ObservedFileText(BaseModel):
@@ -109,6 +112,28 @@ class ResultPort:
         return TypeAdapter(self.annotation).validate_json(
             json.dumps(value, ensure_ascii=False, allow_nan=False), strict=True,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class TheOneCalled:
+    """What a result gives under ``name``, at its top or in each of a list of things in it, where all of it is one text."""
+
+    name: str
+
+    def __call__(self, result: Any) -> str:
+        if not isinstance(result, Mapping) or result.get("ok", result.get("success")) is not True:
+            raise ValueError("the step did not give a result that did what it was asked")
+        held = [result[self.name]] if result.get(self.name) not in (None, "") else [
+            row[self.name] for rows in result.values() if isinstance(rows, (list, tuple))
+            for row in rows if isinstance(row, Mapping) and row.get(self.name) not in (None, "")]
+        texts = {value for value in held if isinstance(value, str)}
+        if len(texts) != 1 or len(texts) != len(set(map(str, held))):
+            raise ValueError(f"the result gives {len(set(map(str, held)))} things as {self.name.replace('_', ' ')}, and one is needed")
+        return texts.pop()
+
+
+def named_port(name: str) -> ResultPort:
+    return ResultPort(NamedText, TheOneCalled(name), contract_version=f"named:{name}")
 
 
 def unique_result_binding(

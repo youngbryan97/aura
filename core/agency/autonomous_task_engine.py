@@ -21,12 +21,14 @@ from core.agency.safety_registry import get_safety_registry
 from core.agency.task_recovery import current_task_scope
 from core.agency.task_result_bindings import (
     AttributedSourceText,
+    NamedText,
     ObservedFileText,
     ResultBinding,
     ResultPort,
     ResultTransform,
     checked_floor_source_text,
     local_corpus_source_text,
+    named_port,
     observed_file_text,
     output_digest,
     search_source_text,
@@ -1358,7 +1360,10 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             return chain_plan
         if operation_plan := await asyncio.to_thread(self._build_bound_operation_plan, goal, plan_id, context):
             return operation_plan
-        return await asyncio.to_thread(_not_planned, self, goal, plan_id, context, "no grounded executable plan was found")
+        unplanned = await asyncio.to_thread(_not_planned, self, goal, plan_id, context, "no grounded executable plan was found")
+        if unplanned.steps or _her_own_goal(context):
+            return unplanned
+        return await asyncio.to_thread(self._build_worked_out_plan, goal, plan_id, context) or unplanned
 
     @staticmethod
     def _looks_like_desktop_goal(goal: str) -> bool:
@@ -1851,8 +1856,11 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         def declared_port(owner: TaskStep, field: str, binding: ResultBinding) -> tuple[TaskStep, ResultPort]:
             source = steps.get(binding.source_step) if binding.source_step in owner.depends_on else None
             producer = registry.get(source.tool) if source is not None else None
-            port = getattr(producer, "result_ports", {}).get(binding.output)
-            accepts = getattr(registry.get(owner.tool), "result_input_types", {})
+            port = (getattr(producer, "result_ports", {}).get(binding.output) if producer is not None or source is None
+                    else named_port(binding.output))
+            # Only a step admitted under its operation's contract can take one, since that is what holds it to reading.
+            accepts = (getattr(registry[owner.tool], "result_input_types", {}) if owner.tool in registry
+                       else dict.fromkeys(owner.result_bindings if owner.bound_operation_digest else (), NamedText))
             if (source is None or source is owner or source.tool in self.NON_EXECUTING_TOOLS or not isinstance(port, ResultPort)
                     or field not in accepts or accepts[field] != port.annotation):
                 raise ValueError(f"Step input {field!r} needs a compatible declared output from a dependency")
@@ -1919,11 +1927,19 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             raise ValueError("A local executor replaced the registered operation")
         registration = discoverable_skills().get(step.tool)
         try:
-            contract = registered_operation_contract(step.tool, registration, arguments, plan.goal)
+            # What an earlier step is to give was not there to be admitted. It is held to its own contract, and the rest
+            # to what was admitted with the plan.
+            admitted = {name: value for name, value in arguments.items() if name not in step.result_bindings}
+            contract = registered_operation_contract(step.tool, registration, admitted, plan.goal)
+            if contract.digest != step.bound_operation_digest:
+                raise ValueError("The registered operation or its admitted inputs changed")
+            if step.result_bindings:
+                if len(admitted) != len(arguments):
+                    contract = registered_operation_contract(step.tool, registration, arguments, plan.goal)
+                if not within_scope(contract.effect_scope, "read_only"):
+                    raise ValueError("What an earlier step gave can be read or looked up, and cannot be acted on")
         except TypeError as exc:
             raise ValueError("The registered operation could not be validated") from exc
-        if contract.digest != step.bound_operation_digest:
-            raise ValueError("The registered operation or its admitted inputs changed")
         return contract.effect_scope
 
     def _check_retained_step_inputs(self, plan: TaskPlan, step: TaskStep) -> None:
@@ -1950,7 +1966,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         }
         if not uses:
             return
-        ports = getattr(self._tool_registry.get(step.tool), "result_ports", {})
+        ports = (getattr(self._tool_registry[step.tool], "result_ports", {}) if step.tool in self._tool_registry
+                 else {key: named_port(key) for key in uses})
         values, contracts = {}, {}
         first_failure = None
         for key in sorted(uses):

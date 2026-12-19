@@ -10977,6 +10977,26 @@ needs her 27B free (her app down, or her app's own influence trials).
     Dita, Gia > Dita (old)": for each other item, the fewest stated comparisons that put the answer past it, as point
     23 asks of a proof. Where the clues leave two answers open the reply says so
     (`tests/test_a_typed_order_question_is_proved_by_her.py`). Not seen live.
+  - 19 December. An objective in any words is worked into steps of her own abilities, with no model asked. Her planner
+    (`core/cognition/working_out_how.py`) says which abilities a request calls for and in what order, by her encoder and
+    her reader of entailment. On TaskBench, scored once on two kinds of request it was not settled on, 250 each, its best
+    plan had steps at F1 87.2 and 70.9 and links at 47.8 and 30.6, where turning each act to the nearest ability had 61.5
+    and 58.3, and 18.1 and 18.6. GPT-3.5's published figures there are 85.4 and 72.8, and 60.7 and 44.0, over more
+    requests.
+    `core/agency/steps_worked_out.py` joins it to what she had. Her binder takes each part it reads exactly, the Floor
+    each part that is a formal problem, and the planner the rest. What a step needs is read from its own words, or comes
+    from an earlier step that gives a thing of that name, which is read from the ability's own code. Until then nothing
+    of hers filled in an ability she had chosen. A result that came back can be read or looked up, and nothing is done on
+    it. It is turned to only where no other builder of hers makes a plan.
+    On her own abilities it does not yet do more. Of 60 requests written for them, 30 not read before they were run, the
+    same 2 were planned rightly as before, in their abilities and in what each was given, and none wrongly. 24 are now
+    met with what is still open, where 4 were, and all 10 that asked for nothing were left alone. The right ability was the planner's first for 20 of 41 acts and in its
+    first three for 32. Most of the rest change something, and that still needs her binder's exact reading.
+    Open: do a change the planner chose. Tried at even odds, with every input in the words that ask for it, that planned
+    1 more of the 30 already read, with its inputs in the wrong places, and none of the other 30, so it is not in. Also open: try another way where a step
+    fails, and plan over her ways of thinking as well as her skills. Not seen live.
+    Also found: what each ability gives had never been kept, since it was noted only in `action_executor.py`, which
+    hardly any use of one goes through. It is noted now at the end of every use (`core/capability_engine.py`).
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act
