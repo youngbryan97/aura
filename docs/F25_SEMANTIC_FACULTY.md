@@ -408,3 +408,11 @@ cycle. Measure end-to-end success, acquisition time and cost, transfer, and
 wrong promotions. A second sealed trial can test improvement to the
 acquisition process itself. The repository has individual mechanisms for
 these stages. The self-triggered acquisition and resumption loop is proposed.
+
+The strategic project store compiles explicit directives with the same
+clause reader as chat. Ordered steps retain prerequisite identities in
+SQLite and wait for those steps to complete. A revised plan needs its own
+explicit directives. Earlier model-generated task rows remain available in
+project history. The dispatcher selects from supplied directives and skips
+those earlier drafts. General decomposition of open-ended objectives is
+still a separate planning problem.

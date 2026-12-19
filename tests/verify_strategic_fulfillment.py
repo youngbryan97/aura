@@ -83,13 +83,15 @@ class TestStrategicFulfillment(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(t3.description, "Propose solutions")
         self.planner.mark_task_failed(t3.id, "Algorithm deadlock: No solutions found.")
         
-        success = await self.planner.replan_project(project.id, "Algorithm deadlock")
+        self.assertFalse(await self.planner.replan_project(project.id, "Algorithm deadlock"))
+        success = await self.planner.replan_project(
+            project.id, "Algorithm deadlock", revised_directives="Consult external advisors. Test the alternative algorithm."
+        )
         self.assertTrue(success)
-        self.assertEqual(self.brain.prompts[0]["mode"], "SLOW")
-        self.assertIn("Algorithm deadlock", self.brain.prompts[0]["prompt"])
+        self.assertEqual(self.brain.prompts, [])
         
         next_t = self.planner.get_next_task(project.id)
-        self.assertEqual(next_t.description, "Consult external advisors")
+        self.assertEqual(next_t.description, "Consult external advisors.")
         
         report = await self.planner.get_project_status_report(project.id)
         self.assertIn("Consult external advisors", report)

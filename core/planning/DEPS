@@ -18,6 +18,7 @@ include_rules = [
     # What this package reaches for today.
     "+core.brain",
     "+core.capabilities",
+    "+core.cognition.operation_requests",
     "+core.collective",
     "+core.config",
     "+core.container",

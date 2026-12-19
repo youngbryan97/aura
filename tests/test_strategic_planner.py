@@ -1,75 +1,55 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
-################################################################################
-
-import asyncio
-import sys
-from pathlib import Path
-
-# Add core to path
-sys.path.append(str(Path(__file__).parent.parent))
 
 from core.data.project_store import ProjectStore
 from core.planning.strategic_planner import StrategicPlanner
-from core.container import ServiceContainer
 
-class MockBrain:
-    async def think(self, prompt, mode="deep"):
-        return type('Thought', (), {
-            'content': '{"project_name": "Test project", "tasks": [{"description": "Step 1", "priority": 10}, {"description": "Step 2", "priority": 5}]}',
-            'confidence': 0.9,
-            'expectation': 'success'
-        })
 
 @pytest.mark.asyncio
-async def test_flow(tmp_path):
+async def test_explicit_plan_preserves_dependencies_and_survives_reopen(tmp_path):
     db_path = tmp_path / "projects.db"
-
-    store = ProjectStore(str(db_path))
-    brain = MockBrain()
+    store = ProjectStore(db_path)
+    brain = SimpleNamespace(think=AsyncMock(side_effect=AssertionError("the model has no plan authority")))
     planner = StrategicPlanner(brain, store)
-    
-    # 1. Test Project Creation
-    print("--- Testing Project Creation ---")
-    project = await planner.analyze_and_plan("Build a Mars rover")
+    assert await planner.analyze_and_plan("Build a Mars rover") is None
+    assert not store.get_active_projects()
+
+    project = await planner.analyze_and_plan("Measure 'birch panel'. Then survey 'kiln'. Measure 'cedar panel'.")
     assert project is not None
-    assert project.name == "Test project"
-    print(f"✓ Project created: {project.name}")
-    
-    # 2. Test Task Retrieval
-    print("--- Testing Task Retrieval ---")
-    task = planner.get_next_task(project.id)
-    assert task is not None
-    assert task.description == "Step 1"
-    print(f"✓ Next task: {task.description}")
-    
-    # 3. Test Task Completion
-    print("--- Testing Task Completion ---")
-    planner.mark_task_complete(task.id, "Step 1 is done")
-    task2 = planner.get_next_task(project.id)
-    assert task2.description == "Step 2"
-    print(f"✓ Task 1 completed, Next task: {task2.description}")
-    
-    # 4. Test Persistence
-    print("--- Testing Persistence ---")
-    new_store = ProjectStore(str(db_path))
-    new_planner = StrategicPlanner(brain, new_store)
-    projects = new_store.get_active_projects()
-    assert len(projects) == 1
-    assert projects[0].name == "Test project"
-    print(f"✓ Persistence verified: Project recovered from DB")
-    
-    # 5. Test Status Report
-    print("--- Testing Status Report ---")
-    report = await planner.get_project_status_report(project.id)
-    print(report)
-    assert "Test project" in report
-    assert "Step 1" in report
-    print("✓ Status report generated correctly")
-
-    print("\nSTRATEGIC PLANNER VERIFICATION SUCCESSFUL")
-
-if __name__ == "__main__":
-    asyncio.run(test_flow())
+    first = planner.get_next_task(project.id)
+    assert first.description == "Measure 'birch panel'."
+    planner.mark_task_failed(first.id, "The gauge was unavailable.")
+    stored = StrategicPlanner(brain, ProjectStore(db_path))
+    assert stored.get_next_task(project.id).description == "Measure 'cedar panel'."
+    report = await stored.get_project_status_report(project.id)
+    assert "Measure 'birch panel'. (failed)" in report
+    assert "survey 'kiln'. (pending)" in report
+    brain.think.assert_not_awaited()
 
 
-##
+@pytest.mark.asyncio
+async def test_replanning_preserves_completed_work_and_requires_explicit_steps(tmp_path):
+    store = ProjectStore(tmp_path / "projects.db")
+    brain = SimpleNamespace(think=AsyncMock(side_effect=AssertionError("no delegated replanning")))
+    planner = StrategicPlanner(brain, store)
+    project = store.create_project("Instrument review", "Compare readings")
+    old = store.add_task(project.id, "Old proposal", priority=100, metadata={"strategic_intent": True})
+    reviewed = store.add_task(project.id, "Measure 'birch panel'.")
+    planner.mark_task_complete(reviewed.id, "The panel measured 400 mm.")
+    assert planner.get_next_task(project.id) is None
+    assert store.get_next_strategic_task() is None
+    assert not await planner.replan_project(project.id, "The next source was unavailable.")
+    assert store.get_tasks_for_project(project.id)[0] == old
+
+    assert await planner.replan_project(
+        project.id, "Use the alternate evidence", revised_directives="Survey 'kiln'. Then measure 'cedar panel'.",
+    )
+    next_task = planner.get_next_task(project.id)
+    assert next_task.description == "Survey 'kiln'."
+    assert store.get_next_strategic_task() == next_task
+    planner.mark_task_complete(next_task.id, "The kiln survey arrived.")
+    assert planner.get_next_task(project.id).description == "measure 'cedar panel'."
+    assert {task.id: task.status for task in store.get_tasks_for_project(project.id)}[reviewed.id] == "completed"
+    brain.think.assert_not_awaited()

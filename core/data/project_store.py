@@ -9,7 +9,7 @@ import sys
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -31,6 +31,13 @@ class StrategicTask:
     metadata: dict[str, Any] = field(default_factory=dict)
     created_at: float = field(default_factory=lambda: time.time())
     updated_at: float = field(default_factory=lambda: time.time())
+
+    def ready_with(self, completed: set[str]) -> bool:
+        """Admit pending directives with known completed prerequisites."""
+        if self.status != "pending" or self.metadata.get("strategic_intent") or self.metadata.get("replanned"):
+            return False
+        prerequisites = self.metadata.get("prerequisite_task_ids", [])
+        return isinstance(prerequisites, list) and all(isinstance(item, str) and item in completed for item in prerequisites)
 
 
 @dataclass(frozen=True)
@@ -201,12 +208,14 @@ class ProjectStore:
 
         return self._write(_insert, conn=conn)
 
-    def get_project(self, project_id: str) -> Project | None:
-        with self._get_connection() as conn:
-            row = conn.execute(
-                "SELECT * FROM projects WHERE id = ?",
-                (_non_empty(project_id, "project_id"),),
-            ).fetchone()
+    def get_project(self, project_id: str, *, conn: sqlite3.Connection | None = None) -> Project | None:
+        if conn is None:
+            with closing(self._get_connection()) as managed:
+                return self.get_project(project_id, conn=managed)
+        row = conn.execute(
+            "SELECT * FROM projects WHERE id = ?",
+            (_non_empty(project_id, "project_id"),),
+        ).fetchone()
         return _project_from_row(row) if row else None
 
     def get_active_projects(self) -> list[Project]:
@@ -216,31 +225,40 @@ class ProjectStore:
             ).fetchall()
         return [_project_from_row(row) for row in rows]
 
-    def get_tasks_for_project(self, project_id: str) -> list[StrategicTask]:
-        with self._get_connection() as conn:
-            rows = conn.execute(
-                """
-                SELECT * FROM tasks
-                WHERE project_id = ?
-                ORDER BY priority DESC, created_at ASC
-                """,
-                (_non_empty(project_id, "project_id"),),
-            ).fetchall()
+    def get_tasks_for_project(self, project_id: str, *, conn: sqlite3.Connection | None = None) -> list[StrategicTask]:
+        if conn is None:
+            with closing(self._get_connection()) as managed:
+                return self.get_tasks_for_project(project_id, conn=managed)
+        rows = conn.execute(
+            """
+            SELECT * FROM tasks
+            WHERE project_id = ?
+            ORDER BY priority DESC, created_at ASC
+            """,
+            (_non_empty(project_id, "project_id"),),
+        ).fetchall()
         return [_task_from_row(row) for row in rows]
 
     def get_next_strategic_task(self) -> StrategicTask | None:
         """Return the highest-priority pending task across active projects."""
-        with self._get_connection() as conn:
-            row = conn.execute(
+        with closing(self._get_connection()) as conn:
+            conn.execute("BEGIN")
+            pending = conn.execute(
                 """
                 SELECT t.* FROM tasks t
                 JOIN projects p ON t.project_id = p.id
                 WHERE p.status = 'active' AND t.status = 'pending'
                 ORDER BY t.priority DESC, t.created_at ASC
-                LIMIT 1
                 """
-            ).fetchone()
-        return _task_from_row(row) if row else None
+            )
+            completed: dict[str, set[str]] = {}
+            for row in conn.execute("SELECT project_id, id FROM tasks WHERE status = 'completed'"):
+                completed.setdefault(row["project_id"], set()).add(row["id"])
+            for row in pending:
+                task = _task_from_row(row)
+                if task.ready_with(completed.get(task.project_id, set())):
+                    return task
+        return None
 
     def update_task_status(
         self,
