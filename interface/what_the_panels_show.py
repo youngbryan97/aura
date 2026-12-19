@@ -220,20 +220,32 @@ def _spark(idea: Mapping[str, Any], words: Mapping[str, str]) -> dict[str, str]:
     return {"part": part, "key": key, "words": _text(words.get(key, "")) if part == "knowledge" else ""}
 
 
-def imagining(record: Mapping[str, Any] | None, words: Mapping[str, str] | None = None) -> dict[str, Any]:
+def imagining(record: Mapping[str, Any] | None, words: Mapping[str, str] | None = None,
+              feels: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
     """What her imagining has come to, from the record it keeps (core/agency/what_she_imagines.py): how each way and
     each way of starting has done, the ideas taking shape, the last that faded and why, and what she tried and how it
     came out against what she foresaw. ``words`` are what her knowledge graph keeps for a spark of it, read where they
-    may be; nothing else is shown in words."""
+    may be; nothing else is shown in words. ``feels`` is what she has come to feel about each idea, by its id, where
+    that may be read (core/affect/feelings_about.py)."""
     record = record or {}
     words = words or {}
+    feels = feels or {}
+
+    def felt(idea: object) -> dict[str, Any] | None:
+        about = feels.get(str(idea or ""))
+        if not isinstance(about, Mapping):
+            return None
+        return {"seen": int(_number(about.get("seen")) or 0), "pull": _number(about.get("pull")),
+                "most": _text(about.get("most"))}
+
     ideas = record.get("ideas") if isinstance(record.get("ideas"), Mapping) else {}
     times = int(_number(record.get("times")) or 0)
 
     def strength(idea: Mapping[str, Any]) -> float:
         return sum(1.0 / (1.0 + times - (_number(at) or 0.0)) for at in _items(idea.get("reached")))
 
-    shaping = sorted((idea for idea in ideas.values() if isinstance(idea, Mapping)), key=lambda i: -strength(i))
+    shaping = sorted(((key, idea) for key, idea in ideas.items() if isinstance(idea, Mapping)),
+                     key=lambda kept: -strength(kept[1]))
     trials = [t for t in _items(record.get("trials")) if isinstance(t, Mapping)]
     borne = record.get("borne") if isinstance(record.get("borne"), Mapping) else {}
     ways = record.get("ways") if isinstance(record.get("ways"), Mapping) else {}
@@ -247,8 +259,9 @@ def imagining(record: Mapping[str, Any] | None, words: Mapping[str, str] | None 
                    for start in sorted(starts)],
         "taking_shape": [{**_spark(idea, words), "ways": [_text(w) for w in _items(idea.get("ways"))],
                           "reached": len(_items(idea.get("reached"))), "holds": _number(idea.get("holds")),
-                          "chance": _number(idea.get("chance")), "began": [_text(b) for b in _items(idea.get("began"))]}
-                         for idea in shaping[:_LISTED]],
+                          "chance": _number(idea.get("chance")), "began": [_text(b) for b in _items(idea.get("began"))],
+                          "felt": felt(key)}
+                         for key, idea in shaping[:_LISTED]],
         "faded": [{**_spark(gone, words), "ways": [_text(w) for w in _items(gone.get("ways"))],
                    "strength": _number(gone.get("strength")), "after": int(_number(gone.get("times")) or 0)}
                   for gone in reversed([g for g in _items(record.get("faded")) if isinstance(g, Mapping)][-_LISTED:])],
@@ -257,6 +270,6 @@ def imagining(record: Mapping[str, Any] | None, words: Mapping[str, str] | None 
                    "rank": _number((t.get("came") or {}).get("rank")) if isinstance(t.get("came"), Mapping) else None,
                    "borne_out": (t.get("came") or {}).get("borne out") if isinstance(t.get("came"), Mapping) else None,
                    "unknown": _text((t.get("came") or {}).get("unknown")) if isinstance(t.get("came"), Mapping) else "",
-                   "seconds": _number(t.get("seconds"))}
+                   "seconds": _number(t.get("seconds")), "felt": felt(t.get("idea"))}
                   for t in reversed(trials[-_LISTED:])],
     }

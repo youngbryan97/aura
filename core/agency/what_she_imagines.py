@@ -806,6 +806,7 @@ def imagined_once(spark: Name | None = None) -> Any:
             # Nothing outside stopped it, so it came to nothing and is learned from as that. Kept as put down it taught her
             # nothing, and LIVE 17 and 18 December 2026 she chose it 56 times.
             return CameOf(got=0.0, what="the ideas could not be retained", seconds=time.monotonic() - began)
+    _in_mind(imagined, [idea.id for idea, _, _ in ideas])
     bore_out = sum(h > c for _, h, c in ideas)
     unread = f"; not read: {', '.join(sorted(holding.unread))}" if holding.unread else ""
     return CameOf(got=bore_out / len(ideas) if ideas else 0.0,
@@ -814,9 +815,19 @@ def imagined_once(spark: Name | None = None) -> Any:
                   evidence=tuple(f"{idea.way}:{idea.id}" for idea, _, _ in ideas))
 
 
-def for_the_page() -> tuple[dict[str, Any], dict[str, str]] | None:
-    """What her imagining keeps, for the page, and the words her knowledge graph keeps for each spark of it there that may
-    be read. None where nothing is kept yet. Blocks; run it in a thread."""
+def _in_mind(imagined: Imagined, ideas: Iterable[str]) -> None:
+    """The ideas just reached or tried, brought to mind for her feelings (core/affect/feelings_about.py), and which she
+    still holds, so what she felt about one that faded goes with it."""
+    from core.affect.feelings_about import bring_to_mind, no_longer_held
+
+    no_longer_held("idea", imagined.ideas)
+    bring_to_mind(f"idea:{idea}" for idea in ideas if idea in imagined.ideas)
+
+
+def for_the_page() -> tuple[dict[str, Any], dict[str, str], dict[str, dict[str, Any]]] | None:
+    """What her imagining keeps, for the page, the words her knowledge graph keeps for each spark of it there that may
+    be read, and what she has come to feel about each idea, where that may be read. None where nothing is kept yet.
+    Blocks; run it in a thread."""
     from dataclasses import asdict
 
     from core.runtime.what_is_not_to_be_read import CannotTellError
@@ -828,11 +839,16 @@ def for_the_page() -> tuple[dict[str, Any], dict[str, str]] | None:
               *(t.get("spark") for t in record["trials"])]
     keys = {str(s[1]) for s in sparks if isinstance(s, list) and len(s) == 2 and s[0] == "knowledge"}
     try:
-        words = _knowledge_words(keys, _times()) if keys else {}
+        times = _times()
+        words = _knowledge_words(keys, times) if keys else {}
     except (CannotTellError, OSError, sqlite3.Error) as why:
-        record_degradation("what_she_imagines", why, action="the page shows her ideas without their words")
-        words = {}
-    return record, words
+        record_degradation("what_she_imagines", why, action="the page shows her ideas without their words or feelings")
+        return record, {}, {}
+    from core.affect.feelings_about import get_feelings_about
+
+    named = [*record["ideas"], *(str(t.get("idea", "")) for t in record["trials"])]
+    felt = get_feelings_about().felt_about((f"idea:{name}" for name in named), times)
+    return record, words, {name.split(":", 1)[1]: about for name, about in felt.items()}
 
 
 # ── trying an idea in the world ────────────────────────────────────────
@@ -1019,6 +1035,7 @@ def tried_once(idea_id: str, budget_s: float) -> Any:
                 imagined.borne[way] = [borne_n + int(came["borne out"]), out_n + 1]
         if not keep(imagined):
             return CameOf(got=0.0, what="the trial result could not be retained", seconds=time.monotonic() - began)
+        _in_mind(imagined, [idea_id])
     if "rank" not in came:
         return CameOf(what=str(came.get("unknown", "")), seconds=time.monotonic() - began)
     return CameOf(got=float(came["rank"]), seconds=time.monotonic() - began,

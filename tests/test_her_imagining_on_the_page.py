@@ -68,7 +68,7 @@ def test_the_words_of_a_spark_from_her_knowledge_are_read_only_where_they_may_be
     asked = []
     monkeypatch.setattr(imagining, "_times", lambda: ((1.0, 2.0),))
     monkeypatch.setattr(imagining, "_knowledge_words", lambda keys, times: asked.append((sorted(keys), times)) or {})
-    record, words = imagining.for_the_page()
+    record, words, _ = imagining.for_the_page()
     assert asked == [(["n1", "n2"], ((1.0, 2.0),))] and words == {}
     assert record["times"] == 10 and record["faded"][0]["idea"] == "old"
 
@@ -87,7 +87,8 @@ def test_the_words_of_her_knowledge_are_the_owners_to_read_on_the_health_route()
     page = show.imagining(RECORD, {"n1": "tidal pool"})
     payload = {"panels": {"imagining": page}}
     public = _runtime_revision_response_projection(payload, include_diagnostics=False)["panels"]["imagining"]
-    assert all(item["words"] == "" for key in ("taking_shape", "faded", "tried") for item in public[key])
+    assert all(item["words"] == "" and item.get("felt") is None
+               for key in ("taking_shape", "faded", "tried") for item in public[key])
     assert public["ways"] == page["ways"] and public["times"] == 10
     assert _runtime_revision_response_projection(payload, include_diagnostics=True) is payload
 

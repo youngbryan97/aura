@@ -1546,6 +1546,14 @@ function outOf(held, tried) {
     return tried ? `${plainCount(held)} of ${plainCount(tried)}` : 'not yet';
 }
 
+function feltAbout(felt) {
+    // What she has come to feel about an idea, from her feelings ledger; nothing where none of it may be read.
+    if (!felt || !felt.seen) return '';
+    const pull = Number(felt.pull || 0);
+    const way = pull > 0 ? 'draws her toward it' : pull < 0 ? 'draws her away from it' : 'neither draws her nor pushes her away';
+    return `; in mind ${plainTimes(felt.seen)}${felt.most ? `, felt most as ${felt.most}` : ''}; it ${way}`;
+}
+
 function drawImagining(m) {
     if (!m) return drawReading('imagining-reading', { waiting: 'Waiting for her first time imagining…' });
     const blocks = [{
@@ -1564,7 +1572,7 @@ function drawImagining(m) {
         empty: 'Nothing has stuck yet.',
         list: (m.taking_shape || []).map(i => ({
             text: sparkName(i),
-            aside: `reached ${plainTimes(i.reached)} by ${(i.ways || []).join(', ')}; holds ${plainPercent(i.holds)} where chance gives ${plainPercent(i.chance)}`
+            aside: `reached ${plainTimes(i.reached)} by ${(i.ways || []).join(', ')}; holds ${plainPercent(i.holds)} where chance gives ${plainPercent(i.chance)}${feltAbout(i.felt)}`
         }))
     });
     blocks.push({
@@ -1582,7 +1590,7 @@ function drawImagining(m) {
             text: sparkName(t),
             aside: t.rank == null
                 ? `nothing came of it${t.unknown ? `: ${t.unknown}` : ''}`
-                : `came above ${plainPercent(t.rank)} of what she holds; she foresaw it ${t.foresaw ? 'would' : 'would not'} hold, and it ${t.borne_out ? 'was' : 'was not'} borne out`
+                : `came above ${plainPercent(t.rank)} of what she holds; she foresaw it ${t.foresaw ? 'would' : 'would not'} hold, and it ${t.borne_out ? 'was' : 'was not'} borne out${feltAbout(t.felt)}`
         }))
     });
     drawReading('imagining-reading', { lead: `She has imagined ${plainTimes(m.times)}.`, blocks });

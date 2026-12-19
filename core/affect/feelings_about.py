@@ -28,8 +28,11 @@ Kept per object, as a running mean over the turns it was present in:
 
 Objects are what a turn is about: the person, on their turn; the topic under
 discussion; whatever won her attention; the thing she did and how it came out;
-and herself, on a turn with nobody else in it, when what she feels is about her
-own time.
+herself, on a turn with nobody else in it, when what she feels is about her
+own time; and whatever a part of her has brought to mind since her last turn,
+as her imagining brings the ideas it reached and a trial the idea it tried.
+What she felt about an idea goes when the idea fades from her imagining, since
+there is nothing left for it to be about.
 
     evoke     when an object comes round, her feeling moves toward what it has
               come to carry, weighted equally with what is happening now and
@@ -54,6 +57,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
 
+from core.runtime.lockdep import checked_lock
 from core.self.what_came_before import keep_across_stages
 
 __all__ = [
@@ -61,7 +65,9 @@ __all__ = [
     "WITHDRAW",
     "Profile",
     "FeelingsAbout",
+    "bring_to_mind",
     "get_feelings_about",
+    "no_longer_held",
     "objects_of",
     "reset_for_test",
 ]
@@ -122,6 +128,40 @@ class Profile:
         return self.established() * (toward - away) / total
 
 
+#: What a part of her has brought to mind since her last turn, and of each kind of object it keeps, which are still held.
+#: Both are taken up by her next turn's reading of what it is about, on that turn's own thread, so only it changes the
+#: ledger. They are kept apart from the ledger, which is kept across her restarts: what was in mind before one is not
+#: in mind after it.
+_IN_MIND: dict[str, None] = {}
+_STILL_HELD: dict[str, frozenset[str]] = {}
+_MINDING = checked_lock("affect.feelings_about.in_mind")
+
+
+def bring_to_mind(objects: Iterable[str]) -> None:
+    """What a part of her has just brought to mind ("idea:<id>"), present to her feelings on her next turn and not
+    after."""
+    with _MINDING:
+        _IN_MIND.update(dict.fromkeys(str(name) for name in objects if name))
+
+
+def no_longer_held(kind: str, still_held: Iterable[str]) -> None:
+    """Of the objects of one kind ("idea"), those still held; what she felt about the rest goes on her next turn."""
+    with _MINDING:
+        _STILL_HELD[kind] = frozenset(f"{kind}:{name}" for name in still_held)
+
+
+def _taken_from_mind(ledger: FeelingsAbout | None) -> list[str]:
+    with _MINDING:
+        brought, held = list(_IN_MIND), dict(_STILL_HELD)
+        _IN_MIND.clear()
+        _STILL_HELD.clear()
+    for kind, names in held.items():
+        if ledger is not None:
+            ledger.only_of(kind, names)
+        brought = [name for name in brought if not name.startswith(f"{kind}:") or name in names]
+    return brought
+
+
 def objects_of(state: Any, ledger: FeelingsAbout | None = None, *, person_turn: bool) -> list[str]:
     """What this turn is about.
 
@@ -153,6 +193,7 @@ def objects_of(state: Any, ledger: FeelingsAbout | None = None, *, person_turn: 
                 found.append(f"act:{words[0].lower()}")
                 found.append(f"outcome:{item.get('status')}")
             break
+    found.extend(name for name in _taken_from_mind(ledger) if name not in found)
     return found
 
 
@@ -202,6 +243,26 @@ class FeelingsAbout:
         for name in present:
             self._objects.setdefault(name, Profile()).settle(felt, at)
 
+    def only_of(self, kind: str, held: frozenset[str]) -> None:
+        """Of the objects of one kind, only those ``held`` are kept."""
+        for name in [name for name in self._objects if name.startswith(f"{kind}:") and name not in held]:
+            del self._objects[name]
+
+    def felt_about(self, names: Iterable[str], times: tuple[tuple[float, float], ...]) -> dict[str, dict[str, Any]]:
+        """For the page: how often each object was present, the feeling it carries most, and whether it draws her
+        toward it or away; only where no time not to be read lies between when it was first and last felt."""
+        from core.runtime.what_is_not_to_be_read import may_read_exchange
+
+        shown: dict[str, dict[str, Any]] = {}
+        for name in names:
+            held = self._objects.get(name)
+            if held is None or not held.seen or not may_read_exchange(held.first_at, held.last_at, times):
+                continue
+            strongest = max(held.feelings, key=lambda key: held.feelings[key], default="")
+            shown[name] = {"seen": held.seen, "pull": round(held.pull(), 4),
+                           "most": strongest if held.feelings.get(strongest, 0.0) > 0.0 else ""}
+        return shown
+
     def pull_for_text(self, text: str) -> float:
         """The strongest pull among the objects a piece of text names."""
         lowered = str(text or "").lower()
@@ -235,3 +296,6 @@ def get_feelings_about() -> FeelingsAbout:
 def reset_for_test() -> None:
     global _LEDGER
     _LEDGER = FeelingsAbout()
+    with _MINDING:
+        _IN_MIND.clear()
+        _STILL_HELD.clear()

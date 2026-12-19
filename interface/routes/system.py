@@ -1607,11 +1607,12 @@ def _runtime_revision_response_projection(
         }
     panels = result.get("panels")
     if isinstance(panels, dict) and isinstance(panels.get("imagining"), dict):
-        # The words her knowledge graph keeps may be what somebody told her, so they are the owner's to read.
+        # The words her knowledge graph keeps may be what somebody told her, and what she feels about an idea is hers,
+        # so both are the owner's to read.
         result["panels"] = {
             **panels,
             "imagining": {
-                key: [{**item, "words": ""} if isinstance(item, dict) else item for item in value]
+                key: [{**item, "words": "", "felt": None} if isinstance(item, dict) else item for item in value]
                 if key in {"taking_shape", "faded", "tried"} and isinstance(value, list) else value
                 for key, value in panels["imagining"].items()
             },

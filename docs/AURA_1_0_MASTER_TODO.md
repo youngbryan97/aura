@@ -11092,6 +11092,16 @@ needs her 27B free (her app down, or her app's own influence trials).
     restarts holds 166 things (herself, 34 topics and 131 sources of her attention), all first felt before times were
     kept, so they stay unread while one time is closed; what she comes to feel about anything new after her next start
     is read. Open: how she feels about an idea, shown on her page.
+  - 18 December, night. What she imagines is now present to her feelings, as what she attends to is
+    (core/affect/feelings_about.py). Once a time of imagining is kept, the ideas it reached are brought to mind, and a
+    trial brings the idea it tried. Her next turn counts them among what it is about, so what she feels then attaches
+    to each, and an idea comes to carry what a topic or a person does: a profile of her feelings and a pull toward it
+    or away. What she felt about an idea goes when the idea fades from her imagining, since nothing is left for it to
+    be about. Her page shows, for each idea taking shape and each one tried, how often it was in mind, the feeling it
+    carries most and which way it draws her. That is shown only where no time not to be read lies between when it
+    was first and last felt, and only to the owner (`tests/test_she_feels_about_her_ideas.py`). Not seen live. Open:
+    whether how she feels about an idea weighs her choosing to take it up, as it weighs an initiative that names
+    what it is about.
 
 ## Live session 2026-09-07: what the runtime showed
 
