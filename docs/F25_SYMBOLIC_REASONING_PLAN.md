@@ -4682,5 +4682,7 @@ possible step for every result. A second check uses the original model's
 edges to verify the time assignments. Every state reported after step zero
 needs a predecessor one step earlier, and every edge from a state reached
 before the horizon must lead to a reported state within one more step.
-This covers possible paths in the supplied model, with no claim about what
-one participant can force against another.
+The result covers possible paths in the supplied model. Adversarial
+guarantees use the strategy solver. The chat response can plot the
+cumulative counts at up to 128 checked steps while the receipt keeps every
+first arrival.

@@ -1618,10 +1618,32 @@ def _finite_time(given: Mapping[str, Any]) -> _EngineAnswer:
             return asked, "the time calculation is unresolved", (
                 "The earliest steps did not pass the transition check."
             ), {"status": "unresolved", "reason": "first_arrival_verification_failed"}
-        return asked, f"{result['reachable_states']} possible destinations", (
+        description = (
             f"I found the states reachable within {result['steps']} steps by checking first arrivals "
             f"in {result['frontier_rounds']} rounds. The receipt gives the earliest step for each state."
-        ), result
+        )
+        from collections import Counter
+
+        arrivals = Counter(result["first_arrivals"].values())
+        if len(arrivals) > 1:
+            steps = sorted(arrivals)
+            # A point is an exact count at a visited horizon. Large graphs
+            # retain every arrival in the receipt and show up to 128 steps.
+            shown = {steps[index * (len(steps) - 1) // 127] for index in range(128)}
+            points: list[list[int]] = []
+            count = 0
+            for step in steps:
+                count += arrivals[step]
+                if step in shown:
+                    points.append([step, count])
+            plot = {
+                "title": "Reachable states by step", "basis": "computed", "interactive": True,
+                "caption": "Each point gives the exact number of states reachable by that step in the supplied model.",
+                "axes": ["Step", "Distinct reachable states"],
+                "series": [{"label": "Possible destinations", "mode": "points", "points": points}],
+            }
+            description += f"\n\n```aura-plot\n{json.dumps(plot, separators=(',', ':'))}\n```"
+        return asked, f"{result['reachable_states']} possible destinations", description, result
     return asked, f"{result['reachable_states']} possible destinations", (
         f"I computed the states reachable after exactly {result['steps']} steps by composing the transition relation "
         f"in {result['squared_relations']} rounds of squaring over {result['relation_states']} states "

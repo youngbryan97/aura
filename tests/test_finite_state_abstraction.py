@@ -2267,6 +2267,9 @@ async def test_native_time_keeps_all_branches_and_respects_exact_vs_cumulative_h
     request = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite time", "inputs": within.model_dump(mode="json")})
     answer = await work_out_native_problem(request, within_s=5)
     assert answer is not None and answer.complete and answer.receipt["worker_evidence"] == cumulative
+    plot = json.loads(answer.text.split("```aura-plot\n", 1)[1].split("\n```", 1)[0])
+    assert plot["basis"] == "computed" and plot["interactive"] is True
+    assert plot["series"][0]["points"] == [[0, 1], [1, 3]]
 
 
 def test_cumulative_horizon_visits_each_state_once_even_when_walks_multiply():
