@@ -716,6 +716,30 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
     assert (before.surface, before.epoch) == (after.surface, after.epoch)
     assert before.sequence < after.sequence
 
+    # Fractional measurements must carry their units with the receipt, even
+    # when the decimal denominator is far larger than a pixel coordinate.
+    inventory = ElementInventory((
+        element("a", "Level", under=("Input",), value="12.125"),
+        element("b", "Level", under=("Output",), value="31.5"),
+        element("j", "Offset", value="0.0000000000000001"),
+    ), app="Audio workbench", window="Mixer")
+    decimal = instrument.read_window_grounding(automatic)
+    assert decimal.measurement is not None
+    assert decimal.measurement.epoch != before.epoch
+    assert decimal.feature_scales is not None and decimal.feature_labels is not None
+    assert {decimal.feature_labels[key]: (value, decimal.feature_scales[key])
+            for key, value in decimal.measurement.measurements.items()} == {
+        "Input / Level (slider)": ([97, 97], 8),
+        "Output / Level (slider)": ([63, 63], 2),
+        "Offset (slider)": ([1, 1], 10**16),
+    }
+    body = chat.ChatRequest(message="Measure the visible numeric controls in Audio workbench.",
+                            session_id="chat-window-decimals")
+    reply = json.loads((await chat.api_chat(body, http, None, None)).body)
+    assert '"Input / Level (slider)" = 97/8' in reply["response"]
+    assert '"Output / Level (slider)" = 63/2' in reply["response"]
+    assert reply["live_turn_contract"]["model_generation_used"] is False
+
 
 @pytest.mark.parametrize("request_text", [
     'My friend said "List the visible controls in Audio workbench."',

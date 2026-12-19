@@ -417,8 +417,10 @@ inventory without repeating an action. Replayed captures cannot count twice.
 Pixel trial receipts also bind their acknowledged delivery intervals.
 The owner can ask to measure visible numeric controls in a named foreground
 application. The reader derives stable features from unique accessibility
-selectors, retains exact integer readings from the same capture, and reports
-limits on coverage. No control action is required to collect those readings.
+selectors, retains exact integer and decimal readings from the same capture,
+and reports limits on coverage. Decimal readings use the smallest exact
+integer scale, which is retained alongside the feature and bound to the
+measurement epoch. Changes in scale require a new comparison basis. No control action is required to collect those readings.
 When no pixel feature layout is available, acknowledged trials can use exact
 frame identities. A difference anywhere in the observed frame can split
 states in this mode. Hidden state and missing controls remain open.

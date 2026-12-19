@@ -53,7 +53,7 @@ class WindowMeasurement:
     name: _Label
     property: Literal["value", "visible", "width", "height", _Position] = "value"
     under: Annotated[tuple[_Label, ...], Field(max_length=8)] = ()
-    scale: Annotated[int, Field(ge=1, le=10**9)] | None = None
+    scale: Annotated[int, Field(ge=1, le=10**16)] | None = None
     relative_to: WindowControlSelector | None = None
     normalize_by_reference: bool = False
 
@@ -118,6 +118,7 @@ class WindowGrounding:
     next_axis: str | None = None
     discovery: WindowControls | None = None
     feature_labels: dict[str, str] | None = None
+    feature_scales: dict[str, int] | None = None
 
 
 def _unique_control(
@@ -291,17 +292,26 @@ def _read_discovered_values(
             continue
         selector = control.selector
         identity = canonical_request_hash(asdict(selector))
-        features[identity] = WindowMeasurement(role=selector.role, name=selector.name, under=selector.under)
+        element = _unique_control(inventory.elements, selector)
+        if element is None or not _DECIMAL.fullmatch(element.value.strip()):
+            continue
+        # The denominator of a decimal gives an exact integer coordinate
+        # with the smallest possible scale. The scale is included in the
+        # measurement epoch, so a later reading cannot silently change units.
+        denominator = Fraction(element.value.strip()).denominator
+        features[identity] = WindowMeasurement(role=selector.role, name=selector.name, under=selector.under,
+                                               scale=denominator if denominator > 1 else None)
         labels[identity] = " / ".join((*selector.under, selector.name)) + f" ({selector.role})"
     selected = dict(sorted(features.items())[:16])
     if not selected:
         return WindowGrounding("no_measurement", "The window supplied no uniquely identifiable numeric controls.")
     measurement = measure_window(inventory, selected, sequence=time.monotonic_ns(), window_scope=window_scope)
     if measurement is None:
-        return WindowGrounding("no_measurement", "The discovered controls supplied no exact integer reading.")
+        return WindowGrounding("no_measurement", "The discovered controls supplied no exact reading within the supported bounds.")
     unread = len(features) - len(measurement.measurements)
-    reason = f"{unread} discovered numeric controls were outside the measurement limit or lacked an exact integer reading." if unread else ""
+    reason = f"{unread} discovered numeric controls were outside the measurement limit or lacked an exact reading within the supported bounds." if unread else ""
     if discovery.omitted_controls or discovery.unresolved_controls:
         reason += (" " if reason else "") + "Some window controls were outside the report or could not be identified uniquely."
     return WindowGrounding("discovered_values", reason, measurement=measurement,
-                           feature_labels={identity: labels[identity] for identity in measurement.measurements})
+                           feature_labels={identity: labels[identity] for identity in measurement.measurements},
+                           feature_scales={identity: selected[identity].scale or 1 for identity in measurement.measurements})

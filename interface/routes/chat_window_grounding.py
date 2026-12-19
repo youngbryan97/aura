@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from fractions import Fraction
 
 from fastapi.responses import JSONResponse
 
@@ -80,9 +81,10 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
     text = result.reason
     if result.measurement is not None:
         labels = result.feature_labels or {}
+        scales = result.feature_scales or {}
         values = ", ".join(
-            f"{json.dumps(labels.get(axis, axis))} = {lo}" if lo == hi
-            else f"{json.dumps(labels.get(axis, axis))} between {lo} and {hi}"
+            f"{json.dumps(labels.get(axis, axis))} = {Fraction(lo, scales.get(axis, 1))}" if lo == hi
+            else f"{json.dumps(labels.get(axis, axis))} between {Fraction(lo, scales.get(axis, 1))} and {Fraction(hi, scales.get(axis, 1))}"
             for axis, (lo, hi) in sorted(result.measurement.measurements.items())
         )
         text = f"I measured {values} in the nominated window."
@@ -118,6 +120,7 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
         "capture": result.measurement.model_dump(mode="json") if result.measurement else None,
         "anchor": result.anchor, "candidates": result.candidates, "next_axis": result.next_axis,
         **({"feature_labels": result.feature_labels} if result.feature_labels else {}),
+        **({"feature_scales": result.feature_scales} if result.feature_scales else {}),
         **({"discovery": {
             "capture_sha256": discovery.capture_sha256, "controls": len(discovery.controls),
             "unresolved_controls": discovery.unresolved_controls, "omitted_controls": discovery.omitted_controls,
