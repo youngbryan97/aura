@@ -1079,3 +1079,37 @@ def test_a_completed_later_turn_does_not_mask_ongoing_overlapping_speech():
     assert held.quiet(4.0) == 0.0
     assert held.moment(4.0) == 0.0
     assert held.quiet(7.0) == 1.0
+
+
+def test_social_timing_reopens_only_observed_history_of_the_same_participant_and_session(tmp_path, monkeypatch):
+    from core.conation import what_she_wants
+
+    path = tmp_path / "social-history.json"
+    first_record = WhatSheWants(path=path)
+    monkeypatch.setattr(what_she_wants, "get_what_she_wants", lambda: first_record)
+    first = Together()
+    activity = first.begin(INES, FILM, session_id="shared-watch", at=100.0)
+    ended = _talked(activity, start=100.0)
+    activity.said(HER, ended + 30, about=[HERON], until=ended + 31, unprompted=True)
+    activity.said(THEM, ended + 32, about=[HERON], until=ended + 33)
+    activity.said(HER, ended + 40, about=[FILM], until=ended + 41, unprompted=True)
+    first.end(INES, by=THEM, session_id="shared-watch", at=ended + 50)
+
+    reopened = WhatSheWants(path=path)
+    monkeypatch.setattr(what_she_wants, "get_what_she_wants", lambda: reopened)
+    new = Together()
+    same = new.begin(INES, FILM, session_id="shared-watch", at=500.0)
+    assert same.prior_silences == tuple(activity.silences)
+    assert same.remarks == 0 and same.prior_settled == same.prior_taken_up == 1
+    assert same.welcome() == pytest.approx(2 / 3)
+    assert same.moment(520.0) is not None
+    assert not same.in_common(HERON)
+    # Equal current views and interest, different retained experience.
+    without_history = With(who=INES, what=FILM, began=500.0)
+    assert worth_saying_now(same, 520.0, interest=0.8).speak
+    assert not worth_saying_now(without_history, 520.0, interest=0.8).speak
+    for who, session in ((INES, "private-other-session"), ("person:someone-else", "shared-watch")):
+        separate = new.begin(who, FILM, session_id=session, at=500.0)
+        assert separate.welcome() == 0.5 and separate.moment(520.0) is None
+    new.end(INES, by=THEM, session_id="shared-watch", at=550.0)
+    assert reopened.shared_timing(INES, FILM, "shared-watch")["settled"] == 1

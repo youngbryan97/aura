@@ -138,6 +138,9 @@ class With:
     #: The words of the last screen reading the with saw, to measure change by.
     _screen_words: set[str] | None = None
     session_id: str = ""
+    prior_silences: tuple[float, ...] = ()
+    prior_settled: int = 0
+    prior_taken_up: int = 0
 
     @property
     def open(self) -> bool:
@@ -207,7 +210,7 @@ class With:
             return
         named = bool(set(turn.about) & set(waiting.about))
         ended = waiting.until if waiting.until is not None else waiting.at
-        usual = _share_below(self.silences, turn.at - ended)
+        usual = _share_below((*self.prior_silences, *self.silences)[-_WINDOW:], turn.at - ended)
         # Taken up when they name what she raised, or answer sooner than half
         # of the silences this pair leaves. With no silence yet to compare
         # with, answering at all is taking it up.
@@ -260,9 +263,9 @@ class With:
         """
         if self.speaking(now) in (HER, THEM):
             return 0.0
-        if self.invited and not self.silences:
+        if self.invited and not self.silences and not self.prior_silences:
             return 1.0  # asked to talk as it goes, and no pause of theirs to break
-        return _share_below(self.silences, self.quiet(now))
+        return _share_below((*self.prior_silences, *self.silences)[-_WINDOW:], self.quiet(now))
 
     def welcome(self) -> float:
         """How likely a remark of hers is to be taken up, from how her remarks have been.
@@ -271,7 +274,7 @@ class With:
         nothing (Laplace 1814).
         """
         settled = self.remarks - self.went_by - (1 if self._waiting is not None else 0)
-        return (self.taken_up + self.invited + 1) / (settled + self.invited + 2)
+        return (self.prior_taken_up + self.taken_up + self.invited + 1) / (self.prior_settled + settled + self.invited + 2)
 
     # ── common ground ─────────────────────────────────────────────────
 
@@ -363,7 +366,14 @@ class Together:
         at = time.time() if at is None else at
         session_id = current_conversation_session() if session_id is None else session_id
         key = session_id, who
+        # Ambient perception repeatedly asks for an existing activity.
+        # Its current clock does not require another history lookup.
+        with self._lock:
+            held = self._withs.get(key)
+            if held is not None and held.open and held.what == what:
+                return held
         left = None
+        timing = _prior_timing(who, what, session_id) if session_id else {}
         with self._lock:
             held = self._withs.get(key)
             if held is not None and held.open:
@@ -374,6 +384,8 @@ class Together:
                 left = held
             new = self._withs[key] = With(
                 who=who, what=what, proposed_by=proposed_by, began=at, session_id=session_id,
+                prior_silences=timing.get("silences", ()), prior_settled=timing.get("settled", 0),
+                prior_taken_up=timing.get("taken_up", 0),
             )
         if left is not None:
             # A with she left for another goes on her record as one ended does; it went nowhere before.
@@ -413,6 +425,16 @@ class Together:
             }
 
 
+def _prior_timing(who: str, what: str, session_id: str) -> dict[str, Any]:
+    try:
+        from core.conation.what_she_wants import get_what_she_wants
+
+        return get_what_she_wants().shared_timing(who, what, session_id)
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        record_degradation("together", exc, severity="info", action="began the activity with its current observations")
+        return {}
+
+
 def _on_her_record(held: With) -> None:
     """A with that ended goes on her record: what it was, and her remarks in it.
 
@@ -427,7 +449,9 @@ def _on_her_record(held: With) -> None:
             "who": held.who, "what": held.what, "proposed_by": held.proposed_by,
             "began": held.began, "ended": held.ended, "left_by": held.left_by,
             "remarks": held.remarks, "taken_up": held.taken_up, "went_by": held.went_by,
-            "invited": held.invited,
+            "invited": held.invited, "session_id": held.session_id,
+            "silences": list(held.silences),
+            "settled_remarks": held.remarks - held.went_by - int(held._waiting is not None),
         })
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("together", exc, severity="warning", action="a with that ended was not put on her record")

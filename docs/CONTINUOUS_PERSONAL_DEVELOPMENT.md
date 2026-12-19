@@ -206,3 +206,16 @@ uses the surprise measured from its own observation. Concept formation
 skips the cycle when that observation yields no measurement.
 [Runtime controls](../tests/test_unified_world_model.py)
 [Observation controls](../tests/test_world_model_sees_the_cycle.py)
+
+
+A completed shared activity now carries its directly measured pauses and
+settled remark feedback into the retained interest record. The [social
+control](../tests/test_being_with_somebody_is_not_doing_a_task_for_them.py)
+reopens that record for the same participant, activity and conversation.
+The recovered evidence changes the ordinary numeric decision about when
+to speak, with the current conditions and interest held constant. A new
+audience receives no prior timing estimate from that record. Unanswered
+remarks, invitations and previously imported samples do not become new
+observations. This supplies isolated evidence of experience-dependent
+social judgment and separation of audiences. Signed audio and longer
+developmental observations remain open.

@@ -640,6 +640,26 @@ class WhatSheWants(_WantReadouts):
             del self._withs[:-_WINDOW]
         _save(self)
 
+    def shared_timing(self, who: str, what: str, session_id: str) -> dict[str, Any]:
+        """Read prior observed pauses and settled remarks in the same conversation."""
+        if not who or not what or not session_id:
+            return {}
+        with self._lock:
+            rows = [row for row in self._withs if (row.get("who"), row.get("what"), row.get("session_id"))
+                    == (who, what, session_id)]
+            silences = []
+            settled = taken_up = 0
+            for row in rows:
+                count, accepted = row.get("settled_remarks"), row.get("taken_up")
+                if type(count) is int and type(accepted) is int and 0 <= accepted <= count:
+                    settled += count
+                    taken_up += accepted
+                pauses = row.get("silences")
+                if isinstance(pauses, list):
+                    silences.extend(pause for pause in pauses[-_WINDOW:] if type(pause) in (int, float)
+                                    and 0 <= pause < math.inf)
+            return {"silences": tuple(silences[-_WINDOW:]), "settled": settled, "taken_up": taken_up}
+
     def went(self, key: str, way: str, *, label: str = "", where: str = "") -> None:
         """She went to a thing herself, this way. Credited when the turn is read.
 
