@@ -20156,6 +20156,7 @@ async def test_reply_coverage_uses_checked_clause_only_in_its_own_request():
     from core.conversation.response_reliability import assess_user_facing_reply
     from core.conversation.supporting_evidence import (
         checked_question_parts,
+        questions_remaining_after_checked_clauses,
         source_findings_for_delivery,
     )
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
@@ -20178,6 +20179,14 @@ async def test_reply_coverage_uses_checked_clause_only_in_its_own_request():
         assert reason not in assess_user_facing_reply(request, packaging).reasons
         shape = analyze_prompt_shape(request)
         checked = checked_question_parts(request, shape.question_segments)
+        assert questions_remaining_after_checked_clauses(request) == shape.question_segments[-1]
+        from interface.routes.chat import _run_cognitive_engine_chat_turn_bind_user_surface_prompt
+
+        context = {}
+        _run_cognitive_engine_chat_turn_bind_user_surface_prompt(
+            False, False, context, False, False, "", True, request,
+        )
+        assert context["max_tokens"] == context["num_predict"] == 896
         assert not _unanswered_user_surface_obligations(packaging, shape, checked_parts=checked)
         remaining, = _unanswered_user_surface_obligations("", shape, checked_parts=checked)
         assert remaining.segment_index == 1
@@ -20206,6 +20215,9 @@ async def test_reply_coverage_uses_checked_clause_only_in_its_own_request():
         assert reason in assess_user_facing_reply(request, delivered.removesuffix(packaging)).reasons
         changed = request.replace("four rolls", "five rolls")
         assert reason in assess_user_facing_reply(changed, packaging).reasons
+        formatted = request + " Give the advice in six numbered steps."
+        await record_computational_support(formatted)
+        assert not questions_remaining_after_checked_clauses(formatted)
 
 @pytest.mark.asyncio
 async def test_mixed_inventory_draft_does_not_retry_an_already_checked_question(monkeypatch):

@@ -468,6 +468,31 @@ def checked_question_parts(request: str, parts: tuple[str, ...]) -> frozenset[st
     )
 
 
+def questions_remaining_after_checked_clauses(request: str) -> str:
+    """Use a smaller reply surface only when the receipt accounts for every removed sentence."""
+    from core.runtime.structured_input import analyze_prompt_shape, literal_sentence_segments
+
+    if question := question_after_bound_sources(request):
+        return question
+    digest = sha256(request.encode()).hexdigest()
+    observations = tuple(item for item in checked_specialist_observations() if item["request_sha256"] == digest)
+    findings = _checked_clause_findings(request, observations)
+    if not findings:
+        return ""
+    parts = analyze_prompt_shape(request).question_segments
+    checked = checked_question_parts(request, parts)
+    if not checked or len(checked) == len(parts) or any(not part.endswith("?") for part in parts):
+        return ""
+    covered = {sha256(part.rstrip(" .!?").encode()).hexdigest() for part in parts}
+    for item in findings:
+        if item["source_sha256"] in covered:
+            covered.update(item.get("premises_sha256", ()))
+    if any(sha256(sentence.rstrip(" .!?").encode()).hexdigest() not in covered
+           for sentence in literal_sentence_segments(request)):
+        return ""
+    return "\n".join(part for part in parts if part not in checked)
+
+
 _REMAINDER_QUESTION_HEADING = re.compile(
     r"^[ \t]*(?:#{1,6}[ \t]+|\*\*)Can (?:you|we|I) be (?:sure|certain) "
     r"(?:that )?at (?P<edge>least|most) (?P<value>\d{1,16}(?:\.\d{1,8})?) "

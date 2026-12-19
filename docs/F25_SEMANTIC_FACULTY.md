@@ -337,10 +337,14 @@ unique accessibility controls without taking actions. A
 [signed-app trial](evidence/F25_SIGNED_WINDOW_GROUNDING_2026-12-17.json)
 read the nominated slider, retained ambiguity for overlapping anchors, and
 withheld capture when another application was requested. It leaves duplicate
-labels, stale windows, and OCR-only matches unresolved. These adapters need
-declared measurement features and anchors. The camera and audio paths do
-not yet acquire those automatically. A grounded request can check an
-adversarial outcome directly over the verified reachable graph. The check
+labels, stale windows, and OCR-only matches unresolved. The foreground
+reader can discover visible control selectors and measure them before
+state definitions exist. The trace worker can derive state identities
+from complete exact coordinates, including measurements from acknowledged
+pixel trials. Unread control inventories and terminal values stay
+unestablished. The pixel, camera and audio paths still need a way to
+identify which features to measure in an unfamiliar environment. A grounded
+request can check an adversarial outcome over the verified reachable graph. The check
 waits for a missing opposing response and retains a refutation if a
 recorded opposing choice defeats the claim. A [signed-app trial](evidence/F25_SIGNED_GROUNDED_ADVERSARY_2026-12-17.json)
 checked the refutation and kept separate versions open when a response or

@@ -2180,7 +2180,7 @@ async def _run_cognitive_engine_chat_turn_discourse_repair_contract(conversation
 
 def _run_cognitive_engine_chat_turn_bind_user_surface_prompt(bounded_planning_contract, capability_inventory_contract, context, memory_state_contract, memory_state_contract_covers_turn, principal_id, require_engine, visible):
     from core.conversation.supporting_evidence import (
-        question_after_bound_sources,
+        questions_remaining_after_checked_clauses,
         remaining_composition_budget,
     )
     from core.conversation.user_surface_contract import bind_user_surface_prompt
@@ -2203,7 +2203,7 @@ def _run_cognitive_engine_chat_turn_bind_user_surface_prompt(bounded_planning_co
         # cancelled an otherwise healthy model and repeated the same oversized
         # attempt.  Depth may change the work performed, but it may not silently
         # discard the foreground completion envelope.
-        remaining_question = question_after_bound_sources(visible)
+        remaining_question = questions_remaining_after_checked_clauses(visible)
         remaining_surface = remaining_question or visible
         live_reply_token_budget = _desktop_live_reply_token_budget(
             remaining_surface,
