@@ -99,9 +99,14 @@ def select_impacted_tests(target_file: str, repo_root: Path) -> list[Path]:
 
 
 async def _clone_repo(repo_root: Path, clone_dir: Path) -> bool:
-    """Copy-on-write clone of the repo (APFS `cp -c`; plain copy fallback)."""
+    """Copy-on-write clone of the repo (APFS `cp -c`; plain copy fallback).
+
+    The clone and the tests run in it take a governed scope of their own, as the other shadow steps of a repair do.
+    LIVE 16 December 2026 three tries at a repair of hers were aborted here, the copy refused and no patch judged.
+    """
     import asyncio
 
+    from core.governance_context import local_internal_governed_scope
     from core.runtime.subprocess_gateway import get_subprocess_gateway
 
     await asyncio.to_thread(clone_dir.mkdir, parents=True, exist_ok=True)
@@ -112,13 +117,18 @@ async def _clone_repo(repo_root: Path, clone_dir: Path) -> bool:
         ]
     )
     for flags in (["-Rc"], ["-R"]):  # clonefile first, plain copy fallback
-        result = await get_subprocess_gateway().run_async(
-            ["cp", *flags, *[str(entry) for entry in entries], str(clone_dir)],
-            capture_output=True,
-            timeout=120,
-            source="core.self_modification.behavioral_gate.clone",
-            accelerator_capability="none",
-        )
+        with local_internal_governed_scope(
+            "core.self_modification.behavioral_gate.clone",
+            domain="self_modification",
+            constraints={"shadow_only": True, "accelerator_capability": "none"},
+        ):
+            result = await get_subprocess_gateway().run_async(
+                ["cp", *flags, *[str(entry) for entry in entries], str(clone_dir)],
+                capture_output=True,
+                timeout=120,
+                source="core.self_modification.behavioral_gate.clone",
+                accelerator_capability="none",
+            )
         if result.returncode == 0:
             return True
     return False
@@ -139,6 +149,7 @@ async def run_behavioral_gate(
     """
     import asyncio
 
+    from core.governance_context import local_internal_governed_scope
     from core.runtime.subprocess_gateway import get_subprocess_gateway
 
     started = time.monotonic()
@@ -174,18 +185,23 @@ async def run_behavioral_gate(
         )
 
         rel_tests = [str(t.relative_to(repo_root)) for t in impacted]
-        result = await get_subprocess_gateway().run_async(
-            [
-                sys.executable, "-m", "pytest", "-q",
-                "-p", "no:cacheprovider",
-                *rel_tests,
-            ],
-            capture_output=True,
-            timeout=timeout_s,
-            cwd=clone_dir,
-            source="core.self_modification.behavioral_gate.pytest",
-            accelerator_capability="none",
-        )
+        with local_internal_governed_scope(
+            "core.self_modification.behavioral_gate.pytest",
+            domain="self_modification",
+            constraints={"target": target_file, "shadow_only": True, "accelerator_capability": "none"},
+        ):
+            result = await get_subprocess_gateway().run_async(
+                [
+                    sys.executable, "-m", "pytest", "-q",
+                    "-p", "no:cacheprovider",
+                    *rel_tests,
+                ],
+                capture_output=True,
+                timeout=timeout_s,
+                cwd=clone_dir,
+                source="core.self_modification.behavioral_gate.pytest",
+                accelerator_capability="none",
+            )
         tail = str(result.stdout or "")[-1500:] + str(result.stderr or "")[-500:]
         passed = result.returncode == 0
         if passed:

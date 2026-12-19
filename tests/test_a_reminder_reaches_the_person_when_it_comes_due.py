@@ -173,11 +173,11 @@ def test_the_grant_is_built_in_for_that_origin_and_that_tool_alone():
 
 
 def test_setting_a_reminder_starts_what_delivers_it(monkeypatch):
-    from core.skills.reminder import ReminderSkill
+    from tests.test_reminders_exist_after_she_says_so import _run_bound_reminder
 
     started: list[bool] = []
     monkeypatch.setattr(delivered, "ensure_reminders_are_delivered", lambda: started.append(True) or True)
-    result = asyncio.run(ReminderSkill().execute({"objective": "remind me in 20 minutes to stretch my back"}, {}))
+    result = _run_bound_reminder({"action": "remind", "delay": 1200.0, "message": "stretch my back"})
     assert result["ok"] is True and started == [True]
 
 

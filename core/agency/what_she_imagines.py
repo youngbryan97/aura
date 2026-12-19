@@ -660,13 +660,17 @@ def load() -> Imagined:
 
 
 def keep(imagined: Imagined) -> bool:
+    """Keep what she has imagined. LIVE 17 and 18 December 2026 nothing she imagined was kept, 57 times: written outside
+    a governed scope, it was refused where she runs and let through in a test."""
+    from core.governance_context import local_internal_governed_scope
     from core.runtime.file_write_gateway import get_file_write_gateway
 
     payload = {"ways": imagined.ways, "ideas": imagined.ideas, "times": imagined.times, "trials": imagined.trials,
                "borne": imagined.borne, "starts": imagined.starts, "faded": imagined.faded}
     try:
-        get_file_write_gateway().write_json(_record_path(), payload, schema_name=SCHEMA, schema_version=1,
-                                            require_sync=True, source="what_she_imagines")
+        with local_internal_governed_scope("what_she_imagines.keep", domain="file_write"):
+            get_file_write_gateway().write_json(_record_path(), payload, schema_name=SCHEMA, schema_version=1,
+                                                require_sync=True, source="what_she_imagines")
     except (OSError, RuntimeError, TypeError, ValueError) as why:
         record_degradation("what_she_imagines", why, severity="warning", action="what she imagined was not kept")
         return False

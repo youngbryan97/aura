@@ -84,6 +84,13 @@ def _bench(tmp_path, _monkeypatch):
     return bench.keep() is not False and path.is_file()
 
 
+def _ideas(tmp_path, monkeypatch):
+    from core.agency import what_she_imagines as imagining
+
+    monkeypatch.setattr(imagining, "_record_path", lambda: tmp_path / "ideas.json")
+    return imagining.keep(imagining.Imagined(times=3)) and imagining.load().times == 3
+
+
 def test_concurrent_workbench_keeps_leave_the_newer_outcome_on_disk(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor, TimeoutError
     from threading import Event
@@ -128,9 +135,23 @@ def test_concurrent_workbench_keeps_leave_the_newer_outcome_on_disk(tmp_path, mo
     assert not bench.keep()
 
 
-@pytest.mark.parametrize("keeps", [_projects, _places, _acts, _requests, _bench], ids=lambda one: one.__name__.strip("_"))
+@pytest.mark.parametrize("keeps", [_projects, _places, _acts, _requests, _bench, _ideas], ids=lambda one: one.__name__.strip("_"))
 def test_it_is_kept_where_she_runs_and_read_back(where_she_runs, monkeypatch, tmp_path, keeps):
     assert keeps(tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize("body,passes", [("return a + b", True), ("return a - b", False)])
+def test_a_patch_of_hers_is_judged_where_she_runs(where_she_runs, tmp_path, body, passes):
+    """The gate's copy of her code was refused where she runs, so no patch that reached it was judged either way."""
+    from core.self_modification.behavioral_gate import run_behavioral_gate
+
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "sums.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    (tmp_path / "tests" / "test_sums.py").write_text(
+        "from sums import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n", encoding="utf-8")
+    (tmp_path / "conftest.py").write_text("", encoding="utf-8")
+    verdict = asyncio.run(run_behavioral_gate("sums.py", f"def add(a, b):\n    {body}\n", repo_root=tmp_path))
+    assert verdict.covered and verdict.passed is passes, verdict.detail
 
 
 def test_she_can_set_out_on_what_she_measured_where_she_runs(where_she_runs, monkeypatch, tmp_path):

@@ -8266,6 +8266,13 @@ needs her 27B free (her app down, or her app's own influence trials).
     and the attribute pydantic could not find is there when the config is whole. Of the seven, two were mended after
     they were heard: the closed worker (e592f35ce) and the unreadable state file (daf4ac3f4). Open: a test that carries
     what the function read beyond its arguments.
+  - 18 December. On 16 December, between 14:12 and 14:38, three tries at a repair of hers reached the last check, her
+    real tests run in a copy of her code, and each was aborted there. Making the copy was refused, because the check
+    started it outside a governed scope, which is refused where she runs and let through in a test. No patch that
+    reached that check live could be judged either way. The copy and the tests run in it now take a scope of their own,
+    as the other shadow steps of a repair do; what the check asks of a patch is as it was. Tested under the rule she
+    runs by, a right patch passes and a wrong one is refused (`tests/test_what_she_keeps_is_kept_where_she_runs.py`).
+    Open as before, and one repair carried through that check live.
 - [ ] F16 She is her own senior engineer. Added 16 November, Bryan: "senior
   engineering level. literally as capable as you can possibly make it ... a
   time where i dont really have to physically maintain aura ... if she
@@ -10975,6 +10982,11 @@ needs her 27B free (her app down, or her app's own influence trials).
     spark from her knowledge are read through the same gate her imagining reads them by, and on the health route only
     the owner sees them. Open: how she feels about an idea, since her feelings ledger keeps no times and is not read
     while any time is not to be read; and the panel has not been seen live.
+  - 18 December. Run live, none of it was kept. Between 02:35 on 17 December and 17:38 on 18 December she imagined 57
+    times from what she holds, and each time the record was refused: it was written outside a governed scope, which is
+    refused where she runs and let through in a test. With nothing kept there was no idea to offer her as an act. It is
+    written in a scope now, and that is tested under the rule she runs by
+    (`tests/test_what_she_keeps_is_kept_where_she_runs.py`). Open: an idea of hers tried live.
 
 ## Live session 2026-09-07: what the runtime showed
 
