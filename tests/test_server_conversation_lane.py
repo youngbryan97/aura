@@ -20031,7 +20031,9 @@ async def test_mixed_support_reads_spelled_operators_as_exact_independent_questi
 @pytest.mark.asyncio
 async def test_practical_question_binds_the_range_from_the_next_sentence():
     from core.cognition.quantity_remainders import read_inventory_remainder
-    from core.conversation.supporting_evidence import checked_specialist_observations, supporting_reply_evidence
+    from core.conversation.supporting_evidence import (
+        checked_specialist_observations, source_findings_for_delivery, supporting_reply_evidence,
+    )
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from interface.routes.chat_supporting_evidence import record_computational_support
@@ -20047,6 +20049,12 @@ async def test_practical_question_binds_the_range_from_the_next_sentence():
         receipt, = checked_specialist_observations()
         assert receipt["clause_completed_by_specialist"]
         assert "package" not in receipt["observation"]
+        explanation = "Tie the roll so it stays wound and label it with its measured length."
+        delivered, packet = source_findings_for_delivery(request, explanation)
+        assert not packet
+        assert delivered == f"{receipt['observation']}\n\n{explanation}"
+        assert source_findings_for_delivery(request, delivered) == (delivered, False)
+        assert source_findings_for_delivery(request + " Thanks.", explanation) == (explanation, False)
     assert read_inventory_remainder(request.replace("rolls of cord", "rolls of cord and three ropes")) is None
     assert read_inventory_remainder(request.replace("Each is between", "Each isn't between")) is None
     assert read_inventory_remainder(request.replace("Each is between", "Each is usually between")) is None

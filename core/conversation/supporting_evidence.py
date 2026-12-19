@@ -430,12 +430,18 @@ def the_question_after_specialist_inputs(request: str, message: str, delivered_e
 
 def source_findings_for_delivery(request: str, reply: str) -> tuple[str, bool]:
     """Keep the runtime's findings with a draft and recognize serialized effects in prose."""
+    from core.runtime.structured_input import literal_sentence_segments
+
     digest = sha256(request.encode()).hexdigest()
     observations = [item for item in checked_specialist_observations() if item["request_sha256"] == digest]
-    known = [
-        item["observation"] for item in observations
-        if item.get("producer") == "rational_arithmetic" and item.get("source_span") and reply.strip()
-    ]
+    known = []
+    if observations and reply.strip():
+        clause_hashes = {sha256(part.rstrip(" .!?").encode()).hexdigest() for part in literal_sentence_segments(request)}
+        known.extend(
+            item["observation"] for item in observations
+            if item.get("clause_completed_by_specialist") and not item.get("input_consumed_by_specialist")
+            and (item.get("source_span") or item["source_sha256"] in clause_hashes)
+        )
     if question_after_bound_sources(request):
         if _unexecuted_source_effect_packet(reply):
             return reply, True
