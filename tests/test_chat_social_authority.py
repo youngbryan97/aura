@@ -417,3 +417,36 @@ async def test_paired_chat_boundary_holds_exact_principal_for_full_concurrent_tu
 
     assert sorted(observed) == [("alice", "alice"), ("bryan", "bryan")]
     assert current_relational_principal() == ""
+
+
+@pytest.mark.asyncio
+async def test_http_humor_uses_delivered_receipt_and_the_same_session_on_reaction(tmp_path, monkeypatch):
+    from core.conversational.humor_engine import HumorEngine
+
+    authority = _authority(tmp_path)
+    engine = HumorEngine(tmp_path / "legacy-humor.json", authority=authority)
+    reset_receipt_store()
+    store = get_receipt_store(tmp_path / "receipts")
+    monkeypatch.setattr("core.runtime.receipts.get_receipt_store", lambda: store)
+    monkeypatch.setattr(_chat_delivery, "_authenticated_chat_principal", lambda _request: "bryan")
+    monkeypatch.setattr(_chat_delivery, "optional_service", lambda name: engine if name == "humor_engine" else None)
+    payload = {"response": "Just kidding. The spreadsheet wins this round.", "status": "ok"}
+    response = JSONResponse(payload)
+    record = SimpleNamespace(turn_id="humor-delivery", terminal_at=100.0, http_status=200)
+    _chat_delivery._attach_http_chat_delivery_receipt(
+        response, request=_request(), body=SimpleNamespace(session_id="a"), payload=payload, record=record,
+    )
+    try:
+        assert engine.get_status()["pending_feedback_windows"] == 0
+        await response.background()
+        assert engine.get_status()["pending_feedback_windows"] == 1
+        monkeypatch.setattr(_chat_delivery.time, "time", lambda: 101.0)
+        await _chat_delivery._observe_http_humor_reaction("bryan", "b", "lol")
+        assert engine.get_profile("bryan").scored_attempts == 0
+        await _chat_delivery._observe_http_humor_reaction("bryan", "a", "lol")
+        assert engine.get_profile("bryan").scored_attempts == 1
+        await response.background()
+        assert engine.get_status()["pending_feedback_windows"] == 0
+        assert engine.get_profile("bryan").scored_attempts == 1
+    finally:
+        reset_receipt_store()

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from core.container import ServiceContainer, ServiceLifetime
+from core.conversation.session_scope import current_conversation_session, normalize_conversation_id
 from core.runtime.errors import record_degradation
 from core.social.relational_memory import (
     RelationalMemoryAuthority,
@@ -145,6 +146,7 @@ class HumorAttempt:
     topic_category: str = "general"
     context_register: str = "casual"
     delivery_receipt_id: str = ""
+    session_digest: str = ""
     landed: bool | None = None
     reaction_digest: str = ""
     reaction_at: float | None = None
@@ -223,6 +225,7 @@ class HumorAttempt:
             topic_category=topic_category,
             context_register=_normalize_register(data.get("context_register")),
             delivery_receipt_id=receipt_id,
+            session_digest=_digest_or_empty(data.get("session_digest")),
             landed=landed,
             reaction_digest=reaction_digest,
             reaction_at=reaction_at,
@@ -344,7 +347,7 @@ class HumorProfile:
 
 @dataclass
 class BanterState:
-    """Ephemeral per-agent banter state; never a global relationship signal."""
+    """Ephemeral banter in one conversation with an exact agent."""
 
     active: bool = False
     streak: int = 0
@@ -355,6 +358,8 @@ class BanterState:
     should_land: bool = False
     max_safe_escalation: float = 0.2
     _last_volley_time: float = field(default_factory=lambda: time.time())
+    _last_delivery_at: float = 0.0
+    _last_observed_at: float = 0.0
 
     def public_copy(self) -> BanterState:
         return BanterState(**asdict(self))
@@ -393,8 +398,8 @@ class HumorEngine:
         self._now = now_fn
         self._attempts: dict[str, list[HumorAttempt]] = {}
         self._profiles: dict[str, HumorProfile] = {}
-        self._banter_states: dict[str, BanterState] = {}
-        self._pending: dict[str, PendingHumorAttempt] = {}
+        self._banter_states: dict[tuple[str, str], BanterState] = {}
+        self._pending: dict[tuple[str, str], PendingHumorAttempt] = {}
         self._lock = threading.RLock()
         migrated = self._authority.quarantine_legacy_snapshot_file(
             self._legacy_path,
@@ -410,8 +415,27 @@ class HumorEngine:
         with self._lock:
             self._attempts.pop(user_id, None)
             self._profiles.pop(user_id, None)
-            self._banter_states.pop(user_id, None)
-            self._pending.pop(user_id, None)
+            for records in (self._banter_states, self._pending):
+                for key in tuple(records):
+                    if key[0] == user_id:
+                        records.pop(key, None)
+
+    @staticmethod
+    def _scope(user_id: str, session_id: str | None = None) -> tuple[str, str]:
+        session = current_conversation_session() if session_id is None else normalize_conversation_id(session_id)
+        return user_id, hashlib.sha256(session.encode()).hexdigest()
+
+    def _state_for(self, scope: tuple[str, str]) -> BanterState:
+        state = self._banter_states.pop(scope, None)
+        if state is None:
+            profile = self._profiles.get(scope[0], HumorProfile(user_id=scope[0]))
+            state = BanterState(max_safe_escalation=profile.sarcasm_ceiling)
+        self._banter_states[scope] = state
+        keys = [key for key in self._banter_states if key[0] == scope[0]]
+        for expired in keys[:-_MAX_ATTEMPTS_PER_USER]:
+            self._banter_states.pop(expired, None)
+            self._pending.pop(expired, None)
+        return state
 
     def _load_user(self, user_id: str, *, purpose: str) -> bool:
         with self._lock:
@@ -439,7 +463,6 @@ class HumorEngine:
                     self._profiles[user_id] = profile
             self._attempts.setdefault(user_id, [])
             self._profiles.setdefault(user_id, HumorProfile(user_id=user_id))
-            self._banter_states.setdefault(user_id, BanterState())
             if payload is not None:
                 # The aggregate is a projection, never an independent truth.
                 # Rebuild it from validated, receipt-paired attempts on every load.
@@ -477,21 +500,24 @@ class HumorEngine:
         metadata: dict[str, Any] | None = None,
         delivered_at: float | None = None,
         delivery_receipt_id: str = "",
+        session_id: str | None = None,
     ) -> HumorAttempt | None:
         """Open feedback only after the caller confirms output delivery succeeded."""
         with self._lock:
-            if not self._load_user(user_id, purpose="recall"):
-                return None
-            descriptor = self._classify_delivered_humor(response_text, metadata or {})
-            if descriptor is None:
-                self._pending.pop(user_id, None)
-                return None
-            humor_type, topic, register, evidence_source = descriptor
+            scope = self._scope(user_id, session_id)
             at = float(self._now()) if delivered_at is None else float(delivered_at)
             response = str(response_text or "")
             receipt_id = _bounded_text(delivery_receipt_id, limit=200)
             if not receipt_id:
                 return None
+            descriptor = self._classify_delivered_humor(response, metadata or {})
+            if descriptor is None:
+                state = self._banter_states.get(scope)
+                if state is not None and at > state._last_delivery_at:
+                    state._last_delivery_at = at
+                    self._pending.pop(scope, None)
+                return None
+            humor_type, topic, register, evidence_source = descriptor
             return self.record_attempt(
                 user_id,
                 humor_type,
@@ -501,6 +527,7 @@ class HumorEngine:
                 delivered_at=at,
                 delivery_receipt_id=receipt_id,
                 evidence_source=evidence_source,
+                session_id=session_id,
             )
 
     def record_attempt(
@@ -514,6 +541,7 @@ class HumorEngine:
         delivered_at: float | None = None,
         delivery_receipt_id: str,
         evidence_source: str = "explicit_response_metadata",
+        session_id: str | None = None,
     ) -> HumorAttempt | None:
         receipt_id = _bounded_text(delivery_receipt_id, limit=200)
         if not receipt_id:
@@ -523,6 +551,12 @@ class HumorEngine:
                 return None
             at = float(self._now()) if delivered_at is None else float(delivered_at)
             response = str(content or "")
+            scope = self._scope(user_id, session_id)
+            attempts = self._attempts.setdefault(user_id, [])
+            previous = next((item for item in attempts if item.delivery_receipt_id == receipt_id), None)
+            if previous is not None:
+                digest = hashlib.sha256(response.encode("utf-8", errors="replace")).hexdigest()
+                return previous if previous.session_digest == scope[1] and previous.response_digest == digest else None
             attempt = HumorAttempt(
                 delivered_at=at,
                 expires_at=at + _FEEDBACK_WINDOW_SECONDS,
@@ -534,19 +568,22 @@ class HumorEngine:
                 topic_category=_topic_category(topic),
                 context_register=_normalize_register(register),
                 delivery_receipt_id=receipt_id,
+                session_digest=scope[1],
                 evidence_source=_bounded_text(
                     evidence_source,
                     limit=80,
                     default="delivered_response",
                 ),
             )
-            attempts = self._attempts.setdefault(user_id, [])
             attempts.append(attempt)
             self._attempts[user_id] = attempts[-_MAX_ATTEMPTS_PER_USER:]
-            self._pending[user_id] = PendingHumorAttempt(
-                attempt_id=attempt.id,
-                expires_at=attempt.expires_at,
-            )
+            state = self._state_for(scope)
+            if at > state._last_delivery_at and at >= state._last_observed_at:
+                state._last_delivery_at = at
+                self._pending[scope] = PendingHumorAttempt(
+                    attempt_id=attempt.id,
+                    expires_at=attempt.expires_at,
+                )
             self._persist_user(user_id)
             return attempt
 
@@ -555,15 +592,23 @@ class HumorEngine:
         user_id: str,
         user_message: str,
         timestamp: float = 0.0,
+        *,
+        session_id: str | None = None,
     ) -> bool | None:
         at = float(timestamp or self._now())
         landed, classification_confidence = self._detect_humor_landing(user_message)
         with self._lock:
-            if not self._load_user(user_id, purpose="recall"):
-                return None
-            pending = self._pending.get(user_id)
+            scope = self._scope(user_id, session_id)
+            state = self._banter_states.get(scope)
+            if state is not None:
+                if at <= state._last_observed_at:
+                    return None
+                state._last_observed_at = at
+            pending = self._pending.get(scope)
             if pending is None or at > pending.expires_at:
-                self._pending.pop(user_id, None)
+                self._pending.pop(scope, None)
+                return None
+            if not self._load_user(user_id, purpose="recall"):
                 return None
             attempt = next(
                 (
@@ -574,18 +619,18 @@ class HumorEngine:
                 None,
             )
             if attempt is None or attempt.landed is not None or attempt.reaction_at is not None:
-                self._pending.pop(user_id, None)
+                self._pending.pop(scope, None)
                 return None
             if at <= attempt.delivered_at:
                 return None
-            self._pending.pop(user_id, None)
+            self._pending.pop(scope, None)
             attempt.landed = landed
             attempt.reaction_digest = hashlib.sha256(
                 str(user_message or "").encode("utf-8", errors="replace")
             ).hexdigest()
             attempt.reaction_at = at
             attempt.classification_confidence = classification_confidence
-            state = self._banter_states.setdefault(user_id, BanterState())
+            state = self._state_for(scope)
             if landed is True:
                 state.streak += 1
                 state._last_volley_time = at
@@ -603,9 +648,16 @@ class HumorEngine:
         message = str(user_message or "").strip()
         if not message:
             return None, 0.0
-        if any(pattern.search(message) for pattern in _MISSED_PATTERNS):
+        from core.conversation.request_coverage import protected_reply_material
+
+        protected = protected_reply_material(message)
+        missed = any(not protected(match.start(), match.end())
+                     for pattern in _MISSED_PATTERNS for match in pattern.finditer(message))
+        landed = any(not protected(match.start(), match.end())
+                     for pattern in _LANDED_PATTERNS for match in pattern.finditer(message))
+        if missed:
             return False, 0.9
-        if any(pattern.search(message) for pattern in _LANDED_PATTERNS):
+        if landed:
             return True, 0.9
         return None, 0.0
 
@@ -634,7 +686,10 @@ class HumorEngine:
                     str(candidate.get("register") or "casual"),
                     "explicit_response_metadata",
                 )
-        if not _OVERT_HUMOR_RESPONSE.search(str(response_text or "")):
+        from core.conversation.request_coverage import protected_reply_material
+
+        protected = protected_reply_material(response_text)
+        if not any(not protected(match.start(), match.end()) for match in _OVERT_HUMOR_RESPONSE.finditer(response_text)):
             return None
         lowered = response_text.lower()
         humor_type = "pun" if "pun" in lowered else "observational"
@@ -643,7 +698,7 @@ class HumorEngine:
     def _recompute_profile(self, user_id: str) -> None:
         with self._lock:
             attempts = list(self._attempts.get(user_id, []))
-            state = self._banter_states.setdefault(user_id, BanterState())
+            states = [state for (agent, _), state in self._banter_states.items() if agent == user_id]
         scored = [attempt for attempt in attempts if attempt.landed is not None]
         landed_count = sum(attempt.landed is True for attempt in scored)
         missed_count = sum(attempt.landed is False for attempt in scored)
@@ -697,12 +752,13 @@ class HumorEngine:
             type_sample_counts=type_totals,
             best_topics=sorted(best_topics),
             worst_topics=sorted(worst_topics),
-            banter_streak_record=max(previous.banter_streak_record, state.streak),
+            banter_streak_record=max([previous.banter_streak_record, *(state.streak for state in states)]),
             sarcasm_ceiling=sarcasm_ceiling,
             irony_layers_max=irony_layers,
         )
-        state.max_safe_escalation = sarcasm_ceiling
         with self._lock:
+            for state in states:
+                state.max_safe_escalation = sarcasm_ceiling
             self._profiles[user_id] = profile
 
     def update_banter_state(
@@ -711,13 +767,14 @@ class HumorEngine:
         dynamics_state: Any = None,
         *,
         user_id: str = "",
+        session_id: str | None = None,
     ) -> None:
         del user_message
         if not user_id or not self._load_user(user_id, purpose="recall"):
             return
         now = float(self._now())
         with self._lock:
-            state = self._banter_states.setdefault(user_id, BanterState())
+            state = self._state_for(self._scope(user_id, session_id))
             elapsed = now - state._last_volley_time
             state.momentum = max(
                 0.0,
@@ -759,7 +816,7 @@ class HumorEngine:
                 )
             )
 
-    def get_humor_guidance(self, user_id: str) -> str:
+    def get_humor_guidance(self, user_id: str, *, session_id: str | None = None) -> str:
         if not self._load_user(user_id, purpose="prompt"):
             return ""
         if self._holds_nothing_for(user_id):
@@ -812,12 +869,12 @@ class HumorEngine:
             lines.append(
                 f"- Conservative sarcasm ceiling: {profile.sarcasm_ceiling:.2f}."
             )
-        directive = self.get_banter_directive(user_id)
+        directive = self.get_banter_directive(user_id, session_id=session_id)
         if directive:
             lines.append(f"- {directive}")
         return "\n".join(lines)
 
-    def get_banter_directive(self, user_id: str | None = None) -> str:
+    def get_banter_directive(self, user_id: str | None = None, *, session_id: str | None = None) -> str:
         if not user_id:
             return ""
         if not self._authority.allows(user_id, _SNAPSHOT_KIND, "prompt"):
@@ -825,7 +882,7 @@ class HumorEngine:
                 self._clear_user(user_id)
             return ""
         with self._lock:
-            state = self._banter_states.get(user_id)
+            state = self._banter_states.get(self._scope(user_id, session_id))
             if state is None or not state.active:
                 return ""
             if state.should_land:
@@ -845,7 +902,7 @@ class HumorEngine:
 
             entries = get_shared_ground().get_top_entries(3, agent_id=user_id)
             jokes = [entry for entry in entries if {"joke", "humor"} & set(entry.tags)]
-            selected = jokes[0] if jokes else entries[0] if entries else None
+            selected = jokes[0] if jokes else None
             return selected.reference if selected is not None else ""
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation("humor_engine.callback", exc)
@@ -853,7 +910,7 @@ class HumorEngine:
 
     def get_status(self) -> dict[str, Any]:
         with self._lock:
-            known_agents = set(self._profiles) | set(self._attempts) | set(self._banter_states)
+            known_agents = set(self._profiles) | set(self._attempts) | {key[0] for key in self._banter_states}
         for user_id in known_agents:
             if not self._authority.allows(user_id, _SNAPSHOT_KIND, "recall") or self._holds_nothing_for(user_id):
                 self._clear_user(user_id)
@@ -862,7 +919,7 @@ class HumorEngine:
                 "profiles": len(self._profiles),
                 "total_attempts": sum(len(items) for items in self._attempts.values()),
                 "pending_feedback_windows": len(self._pending),
-                "active_banter_agents": sum(state.active for state in self._banter_states.values()),
+                "active_banter_agents": len({agent for (agent, _), state in self._banter_states.items() if state.active}),
                 "canonical_owner": "relational_memory",
             }
 
@@ -870,7 +927,7 @@ class HumorEngine:
         """Nothing kept for this person (deleted, or not yet kept): a cached view of them would outlive a deletion."""
         return self._authority.load_snapshot(
             user_id, namespace=_SNAPSHOT_NAMESPACE, kind=_SNAPSHOT_KIND, purpose="recall"
-        ) is None and not self._pending.get(user_id)
+        ) is None and not any(key[0] == user_id for key in self._pending)
 
     def get_profile(self, user_id: str) -> HumorProfile | None:
         if not self._load_user(user_id, purpose="recall"):
@@ -882,14 +939,14 @@ class HumorEngine:
             profile = self._profiles.get(user_id)
             return HumorProfile.from_dict(profile.to_dict()) if profile is not None else None
 
-    def get_banter_state(self, user_id: str | None = None) -> BanterState:
+    def get_banter_state(self, user_id: str | None = None, *, session_id: str | None = None) -> BanterState:
         if not user_id:
             return BanterState()
         if not self._authority.allows(user_id, _SNAPSHOT_KIND, "recall"):
             self._clear_user(user_id)
             return BanterState()
         with self._lock:
-            return self._banter_states.get(user_id, BanterState()).public_copy()
+            return self._banter_states.get(self._scope(user_id, session_id), BanterState()).public_copy()
 
 
 def _topic_category(value: str) -> str:

@@ -356,3 +356,40 @@ def test_session_humor_overlay_is_non_durable_and_delete_invalidates_cache(tmp_p
     assert engine.get_status()["profiles"] == 0
     assert engine.get_profile("bryan") is None
     assert engine.get_humor_guidance("bryan") == ""
+
+
+def test_humor_feedback_and_active_banter_belong_to_the_actual_conversation(tmp_path):
+    from core.conversation.session_scope import conversation_session_scope
+
+    now = [100.0]
+    engine, _ = _engine(tmp_path, now)
+    with conversation_session_scope("a"):
+        first = _attempt(engine, now)
+    now[0] = 101.0
+    with conversation_session_scope("b"):
+        assert engine.record_reaction("bryan", "lol", now[0]) is None
+        second = _attempt(engine, now)
+    assert first.session_digest != second.session_digest
+    assert engine.get_status()["pending_feedback_windows"] == 2
+    assert engine.record_reaction("bryan", "lol", 102.0, session_id="a") is True
+    assert engine.get_banter_state("bryan", session_id="a").streak == 1
+    assert engine.get_banter_state("bryan", session_id="b").streak == 0
+    assert engine.record_reaction("bryan", 'He said "lol" in the recording.', 103.0, session_id="b") is None
+    assert engine.get_profile("bryan").scored_attempts == 1
+    assert engine.get_status()["pending_feedback_windows"] == 0
+
+
+def test_replayed_or_late_delivery_cannot_open_a_new_humor_feedback_window(tmp_path):
+    now = [100.0]
+    engine, _ = _engine(tmp_path, now)
+    first = _attempt(engine, now)
+    assert engine.record_reaction("bryan", "lol", 101.0) is True
+    assert _attempt(engine, now).id == first.id
+    assert engine.get_status()["pending_feedback_windows"] == 0
+    now[0] = 103.0
+    assert _attempt(engine, now) is not None
+    assert engine.observe_delivered_response(
+        "bryan", "A plain earlier reply.", delivered_at=102.0, delivery_receipt_id="earlier",
+    ) is None
+    assert engine.record_reaction("bryan", "lol", 104.0) is True
+    assert engine.get_profile("bryan").scored_attempts == 2

@@ -431,6 +431,12 @@ def _register_critique_closure_and_runtime_organs(container) -> None:
         lifetime=ServiceLifetime.SINGLETON,
         required=False,
     )
+    def create_humor_engine():
+        from core.conversational.humor_engine import HumorEngine
+
+        return HumorEngine()
+
+    container.register('humor_engine', create_humor_engine, lifetime=ServiceLifetime.SINGLETON, required=False)
     # Canonical single world-model surface — composes the four complementary facets
     # (forward dynamics, causal graph, outcome prediction, MCTS planning).
     container.register(

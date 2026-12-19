@@ -114,3 +114,13 @@ the underlying language model, a memory-enabled assistant, scripted initiative
 and human comparisons where relevant. Keep transcript content with the
 admitted audience and export aggregate timing, attribution and outcomes under
 separate consent.
+
+The ordinary HTTP conversation route now pairs humor feedback with a
+confirmed response receipt under the authenticated participant and
+conversation. A reaction in another conversation cannot settle the attempt
+or advance its banter state. A receipt replay cannot count twice. Quoted and
+fenced examples do not count as reactions, and a callback needs a retained
+entry marked as humor. The [delivery and audience controls](../tests/test_humor_authority.py)
+exercise those boundaries. This establishes bounded feedback attribution.
+Whether humor itself develops and transfers in unscripted interaction
+requires separate observation.

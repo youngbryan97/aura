@@ -716,6 +716,23 @@ def _observe_authenticated_chat_turn(
     return principal
 
 
+async def _observe_http_humor_reaction(principal: str, session_key: str, message: str) -> None:
+    """Read feedback only for the admitted person's current conversation."""
+    if not principal or not message or len(message.encode("utf-8", errors="replace")) > MAX_CHAT_MESSAGE_BYTES:
+        return
+    observed_at = time.time()
+
+    def observe() -> None:
+        humor = optional_service("humor_engine")
+        if humor is not None and hasattr(humor, "record_reaction"):
+            humor.record_reaction(principal, message, observed_at, session_id=session_key)
+
+    try:
+        await asyncio.to_thread(observe)
+    except _CHAT_RECOVERABLE_ERRORS as exc:
+        record_degradation("chat.humor_reaction", exc, action="continued without this humor observation")
+
+
 async def _record_http_chat_delivery(
     response_text: str,
     *,
@@ -763,6 +780,12 @@ async def _record_http_chat_delivery(
                 principal,
                 response_text,
                 receipt.receipt_id,
+            )
+        humor = optional_service("humor_engine")
+        if humor is not None and hasattr(humor, "observe_delivered_response"):
+            humor.observe_delivered_response(
+                principal, response_text, delivered_at=terminal_at,
+                delivery_receipt_id=receipt.receipt_id, session_id=session_key,
             )
 
     try:
@@ -1169,6 +1192,10 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
         try:
             try:
                 observed_principal = _observe_authenticated_chat_turn(request, body)
+                if observed_principal:
+                    await _observe_http_humor_reaction(
+                        observed_principal, _chat_turn_session_key(request, body), str(getattr(body, "message", "") or ""),
+                    )
                 with (
                     relational_principal_scope(observed_principal or exact_principal),
                     bind_chat_delivery_progress(journal, admission),
