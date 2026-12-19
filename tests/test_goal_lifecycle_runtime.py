@@ -301,6 +301,47 @@ async def test_goal_engine_reconciles_stale_task_engine_plan_records(tmp_path, m
     assert "interrupted" in str(matching[0]["summary"]).lower()
 
 
+@pytest.mark.parametrize("plan_status", ["running", "succeeded"])
+def test_stale_plan_reconciliation_preserves_a_newer_plan_update(tmp_path, monkeypatch, plan_status):
+    db_path = str(tmp_path / "goal_lifecycle.db")
+    engine = GoalEngine(db_path=db_path)
+    clock = 1000.0
+    monkeypatch.setattr(engine, "_now", lambda: clock)
+    steps = [SimpleNamespace(tool="observe_records"), SimpleNamespace(tool="verify_records")]
+    plan = SimpleNamespace(
+        plan_id="plan-recovered", goal="Check the retained measurements",
+        steps=steps, succeeded_steps=[], status="running", context={"source": "task_engine"},
+    )
+    initial = engine.sync_task_plan(plan)
+    clock += 120.0
+    monkeypatch.setattr(engine, "_active_task_engine_plan_ids", set)
+    fetch = engine._fetch_records
+    fetched = False
+    done = 2 if plan_status == "succeeded" else 1
+
+    def fetch_before_plan_update(*args, **kwargs):
+        nonlocal fetched, clock
+        records = fetch(*args, **kwargs)
+        if not fetched:
+            fetched = True
+            clock += 1.0
+            plan.status, plan.succeeded_steps = plan_status, steps[:done]
+            plan.final_result = "Recorded the newly checked measurements."
+            engine.sync_task_plan(plan)
+        return records
+
+    monkeypatch.setattr(engine, "_fetch_records", fetch_before_plan_update)
+    engine.build_snapshot(limit=20, include_external=False)
+    assert fetched
+
+    saved = GoalEngine(db_path=db_path).get_goal(initial["id"])
+    assert saved is not None
+    assert saved["status"] == ("completed" if plan_status == "succeeded" else "in_progress")
+    assert saved["steps_done"] == done and saved["progress"] == done / len(steps)
+    assert saved["summary"] == "Recorded the newly checked measurements."
+    assert not saved["metadata"].get("reconciled_stale_plan")
+
+
 @pytest.mark.asyncio
 async def test_goal_engine_state_sync_prefers_actionable_goals(service_container, tmp_path):
     state = AuraState()

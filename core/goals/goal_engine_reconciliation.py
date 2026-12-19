@@ -128,7 +128,7 @@ class _GoalReconciliationMixin:
                 }
             )
             repaired = GoalRecord(**repaired_payload)
-            self._write_record(repaired)
+            self._write_record(repaired, expected_revision=record.updated_at)
 
     def _what_holds_her_goals(self) -> Holding:
         """What each part of her that can hold a goal holds now; None for a part that is not there to ask."""
