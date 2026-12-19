@@ -180,6 +180,8 @@ async def test_scoped_followup_keeps_its_exchange_before_publishing_and_survives
         retained = store.get_session_history(desk.session_id)[-1]
         assert retained["cid"] == f"e1:after:{remark}"
         assert retained["content"] == event["message"] == finished
+        if not events:
+            assert retained["metadata"]["remark_at"] == event["metadata"]["timestamp"]
         event_bridge._complete_spoken_tail(event)
         assert not event_bridge._suppress_internal_leak(event)
         assert not event_bridge._take_out_false_denials(event)

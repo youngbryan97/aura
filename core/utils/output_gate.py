@@ -734,13 +734,15 @@ class AutonomousOutputGate:
         content = prepare_desk_remark(content)
         if not content:
             return None
-        if not await she_said_unasked(content, origin=origin, remark_id=remark_id):
+        at = time.time()
+        if not await she_said_unasked(content, origin=origin, remark_id=remark_id, at=at):
             return None
         if not desk_remark_is_current(exchange_id):
             return None
         try:
             get_event_bus().publish_threadsafe("aura_message", {
-                "type": "aura_message", "message": content, "origin": origin, "metadata": metadata,
+                "type": "aura_message", "message": content, "origin": origin,
+                "metadata": {**metadata, "timestamp": at},
             })
         except (AttributeError, RuntimeError) as exc:
             record_degradation("output_gate.primary_delivery", exc, action="kept the follow-up in its exchange")

@@ -90,12 +90,12 @@ def desk_remark_is_current(exchange_id: str, *, work_subject_id: str = "") -> bo
     return not foreground_activity_reason()
 
 
-async def she_said_unasked(words: str, *, origin: str, remark_id: str = "") -> bool:
+async def she_said_unasked(words: str, *, origin: str, remark_id: str = "", at: float | None = None) -> bool:
     """Keep ``words``, said in the chat without being asked, in her conversation. True when a keeper kept them."""
     said = str(words or "").strip()
     if not said:
         return False
-    at = time.time()
+    at = time.time() if at is None else at
     kept = False
     legacy = [(keeper, ()) for keeper in _KEEPERS]
     identified = [(keeper, (remark_id,)) for keeper in _IDENTIFIED_KEEPERS]

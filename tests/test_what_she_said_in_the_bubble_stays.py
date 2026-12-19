@@ -77,11 +77,18 @@ def test_socket_and_restored_remarks_have_one_ui_identity():
     program += """
     const assert = require('node:assert/strict');
     const [first, second] = conversationEntriesToMessages([
-        {id: 'e1', said_after: ['Same words.', 'Same words.'], said_after_ids: ['one', 'two']},
+        {id: 'e1', timestamp: 150, said_after: ['Same words.', 'Same words.'],
+         said_after_ids: ['one', 'two'], said_after_at: [159, 175]},
     ]);
     assert.equal(first.metadata.transcript_remark_id, 'one');
     assert.equal(second.metadata.transcript_remark_id, 'two');
     assert.notEqual(first.metadata.historyTurnId, second.metadata.historyTurnId);
+    assert.equal(first.metadata.timestamp, 159);
+    assert.equal(second.metadata.timestamp, 175);
+    const [live] = conversationEntriesToMessages([
+        {id: 'e1', timestamp: 150, said_after: [{words: 'Same words.', at: 159, id: 'one'}]},
+    ]);
+    assert.deepEqual(live, first);
     const [question, answer] = conversationEntriesToMessages([
         {id: 'e2', user: 'How much remains?', aura: 'Five metres at minimum.',
          metadata: {response_confidence: 'checked_findings'}},
@@ -105,7 +112,7 @@ async def test_the_history_both_windows_read_carries_her_remarks(monkeypatch):
     async def durable(**_kwargs):
         return chat_memory_state.ConversationHistorySnapshot(
             [{"exchange_id": "e1", "user": "Hi.", "aura": "Hello.", "timestamp": "1", "session_id": "s",
-              "said_after": ["That form wants one thing you built, five levels down."]}], "ready",
+              "said_after": ["That form wants one thing you built, five levels down."], "said_after_at": [5.0]}], "ready",
         )
 
     monkeypatch.setattr(chat_memory_state, "_read_durable_conversation_history", durable)
@@ -115,6 +122,7 @@ async def test_the_history_both_windows_read_carries_her_remarks(monkeypatch):
     recent = await chat_history.recent_ui_conversation(None)
 
     assert recent[-1]["said_after"] == ["That form wants one thing you built, five levels down."]
+    assert recent[-1]["said_after_at"] == [5.0]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is needed for the browser contract test")

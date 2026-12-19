@@ -113,6 +113,7 @@ async def ui_conversation_snapshot(
                if surface == "owner" and entry.get("unanswered") and entry.get("binding_reply_to") else {}),
             "said_after": list(entry.get("said_after") or []),
             "said_after_ids": list(entry.get("said_after_ids") or []),
+            "said_after_at": list(entry.get("said_after_at") or []),
         }
         if position is None:
             restored.append(stored)

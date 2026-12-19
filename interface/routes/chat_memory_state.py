@@ -2123,6 +2123,7 @@ def _load_durable_conversation_exchanges_sync(
                         {
                             "said_after": [remark["words"] for remark in remarks],
                             "said_after_ids": [remark["id"] for remark in remarks],
+                            "said_after_at": [remark["at"] for remark in remarks],
                             "last_said_at": max(remark["at"] for remark in remarks),
                         }
                         if remarks

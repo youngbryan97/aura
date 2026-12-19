@@ -1960,7 +1960,8 @@ function conversationEntriesToMessages(entries) {
             const item = remark && typeof remark === 'object' ? remark : null;
             const words = String(item ? (item.words || '') : (remark || '')).trim();
             if (!words) return;
-            const metadata = withEntryTimestamp({}, entry);
+            const observedAt = item?.at ?? entry.said_after_at?.[nth];
+            const metadata = withEntryTimestamp(Number(observedAt) > 0 ? { timestamp: observedAt } : {}, entry);
             const remarkId = item?.id || entry.said_after_ids?.[nth];
             if (remarkId) metadata.transcript_remark_id = String(remarkId);
             if (entry.id) {
@@ -3682,6 +3683,8 @@ function handleWsEvent(data) {
                         ...meta, transcriptEvent: true,
                         historyTurnId: `${meta.transcript_exchange_id}:after:${remarkId}`,
                     }, successor);
+                } else {
+                    scheduleBootstrapPoll(0);
                 }
                 return;
             }
