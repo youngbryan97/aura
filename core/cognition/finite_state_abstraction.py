@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from itertools import combinations
 from typing import Annotated, Any, Literal
 
@@ -739,35 +740,15 @@ def transfer_finite_outcomes(
     source: FiniteObservationWorld, receipt: Mapping[str, Any], target: FiniteObservationWorld,
 ) -> dict[str, Any]:
     """Transfer a checked outcome policy without assuming any shared names or actions."""
-    source = FiniteObservationWorld.model_validate(source.model_dump(mode="json"))
     target = FiniteObservationWorld.model_validate(target.model_dump(mode="json"))
-    if not recheck_finite_outcomes(source, receipt):
-        raise ValueError("the retained outcome certificate does not verify against its source world")
-    states = target.checked()
-    # The two graphs are disjoint even when both use the same state names.
-    joined = {
-        prefix + name: row.model_copy(update={"transitions": {
-            action: prefix + successor for action, successor in row.transitions.items()
-        }})
-        for prefix, world in (("source:", source), ("target:", target))
-        for name, row in sorted(world.states.items())
-    }
-    classes = _outcome_partition(joined)
-    _check_outcome_partition(joined, classes)
-    known: dict[int, Outcome] = {}
-    for name, group in receipt["class_by_state"].items():
-        outcome = tuple(receipt["outcomes"][group])
-        if known.setdefault(classes["source:" + name], outcome) != outcome:
-            raise ValueError("equivalent source states disagree about their checked outcome")
-    groups: dict[str, int] = {}
-    renumbered: dict[int, int] = {}
-    for name in sorted(states):
-        group = classes["target:" + name]
-        if group not in known:
+    states = dict(sorted(target.checked().items()))
+    matched = _outcome_source_boundaries(states, (FiniteOutcomeSource(world=source, receipt=dict(receipt)),))
+    groups, boundary = matched.target_classes, matched.checked_outcomes
+    for name, group in groups.items():
+        if group not in boundary:
             raise ValueError(f"no equivalent source outcome class was established for {name!r}")
-        groups[name] = renumbered.setdefault(group, len(renumbered))
     _check_outcome_partition(states, groups)
-    outcomes = [known[group] for group in renumbered]
+    outcomes = [boundary[group] for group in range(len(boundary))]
     return _outcome_certificate(target, groups, outcomes, parent=receipt["receipt_sha256"])
 
 
@@ -855,14 +836,19 @@ class FiniteOutcomeSource(BaseModel):
     receipt: dict[str, Any]
 
 
-def compose_finite_outcomes(
-    sources: Sequence[FiniteOutcomeSource], target: FiniteObservationWorld,
-) -> dict[str, Any]:
-    """Solve a larger observed world using several verified regions as boundaries."""
-    if not 2 <= len(sources) <= 8:
-        raise ValueError("supply between two and eight source proofs")
-    target = FiniteObservationWorld.model_validate(target.model_dump(mode="json"))
-    states = dict(sorted(target.checked().items()))
+@dataclass(frozen=True, slots=True)
+class _OutcomeBoundaries:
+    target_classes: dict[str, int]
+    checked_outcomes: dict[int, Outcome]
+    source_coverage: dict[str, int]
+    source_states_checked: int
+    representatives_compared: int
+
+
+def _outcome_source_boundaries(
+    states: dict[str, FiniteStateObservation], sources: Sequence[FiniteOutcomeSource],
+) -> _OutcomeBoundaries:
+    """Find checked source classes in the target's outcome partition."""
     # Group the checked source worlds and the target together. Distinct
     # labels (including labels that happen to coincide) carry no implication
     # of equality. The joint quotient must preserve each owner's full set
@@ -908,13 +894,26 @@ def compose_finite_outcomes(
             if boundary.setdefault(group, outcome) != outcome:
                 raise ValueError("the verified source outcomes disagree in the target class")
         source_coverage[receipt["receipt_sha256"]] = len(admitted)
-    parent = canonical_request_hash(source_coverage)
+    return _OutcomeBoundaries(groups, boundary, source_coverage, source_states_checked, len(joined) - len(states))
+
+
+def compose_finite_outcomes(
+    sources: Sequence[FiniteOutcomeSource], target: FiniteObservationWorld,
+) -> dict[str, Any]:
+    """Solve a larger observed world using several verified regions as boundaries."""
+    if not 2 <= len(sources) <= 8:
+        raise ValueError("supply between two and eight source proofs")
+    target = FiniteObservationWorld.model_validate(target.model_dump(mode="json"))
+    states = dict(sorted(target.checked().items()))
+    matched = _outcome_source_boundaries(states, sources)
+    groups, boundary = matched.target_classes, matched.checked_outcomes
+    parent = canonical_request_hash(matched.source_coverage)
     certificate = _settle_outcome_boundary(target, states, groups, boundary, parent)
     body = {
         "schema": "aura.finite_outcome_composition.v1", "status": "proved", "certificate": certificate,
-        "source_coverage": source_coverage,
-        "source_states_checked": source_states_checked,
-        "source_representatives_compared": len(joined) - len(states),
+        "source_coverage": matched.source_coverage,
+        "source_states_checked": matched.source_states_checked,
+        "source_representatives_compared": matched.representatives_compared,
         "reused_states": sum(group in boundary for group in groups.values()),
         "reused_classes": len(boundary), "resolved_classes": certificate["classes"] - len(boundary),
     }

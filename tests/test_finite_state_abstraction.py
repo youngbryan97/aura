@@ -2735,7 +2735,7 @@ def test_compound_proofs_find_renamed_regions_in_another_domain_and_check_change
     assert recheck_finite_outcomes(different, repaired["certificate"])
 
 
-def test_compound_search_compares_verified_representatives_instead_of_all_source_states():
+def test_compound_search_compares_verified_representatives_instead_of_all_source_states(monkeypatch):
     from core.cognition.finite_state_abstraction import (
         FiniteObservationWorld, FiniteOutcomeSource, abstract_finite_outcomes, compose_finite_outcomes,
     )
@@ -2764,3 +2764,21 @@ def test_compound_search_compares_verified_representatives_instead_of_all_source
     assert result["source_representatives_compared"] == 4
     assert result["reused_states"] == 2
     assert result["certificate"]["outcomes"][result["certificate"]["start_class"]] == [1, 2]
+
+    from core.cognition import finite_state_abstraction
+
+    original = finite_state_abstraction._outcome_partition
+    compared = []
+
+    def partition(states):
+        compared.append(len(states))
+        return original(states)
+
+    monkeypatch.setattr(finite_state_abstraction, "_outcome_partition", partition)
+    target_states = target.model_dump()["states"]
+    del target_states["decision"]
+    renamed_region = FiniteObservationWorld.model_validate({"start": "intermediate", "states": target_states})
+    checked = transfer_finite_outcomes(sources[1].world, sources[1].receipt, renamed_region)
+    assert compared == [4]
+    assert recheck_finite_outcomes(renamed_region, checked)
+    assert checked["optimal_actions_by_state"]["intermediate"] == ["advance"]
