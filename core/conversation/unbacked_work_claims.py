@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from core.conversation.request_coverage import protected_reply_material
+from core.conversation.request_coverage import markdown_fences, protected_reply_material
 from core.runtime.structured_input import literal_sentence_segments
 
 _SELF_FUTURE = re.compile(
@@ -26,6 +26,7 @@ _SELF_COMPUTATION = re.compile(
     re.IGNORECASE,
 )
 _BINARY64 = re.compile(r"\b(?:binary64|ieee\s*754|double(?:[- ]precision)?|float64|1\.79|10\^308)\b", re.IGNORECASE)
+_BLOCK_START = re.compile(r"\n(?:[ \t]*\n|(?=[ \t]*(?:[-+*]|[1-9]\d*[.)]|#{1,6})[ \t]+))")
 _NONCOMMITTAL = re.compile(r"\b(?:if|unless|assuming|once you|after you|when you|with your (?:approval|permission))\b", re.IGNORECASE)
 
 
@@ -48,25 +49,37 @@ def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[Unbacke
     if re.search(r"\b(?:roleplay|write (?:me )?(?:a story|a scene|a monologue|dialogue))\b", user_message, re.IGNORECASE):
         return ()
     protected = protected_reply_material(draft)
+    spans = []
     start = 0
+    for block in markdown_fences(draft):
+        spans.append((start, block.start))
+        start = block.end
+    spans.append((start, len(draft)))
     claims = []
-    for sentence in literal_sentence_segments(draft):
-        offset = draft.find(sentence, start)
-        end = offset + len(sentence)
-        start = end
-        if offset < 0 or protected(offset, end) or sentence.endswith("?"):
-            continue
-        spoken = re.sub(r"^[\s>*_#-]+", "", sentence)
-        action = _SELF_FUTURE.match(spoken)
-        if action and not _NONCOMMITTAL.search(spoken) and _WORK_OBJECT.search(spoken, action.end()) and not re.search(
-            r"\b(?:below|in this (?:answer|reply)|here in (?:the )?chat)\b", spoken, re.IGNORECASE,
-        ):
-            claims.append(UnbackedWorkClaim(
-                sentence, "An authored execution promise does not establish an admitted operation or a pending job.",
-            ))
-        elif (_SELF_COMPUTATION.search(spoken) and _BINARY64.search(spoken)
-              and not re.search(r"\b(?:if|does not|doesn['’]t|is not|isn['’]t|is limited to the)\b", spoken, re.IGNORECASE)):
-            claims.append(UnbackedWorkClaim(
-                sentence, "The exact arithmetic backend uses integers and rationals. A binary64 limit only describes that floating-point format.",
-            ))
+    for begin, end in spans:
+        offset = begin
+        sentences = (
+            sentence for part in _BLOCK_START.split(draft[begin:end])
+            for sentence in literal_sentence_segments(part)
+        )
+        for sentence in sentences:
+            start = draft.find(sentence, offset, end)
+            if start < 0:
+                continue
+            offset = start + len(sentence)
+            if protected(start, offset) or sentence.endswith("?"):
+                continue
+            spoken = re.sub(r"^[\s>*_#-]+", "", sentence)
+            action = _SELF_FUTURE.match(spoken)
+            if action and not _NONCOMMITTAL.search(spoken) and _WORK_OBJECT.search(spoken, action.end()) and not re.search(
+                r"\b(?:below|in this (?:answer|reply)|here in (?:the )?chat)\b", spoken, re.IGNORECASE,
+            ):
+                claims.append(UnbackedWorkClaim(
+                    sentence, "An authored execution promise does not establish an admitted operation or a pending job.",
+                ))
+            elif (_SELF_COMPUTATION.search(spoken) and _BINARY64.search(spoken)
+                  and not re.search(r"\b(?:if|does not|doesn['’]t|is not|isn['’]t|is limited to the)\b", spoken, re.IGNORECASE)):
+                claims.append(UnbackedWorkClaim(
+                    sentence, "The exact arithmetic backend uses integers and rationals. A binary64 limit only describes that floating-point format.",
+                ))
     return tuple(claims)

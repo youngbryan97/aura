@@ -20380,6 +20380,14 @@ async def test_unbacked_action_prose_cannot_escape_when_the_other_claim_reader_i
     assert settled == good + " I can outline the assumptions if you want."
     fictional = "I will send the message tonight."
     assert await _what_her_record_leaves("Write a monologue for the witness.", fictional) == fictional
+    example = "```text\nI'll run the command.\n```"
+    formatted = (
+        good + "\n\n- I'll run the command:\n" + example
+        + "\n- I will save the document\n- You can verify this independently."
+    )
+    settled = await _what_her_record_leaves("What can you observe right now?", formatted)
+    assert example in settled and good in settled and "You can verify this independently." in settled
+    assert "I'll run the command:" not in settled and "I will save the document" not in settled
 
 
 def test_native_surface_admission_never_uses_order_to_choose_between_specialists(monkeypatch):
