@@ -105,6 +105,18 @@ def test_a_model_that_will_not_take_an_observation_is_a_degradation_not_a_crash(
     assert observe_cycle(AuraState.default(), _Broken()) is None
 
 
+@pytest.mark.parametrize(("prediction", "expected"), [(None, None), ({"surprise": 0.25}, 0.25), ({"surprise": float("nan")}, None)])
+def test_cycle_reads_its_own_prediction_without_using_an_older_surprise(prediction, expected):
+    class Model:
+        def observe(self, *_args, **_kwargs):
+            return prediction
+
+        def surprise(self):
+            pytest.fail("a cycle must not read surprise from a different observation")
+
+    assert observe_cycle(AuraState.default(), Model()) == expected
+
+
 def test_no_model_is_not_an_error():
     assert observe_cycle(AuraState.default(), None) in (None, 0.0) or True
 

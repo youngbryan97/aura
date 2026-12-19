@@ -110,7 +110,7 @@ def test_query_bad_args_is_graceful(model):
 
 def test_missing_facet_returns_none_not_crash():
     m = UnifiedWorldModel(learned=None, causal=_FakeCausal(), outcome=None)
-    m._failed.update({"learned": True, "outcome": True})  # force "unavailable"
+    m._retry_at.update({"learned": float("inf"), "outcome": float("inf")})  # force "unavailable"
     assert m.surprise() is None              # dynamics facet gone
     assert m.predict_outcome("d", {}, action_kind="x") is None  # outcome facet gone
     assert m.causal_effects("spark") == [("fire", 0.8)]         # causal still works
@@ -140,3 +140,58 @@ def test_real_facets_instantiate(tmp_path):
 
 def test_singleton_is_stable():
     assert get_unified_world_model() is get_unified_world_model()
+
+
+def test_world_model_status_never_starts_a_facet_and_transient_start_failure_recovers(monkeypatch):
+    from core.world_model import learned_world_model
+
+    now = [100.0]
+    attempts = []
+
+    class Learned(_FakeLearned):
+        def start_training(self):
+            attempts.append(now[0])
+            if len(attempts) == 1:
+                raise RuntimeError("trainer temporarily unavailable")
+
+    candidate = Learned()
+    monkeypatch.setattr(learned_world_model, "get_learned_world_model", lambda: candidate)
+    model = UnifiedWorldModel(clock=lambda: now[0])
+    assert model.status()["facets"]["learned"]["state"] == "uninitialized"
+    assert not attempts
+    assert model.learned is None
+    assert model.status()["facets"]["learned"]["state"] == "retry_pending"
+    assert model.learned is None and len(attempts) == 1
+    now[0] += 60
+    assert model.learned is candidate
+    assert model.status()["facets"]["learned"]["available"]
+    assert len(attempts) == 2
+
+
+def test_world_model_reads_remain_available_while_another_facet_starts(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from core.world_model import learned_world_model
+
+    entered, release = Event(), Event()
+
+    class Learned(_FakeLearned):
+        def start_training(self):
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("test did not release initialization")
+
+    candidate = Learned()
+    monkeypatch.setattr(learned_world_model, "get_learned_world_model", lambda: candidate)
+    model = UnifiedWorldModel(causal=_FakeCausal())
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        started = pool.submit(lambda: model.learned)
+        try:
+            assert entered.wait(5)
+            assert model.status()["facets"]["learned"]["state"] == "initializing"
+            assert model.learned is None
+            assert model.causal_effects("spark") == [("fire", 0.8)]
+        finally:
+            release.set()
+        assert started.result(timeout=5) is candidate

@@ -105,6 +105,8 @@ class ConsciousnessPhase(BasePhase):
         # own separate model. A predictive model that is never shown the world
         # does not have a low prediction error, it has no prediction error, and
         # those are the same number.
+        surprise = None
+        new_state.response_modifiers.pop("world_model_surprise", None)
         try:
             from core.world_model.observe_cycle import observe_cycle
 
@@ -127,9 +129,10 @@ class ConsciousnessPhase(BasePhase):
         # in what she was working on, attending to and perceiving. It runs off
         # the loop because the engine saves as it learns.
         try:
-            await form_concepts(
-                new_state, get_runtime_service("unified_world_model", default=None)
-            )
+            if surprise is not None:
+                await form_concepts(
+                    new_state, get_runtime_service("unified_world_model", default=None)
+                )
         except _CONSCIOUSNESS_PHASE_ERRORS as exc:
             record_degradation(
                 "consciousness_phase", exc, severity="warning",

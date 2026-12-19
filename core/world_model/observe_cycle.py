@@ -21,7 +21,8 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Sequence
+import math
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -333,9 +334,12 @@ def observe_cycle(state: Any, world_model: Any = None) -> float | None:
         if world_model is None:
             return None
         _set_precision(state, getattr(world_model, "learned", None))
-        world_model.observe(observation_of(state), conditioning_of(state), learn=True)
-        surprise = world_model.surprise()
-        return None if surprise is None else float(surprise)
+        prediction = world_model.observe(observation_of(state), conditioning_of(state), learn=True)
+        surprise = prediction.get("surprise") if isinstance(prediction, Mapping) else getattr(prediction, "surprise", None)
+        if surprise is None:
+            return None
+        measured = float(surprise)
+        return measured if math.isfinite(measured) else None
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, OSError) as exc:
         record_degradation(
             "world_model_cycle",

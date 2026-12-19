@@ -34,10 +34,12 @@ single surface; the typed methods are there for callers that already know which 
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Mapping
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from core.runtime.errors import record_degradation
+from core.runtime.lockdep import checked_lock
 from core.world_model.device_dynamics import DeviceDynamics
 
 logger = logging.getLogger("WorldModel.Unified")
@@ -54,6 +56,7 @@ class UnifiedWorldModel:
         outcome: Any = None,
         rules: Any = None,
         belief_store: Any = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         # Pre-injected facets (used by tests) are treated as already-resolved.
         self._learned = learned
@@ -62,31 +65,62 @@ class UnifiedWorldModel:
         self._rules = rules
         self._belief_store = belief_store
         self.device_dynamics = DeviceDynamics()
-        self._failed: Dict[str, bool] = {}
+        self._clock = clock
+        self._facet_lock = checked_lock("unified_world_model.facets")
+        self._initializing: set[str] = set()
+        self._retry_at: dict[str, float] = {}
+        self._failures: dict[str, int] = {}
 
-    # ── lazy, fault-isolated facet resolution ─────────────────────────────
+    # ── lazy, fault-isolated facet resolution ──────────────────────────────
+
+    @staticmethod
+    def _facet_attribute(name: str) -> str:
+        return "_belief_store" if name == "beliefs" else f"_{name}"
+
+    def _resolve_facet(self, name: str, initialize: Callable[[], Any]) -> Any:
+        attribute = self._facet_attribute(name)
+        with self._facet_lock:
+            existing = getattr(self, attribute)
+            if existing is not None:
+                return existing
+            if name in self._initializing or self._clock() < self._retry_at.get(name, 0.0):
+                return None
+            self._initializing.add(name)
+        try:
+            candidate = initialize()
+            if candidate is None:
+                raise RuntimeError(f"{name} returned no world-model facet")
+        except (ImportError, AttributeError, RuntimeError, OSError, ValueError, TypeError) as exc:
+            with self._facet_lock:
+                existing = getattr(self, attribute)
+                if existing is None:
+                    failures = self._failures[name] = self._failures.get(name, 0) + 1
+                    self._retry_at[name] = self._clock() + min(60.0, 2.0 ** min(failures - 1, 6))
+            record_degradation("unified_world_model", exc, severity="debug",
+                               action=f"{name} facet initialization failed")
+            return existing
+        else:
+            with self._facet_lock:
+                if getattr(self, attribute) is None:
+                    setattr(self, attribute, candidate)
+                self._retry_at.pop(name, None)
+                self._failures.pop(name, None)
+                return getattr(self, attribute)
+        finally:
+            with self._facet_lock:
+                self._initializing.discard(name)
 
     @property
     def learned(self) -> Any:
-        """Forward-dynamics model (VRNN): next-state prediction, surprise, imagined rollouts."""
-        if self._learned is None and not self._failed.get("learned"):
-            try:
-                from core.world_model.learned_world_model import get_learned_world_model
-                self._learned = get_learned_world_model()
-                # And start the lane that learns from what it is shown. The
-                # only caller of `start_training` in the tree was the ontogeny
-                # organ, on its own model; the one the cognitive cycle observes
-                # into collected a replay buffer for the whole of every session
-                # and never took a gradient step. A forward model that is never
-                # trained does not have a small prediction error, it has an
-                # arbitrary one — and two subsystems read that number as
-                # evidence about the world.
-                self._learned.start_training()
-            except (ImportError, AttributeError, RuntimeError, OSError, ValueError, TypeError) as exc:
-                record_degradation("unified_world_model", exc, severity="debug",
-                                   action="learned (forward-dynamics) facet unavailable")
-                self._failed["learned"] = True
-        return self._learned
+        """Forward-dynamics model, admitted when its training lane has started."""
+        def initialize() -> Any:
+            from core.world_model.learned_world_model import get_learned_world_model
+
+            model = get_learned_world_model()
+            model.start_training()
+            return model
+
+        return self._resolve_facet("learned", initialize)
 
     @property
     def rules(self) -> Any:
@@ -108,28 +142,22 @@ class UnifiedWorldModel:
     @property
     def causal(self) -> Any:
         """Causal graph: interventions, counterfactuals, preventative analysis."""
-        if self._causal is None and not self._failed.get("causal"):
-            try:
-                from core.brain.causal_world_model import CausalWorldModel
-                self._causal = CausalWorldModel()
-            except (ImportError, AttributeError, RuntimeError, OSError, ValueError, TypeError) as exc:
-                record_degradation("unified_world_model", exc, severity="debug",
-                                   action="causal facet unavailable")
-                self._failed["causal"] = True
-        return self._causal
+        def initialize() -> Any:
+            from core.brain.causal_world_model import CausalWorldModel
+
+            return CausalWorldModel()
+
+        return self._resolve_facet("causal", initialize)
 
     @property
     def outcome(self) -> Any:
         """Experience-grounded outcome model: reward/harm/surprise for an (observation, action)."""
-        if self._outcome is None and not self._failed.get("outcome"):
-            try:
-                from core.advanced_cognition.world_model import MultiDomainWorldModel
-                self._outcome = MultiDomainWorldModel()
-            except (ImportError, AttributeError, RuntimeError, OSError, ValueError, TypeError) as exc:
-                record_degradation("unified_world_model", exc, severity="debug",
-                                   action="outcome facet unavailable")
-                self._failed["outcome"] = True
-        return self._outcome
+        def initialize() -> Any:
+            from core.advanced_cognition.world_model import MultiDomainWorldModel
+
+            return MultiDomainWorldModel()
+
+        return self._resolve_facet("outcome", initialize)
 
     @property
     def belief_store(self) -> Any:
@@ -144,20 +172,19 @@ class UnifiedWorldModel:
         side of her world model was missing from the other side's callers. It
         is one model now, and the belief engine is the facet that holds claims.
         """
-        if self._belief_store is None and not self._failed.get("beliefs"):
-            try:
-                from core.final_engines import WorldModelEngine
-                self._belief_store = WorldModelEngine()
-            except (ImportError, AttributeError, RuntimeError, OSError, ValueError, TypeError) as exc:
-                record_degradation("unified_world_model", exc, severity="debug",
-                                   action="belief facet unavailable")
-                self._failed["beliefs"] = True
-        return self._belief_store
+        def initialize() -> Any:
+            from core.final_engines import WorldModelEngine
+
+            return WorldModelEngine()
+
+        return self._resolve_facet("beliefs", initialize)
 
     def adopt_beliefs(self, store: Any) -> None:
         """Hold this belief engine as the belief facet, the one boot built and loaded."""
-        self._belief_store = store
-        self._failed.pop("beliefs", None)
+        with self._facet_lock:
+            self._belief_store = store
+            self._retry_at.pop("beliefs", None)
+            self._failures.pop("beliefs", None)
 
     @property
     def beliefs(self) -> Dict[str, Any]:
@@ -423,30 +450,43 @@ class UnifiedWorldModel:
         try:
             result = fn(**kwargs)
         except TypeError as exc:
-            return {"intent": intent, "facet": facet_name, "available": True,
+            return {"intent": intent, "facet": facet_name, "available": self._facet_snapshot(facet_name)[0] is not None,
                     "result": None, "error": f"bad_args:{exc}"}
         return {
             "intent": intent,
             "facet": facet_name,
-            "available": getattr(self, facet_name) is not None,
+            "available": self._facet_snapshot(facet_name)[0] is not None,
             "result": result,
         }
 
     # ── readout ───────────────────────────────────────────────────────────
 
+    def _facet_snapshot(self, name: str) -> tuple[Any, dict[str, Any]]:
+        """Read current availability without instantiating a specialist."""
+        if name == "device_dynamics":
+            return self.device_dynamics, {"available": True, "state": "available"}
+        with self._facet_lock:
+            facet = getattr(self, self._facet_attribute(name))
+            if facet is not None:
+                return facet, {"available": True, "state": "available"}
+            if name in self._initializing:
+                return None, {"available": False, "state": "initializing"}
+            if name in self._retry_at:
+                wait = max(0.0, self._retry_at[name] - self._clock())
+                return None, {"available": False, "state": "retry_pending" if wait else "retry_due",
+                              "retry_after_s": wait}
+            return None, {"available": False, "state": "uninitialized"}
+
     def status(self) -> Dict[str, Any]:
-        """Which facets are live, and each one's own status where it exposes one."""
+        """Which facets are live, without starting previously unread facets."""
         out: Dict[str, Any] = {"module": "UnifiedWorldModel", "facets": {}}
         device = self.device_dynamics.status()
         out["facets"]["device_dynamics"] = {"available": bool(device["source"]), "detail": device}
-        store = self.belief_store
-        out["facets"]["beliefs"] = {
-            "available": store is not None,
-            "detail": {"count": len(getattr(store, "beliefs", {}) or {})} if store is not None else {},
-        }
-        for name in ("learned", "causal", "outcome"):
-            facet = getattr(self, name)
-            entry: Dict[str, Any] = {"available": facet is not None}
+        store, entry = self._facet_snapshot("beliefs")
+        entry["detail"] = {"count": len(getattr(store, "beliefs", {}) or {})} if store is not None else {}
+        out["facets"]["beliefs"] = entry
+        for name in ("learned", "causal", "outcome", "rules"):
+            facet, entry = self._facet_snapshot(name)
             if facet is not None:
                 for status_attr in ("get_status", "status", "to_dict"):
                     if hasattr(facet, status_attr):
@@ -460,10 +500,12 @@ class UnifiedWorldModel:
 
 
 _instance: Optional[UnifiedWorldModel] = None
+_instance_lock = checked_lock("unified_world_model.singleton")
 
 
 def get_unified_world_model() -> UnifiedWorldModel:
     global _instance
-    if _instance is None:
-        _instance = UnifiedWorldModel()
-    return _instance
+    with _instance_lock:
+        if _instance is None:
+            _instance = UnifiedWorldModel()
+        return _instance

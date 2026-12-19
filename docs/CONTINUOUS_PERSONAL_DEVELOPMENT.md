@@ -198,3 +198,11 @@ unavailable. Regression controls exercise a contact-to-choice-to-outcome
 chain and an evicted parent. These links describe the observed source
 sample and action selection, while causal interventions are needed to
 establish the sample's independent effect on a decision.
+
+World-model readiness now observes the state of each specialist without
+starting it. A transient initialization failure has a bounded retry, and
+other specialists remain available during that interval. A cognitive cycle
+uses the surprise measured from its own observation. Concept formation
+skips the cycle when that observation yields no measurement.
+[Runtime controls](../tests/test_unified_world_model.py)
+[Observation controls](../tests/test_world_model_sees_the_cycle.py)
