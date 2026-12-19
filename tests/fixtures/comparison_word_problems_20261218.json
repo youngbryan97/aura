@@ -1,0 +1,783 @@
+{
+ "written": "18 December 2026, before the reader was measured on any of them, and not used to change it",
+ "form": "the engine's StrictComparisonProblem (core/cognition/strict_comparisons.py): the dimension is the first premise's degree, with its verb where it is a verb's; null where the question is not for an end of one strict order",
+ "cases": [
+  {
+   "text": "Ana is taller than Bo. Bo is taller than Cy. Who is tallest?",
+   "reading": {
+    "dimension": "tall",
+    "comparisons": [
+     {
+      "greater": "Ana",
+      "lesser": "Bo"
+     },
+     {
+      "greater": "Bo",
+      "lesser": "Cy"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": "Ana"
+  },
+  {
+   "text": "Ana is taller than Bo. Bo is taller than Cy. Who is shortest?",
+   "reading": {
+    "dimension": "tall",
+    "comparisons": [
+     {
+      "greater": "Ana",
+      "lesser": "Bo"
+     },
+     {
+      "greater": "Bo",
+      "lesser": "Cy"
+     }
+    ],
+    "find": "minimum"
+   },
+   "answer": "Cy"
+  },
+  {
+   "text": "Ana is shorter than Bo. Cy is taller than Bo. Who is the tallest?",
+   "reading": {
+    "dimension": "short",
+    "comparisons": [
+     {
+      "greater": "Ana",
+      "lesser": "Bo"
+     },
+     {
+      "greater": "Bo",
+      "lesser": "Cy"
+     }
+    ],
+    "find": "minimum"
+   },
+   "answer": "Cy"
+  },
+  {
+   "text": "The red car is faster than the blue car. The green car is slower than the blue car. Which is the fastest?",
+   "reading": {
+    "dimension": "fast",
+    "comparisons": [
+     {
+      "greater": "the red car",
+      "lesser": "the blue car"
+     },
+     {
+      "greater": "the blue car",
+      "lesser": "the green car"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": "the red car"
+  },
+  {
+   "text": "Mount Ash is higher than Mount Birch. Mount Cedar is higher than Mount Ash. Which is highest?",
+   "reading": {
+    "dimension": "high",
+    "comparisons": [
+     {
+      "greater": "Mount Ash",
+      "lesser": "Mount Birch"
+     },
+     {
+      "greater": "Mount Cedar",
+      "lesser": "Mount Ash"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": "Mount Cedar"
+  },
+  {
+   "text": "Mount Ash is higher than Mount Birch. Mount Birch is higher than Mount Cedar. Which is the lowest?",
+   "reading": {
+    "dimension": "high",
+    "comparisons": [
+     {
+      "greater": "Mount Ash",
+      "lesser": "Mount Birch"
+     },
+     {
+      "greater": "Mount Birch",
+      "lesser": "Mount Cedar"
+     }
+    ],
+    "find": "minimum"
+   },
+   "answer": "Mount Cedar"
+  },
+  {
+   "text": "Tom swims faster than Uma. Uma swims faster than Vic. Who swims fastest?",
+   "reading": {
+    "dimension": "swim fast",
+    "comparisons": [
+     {
+      "greater": "Tom",
+      "lesser": "Uma"
+     },
+     {
+      "greater": "Uma",
+      "lesser": "Vic"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": "Tom"
+  },
+  {
+   "text": "Tom swims faster than Uma. Vic swims slower than Uma. Who swims slowest?",
+   "reading": {
+    "dimension": "swim fast",
+    "comparisons": [
+     {
+      "greater": "Tom",
+      "lesser": "Uma"
+     },
+     {
+      "greater": "Uma",
+      "lesser": "Vic"
+     }
+    ],
+    "find": "minimum"
+   },
+   "answer": "Vic"
+  },
+  {
+   "text": "Wren arrived earlier than Xan. Xan arrived earlier than Yul. Who arrived latest?",
+   "reading": {
+    "dimension": "arrive early",
+    "comparisons": [
+     {
+      "greater": "Wren",
+      "lesser": "Xan"
+     },
+     {
+      "greater": "Xan",
+      "lesser": "Yul"
+     }
+    ],
+    "find": "minimum"
+   },
+   "answer": "Yul"
+  },
+  {
+   "text": "The oak is older than the elm, and the elm is older than the pine. Which is the youngest?",
+   "reading": {
+    "dimension": "old",
+    "comparisons": [
+     {
+      "greater": "the oak",
+      "lesser": "the elm"
+     },
+     {
+      "greater": "the elm",
+      "lesser": "the pine"
+     }
+    ],
+    "find": "minimum"
+   },
+   "answer": "the pine"
+  },
+  {
+   "text": "The lake is deeper than the pond. The river is deeper than the lake. Which is the shallowest?",
+   "reading": {
+    "dimension": "deep",
+    "comparisons": [
+     {
+      "greater": "the lake",
+      "lesser": "the pond"
+     },
+     {
+      "greater": "the river",
+      "lesser": "the lake"
+     }
+    ],
+    "find": "minimum"
+   },
+   "answer": "the pond"
+  },
+  {
+   "text": "Rope A is longer than Rope B. Rope C is shorter than Rope B. Which is longest?",
+   "reading": {
+    "dimension": "long",
+    "comparisons": [
+     {
+      "greater": "Rope A",
+      "lesser": "Rope B"
+     },
+     {
+      "greater": "Rope B",
+      "lesser": "Rope C"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": "Rope A"
+  },
+  {
+   "text": "The hall is wider than the corridor. The corridor is wider than the closet. Which is the narrowest?",
+   "reading": {
+    "dimension": "wide",
+    "comparisons": [
+     {
+      "greater": "the hall",
+      "lesser": "the corridor"
+     },
+     {
+      "greater": "the corridor",
+      "lesser": "the closet"
+     }
+    ],
+    "find": "minimum"
+   },
+   "answer": "the closet"
+  },
+  {
+   "text": "Kai is stronger than Lia. Lia is stronger than Mo. Mo is stronger than Ned. Who is the weakest?",
+   "reading": {
+    "dimension": "strong",
+    "comparisons": [
+     {
+      "greater": "Kai",
+      "lesser": "Lia"
+     },
+     {
+      "greater": "Lia",
+      "lesser": "Mo"
+     },
+     {
+      "greater": "Mo",
+      "lesser": "Ned"
+     }
+    ],
+    "find": "minimum"
+   },
+   "answer": "Ned"
+  },
+  {
+   "text": "Kai is stronger than Lia. Ned is weaker than Mo. Lia is stronger than Mo. Who is strongest?",
+   "reading": {
+    "dimension": "strong",
+    "comparisons": [
+     {
+      "greater": "Kai",
+      "lesser": "Lia"
+     },
+     {
+      "greater": "Mo",
+      "lesser": "Ned"
+     },
+     {
+      "greater": "Lia",
+      "lesser": "Mo"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": "Kai"
+  },
+  {
+   "text": "The kettle is hotter than the cup. The cup is hotter than the jug. Which is the coldest?",
+   "reading": {
+    "dimension": "hot",
+    "comparisons": [
+     {
+      "greater": "the kettle",
+      "lesser": "the cup"
+     },
+     {
+      "greater": "the cup",
+      "lesser": "the jug"
+     }
+    ],
+    "find": "minimum"
+   },
+   "answer": "the jug"
+  },
+  {
+   "text": "The lamp is brighter than the candle. The candle is brighter than the match. Which is the dimmest?",
+   "reading": {
+    "dimension": "bright",
+    "comparisons": [
+     {
+      "greater": "the lamp",
+      "lesser": "the candle"
+     },
+     {
+      "greater": "the candle",
+      "lesser": "the match"
+     }
+    ],
+    "find": "minimum"
+   },
+   "answer": "the match"
+  },
+  {
+   "text": "The truck is bigger than the van. The van is bigger than the bike. Which is smallest?",
+   "reading": {
+    "dimension": "big",
+    "comparisons": [
+     {
+      "greater": "the truck",
+      "lesser": "the van"
+     },
+     {
+      "greater": "the van",
+      "lesser": "the bike"
+     }
+    ],
+    "find": "minimum"
+   },
+   "answer": "the bike"
+  },
+  {
+   "text": "The violin is louder than the flute. The drum is louder than the violin. Which is the quietest?",
+   "reading": {
+    "dimension": "loud",
+    "comparisons": [
+     {
+      "greater": "the violin",
+      "lesser": "the flute"
+     },
+     {
+      "greater": "the drum",
+      "lesser": "the violin"
+     }
+    ],
+    "find": "minimum"
+   },
+   "answer": "the flute"
+  },
+  {
+   "text": "Pia is richer than Quin. Quin is richer than Rex. Who is the poorest?",
+   "reading": {
+    "dimension": "rich",
+    "comparisons": [
+     {
+      "greater": "Pia",
+      "lesser": "Quin"
+     },
+     {
+      "greater": "Quin",
+      "lesser": "Rex"
+     }
+    ],
+    "find": "minimum"
+   },
+   "answer": "Rex"
+  },
+  {
+   "text": "Sol is happier than Tia. Tia is happier than Ugo. Who is happiest?",
+   "reading": {
+    "dimension": "happy",
+    "comparisons": [
+     {
+      "greater": "Sol",
+      "lesser": "Tia"
+     },
+     {
+      "greater": "Tia",
+      "lesser": "Ugo"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": "Sol"
+  },
+  {
+   "text": "Ada is older than Bao. Cy is older than Bao. Who is oldest?",
+   "reading": {
+    "dimension": "old",
+    "comparisons": [
+     {
+      "greater": "Ada",
+      "lesser": "Bao"
+     },
+     {
+      "greater": "Cy",
+      "lesser": "Bao"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": null
+  },
+  {
+   "text": "Ada is older than Bao. Bao is older than Cy. Cy is older than Ada. Who is oldest?",
+   "reading": {
+    "dimension": "old",
+    "comparisons": [
+     {
+      "greater": "Ada",
+      "lesser": "Bao"
+     },
+     {
+      "greater": "Bao",
+      "lesser": "Cy"
+     },
+     {
+      "greater": "Cy",
+      "lesser": "Ada"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": null
+  },
+  {
+   "text": "Ada is older than Bao. Bao is older than Cy. Who is the oldest of the three?",
+   "reading": {
+    "dimension": "old",
+    "comparisons": [
+     {
+      "greater": "Ada",
+      "lesser": "Bao"
+     },
+     {
+      "greater": "Bao",
+      "lesser": "Cy"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": "Ada"
+  },
+  {
+   "text": "Ada is older than Bao, but Bao is older than Cy. Who is youngest? Answer with just the name.",
+   "reading": {
+    "dimension": "old",
+    "comparisons": [
+     {
+      "greater": "Ada",
+      "lesser": "Bao"
+     },
+     {
+      "greater": "Bao",
+      "lesser": "Cy"
+     }
+    ],
+    "find": "minimum"
+   },
+   "answer": "Cy"
+  },
+  {
+   "text": "Ada is not older than Bao. Who is oldest?",
+   "reading": null,
+   "answer": null
+  },
+  {
+   "text": "Ada is as old as Bao. Bao is older than Cy. Who is youngest?",
+   "reading": null,
+   "answer": null
+  },
+  {
+   "text": "Ada is taller than Bao. Bao is older than Cy. Who is tallest?",
+   "reading": null,
+   "answer": null
+  },
+  {
+   "text": "Ada is more patient than Bao. Bao is more patient than Cy. Who is the most patient?",
+   "reading": {
+    "dimension": "patient",
+    "comparisons": [
+     {
+      "greater": "Ada",
+      "lesser": "Bao"
+     },
+     {
+      "greater": "Bao",
+      "lesser": "Cy"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": "Ada"
+  },
+  {
+   "text": "Ada is less patient than Bao. Bao is less patient than Cy. Who is the most patient?",
+   "reading": {
+    "dimension": "patient",
+    "comparisons": [
+     {
+      "greater": "Bao",
+      "lesser": "Ada"
+     },
+     {
+      "greater": "Cy",
+      "lesser": "Bao"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": "Cy"
+  },
+  {
+   "text": "Ada is older than Bao. Who is older?",
+   "reading": {
+    "dimension": "old",
+    "comparisons": [
+     {
+      "greater": "Ada",
+      "lesser": "Bao"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": "Ada"
+  },
+  {
+   "text": "Ada runs faster than Bao. Bao swims faster than Cy. Who is fastest?",
+   "reading": null,
+   "answer": null
+  },
+  {
+   "text": "Ada is older than Bao and taller than Cy. Who is oldest?",
+   "reading": null,
+   "answer": null
+  },
+  {
+   "text": "Ada is much older than Bao. Bao is slightly older than Cy. Who is oldest?",
+   "reading": {
+    "dimension": "old",
+    "comparisons": [
+     {
+      "greater": "Ada",
+      "lesser": "Bao"
+     },
+     {
+      "greater": "Bao",
+      "lesser": "Cy"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": "Ada"
+  },
+  {
+   "text": "Ada, who is tall, is older than Bao. Bao is older than Cy. Who is oldest?",
+   "reading": {
+    "dimension": "old",
+    "comparisons": [
+     {
+      "greater": "Ada",
+      "lesser": "Bao"
+     },
+     {
+      "greater": "Bao",
+      "lesser": "Cy"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": "Ada"
+  },
+  {
+   "text": "Ada is older than Bao. Bao is older than Cy. Is Ada the oldest?",
+   "reading": null,
+   "answer": null
+  },
+  {
+   "text": "Ada is older than Bao. Bao is older than Cy. Who is the second oldest?",
+   "reading": null,
+   "answer": null
+  },
+  {
+   "text": "Ada was older than Bao. Bao was older than Cy. Who was the oldest?",
+   "reading": {
+    "dimension": "old",
+    "comparisons": [
+     {
+      "greater": "Ada",
+      "lesser": "Bao"
+     },
+     {
+      "greater": "Bao",
+      "lesser": "Cy"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": "Ada"
+  },
+  {
+   "text": "The first box is heavier than the second box. The second box is heavier than the third box. Which box is the lightest?",
+   "reading": {
+    "dimension": "heavy",
+    "comparisons": [
+     {
+      "greater": "the first box",
+      "lesser": "the second box"
+     },
+     {
+      "greater": "the second box",
+      "lesser": "the third box"
+     }
+    ],
+    "find": "minimum"
+   },
+   "answer": "the third box"
+  },
+  {
+   "text": "Elm Street is busier than Oak Street. Oak Street is busier than Pine Street. Which street is the quietest?",
+   "reading": {
+    "dimension": "busy",
+    "comparisons": [
+     {
+      "greater": "Elm Street",
+      "lesser": "Oak Street"
+     },
+     {
+      "greater": "Oak Street",
+      "lesser": "Pine Street"
+     }
+    ],
+    "find": "minimum"
+   },
+   "answer": "Pine Street"
+  },
+  {
+   "text": "Gold is denser than iron. Iron is denser than water. What is densest?",
+   "reading": {
+    "dimension": "dense",
+    "comparisons": [
+     {
+      "greater": "Gold",
+      "lesser": "iron"
+     },
+     {
+      "greater": "iron",
+      "lesser": "water"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": "Gold"
+  },
+  {
+   "text": "June is warmer than March. March is warmer than January. Which month is coldest?",
+   "reading": {
+    "dimension": "warm",
+    "comparisons": [
+     {
+      "greater": "June",
+      "lesser": "March"
+     },
+     {
+      "greater": "March",
+      "lesser": "January"
+     }
+    ],
+    "find": "minimum"
+   },
+   "answer": "January"
+  },
+  {
+   "text": "Iris sings better than Jon. Jon sings better than Kim. Who sings best?",
+   "reading": {
+    "dimension": "sing well",
+    "comparisons": [
+     {
+      "greater": "Iris",
+      "lesser": "Jon"
+     },
+     {
+      "greater": "Jon",
+      "lesser": "Kim"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": "Iris"
+  },
+  {
+   "text": "Iris is younger than Jon. Kim is younger than Iris. Who is the oldest?",
+   "reading": {
+    "dimension": "young",
+    "comparisons": [
+     {
+      "greater": "Iris",
+      "lesser": "Jon"
+     },
+     {
+      "greater": "Kim",
+      "lesser": "Iris"
+     }
+    ],
+    "find": "minimum"
+   },
+   "answer": "Jon"
+  },
+  {
+   "text": "Lux is cheaper than Max. Max is cheaper than Nyx. Which is the most expensive?",
+   "reading": {
+    "dimension": "cheap",
+    "comparisons": [
+     {
+      "greater": "Lux",
+      "lesser": "Max"
+     },
+     {
+      "greater": "Max",
+      "lesser": "Nyx"
+     }
+    ],
+    "find": "minimum"
+   },
+   "answer": "Nyx"
+  },
+  {
+   "text": "Lux is cheaper than Max. Max is cheaper than Nyx. Which is cheapest?",
+   "reading": {
+    "dimension": "cheap",
+    "comparisons": [
+     {
+      "greater": "Lux",
+      "lesser": "Max"
+     },
+     {
+      "greater": "Max",
+      "lesser": "Nyx"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": "Lux"
+  },
+  {
+   "text": "Ola climbed higher than Pim. Pim climbed higher than Rui. Who climbed highest?",
+   "reading": {
+    "dimension": "climb high",
+    "comparisons": [
+     {
+      "greater": "Ola",
+      "lesser": "Pim"
+     },
+     {
+      "greater": "Pim",
+      "lesser": "Rui"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": "Ola"
+  },
+  {
+   "text": "Ola is a better cook than Pim. Who is the best cook?",
+   "reading": {
+    "dimension": "good",
+    "comparisons": [
+     {
+      "greater": "Ola",
+      "lesser": "Pim"
+     }
+    ],
+    "find": "maximum"
+   },
+   "answer": "Ola"
+  }
+ ]
+}

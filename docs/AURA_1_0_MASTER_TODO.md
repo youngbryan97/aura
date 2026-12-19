@@ -10408,6 +10408,23 @@ needs her 27B free (her app down, or her app's own influence trials).
   go to it ("calculate|compute|count ..."), and her model is handed one of 15 written strategies ("Translate each
   ordering phrase literally ...") with the orders around them. Her own ways are not asked first. It is the
   amplifier origin left on the F06 census, and replacing it belongs here.
+- 18 December 2026: Point 23, in part. What a word problem says is now measured apart from the answer proved from it,
+  for an order read from comparisons (`core/cognition/strict_comparisons.py`). Her reader took one comparative after
+  "is", in one word, and the two answer-format sentences it was written for. It now reads any degree an adjective or
+  adverb takes by its ending, of a thing or of what it does ("runs faster"). A comparison in the opposite is read as
+  the same order turned round where WordNet gives the two words as opposites ("younger", "shallowest"), and the word a
+  degree is of comes from WordNet's morphology, since her two parsers lemmatize "highest" differently. Her two parses,
+  spaCy's and Stanza's, each read the problem apart, and it is admitted only where both read the same order the same
+  way round (`tests/test_she_reads_an_order_from_comparisons.py`). On 44 problems written after the reader was
+  changed on a first set of 48 (`tools/measure_comparison_formalization.py`), 38 with an order to read: the reader
+  before read 1 as written, and this one 25, none wrongly, with 23 answers proved and none wrong; the 6 with no order
+  were refused by both. Read by spaCy's parse alone it read the same 25 and by Stanza's alone 28, so on these the
+  agreement cost 3 and stopped nothing. On the first 48 it stopped both of Stanza's wrong readings, one of them "sings
+  better" read as a degree of good where spaCy read well. Not read yet: a degree made with "more" or "most", an
+  intensifier ("much taller"), a comparative asked as the question, two names in one comparison ("Bram and Cato are
+  taller"), opposites WordNet does not pair (happy and sad, quick and slow), and other answer-format sentences. Left
+  of point 23: problems of other kinds, and putting ordering problems to this reader before
+  `core/brain/executable_reasoning.py` hands them to her model.
 - [ ] F24 A goal of hers ends. Added 30 November, Bryan: "anything else she can do or clear should be cleared instead of
   hanging around or coming back. it's ok for her to be done with a goal. generally." Closed when, after a restart, what
   has ended is ended, what she holds is still there, and none of it has come back. As found that day, in her store and in

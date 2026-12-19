@@ -22,6 +22,13 @@ and a verb names where a sense of it leads up to that one: "term", "dub", "title
 "consider" do not. A reader of the names a page gives its things asks this of the verb that gives one
 (core/language/what_a_text_calls_things.py).
 
+Adjectives and adverbs are read from their own files for two questions: whether two are opposites, and which word a
+comparative or superlative is a degree of. WordNet links a word in one sense to its opposite in another ("old" to
+"young", "fast" to "slow", "heavy" to "light"), word to word, so an order read in one of them can be read in the other
+turned round (core/cognition/strict_comparisons.py). The word a degree is of comes from WordNet's own morphology: its
+lists of the forms its rules do not make ("better", "bigger"), then its rules for the rest ("higher", "nicer"). A
+parser's lemmatizer is not asked, because two of hers give one word different lemmas ("highest" and "high").
+
 And for another: whether a verb can say that something goes on. "Keep", "go on", "carry on" and "proceed" each share a
 sense with "continue"; "stop", "quit", "close", "finish" and "start" share none (core/language/
 what_she_is_asked_to_do.py, asks_to_go_on_with).
@@ -37,7 +44,8 @@ from pathlib import Path
 
 from core.runtime.lockdep import checked_lock
 
-__all__ = ["can_name_a_thing", "gives_a_name", "noun_senses_of_kind", "says_it_goes_on", "senses_with_a_body"]
+__all__ = ["can_name_a_thing", "degree_of", "gives_a_name", "noun_senses_of_kind", "opposites",
+           "says_it_goes_on", "senses_with_a_body"]
 
 logger = logging.getLogger("Language.WhatAWordNames")
 
@@ -45,6 +53,10 @@ _LOADING = checked_lock("language.what_a_word_names.loading")
 
 #: The pointers that say a sense is a kind of another, or an instance of it, in WordNet's data files.
 _IS_A = (b"@", b"@i")
+#: The pointer that says a word in one sense is the opposite of a word in another.
+_OPPOSITE = b"!"
+#: WordNet's rules for an adjective's degrees, as its morphy applies them: an ending taken off, or put back as an "e".
+_DEGREE_ENDINGS = (("er", ""), ("est", ""), ("er", "e"), ("est", "e"))
 
 
 class _Nouns:
@@ -87,6 +99,29 @@ class _Nouns:
             else:
                 high = start
         return []
+
+    def words_at(self, offset: int) -> list[str]:
+        """The words of the sense at ``offset``, in its own order, each without the mark an adjective's place is given."""
+        end = self.data.find(b"\n", offset)
+        fields = self.data[offset:end].split(b" | ", 1)[0].split()
+        return [fields[4 + 2 * k].split(b"(", 1)[0].decode().lower() for k in range(int(fields[3], 16))]
+
+    def opposites_at(self, offset: int, word: str) -> set[str]:
+        """The words said to be the opposite of ``word`` in the sense at ``offset``."""
+        end = self.data.find(b"\n", offset)
+        fields = self.data[offset:end].split(b" | ", 1)[0].split()
+        words = self.words_at(offset)
+        at = 4 + 2 * len(words)
+        found: set[str] = set()
+        for k in range(int(fields[at])):
+            symbol, target, link = fields[at + 1 + 4 * k], fields[at + 2 + 4 * k], fields[at + 4 + 4 * k]
+            source, aim = int(link[:2], 16), int(link[2:], 16)
+            if symbol != _OPPOSITE or not source or words[source - 1] != word:
+                continue
+            theirs = self.words_at(int(target))
+            if 0 < aim <= len(theirs):
+                found.add(theirs[aim - 1])
+        return found
 
     def kinds_above(self, offset: int) -> list[int]:
         """The senses this sense is said to be a kind or an instance of."""
@@ -154,6 +189,64 @@ def _verbs() -> _Nouns | None:
             logger.info("what_a_word_names: WordNet's verbs are not here; no verb is read as naming or not")
             return None
         return _Nouns(*read, pos=b"v")
+
+
+@functools.cache
+def _of_degree() -> tuple[tuple[_Nouns, dict[str, frozenset[str]]], ...]:
+    """WordNet's adjectives and adverbs, read once each, as its nouns are, each with its list of the forms its rules do
+    not make; those not on this machine are left out."""
+    with _LOADING:
+        found = []
+        for index, data, forms, pos in (("index.adj", "data.adj", "adj.exc", b"a"),
+                                        ("index.adv", "data.adv", "adv.exc", b"r")):
+            try:
+                read = _read((index, data, forms))
+            except (OSError, zipfile.BadZipFile) as exc:
+                logger.info("what_a_word_names: WordNet's %s could not be read (%s)", index, exc)
+                continue
+            if read is None:
+                continue
+            irregular: dict[str, set[str]] = {}
+            for line in read[2].decode().splitlines():
+                form, *bases = line.split()
+                irregular.setdefault(form, set()).update(bases)
+            found.append((_Nouns(read[0], read[1], pos=pos), {k: frozenset(v) for k, v in irregular.items()}))
+        return tuple(found)
+
+
+@functools.lru_cache(maxsize=4096)
+def degree_of(word: str) -> frozenset[str] | None:
+    """The adjectives and adverbs ``word`` ("higher", "better") is a comparative or superlative of, by WordNet's
+    morphology, as its morphy reads each part of speech: that part's own list where the word is on it ("better": good,
+    well), else its rules, kept where that part has the word they make. "deeper" is on the adverbs' list, as deeply,
+    and made by the rules as the adjective deep, so it is a degree of both. Empty where none gives one; None where
+    WordNet's adjectives and adverbs are not here."""
+    parts = _of_degree()
+    form = word.lower()
+    if not parts or not form:
+        return None
+    made = {form[:-len(ending)] + back for ending, back in _DEGREE_ENDINGS if form.endswith(ending)}
+    found: set[str] = set()
+    for words, irregular in parts:
+        found |= irregular.get(form) or {base for base in made if base and words.senses(base)}
+    return frozenset(found)
+
+@functools.lru_cache(maxsize=4096)
+def opposites(word: str) -> frozenset[str] | None:
+    """The words WordNet gives as opposites of the adjective or adverb ``word`` (its lemma: "old", "fast") in any of its
+    senses; None where WordNet has neither the word nor its files here."""
+    parts = _of_degree()
+    key = "_".join(word.lower().split())
+    if not parts or not key:
+        return None
+    known = False
+    found: set[str] = set()
+    for part, _ in parts:
+        senses = part.senses(key)
+        known = known or bool(senses)
+        for sense in senses:
+            found |= part.opposites_at(sense, key)
+    return frozenset(found) if known else None
 
 
 @functools.cache
