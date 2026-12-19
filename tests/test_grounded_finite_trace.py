@@ -677,7 +677,29 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
         assert result["live_turn_contract"]["model_generation_used"] is False
         assert '"input" = 12' in result["response"]
         assert ('could not uniquely measure "output"' in result["response"]) is bool(index)
-    assert captures == ["Audio workbench"] * 5
+
+    for index, asked in enumerate((
+        json.dumps({**request, "discover_values": True}),
+        "Measure the visible numeric controls in Audio workbench.",
+    )):
+        body = chat.ChatRequest(message=asked, session_id=f"chat-window-automeasurement-{index}")
+        result = json.loads((await chat.api_chat(body, http, None, None)).body)
+        assert result["status"] == "window_measurement_observed"
+        assert result["live_turn_contract"]["model_generation_used"] is False
+        assert '"Input / Level (slider)" = 12' in result["response"]
+        assert '"Output / Level (slider)" = 31' in result["response"]
+        assert "could not be identified uniquely" in result["response"]
+        assert "Account display" not in result["response"]
+    assert captures == ["Audio workbench"] * 7
+
+    automatic = instrument.WindowGroundingRequest.model_validate({**request, "discover_values": True})
+    before = instrument.read_window_grounding(automatic).measurement
+    inventory = ElementInventory(tuple(reversed(elements)), app="Audio workbench", window="Mixer")
+    after = instrument.read_window_grounding(automatic).measurement
+    assert before is not None and after is not None
+    assert before.measurements == after.measurements
+    assert (before.surface, before.epoch) == (after.surface, after.epoch)
+    assert before.sequence < after.sequence
 
 
 @pytest.mark.parametrize("request_text", [

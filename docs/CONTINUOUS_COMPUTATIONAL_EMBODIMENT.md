@@ -413,3 +413,7 @@ controls](../tests/test_grounded_finite_trace.py) exercise both paths.
 Separate reads within the same capture scope can settle a missing control
 inventory without repeating an action. Replayed captures cannot count twice.
 Pixel trial receipts also bind their acknowledged delivery intervals.
+The owner can ask to measure visible numeric controls in a named foreground
+application. The reader derives stable features from unique accessibility
+selectors, retains exact integer readings from the same capture, and reports
+limits on coverage. No control action is required to collect those readings.

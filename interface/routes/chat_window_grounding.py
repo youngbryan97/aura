@@ -25,7 +25,8 @@ from interface.routes.chat_http_shapes import observed_capability_response
 from interface.routes.chat_inquiry_clarification import _active_owner
 
 _WINDOW_CONTROLS = re.compile(
-    r"(?:show me|list|what are)\s+(?:the\s+)?visible controls\s+(?:in|on)\s+"
+    r"(?:(?:show me|list|what are)\s+(?:the\s+)?visible controls"
+    r"|(?P<measure>measure\s+(?:the\s+)?visible numeric controls))\s+(?:in|on)\s+"
     r'(?:"(?P<quoted>[^"\r\n]{1,128})"|(?P<unquoted>[\w][\w &+_()-]{0,127}?))[.!?]?',
     re.IGNORECASE,
 )
@@ -44,7 +45,10 @@ def _window_request(said: str) -> dict | None:
     application = match["quoted"] or match["unquoted"]
     if match["quoted"] is None and re.search(r"\b(?:and|or|then)\b", application, re.IGNORECASE):
         return None
-    return {"schema": "aura.window_grounding.v1", "application": application}
+    result = {"schema": "aura.window_grounding.v1", "application": application}
+    if match["measure"]:
+        result["discover_values"] = True
+    return result
 
 
 async def run_window_grounding(said: str) -> JSONResponse | None:
@@ -75,8 +79,10 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
 
     text = result.reason
     if result.measurement is not None:
+        labels = result.feature_labels or {}
         values = ", ".join(
-            f"{json.dumps(axis)} = {lo}" if lo == hi else f"{json.dumps(axis)} between {lo} and {hi}"
+            f"{json.dumps(labels.get(axis, axis))} = {lo}" if lo == hi
+            else f"{json.dumps(labels.get(axis, axis))} between {lo} and {hi}"
             for axis, (lo, hi) in sorted(result.measurement.measurements.items())
         )
         text = f"I measured {values} in the nominated window."
@@ -88,7 +94,9 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
                 text += f" An exact reading of {json.dumps(result.next_axis)} could narrow it down."
         elif result.status == "measurement_partial":
             text += f" I could not uniquely measure {json.dumps(result.next_axis)}."
-        elif result.status != "measurement_observed":
+        elif result.status == "discovered_values" and result.reason:
+            text += f" {result.reason}"
+        elif result.status not in {"measurement_observed", "discovered_values"}:
             text += " The reading falls outside the supplied state definitions."
     if (discovery := result.discovery) is not None:
         if discovery.controls:
@@ -109,6 +117,7 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
         "request_sha256": canonical_request_hash(document), "status": result.status,
         "capture": result.measurement.model_dump(mode="json") if result.measurement else None,
         "anchor": result.anchor, "candidates": result.candidates, "next_axis": result.next_axis,
+        **({"feature_labels": result.feature_labels} if result.feature_labels else {}),
         **({"discovery": {
             "capture_sha256": discovery.capture_sha256, "controls": len(discovery.controls),
             "unresolved_controls": discovery.unresolved_controls, "omitted_controls": discovery.omitted_controls,
@@ -116,7 +125,7 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
     }, once=True)
     if discovery is not None:
         status = "window_controls_observed"
-    elif result.status == "measurement_observed":
+    elif result.status in {"measurement_observed", "discovered_values"}:
         status = "window_measurement_observed"
     else:
         status = "window_grounded" if result.anchor is not None else "window_grounding_open"

@@ -79,9 +79,12 @@ class WindowGroundingRequest(BaseModel):
     application: _Label
     features: dict[_Label, WindowMeasurement] | None = Field(default=None, min_length=1, max_length=16)
     anchors: dict[_Label, MeasurementIntervals] | None = Field(default=None, min_length=1, max_length=128)
+    discover_values: bool = False
 
     @model_validator(mode="after")
     def _validate_axes(self) -> WindowGroundingRequest:
+        if self.discover_values and (self.features is not None or self.anchors is not None):
+            raise ValueError("Choose automatic value discovery or supply explicit measurement features.")
         if self.anchors is not None and self.features is None:
             raise ValueError("Checking state definitions requires control selectors.")
         for bounds in (self.anchors or {}).values():
@@ -114,6 +117,7 @@ class WindowGrounding:
     candidates: tuple[str, ...] = ()
     next_axis: str | None = None
     discovery: WindowControls | None = None
+    feature_labels: dict[str, str] | None = None
 
 
 def _unique_control(
@@ -258,6 +262,8 @@ def read_window_grounding(request: WindowGroundingRequest) -> WindowGrounding:
         discovery = discover_window_controls(reading.inventory, window_scope=window_scope)
         if discovery is None:
             return WindowGrounding("inventory_unavailable", "The window did not supply a fresh control reading.")
+        if request.discover_values:
+            return _read_discovered_values(reading.inventory, discovery, window_scope)
         return WindowGrounding("controls_observed", discovery=discovery)
     measurement = measure_window(reading.inventory, request.features, sequence=time.monotonic_ns(), window_scope=window_scope)
     if measurement is None:
@@ -273,3 +279,29 @@ def read_window_grounding(request: WindowGroundingRequest) -> WindowGrounding:
     axes, next_measurement = distinguish_anchors(request.anchors, measurement.measurements, candidates)
     return WindowGrounding("anchor_unresolved", measurement=measurement, candidates=tuple(candidates),
                            next_axis=next_measurement["axis"] if next_measurement else next(iter(axes), None))
+
+
+def _read_discovered_values(
+    inventory: ElementInventory, discovery: WindowControls, window_scope: str,
+) -> WindowGrounding:
+    features = {}
+    labels = {}
+    for control in discovery.controls:
+        if "value" not in control.properties:
+            continue
+        selector = control.selector
+        identity = canonical_request_hash(asdict(selector))
+        features[identity] = WindowMeasurement(role=selector.role, name=selector.name, under=selector.under)
+        labels[identity] = " / ".join((*selector.under, selector.name)) + f" ({selector.role})"
+    selected = dict(sorted(features.items())[:16])
+    if not selected:
+        return WindowGrounding("no_measurement", "The window supplied no uniquely identifiable numeric controls.")
+    measurement = measure_window(inventory, selected, sequence=time.monotonic_ns(), window_scope=window_scope)
+    if measurement is None:
+        return WindowGrounding("no_measurement", "The discovered controls supplied no exact integer reading.")
+    unread = len(features) - len(measurement.measurements)
+    reason = f"{unread} discovered numeric controls were outside the measurement limit or lacked an exact integer reading." if unread else ""
+    if discovery.omitted_controls or discovery.unresolved_controls:
+        reason += (" " if reason else "") + "Some window controls were outside the report or could not be identified uniquely."
+    return WindowGrounding("discovered_values", reason, measurement=measurement,
+                           feature_labels={identity: labels[identity] for identity in measurement.measurements})
