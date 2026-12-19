@@ -186,7 +186,8 @@ class HerOwnTime:
             why = ("I was already committed to this work." if option.owed else
                    "It ranked first on a draw from my estimates of what the available actions were worth.")
             decision = {"id": chosen.id, "at": chosen.at, "expected": chosen.expected, "uncertainty": chosen.unsure,
-                        "drawn": chosen.drawn, "counted": chosen.counted, "owed": option.owed}
+                        "drawn": chosen.drawn, "counted": chosen.counted, "owed": option.owed,
+                        "origin_refs": list(chosen.origin_refs)}
             self.doing = {"id": option.id, "kind": option.kind, "what": option.what, "why": why,
                           "offered_because": option.why, "decision": decision, "since": time.time()}
             await self.keep()

@@ -76,8 +76,10 @@ import logging
 import math
 import time
 from collections.abc import Iterable, Mapping
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -125,6 +127,7 @@ REACHABLE_KINDS: frozenset[str] = frozenset({"topic", "person", "game"})
 
 #: How many of the things a thing has come with are kept for it.
 MAX_COMPANY = 16
+MAX_CONTACT_INFLUENCES = 8
 
 #: An inquiry about a subject and a return to a place she can play.
 FIND_OUT = "find_out"
@@ -198,6 +201,22 @@ class Way:
         self.liking += (liking - self.liking) / min(self.times, _WINDOW)
 
 
+@dataclass(frozen=True, slots=True)
+class ContactInfluence:
+    """A bounded observation of how one actual contact changed a valuation."""
+
+    turn: int
+    source_ref: str
+    received: float
+    credit: float
+    before: float
+    after: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"turn": self.turn, "source_ref": self.source_ref, "received": self.received,
+                "credit": self.credit, "before": self.before, "after": self.after}
+
+
 @dataclass
 class Thing:
     key: str
@@ -227,6 +246,9 @@ class Thing:
     where: str = ""
     #: The things it has come with, and in how many turns.
     came_with: dict[str, int] = field(default_factory=dict)
+    # Keep the earliest available influence and a small recent sample.
+    # A digest connects a delivered appraisal to its existing custody record.
+    contact_influences: list[ContactInfluence] = field(default_factory=list)
 
     @property
     def kind(self) -> str:
@@ -252,6 +274,7 @@ class Thing:
             "under_way": dict(self.under_way),
             "where": self.where,
             "came_with": dict(self.came_with),
+            "contact_influences": [item.to_dict() for item in self.contact_influences],
         }
 
     @classmethod
@@ -276,6 +299,22 @@ class Thing:
         thing.under_way = {str(k): int(v) for k, v in dict(data.get("under_way", {})).items()}
         thing.where = str(data.get("where", ""))
         thing.came_with = {str(k): int(v) for k, v in dict(data.get("came_with", {})).items()}
+        stored_influences = data.get("contact_influences")
+        for item in stored_influences[:MAX_CONTACT_INFLUENCES] if isinstance(stored_influences, list) else ():
+            if not isinstance(item, Mapping):
+                continue
+            try:
+                contact = ContactInfluence(**item)
+                if (type(contact.turn) is int and 0 < contact.turn <= thing.last
+                        and isinstance(contact.source_ref, str)
+                        and (not contact.source_ref or (len(contact.source_ref) == 64
+                             and all(char in "0123456789abcdef" for char in contact.source_ref)))
+                        and all(math.isfinite(value) and -1 <= value <= 1 for value in
+                                (contact.received, contact.before, contact.after))
+                        and math.isfinite(contact.credit) and 0 <= contact.credit <= 1):
+                    thing.contact_influences.append(contact)
+            except (TypeError, ValueError):
+                continue
         return thing
 
 
@@ -307,6 +346,16 @@ class Want:
     #: The episode she pictures: who or what it would be with, what it would
     #: be worth and in which kinds of good, and how many turns it is drawn from.
     episode: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def origin_refs(self) -> tuple[str, ...]:
+        """The retained contact references behind this valuation's imagined episode."""
+        return tuple(dict.fromkeys(
+            item["source_ref"]
+            for key in ("contact_influences", "company_contact_influences")
+            for item in self.episode.get(key, ())
+            if item["source_ref"]
+        ))
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -361,6 +410,7 @@ class WhatSheWants(_WantReadouts):
 
     def __init__(self, path: str | Path | None = None, *, engine: Any = None) -> None:
         self._lock = checked_lock("conation.what_she_wants", reentrant=True)
+        self._exchange_lock = checked_lock("conation.exchange_appraisal")
         self._things: dict[str, Thing] = {}
         self._applied_exchange_reads: dict[str, None] = {}
         self._turns = 0
@@ -431,6 +481,7 @@ class WhatSheWants(_WantReadouts):
         bound_to_turn: bool = False,
         defer_persistence: bool = False,
         save_contact: bool = True,
+        source_ref: str = "",
     ) -> dict[str, Any]:
         """One turn's contact with everything it was about.
 
@@ -487,6 +538,7 @@ class WhatSheWants(_WantReadouts):
                 gain = thing.unsure / total
                 shares[thing.key] = gain
                 held_before = _way_held(thing)
+                before = thing.liking
                 thing.liking = max(-1.0, min(1.0, thing.liking + gain * error))
                 thing.unsure = max(floor, thing.unsure * (1.0 - gain))
                 held_now = _way_held(thing)
@@ -503,6 +555,12 @@ class WhatSheWants(_WantReadouts):
                     })
                     del self._minds[:-_WINDOW]
                 thing.contacts += 1
+                if thing.reachable:
+                    thing.contact_influences.append(ContactInfluence(
+                        self._turns, source_ref, liking, gain, before, thing.liking,
+                    ))
+                    if len(thing.contact_influences) > MAX_CONTACT_INFLUENCES:
+                        del thing.contact_influences[1]
                 thing.good += liking > 0.0
                 thing.last = self._turns
                 rate = 1.0 / min(thing.contacts, _WINDOW)
@@ -688,6 +746,9 @@ class WhatSheWants(_WantReadouts):
                 "worth": max(-1.0, min(1.0, best_worth)),
                 "kinds": {channel: round(paid, 4) for channel, paid in sorted(kinds.items()) if abs(paid) > 1e-9},
                 "drawn_from": drawn_from,
+                "contact_influences": [item.to_dict() for item in thing.contact_influences],
+                "company_contact_influences": ([item.to_dict() for item in best_company.contact_influences]
+                                               if best_company is not None else []),
             }
 
     def began(self, key: str, item: str, words: str, *, label: str = "") -> None:
@@ -1078,6 +1139,19 @@ def read_turn(
     on, and the one topic label the turn arrived with is not used.
     """
     record = record or get_what_she_wants()
+    # Delivered exchange appraisal is one operation, even if two workers
+    # encounter an outbox retry simultaneously. The state lock stays free
+    # during subject reading and ordinary writer custody.
+    with record._exchange_lock if operation_id else nullcontext():
+        return _read_turn(present, reading, record, said=said, conversation=conversation,
+                          defer_persistence=defer_persistence, operation_id=operation_id)
+
+
+def _read_turn(
+    present: Iterable[str], reading: Any, record: WhatSheWants,
+    *, said: Iterable[str], conversation: tuple[str, float] | None,
+    defer_persistence: bool, operation_id: str,
+) -> dict[str, Any]:
     if operation_id and record.read_exchange_already(operation_id):
         if not _save(record):
             raise OSError("appraisal snapshot did not commit")
@@ -1115,6 +1189,10 @@ def read_turn(
     labels = {key: key.split(":", 1)[1].strip() for key in reachable}
     result = None
     try:
+        from core.runtime.turn_outcome import current_turn
+
+        active_turn = current_turn()
+        source = operation_id or (active_turn.turn_id if active_turn is not None else "")
         result = record.met(
             keys,
             liking_of(reading),
@@ -1126,6 +1204,7 @@ def read_turn(
             bound_to_turn=conversation is not None,
             defer_persistence=defer_persistence,
             save_contact=not bool(operation_id),
+            source_ref=sha256(source.encode()).hexdigest() if source else "",
         )
         if operation_id:
             # The outbox owns one application of this revision. Keep its

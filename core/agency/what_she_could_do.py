@@ -327,7 +327,8 @@ def things_to_find_out(hers: HerOwnTime, looks: LooksInto) -> list[Option]:
         out.append(Option(f"find_out:{want.thing}", "find_out", f"find out more about {want.label}" + (f": {_whole(open_one.question)}" if open_one is not None else ""), _short(want.why),
                           known={"wanted": max(0.0, min(1.0, float(want.utility))), "new": 1.0 / (1.0 + want.contacts), "unfinished": 1.0 if want.unfinished else 0.0,
                                  "answered": held.met if held is not None else 0.0},
-                          drives={"curiosity": _asking("curiosity")}, cost_s=90.0, does=does))
+                          drives={"curiosity": _asking("curiosity")}, cost_s=90.0, does=does,
+                          origin_refs=getattr(want, "origin_refs", ())))
         if len(out) >= OF_A_SORT:
             break
     return out
@@ -488,6 +489,7 @@ def things_to_make(make: Callable[[Any], Awaitable[None]]) -> list[Option]:
             f"make:new:{want.thing}", "make", f"explore {want.label} in a temporary software experiment", _short(want.why),
             known={**common, "interest utility": want.priority}, drives=drives, cost_s=1200.0,
             does=lambda want=want: _make_something(make, want),
+            origin_refs=getattr(want, "origin_refs", ()),
         ))
     return out
 

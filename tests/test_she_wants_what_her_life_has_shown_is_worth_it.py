@@ -286,3 +286,64 @@ def test_exchange_writes_one_snapshot_with_its_care_and_contact_together(record,
     }
     topic = reopened.thing("topic:anemone")
     assert (topic is not None and topic.contacts == 1) is measured
+
+
+def test_retained_contact_influences_connect_appraisal_to_interest_after_restart(record, tmp_path):
+    from hashlib import sha256
+    from types import SimpleNamespace
+
+    from core.conation.what_she_wants import read_turn
+    from tests.fixtures.things_her_library_names import NamesThese
+
+    record.about = NamesThese("anemone")
+    reading = SimpleNamespace(measured=True, worth=1.0, size=0.7, payoff={})
+    initial = "appraisal-origin"
+    for index in range(12):
+        operation = initial if index == 0 else f"appraisal-{index}"
+        read_turn(["person:ines"], reading, record, said=("Anemones", "Their tentacles fascinate me."),
+                  conversation=("visit", float(index)), operation_id=operation)
+    assert read_turn(["person:ines"], reading, record, operation_id="appraisal-11") == {"read": False}
+    reopened = WhatSheWants(tmp_path / "wants.json", engine=ConationEngine())
+    topic = reopened.thing("topic:anemone")
+    assert topic.contacts == 12
+    evidence = reopened.imagine(topic.key)["contact_influences"]
+    assert len(evidence) == 8
+    assert evidence[0]["source_ref"] == sha256(initial.encode()).hexdigest()
+    assert evidence[-1]["source_ref"] == sha256(b"appraisal-11").hexdigest()
+    assert evidence[0]["before"] == 0.0 < evidence[0]["after"]
+    assert evidence[-1]["turn"] == topic.last
+    assert all(row["credit"] > 0 for row in evidence)
+
+
+
+def test_concurrent_replay_of_one_delivered_appraisal_cannot_teach_twice(record, monkeypatch):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    from core.conation.what_she_wants import read_turn
+    from tests.fixtures.things_her_library_names import NamesThese
+
+    record.about = NamesThese("anemone")
+    original = record.about.read
+    start = threading.Barrier(2)
+
+    def read_slowly(*words):
+        time.sleep(0.05)
+        return original(*words)
+
+    monkeypatch.setattr(record.about, "read", read_slowly)
+    reading = SimpleNamespace(measured=True, worth=1.0, size=0.7, payoff={})
+
+    def appraise():
+        start.wait(timeout=5)
+        return read_turn(["person:ines"], reading, record, said=("Anemone", "Its tentacles"),
+                         conversation=("visit", 1.0), operation_id="one-delivered-appraisal")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(appraise)
+        second = pool.submit(appraise)
+        assert sorted([first.result(timeout=10)["read"], second.result(timeout=10)["read"]]) == [False, True]
+    topic = record.thing("topic:anemone")
+    assert topic.contacts == 1 and len(topic.contact_influences) == 1

@@ -117,6 +117,8 @@ class Option:
     way: str = ""
     #: What kind of thing it is for, as her own code names the kinds, and never in anybody's words; "" where there is none.
     about: str = ""
+    #: Retained observations behind the proposal, independent of choice scoring.
+    origin_refs: tuple[str, ...] = ()
 
     def features(self) -> dict[str, float]:
         """What of it what it is worth is learned from."""
@@ -160,6 +162,7 @@ class Chosen:
     #: Which outcome this was of those weighed, and how much it counted, which is what it takes to change it later.
     weighed: int | None = None
     counts: float = 1.0
+    origin_refs: tuple[str, ...] = ()
 
     def says(self) -> str:
         """The grounds in a sentence, from what was measured."""
@@ -409,7 +412,8 @@ class WhatSheDoesNext:
                                "likely_best": round(float(likely[at]), 3), "loses": round(float(loses[at]), 3)}
                               for at, (d, e, u, o) in enumerate(rows[1:7], start=1)],
                         counted=[(name, round(value, 3)) for name, value in counted], features=best.features(), way=best.way,
-                        likely_best=round(float(likely[0]), 3), loses=round(float(loses[0]), 3), about=best.about, plain=plain)
+                        likely_best=round(float(likely[0]), 3), loses=round(float(loses[0]), 3), about=best.about, plain=plain,
+                        origin_refs=best.origin_refs)
         # What has never been done is expected to come to nothing in particular, and is found out by doing it.
         if can_rest and drawn <= 0.0 and expected < 0.0 and not best.owed:
             logger.info("She rests: the best of %d things to do, %s, would come to %+.2f.", len(held), best.what[:80], drawn)
@@ -478,6 +482,7 @@ class WhatSheDoesNext:
                 try:
                     held = dict(row)
                     held["counted"] = [tuple(one) for one in held.get("counted") or ()]
+                    held["origin_refs"] = tuple(held.get("origin_refs") or ())
                     chosen = Chosen(**held)
                     if not (
                         all(isinstance(value, str) for value in (chosen.id, chosen.kind, chosen.what, chosen.way))

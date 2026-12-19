@@ -7,6 +7,7 @@ that acts on the winner.
 from __future__ import annotations
 
 import random
+from hashlib import sha256
 
 import pytest
 
@@ -28,7 +29,8 @@ def record(tmp_path):
     for turn in range(24):
         key, paid = (TIDE, 0.6) if turn % 2 == 0 else (LOGS, -0.5)
         held.went(key, "web_search", label=LABELS[key])
-        held.met(["self", key], paid + rng.uniform(-0.2, 0.2), reachable=[key], labels=LABELS)
+        held.met(["self", key], paid + rng.uniform(-0.2, 0.2), reachable=[key], labels=LABELS,
+                 source_ref=sha256(f"experience-{turn}".encode()).hexdigest())
     for satiation in _conation(held).dynamics._satiation.values():
         satiation.last_update -= 600.0
     yield held
@@ -155,3 +157,22 @@ def test_a_plan_she_did_not_finish_stays_open_until_she_finishes_it(record):
 def test_a_search_that_failed_leaves_nothing_open(record):
     _acted(record, verified=False)
     assert record.thing(TIDE).open == {}
+
+
+
+def test_personal_experience_sources_reach_the_actual_choice_and_survive_reopen(record, tmp_path):
+    from core.agency.her_own_time import HerOwnTime
+    from core.agency.what_she_could_do import things_to_find_out
+    from core.agency.what_she_does_next import WhatSheDoesNext
+
+    offer, = things_to_find_out(HerOwnTime(path=tmp_path / "own-time.json"), None)
+    assert offer.id == f"find_out:{TIDE}"
+    assert offer.origin_refs[0] == sha256(b"experience-0").hexdigest()
+    assert offer.origin_refs[-1] == sha256(b"experience-22").hexdigest()
+    journal = tmp_path / "personal-choices.json"
+    chooser = WhatSheDoesNext(path=journal, seed=7)
+    _, chosen = chooser.choose([offer], can_rest=False)
+    assert chosen.origin_refs == offer.origin_refs
+    chooser.keep()
+    remembered, = WhatSheDoesNext(path=journal).choices()
+    assert remembered.origin_refs == offer.origin_refs

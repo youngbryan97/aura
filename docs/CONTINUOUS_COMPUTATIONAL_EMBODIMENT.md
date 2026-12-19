@@ -313,3 +313,7 @@ state hashes, criteria, errors and private turn identifiers stay inside the
 runtime. The content digest supports integrity checks on the exported object.
 A separate attestation and independent challenge custody are still required
 for outside proof of origin or generalization.
+
+The [continuous personal development ledger](CONTINUOUS_PERSONAL_DEVELOPMENT.md)
+tracks the fifteen-layer integration proposal, shared developmental mechanisms,
+and CPD01–CPD30 acceptance claims. It uses the same evidence stages.
