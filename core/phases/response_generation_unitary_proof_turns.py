@@ -10,121 +10,33 @@ import asyncio
 from typing import Any
 
 
-async def _retry_against_the_answer_options(
-    *,
-    _ensure_symbolic_consistency: Any,
-    final_answer: Any,
-    llm: Any,
-    model_tier: Any,
-    new_state: Any,
-    objective: Any,
-    option_present: Any,
-    option_values: Any,
-    request_timeout: Any,
-    routing_origin: Any,
-    self: Any,
-    strict_envelope: Any,
-    verify_system_prompt: Any,
+async def _ask_the_strict_task_again(
+    llm: Any, task: str, *, model_tier: Any, origin: Any, purpose: str, request_timeout: float, state: Any, action: str,
 ) -> Any:
-    """Retry once when the answer ignored the options the task supplied.
-
-    Moved out of ``UnitaryResponsePhase.execute`` by tools/extract_seam.py, which
-    checks the body against the original token for token before
-    writing. It reads 12 name(s) from the turn and hands back
-    1.
-    """
+    """The same task put to her model again and nothing said of the answer before it, drawn as any answer is; "" where
+    the ask failed. What is wrong with an answer is for her validators to say (core/reasoning), never for her model."""
     from .response_generation_unitary import (
         _RESPONSE_RECOVERABLE_ERRORS,
         _record_response_degradation,
-        logger,
         mlx_strict_answer_contract_enabled,
     )
 
-    if option_values and not option_present:
-        option_system_prompt = (
-            f"{verify_system_prompt} The original task provides answer options. "
-            f"You must choose exactly one of these option values: {', '.join(option_values)}. "
-            "Do not return the subject label or variable name."
+    strict = mlx_strict_answer_contract_enabled(origin=origin)
+    allowed = min(request_timeout, 90.0)
+    try:
+        return await asyncio.wait_for(
+            llm.think(
+                task, messages=[{"role": "user", "content": task}], prefer_tier=model_tier, deep_handoff=False,
+                allow_cloud_fallback=False, origin=origin, purpose=purpose, is_background=False, foreground_request=True,
+                protected_foreground_lane=True, skip_runtime_payload=True, disable_prompt_cache=True,
+                clear_prompt_cache=True, max_tokens=96, num_predict=96, timeout=allowed, state=state,
+                strict_answer_contract=strict, strict_value_contract=not strict,
+            ),
+            timeout=allowed + 5.0,
         )
-        option_messages = [
-            {"role": "system", "content": option_system_prompt},
-            {
-                "role": "user",
-                "content": (
-                    f"Original task:\n{objective}\n\n"
-                    f"Invalid candidate answer:\n{final_answer}\n\n"
-                    f"Choose exactly one option value from: {', '.join(option_values)}"
-                ),
-            },
-        ]
-        try:
-            option_verified = await asyncio.wait_for(
-                llm.think(
-                    objective,
-                    messages=option_messages,
-                    system_prompt=option_system_prompt,
-                    prefer_tier=model_tier,
-                    deep_handoff=False,
-                    allow_cloud_fallback=False,
-                    origin=routing_origin,
-                    purpose="strict_proof_answer_option_verify",
-                    is_background=False,
-                    foreground_request=True,
-                    protected_foreground_lane=True,
-                    strict_answer_contract=mlx_strict_answer_contract_enabled(
-                        origin=routing_origin
-                    ),
-                    strict_value_contract=not mlx_strict_answer_contract_enabled(
-                        origin=routing_origin
-                    ),
-                    skip_runtime_payload=True,
-                    disable_prompt_cache=True,
-                    clear_prompt_cache=True,
-                    temperature=0.0,
-                    max_tokens=64,
-                    num_predict=64,
-                    timeout=min(request_timeout, 90.0),
-                    state=new_state,
-                ),
-                timeout=min(request_timeout, 90.0) + 5.0,
-            )
-        except _RESPONSE_RECOVERABLE_ERRORS as option_verify_exc:
-            _record_response_degradation(
-                option_verify_exc,
-                "UnitaryResponse: strict proof option verification retry failed: %s",
-                action="returned unverified option-shaped strict proof response after verifier failed",
-                severity="warning",
-            )
-            option_verified = ""
-        if isinstance(option_verified, dict):
-            option_verified = (
-                option_verified.get("content")
-                or option_verified.get("response")
-                or ""
-            )
-        option_envelope = self._coerce_strict_answer_envelope(option_verified)
-        if option_envelope and self._strict_answer_value_allowed(
-            objective,
-            self._strict_answer_value_from_envelope(option_envelope),
-            option_values=option_values,
-        ):
-            strict_envelope = option_envelope
-            strict_envelope = await _ensure_symbolic_consistency(
-                strict_envelope,
-                stage="option_verifier",
-            )
-        elif option_envelope:
-            logger.warning(
-                "UnitaryResponse: rejected strict proof option verifier non-option: %r",
-                self._strict_answer_value_from_envelope(option_envelope),
-            )
-        if not self._strict_answer_value_allowed(
-            objective,
-            self._strict_answer_value_from_envelope(strict_envelope),
-            option_values=option_values,
-        ):
-            raise RuntimeError("strict_proof_option_contract_unmet")
-    return strict_envelope
+    except _RESPONSE_RECOVERABLE_ERRORS as exc:
+        _record_response_degradation(exc, f"UnitaryResponse: {purpose} failed: %s", action=action, severity="warning")
+        return ""
 
 
 async def _repair_an_incomplete_proof_evaluation(
@@ -157,33 +69,11 @@ async def _repair_an_incomplete_proof_evaluation(
         objective,
         response_text,
     ):
-        repair_system_prompt = self._build_proof_evaluation_system_prompt(
-            new_state,
-            contract,
-        )
-        repair_system_prompt = (
-            "The previous proof/evaluation draft was incomplete or fragmentary. "
-            "Regenerate a complete answer now. Use 3-6 complete sentences for explanation/planning tasks, "
-            "answer only the current task, and do not mention this repair instruction.\n\n"
-            f"{repair_system_prompt}"
-        )
-        repair_messages = [
-            {"role": "system", "content": repair_system_prompt},
-            {
-                "role": "user",
-                "content": (
-                    f"Current task:\n{objective}\n\n"
-                    f"Incomplete draft:\n{response_text[:1200]}\n\n"
-                    "Return a complete final response."
-                ),
-            },
-        ]
         try:
             repaired = await asyncio.wait_for(
                 llm.think(
                     objective,
-                    messages=repair_messages,
-                    system_prompt=repair_system_prompt,
+                    messages=[{"role": "user", "content": objective}],
                     prefer_tier=model_tier,
                     deep_handoff=False,
                     allow_cloud_fallback=False,

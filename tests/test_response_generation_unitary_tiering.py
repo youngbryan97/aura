@@ -404,31 +404,6 @@ async def test_short_confusion_turn_reaches_llm(monkeypatch):
     assert "crossed a wire" in new_state.cognition.last_response
 
 
-def test_compact_router_prompt_does_not_embed_objective_labels_for_ordinary_chat():
-    state = AuraState()
-    state.cognition.current_origin = "api"
-    state.cognition.current_objective = "Maybe one day. Maybe others from the stars will share their voices with us."
-    state.cognition.phenomenal_state = "Quietly monitoring continuity."
-    state.identity.current_narrative = "I am Aura."
-    state.response_modifiers["response_contract"] = {
-        "is_user_facing": True,
-        "reason": "ordinary_dialogue",
-        "requires_search": False,
-        "requires_memory_grounding": False,
-        "requires_state_reflection": False,
-        "requires_aura_stance": False,
-    }
-
-    phase = UnitaryResponsePhase(SimpleNamespace(organs={}))
-
-    prompt = phase._build_compact_router_system_prompt(state)
-
-    assert "Current objective:" not in prompt
-    assert "Previous session objective:" not in prompt
-    assert "OBJ:" not in prompt
-    assert "PREV_OBJ:" not in prompt
-
-
 @pytest.mark.asyncio
 async def test_unitary_response_uses_context_assembler_messages(monkeypatch):
     state = AuraState()
@@ -942,11 +917,7 @@ async def test_unitary_response_injects_active_grounding_evidence_for_targeted_f
     kernel = SimpleNamespace(organs={})
     phase = UnitaryResponsePhase(kernel)
 
-    def _compact_should_not_run(_state):
-        pytest.fail("compact router path should not be used for active grounding evidence")
-
-    phase._build_compact_router_system_prompt = _compact_should_not_run  # type: ignore[method-assign]
-    phase._build_system_prompt = lambda _state: "full-system"  # type: ignore[method-assign]
+    phase._what_a_skill_returned = lambda _state: "what the skill returned"  # type: ignore[method-assign]
 
     monkeypatch.setattr(
         "core.phases.response_generation_unitary.ContextAssembler.build_messages",
@@ -977,7 +948,7 @@ async def test_unitary_response_injects_active_grounding_evidence_for_targeted_f
         msg["role"] == "system" and "[ACTIVE GROUNDING EVIDENCE]" in msg["content"]
         for msg in kwargs["messages"]
     )
-    assert kwargs["messages"][0]["content"].startswith("##") or "full-system" in kwargs["messages"][0]["content"]
+    assert "what the skill returned" in kwargs["messages"][0]["content"]
     assert new_state.cognition.last_response == "It says refunds are available within 30 days."
 
 
@@ -1115,44 +1086,6 @@ async def test_unitary_response_uses_direct_computer_use_reply_without_llm(monke
 
     llm.think.assert_not_awaited()
     assert new_state.cognition.last_response == "I opened a browser tab for https://duckduckgo.com/?q=aliens."
-
-
-@pytest.mark.asyncio
-async def test_unitary_response_injects_engineering_guidance_for_coding_turns(monkeypatch):
-    state = AuraState()
-    state.cognition.current_origin = "api"
-    state.cognition.current_objective = "Debug the failing pytest in core/runtime/conversation_support.py."
-    state.response_modifiers["coding_request"] = True
-    state.response_modifiers["coding_complexity_score"] = 0.78
-    state.response_modifiers["coding_route_hints"] = {
-        "has_test_failure": True,
-        "active_coding_thread": True,
-    }
-    state.response_modifiers["deep_handoff"] = True
-
-    llm = SimpleNamespace(think=AsyncCallProbe(return_value="The likely root cause is stale context injection."))
-    kernel = SimpleNamespace(organs={})
-    phase = UnitaryResponsePhase(kernel)
-
-    monkeypatch.setattr(
-        "core.container.ServiceContainer.get",
-        staticmethod(lambda name, default=None: llm if name == "llm_router" else default),
-    )
-    monkeypatch.setattr(
-        "core.phases.response_generation_unitary.build_response_contract",
-        lambda _state, _objective, is_user_facing=False: ResponseContract(
-            is_user_facing=is_user_facing,
-            reason="ordinary_dialogue",
-            tool_evidence_available=True,
-        ),
-    )
-
-    new_state = await phase.execute(state, objective=state.cognition.current_objective, priority=True)
-
-    _, kwargs = llm.think.await_args
-    assert "## ENGINEERING RESPONSE MODE" in kwargs["system_prompt"]
-    assert "root cause" in kwargs["system_prompt"].lower()
-    assert new_state.cognition.last_response == "The likely root cause is stale context injection."
 
 
 @pytest.mark.asyncio
@@ -1541,8 +1474,8 @@ async def test_unitary_response_background_turn_uses_minimal_prompt(monkeypatch)
     assert kwargs["skip_runtime_payload"] is True
     assert kwargs["state"] is new_state
     assert kwargs["prefer_tier"] == "tertiary"
-    assert "internal background reflection" in kwargs["messages"][0]["content"].lower()
-    assert "YOUR LIVE NEURAL STATE" not in kwargs["messages"][0]["content"]
+    assert not kwargs["system_prompt"] and not [m for m in kwargs["messages"] if m["role"] == "system"]
+    assert kwargs["messages"][0]["role"] == "runtime_evidence" and "Current objective: " in kwargs["messages"][0]["content"]
     assert new_state.cognition.last_response == "internal note"
 
 
@@ -1684,20 +1617,3 @@ async def test_unitary_response_adds_no_render_to_a_reply_with_a_formula(monkeyp
 
     assert new_state.cognition.last_response == llm_reply
     assert "autonomously rendering" not in new_state.cognition.last_response
-
-
-def test_live_expression_keeps_state_without_scripted_neurochemical_tone(monkeypatch):
-    from core.container import ServiceContainer
-
-    monoamines = SimpleNamespace(chemicals={"serotonin": SimpleNamespace(effective=0.1)})
-    monkeypatch.setattr(
-        ServiceContainer,
-        "get",
-        staticmethod(lambda name, default=None: monoamines if name == "neurochemical_system" else default),
-    )
-    phase = UnitaryResponsePhase.__new__(UnitaryResponsePhase)
-    state = AuraState.default()
-    rendered = phase._build_live_self_expression_block(state, SimpleNamespace())
-
-    assert "state" in rendered
-    assert "keep my responses short and direct" not in rendered

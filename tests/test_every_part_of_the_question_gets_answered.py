@@ -802,26 +802,6 @@ def test_the_violation_reaches_the_validator():
     assert not result.ok
 
 
-def test_the_repair_block_quotes_the_dropped_question():
-    """"Answer every part" was already in the prompt when this happened.
-
-    Naming the specific question that went unanswered is what is new.
-    """
-    from core.phases.dialogue_policy import (
-        DialogueValidation,
-        build_dialogue_repair_block,
-    )
-
-    shape = analyze_prompt_shape(LIVE_MESSAGE)
-    block = build_dialogue_repair_block(
-        _Contract(shape),
-        DialogueValidation(ok=False, violations=["unanswered_question_part"]),
-        LIVE_REPLY_THAT_DROPPED_HALF,
-    )
-
-    assert "enjoy" in block
-
-
 def test_a_turn_without_the_coverage_flag_is_left_alone():
     """No contract requirement, no check — this must not fire everywhere."""
 

@@ -3949,7 +3949,6 @@ tests/unity/test_memory_unity_commits.py
 tests/unity/test_mind_moment.py
 tests/unity/test_self_world_binding.py
 tests/unity/test_temporal_binding_field.py
-tests/unity/test_unity_adversarial_prompting.py
 tests/unity/test_unity_end_to_end.py
 tests/unity/test_unity_monitor.py
 tests/unity/test_unity_repair.py

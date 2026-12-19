@@ -29,7 +29,3 @@ def test_live_prompt_scaffolding_uses_state_grounded_language() -> None:
 
     for fragment in FORBIDDEN_LIVE_PROMPT_FRAGMENTS:
         assert fragment not in joined
-
-    assert "STATE_GROUNDING:" in joined
-    assert "Functional state telemetry:" in joined
-    assert "State-grounded report right now:" in joined

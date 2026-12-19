@@ -75,35 +75,12 @@ PROMPT_PARTS: dict[str, str] = {
     "examples": "## CONVERSATIONAL EXAMPLES",
     "attractors": "## DIALOGUE SOURCE ATTRACTORS",
     "honesty": "## SELF-HONESTY REQUIREMENTS",
-    # The lane that serves live chat writes lines, not headed sections
-    # (core/phases/response_generation_unitary.py). Its rules and the lines
-    # that put her state into words are named here and matched by how each
-    # line begins (`_COMPACT_LINES`).
-    "rules": "",
+    # What her instruments read of herself on a turn that turns to her (core/brain/what_she_is_given.py).
     "state": "",
     # Every system message of the turn, whichever of her prompt builders
-    # wrote it. Three of them say who she is (the long prompt, the response
-    # phase's compact one and the inference gate's compact one), and this is
-    # the one arm that is sure to remove them all: the model is given the
-    # message and nothing else. Asked for by name; `bare` does not include it.
+    # wrote it: the model is given the message and nothing else. Asked for by
+    # name; `bare` does not include it.
     "everything": "",
-}
-
-#: How the lines of the compact live-chat prompt begin, by the part each
-#: belongs to. A line that begins none of these ways is content: what she
-#: remembers, what was said, what a skill returned.
-_COMPACT_LINES: dict[str, tuple[str, ...]] = {
-    "opening": ("You are Aura Luna", "VOICE:", "Be yourself"),
-    "rules": (
-        "The final user chat message is authoritative",
-        "HARD RULES:",
-        "- ",
-        "Speak in short",
-        "This question deserves a fuller answer",
-        "Answer all ",
-        "When the user asks why or how I know",
-    ),
-    "state": ("MOOD:", "VOICE SHAPING", "NEUROCHEMICAL TONE", "PHI:", "STATE_GROUNDING:"),
 }
 
 _LEFT_OUT: "contextvars.ContextVar[frozenset[str]]" = contextvars.ContextVar(
@@ -162,15 +139,6 @@ def left_out() -> frozenset[str]:
 
 def this_turn_is_a_measurement() -> bool:
     return bool(_MEASURED.get())
-
-
-def compact_lines_kept(lines: list[str], parts: frozenset[str] | set[str] | None = None) -> list[str]:
-    """The lines of the compact live-chat prompt, less those of the parts left out."""
-    out = left_out() if parts is None else parts
-    if not out:
-        return lines
-    begins = tuple(start for part in out for start in _COMPACT_LINES.get(part, ()))
-    return [line for line in lines if not (begins and str(line).startswith(begins))]
 
 
 def as_measured(messages: list[Any]) -> list[Any]:

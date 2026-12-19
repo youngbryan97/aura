@@ -1198,7 +1198,6 @@ class GodModeToolPhase(Phase):
         matched_skill_hints = normalize_matched_skills(
             state.response_modifiers.get("matched_skills", [])
         )
-        is_nethack_directive = str(objective or "").startswith("CORE DIRECTIVE")
         skill_objective = canonical_turn_text(objective) or objective
         is_learning_bundle = looks_like_learning_resource_bundle(
             objective
@@ -1207,7 +1206,6 @@ class GodModeToolPhase(Phase):
             not matched_skill_hints
             and cap
             and hasattr(cap, "detect_intent")
-            and not is_nethack_directive
             and not is_learning_bundle
         ):
             try:

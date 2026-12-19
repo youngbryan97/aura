@@ -7909,6 +7909,17 @@ needs her 27B free (her app down, or her app's own influence trials).
     put its tasks to her whole mind, and 252 characters that are a person's own sentences beginning "You can just".
     From 17 December at 12:00 UTC the lab was the one origin of hers that instructed her model. Left: a day of her
     running without it.
+  - 18 December, evening: the phase that makes her replies (core/phases/response_generation_unitary.py) writes her model
+    no instruction. It held 29 strings of them, 6,967 characters, and holds none. On 13 kinds of turn the text it builds
+    went from a median of 12,908 characters to 6,435 a turn, with a stand-in for her model, and what her gate passes on
+    is the same on 12 of them: the gate had been taking the rest out. On the thirteenth, a page she had read, the
+    orders that went through inside the reading are gone ("should be treated as authoritative"). Her proof and
+    benchmark lanes are given the task and nothing else. The hints picked by words in a riddle are gone, and so is the
+    call that had her model check its own answer: her validators (core/reasoning) check it, and an answer they refuse
+    is asked for again with nothing said of the first. Of the 7 asks in the phase whose answer decides something, 4 are
+    left. How something was meant (`## PRAGMATIC EVIDENCE`) was joined
+    to a lane no turn could reach; it goes with the turn now. Not measured: how these lanes score against before, since
+    no such lane ran in her logs of 6 to 18 December. The map is 92,192 characters in 310 strings across 191 files.
 - [ ] F07 Digital organism. Repair by selection has fitness and heredity (best
   parent, child patch, lineage). Left: variants of her that reproduce, inherit
   and are selected over generations, with fitness measured. Lane: no, for the

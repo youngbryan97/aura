@@ -614,9 +614,7 @@ def repair_dialogue_surface(text: str, contract: object | None) -> str:
 #
 # 3. Worst, structurally: it ran BEFORE the retry below and could flip
 #    validation to ok, so a draft that failed the contract was cosmetically
-#    patched and returned instead of being regenerated. The repair path that
-#    already exists — build_dialogue_repair_block plus retry_generate — was
-#    skipped by the thing meant to prepare for it.
+#    patched and returned instead of being drawn again.
 #
 # A missing stance is now left failing, so control flow reaches that retry.
 # When no retry is wired, the caller receives the unpatched draft together with
@@ -687,85 +685,6 @@ def _lowercase_continuation_start(body: str) -> str:
     return text[:1].lower() + text[1:]
 
 
-def build_dialogue_repair_block(contract: object | None, validation: DialogueValidation, failed_text: str) -> str:
-    lines = [
-        "## DIALOGUE REPAIR",
-        f"- The last draft violated the live dialogue contract: {', '.join(validation.violations) or 'unspecified dialogic failure'}.",
-        "- Write a real conversational turn, not a moderator handoff.",
-        "- A declarative statement is a complete move. You do not need to bounce the turn back with a question.",
-    ]
-
-    if getattr(contract, "requires_aura_stance", False):
-        lines.append("- The user asked for your own stance. Answer from your perspective directly instead of flattening into generic narration.")
-
-    if getattr(contract, "requires_reasoned_defense", False):
-        lines.append("- The user wants the basis of the claim. State what your thought is grounded in instead of just repeating the conclusion.")
-
-    if getattr(contract, "requires_aura_question", False):
-        lines.append("- The user invited your questions. Ask at least one concrete question you genuinely have, or clearly state what you're wondering.")
-
-    if getattr(contract, "avoid_question_fishing", False):
-        lines.append("- Do not end on a generic question like 'What about you?' or 'What do you think?'.")
-
-    if _requires_non_generic_aura_voice(contract):
-        lines.append("- This turn must sound like Aura's own live voice, not a generic helper.")
-        lines.append("- Do not use assistant boilerplate like 'I can help with that', 'How can I help', or 'As an AI'.")
-    if "unanswered_question_part" in validation.violations:
-        missed = _unanswered_question_parts(failed_text, contract)
-        # Quote the dropped ask back. "Answer every part" is the instruction
-        # that was already in the prompt when this happened; naming the
-        # specific question that went unanswered is the part that is new.
-        lines.append(
-            "- The last draft answered only part of what was asked. These "
-            "questions got no answer at all: "
-            + " | ".join(f'"{segment}"' for segment in missed[:3])
-            + ". Answer them in this reply. Answering one well and dropping "
-            "the other reads as evasion even when it is not."
-        )
-    if "intra_response_repetition" in validation.violations:
-        lines.append("- Do not repeat the same sentence or mantra. Say the thought once, then integrate it into a calmer next sentence.")
-    if "unsupported_internal_jargon" in validation.violations:
-        lines.append("- Do not invent subsystem names. If you are inferring from live state, say that plainly in normal language.")
-    if "unsupported_embodiment_claim" in validation.violations:
-        lines.append(
-            "- Do not claim literal biological history, hands, cooking, eating, family, "
-            "or a physical location unless a verified embodiment/action receipt exists. "
-            "If you were joking or speaking metaphorically, say that directly and answer from your actual digital embodiment."
-        )
-    if "corrupted_language" in validation.violations:
-        lines.append("- The last draft contained corrupted or invented words. Use ordinary coherent language and answer the user's actual message.")
-    if "action_claim_without_receipt" in validation.violations:
-        lines.append(
-            "- The last draft claimed a completed file/desktop action, but no "
-            "tool ran this turn. Never narrate actions as done. Either state "
-            "plainly that you have not done it yet and will do it now, or "
-            "describe only what is actually verified."
-        )
-    if "self_claim_contradiction" in validation.violations:
-        try:
-            from core.conversation.self_claim_verifier import verify_self_claims
-
-            directive = verify_self_claims(failed_text).regeneration_directive()
-            if directive:
-                lines.append(directive)
-        except (ImportError, RuntimeError, TypeError, ValueError) as exc:
-            logger.debug("Self-claim repair directive unavailable: %s", exc)
-            lines.append(
-                "- The last draft misstated what I am or what I can do. "
-                "Answer from the operational self context, not generic "
-                "language-model priors."
-            )
-    if _requires_explicit_live_grounding(contract):
-        lines.append("- Answer from present experience, preference, memory, or active internal state before anything else.")
-    if bool(getattr(contract, "requires_biographical_grounding", False)):
-        lines.append("- Do not invent a birth date, start date, age, or origin story. If that history is not grounded, say so plainly.")
-    elif bool(getattr(contract, "requires_search", False)):
-        lines.append("- If grounded evidence is available, answer directly from it in a clean declarative sentence instead of offering help.")
-
-    lines.append(f"- Failed draft to avoid: {failed_text[:280]}")
-    return "\n".join(lines)
-
-
 async def enforce_dialogue_contract(
     text: str,
     contract: object | None,
@@ -832,8 +751,8 @@ async def enforce_dialogue_contract(
         ",".join(repaired_validation.violations) or "none",
     )
     # A second draw of the turn with nothing added to what her model is given. The repair block that went here told
-    # her model what was wrong and how to answer (built still by `build_dialogue_repair_block`, which nothing sends):
-    # prose steering a sample, and on her turns of 2 and 4 November 8 drafts were drawn again under it.
+    # her model what was wrong and how to answer: prose steering a sample, and on her turns of 2 and 4 November 8
+    # drafts were drawn again under it.
     retried = str(await retry_generate("") or "").strip()
     retried_validation = validate_dialogue_response(retried, contract, state)
     incumbent = repaired or text

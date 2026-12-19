@@ -398,23 +398,6 @@ def test_dialogue_contract_flags_self_claim_contradiction():
     assert "self_claim_contradiction" in validation.violations
 
 
-def test_dialogue_contract_repair_block_carries_substrate_truths():
-    from core.phases.dialogue_policy import (
-        build_dialogue_repair_block,
-        validate_dialogue_response,
-    )
-    from core.phases.response_contract import build_response_contract
-    from core.state.aura_state import AuraState
-
-    contract = build_response_contract(
-        AuraState.default(), "What are you?", is_user_facing=True
-    )
-    failed = "I'm just a language model without persistent memory."
-    validation = validate_dialogue_response(failed, contract)
-    block = build_dialogue_repair_block(contract, validation, failed)
-    assert "persistent digital organism" in block
-
-
 def test_dialogue_contract_passes_truthful_self_description():
     from core.phases.dialogue_policy import validate_dialogue_response
     from core.phases.response_contract import build_response_contract
@@ -713,19 +696,6 @@ def test_honest_failure_is_not_a_claim():
         _contract_without_tool_evidence(),
     )
     assert "action_claim_without_receipt" not in validation.violations
-
-
-def test_action_claim_repair_block_demands_receipts():
-    from core.phases.dialogue_policy import (
-        build_dialogue_repair_block,
-        validate_dialogue_response,
-    )
-
-    contract = _contract_without_tool_evidence()
-    failed = "I've created the folder and saved the file for you."
-    validation = validate_dialogue_response(failed, contract)
-    block = build_dialogue_repair_block(contract, validation, failed)
-    assert "no tool ran this turn" in block
 
 
 def test_prior_turn_evidence_does_not_authorize_action_claims():

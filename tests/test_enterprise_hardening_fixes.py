@@ -739,29 +739,6 @@ def test_strict_proof_response_path_symbolically_rejects_contradictions():
     assert "strict_proof_symbolic_validation_failed" in source
 
 
-@requires_mlx
-def test_strict_proof_procedure_hints_do_not_leak_answers():
-    from core.phases.response_generation_unitary import UnitaryResponsePhase
-
-    calendar_prompt = (
-        "If today is Thursday, what day of the week will it be in 100 days? "
-        "Output your final answer inside <answer>...</answer> tags."
-    )
-    calendar_hint = UnitaryResponsePhase._strict_proof_procedure_hints(calendar_prompt)
-    assert "modulo seven" in calendar_hint
-    assert "Saturday" not in calendar_hint
-
-    probability_prompt = (
-        "A box contains 3 red balls, 4 green balls, and 5 blue balls. If you draw "
-        "three balls without replacement, what is the probability that all three "
-        "are blue? Answer as a simplified fraction like A/B. Output your final "
-        "answer inside <answer>...</answer> tags."
-    )
-    probability_hint = UnitaryResponsePhase._strict_proof_procedure_hints(probability_prompt)
-    assert "combinations" in probability_hint
-    assert "1/22" not in probability_hint
-
-
 def test_proof_policy_defaults_acceptance_runs_to_primary_cortex(monkeypatch):
     from core.runtime.proof_policy import (
         clear_transient_response_modifiers,
@@ -1304,7 +1281,6 @@ def test_agency_runner_activates_canonical_proof_task_mode():
     assert 'request_shutdown("agency_emergence_battery_complete")' in agency_source
     assert "await shutdown_agency_runtime(orch)" in agency_source
     assert "proof_evaluation_turn = proof_run_active(origin=routing_origin)" in response_source
-    assert "Proof evaluation fast-path: isolated live-path prompt" in response_source
     # The scrub happens at the turn door now (core/kernel/turn_door.py), and
     # it is checked by what it does rather than by where its name is written:
     # a stale per-turn modifier from the last turn is gone before any phase.
@@ -3017,9 +2993,6 @@ def test_strict_proof_live_lane_stays_exact_and_prompt_derived():
     assert '"strict_answer_contract": worker_strict_answer_contract' in unitary_source
     assert "mlx_strict_answer_contract_enabled" in unitary_source
     assert '"strict_proof_answer_repair"' in unitary_source
-    assert "test each assignment and reject contradictions" in unitary_source
-    assert "compare differences and infer the generating rule" in unitary_source
-    assert "return one of those option values, not the subject label" in unitary_source
     assert "provided_system_parts" in inference_gate_source
     assert "provided_messages is not None" in inference_gate_source
     assert "provided_messages = merged_messages" in inference_gate_source
@@ -3030,11 +3003,6 @@ def test_strict_proof_live_lane_stays_exact_and_prompt_derived():
     assert "strict_system_prompt += self._strict_contract_procedure_hints(strict_user_prompt)" in inference_gate_source
     assert "strict_system_prompt = f\"{strict_system_prompt}\\n\\n{preserved_system}\"" in inference_gate_source
     assert "strict_value_system_prompt = f\"{strict_value_system_prompt}\\n\\n{preserved_system}\"" in inference_gate_source
-    assert '"strict_proof_answer_verify"' in unitary_source
-    assert '"strict_proof_answer_option_verify"' in unitary_source
-    assert "choose exactly one of these option values" in unitary_source
-    assert "Candidate final answer" in unitary_source
-    assert "No explanation, no assessment, no copied prompt text." in unitary_source
     assert "return self._commit_response(new_state, strict_envelope)" in unitary_source
     assert "and not strict_proof_answer_request" in unitary_source
     assert unitary_source.index("if strict_proof_answer_request:") < unitary_source.index(

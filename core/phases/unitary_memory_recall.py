@@ -624,14 +624,3 @@ class _AnswersFromWhatSheRemembers:
 
         return " ".join(part for part in parts if part).strip()
 
-    @classmethod
-    def _recent_assistant_claim(cls, state: AuraState, limit: int = 6) -> str:
-        for item in reversed(list(getattr(state.cognition, "working_memory", []) or [])[-limit:]):
-            if not isinstance(item, dict):
-                continue
-            if str(item.get("role", "") or "").strip().lower() != "assistant":
-                continue
-            content = cls._normalize_text(item.get("content", ""), 260)
-            if content:
-                return content
-        return ""

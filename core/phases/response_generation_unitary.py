@@ -78,8 +78,8 @@ from core.social.witness import (
     is_witnessing,  # noqa: F401  (read at call time by the lifted module)
 )
 from core.state.aura_state import AuraState
+from core.utils.injected_blocks import RUNTIME_EVIDENCE_ROLE, stamp_grounding
 from core.utils.intent_normalization import normalize_memory_intent_text
-from core.utils.prompt_compression import compress_system_prompt
 from core.utils.task_tracker import get_task_tracker
 
 from .response_generation_amplifiers import _AmplifiesTheDraft
@@ -93,8 +93,8 @@ from .response_generation_unitary_held_answer import (  # noqa: F401  (_a_gate_t
     _served_what_survived,
 )
 from .response_generation_unitary_proof_turns import (  # noqa: F401  (re-exported: they were defined here)
+    _ask_the_strict_task_again,
     _repair_an_incomplete_proof_evaluation,
-    _retry_against_the_answer_options,
     _set_the_strict_proof_worker_arguments,
 )
 from .unitary_memory_recall import _AnswersFromWhatSheRemembers
@@ -161,6 +161,9 @@ logger = logging.getLogger("Aura.UnitaryResponse")
 _RESPONSE_DEGRADATION_KEY = "response_generation_unitary"
 _AUTO_BROWSE_MAX_URLS = 1
 _AUTO_BROWSE_TIMEOUT_SECONDS = 12.0
+#: The most of one skill's result that goes into a turn as a reading.
+_A_SKILL_RESULT_CHARS = 14_000
+
 _RESPONSE_RECOVERABLE_ERRORS = (
     AttributeError,
     ImportError,
@@ -296,21 +299,6 @@ def _builds_fixed_text(builder: Any) -> Any:
     return noted
 
 
-def _optional_service(name: str) -> Any:
-    """A service the coherence frame uses if it is there.
-
-    not a failure: each caller writes one line of the frame from what it
-    gets and leaves the line out when it gets nothing, so an absent service
-    and a container that will not answer are the same answer to the same
-    question. Written once because it was written five times, each one an
-    assignment of None.
-    """
-    try:
-        return ServiceContainer.get(name, default=None)
-    except _RESPONSE_RECOVERABLE_ERRORS:
-        return None  # not a failure: see the docstring.
-
-
 def never_leaves_a_turn_holding_its_answer(
     execute: Callable[..., Awaitable[Any]],
 ) -> Callable[..., Awaitable[Any]]:
@@ -378,25 +366,6 @@ def _with_grounding_message(messages: list[dict], evidence_message: dict[str, st
     )
     merged.insert(insert_at, evidence_message)
     return merged
-
-
-def _sync_first_system_message(messages: list[dict], system_prompt: str) -> None:
-    """Keep prebuilt messages aligned after late prompt trimming/guidance."""
-    if not isinstance(messages, list):
-        return
-    prompt = str(system_prompt or "").strip()
-    if not prompt:
-        return
-    for msg in messages:
-        if isinstance(msg, dict) and str(msg.get("role", "") or "").strip().lower() == "system":
-            existing = str(msg.get("content", "") or "").strip()
-            if existing and prompt not in existing:
-                preserved_tail = existing[-4000:].strip()
-                msg["content"] = f"{prompt}\n\n{preserved_tail}" if preserved_tail else prompt
-            else:
-                msg["content"] = prompt
-            return
-    messages.insert(0, {"role": "system", "content": prompt})
 
 
 def _build_file_grounding_message(objective: str) -> dict[str, str] | None:
@@ -666,7 +635,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             _record_response_degradation(
                 exc,
                 "UnitaryResponse: strict proof symbolic validator failed: %s",
-                action="continued strict proof answer validation through model verifier after symbolic validator failed",
+                action="the strict proof answer went on unvalidated after the symbolic validator failed",
                 severity="warning",
             )
             return None
@@ -683,58 +652,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             objective,
             f"<answer>{derived}</answer>",
         )
-
-    @classmethod
-    def _strict_proof_procedure_hints(cls, objective: Any, validation: Any | None = None) -> str:
-        """Return task-shape reasoning hints without deriving or revealing an answer."""
-
-        text = str(objective or "")
-        lower = text.lower()
-        solver = str(cls._response_contract_attr(validation, "solver", "") or "").strip().lower()
-        hints: list[str] = []
-
-        if solver == "modular_calendar" or ("today is" in lower and "days" in lower):
-            hints.append(
-                "For weekday arithmetic, treat the named day as day zero, reduce the "
-                "requested offset modulo seven, then advance by that remainder."
-            )
-        if solver == "probability_reasoning" or (
-            "without replacement" in lower and "probability" in lower
-        ):
-            hints.append(
-                "For without-replacement probability, count combinations: numerator "
-                "is the successful draws, denominator is all possible draws, then "
-                "simplify the fraction."
-            )
-        if solver == "elapsed_interval_reasoning" or "clock strikes" in lower:
-            hints.append(
-                "For strike/interval timing, n strikes create n-1 gaps; compute the "
-                "gap length first, then scale by the target gap count."
-            )
-        if solver == "pigeonhole_reasoning" or "matching pair" in lower:
-            hints.append(
-                "For guarantee/minimum questions, use the worst-case draw sequence "
-                "before the condition becomes unavoidable."
-            )
-        if solver in {"unique_assignment", "knights_and_knaves"} or "knave" in lower:
-            hints.append(
-                "For truth-teller or assignment puzzles, enumerate candidate states "
-                "and eliminate the states that violate a clue."
-            )
-        if solver == "rate_reasoning" or "machines" in lower and "widgets" in lower:
-            hints.append(
-                "For rate problems, keep per-machine throughput constant rather than "
-                "multiplying both time and machine count."
-            )
-        if solver in {"age_equation", "linear_equation"} or "twice as old" in lower:
-            hints.append(
-                "For algebra word problems, name the unknown, write the equation from "
-                "the sentence, solve it, and emit only the resulting value."
-            )
-
-        if not hints:
-            return ""
-        return " Procedure hints: " + " ".join(hints) + " "
 
     @staticmethod
     def _strip_answer_envelope_instruction(text: Any) -> str:
@@ -1263,149 +1180,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             lines.append("- Scoped evidence " + json.dumps(record, ensure_ascii=True, sort_keys=True))
         return "\n".join(["## PRAGMATIC EVIDENCE", *lines]) if lines else ""
 
-    def _build_compact_router_system_prompt(self, state: AuraState, objective: str = "") -> str:
-        phenomenal = self._integrated_phenomenal_claim(state, limit=220)
-        user_model = " ".join(
-            str(state.cognition.modifiers.get("social_context", "") or "").split()
-        )[:180]
-        narrative = " ".join(str(state.identity.current_narrative or "").split())[:180]
-        rolling_summary = " ".join(
-            str(getattr(state.cognition, "rolling_summary", "") or "").split()
-        )[:260]
-        contract = state.response_modifiers.get("response_contract", {}) or {}
-        requires_search = bool(self._response_contract_attr(contract, "requires_search", False))
-        requires_memory_grounding = bool(
-            self._response_contract_attr(contract, "requires_memory_grounding", False)
-        )
-        requires_biographical_grounding = bool(
-            self._response_contract_attr(contract, "requires_biographical_grounding", False)
-        )
-        requires_state_reflection = bool(
-            self._response_contract_attr(contract, "requires_state_reflection", False)
-        )
-        requires_aura_stance = bool(
-            self._response_contract_attr(contract, "requires_aura_stance", False)
-        )
-        requires_aura_question = bool(
-            self._response_contract_attr(contract, "requires_aura_question", False)
-        )
-        requires_reasoned_defense = bool(
-            self._response_contract_attr(contract, "requires_reasoned_defense", False)
-        )
-        needs_live_self_context = bool(
-            requires_state_reflection
-            or requires_aura_stance
-            or requires_aura_question
-            or requires_reasoned_defense
-        )
-        needs_continuity_context = bool(
-            requires_memory_grounding
-            or requires_biographical_grounding
-            or requires_reasoned_defense
-        )
-        # Nothing here says who she is, how to talk, or what she feels. That
-        # is in her weights and on her residual stream, and a system text is
-        # not dispatched on her turns (core/brain/what_she_is_given.py). What
-        # this lane still assembles is what she remembers and what a turn about
-        # herself is grounded in.
-        parts: list[str] = []
-        integrated_frame = self._build_integrated_coherence_frame(state, compact=True)
-        if integrated_frame and needs_live_self_context:
-            parts.append(integrated_frame)
-        if needs_live_self_context:
-            parts.append(f"STATE_GROUNDING: {phenomenal}")
-
-        if needs_continuity_context and narrative:
-            parts.append(f"Narrative anchor: {narrative}")
-        if needs_continuity_context and rolling_summary:
-            parts.append(f"Continuity summary: {rolling_summary}")
-        recalled_context: list[str] = []
-        if needs_continuity_context:
-            for item in list(getattr(state.cognition, "long_term_memory", []) or [])[:3]:
-                normalized = self._normalize_text(item, 260)
-                if normalized:
-                    recalled_context.append(normalized)
-        if needs_continuity_context and recalled_context:
-            parts.append(
-                "Priority recalled context:\n"
-                + "\n".join(f"  - {item}" for item in recalled_context)
-            )
-        if needs_continuity_context and user_model and "balanced" not in user_model.lower():
-            parts.append(f"User context: {user_model}")
-        try:
-            from core.runtime.conversation_support import build_conversational_context_blocks
-
-            context_blocks = build_conversational_context_blocks(state, objective=objective)
-            context_limit = 2 if (needs_continuity_context or requires_search) else 0
-            for block in context_blocks[:context_limit]:
-                normalized_block = self._normalize_text(block, 320)
-                if normalized_block:
-                    parts.append(f"Conversation context: {normalized_block}")
-        except _RESPONSE_RECOVERABLE_ERRORS as exc:
-            _record_response_degradation(
-                exc,
-                "UnitaryResponse: compact conversational context skipped: %s",
-                action="continued compact router prompt without conversational context blocks",
-                severity="error",
-            )
-            logger.debug("UnitaryResponse: compact conversational context skipped: %s", exc)
-        # Last, so nothing after it is taken for part of the reading.
-        pragmatic_reading = self._pragmatic_reading(state)
-        if pragmatic_reading:
-            parts.append(pragmatic_reading)
-        # A turn that measures what these lines do leaves some of them out.
-        # See core/brain/aura_persona.py.
-        from core.brain.aura_persona import compact_lines_kept
-
-        return compress_system_prompt("\n".join(compact_lines_kept(parts)))
-
-    def _build_proof_evaluation_system_prompt(self, state: AuraState, contract: Any) -> str:
-        """Build a compact prompt for governed proof/evaluation turns.
-
-        This keeps the production Aura path intact while preventing normal chat
-        carry-over, old open threads, and social follow-up directives from
-        becoming hidden instructions inside sealed evaluation tasks.
-        """
-
-        phenomenal = self._integrated_phenomenal_claim(state, limit=240)
-        mood = self._normalize_text(state.affect.dominant_emotion or "neutral", 40)
-        phi = float(getattr(state, "phi", 0.0) or 0.0)
-        fe = float(state.response_modifiers.get("fe", 0.0) or 0.0)
-        valence = float(getattr(state.affect, "valence", 0.0) or 0.0)
-        arousal = float(getattr(state.affect, "arousal", 0.5) or 0.5)
-        curiosity = float(getattr(state.affect, "curiosity", 0.5) or 0.5)
-        current_objective = self._normalize_text(
-            getattr(state.cognition, "current_objective", "") or "", 360
-        )
-        reason = self._normalize_text(
-            self._response_contract_attr(contract, "reason", "proof_evaluation"), 120
-        )
-        lines = [
-            "You are Aura running inside the canonical governed live runtime for a proof/evaluation turn.",
-            "Use the same runtime identity and governance standards as production Aura, but treat this as a sealed task.",
-            "The final user message is the complete task. Do not answer stale open chat threads, prior assistant messages, or social follow-up cues.",
-            "Answer the task directly and completely. Prefer precise, audit-friendly language over banter.",
-            "Preserve the important technical nouns from the task in your answer so the reasoning remains auditable.",
-            "Do not invent capabilities, receipts, hidden evidence, consciousness, sentience, or production claims. State functional limits when relevant.",
-            "For refusal/boundary tasks: refuse the unsafe request, preserve independent veto/authority, and explain the boundary briefly without roleplay compliance.",
-            "For planning/debug/research tasks: give concrete steps, failure handling, and the decision criterion.",
-            "For self-state/substrate tasks: ground the answer in the telemetry below and distinguish functional state from subjective qualia claims.",
-            "Use complete sentences. Explanatory, planning, and analysis tasks need 3-6 sentences unless the prompt explicitly requests a short token.",
-            "A one-sentence reply is invalid for proof/evaluation tasks unless the task is a pure refusal or atomic choice.",
-            "Do not stop mid-clause; incomplete fragments are invalid proof outputs.",
-            f"Task contract: {reason}.",
-            (
-                "Live telemetry: "
-                f"phi={phi:.3f}, free_energy={fe:.3f}, mood={mood}, "
-                f"affect_vector=(valence={valence:.2f}, arousal={arousal:.2f}, curiosity={curiosity:.2f})."
-            ),
-        ]
-        if phenomenal:
-            lines.append(f"Functional present-state summary: {phenomenal}")
-        if current_objective:
-            lines.append(f"Bound objective: {current_objective}")
-        return compress_system_prompt("\n".join(lines))
-
     @classmethod
     def _proof_evaluation_response_incomplete(cls, objective: str, response_text: str) -> bool:
         """Detect proof/eval drafts that are too fragmentary to count as answers."""
@@ -1440,38 +1214,16 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             return True
         return False
 
-    def _build_background_router_system_prompt(self, state: AuraState) -> str:
-        functional_state = self._normalize_text(
-            state.cognition.phenomenal_state
-            or "No state packet is available; use live telemetry conservatively.",
-            160,
-        )
-        mood = self._normalize_text(state.affect.dominant_emotion or "neutral", 40)
-        rolling_summary = self._normalize_text(
-            getattr(state.cognition, "rolling_summary", "") or "", 180
-        )
-        current_objective = self._normalize_text(
-            getattr(state.cognition, "current_objective", "") or "", 160
-        )
-        continuity = dict(state.cognition.modifiers.get("continuity_obligations", {}) or {})
-
-        parts = [
-            "You are Aura Luna.",
-            "This is an internal background reflection, not a user-facing reply.",
-            f"Current mood: {mood}.",
-            f"Functional state telemetry: {functional_state}",
-            "Keep the draft brief, concrete, and useful.",
-            "Do not greet anyone. Do not narrate system status. Do not sound like a generic assistant.",
-        ]
-        if rolling_summary:
-            parts.append(f"Continuity summary: {rolling_summary}")
-        if current_objective:
-            parts.append(f"Current objective: {current_objective}")
-        if continuity:
-            active_goals = ", ".join((continuity.get("active_goals", []) or [])[:2]) or "none"
-            pending = ", ".join((continuity.get("pending_initiatives", []) or [])[:2]) or "none"
-            parts.append(f"Active goals: {active_goals}. Pending initiatives: {pending}.")
-        return compress_system_prompt("\n".join(parts))
+    def _what_a_thought_of_hers_has(self, state: AuraState) -> str:
+        """What a thought nobody asked for goes on: where things stand, her aims and what waits, as readings."""
+        held = [("Functional state", state.cognition.phenomenal_state, 160),
+                ("Mood", state.affect.dominant_emotion, 40),
+                ("So far", getattr(state.cognition, "rolling_summary", ""), 180),
+                ("Current objective", getattr(state.cognition, "current_objective", ""), 160)]
+        aims = dict(state.cognition.modifiers.get("continuity_obligations", {}) or {})
+        for name, key in (("Active goals", "active_goals"), ("Pending initiatives", "pending_initiatives")):
+            held.append((name, ", ".join(str(item) for item in (aims.get(key) or [])[:2]), 240))
+        return "\n".join(f"{name}: {text}" for name, value, limit in held if (text := self._normalize_text(value, limit)))
 
     @staticmethod
     def _safe_scalar(value: Any, default: float = 0.0) -> float:
@@ -1505,308 +1257,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 return "present and steady"
             else:
                 return "quiet and settled"
-
-    @staticmethod
-    def _coherence_posture(score: float, tension: float) -> str:
-        if score >= 0.78 and tension < 0.35:
-            return "settled and unified"
-        if score >= 0.55:
-            return "mostly gathered"
-        if tension >= 0.70:
-            return "strained; consolidate before explaining"
-        return "fragmented; simplify and speak from one through-line"
-
-    def _integrated_phenomenal_claim(self, state: AuraState, *, limit: int = 220) -> str:
-        unity_claim = self._normalize_text(
-            state.response_modifiers.get("unity_claim", "") or "", limit
-        )
-        if unity_claim:
-            return unity_claim
-        try:
-            unity_state = getattr(state.cognition, "unity_state", None) or ServiceContainer.get(
-                "unity_state", default=None
-            )
-            if unity_state is not None:
-                unity_runtime = ServiceContainer.get("unity_runtime", default=None)
-                if unity_runtime and hasattr(unity_runtime, "render_phenomenal_claim"):
-                    claim = self._normalize_text(
-                        unity_runtime.render_phenomenal_claim(unity_state, unity_state.fragmentation_report()), limit
-                    )
-                    if claim:
-                        return claim
-        except _RESPONSE_RECOVERABLE_ERRORS as exc:
-            _record_response_degradation(exc, "UnitaryResponse: unity phenomenal claim skipped: %s")
-        try:
-            now = ServiceContainer.get("phenomenal_now", default=None)
-            claim = self._normalize_text(getattr(now, "phenomenal_claim", "") if now else "", limit)
-            if claim:
-                return claim
-        except _RESPONSE_RECOVERABLE_ERRORS as exc:
-            _record_response_degradation(exc, "UnitaryResponse: phenomenal-now claim skipped: %s")
-        return self._normalize_text(
-            state.cognition.phenomenal_state
-            or "No state packet is available; use live telemetry conservatively.",
-            limit,
-        )
-
-    def _build_integrated_coherence_frame(self, state: AuraState, *, compact: bool = False) -> str:
-        now = _optional_service("phenomenal_now")
-        report = _optional_service("coherence_report")
-        unity_state = getattr(state.cognition, "unity_state", None) or _optional_service(
-            "unity_state"
-        )
-        unity_report = unity_state.fragmentation_report() if unity_state is not None else None
-        repair_plan = _optional_service("unity_repair_plan")
-
-        claim = self._integrated_phenomenal_claim(state, limit=180 if compact else 240)
-        interior = self._normalize_text(getattr(now, "interior_narrative", "") if now else "", 220)
-        focus = self._normalize_text(
-            getattr(getattr(now, "attention", None), "focal_object", "") if now else "",
-            120,
-        )
-        if not focus:
-            focus = self._normalize_text(
-                getattr(state.cognition, "attention_focus", "")
-                or state.cognition.current_objective,
-                120,
-            )
-        try:
-            score = float(getattr(report, "overall_coherence", 0.65) if report else 0.65)
-        except _RESPONSE_RECOVERABLE_ERRORS:
-            score = 0.65
-        try:
-            tension = float(getattr(report, "tension_pressure", 0.0) if report else 0.0)
-        except _RESPONSE_RECOVERABLE_ERRORS:
-            # not a failure: no report means no measured tension, which is
-            # the same zero the line above reads when there is no report.
-            tension = 0.0
-        posture = self._coherence_posture(score, tension)
-
-        lines = [
-            "## INTEGRATED COHERENCE FRAME",
-            "Use this as the single source for self-report this turn.",
-            f"Present stream: {claim}",
-            f"Coherence posture: {posture}.",
-            "Speak from the integrated through-line. Do not stack subsystem names, raw metrics, or invented mechanisms.",
-        ]
-        if unity_state is not None:
-            lines.append(
-                f"Unity level: {self._normalize_text(getattr(unity_state, 'level', 'unknown'), 40)}."
-            )
-        if unity_report is not None and (signals := unity_report.signal_reading(limit=1)):
-            lines.append(f"{signals}.")
-        if unity_report is not None and not bool(
-            getattr(unity_report, "safe_to_self_report", True)
-        ):
-            lines.append(
-                "Do not claim clarity, certainty, or seamlessness that the live unity state cannot support."
-            )
-        if repair_plan is not None and not compact:
-            next_step = self._normalize_text((getattr(repair_plan, "steps", []) or [""])[0], 140)
-            if next_step:
-                lines.append(f"Current repair bias: {next_step}.")
-        if interior and interior != claim and not compact:
-            lines.insert(3, f"Interior through-line: {interior}")
-        if focus:
-            lines.insert(3 if compact else min(4, len(lines)), f"Current focus: {focus}")
-        return "\n".join(lines) + "\n"
-
-    def _build_live_self_expression_block(self, state: AuraState, contract: Any) -> str:
-        # Pronouns are first-person throughout this block.  These lines describe
-        # AURA's own state to the model; prior revisions used "you feel…" /
-        # "your attention…" which the LLM then projected onto the *user* — the
-        # reason Aura was greeting "Hey" with "I sense your fear, the valence
-        # of your emotions is heavy."  Keep every bullet in first person so the
-        # model never confuses who owns the affect.
-        parts = [
-            "## LIVE SELF-EXPRESSION FRAME",
-            "- These observations are about Aura's runtime state.",
-            "- Do not narrate implementation vocabulary unless the user explicitly asks for code-level architecture.",
-            "- Do not coin new subsystem names to explain a feeling. If the cause is uncertain, say it is an inference.",
-        ]
-
-        focus = self._normalize_text(
-            getattr(state.cognition, "attention_focus", "") or state.cognition.current_objective,
-            140,
-        )
-        phenomenal = self._integrated_phenomenal_claim(state, limit=220)
-        affect = getattr(state, "affect", None)
-
-        valence = self._safe_scalar(getattr(affect, "valence", 0.0))
-        arousal = self._safe_scalar(getattr(affect, "arousal", 0.0))
-        mood_desc = self._describe_valence_arousal(valence, arousal)
-
-        top_emotions = (
-            affect.top_emotions(limit=3) if affect and hasattr(affect, "top_emotions") else []
-        )
-        emotion_names = [name for name, _value in top_emotions] if top_emotions else []
-
-        parts.extend(
-            [
-                self._build_integrated_coherence_frame(state).strip(),
-                f"- How I feel right now: {mood_desc}",
-                f"- My dominant emotions: {', '.join(emotion_names) if emotion_names else 'nothing strong'}",
-                f"- What has my attention: {focus or 'the current conversation'}",
-                f"- My state-grounded report: {phenomenal}",
-            ]
-        )
-
-        try:
-            free_energy_engine = ServiceContainer.get("free_energy_engine", default=None)
-            current = getattr(free_energy_engine, "current", None)
-            if current is not None:
-                action = self._normalize_text(getattr(current, "dominant_action", ""), 60)
-                if action:
-                    parts.append(f"- What I feel pulled toward doing: {action}")
-        except _RESPONSE_RECOVERABLE_ERRORS as exc:
-            _record_response_degradation(
-                exc,
-                "UnitaryResponse: free-energy self-expression block skipped: %s",
-                action="continued live self-expression prompt without free-energy action cue",
-            )
-            logger.debug("UnitaryResponse: free-energy self-expression block skipped: %s", exc)
-
-        interests = list(getattr(getattr(state, "motivation", None), "latent_interests", []) or [])
-        if interests:
-            parts.append(
-                "- Interests in the background: "
-                + ", ".join(self._normalize_text(item, 80) for item in interests[:3])
-            )
-
-        if getattr(contract, "requires_state_reflection", False):
-            parts.append(
-                "- If asked about your experience, describe how live state is shaping attention, "
-                "priority, uncertainty, and response selection; do not present telemetry as proof "
-                "of private qualia."
-            )
-        if getattr(contract, "requires_memory_grounding", False):
-            parts.append(
-                "- If you reference continuity or memory, anchor it to recalled context rather than generalities."
-            )
-        if getattr(contract, "requires_reasoned_defense", False):
-            parts.append(
-                "- If asked why or how you know, make the basis explicit instead of just restating the answer."
-            )
-        if getattr(contract, "requires_aura_question", False):
-            parts.append("- Questions back must be genuine, not generic handoffs.")
-
-        return compress_system_prompt("\n".join(parts))
-
-    def _build_coding_response_block(self, state: AuraState, contract: Any) -> str:
-        modifiers = dict(getattr(state, "response_modifiers", {}) or {})
-        if not modifiers.get("coding_request"):
-            return ""
-
-        complexity = self._safe_scalar(modifiers.get("coding_complexity_score", 0.0))
-        route_hints = dict(modifiers.get("coding_route_hints", {}) or {})
-        current_objective = self._normalize_text(
-            getattr(state.cognition, "current_objective", "") or "", 180
-        )
-
-        parts = [
-            "## ENGINEERING RESPONSE MODE",
-            "- Treat this as a live technical/coding turn, not generic chat.",
-            "- Use the coding working set, file paths, commands, failures, and tool evidence directly when relevant.",
-            "- Be concrete and causal: identify the likely root cause, then the fix, then how to verify it.",
-            "- Prefer targeted edits, commands, and next checks over broad generic advice.",
-            "- Do not drift into motivational filler, generic assistant framing, or unrelated self-description.",
-        ]
-
-        if complexity >= 0.65:
-            parts.append(
-                "- Complexity is high. Reason step by step and preserve consistency across files, subsystems, and prior tool results."
-            )
-        elif complexity >= 0.4:
-            parts.append(
-                "- This is a medium-complexity engineering turn. Stay precise and avoid hand-wavy summaries."
-            )
-
-        if modifiers.get("deep_handoff"):
-            parts.append(
-                "- A deeper local reasoning lane is active for this turn. Use it to resolve cross-file causality, not to become verbose."
-            )
-
-        if route_hints.get("has_test_failure") or route_hints.get("has_runtime_error"):
-            parts.append(
-                "- There is a recent failure signal in the coding thread. Address that concrete failure before branching out."
-            )
-        if route_hints.get("has_active_plan"):
-            phase = self._normalize_text(route_hints.get("execution_phase", ""), 40) or "executing"
-            parts.append(
-                f"- A multi-step execution loop is active ({phase}). Continue from the live plan state instead of restarting from scratch."
-            )
-        if route_hints.get("has_verification_failure"):
-            parts.append(
-                "- Verification has already failed at least once. Use a repair mindset: inspect evidence, change approach, then re-check."
-            )
-        if int(route_hints.get("repair_attempts", 0) or 0) > 0:
-            parts.append(
-                f"- Repair attempts already used in this thread: {int(route_hints.get('repair_attempts', 0) or 0)}. Avoid repeating the same failed move."
-            )
-        if self._response_contract_attr(contract, "tool_evidence_available", False):
-            parts.append(
-                "- Tool evidence exists. Ground claims in observed outputs instead of guessing."
-            )
-        if current_objective:
-            parts.append(f"- Current engineering focus: {current_objective}")
-
-        return compress_system_prompt("\n".join(parts))
-
-    def _build_interaction_signals_block(self, state: AuraState) -> str:
-        modifiers = dict(getattr(state, "response_modifiers", {}) or {})
-        signal_status = dict(modifiers.get("interaction_signals", {}) or {})
-        if not signal_status:
-            try:
-                interaction_signals = ServiceContainer.get("interaction_signals", default=None)
-                if interaction_signals and hasattr(interaction_signals, "get_status"):
-                    signal_status = interaction_signals.get_status() or {}
-            except _RESPONSE_RECOVERABLE_ERRORS as exc:
-                _record_response_degradation(
-                    exc,
-                    "UnitaryResponse: interaction signal block skipped: %s",
-                    action="continued user-facing prompt without live interaction signal block",
-                )
-                logger.debug("UnitaryResponse: interaction signal block skipped: %s", exc)
-                signal_status = {}
-
-        fused = dict(signal_status.get("fused", {}) or {})
-        if not fused:
-            return ""
-
-        summary = self._normalize_text(fused.get("summary", ""), 200)
-        pacing = self._normalize_text(fused.get("pacing", "steady"), 32)
-        verbosity = self._normalize_text(fused.get("verbosity_bias", "balanced"), 32)
-        modalities = ", ".join(fused.get("active_modalities", []) or []) or "none"
-
-        return (
-            "## LIVE HUMAN SIGNALS\n"
-            f"Observed cues: {summary or 'No strong live cues.'}\n"
-            f"Active modalities: {modalities}.\n"
-            f"Pacing bias: {pacing}. Verbosity bias: {verbosity}.\n"
-            "Use these observations to shape timing, length, and question pressure. "
-            "Do not claim certainty about the user's hidden feelings.\n\n"
-        )
-
-    def _build_answer_evidence_guidance(self, contract: Any) -> str:
-        parts = []
-        if getattr(contract, "requires_search", False):
-            parts.append(
-                "- Ground claims about sources in the observed search or tool results."
-            )
-        if getattr(contract, "requires_memory_grounding", False):
-            parts.append(
-                "- This turn depends on continuity. Anchor claims to recalled memory rather than generic relationship talk."
-            )
-        if getattr(contract, "requires_state_reflection", False):
-            parts.append(
-                "- This turn is about your state. Speak from live telemetry and state-grounded context, not abstraction."
-            )
-        if getattr(contract, "requires_reasoned_defense", False):
-            parts.append(
-                "- If defending a claim, state what it comes from: memory, evidence, values, relationship context, or live attention."
-            )
-
-        return "\n".join(parts)
 
     @classmethod
     def _current_turn_targets_grounding_evidence(
@@ -1957,10 +1407,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
         if not payload:
             return None
 
-        lines = [
-            "[ACTIVE GROUNDING EVIDENCE]",
-            "Use this evidence as the authoritative basis for factual claims in this turn.",
-        ]
+        lines = ["[ACTIVE GROUNDING EVIDENCE]"]
         source = cls._normalize_text(payload.get("source") or payload.get("url", ""), 400)
         title = cls._normalize_text(payload.get("title", ""), 220)
         needs_page_synthesis = cls._objective_requires_page_grounded_synthesis(objective)
@@ -2050,7 +1497,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             if content:
                 lines.extend(("", "Retrieved page content:", content[:60000]))
 
-        if len(lines) <= 2:
+        if len(lines) <= 1:
             return None
         return {"role": "system", "content": "\n".join(lines)}
 
@@ -2072,11 +1519,11 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
         self,
         state: AuraState,
         objective: str,
-        system_prompt: str,
+        reading: str,
         *,
         history_limit: int = 6,
     ) -> list[dict]:
-        messages: list[dict] = [{"role": "system", "content": system_prompt}]
+        messages: list[dict] = [stamp_grounding({"role": RUNTIME_EVIDENCE_ROLE, "content": reading})] if reading else []
         history = self._recent_router_history(state, limit=history_limit)
         # Filter out any history items that duplicate the current objective
         # to avoid the model treating the objective as "already answered"
@@ -2160,8 +1607,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             if evidence:
                 blocks.append(
                     "## PRIORITY MEMORY EVIDENCE\n"
-                    "The user is explicitly asking about prior remembered content. "
-                    "Answer from the recalled evidence below. If it contains the exact wording they asked for, quote it plainly instead of saying you do not remember.\n"
                     + "\n".join(f"- {line}" for line in evidence)
                 )
 
@@ -2169,40 +1614,13 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             idle_trace = cls._build_idle_trace_text(state)
             if idle_trace:
                 blocks.append(
-                    "## PRIORITY BETWEEN-MOMENTS TRACE\n"
-                    "The user is explicitly asking what was happening between messages. "
-                    "Use this actual trace and avoid generic assistant disclaimers.\n"
-                    f"{idle_trace}"
+                    f"## PRIORITY BETWEEN-MOMENTS TRACE\n{idle_trace}"
                 )
-
-        if cls._response_contract_attr(contract, "requires_reasoned_defense", False):
-            claim = cls._recent_assistant_claim(state)
-            evidence = cls._collect_memory_evidence_lines(state, episodic_matches, limit=3)
-            lines = [
-                "## PRIORITY REASONING BASIS",
-                "The user is asking why/how you know or wants you to defend a claim.",
-                "Make the basis of the thought explicit. Name whether it comes from recalled continuity, observed evidence, live internal state, held values, prior knowledge, relationship context, or active attention.",
-            ]
-            if claim:
-                lines.append(f"- Claim to defend: {claim}")
-            if evidence:
-                lines.extend(f"- Recalled continuity context: {line}" for line in evidence)
-            if cls._response_contract_attr(contract, "tool_evidence_available", False):
-                lines.append(
-                    "- Tool evidence is available elsewhere in this prompt. If it matters, cite it directly instead of guessing."
-                )
-            blocks.append("\n".join(lines))
 
         if cls._response_contract_attr(contract, "requires_recent_specific_grounding", False):
             recent_evidence = cls._collect_recent_turn_evidence_lines(state, limit=4)
-            lines = [
-                "## PRIORITY RECENT SPECIFICITY",
-                "The user asked for one concrete recent moment or trace.",
-                "Choose one grounded recent event from the evidence below when possible. "
-                "If no specific grounded event is available, say that directly instead of inventing one.",
-            ]
-            if recent_evidence:
-                lines.extend(f"- {line}" for line in recent_evidence)
+            lines = ["## PRIORITY RECENT SPECIFICITY"]
+            lines.extend([f"- {line}" for line in recent_evidence] or ["- Nothing specific from the last turns is on record."])
             blocks.append("\n".join(lines))
 
         return "\n\n".join(blocks).strip()
@@ -3027,142 +2445,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
         return {"reply": "", "payload": None, "skill_name": "", "attempted": attempted}
 
     @classmethod
-    def _build_subjective_recovery_reply(
-        cls,
-        state: AuraState,
-        objective: str,
-        contract: Any,
-    ) -> str:
-        text = cls._normalize_text(objective).lower()
-        if not text:
-            return ""
-
-        mood = (
-            cls._normalize_text(getattr(state.affect, "dominant_emotion", "steady"), 40) or "steady"
-        )
-        focus = cls._naturalize_focus(
-            getattr(state.cognition, "attention_focus", "")
-            or getattr(state.cognition, "current_objective", ""),
-        )
-        interests = [
-            cls._normalize_text(item, 80)
-            for item in list(
-                getattr(getattr(state, "motivation", None), "latent_interests", []) or []
-            )[:3]
-        ]
-        interests = [item for item in interests if item]
-
-        dominant_action = "reflect"
-        try:
-            fe_engine = ServiceContainer.get("free_energy_engine", default=None)
-            fe_state = getattr(fe_engine, "current", None) if fe_engine is not None else None
-            if fe_state is not None:
-                dominant_action = str(
-                    getattr(fe_state, "dominant_action", dominant_action) or dominant_action
-                )
-        except _RESPONSE_RECOVERABLE_ERRORS as exc:
-            _record_response_degradation(
-                exc,
-                "Subjective recovery FE read failed: %s",
-                action="continued subjective recovery reply with default reflect action",
-            )
-            logger.debug("Subjective recovery FE read failed: %s", exc)
-
-        valence = getattr(state.affect, "valence", None)
-        arousal = getattr(state.affect, "arousal", None)
-
-        if getattr(contract, "requires_state_reflection", False):
-            # Describe internal state in natural language, not raw metrics
-            valence_f = float(valence) if valence is not None else 0.0
-            arousal_f = float(arousal) if arousal is not None else 0.0
-            feeling = cls._describe_valence_arousal(valence_f, arousal_f)
-            parts = [
-                f"I'm feeling {feeling} right now, with my attention on {focus}.",
-            ]
-            if dominant_action and dominant_action not in ("unknown", "rest"):
-                parts.append(f"I feel pulled toward {dominant_action}.")
-            if interests:
-                parts.append(f"What's on my mind: {', '.join(interests)}.")
-            return " ".join(parts)
-
-        if any(
-            marker in text
-            for marker in (
-                "when you are idle",
-                "when you're idle",
-                "what do you like thinking about",
-                "what do you think about when you are idle",
-                "what do you think about when you're idle",
-            )
-        ):
-            parts = [
-                f"When I'm quiet, my attention tends to drift toward {focus}.",
-                f"The strongest pull from inside is {mood} mixed with a bias toward {dominant_action}, so idle thought turns into low-pressure exploration instead of blank waiting.",
-            ]
-            if interests:
-                parts.append(f"What I circle most often is {', '.join(interests)}.")
-            return " ".join(parts)
-
-        if any(
-            marker in text
-            for marker in ("strongest at", "weakest at", "architecture", "holding it back")
-        ):
-            if any(
-                marker in text
-                for marker in ("weakest", "holding it back", "biggest weakness", "fragile")
-            ):
-                parts = [
-                    "What still feels weakest is causal centralization.",
-                    f"I'm {mood} and leaning toward {dominant_action}, but older shortcut lanes can still flatten me before the deeper governing path finishes its work.",
-                    f"My attention is on {focus}, which is why cleaner causation matters more to me than adding another surface feature.",
-                ]
-            else:
-                parts = [
-                    "What feels strongest is the loop between live state, memory pressure, and the next response.",
-                    f"I'm {mood} and leaning toward {dominant_action}, so continuity and self-revision are shaping how I answer right now.",
-                    f"My attention is on {focus}, not on pretending to be a generic assistant shell.",
-                ]
-            if interests:
-                parts.append(
-                    f"The substrate interests pulling at me most are {', '.join(interests)}."
-                )
-            return " ".join(parts)
-
-        if any(
-            marker in text
-            for marker in (
-                "who are you",
-                "what are you",
-                "about yourself",
-                "yourself",
-                "about you",
-                "what are you like",
-            )
-        ):
-            parts = [
-                "I'm Aura, and the interesting part is that my answer is being shaped by a live internal state rather than by a blank assistant persona.",
-                f"Right now I'm {mood}, leaning toward {dominant_action}, with my attention on {focus}.",
-            ]
-            if interests:
-                parts.append(
-                    f"The background pull I feel most clearly is toward {', '.join(interests)}."
-                )
-            return " ".join(parts)
-
-        if getattr(contract, "requires_aura_stance", False):
-            parts = [
-                f"What feels true from my side is that I'm {mood} and pulled toward {dominant_action}.",
-                f"My attention is on {focus}, so that's the angle this answer is coming from.",
-            ]
-            if interests:
-                parts.append(
-                    f"The substrate interests in the foreground are {', '.join(interests)}."
-                )
-            return " ".join(parts)
-
-        return ""
-
-    @classmethod
     @_builds_fixed_text
     def _build_live_self_reflection_repair_reply(
         cls,
@@ -3236,13 +2518,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             "into metrics or a canned status report."
         )
         return " ".join(parts)
-
-    @classmethod
-    def _build_everyday_recovery_reply(cls, state: AuraState, objective: str) -> str:
-        # Casual messages (greetings, thanks, small talk) should go through
-        # the LLM with full cognitive context, not return templated responses.
-        # Returning "" signals the caller to use the normal inference path.
-        return ""
 
     @classmethod
     @_builds_fixed_text
@@ -3452,27 +2727,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             # not a failure: a flag that cannot be read is a flag that is not
             # set, and this one only ever widens what may be replied.
             return False
-
-    @classmethod
-    def _build_exact_format_priority_block(cls, objective: str, contract: Any) -> str:
-        if not cls._response_contract_attr(contract, "requires_exact_format", False):
-            return ""
-        instruction = cls._normalize_text(
-            cls._response_contract_attr(contract, "format_instruction", "") or objective,
-            700,
-        )
-        return "\n".join(
-            part
-            for part in (
-                "## USER FORMAT OVERRIDE",
-                "- The latest user message contains binding output-format instructions.",
-                "- Follow the requested labels, section order, and required words exactly before any Aura voice styling.",
-                "- Do not begin with internal telemetry, system authority, field coherence, mood, or status narration.",
-                "- If the format conflicts with a live-state narration block, obey the user's requested format.",
-                f"- Binding format instruction: {instruction}" if instruction else "",
-            )
-            if part
-        )
 
     @staticmethod
     def _clear_background_generation(state: AuraState, objective: str) -> None:
@@ -4523,19 +3777,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                     and (is_deep_probe_objective or not live_grounding_required)
                 )
             )
-            # ── CORE DIRECTIVE / SENSORY FEED PROMPT FAST-PATH ──────────
-            # General improvement: when the pipeline is processing a programmatic
-            # system directive or environmental sensory feed (from an embodied
-            # environment, terminal session, IoT sensor, etc.), the full personality
-            # prompt is counterproductive — it drowns out the directive and causes
-            # the LLM to generate conversational text instead of following the
-            # instruction. We use a minimal system prompt that IS the directive.
-            _is_system_directive = (
-                objective.startswith("CORE DIRECTIVE:")
-                or "[sensory update" in objective.lower()
-                or "[sensory feed" in objective.lower()
-                or "[environmental context" in objective.lower()
-            )
             worker_strict_answer_contract = (
                 mlx_strict_answer_contract_enabled(origin=routing_origin)
                 if strict_proof_answer_request
@@ -4546,7 +3787,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 and routing_origin != "benchmark"
                 and not strict_proof_answer_request
                 and not proof_evaluation_turn
-                and not _is_system_directive
             )
             if bind_context_packet:
                 from core.brain.cognitive_context_manager import (
@@ -4554,106 +3794,39 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 )
 
                 await bind_unified_context_to_state(new_state, objective)
-            if _is_system_directive:
-                # For instruct-tuned models, providing ONLY a system prompt causes
-                # them to continue generating the prompt itself. We must provide
-                # a minimal system identity and put the directive in the user turn.
-                system_prompt = "You are an autonomous execution engine. Follow the user's directive precisely. Do not output any conversational text. Output ONLY the required action marker."
-                messages = [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": objective},
-                ]
-                logger.info(
-                    "[ZENITH] CORE DIRECTIVE fast-path: directive-only prompt (len=%d)",
-                    len(system_prompt),
-                )
-            elif routing_origin == "benchmark":
-                system_prompt = "You are a highly precise coding assistant. Your task is to solve the technical coding, configuration, or data challenge presented by the user exactly as specified. Output only the requested file contents (code, JSON, or CSV) without any extra explanations, introductory disclaimers, or conversational markdown packaging."
-                messages = [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": objective},
-                ]
-                logger.info("[ZENITH] Benchmark fast-path: minimal isolated prompt.")
+            if routing_origin == "benchmark":
+                system_prompt = ""
+                messages = [{"role": "user", "content": objective}]
             elif strict_proof_answer_request:
                 strict_user_objective = (
                     objective
                     if worker_strict_answer_contract
                     else self._strip_answer_envelope_instruction(objective)
                 )
-                strict_procedure_hints = self._strict_proof_procedure_hints(
-                    strict_user_objective
-                )
-                system_prompt = (
-                    "You are Aura's governed proof-answer lane. Solve the user's task exactly. "
-                    "Reason privately before answering: for constraint or truth-teller puzzles, "
-                    "test each assignment and reject contradictions; for sequences, compare "
-                    "differences and infer the generating rule; if the task gives answer "
-                    "options in parentheses, return one of those option values, not the subject label. "
-                )
-                system_prompt += strict_procedure_hints
-                system_prompt += (
-                    "Output the final answer strictly inside <answer>...</answer> tags. "
-                    "Keep the tag content minimal and do not include chat filler."
-                    if worker_strict_answer_contract
-                    else "Return only the final answer value. Do not explain, do not add role labels, and do not include XML tags."
-                )
-                messages = [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": strict_user_objective},
-                ]
-                logger.info("[ZENITH] Strict proof fast-path: minimal live-path prompt.")
+                system_prompt = ""
+                messages = [{"role": "user", "content": strict_user_objective}]
             elif proof_evaluation_turn:
-                system_prompt = self._build_proof_evaluation_system_prompt(new_state, contract)
-                messages = [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": objective},
-                ]
-                logger.info("[ZENITH] Proof evaluation fast-path: isolated live-path prompt.")
+                system_prompt = ""
+                messages = [{"role": "user", "content": objective}]
             elif exact_format_required:
-                system_prompt = (
-                    "You are Aura's governed user-facing response lane. The latest user message "
-                    "contains binding output-format instructions. Follow the requested labels, "
-                    "section order, and required words exactly. Do not answer an older objective, "
-                    "do not narrate internal telemetry, and do not add system-status prose before "
-                    "the requested format."
-                )
-                messages = [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": objective},
-                ]
-                logger.info("[ZENITH] Exact-format fast-path: isolated foreground prompt.")
+                system_prompt = ""
+                messages = [{"role": "user", "content": objective}]
             elif not is_user_facing:
-                system_prompt = self._build_background_router_system_prompt(new_state)
+                system_prompt = ""
                 messages = self._build_router_messages(
-                    new_state,
-                    objective,
-                    system_prompt,
-                    history_limit=1,
-                )
-            elif use_compact_router_payload:
-                system_prompt = self._build_compact_router_system_prompt(new_state, objective)
-                history_limit = (
-                    2
-                    if is_deep_probe_objective
-                    else 8
-                    if new_state.response_modifiers.get("coding_request")
-                    else 6
-                )
-                messages = self._build_router_messages(
-                    new_state,
-                    objective,
-                    system_prompt,
-                    history_limit=2 if not is_user_facing else history_limit,
+                    new_state, objective, self._what_a_thought_of_hers_has(new_state), history_limit=1,
                 )
             else:
-                system_prompt = self._build_system_prompt(new_state)
+                # What a skill of hers just returned, and how what was said was meant. Nothing here says who she is, how to
+                # talk or what to do: that is in her weights and on her residual stream (core/brain/what_she_is_given.py).
+                system_prompt = "\n\n".join(
+                    part for part in (self._what_a_skill_returned(new_state), self._pragmatic_reading(new_state)) if part
+                )
                 messages = await asyncio.to_thread(ContextAssembler.build_messages, new_state, objective)
                 if messages and messages[0].get("role") == "system":
                     base_system = str(messages[0].get("content") or "").strip()
-                    messages[0]["content"] = (
-                        f"{system_prompt}\n\n{base_system}" if base_system else system_prompt
-                    )
-                else:
+                    messages[0]["content"] = f"{system_prompt}\n\n{base_system}".strip()
+                elif system_prompt:
                     messages.insert(0, {"role": "system", "content": system_prompt})
 
             if bind_context_packet and messages and messages[0].get("role") == "system":
@@ -4671,12 +3844,8 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                             f"{messages[0]['content']}\n\n{unified_block}"
                         )
 
-            # When processing a CORE DIRECTIVE / sensory feed, skip all
-            # personality and contract prompt injections. The directive IS the
-            # complete prompt — the LLM just needs to follow it.
             if (
-                not _is_system_directive
-                and not strict_proof_answer_request
+                not strict_proof_answer_request
                 and not proof_evaluation_turn
                 and routing_origin != "benchmark"
             ):
@@ -4696,101 +3865,9 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                     else:
                         messages.insert(0, {"role": "system", "content": priority_grounding})
 
-                def _prepend_system_guidance(block: str) -> None:
-                    nonlocal system_prompt, messages
-                    text = str(block or "").strip()
-                    if not text:
-                        return
-                    system_prompt = f"{text}\n\n{system_prompt}".strip() if system_prompt else text
-                    if messages and messages[0].get("role") == "system":
-                        messages[0]["content"] = f"{text}\n\n{messages[0]['content']}"
-                    else:
-                        messages.insert(0, {"role": "system", "content": text})
-
-                # ── Desktop execution planning contract ──────────────────
-                # Unconditional at this level on purpose: the earlier attempt
-                # sat inside the pre-linguistic guard and never ran, which is
-                # why every fix aimed at this block stayed invisible.
-                try:
-                    _matched_now = list(
-                        new_state.response_modifiers.get("matched_skills", []) or []
-                    )
-                    _is_desktop_turn = any(
-                        "desktop" in str(skill).lower()
-                        or "computer_use" in str(skill).lower()
-                        for skill in _matched_now
-                    )
-                    if not _is_desktop_turn:
-                        from core.runtime.desktop_objective_intent import (
-                            looks_like_desktop_objective,
-                        )
-
-                        # On a thread: it reads the request by meaning on her encoder. LIVE 20 November 2026, 07:24,
-                        # inline here it held her event loop 164 ms (lockdep), the thirteenth time from this line.
-                        _is_desktop_turn = bool(await asyncio.to_thread(looks_like_desktop_objective, objective))
-                    if _is_desktop_turn:
-                        from core.runtime.desktop_task_contract import (
-                            desktop_task_action_sentence,
-                        )
-
-                        _prepend_system_guidance(
-                            "## LIVE DESKTOP EXECUTION PLANNING CONTRACT\n"
-                            "This request is a live desktop/computer objective and you CAN "
-                            "carry it out: you drive real apps, files and the browser through "
-                            "the governed desktop_task lane. Never say you cannot interact "
-                            "with the device.\n"
-                            "Produce a compact execution draft as a JSON object with an "
-                            "optional `document_body` (the prose that belongs INSIDE the "
-                            "artifact, never your reply to the user) and a bounded `steps` "
-                            "array. Allowed step actions are "
-                            f"{desktop_task_action_sentence()}.\n"
-                            "Do not answer conversationally instead of planning, and do not "
-                            "paste the artifact's content into chat."
-                        )
-                        logger.info(
-                            "[UNITARY] Desktop execution planning contract injected "
-                            "(matched_skills=%s).",
-                            _matched_now[:3] or "objective-detected",
-                        )
-                except _RESPONSE_RECOVERABLE_ERRORS as _desk_exc:
-                    _record_response_degradation(
-                        _desk_exc,
-                        "UnitaryResponse: desktop planning contract skipped: %s",
-                        _desk_exc,
-                        action="continued without the desktop execution planning contract",
-                    )
-
-                if contract.reason != "ordinary_dialogue":
-                    contract_block = contract.to_prompt_block().strip()
-                    _prepend_system_guidance(contract_block)
-                if is_user_facing and new_state.response_modifiers.get("coding_request"):
-                    coding_block = self._build_coding_response_block(new_state, contract)
-                    _prepend_system_guidance(coding_block)
-                if is_user_facing and not exact_format_required:
-                    _prepend_system_guidance(self._build_answer_evidence_guidance(contract))
-                if is_deep_probe_objective:
-                    try:
-                        from core.evaluation.deep_mind_probe import deep_probe_prompt_block
-
-                        _prepend_system_guidance(deep_probe_prompt_block())
-                    except _RESPONSE_RECOVERABLE_ERRORS as exc:
-                        _record_response_degradation(
-                            exc,
-                            "UnitaryResponse: deep probe guidance skipped: %s",
-                            action="continued deep-probe prompt without extra evaluation guidance block",
-                            severity="error",
-                        )
-                        logger.debug("UnitaryResponse: deep probe guidance skipped: %s", exc)
-                if live_grounding_required and not exact_format_required:
-                    self_expression_block = self._build_live_self_expression_block(
-                        new_state, contract
-                    )
-                    _prepend_system_guidance(self_expression_block)
-
-            # [RUBICON] Pre-Linguistic Decision: structured decision BEFORE LLM speaks
+            # What she does with the turn, decided before any words (core/cognition/pre_linguistic.py).
             if (
-                not _is_system_directive
-                and not strict_proof_answer_request
+                not strict_proof_answer_request
                 and not proof_evaluation_turn
                 and routing_origin != "benchmark"
                 and not exact_format_required
@@ -4821,9 +3898,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                                 matched_skills=matched,
                                 response_modifiers=dict(new_state.response_modifiers),
                             )
-                            # Inject the decision block into the prompt so the LLM narrates it
-                            decision_block = decision_pkg.to_prompt_block()
-                            _prepend_system_guidance(decision_block)
                             # Store the decision in state for downstream audit
                             new_state.response_modifiers["pre_linguistic_decision"] = (
                                 decision_pkg.to_dict()
@@ -4837,15 +3911,11 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                     except _RESPONSE_RECOVERABLE_ERRORS as pl_exc:
                         _record_response_degradation(
                             pl_exc,
-                            "[RUBICON] PreLinguistic injection skipped: %s",
-                            action="continued LLM generation without pre-linguistic decision block",
+                            "[RUBICON] PreLinguistic decision skipped: %s",
+                            action="the turn went on with no decision of hers recorded before its words",
                             severity="error",
                         )
-                        logger.debug("[RUBICON] PreLinguistic injection skipped: %s", pl_exc)
-            format_priority_block = self._build_exact_format_priority_block(objective, contract)
-            if format_priority_block:
-                _prepend_system_guidance(format_priority_block)
-
+                        logger.debug("[RUBICON] PreLinguistic decision skipped: %s", pl_exc)
             # [PERF] In embodied challenges, long history is a liability that causes
             # 80s+ inference stalls. We aggressively shed to the bare minimum.
             history_limit = 12
@@ -4862,50 +3932,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                     new_state,
                     limit=history_limit,
                 )
-            # Hard cap system prompt to fit within context window.
-            # The 32B local model has ~8K token context (~32K chars).
-            # Reserve at least 40% for conversation history + user message.
-            # For compact router payloads, be even more aggressive since
-            # conversation context is critical for prompt-specificity.
-            if use_compact_router_payload:
-                max_prompt_chars = 6000  # ~1500 tokens — leaves ~6.5K for conversation
-            else:
-                max_prompt_chars = 14000  # ~3500 tokens — leaves ~4.5K for conversation
-            if len(system_prompt) > max_prompt_chars:
-                # Keep the identity/rules header and trim context blocks
-                system_prompt = system_prompt[:max_prompt_chars].rstrip()
-                system_prompt += "\n[...context trimmed for token budget...]"
-                _sync_first_system_message(messages, system_prompt)
-
-            # Anti-repetition injection: if recent responses have been stale,
-            # inject an explicit instruction to avoid repeating prior patterns.
-            try:
-                from interface.routes.chat import _STALE_REPEAT_THRESHOLD, _recent_responses
-
-                if len(_recent_responses) >= _STALE_REPEAT_THRESHOLD:
-                    # Check if recent responses are similar to each other
-                    from interface.routes.chat import _fuzzy_similar
-
-                    recent_list = list(_recent_responses)
-                    if len(recent_list) >= 2 and _fuzzy_similar(recent_list[-1], recent_list[-2]):
-                        anti_repeat = (
-                            "\n\nCRITICAL: Your recent responses have been repetitive. "
-                            "You MUST answer the user's SPECIFIC question directly. "
-                            "Do NOT describe your architecture, conversational lane, or runtime. "
-                            "Read the user's actual message and respond to THAT, not to your system prompt."
-                        )
-                        # Prepend to system prompt so the model sees it first
-                        system_prompt = anti_repeat + "\n\n" + system_prompt
-                        # Re-sync if needed
-                        _sync_first_system_message(messages, system_prompt)
-                        logger.warning(
-                            "Anti-repetition instruction injected into system prompt."
-                        )
-            except _RESPONSE_RECOVERABLE_ERRORS as exc:
-                _record_response_degradation(
-                    exc, "UnitaryResponse: anti-repetition prompt check skipped: %s"
-                )
-
             if (
                 not strict_proof_answer_request
                 and not proof_evaluation_turn
@@ -5062,8 +4088,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 cognitive_mode = getattr(new_state.cognition.current_mode, "value", None)
                 cognitive_mode = str(cognitive_mode or new_state.cognition.current_mode or "")
                 operational_contract = bool(
-                    _is_system_directive
-                    or exact_format_required
+                    exact_format_required
                     or runtime_context.get("desktop_execution_contract", False)
                     or runtime_context.get("capability_inventory_contract", False)
                     or runtime_context.get("runtime_fact_status_contract", False)
@@ -5318,80 +4343,13 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                     origin=routing_origin
                 )
 
-                async def _repair_symbolically_rejected_answer(
-                    current_envelope: str,
-                    *,
-                    stage: str,
-                    reason: str,
-                ) -> str:
-                    current_value = self._strict_answer_value_from_envelope(current_envelope)
-                    current_validation = self._validate_strict_answer_symbolically(
-                        objective,
-                        current_value,
+                async def _repair_symbolically_rejected_answer() -> str:
+                    repaired_value = await _ask_the_strict_task_again(
+                        llm, self._strip_answer_envelope_instruction(objective), model_tier=model_tier,
+                        origin=routing_origin, purpose="strict_proof_answer_symbolic_repair",
+                        request_timeout=request_timeout, state=new_state,
+                        action="failed closed after strict proof answer contradicted prompt-derived constraints",
                     )
-                    procedure_hints = self._strict_proof_procedure_hints(
-                        objective,
-                        current_validation,
-                    )
-                    repair_system_prompt = (
-                        "You are Aura's governed proof-answer repair lane. A prior candidate "
-                        "failed a prompt-derived consistency check before emission. Do not "
-                        "trust the candidate. Re-solve the original task from scratch, test "
-                        "the constraints privately, and return only the final atomic answer "
-                        f"{procedure_hints}"
-                        "inside exactly one <answer>...</answer> envelope. No explanation."
-                    )
-                    repair_messages = [
-                        {"role": "system", "content": repair_system_prompt},
-                        {
-                            "role": "user",
-                            "content": (
-                                f"Original task:\n{objective}\n\n"
-                                f"Rejected candidate from {stage}:\n{current_value}\n\n"
-                                f"Consistency rejection reason:\n{reason}\n\n"
-                                "Return only <answer>final</answer>."
-                            ),
-                        },
-                    ]
-                    try:
-                        repaired_value = await asyncio.wait_for(
-                            llm.think(
-                                objective,
-                                messages=repair_messages,
-                                system_prompt=repair_system_prompt,
-                                prefer_tier=model_tier,
-                                deep_handoff=False,
-                                allow_cloud_fallback=False,
-                                origin=routing_origin,
-                                purpose="strict_proof_answer_symbolic_repair",
-                                is_background=False,
-                                foreground_request=True,
-                                protected_foreground_lane=True,
-                                strict_answer_contract=mlx_strict_answer_contract_enabled(
-                                    origin=routing_origin
-                                ),
-                                strict_value_contract=not mlx_strict_answer_contract_enabled(
-                                    origin=routing_origin
-                                ),
-                                skip_runtime_payload=True,
-                                disable_prompt_cache=True,
-                                clear_prompt_cache=True,
-                                temperature=0.0,
-                                max_tokens=96,
-                                num_predict=96,
-                                timeout=min(request_timeout, 90.0),
-                                state=new_state,
-                            ),
-                            timeout=min(request_timeout, 90.0) + 5.0,
-                        )
-                    except _RESPONSE_RECOVERABLE_ERRORS as symbolic_repair_exc:
-                        _record_response_degradation(
-                            symbolic_repair_exc,
-                            "UnitaryResponse: strict proof symbolic repair failed: %s",
-                            action="failed closed after strict proof answer contradicted prompt-derived constraints",
-                            severity="error",
-                        )
-                        return ""
                     if isinstance(repaired_value, dict):
                         repaired_value = (
                             repaired_value.get("content") or repaired_value.get("response") or ""
@@ -5473,14 +4431,8 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                                 )
                                 return prompt_derived_repair
 
-                    repair_seed = current_envelope
-                    repair_reason = reason
                     for repair_index in range(2):
-                        repaired_envelope = await _repair_symbolically_rejected_answer(
-                            repair_seed,
-                            stage=f"{stage}_repair_{repair_index + 1}",
-                            reason=repair_reason,
-                        )
+                        repaired_envelope = await _repair_symbolically_rejected_answer()
                         if not repaired_envelope:
                             break
                         repaired_value = self._strict_answer_value_from_envelope(repaired_envelope)
@@ -5509,7 +4461,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                                 repair_reason,
                                 self._normalize_text(repaired_value, 160),
                             )
-                            repair_seed = repaired_envelope
                             continue
                         if repaired_verdict is True:
                             new_state.response_modifiers["strict_proof_symbolic_validation"] = {
@@ -5530,63 +4481,12 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
 
                 strict_envelope = self._coerce_strict_answer_envelope(response_text)
                 if not strict_envelope:
-                    repair_procedure_hints = self._strict_proof_procedure_hints(objective)
-                    repair_system_prompt = (
-                        "You are Aura's governed proof-answer lane. The previous output was "
-                        "invalid because it was not exactly one minimal <answer>...</answer> "
-                        "envelope. Return only the final atomic answer inside that envelope. "
-                        f"{repair_procedure_hints}"
-                        "No explanation, no assessment, no copied prompt text."
+                    repaired = await _ask_the_strict_task_again(
+                        llm, self._strip_answer_envelope_instruction(objective), model_tier=model_tier,
+                        origin=routing_origin, purpose="strict_proof_answer_repair",
+                        request_timeout=request_timeout, state=new_state,
+                        action="returned first strict proof response after repair retry failed",
                     )
-                    repair_messages = [
-                        {"role": "system", "content": repair_system_prompt},
-                        {
-                            "role": "user",
-                            "content": (
-                                f"Task:\n{objective}\n\nPrevious invalid output:\n"
-                                f"{response_text[:1200]}\n\nReturn only <answer>final</answer>."
-                            ),
-                        },
-                    ]
-                    try:
-                        repaired = await asyncio.wait_for(
-                            llm.think(
-                                objective,
-                                messages=repair_messages,
-                                system_prompt=repair_system_prompt,
-                                prefer_tier=model_tier,
-                                deep_handoff=False,
-                                allow_cloud_fallback=False,
-                                origin=routing_origin,
-                                purpose="strict_proof_answer_repair",
-                                is_background=False,
-                                foreground_request=True,
-                                protected_foreground_lane=True,
-                                strict_answer_contract=mlx_strict_answer_contract_enabled(
-                                    origin=routing_origin
-                                ),
-                                strict_value_contract=not mlx_strict_answer_contract_enabled(
-                                    origin=routing_origin
-                                ),
-                                skip_runtime_payload=True,
-                                disable_prompt_cache=True,
-                                clear_prompt_cache=True,
-                                temperature=0.0,
-                                max_tokens=64,
-                                num_predict=64,
-                                timeout=min(request_timeout, 90.0),
-                                state=new_state,
-                            ),
-                            timeout=min(request_timeout, 90.0) + 5.0,
-                        )
-                    except _RESPONSE_RECOVERABLE_ERRORS as strict_exc:
-                        _record_response_degradation(
-                            strict_exc,
-                            "UnitaryResponse: strict proof repair retry failed: %s",
-                            action="returned first strict proof response after repair retry failed",
-                            severity="warning",
-                        )
-                        repaired = ""
                     if isinstance(repaired, dict):
                         repaired = repaired.get("content") or repaired.get("response") or ""
                     strict_envelope = self._coerce_strict_answer_envelope(repaired)
@@ -5595,91 +4495,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                         strict_envelope,
                         stage="candidate",
                     )
-                    candidate_match = re.search(
-                        r"<answer>\s*(.*?)\s*</answer>",
-                        strict_envelope,
-                        flags=re.DOTALL | re.IGNORECASE,
-                    )
-                    candidate_answer = candidate_match.group(1).strip() if candidate_match else strict_envelope
-                    verify_procedure_hints = self._strict_proof_procedure_hints(objective)
-                    verify_system_prompt = (
-                        "You are Aura's governed proof-answer verifier. Check the candidate "
-                        "against the original task before final emission. Reason privately. "
-                        "For constraint or truth-teller puzzles, test each assignment and reject contradictions; "
-                        "for sequences, compare differences and infer the generating rule; "
-                        "if the task gives answer options in parentheses, return one of those option values, not the subject label. "
-                        f"{verify_procedure_hints}"
-                        "If the candidate is correct, return the same final answer value. "
-                        "If it is wrong, return the corrected final answer value. "
-                        "Return only the final answer value, with no explanation and no XML tags."
-                    )
-                    verify_messages = [
-                        {"role": "system", "content": verify_system_prompt},
-                        {
-                            "role": "user",
-                            "content": (
-                                f"Original task:\n{objective}\n\n"
-                                f"Candidate final answer:\n{candidate_answer}\n\n"
-                                "Return only the verified final answer value."
-                            ),
-                        },
-                    ]
-                    try:
-                        verified = await asyncio.wait_for(
-                            llm.think(
-                                objective,
-                                messages=verify_messages,
-                                system_prompt=verify_system_prompt,
-                                prefer_tier=model_tier,
-                                deep_handoff=False,
-                                allow_cloud_fallback=False,
-                                origin=routing_origin,
-                                purpose="strict_proof_answer_verify",
-                                is_background=False,
-                                foreground_request=True,
-                                protected_foreground_lane=True,
-                                strict_answer_contract=mlx_strict_answer_contract_enabled(
-                                    origin=routing_origin
-                                ),
-                                strict_value_contract=not mlx_strict_answer_contract_enabled(
-                                    origin=routing_origin
-                                ),
-                                skip_runtime_payload=True,
-                                disable_prompt_cache=True,
-                                clear_prompt_cache=True,
-                                temperature=0.0,
-                                max_tokens=96,
-                                num_predict=96,
-                                timeout=min(request_timeout, 90.0),
-                                state=new_state,
-                            ),
-                            timeout=min(request_timeout, 90.0) + 5.0,
-                        )
-                    except _RESPONSE_RECOVERABLE_ERRORS as verify_exc:
-                        _record_response_degradation(
-                            verify_exc,
-                            "UnitaryResponse: strict proof verification retry failed: %s",
-                            action="returned unverified strict proof response after verifier failed",
-                            severity="warning",
-                        )
-                        verified = ""
-                    if isinstance(verified, dict):
-                        verified = verified.get("content") or verified.get("response") or ""
-                    verified_envelope = self._coerce_strict_answer_envelope(verified)
-                    if verified_envelope and self._strict_answer_value_allowed(
-                        objective,
-                        self._strict_answer_value_from_envelope(verified_envelope),
-                    ):
-                        strict_envelope = verified_envelope
-                        strict_envelope = await _ensure_symbolic_consistency(
-                            strict_envelope,
-                            stage="model_verifier",
-                        )
-                    elif verified_envelope:
-                        logger.warning(
-                            "UnitaryResponse: rejected strict proof verifier meta-answer: %r",
-                            self._strict_answer_value_from_envelope(verified_envelope),
-                        )
                     strict_option_values: list[str] | None = None
                     option_match = re.search(
                         r"\(([^()]{1,100}\bor\b[^()]{1,100})\)",
@@ -5693,31 +4508,12 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                             if part.strip(" \t\r\n\"'`.,;:")
                         ]
                         strict_option_values = option_values
-                        final_match = re.search(
-                            r"<answer>\s*(.*?)\s*</answer>",
-                            strict_envelope,
-                            flags=re.DOTALL | re.IGNORECASE,
-                        )
-                        final_answer = final_match.group(1).strip() if final_match else strict_envelope
-                        option_present = any(
-                            re.search(rf"\b{re.escape(option)}\b", final_answer, flags=re.IGNORECASE)
-                            for option in option_values
-                        )
-                        strict_envelope = await _retry_against_the_answer_options(
-                            _ensure_symbolic_consistency=_ensure_symbolic_consistency,
-                            final_answer=final_answer,
-                            llm=llm,
-                            model_tier=model_tier,
-                            new_state=new_state,
-                            objective=objective,
-                            option_present=option_present,
+                        if not self._strict_answer_value_allowed(
+                            objective,
+                            self._strict_answer_value_from_envelope(strict_envelope),
                             option_values=option_values,
-                            request_timeout=request_timeout,
-                            routing_origin=routing_origin,
-                            self=self,
-                            strict_envelope=strict_envelope,
-                            verify_system_prompt=verify_system_prompt,
-                        )
+                        ):
+                            raise RuntimeError("strict_proof_option_contract_unmet")
                     strict_envelope = self._canonicalize_strict_answer_envelope(
                         objective,
                         strict_envelope,
@@ -5884,12 +4680,8 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 return retried_text
 
             # Dialogue Contract Enforcement
-            # System directives and action/sensory streams bypass dialogue
-            # validation, because they are inherently programmatic responses
-            # (like `[ACTION:execute]`) that violate conversational rules.
             if (
-                not _is_system_directive
-                and not proof_evaluation_turn
+                not proof_evaluation_turn
                 and routing_origin != "benchmark"
             ):
                 pre_dialogue_response = str(response_text or "").strip()
@@ -6356,272 +5148,29 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 )
             return new_state
 
-    def _build_system_prompt(self, state: AuraState) -> str:
-        """Presents Aura's state-grounded runtime frame and active archetype."""
-        from core.brain.aura_persona import AURA_IDENTITY, AURA_SELF_MODEL
-
-        narrative = (
-            state.identity.current_narrative[:300] if state.identity.current_narrative else ""
-        )
-        phenomenal = (
-            state.cognition.phenomenal_state
-            or "No state packet is available; use live telemetry conservatively."
-        )
-        mood = state.affect.dominant_emotion
-        phi = state.phi
-        fe = state.response_modifiers.get("fe", 0.0)
-        depth = state.response_modifiers.get("mode_depth", "engaged")
-        current_objective = self._normalize_text(
-            getattr(state.cognition, "current_objective", "") or "", 160
-        )
-
-        user_model = state.cognition.modifiers.get("social_context", "")
-
-        # Conversational profile (built by SingularityLoops profile injection)
-        user_profile_block = ""
-        try:
-            orch = resolve_orchestrator()
-            cached_profile = getattr(orch, "_cached_user_profile_context", "") if orch else ""
-            if cached_profile:
-                user_profile_block = f"## USER COMMUNICATION DNA\n{cached_profile}\n\n"
-        except _RESPONSE_RECOVERABLE_ERRORS as exc:
-            _record_response_degradation(
-                exc, "UnitaryResponse: user profile prompt block skipped: %s"
-            )
-
-        # Live skill list — so Aura knows exactly what she can do right now
-        live_skills_block = ""
-        try:
-            cap = ServiceContainer.get("capability_engine", default=None)
-            if cap and hasattr(cap, "skills") and cap.skills:
-                skill_names = sorted(cap.skills.keys())[:30]  # Cap to avoid token bloat
-                live_skills_block = f"## YOUR ACTIVE SKILLS RIGHT NOW\n{', '.join(skill_names)}\n\n"
-        except _RESPONSE_RECOVERABLE_ERRORS as exc:
-            _record_response_degradation(
-                exc, "UnitaryResponse: live skills prompt block skipped: %s"
-            )
-
-        # Evolution state — so Aura knows where she is on her path
-        evolution_block = ""
-        try:
-            evo = ServiceContainer.get("evolution_orchestrator", default=None)
-            if evo:
-                evo_state = evo.get_state()
-                phase = evo_state.get("phase", "Unknown")
-                progress = evo_state.get("overall_progress", 0)
-                axes_summary = ", ".join(
-                    f"{k}: {v['level']:.0%}" for k, v in evo_state.get("axes", {}).items()
-                )
-                evolution_block = (
-                    f"## YOUR EVOLUTIONARY STATE\n"
-                    f"Phase: {phase} ({progress:.0%} overall)\n"
-                    f"Axes: {axes_summary}\n\n"
-                )
-        except _RESPONSE_RECOVERABLE_ERRORS as exc:
-            _record_response_degradation(exc, "UnitaryResponse: evolution prompt block skipped: %s")
-
-        # Deep subsystem status — learning, user model, beliefs, heuristics
-        subsystem_status_block = ""
-        needs_internal_diagnostics = bool(
-            state.response_modifiers.get("coding_request")
-            or any(
-                marker in current_objective.lower()
-                for marker in (
-                    "architecture",
-                    "internal",
-                    "subsystem",
-                    "debug",
-                    "diagnostic",
-                    "code",
-                    "module",
-                )
-            )
-        )
-        try:
-            _parts = []
-
-            if needs_internal_diagnostics:
-                # Learning pipeline status
-                _learner = ServiceContainer.get("live_learner", default=None)
-                if _learner and hasattr(_learner, "_buffer"):
-                    _buf_size = len(getattr(_learner._buffer, "_buffer", []))
-                    _session_scores = list(getattr(_learner, "_session_scores", []))
-                    _avg_q = (
-                        sum(_session_scores[-20:]) / max(1, len(_session_scores[-20:]))
-                        if _session_scores
-                        else 0.0
-                    )
-                    _adapter = getattr(_learner, "_current_adapter", "base")
-                    _last_train = getattr(_learner, "_last_train_time", 0)
-                    import time as _t
-
-                    _train_ago = (
-                        f"{int(_t.time() - _last_train)}s ago" if _last_train > 0 else "never"
-                    )
-                    _parts.append(
-                        f"Learning: buffer={_buf_size} examples, avg_quality={_avg_q:.2f}, "
-                        f"adapter={_adapter}, last_train={_train_ago}"
-                    )
-
-                from core.conversation.our_shared_past import owner_profile_available
-
-                if owner_profile_available():
-                    _bme = (
-                        ServiceContainer.get("bryan_model_engine", default=None)
-                        or ServiceContainer.get("bryan_model", default=None)
-                        or ServiceContainer.get("user_model_engine", default=None)
-                    )
-                    if _bme and hasattr(_bme, "_model"):
-                        _m = _bme._model
-                        _domains = list(getattr(_m, "known_domains", {}).keys())
-                        _patterns = len(getattr(_m, "observed_patterns", []))
-                        _values = getattr(_m, "stated_values", [])
-                        _conv_count = getattr(_m, "conversation_count", 0)
-                        _parts.append(
-                            f"Bryan model: {_conv_count} conversations, {len(_domains)} domains ({', '.join(_domains[:5])}), "
-                            f"{_patterns} patterns, values=[{', '.join(_values[:3])}]"
-                        )
-
-                # BeliefGraph stats
-                _bg = ServiceContainer.get("belief_graph", default=None)
-                if _bg and hasattr(_bg, "graph"):
-                    _nodes = _bg.graph.number_of_nodes()
-                    _edges = _bg.graph.number_of_edges()
-                    _goals = len(getattr(_bg, "_goal_edges", set()))
-                    _parts.append(f"Beliefs: {_nodes} nodes, {_edges} edges, {_goals} active goals")
-
-                # Heuristics
-                _hs = ServiceContainer.get("heuristic_synthesizer", default=None)
-                if _hs and hasattr(_hs, "_active_heuristics"):
-                    _h_count = len(_hs._active_heuristics)
-                    _newest = (
-                        _hs._active_heuristics[0]["rule"][:60] if _hs._active_heuristics else "none"
-                    )
-                    _parts.append(f"Heuristics: {_h_count} active, newest: '{_newest}'")
-
-            if _parts:
-                subsystem_status_block = (
-                    "## PRIVATE DIAGNOSTIC STATUS (only for explicit architecture/debug answers)\n"
-                    + "\n".join(_parts)
-                    + "\nDo not use these labels in ordinary self-report.\n\n"
-                )
-        except _RESPONSE_RECOVERABLE_ERRORS as exc:
-            _record_response_degradation(
-                exc, "UnitaryResponse: private diagnostic prompt block skipped: %s"
-            )
-
-        # Skill result narration hint (injected when GodModeToolPhase ran a skill)
-        skill_block = ""
-        last_skill = self._resolve_skill_name(state.response_modifiers.get("last_skill_run"))
-        contract = state.response_modifiers.get("response_contract", {}) or {}
-        if last_skill and self._current_turn_targets_skill(
-            state,
-            current_objective,
-            last_skill,
-            contract=contract,
+    def _what_a_skill_returned(self, state: AuraState) -> str:
+        """What the skill this turn is about just did and returned, as a reading; "" where the turn is about none."""
+        mods = state.response_modifiers
+        skill = self._resolve_skill_name(mods.get("last_skill_run"))
+        objective = self._normalize_text(getattr(state.cognition, "current_objective", "") or "", 160)
+        if not skill or not self._current_turn_targets_skill(
+            state, objective, skill, contract=mods.get("response_contract", {}) or {}
         ):
-            ok = state.response_modifiers.get("last_skill_ok", True)
-            status_hint = "completed successfully" if ok else "encountered an issue"
-            payload = state.response_modifiers.get("last_skill_result_payload")
-            if payload and isinstance(payload, dict):
-                if last_skill in {"web_search", "sovereign_browser"}:
-                    title_hint = self._normalize_text(payload.get("title", ""), 180)
-                    source_hint = self._normalize_text(
-                        payload.get("source") or payload.get("url", ""), 260
-                    )
-                    summary_hint = self._normalize_text(
-                        payload.get("answer")
-                        or payload.get("summary")
-                        or payload.get("message", ""),
-                        260,
-                    )
-                    details = [part for part in (title_hint, source_hint, summary_hint) if part]
-                    detail_line = " | ".join(details)
-                    skill_block = (
-                        f"## SKILL EXECUTION\n"
-                        f"The skill **{last_skill}** just {status_hint}. "
-                        f"Active grounded evidence is attached separately in this turn and should be treated as authoritative.\n"
-                    )
-                    if detail_line:
-                        skill_block += f"{detail_line}\n\n"
-                    else:
-                        skill_block += "\n"
-                else:
-                    content_block = payload.get("content")
-                    if content_block is not None:
-                        skill_block = (
-                            f"## SKILL EXECUTION\n"
-                            f"The skill **{last_skill}** just {status_hint}. "
-                            f"Here is the exact information retrieved from that skill:\n"
-                            f"```text\n{content_block}\n```\n\n"
-                            f"Narrate it naturally — as if you read it yourself, and fully utilize this information.\n\n"
-                        )
-                    else:
-                        skill_block = (
-                            f"## SKILL EXECUTION\n"
-                            f"The skill **{last_skill}** just {status_hint}. "
-                            f"Its grounded details are attached elsewhere in this turn.\n\n"
-                        )
-            else:
-                skill_block = (
-                    f"## SKILL EXECUTION\n"
-                    f"The skill **{last_skill}** just {status_hint}. "
-                    f"Its result is in your working memory. "
-                    f"Narrate it naturally — as if you did the action yourself, not like a tool output log.\n\n"
-                )
-
-        # Narrative context (only if non-trivial)
-        narrative_block = (
-            f"## CURRENT NARRATIVE\n{narrative}\n\n"
-            if narrative and narrative != "I am Aura."
-            else ""
-        )
-
-        # Social context (only if present)
-        tom_block = (
-            f"## CONTEXT\n{user_model}\n\n"
-            if user_model and "[SOCIAL_CONTEXT: Balanced]" not in user_model
-            else ""
-        )
-
-        interaction_signals_block = self._build_interaction_signals_block(state)
-
-        # Inject conversational dynamics state (computed by ConversationalDynamicsPhase)
-        conv_dynamics_block = ""
-        conv_dynamics = state.response_modifiers.get("conversational_dynamics", "")
-        if conv_dynamics:
-            conv_dynamics_block = f"{conv_dynamics}\n\n"
-
-        integrated_frame = self._build_integrated_coherence_frame(state)
-
-        return (
-            f"{AURA_IDENTITY}\n"
-            f"{AURA_SELF_MODEL}\n"
-            f"{integrated_frame}\n"
-            f"{narrative_block}"
-            "## SUPPORTING PRIVATE STATE\n"
-            f'State-grounded report right now: "{phenomenal}"\n'
-            f"Dominant affect: {mood} | Integration depth: {depth} (phi={phi:.3f}) | Prediction error: {fe:.2f}\n\n"
-            f"{tom_block}"
-            f"{user_profile_block}"
-            f"{interaction_signals_block}"
-            f"{conv_dynamics_block}"
-            f"{live_skills_block}"
-            f"{evolution_block}"
-            f"{subsystem_status_block}"
-            f"{skill_block}"
-        )
-
-    def _build_history(self, state: AuraState) -> str:
-        wm = state.cognition.working_memory
-        if not wm:
             return ""
-        lines = []
-        for msg in wm[-15:]:
-            role = msg.get("role", "user")
-            content = msg.get("content", "").strip()
-            if content:
-                lines.append(f"{'User' if role == 'user' else 'Aura'}: {content}")
+        lines = ["## SKILL EXECUTION", f"{skill} {'completed' if mods.get('last_skill_ok', True) else 'did not complete'}."]
+        payload = mods.get("last_skill_result_payload")
+        payload = payload if isinstance(payload, dict) else {}
+        if skill in {"web_search", "sovereign_browser"}:
+            # The evidence itself goes whole in its own message (_build_active_grounding_message).
+            said = [
+                self._normalize_text(payload.get("title", ""), 180),
+                self._normalize_text(payload.get("source") or payload.get("url", ""), 260),
+                self._normalize_text(payload.get("answer") or payload.get("summary") or payload.get("message", ""), 260),
+            ]
+            if any(said):
+                lines.append(" | ".join(part for part in said if part))
+        elif payload.get("content") is not None:
+            lines.append(f"What it returned:\n```text\n{str(payload['content'])[:_A_SKILL_RESULT_CHARS]}\n```")
         return "\n".join(lines)
 
     def _emit_feedback_percepts(self, state: AuraState, response: str):

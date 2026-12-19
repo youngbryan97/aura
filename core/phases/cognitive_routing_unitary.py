@@ -295,43 +295,6 @@ def _route_to_the_mcp_client(
     return _seam_early_response
 
 
-def _route_a_directive_or_sensory_feed(
-    *,
-    _lower_obj: Any,
-    new_state: Any,
-    objective: Any,
-) -> Any:
-    """A system directive or a sensory feed takes the fast chat path.
-
-    Moved out of ``_route`` by tools/extract_seam.py, which checks
-    the body against the original token for token before writing. The
-    block returns early, so it sits in a nested function and _SEAM_FELL_THROUGH
-    means it finished instead. It reads 3 name(s) and hands back
-    0.
-    """
-    def _block() -> Any:
-        if (
-            objective.startswith("CORE DIRECTIVE:")
-            or "[environmental context" in _lower_obj
-            or "[embodied control contract]" in _lower_obj
-            or "[sensory update" in _lower_obj
-            or "[sensory feed" in _lower_obj
-        ):
-            logger.info(
-                "Routing: SYSTEM DIRECTIVE / SENSORY FEED detected — fast-path CHAT bypass."
-            )
-            new_state.cognition.current_mode = CognitiveMode.REACTIVE
-            new_state.response_modifiers["intent_type"] = "CHAT"
-            new_state.response_modifiers["semantic_intent"] = "casual"
-            new_state.response_modifiers["model_tier"] = "primary"
-            new_state.response_modifiers["deep_handoff"] = False
-            return new_state
-        return _SEAM_FELL_THROUGH
-
-    _seam_early_response = _block()
-    return _seam_early_response
-
-
 def _route_reasoning_only(
     *,
     execution_scope: Any,
@@ -795,22 +758,16 @@ class CognitiveRoutingPhase(Phase):
         if _seam_early_response is not _SEAM_FELL_THROUGH:
             return _seam_early_response
 
-        # ── SYSTEM / ENVIRONMENTAL SENSORY FEED FAST-PATH ──────────────
-        # General improvement: programmatic system directives and environmental
-        # sensory feeds injected by background processes (embodied environments,
-        # terminal sessions, IoT sensors, etc.) must NOT enter the expensive
-        # routing pipeline.  They are already fully formed instructions — running
-        # them through contract building, turn analysis, and detect_intent wastes
-        # compute and, worse, can misclassify the payload as a user TASK/SKILL
-        # intent, triggering erroneous tool dispatch or multi-step planning.
+        # A body she is driving has its turn read by its own tag, before any contract or search of her capabilities.
         _lower_obj = objective.lower()
-        _seam_early_response = _route_a_directive_or_sensory_feed(
-            _lower_obj=_lower_obj,
-            new_state=new_state,
-            objective=objective,
-        )
-        if _seam_early_response is not _SEAM_FELL_THROUGH:
-            return _seam_early_response
+        if "[embodied control contract]" in _lower_obj:
+            logger.info("Routing: embodied control contract. Read as talk at the first tier.")
+            new_state.cognition.current_mode = CognitiveMode.REACTIVE
+            new_state.response_modifiers["intent_type"] = "CHAT"
+            new_state.response_modifiers["semantic_intent"] = "casual"
+            new_state.response_modifiers["model_tier"] = "primary"
+            new_state.response_modifiers["deep_handoff"] = False
+            return new_state
 
         # Off the loop: the contract's capability selection reaches the
         # resident encoder, and it held the loop 241ms with 25ms on CPU
@@ -1009,7 +966,6 @@ class CognitiveRoutingPhase(Phase):
                 cap
                 and hasattr(cap, "detect_intent")
                 and not is_deep_mind_probe
-                and not objective.startswith("CORE DIRECTIVE")
                 and not is_learning_bundle
                 and analysis.request_mood != "mention"
             ):

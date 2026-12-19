@@ -227,7 +227,7 @@ def run_checks() -> list[Check]:
     add("dependency_sbom_provenance", _exists("tools/build_provenance.py") and "provenance:" in makefile and "sbom" in release.lower(), "Provenance/SBOM generation is wired")
     add("signed_release_required", all(token in release for token in ("codesign", "notarytool", "stapler", "Require signing credentials")), "Release workflow requires signing/notarization")
     add("sandbox_escape_tests", _exists("tests/test_sandbox_hardening.py") and _exists("tests/test_local_sandbox_hardening.py"), "Sandbox hardening suites exist")
-    add("red_team_tests", _exists("tests/unity/test_unity_adversarial_prompting.py") and _exists("tools/behavioral_proof_smoke.py"), "Adversarial prompting and behavioral proof smoke exist")
+    add("red_team_tests", _exists("tests/security/test_adversarial_surface.py") and _exists("tests/test_untrusted_text_does_not_become_authority.py") and _exists("tools/behavioral_proof_smoke.py"), "Adversarial surface, untrusted text and behavioral proof smoke exist")
     add("privacy_controls", _exists("interface/routes/privacy.py") and _exists("docs/DATA_RETENTION_DELETION_POLICY.md"), "Privacy routes and deletion policy exist")
     add("deployment_observability", _exists("docs/SLO.md") and _exists(".github/workflows/slo-gate.yml") and "dashboard" in operator.lower(), "SLO and dashboard observability documented")
     add("incident_response", _exists("docs/OPERATOR_GUIDE.md") and _exists("docs/runbooks/dirty-shutdown-recovery.md"), "Operator guide and incident runbooks exist")

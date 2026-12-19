@@ -42,37 +42,3 @@ def test_architecture_section_numbers_are_unique_and_contiguous():
     ]
 
     assert section_numbers == list(range(min(section_numbers), max(section_numbers) + 1))
-
-
-def test_compact_prompt_uses_integrated_coherence_frame(service_container):
-    from types import SimpleNamespace
-
-    from core.phases.response_generation_unitary import UnitaryResponsePhase
-    from core.state.aura_state import AuraState
-
-    state = AuraState.default()
-    state.cognition.current_objective = "how are you feeling?"
-    state.response_modifiers["response_contract"] = {
-        "is_user_facing": True,
-        "requires_state_reflection": True,
-    }
-    service_container.register_instance(
-        "phenomenal_now",
-        SimpleNamespace(
-            phenomenal_claim="I am quietly gathered around this conversation.",
-            interior_narrative="The separate signals have settled into one through-line.",
-            attention=SimpleNamespace(focal_object="the current conversation"),
-        ),
-        required=False,
-    )
-    service_container.register_instance(
-        "coherence_report",
-        SimpleNamespace(overall_coherence=0.86, tension_pressure=0.1),
-        required=False,
-    )
-
-    prompt = UnitaryResponsePhase(kernel=SimpleNamespace(organs={}))._build_compact_router_system_prompt(state)
-
-    assert "INTEGRATED COHERENCE FRAME" in prompt
-    assert "single source for self-report" in prompt
-    assert "subsystem names" in prompt or "subsystem labels" in prompt

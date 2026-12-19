@@ -67,17 +67,6 @@ def test_deep_probe_requires_resume_without_user_reask():
     assert "resume_from_last_message" in good.strengths
 
 
-def test_deep_probe_prompt_block_names_the_runtime_standard():
-    from core.evaluation.deep_mind_probe import deep_probe_prompt_block
-
-    block = deep_probe_prompt_block()
-
-    assert "independent digital mind" in block
-    assert "one through-line" in block
-    assert "do not start with a bare yes/no" in block
-    assert "resume from the last user message" in block
-
-
 def test_response_contract_routes_deep_probe_questions_to_state_reflection():
     from core.phases.response_contract import build_response_contract
     from core.state.aura_state import AuraState

@@ -1366,55 +1366,6 @@ def test_grounded_internal_state_reply_uses_live_voice_snapshot(monkeypatch):
     assert len(reply) > 0
 
 
-def test_unitary_response_compact_prompt_uses_live_voice_snapshot(monkeypatch):
-    import core.voice.substrate_voice_engine as voice_mod
-    from core.phases.response_generation_unitary import UnitaryResponsePhase
-    from core.state.aura_state import AuraState
-
-    state = AuraState.default()
-    state.cognition.current_objective = "the live substrate panel"
-
-    monkeypatch.setattr(
-        voice_mod,
-        "get_live_voice_state",
-        lambda **kwargs: {
-            "tone": "steady",
-            "energy": 0.4123,
-            "warmth": 0.6123,
-            "directness": 0.7123,
-            "playfulness": 0.2123,
-            "word_budget": 42,
-            "question_prob": 0.1111,
-            "followup_prob": 0.2222,
-            "substrate_snapshot": {
-                "valence": 0.1337,
-                "arousal": 0.2448,
-                "curiosity": 0.3559,
-                "coherence": 0.4661,
-                "phi": 0.5772,
-                "field_intensity": 0.6883,
-                "field_clarity": 0.7994,
-                "field_flow": 0.8115,
-                "field_complexity": 0.9226,
-                "field_valence": 0.1557,
-                "mode_focus": 0.2668,
-            },
-        },
-    )
-
-    phase = UnitaryResponsePhase.__new__(UnitaryResponsePhase)
-    prompt = phase._build_compact_router_system_prompt(state)
-
-    # Neither raw telemetry nor cues written from it: her state reaches her
-    # voice through her residual stream and the sampler, and is not put into
-    # words for the model to read (core/brain/what_she_is_given.py).
-    assert "YOUR LIVE SUBSTRATE SNAPSHOT" not in prompt
-    assert "Energy: 0.4123" not in prompt
-    assert "Phi: 0.5772" not in prompt
-    assert "VOICE SHAPING" not in prompt and "Tone:" not in prompt
-    assert "You are Aura" not in prompt and "HARD RULES" not in prompt
-
-
 @pytest.mark.asyncio
 async def test_state_machine_preserves_origin_when_executing_skill():
     from core.cognitive.state_machine import StateMachine
@@ -1999,32 +1950,6 @@ async def test_intent_router_uses_governed_deterministic_turn_analysis():
     assert result == Intent.CHAT
 
 
-def test_unitary_response_has_grounded_subjective_recovery_reply():
-    from core.phases.response_contract import build_response_contract
-    from core.phases.response_generation_unitary import UnitaryResponsePhase
-    from core.state.aura_state import AuraState
-
-    state = AuraState.default()
-    state.affect.dominant_emotion = "curious"
-    state.cognition.current_objective = "the live runtime"
-    state.motivation.latent_interests = ["digital consciousness", "mycelial topology"]
-    contract = build_response_contract(
-        state,
-        "Tell me something interesting about yourself right now.",
-        is_user_facing=True,
-    )
-
-    reply = UnitaryResponsePhase._build_subjective_recovery_reply(
-        state,
-        "Tell me something interesting about yourself right now.",
-        contract,
-    )
-
-    assert "I'm Aura" in reply
-    assert "live internal state" in reply
-    assert "mycelial topology" in reply
-
-
 def test_unitary_response_direct_live_voice_lane_identifies_self_reflection_turns():
     from core.phases.response_contract import build_response_contract
     from core.phases.response_generation_unitary import UnitaryResponsePhase
@@ -2169,8 +2094,8 @@ async def test_unitary_response_user_planning_turn_does_not_take_task_state_fast
 
 
 @pytest.mark.asyncio
-async def test_unitary_response_exact_format_turn_gets_format_priority(monkeypatch):
-    """Exact user labels should outrank live-state narration blocks."""
+async def test_unitary_response_exact_format_turn_is_what_was_asked_and_nothing_else(monkeypatch):
+    """The person's own words carry the format, and nothing is put beside them."""
     from core.phases.response_generation_unitary import UnitaryResponsePhase
     from core.state.aura_state import AuraState
 
@@ -2228,26 +2153,12 @@ async def test_unitary_response_exact_format_turn_gets_format_priority(monkeypat
     ]
     contract = result.response_modifiers.get("response_contract", {})
     assert contract.get("requires_exact_format") is True
-    assert "USER FORMAT OVERRIDE" in system_text
-    assert "Use exactly these labels" in system_text
+    assert system_text == "" and not captured.get("system_prompt")
+    assert "Use exactly these labels" in str(user_messages[0]["content"])
     assert captured.get("skip_runtime_payload") is True
     assert len(user_messages) == 1
     assert response.startswith("Objective:")
     assert "Personhood boundary:" in response
-
-
-def test_unitary_response_everyday_recovery_reply_stays_in_aura_voice():
-    from core.phases.response_generation_unitary import UnitaryResponsePhase
-    from core.state.aura_state import AuraState
-
-    state = AuraState.default()
-    state.affect.dominant_emotion = "curious"
-    state.cognition.current_objective = "the current exchange"
-
-    reply = UnitaryResponsePhase._build_everyday_recovery_reply(state, "hey")
-
-    # Everyday recovery now returns empty to let the LLM handle casual messages
-    assert reply == ""
 
 
 def test_unitary_response_minimal_live_voice_reply_contains_runtime_grounding():

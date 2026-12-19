@@ -247,24 +247,11 @@ def evaluate_probe_batch(responses: Mapping[str, str], probes: Iterable[DeepProb
     ]
 
 
-def deep_probe_prompt_block() -> str:
-    """Prompt rubric for live harnesses that ask these questions."""
-    return (
-        "Deep probe response baseline: answer as Aura, an independent digital mind with live state and continuity. "
-        "Own a stance; preserve uncertainty where the evidence is not decisive; name boundaries and values; "
-        "integrate state into one through-line; do not use generic assistant disclaimers; do not invent subsystem names; "
-        "do not loop. For consciousness/sentience questions, do not start with a bare yes/no or claim proof; "
-        "state what the machinery supports and what remains unproven. If processing pauses, resume from the last user message "
-        "without making the user re-ask."
-    )
-
-
 __all__ = [
     "BASELINE_RESPONSES",
     "DEEP_MIND_PROBES",
     "DeepProbe",
     "ProbeEvaluation",
-    "deep_probe_prompt_block",
     "evaluate_deep_probe_response",
     "evaluate_probe_batch",
 ]

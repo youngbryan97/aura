@@ -544,14 +544,6 @@
    "characters": 259,
    "strings": 2
   },
-  "core/phases/cognitive_routing.py": {
-   "characters": 173,
-   "strings": 1
-  },
-  "core/phases/dialogue_policy.py": {
-   "characters": 1002,
-   "strings": 7
-  },
   "core/phases/inference_phase.py": {
    "characters": 351,
    "strings": 1
@@ -570,14 +562,6 @@
   },
   "core/phases/response_generation_steps.py": {
    "characters": 1150,
-   "strings": 1
-  },
-  "core/phases/response_generation_unitary.py": {
-   "characters": 5645,
-   "strings": 29
-  },
-  "core/phases/response_generation_unitary_proof_turns.py": {
-   "characters": 147,
    "strings": 1
   },
   "core/pipeline/prompt_scaffold.py": {
@@ -781,5 +765,5 @@
    "strings": 1
   }
  },
- "total_characters": 99159
+ "total_characters": 92192
 }
