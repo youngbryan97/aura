@@ -5,7 +5,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
@@ -116,6 +116,7 @@ class SharedGroundBuffer:
         max_entries: int = 6,
         *,
         agent_id: str | None = None,
+        purpose: Literal["recall", "prompt"] = "recall",
     ) -> list[SharedGroundEntry]:
         resolved_agent = str(agent_id or self.active_agent_id).strip()
         if not resolved_agent:
@@ -123,7 +124,7 @@ class SharedGroundBuffer:
         records = self.authority.query(
             resolved_agent,
             kinds=["shared_ground"],
-            purpose="recall",
+            purpose=purpose,
             limit=max_entries,
         )
         return [self._entry(record) for record in records]

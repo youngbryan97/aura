@@ -393,3 +393,25 @@ def test_replayed_or_late_delivery_cannot_open_a_new_humor_feedback_window(tmp_p
     ) is None
     assert engine.record_reaction("bryan", "lol", 104.0) is True
     assert engine.get_profile("bryan").scored_attempts == 2
+
+
+def test_humor_callback_requires_prompt_permission_for_the_shared_memory(tmp_path, monkeypatch):
+    from core.memory import shared_ground
+
+    now = [100.0]
+    engine, authority = _engine(tmp_path, now)
+    ground = shared_ground.SharedGroundBuffer(authority=authority)
+    monkeypatch.setattr(shared_ground, "get_shared_ground", lambda: ground)
+    authority.replace_consent(
+        "bryan", kinds=["shared_ground"], operations=["recall", "persist"], receipt_id="private-shared-ground",
+    )
+    ground.record("the runaway teapot", tags=["joke"], agent_id="bryan")
+    ground.record("the meeting date", salience=1.0, agent_id="bryan")
+    assert ground.get_top_entries(3, agent_id="bryan")
+    assert engine._get_callback_suggestion("bryan") == ""
+
+    authority.grant_consent(
+        "bryan", kinds=["shared_ground"], operations=["prompt"], receipt_id="share-callback",
+    )
+    assert engine._get_callback_suggestion("bryan") == "the runaway teapot"
+    assert engine._get_callback_suggestion("alice") == ""

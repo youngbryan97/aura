@@ -15,11 +15,11 @@ from typing import Any
 from core.container import ServiceContainer, ServiceLifetime
 from core.conversation.session_scope import current_conversation_session, normalize_conversation_id
 from core.runtime.errors import record_degradation
+from core.runtime.state_ownership import state_root
 from core.social.relational_memory import (
     RelationalMemoryAuthority,
     get_relational_memory_authority,
 )
-from core.runtime.state_ownership import state_root
 
 logger = logging.getLogger("Aura.Humor")
 
@@ -885,22 +885,23 @@ class HumorEngine:
             state = self._banter_states.get(self._scope(user_id, session_id))
             if state is None or not state.active:
                 return ""
-            if state.should_land:
-                callback = self._get_callback_suggestion(user_id)
-                return (
-                    f"Land the bit with the consented callback {callback!r}."
-                    if callback
-                    else "Land the bit cleanly; do not keep escalating."
-                )
-            if state.should_escalate:
-                return "A slight escalation is supported by the current paired streak; stay reversible."
-            return "Banter is active; keep it brief and let the user redirect immediately."
+            should_land, should_escalate = state.should_land, state.should_escalate
+        if should_land:
+            callback = self._get_callback_suggestion(user_id)
+            return (
+                f"Land the bit with the consented callback {callback!r}."
+                if callback
+                else "Land the bit cleanly; do not keep escalating."
+            )
+        if should_escalate:
+            return "A slight escalation is supported by the current paired streak; stay reversible."
+        return "Banter is active; keep it brief and let the user redirect immediately."
 
     def _get_callback_suggestion(self, user_id: str) -> str:
         try:
             from core.memory.shared_ground import get_shared_ground
 
-            entries = get_shared_ground().get_top_entries(3, agent_id=user_id)
+            entries = get_shared_ground().get_top_entries(3, agent_id=user_id, purpose="prompt")
             jokes = [entry for entry in entries if {"joke", "humor"} & set(entry.tags)]
             selected = jokes[0] if jokes else None
             return selected.reference if selected is not None else ""
