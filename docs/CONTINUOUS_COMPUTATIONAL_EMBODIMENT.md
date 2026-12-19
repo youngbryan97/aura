@@ -299,7 +299,11 @@ completion. These scoped checks leave the independent end-to-end trials open.
 In the [task engine controls](../tests/test_autonomous_task_engine_runtime.py),
 a later operation can name the first or second result of two reads in the
 same request. The plan binds the numbered producer in request order and
-checks its output type before scheduling the consumer. An absent or
+checks its output type before scheduling the consumer. A read-only
+producer retains independently verified outputs when another declared output
+is unavailable. A consumer of the absent output stays open, including after
+the plan is reopened. Planning and dispatch still verify declared types and
+dependencies. An absent or
 incompatible result leaves the plan open. The [chat group controls](../tests/test_chat_binding_clarification.py)
 remove an operation after the group starts. The changed member and its
 dependent work stay open while the remaining independent read completes.

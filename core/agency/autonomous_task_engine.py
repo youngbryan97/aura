@@ -1643,8 +1643,9 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 else:
                     can_continue = step.read_only_at_dispatch is True
                 read_only = read_only and can_continue and not step.rollback_action
+            for step in plan.steps:
                 if step.status == StepStatus.PENDING:
-                    self._resolve_step_args(step.args, plan, step, preflight=True)
+                    self._resolve_step_args(step.args, plan, step, preflight=True, allow_partial_outputs=read_only)
                 elif step.status == StepStatus.SUCCEEDED and step.verified:
                     if step.step_id not in completed_ids:
                         raise ValueError(f"Retained step {step.step_id!r} lacks a verified prerequisite")
@@ -1800,7 +1801,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
     def _resolve_step_args(
         self, args: dict[str, Any], plan: TaskPlan, step: TaskStep, *, preflight: bool = False,
-        input_digests: dict[str, str] | None = None,
+        input_digests: dict[str, str] | None = None, allow_partial_outputs: bool = False,
     ) -> dict[str, Any]:
         """Validate declared data flow and bind results once the sources are verified."""
         references = re.compile(r"\{\{\s*(?:step_result:(?P<step_id>[A-Za-z0-9_.:-]+)|previous_result)\s*\}\}")
@@ -1886,7 +1887,11 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             if field in resolved:
                 raise ValueError(f"Step input {field!r} has more than one source")
             source, port = declared_port(step, field, binding)
-            if preflight and source.status != StepStatus.SUCCEEDED:
+            if preflight and (
+                source.status != StepStatus.SUCCEEDED
+                or (allow_partial_outputs and source.observed_outputs
+                    and binding.output not in source.observed_outputs)
+            ):
                 continue
             check_output(source, port, field, binding.output)
             resolved[field] = port.restore(source.observed_outputs[binding.output])
@@ -1942,11 +1947,20 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         if not uses:
             return
         ports = getattr(self._tool_registry.get(step.tool), "result_ports", {})
-        values = {
-            key: ports[key].capture(result, max_bytes=self.MAX_BOUND_RESULT_BYTES)
-            for key in sorted(uses)
-        }
-        contracts = {key: ports[key].identity() for key in values}
+        values, contracts = {}, {}
+        first_failure = None
+        for key in sorted(uses):
+            try:
+                port = ports[key]
+                value = port.capture(result, max_bytes=self.MAX_BOUND_RESULT_BYTES)
+                contract = port.identity()
+            except (KeyError, TypeError, ValueError) as exc:
+                if first_failure is None:
+                    first_failure = exc
+                continue
+            values[key], contracts[key] = value, contract
+        if first_failure is not None and (not values or step.read_only_at_dispatch is not True):
+            raise first_failure
         step.observed_output_digest = output_digest(
             plan.plan_id, step.step_id, step.tool, step.attempts,
             arguments=step.args, inputs=step.result_bindings, parents=step.observed_input_digests,

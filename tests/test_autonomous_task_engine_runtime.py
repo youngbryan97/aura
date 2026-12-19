@@ -2618,3 +2618,46 @@ async def test_retired_model_planner_flag_cannot_author_a_task(monkeypatch):
     assert "executable steps" in result.summary
     llm.think.assert_not_awaited()
     engine._invoke_tool.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reopen", [False, True])
+async def test_read_only_plan_preserves_other_ports_when_one_observation_is_missing(reopen):
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
+    engine._record_coding_execution = lambda *_args, **_kwargs: None
+    engine.MAX_RETRIES = 0
+    delivered = []
+
+    async def produce():
+        return {"ok": True, "verified": True, "summary": "Recorded a temperature.", "temperature": 17}
+
+    async def consume(value):
+        delivered.append(value)
+        return {"ok": True, "verified": True, "summary": "Recorded the observed value."}
+
+    produce.effect_scope = consume.effect_scope = "pure_compute"
+    produce.result_ports = {
+        "temperature": ResultPort(int, lambda result: result["temperature"]),
+        "humidity": ResultPort(int, lambda result: result["humidity"]),
+    }
+    consume.result_input_types = {"value": int}
+    engine.register_tool("observe_conditions", produce)
+    engine.register_tool("use_observation", consume)
+    source = TaskStep("s1", "Record the conditions", "observe_conditions", {}, "observed")
+    followers = [
+        TaskStep(f"s{index}", f"Use {output}", "use_observation", {}, "observed",
+                 depends_on=["s1"], result_bindings={"value": ResultBinding("s1", output)})
+        for index, output in enumerate(("humidity", "temperature"), start=2)
+    ]
+    plan = TaskPlan("conditions", "Read conditions and use each observed value", [source, *followers], "trace")
+    plan.token_id = engine._capability_manager.generate_token([step.tool for step in plan.steps]).token_id
+    if reopen:
+        await engine._execute_step_with_retry(source, plan)
+        plan = TaskPlan.from_runtime_dict(plan.to_runtime_dict())
+    await engine._execute_plan(plan, on_progress=None)
+    assert delivered == [17]
+    assert [step.status for step in plan.steps] == [StepStatus.SUCCEEDED, StepStatus.FAILED, StepStatus.SUCCEEDED]
+    assert "no verified output" in plan.steps[1].error
+    assert plan.steps[0].observed_outputs == {"temperature": 17}
