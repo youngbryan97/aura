@@ -106,6 +106,12 @@ class BlackHoleVault(_LetsMemoriesGo):
             return "opening"
         return "unavailable" if self._init_error else "unopened"
 
+    def recovery_status(self) -> dict[str, str]:
+        """Report availability and the stage that failed without exposing key or vault data."""
+        state = self.recovery_state()
+        error = self._init_error
+        return {"state": state, "failure": error} if state == "unavailable" and error else {"state": state}
+
     def _run_initialize_blocking(self, *, explicit: bool = False, join_in_flight: bool = True) -> bool:
         """One initializer owns recovery, without holding a lock during I/O."""
         with self._initialization_lock:
@@ -123,7 +129,7 @@ class BlackHoleVault(_LetsMemoriesGo):
         try:
             available = asyncio.run(self._open_vault())
         except (*_VAULT_LOAD_ERRORS, AttributeError) as exc:
-            self._init_error = type(exc).__name__
+            self._init_error = self._init_error or "initialization_failed"
             self._fallback_mode = True
             record_degradation("black_hole_vault.load", exc,
                                action="left the encrypted vault in place and blocked new vault writes")
@@ -147,40 +153,51 @@ class BlackHoleVault(_LetsMemoriesGo):
 
     async def _open_vault(self) -> bool:
         self._initialized = False
+        self._init_error = None
         try:
             encrypted = Path(self.memories_file).read_text(encoding="utf-8").strip()
         except FileNotFoundError:
             encrypted = None
+        except (OSError, UnicodeError):
+            self._init_error = "storage_unreadable"
+            raise
 
-        admitted: list[dict[str, Any]] = []
+        admitted: list[dict[str, Any]] | None = None
 
         async def check_key(candidate: bytes) -> bool:
+            nonlocal admitted
             if encrypted is None:
                 return False
             key = base64.b64encode(candidate).decode("ascii")
             try:
                 decoded = decode_payload(encrypted, key, strict=True)
             except BlackHoleDecodeError:
+                self._init_error = "existing_payload_unverified"
                 return False
-            rows = json.loads(decoded["decoded"])
-            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
-                raise ValueError("encrypted vault has an invalid record collection")
-            admitted.extend(rows)
+            try:
+                rows = json.loads(decoded["decoded"])
+                if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                    raise ValueError("encrypted vault has an invalid record collection")
+            except ValueError:
+                self._init_error = "record_collection_invalid"
+                raise
+            admitted = rows
             return True
 
-        if not await self.horcrux.initialize(
+        initialized = await self.horcrux.initialize(
             allow_provision=encrypted is None, admit_key=check_key if encrypted is not None else None,
-        ):
-            self._init_error = "vault key unavailable"
+        )
+        if not initialized or (encrypted is not None and admitted is None):
+            self._init_error = self._init_error or ("existing_payload_unverified" if initialized else "key_unavailable")
             self._fallback_mode = True
             return False
         with self._mutation_guard():
             self.key = self.horcrux.get_key_string()
-            self.memories = admitted
+            self.memories = admitted if admitted is not None else []
             self._ensure_memory_ids_locked()
-            self._initialized = True
             self._fallback_mode = False
             self._init_error = None
+            self._initialized = True
         return True
             
     def _mutation_guard(self):

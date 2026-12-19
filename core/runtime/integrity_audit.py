@@ -300,10 +300,10 @@ def run_integrity_audit(*, log: bool = True) -> dict[str, Any]:
         from core.container import ServiceContainer
 
         vault = ServiceContainer.peek("memory_vector", default=None)
-        recovery_state = getattr(vault, "recovery_state", None)
-        if callable(recovery_state):
-            state = recovery_state()
-            memory_vault = {"state": state}
+        recovery_status = getattr(vault, "recovery_status", None)
+        if callable(recovery_status):
+            memory_vault = recovery_status()
+            state = memory_vault["state"]
             if state == "unavailable":
                 advisory.append("Encrypted memory vault is unavailable.")
             elif state != "ready":

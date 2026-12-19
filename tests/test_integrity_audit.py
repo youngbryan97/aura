@@ -60,14 +60,14 @@ def test_unavailable_vault_blocks_proof_without_reopening_the_service(monkeypatc
 
     vault = BlackHoleVault.__new__(BlackHoleVault)
     vault._initialized = False
-    vault._init_error = "vault key unavailable"
+    vault._init_error = "existing_payload_unverified"
     vault._initialization = None
     monkeypatch.setattr(ServiceContainer, "peek", lambda name, default=None: vault if name == "memory_vector" else default)
     monkeypatch.setattr(vault, "_ensure_ready", lambda **_: pytest.fail("audit started vault recovery"))
 
     report = ia.run_integrity_audit(log=False)
     payload = _runtime_integrity_public_payload(report)
-    assert payload["memory_vault"] == {"state": "unavailable"}
+    assert payload["memory_vault"] == {"state": "unavailable", "failure": "existing_payload_unverified"}
     assert "integrity:Encrypted memory vault is unavailable." in payload["proof_blockers"]
     assert "Encrypted memory vault is unavailable." not in payload["concerns"]
 

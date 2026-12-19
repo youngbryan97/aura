@@ -31,6 +31,25 @@ See [diagnostic collection](../../core/runtime/diagnostics_bundle.py).
   selected and passing counts. Set a separate `AURA_LOG_DIR`.
 - Check ServiceManifest results in boot logs (`_enforce_service_manifest`)
 
+## Encrypted semantic memory
+
+The live integrity report includes `memory_vault.state` and, when a
+recovery attempt fails, `memory_vault.failure`. Check that the report belongs
+to the running signed revision.
+
+| Failure | Meaning |
+| --- | --- |
+| `key_unavailable` | The key provider did not supply a usable key. |
+| `existing_payload_unverified` | The existing vault has no authenticated read. Verify the owner’s key custody and the snapshot together. |
+| `storage_unreadable` | The vault file could not be read as text. Check its owning path and access. |
+| `record_collection_invalid` | Authentication succeeded and the decoded record collection failed validation. |
+| `initialization_failed` | Recovery failed outside the recorded stages. Check the attributed runtime error. |
+
+Preserve the existing encrypted file during diagnosis. Backups must include
+the affected store and be tested with matching authorized key material.
+An unavailable vault blocks proof certification even when conversation can
+continue. Existing process taints also require a clean, authorized restart.
+
 ## Safe mitigation
 - Preserve the failure evidence. If rollback is justified, identify a verified
   source/state pair and follow [the recovery procedure](disaster-recovery.md)

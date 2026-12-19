@@ -323,6 +323,47 @@ def test_a_locked_vault_bounds_passive_recovery_and_allows_an_explicit_retry(mon
     assert attempts == [0.0, clock[0], clock[0]]
 
 
+@pytest.mark.parametrize(("case", "failure"), (
+    ("no_key", "key_unavailable"),
+    ("wrong_key", "existing_payload_unverified"),
+    ("skipped_check", "existing_payload_unverified"),
+    ("wrong_shape", "record_collection_invalid"),
+))
+def test_existing_vault_reports_the_failed_stage_and_withholds_writes(monkeypatch, tmp_path, case, failure):
+    import base64
+
+    from core.memory.black_hole import encode_payload
+
+    fixture_key = b"a" * 32
+    directory = tmp_path / "vault"
+    directory.mkdir()
+    artifact = directory / "event_horizon.json"
+    plaintext = '{"wrong":"shape"}' if case == "wrong_shape" else '[{"id":"kept","text":"retained"}]'
+    original = encode_payload(plaintext, base64.b64encode(fixture_key).decode("ascii"))["encoded"]
+    artifact.write_text(original)
+
+    class KeyProvider:
+        derived_key = None
+
+        def __init__(self, *, base_dir):
+            assert base_dir == str(tmp_path)
+
+        async def initialize(self, *, allow_provision, admit_key):
+            assert not allow_provision and admit_key is not None
+            if case == "no_key":
+                return False
+            if case == "skipped_check":
+                return True
+            return await admit_key(b"b" * 32 if case == "wrong_key" else fixture_key)
+
+    monkeypatch.setattr(black_hole_vault, "HorcruxManager", KeyProvider)
+    vault = black_hole_vault.BlackHoleVault(str(directory))
+    assert vault.recovery_status() == {"state": "unavailable", "failure": failure}
+    assert vault.memories == []
+    assert not vault.add_memory("The unopened collection cannot be replaced.")
+    assert artifact.read_text() == original
+
+
 
 def test_recall_does_not_join_an_in_flight_vault_recovery(monkeypatch, tmp_path):
     directory = tmp_path / "vault"
