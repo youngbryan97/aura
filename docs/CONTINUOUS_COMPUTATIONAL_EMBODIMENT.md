@@ -417,3 +417,8 @@ The owner can ask to measure visible numeric controls in a named foreground
 application. The reader derives stable features from unique accessibility
 selectors, retains exact integer readings from the same capture, and reports
 limits on coverage. No control action is required to collect those readings.
+When no pixel feature layout is available, acknowledged trials can use exact
+frame identities. A difference anywhere in the observed frame can split
+states in this mode. Hidden state and missing controls remain open.
+Completed browser control trials record this transition evidence alongside
+the motion reading. An interrupted experiment leaves the trace open.

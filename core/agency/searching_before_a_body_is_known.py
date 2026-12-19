@@ -18,11 +18,13 @@ from core.agency.collecting_independent_pixel_trials import (
     collect_independent_pixel_trials,
 )
 from core.agency.discovering_control_in_current_pixels import PixelResponseDiscovery
+from core.agency.measure_pixel_transitions import ground_pixel_transitions
 from core.agency.pixels_inside_control_trials import RandomizedPixelExperiment, freeze_frame
 from core.agency.time_to_observe_a_control import observed_response_seconds
 from core.perception.a_search_hint_for_these_pixels import make_search_hint, sampling_hint_matches
 from core.perception.pixel_motion_before_object_identity import pixel_motion_signature
 from core.perception.translation_from_visible_support import motion_was_measured
+from core.runtime.errors import record_degradation
 from core.runtime.executors import run_interactive_cpu
 from core.verify import invariant
 
@@ -47,6 +49,21 @@ class PixelSearchState:
     observed_frames: int = 0
     body_identified: bool = False
     phase_changed: bool = False
+    observed_trace: dict[str, Any] | None = None
+
+
+def _observed_trace_summary(experiment: RandomizedPixelExperiment) -> dict[str, Any]:
+    trials = experiment.trials
+    grounded = ground_pixel_transitions(trials[0].before, trials)
+    model = grounded["model"]
+    gap = grounded["next_observation"]
+    return {
+        "status": grounded["status"],
+        "receipt_sha256": grounded["receipt_sha256"],
+        "observed_states": len(grounded["observed_state_signatures"]),
+        "observed_state_actions": model["observed_state_actions"] if model is not None else 0,
+        "next_observation": gap["kind"] if gap else None,
+    }
 
 
 def search_inputs(hands: Any, run: Any, hers: Any) -> PixelExperimentInputs:
@@ -174,6 +191,16 @@ async def search_after_unresolved_body(hands: Any, run: Any, hers: Any, moves: A
         if experiment.complete:
             region = await run_interactive_cpu(discovery.region)
             context.check()
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                try:
+                    summary = await run_interactive_cpu(_observed_trace_summary, experiment, timeout_s=min(.5, remaining))
+                except (TimeoutError, ValueError) as exc:
+                    record_degradation("pixel_search_trace", exc, severity="info", enforce_failure_policy=False,
+                                       action="continued with the measured control response")
+                else:
+                    context.check()
+                    state.observed_trace = summary
             if region is not None and latest is not None:
                 state.reference, state.region = region.reference, region.bounds
                 remaining = deadline - time.monotonic()
@@ -231,8 +258,6 @@ async def release_search_after_play(hands: Any, run: Any, hers: Any) -> None:
 
     if isinstance(hands, PixelExperimentInputs) and (hands.release_problem or hands.pending_dispatch):
         if not await hands._finish(.4):
-            from core.runtime.errors import record_degradation
-
             record_degradation("pixel_search_release", RuntimeError(hands.release_problem),
                                action="retained unresolved dispatch; stopped ordinary input")
             return

@@ -22,17 +22,20 @@ def ground_pixel_transitions(
     start: FrozenPixelFrame,
     trials: Sequence[PixelPress],
     *,
-    regions: Mapping[str, PixelRegion],
+    regions: Mapping[str, PixelRegion] | None = None,
     anchors: Mapping[str, StateAnchor] | None = None,
 ) -> dict[str, Any]:
     """Compile observed framebuffer intervals without treating raw pixels as directives."""
-    if not 1 <= len(regions) <= 16 or len(trials) > 512 or not start.valid():
+    if len(trials) > 512 or not start.valid() or (regions is not None and not 1 <= len(regions) <= 16):
         raise ValueError("the owned capture and its measurement layout must be bounded")
-    for top, left, bottom, right, channel in regions.values():
+    if regions is None and anchors is not None:
+        raise ValueError("supplied pixel anchors require a measurement layout")
+    for top, left, bottom, right, channel in (regions or {}).values():
         if not (0 <= top < bottom <= start.height and 0 <= left < right <= start.width and 0 <= channel < 3):
             raise ValueError("each measurement region must lie inside the capture")
     scope = start.surface, start.epoch, start.width, start.height, start.source
-    layout_hash = canonical_request_hash({"layout": dict(regions), "capture": scope})
+    layout = dict(regions) if regions is not None else "exact_frame_signature"
+    layout_hash = canonical_request_hash({"layout": layout, "capture": scope})
     # Match trusted bytes under one layout. Each occurrence still has its own capture identity.
     measured_pixels: dict[str, dict[str, list[int]]] = {}
 
@@ -41,11 +44,17 @@ def ground_pixel_transitions(
             raise ValueError("a pixel reading changed capture scope")
         measurements = measured_pixels.get(frame.digest)
         if measurements is None:
-            image = frame.rgb()
             measurements = {}
-            for name, (top, left, bottom, right, channel) in regions.items():
-                patch = image[top:bottom, left:right, channel]
-                measurements[name] = [int(patch.min()), int(patch.max())]
+            if regions is None:
+                # Preserve the complete frame identity in the finite reader's integer observations.
+                for offset in range(0, 64, 16):
+                    word = int(frame.digest[offset:offset + 16], 16) - (1 << 63)
+                    measurements[f"frame_word_{offset // 16}"] = [word, word]
+            else:
+                image = frame.rgb()
+                for name, (top, left, bottom, right, channel) in regions.items():
+                    patch = image[top:bottom, left:right, channel]
+                    measurements[name] = [int(patch.min()), int(patch.max())]
             measured_pixels[frame.digest] = measurements
         return CapturedMeasurement(
             surface=canonical_request_hash(start.surface), epoch=layout_hash, sequence=frame.sequence,

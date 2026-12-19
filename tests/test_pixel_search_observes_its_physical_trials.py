@@ -104,6 +104,7 @@ async def test_browser_search_captures_teach_existing_control_attribution_withou
             if mode in ('phase', 'slow', 'slow-phase'):
                 assert state.release_confirmed and run.held == ''
                 assert not state.hint_applied and state.region is None and not state.body_identified
+                assert state.observed_trace is None
                 assert state.status == ('capture_or_delivery_timeout' if mode == 'slow' else 'observed phase change'), vars(state)
                 assert state.phase_changed == (mode != 'slow')
                 assert (run.picture_at.surface, run.picture_at.epoch) == (origin[1].surface, origin[1].epoch)
@@ -120,6 +121,11 @@ async def test_browser_search_captures_teach_existing_control_attribution_withou
                 assert state.trials == 24 and not state.body_identified and hers.number is None
                 assert not state.hint_applied and state.region is None
                 assert state.release_confirmed and run.held == ''
+                assert state.observed_trace is not None
+                assert state.observed_trace["observed_states"] == 1
+                assert state.observed_trace["observed_state_actions"] == 2
+                assert state.observed_trace["status"] == "unresolved"
+                assert state.observed_trace["next_observation"] == "observe_actions"
                 delivered = await page.evaluate('window.delivered')
                 assert len(delivered) == 48
                 return

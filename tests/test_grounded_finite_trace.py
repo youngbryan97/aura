@@ -334,6 +334,21 @@ def test_scoped_pixel_trials_feed_the_transition_model_from_measured_pixels(monk
     assert {tuple(reading["indicator"]) for reading in discovered["observed_state_signatures"].values()} == {
         (5, 5), (242, 242),
     }
+    decoded.clear()
+    exact_frames = ground_pixel_transitions(start, trials)
+    assert decoded == []
+    assert len(exact_frames["observed_state_signatures"]) == 2
+    assert exact_frames["model"]["observed_state_actions"] == 1
+    assert exact_frames["next_observation"]["kind"] == "observe_actions"
+    assert exact_frames["capture_scope"]["epoch"] != discovered["capture_scope"]["epoch"]
+    modified = bytearray(trials[-1].after.pixels)
+    modified[-1] = 241  # outside the selected indicator region
+    changed = replace(trials[-1].after, pixels=bytes(modified), digest=hashlib.sha256(modified).hexdigest())
+    changed_runs = [trials[0], replace(trials[1], after=changed)]
+    assert ground_pixel_transitions(start, changed_runs)["next_observation"]["kind"] == "reconcile_transition"
+    assert ground_pixel_transitions(start, changed_runs, regions=regions)["model"]["observed_state_actions"] == 1
+    with pytest.raises(ValueError, match="anchors require a measurement layout"):
+        ground_pixel_transitions(start, trials, anchors=_anchors())
     forged = replace(trials[0].after, pixels=trials[0].before.pixels)
     with pytest.raises(ValueError, match="capture_values"):
         ground_pixel_transitions(start, [replace(trials[0], after=forged)], regions=regions, anchors=_anchors())
