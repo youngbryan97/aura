@@ -159,7 +159,10 @@ class With:
         `unprompted` marks a remark of hers that answered nothing.
         """
         about = tuple(dict.fromkeys(str(key) for key in about if str(key).strip()))
-        last = self.turns[-1] if self.turns else None
+        # The shared medium is a separate sound source. A line of film
+        # dialogue cannot end someone's turn, or erase a measured pause
+        # between the people who are actually speaking with one another.
+        last = next((turn for turn in reversed(self.turns) if (turn.by == IT) == (by == IT)), None)
         if last is not None:
             if last.until is None:
                 # Nobody said when it ended, so it ended when the next began,
@@ -232,25 +235,22 @@ class With:
 
     def speaking(self, now: float) -> str:
         """Who has the floor at `now`, or nobody."""
+        medium_speaking = False
         for turn in reversed(self.turns):
             if turn.at <= now and (turn.until is None or turn.until > now):
-                # A turn with no end yet is still going only if it is the newest.
-                if turn.until is None and turn is not self.turns[-1]:
-                    continue
-                return turn.by
-            if turn.until is not None and turn.until <= now:
-                break
-        return ""
+                if turn.by != IT:
+                    return turn.by
+                medium_speaking = True
+        return IT if medium_speaking else ""
 
     def quiet(self, now: float) -> float:
         """How long nobody in the with has spoken; nothing while somebody is."""
-        people = [turn for turn in self.turns if turn.by != IT]
+        people = [turn for turn in self.turns if turn.by != IT and turn.at <= now]
         if not people:
             return max(0.0, now - self.began)
-        last = people[-1]
-        if last.until is None or last.until > now:
+        if any(turn.until is None or turn.until > now for turn in people):
             return 0.0
-        return max(0.0, now - last.until)
+        return max(0.0, now - max(turn.until for turn in people if turn.until is not None))
 
     def moment(self, now: float) -> float | None:
         """How far into one of this pair's usual silences `now` is, in [0, 1].

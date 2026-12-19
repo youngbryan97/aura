@@ -1052,3 +1052,30 @@ async def test_identical_text_in_another_turn_cannot_reuse_the_previous_particip
     finally:
         conversation_turn_var.reset(first)
         conversation_session_var.reset(session)
+
+
+def test_shared_media_cannot_end_or_mask_an_overlapping_persons_speech():
+    held = With(who=INES, what=FILM, began=0.0)
+    person = held.said(THEM, 1.0)
+    held.said(IT, 2.0, until=4.0)
+    assert person.until is None
+    assert held.speaking(3.0) == THEM
+    assert held.speaking(5.0) == THEM
+    assert held.moment(5.0) == 0.0
+    held.stopped_speaking(THEM, 6.0)
+    held.said(IT, 7.0, until=10.0)
+    held.said(HER, 8.0, until=9.0)
+    assert tuple(held.silences) == (2.0,)
+    assert held.speaking(8.5) == HER
+    assert held.speaking(9.5) == IT
+    assert held.quiet(9.5) == 0.5
+
+
+def test_a_completed_later_turn_does_not_mask_ongoing_overlapping_speech():
+    held = With(who=INES, what=FILM, began=0.0)
+    held.said(THEM, 1.0, until=6.0)
+    held.said(HER, 2.0, until=3.0)
+    assert held.speaking(4.0) == THEM
+    assert held.quiet(4.0) == 0.0
+    assert held.moment(4.0) == 0.0
+    assert held.quiet(7.0) == 1.0
