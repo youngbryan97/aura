@@ -418,9 +418,12 @@ Pixel trial receipts also bind their acknowledged delivery intervals.
 The owner can ask to measure visible numeric controls in a named foreground
 application. The reader derives stable features from unique accessibility
 selectors, retains exact integer and decimal readings from the same capture,
-and reports limits on coverage. Decimal readings use the smallest exact
-integer scale, which is retained alongside the feature and bound to the
-measurement epoch. Changes in scale require a new comparison basis. No control action is required to collect those readings.
+and reports limits on coverage. Numeric discovery applies its report limit
+after identifying numeric controls. Decimal readings use the smallest exact
+integer scale by default. A structured discovery request can specify a fixed
+`value_scale` to keep readings with different decimal denominators comparable.
+The scale is bound to the epoch. Values between its coordinates retain
+outward-rounded intervals. No control action is required to collect the readings.
 When no pixel feature layout is available, acknowledged trials can use exact
 frame identities. A difference anywhere in the observed frame can split
 states in this mode. Hidden state and missing controls remain open.

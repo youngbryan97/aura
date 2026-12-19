@@ -637,8 +637,8 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
     elements = (
         element("a", "Level", under=("Input",), value="12"),
         element("b", "Level", under=("Output",), value="31"),
-        element("c", "Duplicated"),
-        element("d", "Duplicated"),
+        element("c", "Duplicated", value="1"),
+        element("d", "Duplicated", value="2"),
         element("e", "Hidden", visible=False),
         element("f", "Disabled", enabled=False),
         element("g", "OCR only", source="ocr"),
@@ -739,6 +739,34 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
     assert '"Input / Level (slider)" = 97/8' in reply["response"]
     assert '"Output / Level (slider)" = 63/2' in reply["response"]
     assert reply["live_turn_contract"]["model_generation_used"] is False
+
+    pinned_request = {**request, "discover_values": True, "value_scale": 1000}
+    pinned = instrument.WindowGroundingRequest.model_validate(pinned_request)
+    inventory = ElementInventory((
+        *(element(f"f{i}", f"Unmeasured control {i}") for i in range(30)),
+        element("p", "Precision", value="4.125"),
+    ), app="Audio workbench", window="Mixer")
+    first_read = instrument.read_window_grounding(pinned)
+    assert first_read.measurement is not None
+    axis, = first_read.measurement.measurements
+    assert first_read.measurement.measurements == {axis: [4125, 4125]}
+    inventory = ElementInventory((
+        element("p", "Precision", value="5"),
+    ), app="Audio workbench", window="Mixer")
+    second_read = instrument.read_window_grounding(pinned)
+    assert second_read.measurement is not None
+    assert first_read.measurement.epoch == second_read.measurement.epoch
+    assert second_read.measurement.measurements == {axis: [5000, 5000]}
+
+    inventory = ElementInventory((
+        element("p", "Precision", value="4.1234"),
+    ), app="Audio workbench", window="Mixer")
+    asked = json.dumps({**request, "features": {
+        "precision": {"role": "slider", "name": "Precision", "scale": 1000},
+    }})
+    body = chat.ChatRequest(message=asked, session_id="chat-window-scaled-interval")
+    reply = json.loads((await chat.api_chat(body, http, None, None)).body)
+    assert '"precision" between 4123/1000 and 1031/250' in reply["response"]
 
 
 @pytest.mark.parametrize("request_text", [

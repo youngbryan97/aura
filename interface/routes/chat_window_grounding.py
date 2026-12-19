@@ -81,7 +81,8 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
     text = result.reason
     if result.measurement is not None:
         labels = result.feature_labels or {}
-        scales = result.feature_scales or {}
+        # Anchor bounds use the declared integer coordinate system.
+        scales = {} if document.get("anchors") else result.feature_scales or {}
         values = ", ".join(
             f"{json.dumps(labels.get(axis, axis))} = {Fraction(lo, scales.get(axis, 1))}" if lo == hi
             else f"{json.dumps(labels.get(axis, axis))} between {Fraction(lo, scales.get(axis, 1))} and {Fraction(hi, scales.get(axis, 1))}"
