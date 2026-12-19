@@ -1932,11 +1932,15 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         # The persisted display string can contain ordinary fault descriptions from a verified read.
         if not result or (isinstance(result, dict) and self._tool_result_is_failure(result)) or tool_requires_reconciliation(result):
             raise ValueError(f"Retained step {step.step_id!r} lacks a successful observation")
+        resolved = step.args
         if step.result_bindings or step.observed_input_digests:
             current: dict[str, str] = {}
-            self._resolve_step_args(step.args, plan, step, input_digests=current)
+            resolved = self._resolve_step_args(step.args, plan, step, input_digests=current)
             if current != step.observed_input_digests:
                 raise ValueError(f"Step {step.step_id!r} depended on an earlier result that changed")
+        if isinstance(result, dict) and "computation_receipt" in result:
+            if not self._checked_computation_receipt(result, resolved.get("problem")):
+                raise ValueError(f"Retained step {step.step_id!r} has a different computation receipt")
 
     def _capture_bound_outputs(self, step: TaskStep, plan: TaskPlan, result: Any) -> None:
         uses = {
@@ -2098,8 +2102,15 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     steps_total=len(plan.steps),
                 )
                 verified = not requires_reconciliation and await self._verify_step(step, raw_result)
+                if verified and isinstance(raw_result, Mapping) and "computation_receipt" in raw_result:
+                    verified = self._checked_computation_receipt(raw_result, resolved_args.get("problem"))
                 if verified:
                     try:
+                        if (isinstance(raw_result, dict)
+                                and isinstance(raw_result.get("computation_receipt"), dict)):
+                            encoded_receipt = json.dumps(raw_result, ensure_ascii=False, allow_nan=False).encode()
+                            if len(encoded_receipt) <= self.MAX_BOUND_RESULT_BYTES:
+                                step.raw_result = raw_result
                         self._capture_bound_outputs(step, plan, raw_result)
                     except (KeyError, TypeError, ValueError) as exc:
                         step.error = f"The step verified, but its required output could not be retained: {exc}"
@@ -2316,6 +2327,48 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         await self._persist_plan_state(plan)
 
     # ── Verification ─────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _checked_computation_receipt(result: Mapping[str, Any], problem: Any) -> bool:
+        from hashlib import sha256
+
+        from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, native_directive_input, read_native_problem
+        from core.runtime.chat_delivery_journal import canonical_request_hash
+
+        receipt = result.get("computation_receipt")
+        if not isinstance(receipt, dict) or receipt.get("schema") != "aura.native_problem_result.v1":
+            return False
+        body = {key: value for key, value in receipt.items() if key != "receipt_sha256"}
+        try:
+            if receipt.get("receipt_sha256") != canonical_request_hash(body):
+                return False
+        except (TypeError, ValueError, RecursionError):
+            return False
+        complete = receipt.get("complete") is True and (
+            receipt.get("status") == "checked"
+            or (receipt.get("status") == "supported" and receipt.get("backend") == "stochastic choice acquisition")
+        )
+        if not complete:
+            return False
+        if isinstance(problem, ObservedFileText):
+            source = problem.text
+            roots = ("file-reading:" + canonical_request_hash(problem.model_dump()),)
+            admitted = read_native_problem(source, max_chars=OBSERVED_PROBLEM_CHARS)
+        elif isinstance(problem, str):
+            source = native_directive_input(problem)
+            if source is None:
+                return False
+            roots = (sha256(problem.encode()).hexdigest(),) if source != problem else ()
+            admitted = read_native_problem(source)
+        else:
+            return False
+        return (
+            isinstance(receipt.get("source_roots"), (list, tuple))
+            and tuple(receipt["source_roots"]) == roots
+            and receipt.get("source_sha256") == sha256(source.encode()).hexdigest()
+            and admitted is not None
+            and admitted == (receipt.get("backend"), receipt.get("way"), receipt.get("inputs"))
+        )
 
     async def _verify_step(self, step: TaskStep, result: Any) -> bool:
         """Check the result against the execution evidence for this step."""
