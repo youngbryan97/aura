@@ -450,7 +450,7 @@ def _open_provenance_tick(*, objective: str, priority: bool) -> Any:
     try:
         from core.runtime.cognitive_provenance import open_tick
 
-        return open_tick(objective=str(objective or ""), priority=bool(priority))
+        return open_tick(objective=str(objective or ""), priority=bool(priority), runtime_pipeline=True)
     except Exception:  # noqa: BLE001 — provenance may never break a turn
         logger.debug("provenance tick not opened", exc_info=True)
         return None

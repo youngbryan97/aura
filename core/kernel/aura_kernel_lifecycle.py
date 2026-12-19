@@ -40,7 +40,7 @@ class _TicksAndShutsDown:
         # per tick, opened here, so "why did she do that" can be answered
         # from what the runtime measured rather than from what the model
         # would say about itself afterwards.
-        _provenance = open_tick(objective=bound_objective, priority=priority)
+        _provenance = open_tick(objective=bound_objective, priority=priority, runtime_pipeline=True)
         return _provenance, volition
 
     async def _tick_body_part_2(

@@ -143,6 +143,7 @@ class CognitiveProvenanceGraph:
     ended_at: float = 0.0
     receipts: list[TransformationReceipt] = field(default_factory=list)
     turn_id: str = ""
+    operational_background: bool = False
     affect_before: dict[str, float] = field(default_factory=dict, repr=False)
     affect_after: dict[str, float] = field(default_factory=dict, repr=False)
     appraisal: tuple[AppraisalContribution, ...] = ()
@@ -309,7 +310,8 @@ def _turn_id() -> str:
 
 
 def open_tick(
-    *, objective: str = "", priority: bool = False, tick_id: str | None = None
+    *, objective: str = "", priority: bool = False, tick_id: str | None = None,
+    runtime_pipeline: bool = False,
 ) -> CognitiveProvenanceGraph:
     """Begin a tick's provenance record without a block.
 
@@ -325,11 +327,13 @@ def open_tick(
     worth the most.
     """
 
+    turn_id = _turn_id()
     graph = CognitiveProvenanceGraph(
         tick_id=tick_id or uuid.uuid4().hex[:12],
         objective=str(objective or "")[:400],
         priority=bool(priority),
-        turn_id=_turn_id() if priority else "",
+        turn_id=turn_id if priority else "",
+        operational_background=runtime_pipeline and not priority and not turn_id,
     )
     _CURRENT.set(graph)
     with _RING_LOCK:
@@ -384,7 +388,7 @@ def recent_graphs(limit: int = 8) -> list[CognitiveProvenanceGraph]:
 def export_operational_evidence(limit: int = 8) -> dict[str, Any]:
     """Project closed background work into a receipt suitable for owner review."""
     graphs = [graph for graph in recent_graphs(_RING_SIZE)
-              if graph.ended_at and not graph.priority and not graph.turn_id and graph.receipts]
+              if graph.ended_at and graph.operational_background and graph.receipts]
     ticks = []
     for graph in graphs[-max(1, min(16, limit)):]:
         receipts = tuple(graph.receipts)

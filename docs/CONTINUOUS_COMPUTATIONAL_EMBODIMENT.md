@@ -291,8 +291,9 @@ completion. These scoped checks leave the independent end-to-end trials open.
 
 The owner can inspect a bounded export at `GET /api/health/operational-evidence`.
 It includes ordered transformation observations from completed background
-ticks and identifies contracts that match the current registry. The export
-contains outcome labels and observed write counts. Objectives, input content,
+ticks that started in the runtime pipeline outside a user turn. Validation
+runs remain in local diagnostics. The export identifies matching contracts
+and contains outcome labels and observed write counts. Objectives, input content,
 state hashes, criteria, errors and private turn identifiers stay inside the
 runtime. The content digest supports integrity checks on the exported object.
 A separate attestation and independent challenge custody are still required

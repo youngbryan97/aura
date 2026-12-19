@@ -110,11 +110,21 @@ def test_operational_evidence_exports_closed_background_observations_without_pri
         inputs={"private": "private-input"}, criteria={"private": "private-criterion"},
         branch="private-branch", observed_writes=("private-field",),
     )
-    with recording_tick(objective="private-objective") as complete:
-        complete.add(stage)
-    with recording_tick(priority=True) as interactive:
-        interactive.add(stage)
-    open_tick(objective="private-active").add(stage)
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    complete = open_tick(objective="private-objective", runtime_pipeline=True)
+    complete.add(stage)
+    close_tick(complete)
+    with recording_tick(objective="private-validation") as validation:
+        validation.add(stage)
+    interactive = open_tick(priority=True, runtime_pipeline=True)
+    interactive.add(stage)
+    close_tick(interactive)
+    with bind_turn(TurnOutcome(origin="user_chat")):
+        during_chat = open_tick(runtime_pipeline=True)
+        during_chat.add(stage)
+        close_tick(during_chat)
+    open_tick(objective="private-active", runtime_pipeline=True).add(stage)
 
     evidence = export_operational_evidence()
     digest = evidence.pop("content_sha256")
