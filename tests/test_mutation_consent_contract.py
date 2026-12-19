@@ -140,3 +140,25 @@ async def test_advancement_never_climbs_into_a_kind(ladder):
     """The ladder walks rungs. A kind is not somewhere Aura can arrive."""
     ladder._current_level = ModificationLevel.ARCHITECTURE
     assert await ladder.evaluate_advancement() is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("approved", "receipt"), [(True, "native-receipt"), (True, ""), (False, "refusal"), (None, "")])
+async def test_growth_consent_requires_a_native_will_decision(ladder, monkeypatch, approved, receipt):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from core.governance.will import ActionDomain
+    from core.governance.will_client import WillClient
+
+    decision = None if approved is None else SimpleNamespace(receipt_id=receipt, is_approved=lambda: approved)
+    native = AsyncMock(return_value=decision)
+    monkeypatch.setattr(WillClient, "decide_async", native)
+    model = AsyncMock(side_effect=AssertionError("The model cannot grant consent."))
+    ladder.orchestrator = SimpleNamespace(cognitive_engine=SimpleNamespace(generate=model))
+    proposal = _proposal(description="Revise a preference", level=ModificationLevel.EXPRESSION)
+    await ladder._request_self_consent(proposal)
+    assert proposal.aura_consent is bool(approved and receipt)
+    assert proposal.will_receipt_id == (receipt or None)
+    assert native.await_args.args[0].domain is ActionDomain.SELF_MODIFICATION
+    model.assert_not_awaited()

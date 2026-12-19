@@ -167,3 +167,8 @@ structured readings. The winning reading is worded by the existing governed
 expression lane in a supervised background task. An unavailable voice or a
 changed conversation leaves it unsent. No fixed greeting or speculative
 thought is supplied as an utterance by these pathways.
+The host monitor and developmental advancement notifications also use the
+native selection and scoped expression path. No delivery slot or restatement
+history is consumed by an unconfirmed host observation. The developmental
+ladder records native Will receipts for consent decisions, without asking its
+language model to approve a modification.

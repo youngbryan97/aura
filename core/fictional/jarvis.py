@@ -301,15 +301,13 @@ class ProactiveAnticipationEngine:
         if not key:
             return True
         with self._lock:
-            previous = self._condition_last_value.get(key)
-            if previous is None:
-                self._condition_last_value[key] = value
+            if key not in self._condition_last_value:
                 return True
+            previous = self._condition_last_value[key]
             if value is None or previous is None:
                 return False
             if abs(float(value) - float(previous)) < self.CONDITION_RESTATEMENT_DELTA:
                 return False
-            self._condition_last_value[key] = value
             return True
 
     def note_condition_cleared(self, key: str) -> None:
@@ -371,25 +369,13 @@ class ProactiveAnticipationEngine:
 
             orch = self.orchestrator or resolve_orchestrator()
             if orch is not None and hasattr(orch, "emit_spontaneous_message"):
-                from core.brain.her_unprompted_turn import her_turn_on
+                from core.brain.her_unprompted_turn import speak_reading
 
-                said = await her_turn_on(heading, reading, origin="jarvis", least_s=self.COMPOSE_LEAST_S)
-                if said:
-                    await orch.emit_spontaneous_message(said, origin="jarvis")
-                    delivered = True
-                else:
-                    logger.info("JARVIS: nothing of hers formed on %s", heading.lower())
-            elif orch is not None and getattr(orch, "reasoning_queue", None):
-                orch.reasoning_queue.put_nowait({
-                    "text": f"## {heading}\n{reading}",
-                    "is_proactive": True,
-                    "priority": priority,
-                    "source": "jarvis",
-                })
-                delivered = True
+                delivered = await speak_reading(heading, reading, origin="jarvis",
+                                                least_s=self.COMPOSE_LEAST_S, emit=orch.emit_spontaneous_message)
             else:
                 logger.warning(
-                    "JARVIS: No output path (reply/reasoning queue) for initiation: %s",
+                    "JARVIS: No governed conversation output path for initiation: %s",
                     heading,
                 )
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, asyncio.QueueFull) as e:
@@ -399,7 +385,10 @@ class ProactiveAnticipationEngine:
             )
             logger.error("JARVIS: Initiation emit failed: %s", e)
         finally:
-            if not delivered:
+            if delivered and condition:
+                with self._lock:
+                    self._condition_last_value[condition] = value
+            elif not delivered:
                 self._release_initiation()
         return delivered
 

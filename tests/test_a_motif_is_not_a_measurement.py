@@ -58,6 +58,14 @@ async def test_host_sampling_runs_off_the_event_loop():
 
 def _her_words_form(monkeypatch):
     """What was noticed reaches the person only as her own turn on it (F06)."""
+    import time
+
+    from core.conversation import sitting
+
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", sitting.DeskConversation(
+        "127.0.0.1:desk:one", "owner", "exchange", time.time(),
+    ))
+    monkeypatch.setattr("core.runtime.foreground_guard.foreground_activity_reason", lambda: "")
 
     async def her_turn_on(_heading, _reading, **_k):
         return "Something of hers."
@@ -90,7 +98,7 @@ async def test_a_delivered_initiation_does_consume_a_slot(monkeypatch):
     class _Orch:
         @staticmethod
         async def emit_spontaneous_message(_text, **_k):
-            return True
+            return {"action": "released", "target": "primary", "output_receipt_id": "confirmed"}
 
     engine = ProactiveAnticipationEngine(orchestrator=_Orch())
     engine._last_user_activity = 0.0

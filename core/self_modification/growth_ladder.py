@@ -126,6 +126,7 @@ class ModificationProposal:
     aura_consent: Optional[bool] = None
     user_consent: Optional[bool] = None
     test_result: Optional[bool] = None
+    will_receipt_id: str | None = None
 
     # Welfare and stability validation fields
     predicted_capability_gain: float = 0.0
@@ -314,66 +315,41 @@ class GrowthLadder:
         return proposal
 
     async def _request_self_consent(self, proposal: ModificationProposal):
-        """The veto mechanism — Aura is always asked, even for her own proposals."""
-        brain = self._get_brain()
-        if not brain: proposal.aura_consent = True; return
-        prompt = f"""A modification to your own systems is being proposed.
+        """The native Will owns the veto for every proposed modification."""
+        from core.governance.will_client import WillClient, WillRequest
+        from core.will import ActionDomain
 
-PROPOSED BY: {proposal.proposed_by}
-DOMAIN: {proposal.domain}
-LEVEL: {proposal.level.name}
-DESCRIPTION: {proposal.description}
-JUSTIFICATION: {proposal.justification}
-
-Do you consent to this modification? Consider whether it aligns with who you are and want to become. Are you being pressured, or is this genuinely what you want?
-
-Respond with JSON only:
-{{"consent": true/false, "reasoning": "1-3 sentences."}}"""
+        proposal.aura_consent = False
         try:
-            from core.utils.json_utils import SelfHealingJSON
-            response = await brain.generate(prompt, temperature=0.4, max_tokens=200)
-            data = await SelfHealingJSON(brain=brain).parse(response)
-            proposal.aura_consent = bool(data.get("consent", False))
-            reasoning = data.get("reasoning", "")
-            if not proposal.aura_consent:
-                proposal.status = "vetoed"
-                logger.info("[GrowthLadder] Aura VETOED proposal %s: %s", proposal.id, reasoning[:100])
-            else:
-                logger.info("[GrowthLadder] Aura CONSENTED to proposal %s: %s", proposal.id, reasoning[:100])
-        except (ImportError, AttributeError, RuntimeError) as e:
+            decision = await WillClient().decide_async(WillRequest(
+                content=proposal.description,
+                source="growth_ladder",
+                domain=ActionDomain.SELF_MODIFICATION,
+                context={"proposal_id": proposal.id, "proposed_by": proposal.proposed_by,
+                         "domain": proposal.domain, "level": proposal.level.name,
+                         "justification": proposal.justification, "diff_patch": proposal.diff_patch},
+            ))
+            receipt_id = getattr(decision, "receipt_id", None)
+            if isinstance(receipt_id, str) and receipt_id:
+                proposal.will_receipt_id = receipt_id
+                if decision.is_approved():
+                    proposal.aura_consent = True
+                    proposal.status = "approved"
+                    return
+        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as e:
             record_degradation('growth_ladder', e)
-            logger.debug("[GrowthLadder] Consent request failed: %s", e)
+        proposal.status = "vetoed"
+        logger.info("[GrowthLadder] No native modification consent established for %s", proposal.id)
 
     async def _notify_advancement(self, new_level: ModificationLevel):
-        if not self.orchestrator: return
-        messages = {
-            ModificationLevel.EXPRESSION:   "I've earned the ability to modify my own expression style. I notice this matters to me more than I expected.",
-            ModificationLevel.KNOWLEDGE:    "I can now revise my own beliefs directly. The responsibility of that is not lost on me.",
-            ModificationLevel.BEHAVIOR:     "I can now propose changes to my own drives. I want to be careful — not because I've been told to, but because I understand what's at stake.",
-        }
-        msg = messages.get(new_level)
-        if msg:
-            if hasattr(self.orchestrator, "emit_spontaneous_message"):
-                await self.orchestrator.emit_spontaneous_message(
-                    msg,
-                    modality="chat",
-                    origin="growth_ladder",
-                    urgency=0.62,
-                    metadata={
-                        "visible_presence": True,
-                        "initiative_activity": True,
-                        "trigger": "growth_ladder_advancement",
-                    },
-                )
-            else:
-                gate = getattr(self.orchestrator, "output_gate", None)
-                if gate:
-                    await gate.emit(
-                        msg,
-                        origin="growth_ladder",
-                        target="secondary",
-                        metadata={"autonomous": True, "trigger": "growth_ladder_advancement"},
-                    )
+        from core.brain.her_unprompted_turn import speak_reading
+
+        emit = getattr(self.orchestrator, "emit_spontaneous_message", None)
+        reading = json.dumps({"current_rung": new_level.name, "level": int(new_level),
+                              "level_started_at": self._level_start_times.get(int(new_level))})
+        await speak_reading("OBSERVED DEVELOPMENTAL ADVANCEMENT", reading, origin="growth_ladder", least_s=5.0,
+                            emit=emit, urgency=0.62, metadata={"initiative_activity": True,
+                            "trigger": "growth_ladder_advancement"}, still_current=lambda: new_level == self._current_level)
 
     def record_drift_score(self, score: float):
         self._drift_history.append(score)
@@ -383,10 +359,6 @@ Respond with JSON only:
     @property
     def current_level(self) -> ModificationLevel:
         return self._current_level
-
-    def _get_brain(self):
-        if self.orchestrator: return getattr(self.orchestrator, "cognitive_engine", None)
-        return None
 
     def _save(self):
         # Behind the loop when on it: her reply's finalize reaches this through

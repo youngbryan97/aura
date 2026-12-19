@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from core.runtime.errors import record_degradation
@@ -201,6 +202,33 @@ async def her_turn_at_the_desk(heading: str, reading: str, *, least_s: float) ->
                              runtime_evidence=True, to_someone_here=True)
 
 
+async def speak_reading(heading: str, reading: str, *, origin: str, least_s: float,
+                        emit: Callable[..., Awaitable[Any]] | None,
+                        urgency: float | None = None, metadata: dict[str, Any] | None = None,
+                        still_current: Callable[[], bool] | None = None) -> bool:
+    """Express an already selected observation within its authenticated exchange."""
+    from core.conversation.said_unasked import primary_remark_delivered
+    from core.conversation.sitting import bind_desk_conversation, current_desk_conversation
+    from core.runtime.foreground_guard import foreground_activity_reason
+
+    conversation = current_desk_conversation()
+
+    def admitted() -> bool:
+        return (conversation is not None and current_desk_conversation() == conversation
+                and not foreground_activity_reason() and (still_current is None or still_current()))
+
+    if not admitted() or not callable(emit):
+        return False
+    with bind_desk_conversation(conversation):
+        words = await her_turn_on(heading, reading, origin=origin, least_s=least_s,
+                                  runtime_evidence=True, to_someone_here=True)
+        if not words or not admitted():
+            return False
+        decision = await emit(words, origin=origin, modality="chat", urgency=urgency,
+                              metadata={**(metadata or {}), "keep_in_transcript": True, "visible_presence": True})
+    return primary_remark_delivered(decision)
+
+
 async def _on_her_lane(messages: list[dict[str, Any]], *, origin: str, least_s: float, generations: int, needs: str,
                        work: Any, to_someone_here: bool = False) -> Any:
     """``work(client, seconds)`` on her cortex's client under one generation-lane lease; None when it is not hers now.
@@ -266,4 +294,4 @@ async def _on_her_lane(messages: list[dict[str, Any]], *, origin: str, least_s: 
 
 
 __all__ = ["A_LOOK_AT_THE_SCREEN", "CONVERSATION_TURNS", "DESK_ORIGIN", "her_conversation_now_with", "her_turn_at_the_desk", "her_turn_on",
-           "on_her_cortex", "what_she_finished"]
+           "on_her_cortex", "speak_reading", "what_she_finished"]

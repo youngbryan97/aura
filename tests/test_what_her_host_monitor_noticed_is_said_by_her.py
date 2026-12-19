@@ -16,11 +16,19 @@ class _Orch:
 
     async def emit_spontaneous_message(self, text, **_k):
         self.said.append(text)
-        return {"ok": True}
+        return {"action": "released", "target": "primary", "output_receipt_id": "host-observation"}
 
 
 @pytest.fixture
 def engine(monkeypatch):
+    import time
+
+    from core.conversation import sitting
+
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", sitting.DeskConversation(
+        "127.0.0.1:desk:one", "owner", "prior-exchange", time.time(),
+    ))
+    monkeypatch.setattr("core.runtime.foreground_guard.foreground_activity_reason", lambda: "")
     monkeypatch.setattr("core.container.ServiceContainer.get", staticmethod(lambda *a, **k: None))
     orch = _Orch()
     made = ProactiveAnticipationEngine(orchestrator=orch)
@@ -69,6 +77,22 @@ async def test_when_nothing_of_hers_forms_nothing_is_said_and_the_slot_is_kept(e
 
     assert engine.orch.said == []
     assert engine._daily_initiation_count == 0
+
+
+@pytest.mark.asyncio
+async def test_unconfirmed_condition_can_be_reported_after_delivery_recovers(engine, monkeypatch):
+    _her_turn(monkeypatch, "The resource pressure is still high.")
+    original = engine.orch.emit_spontaneous_message
+
+    async def deferred(*_args, **_kwargs):
+        return {"action": "deferred", "target": "primary"}
+
+    monkeypatch.setattr(engine.orch, "emit_spontaneous_message", deferred)
+    assert not await engine._fire_initiation("Observed pressure", condition="pressure", value=91.0)
+    assert engine._daily_initiation_count == 0
+    monkeypatch.setattr(engine.orch, "emit_spontaneous_message", original)
+    assert await engine._fire_initiation("Observed pressure", condition="pressure", value=91.0)
+    assert not await engine._fire_initiation("Observed pressure", condition="pressure", value=91.0)
 
 
 @pytest.mark.asyncio

@@ -688,7 +688,14 @@ async def test_presence_retry_uses_its_reserved_slot_when_the_queue_is_full(monk
 
 
 @pytest.mark.asyncio
-async def test_growth_ladder_advancement_routes_through_unified_will(tmp_path):
+async def test_growth_ladder_advancement_routes_through_unified_will(tmp_path, monkeypatch):
+    from core.conversation import sitting
+
+    desk = sitting.DeskConversation("127.0.0.1:desk:one", "owner", "last-exchange", time.time())
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", desk)
+    monkeypatch.setattr("core.runtime.foreground_guard.foreground_activity_reason", lambda: "")
+    words = AsyncCallRecorder("My expression permissions have changed.")
+    monkeypatch.setattr("core.brain.her_unprompted_turn.her_turn_on", words)
     orchestrator = SimpleNamespace(
         emit_spontaneous_message=AsyncCallRecorder(
             {"ok": True, "action": "released", "target": "secondary"}
@@ -696,6 +703,7 @@ async def test_growth_ladder_advancement_routes_through_unified_will(tmp_path):
         output_gate=SimpleNamespace(emit=AsyncCallRecorder()),
     )
     ladder = GrowthLadder(orchestrator=orchestrator, state_path=tmp_path / "growth_ladder.json")
+    ladder._current_level = ModificationLevel.EXPRESSION
 
     await ladder._notify_advancement(ModificationLevel.EXPRESSION)
 
@@ -703,6 +711,7 @@ async def test_growth_ladder_advancement_routes_through_unified_will(tmp_path):
     _, kwargs = orchestrator.emit_spontaneous_message.await_args
     assert kwargs["origin"] == "growth_ladder"
     assert kwargs["metadata"]["visible_presence"] is True
+    assert kwargs["metadata"]["keep_in_transcript"] is True
     assert kwargs["metadata"]["trigger"] == "growth_ladder_advancement"
     orchestrator.output_gate.emit.assert_not_called()
 

@@ -1,0 +1,49 @@
+{
+  "checks": [
+    {
+      "name": "finite-time",
+      "http": 200,
+      "seconds": 0.87,
+      "status": "native_problem_checked",
+      "response": "Find the possible destinations after composing the supplied transitions yielded 3 possible destinations. I found the states reachable within 1000000000000000000000000000000000000000000000000000000000000 steps by checking first arrivals in 2 rounds. The receipt names every resulting state.",
+      "complete": true,
+      "model_generation": false,
+      "delivery_http": 200,
+      "delivery_status": "terminal"
+    },
+    {
+      "name": "practical-math",
+      "http": 200,
+      "seconds": 40.791,
+      "status": "cognitive_engine_served_unfinished",
+      "response": "- 73 x 29 = 2117\n- 135/24 = 45/8 = 55/8",
+      "complete": false,
+      "model_generation": null,
+      "delivery_http": 200,
+      "delivery_status": "terminal"
+    }
+  ],
+  "revision": "a989c4373ff5691e4c326bc2d5aea638b91fc271",
+  "signed": true,
+  "source_current": true,
+  "conversation_ready": true,
+  "certification_ready": false,
+  "blockers": [
+    "integrity:Encrypted memory vault is unavailable."
+  ],
+  "vault": {
+    "state": "unavailable",
+    "failure": "existing_payload_unverified"
+  },
+  "schema": "aura.signed_runtime_probe.v1",
+  "followup": {
+    "arithmetic_repair_revision": "8cf6397b9",
+    "verification_scope": "offline owner ingress and focused regressions",
+    "signed_runtime_replay_pending": true
+  },
+  "shutdown": {
+    "previous_pid": 85501,
+    "replacement_pid": 30057,
+    "clean": true
+  }
+}
