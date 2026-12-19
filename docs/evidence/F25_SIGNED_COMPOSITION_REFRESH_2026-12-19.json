@@ -1,0 +1,88 @@
+{
+  "schema": "aura.signed_runtime_probe.v1",
+  "revision": "06455d8746757d3c6312072d09aeae2ef264ee42",
+  "signed": true,
+  "source_current": true,
+  "conversation_ready": true,
+  "certification_ready": false,
+  "blockers": [
+    "integrity:Encrypted memory vault is unavailable."
+  ],
+  "vault": {
+    "state": "unavailable",
+    "failure": "existing_payload_unverified"
+  },
+  "checks": [
+    {
+      "name": "workshop",
+      "http": 200,
+      "seconds": 1.032,
+      "status": "checked_composite_calculation",
+      "response": "73 * 29 = 2117.\n135 / 24 = 45/8.\n\nThis calculation uses the numbers supplied in the question.",
+      "delivery_status": "terminal",
+      "replayed": true,
+      "replay_same_response": true,
+      "replay_same_turn": true,
+      "model_generation": false,
+      "complete": true
+    },
+    {
+      "name": "signed-decimals",
+      "http": 200,
+      "seconds": 0.139,
+      "status": "checked_composite_calculation",
+      "response": "1,024 + -2 + 5.5 = 2055/2.\n\n2.5 * -3 * 4 = -30.\n\nThis calculation uses the numbers supplied in the question.",
+      "delivery_status": "terminal",
+      "replayed": true,
+      "replay_same_response": true,
+      "replay_same_turn": true,
+      "model_generation": false,
+      "complete": true
+    },
+    {
+      "name": "finite-time",
+      "http": 200,
+      "seconds": 0.304,
+      "status": "native_problem_checked",
+      "response": "Find the possible destinations after composing the supplied transitions yielded 3 possible destinations. I found the states reachable within 10 steps by checking first arrivals in 3 rounds. The receipt gives the earliest step for each state.\n\n```aura-plot\n{\"title\":\"Reachable states by step\",\"basis\":\"computed\",\"interactive\":true,\"caption\":\"Each point gives the exact number of states reachable by that step in the supplied model.\",\"axes\":[\"Step\",\"Distinct reachable states\"],\"series\":[{\"label\":\"Possible destinations\",\"mode\":\"points\",\"points\":[[0,1],[1,2],[2,3]]}]}\n```",
+      "delivery_status": "terminal",
+      "replayed": true,
+      "replay_same_response": true,
+      "replay_same_turn": true,
+      "model_generation": false,
+      "complete": true
+    },
+    {
+      "name": "mixed-workshop",
+      "request": "In the workshop I have four rolls of ribbon, each between 6 and 10 metres long. If I use two of them, can I be sure at least 15 metres will remain? How should I package the remaining rolls for the next shift?",
+      "http": 200,
+      "seconds": 55.989,
+      "status": "supporting_evidence_delivered",
+      "response": "With 2 of the original 4 left, the total would be 12 to 20 metres. The total isn't guaranteed to be at least 15 metres. If each item measures 6 metres, any choice leaves 12 metres.\nThis assumes the remaining items stay available within their stated ranges.\n\nThe rest of the request is still open.",
+      "delivery_status": "terminal",
+      "replayed": true,
+      "model_generation": true,
+      "complete": false,
+      "recovered_from": "semantic_completion_incomplete",
+      "worker_observation": {
+        "unanswered_part_indexes": [
+          0
+        ],
+        "generation_stop": "eos"
+      }
+    }
+  ],
+  "browser": {
+    "status": "native_problem_checked",
+    "point_inspection": true,
+    "exact_data_expanded": true,
+    "model_generation": false,
+    "browser": "Chromium"
+  },
+  "browser_check_scope": "Chromium submitted the request through the live signed desktop chat using a dedicated session.",
+  "shutdown": {
+    "previous_pid": 30057,
+    "replacement_pid": 80793,
+    "clean": true
+  }
+}

@@ -9465,8 +9465,10 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         messages, system_prompt = self._generate_with_metadata_sink_volatile_grounding_rides(ambient_grounding_blocks, context, contract_grounding_blocks, messages, morpho_kwargs, system_prompt, task_grounding_blocks, isolated_generation_contract)
 
         source_reply_cap = None
+        composition_question = ""
         if messages and visible_user_prompt and not context.get("her_own_turn") and not isolated_generation_contract:
             from core.conversation.supporting_evidence import (
+                questions_remaining_after_checked_clauses,
                 source_question_messages,
                 the_question_after_specialist_inputs,
             )
@@ -9477,6 +9479,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                 # Chat priced the unserved question before the gate made its
                 # own estimates. A long clock does not add more work to it.
                 source_reply_cap = explicit_max_tokens_cap
+                composition_question = questions_remaining_after_checked_clauses(request)
             else:
                 final_user = next((index for index in reversed(range(len(messages)))
                                    if messages[index].get("role") == "user"), None)
@@ -9487,6 +9490,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                     projected = the_question_after_specialist_inputs(visible_user_prompt, content, evidence)
                     if projected != content:
                         messages[final_user] = {**messages[final_user], "content": projected}
+                        composition_question = questions_remaining_after_checked_clauses(request)
         if source_reply_cap is not None:
             max_tokens = min(max_tokens, source_reply_cap)
         # Fit the final input, including any findings attached to its clauses.
@@ -9805,6 +9809,16 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             and bool(initial_visible_user_prompt)
         ):
             self._generate_with_metadata_sink__foreground_cap(context, initial_visible_user_prompt, morpho_kwargs, visible_user_prompt)
+            if composition_question and resolve_user_surface_prompt(morpho_kwargs).valid:
+                # The worker checks the prose it has been assigned. Chat
+                # retains the original request and inserts the checked findings
+                # before validating and delivering the combined answer.
+                bind_user_surface_prompt(
+                    morpho_kwargs,
+                    composition_question,
+                    source="inference_gate.checked_composition",
+                    overwrite=True,
+                )
         client_foreground_request = (
             bool(_is_user_facing or explicit_foreground) and not is_background and not benchmark_request
         )

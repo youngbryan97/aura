@@ -3533,6 +3533,53 @@ async def test_think_forwards_user_surface_validation_prompt_to_generate():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("checked", [True, False])
+async def test_worker_checks_only_the_reply_it_owes_after_native_computation(checked):
+    from core.brain.llm.mlx_worker_surface_quality import _semantic_completion_receipt_state
+    from core.conversation.supporting_evidence import source_findings_for_delivery
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.conversation.user_surface_contract import bind_user_surface_prompt, resolve_user_surface_prompt
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_supporting_evidence import record_computational_support
+
+    remaining = "How should I package the remaining rolls for the next shift?"
+    request = (
+        "In the workshop I have four rolls of ribbon, each between 6 and 10 metres long. "
+        "If I use two of them, can I be sure at least 15 metres will remain? " + remaining
+    )
+    advice = "Secure the rolls with ties and store them in a labelled bin for the next shift."
+    gate = InferenceGate()
+    client = _ReceiptRecordingClient(advice)
+    gate._mlx_client = client
+    context = {
+        "origin": "user",
+        "prefer_tier": "primary",
+        "foreground_request": True,
+        "protected_foreground_lane": True,
+        "allow_cloud_fallback": False,
+        "semantic_completion_contract": True,
+        "max_tokens": 896,
+    }
+    bind_user_surface_prompt(context, request, source="desktop_chat.visible_user_message")
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="composition-worker", turn_id=turn.turn_id):
+        if checked:
+            await record_computational_support(request)
+        await gate.generate(request, context=context, timeout=20.0)
+        worker_job = client.kwargs[0]
+        binding = resolve_user_surface_prompt(worker_job)
+        assert binding.valid and binding.prompt == (remaining if checked else request)
+        assert resolve_user_surface_prompt(context).prompt == request
+        receipt = _semantic_completion_receipt_state(
+            worker_job, advice, generated_tokens=22, generation_stop_reason="eos",
+        )
+        assert receipt["semantic_completion_satisfied"] is checked
+        if checked:
+            final, packet = source_findings_for_delivery(request, advice)
+            assert not packet and "12 to 20 metres" in final and final.endswith(advice)
+
+
+@pytest.mark.asyncio
 async def test_inference_gate_exposes_local_surface_control_receipt():
     gate = InferenceGate()
     client = _ReceiptRecordingClient(

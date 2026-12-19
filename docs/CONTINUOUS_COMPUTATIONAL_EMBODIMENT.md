@@ -323,8 +323,14 @@ answer. Delivery preserves this finding and the separate advice when a
 draft reopens that exact comparison and claims that selection alone can
 guarantee it. The source controls also distinguish attainable thresholds
 from guarantees and leave additional operations or constraints unresolved.
-Signed replay of these corrections and open-world scientific inference
-remain open.
+The [December 19 signed replay](evidence/F25_SIGNED_COMPOSITION_REFRESH_2026-12-19.json)
+kept the checked 12–20 metre result and its counterexample but withheld the
+packaging advice. The generation worker marked the already-checked question
+as unanswered. Generation now checks the remaining question when the prompt
+carries the verified finding. Chat keeps the original request to assemble
+and evaluate the complete reply. The checked and unchecked cases exercise
+the worker's completion logic under the same request. The repair still
+needs a signed replay. Open-world scientific inference remains open.
 
 ## Operational autonomy
 
