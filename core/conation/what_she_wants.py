@@ -83,6 +83,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from core.conation.epistemic import UncertaintyTrace
 from core.conation.state import Incentive
 from core.conation.what_an_exchange_is_about import READ_AS, WhatItIsAbout, name_of
 from core.conation.what_her_talk_is_about import WhatHerTalkIsAbout, terms_of
@@ -249,6 +250,8 @@ class Thing:
     # Keep the earliest available influence and a small recent sample.
     # A digest connects a delivered appraisal to its existing custody record.
     contact_influences: list[ContactInfluence] = field(default_factory=list)
+    # Recent observed residuals, before credit allocation changes their scale.
+    prediction_errors: list[float] = field(default_factory=list)
 
     @property
     def kind(self) -> str:
@@ -275,6 +278,7 @@ class Thing:
             "where": self.where,
             "came_with": dict(self.came_with),
             "contact_influences": [item.to_dict() for item in self.contact_influences],
+            "prediction_errors": list(self.prediction_errors),
         }
 
     @classmethod
@@ -315,6 +319,12 @@ class Thing:
                     thing.contact_influences.append(contact)
             except (TypeError, ValueError):
                 continue
+        stored_errors = data.get("prediction_errors")
+        if isinstance(stored_errors, list):
+            thing.prediction_errors = [
+                float(value) for value in stored_errors[-UncertaintyTrace.MAX_HISTORY:]
+                if type(value) in (int, float) and 0 <= value <= 1
+            ]
         return thing
 
 
@@ -556,6 +566,8 @@ class WhatSheWants(_WantReadouts):
                     del self._minds[:-_WINDOW]
                 thing.contacts += 1
                 if thing.reachable:
+                    thing.prediction_errors.append(min(1.0, abs(error)))
+                    del thing.prediction_errors[:-UncertaintyTrace.MAX_HISTORY]
                     thing.contact_influences.append(ContactInfluence(
                         self._turns, source_ref, liking, gain, before, thing.liking,
                     ))
@@ -1004,6 +1016,7 @@ class WhatSheWants(_WantReadouts):
                     cue_salience=thing.stood_out,
                 ),
                 epistemic_affordance=foothold,
+                observed_errors=tuple(thing.prediction_errors),
                 prior_variance=[thing.unsure],
                 posterior_variance=[after],
             )
@@ -1398,6 +1411,7 @@ def _teach(self, things: list[Thing], liking: float, error: float, shares: Mappi
                 realised_pull=max(0.0, thing.liking),
                 completeness=max(0.0, liking),
                 prediction_error=min(1.0, abs(error) * shares.get(thing.key, 0.0)),
+                epistemic_error=min(1.0, abs(error)),
             )
     except (ImportError, AttributeError, TypeError, ValueError) as exc:
         record_degradation(

@@ -347,3 +347,28 @@ def test_concurrent_replay_of_one_delivered_appraisal_cannot_teach_twice(record,
         assert sorted([first.result(timeout=10)["read"], second.result(timeout=10)["read"]]) == [False, True]
     topic = record.thing("topic:anemone")
     assert topic.contacts == 1 and len(topic.contact_influences) == 1
+
+
+def test_contact_credit_shrinking_does_not_count_as_learning_progress(record):
+    from core.conation.what_she_wants import Thing, _teach
+
+    thing = Thing(TIDE, reachable=True)
+    for credit in (0.8, 0.4, 0.2, 0.1, 0.05, 0.025):
+        _teach(record, [thing], 0.5, 0.8, {TIDE: credit})
+    trace = _conation(record).epistemic._traces[TIDE]
+    assert trace.errors == [0.8] * 6
+    assert trace.learning_progress() == 0.0
+
+
+def test_interest_learning_progress_is_read_from_the_same_observations_after_restart(record, tmp_path):
+    from core.conation.origins import ValueOrigin
+
+    for _ in range(12):
+        record.met([TIDE], 0.7, reachable=[TIDE], labels=LABELS)
+    record.wants()
+    before = _conation(record)._states[TIDE].readings[ValueOrigin.EPISTEMIC].detail["learning_progress"]
+    assert before > 0
+    reopened = WhatSheWants(tmp_path / "wants.json", engine=ConationEngine())
+    reopened.wants()
+    after = _conation(reopened)._states[TIDE].readings[ValueOrigin.EPISTEMIC].detail["learning_progress"]
+    assert after == before

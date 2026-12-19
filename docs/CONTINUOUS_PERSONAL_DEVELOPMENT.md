@@ -176,3 +176,13 @@ references. This supplies isolated implementation evidence for CPD05–CPD07,
 CPD24 and CPD29. It remains a bounded sample of the valuation's history.
 Signed operation and longitudinal causal qualification of these additions
 remain open.
+
+The [epistemic valuation](../core/conation/epistemic.py) measures reductions
+in prediction error independently of the credit allocated to an individual
+interest. The interest record retains the last 64 observed contact residuals
+for each reachable subject. The same observations therefore inform appraisal
+after reopening. Shrinking attribution weights alone cannot manufacture
+learning progress. The contact controls exercise both properties. This
+measures progress in predicting the payoff of the observed contacts.
+Competence acquisition on unfamiliar tasks still requires its own checked
+outcomes.

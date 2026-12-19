@@ -212,6 +212,7 @@ class ConationEngine:
         epistemic_affordance: float = 0.0,
         arousal_potential: float | None = None,
         competence_goal: str | None = None,
+        observed_errors: Sequence[float] | None = None,
         prior_variance: Sequence[float] | None = None,
         posterior_variance: Sequence[float] | None = None,
         prior_belief: Sequence[float] | None = None,
@@ -272,6 +273,7 @@ class ConationEngine:
                 epistemic_affordance=affordance,
                 state_vector=state_vector,
                 competence_goal=competence_goal,
+                observed_errors=observed_errors,
                 prior_variance=prior_variance,
                 posterior_variance=posterior_variance,
                 prior_belief=prior_belief,
@@ -563,6 +565,7 @@ class ConationEngine:
         succeeded: bool = True,
         completeness: float = 0.0,
         prediction_error: float | None = None,
+        epistemic_error: float | None = None,
         person: str | None = None,
         observed_amusement: float | None = None,
         extrinsic_payoff: float = 0.0,
@@ -606,8 +609,10 @@ class ConationEngine:
         self.dynamics.observe_attempt(key, wanting=predicted_wanting, succeeded=succeeded)
         if completeness > 0.0:
             self.dynamics.consummate(key, completeness)
+        observed_error = prediction_error if epistemic_error is None else epistemic_error
+        if observed_error is not None:
+            self.epistemic.observe_error(key, observed_error)
         if prediction_error is not None:
-            self.epistemic.observe_error(key, prediction_error)
             self.dynamics.register_motive(
                 predicted_wanting, prediction_error=prediction_error
             )

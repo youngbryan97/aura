@@ -295,6 +295,7 @@ class EpistemicValuation:
         arousal_potential: float | None = None,
         instrumental: bool = False,
         irreducible_override: float | None = None,
+        observed_errors: Sequence[float] | None = None,
         effort: float = 0.0,
     ) -> OriginReading:
         """Curiosity about one target.
@@ -357,7 +358,14 @@ class EpistemicValuation:
             terms["information_gain"] = saturate(gain_nats)
             sources.append(f"expected gain {gain_nats:.3f} nats")
 
-        trace = self._traces.get(key)
+        if observed_errors is None:
+            trace = self._traces.get(key)
+        else:
+            # A durable observation owner can supply its retained window.
+            # Missing historical samples remain missing after a restart.
+            errors = list(observed_errors[-UncertaintyTrace.MAX_HISTORY:])
+            trace = (UncertaintyTrace(key, errors=errors, exposures=len(errors))
+                     if all(type(value) in (int, float) and 0 <= value <= 1 for value in errors) else None)
         progress = trace.learning_progress() if trace is not None else None
         if progress is None:
             progress, progress_evidence = self.competence_progress(competence_goal)
