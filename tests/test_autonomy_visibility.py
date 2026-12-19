@@ -503,6 +503,7 @@ async def test_proactive_presence_prefers_visible_primary(monkeypatch):
                 "ok": True,
                 "action": "released",
                 "target": "primary",
+                "output_receipt_id": "actual-delivery",
             }
         ),
         _last_thought_time=0.0,

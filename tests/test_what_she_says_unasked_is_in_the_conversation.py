@@ -200,6 +200,67 @@ async def test_scoped_followup_keeps_its_exchange_before_publishing_and_survives
 
 
 @pytest.mark.asyncio
+async def test_spontaneous_conversation_uses_the_desktop_receipt_on_the_next_turn(store, monkeypatch):
+    import time
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from core.conversation import sitting
+    from core.orchestrator.mixins.autonomy import AutonomyMixin
+    from core.utils.output_gate import AutonomousOutputGate
+    from interface.routes.chat_what_is_asked import _beside
+
+    row = _exchange("last-reply", "How is the kiln trial going?", "The first pass is done.")
+    desk = sitting.DeskConversation(row["session_id"], row["principal_id"], row["id"], time.time())
+    store.record_exchange(row["user"], row["aura"], cid=desk.exchange_id, session_id=desk.session_id,
+                          principal_id=desk.principal, principal_surface="owner")
+    events = []
+    gate = AutonomousOutputGate(SimpleNamespace(reply_queue=asyncio.Queue(), conversation_history=[]))
+    monkeypatch.setattr(gate, "_emit_output_receipt", AsyncMock(return_value="receipt"))
+    monkeypatch.setattr(said_unasked, "foreground_activity_reason", lambda: "")
+    monkeypatch.setattr("core.event_bus.get_event_bus", lambda: SimpleNamespace(
+        publish_threadsafe=lambda topic, event: events.append(event) if topic == "aura_message" else None,
+    ))
+    monkeypatch.setattr("core.agency_bus.AgencyBus.get", lambda: SimpleNamespace(submit=lambda _payload: True))
+    monkeypatch.setattr("core.will.get_will", lambda: SimpleNamespace(
+        decide=lambda **_kwargs: SimpleNamespace(is_approved=lambda: True),
+    ))
+    monkeypatch.setattr("core.constitution.get_constitutional_core", lambda _orch: SimpleNamespace(
+        approve_expression=AsyncMock(return_value=(True, "", None)),
+    ))
+
+    async def release(words, *, source, urgency, metadata):
+        receipt = await gate._send_to_primary(words, source, metadata)
+        return {"action": "released", "target": "primary", "output_receipt_id": receipt}
+
+    monkeypatch.setattr("core.consciousness.executive_authority.get_executive_authority", lambda _orch: SimpleNamespace(
+        release_expression=release,
+    ))
+
+    words = "The test piece started rattling when it cooled."
+    metadata = {"keep_in_transcript": True, "visible_presence": True}
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", None)
+    decision = await AutonomyMixin.emit_spontaneous_message(SimpleNamespace(), words, origin="presence", metadata=metadata)
+    assert decision["reason"] == "no_current_desk_exchange" and not events
+
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", desk)
+    decision = await AutonomyMixin.emit_spontaneous_message(SimpleNamespace(), words, origin="presence", metadata=metadata)
+    assert said_unasked.primary_remark_delivered(decision)
+    (event,) = events
+    assert event["message"] == words and event["metadata"]["transcript_exchange_id"] == desk.exchange_id
+    assert gate.orchestrator.reply_queue.empty()
+
+    surface = _CHAT_REQUEST_SURFACE.set("owner")
+    principal = _CHAT_REQUEST_PRINCIPAL.set(desk.principal)
+    try:
+        turns = await _beside("What did it sound like?", desk.session_id)
+    finally:
+        _CHAT_REQUEST_PRINCIPAL.reset(principal)
+        _CHAT_REQUEST_SURFACE.reset(surface)
+    assert turns[-1].role == "assistant" and turns[-1].said == f"{row['aura']}\n\n{words}"
+
+
+@pytest.mark.asyncio
 async def test_rendered_remark_keeps_original_owner_exchange_after_new_turn_and_restart(store):
     import time
     from dataclasses import replace

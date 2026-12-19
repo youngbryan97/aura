@@ -421,9 +421,12 @@ class AutonomyMixin:
                 try:
                     if message:
                         source = action.get("source") or "unspecified"
+                        modality = action.get("modality", "chat")
                         decision = await self.emit_spontaneous_message(
                             message, origin=f"agency_core.{source}",
-                            modality=action.get("modality", "chat"),
+                            modality=modality,
+                            **({"metadata": {"keep_in_transcript": True, "visible_presence": True}}
+                               if modality == "chat" else {}),
                         )
                 finally:
                     await agency.settle_expression(raw_action, decision)
@@ -984,6 +987,11 @@ class AutonomyMixin:
         metadata=None,
     ):
         """Eject a message to the user outside of the standard prompt-response loop."""
+        from contextlib import nullcontext
+
+        from core.conversation.said_unasked import new_remark_id
+        from core.conversation.sitting import bind_desk_conversation, current_desk_conversation, desk_context
+
         release_urgency = max(
             0.0,
             min(
@@ -996,6 +1004,18 @@ class AutonomyMixin:
             ),
         )
         extra_metadata = dict(metadata or {})
+        conversation = None
+        if extra_metadata.get("keep_in_transcript") is True and not extra_metadata.get("transcript_exchange_id"):
+            current = current_desk_conversation()
+            bound = desk_context()
+            conversation = bound.conversation if bound is not None else current
+            if conversation is None or conversation != current:
+                return {
+                    "ok": False, "action": "suppressed", "reason": "no_current_desk_exchange",
+                    "target": "discarded", "source": origin,
+                }
+            extra_metadata["transcript_exchange_id"] = conversation.exchange_id
+            extra_metadata["transcript_remark_id"] = new_remark_id()
         visible_presence = bool(
             extra_metadata.get("visible_presence")
             or extra_metadata.get("overt_presence")
@@ -1146,16 +1166,17 @@ class AutonomyMixin:
             try:
                 from core.consciousness.executive_authority import get_executive_authority
 
-                decision = await get_executive_authority(self).release_expression(
-                    message,
-                    source=origin,
-                    urgency=release_urgency,
-                    metadata={
-                        "voice": modality in ("voice", "both"),
-                        "trigger": "emit_spontaneous_message",
-                        **extra_metadata,
-                    },
-                )
+                with bind_desk_conversation(conversation) if conversation is not None else nullcontext():
+                    decision = await get_executive_authority(self).release_expression(
+                        message,
+                        source=origin,
+                        urgency=release_urgency,
+                        metadata={
+                            "voice": modality in ("voice", "both"),
+                            "trigger": "emit_spontaneous_message",
+                            **extra_metadata,
+                        },
+                    )
                 action = decision.get("action") if isinstance(decision, dict) else None
                 if action not in ("released", "suppressed", "deferred"):
                     raise RuntimeError("The executive returned no recognized expression decision")

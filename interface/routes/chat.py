@@ -3354,9 +3354,11 @@ async def _run_cognitive_engine_chat_turn(
     ]
     route_assessment_antecedent = next(
         (
-            str(exchange.get("aura") or "").strip()
+            words.strip()
             for exchange in reversed(recent_exchanges)
-            if isinstance(exchange, dict) and str(exchange.get("aura") or "").strip()
+            if isinstance(exchange, dict)
+            for words in (*reversed(exchange.get("said_after") or ()), exchange.get("aura"))
+            if isinstance(words, str) and words.strip()
         ),
         "",
     )

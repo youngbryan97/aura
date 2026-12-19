@@ -691,10 +691,13 @@ class ProactivePresence:
                         "visible_presence": True,
                         "overt_presence": True,
                         "initiative_activity": initiative_activity,
+                        "keep_in_transcript": True,
                         "trigger": "proactive_presence",
                     },
                 )
-                if isinstance(decision, dict) and decision.get("action") == "released" and decision.get("target") == "primary":
+                from core.conversation.said_unasked import primary_remark_delivered
+
+                if primary_remark_delivered(decision):
                     self._record_output_delivery(
                         visible_presence=True,
                         content=content,
@@ -729,7 +732,7 @@ class ProactivePresence:
                         decision.get("reason", decision.get("target", "secondary")),
                     )
                     return
-                if isinstance(decision, dict) and decision.get("action") != "released":
+                if isinstance(decision, dict) and (decision.get("action") != "released" or decision.get("target") == "primary"):
                     self._record_output_attempt()
                     logger.debug(
                         "[ProactivePresence] Visible route held: %s",

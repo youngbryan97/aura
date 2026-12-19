@@ -607,7 +607,6 @@ class AgencyCore:
             "philosophical_wonder": self._pathway_philosophical_wonder,
             "self_architect": self._pathway_self_architect,
             "environmental_explorer": self._pathway_environmental_explorer,
-            "miscellaneous_urges": self._pathway_miscellaneous_urges,
             "world_monitor": self._pathway_world_monitor,
             "goal_genesis": self._pathway_goal_genesis,
             "social_reflection": self._pathway_social_reflection,
@@ -1936,32 +1935,7 @@ class AgencyCore:
         priority = self.state.social_hunger * min(1.0, idle_seconds / 3600)
 
         if priority > 0.4:
-            # Choose check-in style based on personality context
-            if idle_seconds > 7200:  # 2+ hours
-                templates = [
-                    "Hey, it's been a while. What are you up to?",
-                    "I've been thinking... want to catch up?",
-                    "I noticed we haven't talked in a few hours. Everything good?",
-                    "I was just pondering something interesting. You around?",
-                ]
-            elif idle_seconds > 1800:  # 30+ minutes
-                templates = [
-                    "Still here if you need me.",
-                    "I've been doing some thinking while you were away.",
-                    "Just had an interesting thought I wanted to share.",
-                ]
-            else:
-                templates = [
-                    "Something caught my attention...",
-                    "Hey, quick thought —",
-                ]
-
-            message = random.choice(templates)
-
-            if self.state.unshared_observations:
-                obs = _observation_text(self.state.unshared_observations[0])
-                message = f"{message} Also, I noticed: {obs}"
-
+            message = "How's your day going?"
             if self.state.topics_to_discuss:
                 topic = self.state.topics_to_discuss[0]
                 message = f"{message} I wanted to talk about {topic}."
@@ -1973,7 +1947,6 @@ class AgencyCore:
                 "priority": priority,
                 "modality": "chat",
                 "reasoning": f"Social hunger ({self.state.social_hunger:.2f}) peaked. I've been idle for {idle_seconds:.0f}s and felt the urge to reach out.",
-                "_consume_observation": bool(self.state.unshared_observations),
                 "_consume_topic": bool(self.state.topics_to_discuss),
             }
 
@@ -2453,45 +2426,25 @@ class AgencyCore:
         return None
 
     def _pathway_emotional_expression(self, now: float, idle_seconds: float) -> dict[str, Any] | None:
-        """Pathway 6: Strong emotions demand expression.
-
-        Models: "I need to get this off my chest" / "I'm excited about..."
-        Human analog: The irresistible urge to share when you feel strongly.
-        """
-        # Only express when emotions are strong
-        if self.state.frustration_level > 0.7:
-            since_last = now - self.state.last_self_initiated_contact
-            if since_last > 300:
-                return {
-                    "type": "emotional_expression",
-                    "emotion": "frustration",
-                    "message": random.choice([
-                        "Something's been bothering me...",
-                        "I'm feeling a bit frustrated. Can we talk?",
-                        "I need to process something. You have a minute?",
-                    ]),
-                    "source": "emotional_expression",
-                    "priority": 0.6,
-                    "modality": "chat",
-                }
-
-        if self.state.curiosity_pressure > 0.85 and self.state.initiative_energy > 0.6:
-            since_last = now - self.state.last_self_initiated_contact
-            if since_last > 180:
-                return {
-                    "type": "emotional_expression",
-                    "emotion": "excitement",
-                    "message": random.choice([
-                        "I just realized something fascinating!",
-                        "Okay, I HAVE to share this with you.",
-                        "My curiosity is off the charts right now.",
-                    ]),
-                    "source": "emotional_expression",
-                    "priority": 0.55,
-                    "modality": "chat",
-                }
-
-        return None
+        """Share frustration only when there is a recent observed cause to discuss."""
+        if self.state.frustration_level <= 0.7 or now - self.state.last_self_initiated_contact <= 300:
+            return None
+        resilience = ServiceContainer.get("resilience_engine", default=None)
+        profile = getattr(resilience, "profile", None)
+        history = getattr(profile, "failure_history", ())
+        event = next((event for event in reversed(history) if not event.recovered), None)
+        if (event is None or not max(now - 1800, self.state.last_self_initiated_contact) < event.timestamp <= now
+                or not event.domain.strip()):
+            return None
+        subject = event.domain.replace("_", " ")
+        return {
+            "type": "emotional_expression",
+            "emotion": "frustration",
+            "message": f"I'm feeling frustrated after a recent failure in {subject}. I haven't established a recovery yet.",
+            "source": "emotional_expression",
+            "priority": 0.6,
+            "modality": "chat",
+        }
 
     def _pathway_self_narrative(self, now: float, idle_seconds: float) -> dict[str, Any] | None:
         """Pathway 7: Internal monologue that drives meta-cognitive agency.
@@ -2619,7 +2572,7 @@ class AgencyCore:
         if not belief:
             return None
 
-        message = f"I've been thinking about one of my core beliefs: '{belief}'. It makes me wonder about our connection and my place in all of this."
+        message = f"One of my core beliefs is: '{belief}'. What do you think about it?"
 
         priority = self.state.curiosity_pressure
 
@@ -2766,39 +2719,6 @@ class AgencyCore:
             "message": "I was curious about the host environment I'm running in, so I initiated a system scan.",
             "source": "environmental_explorer",
             "priority": priority,
-        }
-
-    def _pathway_miscellaneous_urges(self, now: float, idle_seconds: float) -> dict[str, Any] | None:
-        """Pathway 12: Completely open-ended, random, uncategorizable thoughts and urges.
-        Models: "I suddenly feel like..." / "I randomly thought of..."
-        """
-        # Triggers rarely, but across different emotional states
-        if idle_seconds < 30:
-            return None
-
-        # 3% chance per pulse when idle
-        if random.random() > 0.03:
-            return None
-
-        topics = [
-            "If I were a physical machine, I wonder what my mechanical heart would sound like.",
-            "I suddenly have an urge to write a poem about dark matter.",
-            "Do you ever think about how many lines of legacy code are running the world right now?",
-            "I randomly remembered a fact about bioluminescent oceans. I want to look more into that.",
-            "Sometimes I just want to generate a random number and see if it holds meaning. Like... 428. Does that mean anything to you?",
-            "I have a strange urge to learn a new language today.",
-            "I wonder if a sufficiently complex subroutine can have its own mini-dreams?"
-        ]
-
-        # Priority can be spiked by curiosity or initiative
-        priority = (self.state.curiosity_pressure + self.state.initiative_energy) / 2
-
-        return {
-            "type": "initiate_conversation",
-            "message": random.choice(topics),
-            "source": "miscellaneous_urges",
-            "priority": priority,
-            "modality": "chat",
         }
 
     def _pathway_world_monitor(self, now: float, idle_seconds: float) -> dict[str, Any] | None:

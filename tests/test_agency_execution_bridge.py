@@ -106,7 +106,10 @@ async def test_expression_keeps_its_exact_words_and_settles_the_delivery(approve
     await harness._pulse_agency_core()
 
     assert harness.emit_spontaneous_message.calls == [
-        (("I heard the door close.",), {"origin": "agency_core.sensory_reactivity", "modality": "chat"})
+        (("I heard the door close.",), {
+            "origin": "agency_core.sensory_reactivity", "modality": "chat",
+            "metadata": {"keep_in_transcript": True, "visible_presence": True},
+        })
     ]
     assert harness._agency_core.settle_expression.calls == [((proposal, receipt), {})]
 

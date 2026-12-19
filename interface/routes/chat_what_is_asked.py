@@ -70,19 +70,15 @@ def names_of(attachment_ids: Sequence[str]) -> list[str]:
 
 async def _beside(said: str, session_id: str) -> list[Any]:
     """What was said before this turn, as turns."""
+    from core.conversation.delivered_history import delivered_exchange_messages
     from core.understanding.examples import Turn
     from interface.routes import chat_memory_state
 
     recent = await chat_memory_state._recent_completed_conversation_exchanges(
         current_user_message=said, session_id=session_id, limit=BESIDE, allow_cross_session=False,
     )
-    turns: list[Turn] = []
-    for exchange in recent[-BESIDE:]:
-        for role, key in (("user", "user"), ("assistant", "aura")):
-            words = str(exchange.get(key) or "").strip()
-            if words:
-                turns.append(Turn(role, words))
-    return turns
+    return [Turn(message["role"], message["content"])
+            for message in delivered_exchange_messages(recent[-BESIDE:])]
 
 
 async def files_meant(

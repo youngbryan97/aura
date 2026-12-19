@@ -196,6 +196,26 @@ def test_agency_registers_one_dedicated_cognitive_loop_hook_slot():
     agency = AgencyCore(orchestrator=None)
 
     assert "cognitive_loop" in agency._pathway_registry
+
+
+def test_emotional_expression_requires_a_recent_unresolved_failure():
+    from core.soma.resilience_engine import FailureEvent
+
+    agency = AgencyCore.__new__(AgencyCore)
+    agency.state = SimpleNamespace(frustration_level=0.85, last_self_initiated_contact=600.0)
+    profile = SimpleNamespace(failure_history=[])
+    ServiceContainer.register_instance("resilience_engine", SimpleNamespace(profile=profile))
+    assert agency._pathway_emotional_expression(1000.0, 400.0) is None
+
+    event = FailureEvent(900.0, "tool_execution", 0.8, 0.5)
+    profile.failure_history.append(event)
+    proposal = agency._pathway_emotional_expression(1000.0, 400.0)
+    assert proposal is not None and "tool execution" in proposal["message"]
+    event.recovered = True
+    assert agency._pathway_emotional_expression(1000.0, 400.0) is None
+    event.recovered = False
+    agency.state.last_self_initiated_contact = 950.0
+    assert agency._pathway_emotional_expression(1300.0, 350.0) is None
     assert agency._pathway_cognitive_loop(0.0, 0.0) is None
 
 

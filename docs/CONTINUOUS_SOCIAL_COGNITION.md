@@ -150,3 +150,14 @@ distinguish a local screen capture from a jointly visible reference. A delayed
 capture cannot replace a newer view, and a scene change during composition
 invalidates a remark based on the earlier view. Neither transport acceptance
 nor a visible change establishes that a participant heard or understood it.
+
+Ordinary AgencyCore chat remarks and proactive presence now use the same
+authenticated exchange anchor as checked follow-ups. They require a retained
+occurrence before publication, and the native request reader includes those
+remarks in its preceding dialogue. With no current exchange, that delivery
+path remains closed. The arbitrary topic lottery has been removed. A
+frustration remark requires a recent unresolved failure from the resilience
+record. A social check-in can refer to a retained discussion topic; sensory
+remarks have their own freshness check. The
+[conversation regressions](../tests/test_what_she_says_unasked_is_in_the_conversation.py)
+exercise the route through persistence and subsequent semantic reading.
