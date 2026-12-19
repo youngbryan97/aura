@@ -35,8 +35,15 @@ class _FormalSubproblem:
 
 
 @dataclass(frozen=True, slots=True)
+class _ArithmeticFinding:
+    source: str
+    result: str
+    span: tuple[int, int] | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class _WrittenSubproblems:
-    arithmetic: tuple[tuple[str, str], ...] = ()
+    arithmetic: tuple[_ArithmeticFinding, ...] = ()
     formal: tuple[_FormalSubproblem, ...] = ()
 
 
@@ -69,10 +76,10 @@ def _marked_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _W
         if values is not None:
             left, right = values
             verdict = "holds" if left == right else "is false"
-            observations.append((match[0], f"The equality {notation.strip()} {verdict}. Its sides evaluate to {left} and {right}."))
+            observations.append(_ArithmeticFinding(match[0], f"The equality {notation.strip()} {verdict}. Its sides evaluate to {left} and {right}."))
         elif (term := complete_arithmetic_term(notation.strip() + " = ?")) is not None:
             expression, value = term
-            observations.append((match[0], f"{expression} = {value}."))
+            observations.append(_ArithmeticFinding(match[0], f"{expression} = {value}."))
         elif notation.strip():
             formal.append(_FormalSubproblem(match[0], notation, marked=True))
     return _WrittenSubproblems(tuple(observations), tuple(formal))
@@ -102,9 +109,10 @@ def _written_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _
     retained: list[tuple[int, int]] = []
     for clause in dict.fromkeys((*literal_sentence_segments(plain), *requested, *questions)):
         source = clause.strip().rstrip(" .!?")
-        start = request.find(source)
+        start = plain.find(source)
         end = start + len(source)
-        if (not source or start < 0 or request.find(source, start + 1) >= 0
+        if (not source or start < 0 or plain.find(source, start + 1) >= 0
+                or request[start:end] != source
                 or any(start < right and left < end for left, right in (*quoted, *retained))):
             continue
         term = complete_arithmetic_term(clause)
@@ -113,7 +121,7 @@ def _written_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _
             retained.append((start, end))
         elif term is not None:
             expression, value = term
-            observations.append((source, f"{expression} = {value}."))
+            observations.append(_ArithmeticFinding(source, f"{expression} = {value}.", (start, end)))
             retained.append((start, end))
         elif clause in requested or clause in questions:
             formal.append(_FormalSubproblem(source, clause))
@@ -304,7 +312,7 @@ async def record_computational_support(request: str) -> None:
                 written = await run_interactive_cpu(
                     _written_subproblems, request, quoted, timeout_s=time_for_supporting_read(2.0),
                 )
-                await _keep_written_subproblems(request, written, project_arithmetic=True)
+                await _keep_written_subproblems(request, written)
     except TimeoutError as exc:
         record_degradation("chat.computational_support", exc, severity="info", enforce_failure_policy=False)
 
@@ -351,15 +359,14 @@ def _inventory_support(plain: str) -> tuple[str, str, str, str, tuple[str, ...]]
 
 
 async def _keep_written_subproblems(
-    request: str, subproblems: _WrittenSubproblems, *, project_arithmetic: bool = False,
+    request: str, subproblems: _WrittenSubproblems,
 ) -> None:
-    for source, observed in subproblems.arithmetic:
-        start = request.index(source) if project_arithmetic else None
+    for finding in subproblems.arithmetic:
         record_supporting_reply_evidence(
-            request, producer="rational_arithmetic", source=source, observed=observed,
+            request, producer="rational_arithmetic", source=finding.source, observed=finding.result,
             scope="This calculation uses the numbers supplied in the question.",
-            evidence_roots=(sha256(f"{source}\n{observed}".encode()).hexdigest(),), completes_clause=True,
-            source_span=(start, start + len(source)) if start is not None else None,
+            evidence_roots=(sha256(f"{finding.source}\n{finding.result}".encode()).hexdigest(),), completes_clause=True,
+            source_span=finding.span,
         )
     for problem in subproblems.formal:
         try:

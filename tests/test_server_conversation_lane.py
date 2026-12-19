@@ -19465,6 +19465,7 @@ async def test_registered_specialist_runs_independently_of_prose_parsing(monkeyp
     ("Calculate 17 times 23. Why would you use that in practice?", ["17 * 23 = 391."]),
     ("Don't calculate 17 times 23. Explain the method.", []),
     ('The form says "Calculate 17 times 23". Explain the method.', []),
+    ('The form says "Calculate 17 times 23". Calculate 17 times 23. Explain the method.', ["17 * 23 = 391."]),
     ("If 17 times 23 comes up later, calculate what remains today.", []),
 ])
 def test_mixed_computations_keep_only_the_directed_arithmetic(message, expected):
@@ -19472,8 +19473,8 @@ def test_mixed_computations_keep_only_the_directed_arithmetic(message, expected)
 
     _, excluded = _marked_inputs(message)
     parts = _written_subproblems(message, excluded)
-    assert [result for _, result in parts.arithmetic] == expected
-    assert all(source in message for source, _ in parts.arithmetic)
+    assert [finding.result for finding in parts.arithmetic] == expected
+    assert all(finding.source in message for finding in parts.arithmetic)
 
 
 @pytest.mark.asyncio
@@ -19523,6 +19524,24 @@ async def test_checked_arithmetic_projects_the_original_span_of_a_coordinated_qu
         assert source_findings_for_delivery(question, result) == (result, False)
         assert source_findings_for_delivery(question + " Later.", explanation) == (explanation, False)
         assert source_findings_for_delivery(question, "") == ("", False)
+
+
+@pytest.mark.asyncio
+async def test_a_calculation_also_quoted_in_the_request_preserves_the_directive_span():
+    from core.conversation.supporting_evidence import checked_specialist_observations
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_supporting_evidence import record_computational_support
+
+    clause = "Calculate 37 times 23"
+    request = f'The newsletter says "{clause}". {clause}. What would that mean for inventory?'
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="quoted-and-directed", turn_id=turn.turn_id):
+        await record_computational_support(request)
+        finding, = checked_specialist_observations()
+        start = request.rindex(clause)
+        assert finding["source_span"] == [start, start + len(clause)]
+        assert finding["observation"] == "37 * 23 = 851."
 
 
 @pytest.mark.parametrize(("message", "range_text", "limit"), (
@@ -20088,10 +20107,8 @@ async def test_speculative_inventory_stays_conditional_alongside_practical_quest
         assert "pack" not in receipt["observation"].casefold()
         evidence = fenced_specialist_findings(message)
         projected = the_question_after_specialist_inputs(message, message, evidence)
-        assert projected.startswith("Suppose I have four ropes")
-        assert "can I be sure" not in projected
-        assert projected.endswith("How should we pack the leftovers?")
-        assert "conditional on the assumed inventory" in projected
+        assert projected == message
+        assert "conditional on the assumed inventory" in evidence
         assert the_question_after_specialist_inputs(message, projected, evidence) == projected
         assert the_question_after_specialist_inputs(message, message, "") == message
         repeated = f"{message} {message}"
