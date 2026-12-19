@@ -82,6 +82,37 @@ def test_what_she_says_in_the_bubble_is_kept_in_her_conversation(presence):
     assert len(routed["displayed"]) == 1
 
 
+@pytest.mark.parametrize("change", ["conversation", "screen", "quiet"])
+def test_queued_shared_remark_cannot_be_presented_after_its_context_changes(presence, monkeypatch, change):
+    from core.conversation import sitting
+    from core.perception import ambient_presence
+    from core.perception.observation_evidence import Observation, ObservationKind
+
+    host, routed = presence
+    now = time.time()
+    original = sitting.DeskConversation("first-session", "bryan", "first-turn", now)
+    current = [original]
+    monkeypatch.setattr(sitting, "current_desk_conversation", lambda: current[0])
+    host.set_mode(ambient_presence.PresenceMode.BUBBLE)
+    asyncio.run(host._consider_speaking(None))
+    receipt = host.state(surface="native-bubble")["utterance_id"]
+    assert receipt
+
+    if change == "conversation":
+        current[0] = sitting.DeskConversation("second-session", "bryan", "second-turn", now + 1)
+    elif change == "screen":
+        routed["seen"] = Observation(ObservationKind.SCREEN_TEXT, "Another document", source="Editor")
+    else:
+        monkeypatch.setattr(ambient_presence, "_proactivity_suppressed", lambda: True)
+
+    if change == "conversation":
+        assert not asyncio.run(host.acknowledge_utterance(receipt))
+    state = host.state(surface="native-bubble")
+    assert not state["has_utterance"] and state["utterance"] == state["utterance_id"] == ""
+    assert not asyncio.run(host.acknowledge_utterance(receipt))
+    assert "displayed" not in routed and "kept" not in routed
+
+
 def test_hiding_her_ends_the_company_kept_at_the_desk_and_her_window_does_not(presence):
     """Her window up, the person is still there and so is she; hidden, she observes nothing and says nothing."""
     from core.perception.ambient_presence import PresenceMode

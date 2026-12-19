@@ -410,6 +410,7 @@ class AmbientPresence(_CarriesTheBubble):
         self._pending_utterance: str = ""
         self._utterance_id = ""
         self._on_utterance_display: Callable[[str, str, float], Awaitable[None]] | None = None
+        self._utterance_can_present: Callable[[], bool] | None = None
         #: Lines the person asked for, waiting their turn. Bounded, because a
         #: loop that narrates faster than anyone reads must not grow forever;
         #: what falls off is the oldest, which is the part already overtaken.
@@ -464,6 +465,7 @@ class AmbientPresence(_CarriesTheBubble):
                 self._pending_utterance = ""
                 self._utterance_id = ""
                 self._on_utterance_display = None
+                self._utterance_can_present = None
                 self._pending_highlight = None
                 self._pending_bubble_move = None
         if resolved is PresenceMode.HIDDEN:
@@ -486,6 +488,7 @@ class AmbientPresence(_CarriesTheBubble):
     def offer_utterance(
         self, text: str, *, requested: bool = False,
         on_display: Callable[[str, str, float], Awaitable[None]] | None = None,
+        can_present: Callable[[], bool] | None = None,
     ) -> bool:
         """Queue something for the bubble, if she is allowed to speak.
 
@@ -527,6 +530,7 @@ class AmbientPresence(_CarriesTheBubble):
             self._pending_utterance = fitted
             self._utterance_id = new_remark_id()
             self._on_utterance_display = on_display
+            self._utterance_can_present = can_present
             self._utterance_at = time.time()
         return True
 
@@ -553,6 +557,7 @@ class AmbientPresence(_CarriesTheBubble):
         self._pending_utterance = self._narration.popleft()
         self._utterance_id = new_remark_id()
         self._on_utterance_display = None
+        self._utterance_can_present = None
         self._utterance_at = time.time()
 
     def narration_backlog(self) -> dict[str, int]:
@@ -579,10 +584,21 @@ class AmbientPresence(_CarriesTheBubble):
                 "capacity": self._narration.maxlen or 0,
             }
 
+    def _validated_utterance_id(self) -> str:
+        with self._lock:
+            receipt_id = self._utterance_id
+            can_present = self._utterance_can_present
+        if receipt_id and can_present is not None and not can_present():
+            self.clear_utterance(receipt_id)
+            return ""
+        return receipt_id
+
     async def acknowledge_utterance(self, receipt_id: str) -> bool:
         """Record an occurrence once when a surface actually presents its text."""
+        if not receipt_id or receipt_id != self._validated_utterance_id():
+            return False
         with self._lock:
-            if not receipt_id or receipt_id != self._utterance_id:
+            if receipt_id != self._utterance_id:
                 return False
             callback = self._on_utterance_display
             if callback is None:
@@ -605,6 +621,7 @@ class AmbientPresence(_CarriesTheBubble):
             self._pending_utterance = ""
             self._utterance_id = ""
             self._on_utterance_display = None
+            self._utterance_can_present = None
             self._promote_next_narration()
         return True
 
@@ -1176,6 +1193,7 @@ class AmbientPresence(_CarriesTheBubble):
             held = _keeping_company()
         if held is None:
             return  # nobody she is with, so nobody to say it to
+        self._validated_utterance_id()
         with self._lock:
             if self._pending_utterance:
                 return
@@ -1188,6 +1206,12 @@ class AmbientPresence(_CarriesTheBubble):
                 return
 
             def offer(thought: str, displayed: Callable[[float], None]) -> bool:
+                def can_present() -> bool:
+                    if not held.open or conversation != current_desk_conversation() or _proactivity_suppressed():
+                        return False
+                    current = self._current_screen_observation()
+                    return current is not None and (current.source, current.capture) == (seen.source, seen.capture)
+
                 async def on_display(text: str, receipt_id: str, at: float) -> None:
                     displayed(at)
                     with bind_desk_conversation(conversation):
@@ -1196,7 +1220,7 @@ class AmbientPresence(_CarriesTheBubble):
                 return (
                     conversation == current_desk_conversation()
                     and self._current_screen_observation() is seen
-                    and self.offer_utterance(thought, on_display=on_display)
+                    and self.offer_utterance(thought, on_display=on_display, can_present=can_present)
                 )
 
             with bind_desk_conversation(conversation):
@@ -1226,16 +1250,20 @@ class AmbientPresence(_CarriesTheBubble):
         native_bubble = normalized_surface == "native-bubble"
         highlight = self.take_highlight() if normalized_surface in DRAWING_SURFACES else None
         bubble_move = self.take_bubble_move() if native_bubble else None
+        validated_id = self._validated_utterance_id()
         with self._lock:
             self._promote_next_narration()
+            show_utterance = bool(self._pending_utterance) and (
+                self._utterance_can_present is None or self._utterance_id == validated_id
+            )
             return {
                 "highlight": highlight,
                 "bubble_move": bubble_move,
                 "schema": AMBIENT_SCHEMA,
                 "mode": self._mode.value,
-                "has_utterance": bool(self._pending_utterance),
-                "utterance": self._pending_utterance,
-                "utterance_id": self._utterance_id,
+                "has_utterance": show_utterance,
+                "utterance": self._pending_utterance if show_utterance else "",
+                "utterance_id": self._utterance_id if show_utterance else "",
                 # Bounded, because a turn whose completion never arrives — a
                 # crashed window, a dropped fetch — must not leave the bubble
                 # claiming she is still working forever.
@@ -1252,7 +1280,7 @@ class AmbientPresence(_CarriesTheBubble):
                 ),
                 "utterance_age_s": (
                     round(time.time() - self._utterance_at, 1)
-                    if self._pending_utterance
+                    if show_utterance
                     else None
                 ),
                 "bubble_position": list(self._bubble_position),

@@ -76,6 +76,9 @@ These are functional claims. Use the evidence stages in
   check that ongoing conversation inhibits visible autonomous delivery and that
   an away-held message does not obstruct an independently eligible update.
   A proactive note needs a confirmed desktop receipt to count as heard.
+  Shared-screen remarks are checked again when the bubble presents or
+  acknowledges them. A changed conversation, view or initiative permission
+  expires the pending remark before it can update shared history.
   The [delivery controls](../tests/test_runtime_settings_proactive_controls.py)
   verify that the desktop decision creates no duplicate private message.
 - The [other-agent estimator](../core/social/other_agent_model.py) separates
