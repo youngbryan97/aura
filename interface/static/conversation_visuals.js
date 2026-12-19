@@ -83,7 +83,7 @@
         if (rows.length === 1) {
             figure.append(element('p', 'conversation-metric-label', rows[0][0]), metrics);
         }
-        const details = sourceView(table, 'View data table');
+        const details = sourceView(table.closest('.msg-table-scroll') || table, 'View data table');
         details.before(figure);
         figure.append(details);
     }
