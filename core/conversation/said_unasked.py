@@ -59,6 +59,17 @@ def is_remark_id(value: str) -> bool:
     return len(value) == 32 and all(digit in "0123456789abcdef" for digit in value)
 
 
+def prepare_desk_remark(words: str) -> str:
+    """Finish the wording before either the transcript or the desktop receives it."""
+    from core.conversation.capability_denial import held_to_the_registry
+    from core.conversation.response_reliability import complete_truncated_tail, internal_leak_reasons
+
+    words = complete_truncated_tail(words.strip())
+    if not words or internal_leak_reasons(words):
+        return ""
+    return held_to_the_registry(words, served_by="the desk conversation", in_a_turn=False).strip()
+
+
 def primary_remark_delivered(decision: object) -> bool:
     """A background release and an attempted emission are both distinct from chat delivery."""
     if not isinstance(decision, Mapping):
@@ -95,5 +106,5 @@ async def she_said_unasked(words: str, *, origin: str, remark_id: str = "") -> b
             record_degradation("conversation", exc, severity="warning",
                                action="something she said unasked was shown but not kept in her conversation")
     if not kept:
-        logger.info("said unasked, and no conversation kept it (%d keeper(s)): %r", len(_KEEPERS) + len(_IDENTIFIED_KEEPERS), said[:80])
+        logger.debug("No conversation kept a %d-character remark from %d keeper(s)", len(said), len(legacy) + len(identified))
     return kept

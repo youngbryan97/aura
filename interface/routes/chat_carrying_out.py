@@ -792,12 +792,15 @@ def the_message(request: Request) -> str:
 
 async def _show_in_its_conversation(message: str, request: Request, *, completion_id: str = "") -> None:
     """Keep Work in its own record when the desktop conversation has another subject."""
-    from core.conversation.said_unasked import desk_remark_is_current, new_remark_id, she_said_unasked
+    from core.conversation.said_unasked import desk_remark_is_current, new_remark_id, prepare_desk_remark, she_said_unasked
     from core.conversation.sitting import bind_desk_conversation, current_desk_conversation
     from core.runtime.service_access import resolve_orchestrator
 
     conversation = current_desk_conversation()
     if request.removed_at:
+        return
+    message = prepare_desk_remark(message)
+    if not message:
         return
     anchor = request.chat_anchor if completion_id else None
     at_work = (conversation is not None and conversation.work_subject_id == request.id

@@ -161,6 +161,9 @@ record. A social check-in can refer to a retained discussion topic; sensory
 remarks have their own freshness check. The
 [conversation regressions](../tests/test_what_she_says_unasked_is_in_the_conversation.py)
 exercise the route through persistence and subsequent semantic reading.
+The desktop stream preserves the wording already saved with the remark.
+Integrity and capability checks run before it is saved, and the stream can
+still withhold it if a later check fails.
 The agency pathways now offer measured contact pressure, elapsed time,
 retained topics, current observations and unresolved failure evidence as
 structured readings. The winning reading is worded by the existing governed

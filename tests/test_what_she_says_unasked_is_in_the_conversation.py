@@ -159,6 +159,7 @@ async def test_scoped_followup_keeps_its_exchange_before_publishing_and_survives
 
     from core.conversation import sitting
     from core.utils.output_gate import AutonomousOutputGate
+    from interface import event_bridge
 
     row = _exchange("e1", "Why is the night sky dark?", "I haven't checked that yet.")
     desk = sitting.DeskConversation(row["session_id"], "owner-a", "e1", time.time(), user_message=row["user"])
@@ -170,12 +171,19 @@ async def test_scoped_followup_keeps_its_exchange_before_publishing_and_survives
     gate = AutonomousOutputGate(SimpleNamespace(reply_queue=asyncio.Queue(), conversation_history=[]))
     remark = said_unasked.new_remark_id()
     metadata = {"transcript_exchange_id": "e1", "transcript_remark_id": remark}
-    words = "Finite light travel time limits how far we can see."
+    finished = "Finite light travel time limits how far we can see."
+    words = f"{finished} And"
     events = []
 
     def publish(topic, event):
         assert topic == "aura_message"
-        assert store.get_session_history(desk.session_id)[-1]["cid"] == f"e1:after:{remark}"
+        retained = store.get_session_history(desk.session_id)[-1]
+        assert retained["cid"] == f"e1:after:{remark}"
+        assert retained["content"] == event["message"] == finished
+        event_bridge._complete_spoken_tail(event)
+        assert not event_bridge._suppress_internal_leak(event)
+        assert not event_bridge._take_out_false_denials(event)
+        assert event_bridge._shape_user_facing_ws_message(event)["message"] == finished
         events.append(event)
 
     async def receipt(*args, **kwargs):
@@ -185,9 +193,14 @@ async def test_scoped_followup_keeps_its_exchange_before_publishing_and_survives
         publish_threadsafe=lambda topic, event: publish(topic, event) if topic == "aura_message" else None,
     ))
     monkeypatch.setattr(gate, "_emit_output_receipt", receipt)
+    monkeypatch.setattr("core.brain.personality_engine.get_personality_engine", lambda: SimpleNamespace(
+        filter_response=lambda words, **kwargs: f"Altered: {words}",
+    ))
     assert await gate._send_to_primary(words, "her_own_time", metadata) is None
     assert not events
     with sitting.bind_desk_conversation(desk):
+        assert await gate._send_to_primary("ROUTER_ERROR: unknown (at all_failed)", "her_own_time", metadata) is None
+        assert not events
         assert await gate._send_to_primary(words, "her_own_time", metadata) == "receipt"
         chat_memory_state._conversation_log.clear()
         assert await gate._send_to_primary(words, "her_own_time", metadata) == "receipt"

@@ -723,12 +723,16 @@ class AutonomousOutputGate:
         from core.conversation.said_unasked import (
             desk_remark_is_current,
             is_remark_id,
+            prepare_desk_remark,
             she_said_unasked,
         )
         from core.event_bus import get_event_bus
 
         remark_id = metadata.get("transcript_remark_id")
         if not isinstance(remark_id, str) or not is_remark_id(remark_id) or not desk_remark_is_current(exchange_id):
+            return None
+        content = prepare_desk_remark(content)
+        if not content:
             return None
         if not await she_said_unasked(content, origin=origin, remark_id=remark_id):
             return None

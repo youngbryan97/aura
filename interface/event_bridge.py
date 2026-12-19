@@ -10,6 +10,7 @@ import logging
 import time
 from typing import Any
 
+from core.conversation.said_unasked import is_remark_id
 from core.runtime.errors import record_degradation
 from core.runtime.shutdown_coordinator import is_shutdown_requested
 
@@ -27,6 +28,14 @@ _EVENT_BRIDGE_RECOVERABLE_ERRORS = (
 
 #: Message types that land in the chat window as Aura speaking.
 _SPOKEN_WS_TYPES = frozenset({"aura_message", "chat_response"})
+
+
+def _is_retained_remark(ws_msg: dict[str, Any]) -> bool:
+    metadata = ws_msg.get("metadata")
+    if not isinstance(metadata, dict) or not metadata.get("transcript_exchange_id"):
+        return False
+    remark_id = metadata.get("transcript_remark_id")
+    return isinstance(remark_id, str) and is_remark_id(remark_id)
 
 
 def _suppress_internal_leak(ws_msg: dict[str, Any]) -> bool:
@@ -117,7 +126,7 @@ def _complete_spoken_tail(ws_msg: dict[str, Any]) -> None:
     passes through, so the repair belongs here rather than in each of them.
     """
     try:
-        if str(ws_msg.get("type", "")) not in _SPOKEN_WS_TYPES:
+        if str(ws_msg.get("type", "")) not in _SPOKEN_WS_TYPES or _is_retained_remark(ws_msg):
             return
         key = "message" if ws_msg.get("message") is not None else "content"
         body = str(ws_msg.get(key) or "")
@@ -156,6 +165,8 @@ def _take_out_false_denials(ws_msg: dict[str, Any]) -> bool:
     kept = held_to_the_registry(body, served_by="the event bridge", in_a_turn=False)
     if kept == body:
         return False
+    if _is_retained_remark(ws_msg):
+        return True
     ws_msg[key] = kept
     return not kept.strip()
 
@@ -210,6 +221,7 @@ def _shape_user_facing_ws_message(
         is_gui_proxy
         or not isinstance(ws_msg, dict)
         or str(ws_msg.get("type") or "") not in _SPOKEN_WS_TYPES
+        or _is_retained_remark(ws_msg)
     ):
         return ws_msg
     shaped = dict(ws_msg)
