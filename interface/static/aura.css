@@ -4947,12 +4947,17 @@ body.theme-light .msg code {
     color: inherit;
     opacity: 1;
 }
-.msg-table-scroll {
+:is(.msg-table-scroll, .msg-equation-scroll) {
     max-inline-size: 100%;
     overflow-x: auto;
     margin-block: 0.85em;
 }
-.msg-table-scroll:focus-visible {
+.msg-equation-scroll .katex-display {
+    inline-size: max-content;
+    min-inline-size: 100%;
+    margin: 0.2em 0;
+}
+:is(.msg-table-scroll, .msg-equation-scroll):focus-visible {
     outline: 1px solid var(--accent);
     outline-offset: 3px;
 }
@@ -4991,6 +4996,8 @@ body.theme-light .msg code {
     color: var(--text-dim);
     font-style: italic;
 }
+.msg blockquote p { margin: 0; }
+.msg blockquote p + p { margin-block-start: 0.6em; }
 .msg hr {
     border: none;
     height: 1px;
@@ -5201,8 +5208,12 @@ body.accent-amber .msg.aura { border-left-color: #fbbf24; }
     transition: all 0.2s;
     opacity: 0;
 }
-.code-block-wrap:hover .code-copy-btn {
+.code-block-wrap:hover .code-copy-btn,
+.code-copy-btn:focus-visible {
     opacity: 1;
+}
+@media (hover: none) {
+    .code-copy-btn { opacity: 1; }
 }
 .code-copy-btn:hover {
     background: rgba(138, 43, 226, 0.25);

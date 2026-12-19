@@ -7130,32 +7130,36 @@ function renderMessageMarkdown(t, isHtml = false) {
     h = h.replace(/^ {0,3}(#{1,6})(?:[ \t]|&nbsp;)+(.+?)(?:[ \t]+#+[ \t]*)?$/gm,
         (_, marks, title) => `<h${marks.length}>${title}</h${marks.length}>`);
 
-    // Blockquotes
-    h = h.replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>');
+    h = h.replace(/^(?: {0,3}&gt;(?:[ \t][^\n]*)?(?:\n|$))+/gm, quote => {
+        const quoted = quote.trimEnd().split('\n').map(line => line.replace(/^ {0,3}&gt;[ \t]?/, ''));
+        const text = quoted.join('\n').split(/\n{2,}/).filter(Boolean)
+            .map(paragraph => `<p>${formatMessageEmphasis(paragraph.replace(/\n/g, ' '))}</p>`)
+            .join('');
+        return text ? protectBlock(`<blockquote>${text}</blockquote>`) + (quote.endsWith('\n') ? '\n' : '') : quote;
+    });
 
     // Horizontal rules
     h = h.replace(/^---$/gm, '<hr>');
 
     // Tables (simple pipe-delimited)
-    h = h.replace(/((?:\|.+\|(?:\n|$))+)/gm, (tableBlock) => {
-        const rows = tableBlock.trim().split('\n').filter(r => r.trim());
+    h = h.replace(/^(?: {0,3}\|[^\n]+\|[ \t]*(?:\n|$))+/gm, (tableBlock) => {
+        const rows = tableBlock.split('\n').map(row => row.trim()).filter(Boolean);
         if (rows.length < 2) return tableBlock;
         const isSep = /^\|[\s\-:|]+\|$/.test(rows[1]);
         if (!isSep) return tableBlock;
         const headerCells = rows[0].split('|').slice(1, -1);
-        const thead = '<thead><tr>' + headerCells.map(c => `<th>${c.trim()}</th>`).join('') + '</tr></thead>';
+        const thead = '<thead><tr>' + headerCells.map(c => `<th scope="col">${formatMessageEmphasis(c.trim())}</th>`).join('') + '</tr></thead>';
         const tbody = rows.slice(2).map(row => {
             const cells = row.split('|').slice(1, -1);
-            return '<tr>' + cells.map(c => `<td>${c.trim()}</td>`).join('') + '</tr>';
+            return '<tr>' + cells.map(c => `<td>${formatMessageEmphasis(c.trim())}</td>`).join('') + '</tr>';
         }).join('');
-        return protectBlock(`<div class="msg-table-scroll" tabindex="0"><table>${thead}<tbody>${tbody}</tbody></table></div>`);
+        return protectBlock(`<div class="msg-table-scroll" tabindex="0" role="region" aria-label="Table data"><table>${thead}<tbody>${tbody}</tbody></table></div>`);
     });
 
     h = renderMessageLists(h);
 
     // Inline formatting (bold, italic, code, links)
-    h = h.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-    h = h.replace(/\*(.*?)\*/g, '<em>$1</em>');
+    h = formatMessageEmphasis(h);
     h = h.replace(/`(.*?)`/g, '<code>$1</code>');
     h = h.replace(/\[MAX_TOKENS_REACHED\]/g, '<button class="regenerate-btn" style="display:block;margin-top:10px" onclick="sendMessage(\'Please continue exactly where you left off.\')">Continue Generating</button>');
     const lines = [];
@@ -7176,6 +7180,11 @@ function renderMessageMarkdown(t, isHtml = false) {
     // A block such as a table can contain previously protected links or code.
     for (const [token, html] of blocks.reverse()) h = h.replace(token, () => html);
     return h;
+}
+
+function formatMessageEmphasis(text) {
+    return text.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*(.*?)\*/g, '<em>$1</em>');
 }
 
 function renderMessageLists(text) {
@@ -7213,6 +7222,13 @@ function renderMessageLists(text) {
                 }
             }
             list.push('</li>');
+            let next = index;
+            while (next < lines.length && !lines[next].trim()) next++;
+            const following = items[next];
+            if (following?.indent === first.indent &&
+                (kind === 'ul' ? following.number === null : following.number !== null && following.number >= expected)) {
+                index = next;
+            }
         }
         list.push(`</${kind}>`);
         return { html: list.join(''), end: index };
@@ -7269,8 +7285,10 @@ function typesetMath(h, protect, protectBlock = protect) {
     const tex = body => body.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
     const render = (source, body, displayMode) => {
         try {
-            const save = displayMode ? protectBlock : protect;
-            return save(katex.renderToString(tex(body), { displayMode, throwOnError: true, output: 'htmlAndMathml' }));
+            const math = katex.renderToString(tex(body), { displayMode, throwOnError: true, output: 'htmlAndMathml' });
+            return displayMode
+                ? protectBlock(`<div class="msg-equation-scroll" role="region" aria-label="Equation" tabindex="0">${math}</div>`)
+                : protect(math);
         } catch (_) {
             return source;
         }
@@ -7308,6 +7326,17 @@ function replyAsItForms(data) {
     }
     forming.querySelector('.reply-preview-text').innerHTML = renderMessageMarkdown(data.text, false);
     if (!state.userScrolledUp) messages.scrollTop = messages.scrollHeight;
+}
+
+function scrollChatReadingRegion(event) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const region = event.target;
+    if (!region.matches?.('.msg-equation-scroll, .msg-table-scroll')) return;
+    if (region.scrollWidth <= region.clientWidth) return;
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        region.scrollLeft += event.key === 'ArrowLeft' ? -40 : 40;
+        event.preventDefault();
+    }
 }
 
 async function appendMsg(role, text, isHtml = false, metadata = {}, beforeNode = null) {
@@ -7528,6 +7557,8 @@ function finishStreamMsg(confidence) {
         typingInd.classList.remove('show');
     }
 }
+
+document.addEventListener('keydown', scrollChatReadingRegion);
 
 function escHtml(s) {
     const d = document.createElement('div');

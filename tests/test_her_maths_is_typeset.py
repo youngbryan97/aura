@@ -53,7 +53,10 @@ def test_the_maths_she_writes_is_typeset() -> None:
     for name, html in out.items():
         assert 'class="katex' in html, name
         assert "$" not in html.replace("&#36;", ""), name
-    assert 'class="katex-display' in out["display"] and 'class="katex-display' in out["brackets"]
+    for name in ("display", "brackets"):
+        assert 'class="msg-equation-scroll" role="region" aria-label="Equation" tabindex="0"' in out[name]
+        assert 'class="katex-display' in out[name]
+    assert 'class="msg-equation-scroll"' not in out["inline"]
 
 
 def test_what_is_not_maths_stays_as_she_wrote_it() -> None:
@@ -95,3 +98,43 @@ def test_katex_loads_before_her_chat_renders_anything() -> None:
     katex_at = page.index('src="/static/vendor/katex/katex.min.js"')
     assert katex_at < page.index('src="/static/aura.js"')
     assert "defer" not in page[page.rindex("<script", 0, katex_at):katex_at]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+async def test_a_wide_equation_can_be_read_on_a_narrow_screen(engine: str) -> None:
+    playwright = pytest.importorskip("playwright.async_api")
+    source = (STATIC / "aura.js").read_text(encoding="utf-8")
+    renderer = source[source.index("function renderMessageMarkdown("):source.index("async function appendMsg(")]
+    escaping = source[source.index("function escHtml("):source.index("function formatEventTimestamp(")]
+    value = "$$x = " + "+".join(f"a_{{{i}}}" for i in range(30)) + "$$"
+
+    async with playwright.async_playwright() as app:
+        try:
+            browser = await getattr(app, engine).launch()
+        except playwright.Error as exc:
+            if "Executable doesn't exist" in str(exc):
+                pytest.skip(f"{engine} browser is unavailable")
+            raise
+        try:
+            page = await browser.new_page(viewport={"width": 390, "height": 620}, has_touch=True)
+            await page.route("**/*", lambda route: route.abort())
+            await page.set_content('<main id="messages" style="margin:16px;display:flex;flex-direction:column">'
+                                   '<div class="msg aura"><div class="msg-content"></div></div></main>')
+            await page.add_style_tag(path=STATIC / "vendor/katex/katex.min.css")
+            await page.add_style_tag(path=STATIC / "aura.css")
+            await page.add_script_tag(path=STATIC / "vendor/katex/katex.min.js")
+            await page.add_script_tag(content=escaping + renderer +
+                                      "\ndocument.addEventListener('keydown', scrollChatReadingRegion);")
+            await page.evaluate("text => document.querySelector('.msg-content').innerHTML = renderMessageMarkdown(text)",
+                                value)
+            equation = page.get_by_role("region", name="Equation")
+            assert await equation.evaluate("node => node.scrollWidth > node.clientWidth")
+            assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            await equation.focus()
+            await page.keyboard.press("ArrowRight")
+            assert await equation.evaluate("node => node.scrollLeft") > 0
+            await page.keyboard.press("ArrowLeft")
+            assert await equation.evaluate("node => node.scrollLeft") == 0
+        finally:
+            await browser.close()

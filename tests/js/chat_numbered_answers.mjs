@@ -10,7 +10,7 @@ const render = vm.runInNewContext(`${renderer}\nrenderMessageMarkdown`, {
 });
 
 const loose = render('1. Surface.\n\n2. Temperature.\n\n3. Energy.\n\nExamples follow.');
-assert.deepEqual([...loose.matchAll(/<ol start="(\d+)">/g)].map(match => +match[1]), [1, 2, 3]);
+assert.deepEqual([...loose.matchAll(/<ol start="(\d+)">/g)].map(match => +match[1]), [1]);
 assert.equal((loose.match(/<li>/g) || []).length, 3);
 assert.ok(loose.endsWith('Examples follow.'));
 
@@ -40,3 +40,14 @@ assert.ok(render('- <img onerror=alert(1)>').includes('&lt;img onerror=alert(1)&
 const table = render('| Source | Value |\n| --- | --- |\n| [Example](https://example.com) | `7` |');
 assert.ok(table.includes('class="msg-table-scroll"'));
 assert.ok(table.includes('<td><a class="msg-source-link"') && table.includes('<td><code>7</code></td>'));
+
+const sparse = render('- First item.\n\n- Second item.\n\nSeparate note.\n\n- Another list.');
+assert.equal(sparse, '<ul><li>First item.</li><li>Second item.</li></ul>Separate note.<ul><li>Another list.</li></ul>');
+const reset = render('1. First section.\n2. Last part.\n\n1. New list.');
+assert.equal((reset.match(/<ol start="1">/g) || []).length, 2);
+const quote = render('> This is a **single**\n> wrapped quote.\n>\n> A new paragraph.\nPlain text follows.');
+assert.equal(quote, '<blockquote><p>This is a <strong>single</strong> wrapped quote.</p><p>A new paragraph.</p></blockquote>Plain text follows.');
+const richTable = render('  | Measurement | Result |\n  | --- | --- |\n  | Time | **Faster** |');
+assert.ok(richTable.includes('<th scope="col">Measurement</th>'));
+assert.ok(richTable.includes('<td><strong>Faster</strong></td>'));
+assert.equal(render('A | B | C\n| --- | --- |\n| value | item |').includes('<table>'), false);
