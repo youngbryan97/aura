@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -14,6 +14,7 @@ from core.cognition.finite_trace_model import (
     ActionRejectionObservation,
     ContradictoryTraceRead,
     FiniteTraceSpec,
+    OutcomeInventoryObservation,
     StateObservation,
     TransitionObservation,
     learn_finite_trace,
@@ -33,6 +34,7 @@ class FiniteTraceAcquisitionSpec(BaseModel):
     stop_at_success: bool = False
     observation_budget: int = Field(default=32, ge=1, le=128)
     transition_budget: int = Field(default=256, ge=0, le=4096)
+    outcome_inventories: list[OutcomeInventoryObservation] = Field(default_factory=list, max_length=512)
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +52,15 @@ class TraceVisit:
             "transitions": [row.model_dump(mode="json") for row in self.transitions],
             "rejection": self.rejection.model_dump(mode="json") if self.rejection is not None else None,
         }
+
+
+@dataclass(frozen=True, slots=True)
+class ConditionalTraceProbe:
+    """Replay the observed prefix and stop before acting if a branch differs."""
+
+    path: tuple[TransitionObservation, ...]
+    action: str | None
+    read_controls: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +103,8 @@ def acquire_finite_trace(
     discover_controls: Callable[[tuple[str, ...]], TraceVisit] | None = None,
     history_depth: int | None = None,
     stop_at_success: bool = False,
+    outcome_inventories: list[OutcomeInventoryObservation] | None = None,
+    visit_conditional: Callable[[ConditionalTraceProbe], TraceVisit] | None = None,
 ) -> dict[str, Any]:
     """Follow evidenced routes to acquire a missing reading, then verify the model.
 
@@ -99,9 +112,14 @@ def acquire_finite_trace(
     must carry its actual before and after state. A rejected action must name
     the observed state and attempted action. When given a complete candidate
     inventory, the learner can reconstruct local choices from those trials.
+    A separately observed outcome inventory permits trials of varying results.
+    A conditional port must compare each replayed transition with the
+    requested prefix and return at the first unexpected successor.
     """
+    if stop_at_success and outcome_inventories:
+        raise ValueError("branching acquisition requires the full reachable model")
     spec = FiniteTraceSpec(start=start, states={}, observations=[], coverage="reachable",
-                           action_candidates=action_candidates)
+                           action_candidates=action_candidates, outcome_inventories=outcome_inventories or [])
     cost = 0
     count = 0
     inspected_controls: set[str] = set()
@@ -114,16 +132,21 @@ def acquire_finite_trace(
             reason = "verified"
             break
         gap = model.get("next_observation")
-        if gap is None or gap["kind"] in {"reconcile", "reconcile_actions"}:
+        if gap is None or gap["kind"] in {"reconcile", "reconcile_actions", "reconcile_outcomes"}:
             reason = "conflicting_or_unreachable_observations"
             break
         inspect_controls = gap["kind"] == "observe_actions"
+        conditional = bool(gap.get("conditional_route"))
         reader = discover_controls if inspect_controls else visit
-        if reader is None or inspect_controls and gap["state"] in inspected_controls:
+        if conditional and visit_conditional is None:
+            reason = "conditional_route_requires_guarded_visit"
+            break
+        if (reader is None and not conditional) or (inspect_controls and gap["state"] in inspected_controls):
             reason = "control_inventory_needed"
             break
-        route = tuple(edge["action"] for edge in gap["path"])
-        action = gap.get("action") if gap["kind"] in {"observe", "probe_action"} else None
+        expected_path = tuple(TransitionObservation.model_validate(edge) for edge in gap["path"])
+        route = tuple(edge.action for edge in expected_path)
+        action = gap.get("action") if gap["kind"] in {"observe", "probe_action", "observe_outcome"} else None
         steps = route + ((action,) if action is not None else ())
         if history_depth is not None and len(steps) > history_depth:
             reason = "history_depth"
@@ -132,19 +155,27 @@ def acquire_finite_trace(
             reason = "transition_budget"
             break
         count += 1
-        if inspect_controls:
-            inspected_controls.add(gap["state"])
         cost += len(steps)
         try:
-            reading = reader(steps)
+            if conditional:
+                assert visit_conditional is not None
+                reading = visit_conditional(ConditionalTraceProbe(expected_path, action, inspect_controls))
+            else:
+                assert reader is not None
+                reading = reader(steps)
         except TraceReadStopped as stop:
             reason, stopped_read = str(stop), stop.evidence
             break
         current = start
         rejection = reading.rejection
         traversed = len(reading.transitions)
+        stopped_at_branch = (
+            conditional and rejection is None and 0 < traversed <= len(route)
+            and reading.transitions[:-1] == expected_path[:traversed - 1]
+            and reading.transitions[-1].after != expected_path[traversed - 1].after
+        )
         if (traversed > len(steps)
-                or (rejection is None and traversed != len(steps))
+                or (rejection is None and traversed != len(steps) and not stopped_at_branch)
                 or (rejection is not None and (traversed == len(steps) or rejection.action != steps[traversed]))
                 or any(trial.action != expected for trial, expected in zip(reading.transitions, steps, strict=False))):
             reason = "incomplete_visit"
@@ -158,8 +189,12 @@ def acquire_finite_trace(
                 or (rejection is not None and rejection.state != current)):
             reason = "disconnected_visit"
             break
-        expected_path = tuple(TransitionObservation.model_validate(edge) for edge in gap["path"])
         changed_path = reading.transitions[:len(route)] != expected_path
+        if conditional and changed_path and not stopped_at_branch:
+            reason, stopped_read = "unguarded_conditional_visit", reading.evidence()
+            break
+        if inspect_controls and not changed_path:
+            inspected_controls.add(gap["state"])
         previous = spec.states.get(reading.state)
         merged = _merge_state_readings(previous, reading.reading)
         if merged is None:
@@ -181,9 +216,13 @@ def acquire_finite_trace(
         spec = FiniteTraceSpec(
             start=start, states={**spec.states, reading.state: merged},
             action_candidates=spec.action_candidates, unavailable_actions=unavailable, action_hints=hints,
+            outcome_inventories=spec.outcome_inventories,
             observations=[TransitionObservation(before=before, action=verb, after=after)
-                          for before, verb, after in evidence], coverage="reachable",
+                          for before, verb, after in evidence],
+            coverage="reachable",
         )
+        if stopped_at_branch:
+            continue
         if changed_path:
             reason = "changed_observed_path"
             break
@@ -226,7 +265,7 @@ def acquire_finite_trace(
         "observation_budget": observation_budget, "transition_budget": transition_budget,
         "trace": spec.model_dump(mode="json", exclude=omit), "model": model,
     }
-    if discover_controls is not None:
+    if discover_controls is not None or visit_conditional is not None:
         body["control_visits"] = len(inspected_controls)
     if reached is not None:
         body["replayed_success"] = reached
@@ -237,9 +276,31 @@ def acquire_finite_trace(
     return {**body, "receipt_sha256": canonical_request_hash(body)}
 
 
+def _simulator_outcomes(
+    states: dict[str, FiniteStateObservation], inventories: Iterable[OutcomeInventoryObservation],
+) -> dict[tuple[str, str], tuple[str, ...]]:
+    outcomes = {}
+    for inventory in inventories:
+        state, action = inventory.state, inventory.action
+        if state not in states or action not in states[state].transitions:
+            raise ValueError("the simulator outcome inventory must name a legal action")
+        members = tuple(inventory.successors)
+        if len(set(members)) != len(members) or set(members) - states.keys():
+            raise ValueError("the simulator outcome inventory needs distinct declared successors")
+        if states[state].transitions[action] not in members:
+            raise ValueError("the ordinary simulator successor must still be possible")
+        if (state, action) in outcomes:
+            raise ValueError("the simulator needs one outcome inventory per action")
+        outcomes[state, action] = members
+    return outcomes
+
+
 def explore_finite_snapshot(spec: FiniteTraceAcquisitionSpec) -> dict[str, Any]:
     """Expose a static simulator through observations rather than its transition table."""
     states = spec.world.checked()
+    outcomes = _simulator_outcomes(states, spec.outcome_inventories)
+    if outcomes and spec.history_depth is not None:
+        raise ValueError("branching simulation requires identified states")
     if spec.separate_control_reads and (spec.reveal_action_inventories or spec.history_depth is None):
         raise ValueError("separate control reads require hidden inventories and a declared public history limit")
     if spec.stop_at_success and spec.history_depth is None:
@@ -255,27 +316,52 @@ def explore_finite_snapshot(spec: FiniteTraceAcquisitionSpec) -> dict[str, Any]:
         action for state in states.values() for action in state.transitions
     })
 
-    def visit(steps: tuple[str, ...]) -> TraceVisit:
+    cursors: dict[tuple[str, str], int] = {}
+
+    def visit(
+        steps: tuple[str, ...], *, expected_path: tuple[TransitionObservation, ...] = (),
+    ) -> TraceVisit:
         state = spec.world.start
         transitions = []
         rejection = None
-        for action in steps:
+        for index, action in enumerate(steps):
             following = states[state].transitions.get(action)
             if following is None:
                 rejection = ActionRejectionObservation(state=state, action=action)
                 break
-            transitions.append(TransitionObservation(before=state, action=action, after=following))
+            key = state, action
+            if (possible := outcomes.get(key)) is not None:
+                cursor = cursors.get(key, 0)
+                following = possible[cursor]
+                cursors[key] = (cursor + 1) % len(possible)
+            transition = TransitionObservation(before=state, action=action, after=following)
+            transitions.append(transition)
             state = following
+            if index < len(expected_path) and transition != expected_path[index]:
+                break
         row = states[state]
         reading = StateObservation(observation=row.observation, owner=row.owner, terminal=row.terminal,
                                    legal_actions=sorted(row.transitions) if spec.reveal_action_inventories else None)
         return TraceVisit(state, reading, tuple(transitions), rejection)
 
-    result = acquire_finite_trace(spec.world.start, visit, observation_budget=spec.observation_budget,
-                                  transition_budget=spec.transition_budget, action_candidates=actions)
+    def visit_conditional(probe: ConditionalTraceProbe) -> TraceVisit:
+        steps = tuple(edge.action for edge in probe.path)
+        if probe.action is not None:
+            steps += (probe.action,)
+        return visit(steps, expected_path=probe.path)
+
+    result = acquire_finite_trace(
+        spec.world.start, visit, observation_budget=spec.observation_budget, transition_budget=spec.transition_budget,
+        action_candidates=actions, outcome_inventories=spec.outcome_inventories,
+        visit_conditional=visit_conditional if outcomes else None,
+    )
     body = {key: value for key, value in result.items() if key != "receipt_sha256"}
-    body.update(observation_source="supplied_simulator_snapshot",
-                snapshot_sha256=canonical_request_hash(spec.world.model_dump(mode="json")))
+    snapshot = spec.world.model_dump(mode="json")
+    if outcomes:
+        snapshot = {"world": snapshot, "outcome_inventories": [
+            inventory.model_dump(mode="json") for inventory in spec.outcome_inventories
+        ]}
+    body.update(observation_source="supplied_simulator_snapshot", snapshot_sha256=canonical_request_hash(snapshot))
     return {**body, "receipt_sha256": canonical_request_hash(body)}
 
 

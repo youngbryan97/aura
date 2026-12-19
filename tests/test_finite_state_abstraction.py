@@ -2466,3 +2466,120 @@ async def test_native_strategy_repair_retains_safe_preferences_and_checks_advers
     raw = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite strategy repair", "inputs": spec.model_dump(mode="json")})
     answer = await work_out_native_problem(raw, within_s=5)
     assert answer is not None and answer.complete and answer.receipt["worker_evidence"] == proof
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("budget", "guard", "reason"), [
+    (1, "normal", "transition_budget"),
+    (20, "absent", "conditional_route_requires_guarded_visit"),
+    (20, "normal", "verified"),
+    (20, "overrun", "unguarded_conditional_visit"),
+    (20, "unexpected", "conflicting_or_unreachable_observations"),
+])
+async def test_acquiring_branching_traces_checks_each_outcome_and_guards_replayed_routes(budget, guard, reason):
+    from core.cognition.finite_trace_acquisition import TraceVisit, acquire_finite_trace
+    from core.cognition.finite_trace_model import OutcomeInventoryObservation, StateObservation, TransitionObservation
+    from core.cognition.native_problem import work_out_native_problem
+
+    readings = {
+        "ready": StateObservation(observation="connection open", legal_actions=["send"]),
+        "delayed": StateObservation(observation="reply pending", legal_actions=["poll"]),
+        "arrived": StateObservation(observation="reply arrived", terminal=1),
+        "closed": StateObservation(observation="connection closed", terminal=-1),
+        "offline": StateObservation(observation="transport offline", terminal=-1),
+    }
+
+    def edge(before, action, after):
+        return TransitionObservation(before=before, action=action, after=after)
+
+    samples = iter(("delayed", "offline" if guard == "unexpected" else "closed"))
+    ordinary = []
+    guarded = []
+
+    def visit(steps):
+        ordinary.append(steps)
+        if not steps:
+            return TraceVisit("ready", readings["ready"])
+        assert steps == ("send",)
+        successor = next(samples)
+        return TraceVisit(successor, readings[successor], (edge("ready", "send", successor),))
+
+    def visit_conditionally(probe):
+        assert probe.path == (edge("ready", "send", "delayed"),)
+        assert probe.action == "poll" and not probe.read_controls
+        if not guarded:
+            guarded.append(("send",))
+            changed_branch = edge("ready", "send", "closed")
+            if guard == "overrun":
+                return TraceVisit("arrived", readings["arrived"], (changed_branch, edge("closed", "poll", "arrived")))
+            return TraceVisit("closed", readings["closed"], (changed_branch,))
+        guarded.append(("send", "poll"))
+        return TraceVisit("arrived", readings["arrived"], (*probe.path, edge("delayed", "poll", "arrived")))
+
+    result = acquire_finite_trace(
+        "ready", visit, observation_budget=8, transition_budget=budget,
+        outcome_inventories=[OutcomeInventoryObservation(
+            state="ready", action="send", successors=["closed", "delayed"],
+        )],
+        visit_conditional=visit_conditionally if guard != "absent" else None,
+    )
+    assert result["termination"] == reason
+    assert result["transitions_requested"] <= budget
+    assert all(len(steps) <= 1 for steps in ordinary)
+    if reason == "verified":
+        assert guarded == [("send",), ("send", "poll")]
+        assert result["transitions_requested"] == 6
+        branch, = result["model"]["environment_choices"]
+        assert branch["successors"] == ["closed", "delayed"]
+        assert result["model"]["world"]["states"][branch["resolver"]]["owner"] == "against"
+    else:
+        assert result["model"]["status"] == "unresolved" and "world" not in result["model"]
+        if reason == "transition_budget":
+            assert result["next_observation"]["unobserved_successors"] == ["closed"]
+        if guard in {"absent", "overrun"}:
+            assert result["next_observation"]["conditional_route"]
+            assert {row["after"] for row in result["trace"]["observations"]} == {"closed", "delayed"}
+        if guard == "unexpected":
+            assert result["model"]["conflicting_outcome_inventories"][0]["observed"] == ["delayed", "offline"]
+
+    replay = await work_out_native_problem(json.dumps({
+        "schema": "aura.native_problem.v1", "backend": "finite trace model", "inputs": result["trace"],
+    }), within_s=8)
+    assert replay is not None and replay.complete is (reason == "verified")
+    assert replay.receipt["worker_evidence"] == json.loads(json.dumps(result["model"]))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reveal_actions", [True, False])
+async def test_the_native_acquisition_entry_reaches_declared_branches(reveal_actions):
+    from core.cognition.native_problem import work_out_native_problem
+
+    world = {
+        "start": "entry",
+        "states": {
+            "entry": {"observation": "material admitted", "transitions": {"advance": "held"}},
+            "held": {"observation": "material waiting", "transitions": {"release": "complete"}},
+            "complete": {"observation": "material released", "terminal": 1, "transitions": {}},
+            "rejected": {"observation": "material rejected", "terminal": -1, "transitions": {}},
+        },
+    }
+    request = {
+        "schema": "aura.native_problem.v1", "backend": "finite trace acquisition",
+        "inputs": {
+            "world": world, "reveal_action_inventories": reveal_actions,
+            "outcome_inventories": [{"state": "entry", "action": "advance", "successors": ["held", "rejected"]}],
+            "observation_budget": 12, "transition_budget": 24,
+        },
+    }
+    answer = await work_out_native_problem(json.dumps(request), within_s=8)
+    assert answer is not None and answer.complete
+    evidence = answer.receipt["worker_evidence"]
+    assert evidence["status"] == "proved"
+    assert evidence["observation_source"] == "supplied_simulator_snapshot"
+    result, = evidence["model"]["environment_choices"]
+    assert result["successors"] == ["held", "rejected"]
+    assert evidence["model"]["world"]["states"]["held"]["transitions"] == {"release": "complete"}
+    request["inputs"]["transition_budget"] = 1
+    open_answer = await work_out_native_problem(json.dumps(request), within_s=8)
+    assert open_answer is not None and not open_answer.complete
+    assert open_answer.receipt["worker_evidence"]["termination"] == "transition_budget"

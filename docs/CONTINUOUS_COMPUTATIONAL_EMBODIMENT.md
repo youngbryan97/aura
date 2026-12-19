@@ -228,6 +228,14 @@ requires independent repeated readings of each outcome and holds the model
 open after a single contrary capture. Discovery of complete inventories in
 unfamiliar physical environments still needs evidence.
 
+The [bounded acquisition tests](../tests/test_finite_state_abstraction.py)
+also exercise reset trials with variable outcomes and declared successor
+inventories. A guarded replay stops before issuing another action if a
+transition took a different branch. A missing outcome leaves an
+observation gap when the budget ends. The acquired trace goes through the
+ordinary verifier. These trials use supplied simulators with identifiable
+states.
+
 The [window grounding checks](../tests/test_grounded_finite_trace.py) also
 measure the position of an accessible control relative to another visible
 control in the same capture. Translating both controls preserves the measured
