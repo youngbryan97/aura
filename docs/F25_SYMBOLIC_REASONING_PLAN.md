@@ -4698,3 +4698,10 @@ name. Reported speech, conflicting names, URL aliases, and unattributed
 excerpts now leave the dependent question unresolved. This check covers
 direct statements. Paraphrases, ambiguous or partial names, and whether a
 page's assertion is true remain outside its scope.
+
+Numeric settings in desktop apps now use an observed label or prior
+outcomes for the same application and setting. Embedding similarity
+between labels or between earlier settings cannot choose a numeric edit.
+A request that supplies neither a matching label nor applicable history
+leaves the setting unresolved. The action still requires the existing
+desktop focus and read-back checks. [Setting controls](../core/skills/screen_pursuit_a_setting.py)

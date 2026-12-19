@@ -121,6 +121,8 @@ class Asked:
     prior_outcomes: Mapping[str, tuple[int, int]] = field(default_factory=dict, repr=False, compare=False)
     #: What each option came to in the other situations of this kind, each counted by how nearly its key means this one.
     outcomes_nearby: Mapping[str, tuple[float, float]] = field(default_factory=dict, repr=False, compare=False)
+    #: Reuse observed outcomes only for the same situation when selecting an effect target.
+    same_situation_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -407,7 +409,7 @@ def _outcomes_nearby(asked: Asked, kept: Mapping[str, Any]) -> Mapping[str, tupl
     it is not lost for the wording. LIVE 5 December 2026 she had pressed "Play Chess" 27 times for "Play a game against
     the other player" and 26 times it led on; asked "Please start a fresh game of chess in En Croissant against
     Stockfish", worded a little differently from the time before, she had no memory of it and pressed "Puzzles"."""
-    if not asked.key:
+    if not asked.key or asked.same_situation_only:
         return MappingProxyType({})
     situations = (kept.get(asked.kind) or {}).get("situations") or {}
     offered = set(asked.options)

@@ -263,14 +263,26 @@ def test_which_control_sets_a_setting_is_asked_of_her_whole_mind_and_her_memory_
 
     key = "A Board App|the other player's strength"
     remember(mind.KEPT, {setting.WHICH_CONTROL: {"situations": {key: {"Depth": [2, 2], "Unknown ELO": [0, 3]}}}})
-    monkeypatch.setattr(setting, "_scores_of", lambda name, labels: [0.9 if lab == "Unknown ELO" else 0.1
-                                                                     for lab in labels])
-    # The last game's window: what the words would take is not the control that sets it.
     assert asyncio.run(setting._the_label_for("A Board App", "the other player's strength",
                                               ["Unknown ELO", "Moves"])) is None
     # The form for a new game: the control that set it before.
     assert asyncio.run(setting._the_label_for("A Board App", "the other player's strength",
                                               ["Depth", "Unknown ELO", "Number of threads"])) == 0
+
+
+def test_a_setting_needs_its_observed_label_or_outcomes_for_this_application(monkeypatch):
+    import core.skills.screen_pursuit_a_setting as setting
+    from core.runtime.what_she_learned import remember
+
+    remember(mind.KEPT, {setting.WHICH_CONTROL: {"situations": {"Recorder|input volume": {"Level": [8, 8]}}}})
+
+    def forbidden(*_args):
+        pytest.fail("Embedding similarity cannot pick a setting to change.")
+
+    monkeypatch.setattr(mind, "_key_vectors", forbidden)
+    assert asyncio.run(setting._the_label_for("Mixer", "input volume", ["Level", "Output volume"])) is None
+    assert asyncio.run(setting._the_label_for("Mixer", "input volume", ["Level", "Input Volume"])) == 1
+    assert asyncio.run(setting._the_label_for("Mixer", "input volume", ["INPUT VOLUME", "Input Volume"])) is None
 
 
 def test_a_setting_comes_out_well_only_where_it_stood_on_the_screen_what_was_asked_began_from(monkeypatch) -> None:
@@ -349,14 +361,18 @@ def test_the_ways_on_to_what_began_all_led_on() -> None:
     assert here == {"Play": [1, 1], "Start": [1, 1]}
 
 
-def test_one_faculty_answers_several_kinds_of_decision_each_its_own_way() -> None:
-    """Her sense of what the words mean answers which control sets a setting and which leads on, each its own way: a
-    registry by name alone kept only the last."""
-    import core.skills.screen_pursuit_a_setting as setting
-    import core.skills.screen_pursuit_a_way_on as way_on
+def test_one_faculty_answers_several_kinds_of_decision_each_its_own_way(faculties) -> None:
+    @mind.answers("test observer", kinds=("height",))
+    def reads_height(_asked):
+        return Answer("test observer", {"tall": 1.0})
 
-    assert "her sense of what the words mean" in mind.faculties_for(setting.WHICH_CONTROL)
-    assert "her sense of what the words mean" in mind.faculties_for(way_on.WAY_ON)
+    @mind.answers("test observer", kinds=("width",))
+    def reads_width(_asked):
+        return Answer("test observer", {"wide": 1.0})
+
+    for kind, expected in [("height", "tall"), ("width", "wide")]:
+        heard = asyncio.run(ask_her_mind(Asked(kind=kind, options=("tall", "wide"))))
+        assert heard.chosen == expected
 
 
 def test_malformed_measurements_do_not_count_as_support(faculties):

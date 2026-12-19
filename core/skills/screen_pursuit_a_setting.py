@@ -378,46 +378,28 @@ def numbers_beside_labels(reading: dict[str, Any]) -> dict[str, list[dict[str, A
 
 
 async def _the_label_for(target_app: str, name: str, labels: list[str]) -> int | None:
-    """Which label sets ``name``, as her whole mind reads it (core/cognition/a_decision_asked_of_her_mind.py): her
-    memory of which control set it here before, what she has found can be done, and what the words mean. Her model is
-    not one of them: which control to press is not its to say. What was heard is kept for what comes of it."""
+    """Choose a control from its observed label and outcomes for this application and setting."""
     from core.cognition.a_decision_asked_of_her_mind import Asked, ask_her_mind
 
     asked = Asked(kind=WHICH_CONTROL, options=tuple(labels), key=f"{target_app}|{name}",
                   situation={"application": target_app, "setting": name},
-                  given_up_after=SETTING_ATTEMPTS, within_s=SHOWS_IN_S * 20)
+                  given_up_after=SETTING_ATTEMPTS, within_s=SHOWS_IN_S * 20, same_situation_only=True)
     heard = await ask_her_mind(asked)
     _HEARD.set(heard)
     return labels.index(heard.chosen) if heard.chosen in labels else None
 
 
-def _scores_of(name: str, labels: list[str]) -> list[float] | None:
-    import numpy as np
-
-    from core.language.learned_matcher import embed_sentences
-
-    vectors = embed_sentences([name, *labels])
-    if len(vectors) != len(labels) + 1:
-        return None
-    matrix = np.asarray(vectors, dtype=np.float64)
-    matrix /= np.linalg.norm(matrix, axis=1, keepdims=True) + 1e-12
-    return [float(v) for v in matrix[1:] @ matrix[0]]
-
-
 def _register_her_faculties() -> None:
     from core.cognition.a_decision_asked_of_her_mind import Answer, answers
 
-    @answers("her sense of what the words mean", kinds=(WHICH_CONTROL,))
-    async def _by_meaning(asked: Any) -> Any:
-        """The label nearest in meaning to the setting, where one stands out."""
-        from .screen_pursuit_a_way_on import _stands_out
-
-        labels = list(asked.options)
-        scores = await asyncio.to_thread(_scores_of, str(asked.situation.get("setting") or ""), labels)
-        chosen = _stands_out(scores) if scores else None
-        if chosen is None:
+    @answers("the setting's observed label", kinds=(WHICH_CONTROL,))
+    def _by_label(asked: Any) -> Any:
+        name = " ".join(str(asked.situation.get("setting") or "").casefold().split())
+        matches = [label for label in asked.options if " ".join(label.casefold().split()) == name]
+        if not name or len(matches) != 1:
             return None
-        return Answer("her sense of what the words mean", {labels[chosen]: 1.0}, because="it stands out in meaning")
+        label, = matches
+        return Answer("the setting's observed label", {label: 1.0}, because="the control names the requested setting")
 
 
 _register_her_faculties()
