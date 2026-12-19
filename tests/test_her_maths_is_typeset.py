@@ -21,15 +21,12 @@ ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "interface" / "static"
 
 _HARNESS = r"""
-const fs = require('fs');
 const [root, casesJson] = process.argv.slice(1);
 global.katex = require(root + '/interface/static/vendor/katex/katex.min.js');
-global.escHtml = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const src = fs.readFileSync(root + '/interface/static/aura.js', 'utf8');
-const body = src.slice(src.indexOf('function renderMessageMarkdown('), src.indexOf('async function appendMsg'));
-const renderMessageMarkdown = new Function(body + '\nreturn renderMessageMarkdown;')();
+require(root + '/interface/static/chat_reading.js');
+const { render } = global.AuraChatReading;
 const out = {};
-for (const [name, text] of Object.entries(JSON.parse(casesJson))) out[name] = renderMessageMarkdown(text);
+for (const [name, text] of Object.entries(JSON.parse(casesJson))) out[name] = render(text);
 process.stdout.write(JSON.stringify(out));
 """
 
@@ -104,9 +101,6 @@ def test_katex_loads_before_her_chat_renders_anything() -> None:
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
 async def test_a_wide_equation_can_be_read_on_a_narrow_screen(engine: str) -> None:
     playwright = pytest.importorskip("playwright.async_api")
-    source = (STATIC / "aura.js").read_text(encoding="utf-8")
-    renderer = source[source.index("function renderMessageMarkdown("):source.index("async function appendMsg(")]
-    escaping = source[source.index("function escHtml("):source.index("function formatEventTimestamp(")]
     value = "$$x = " + "+".join(f"a_{{{i}}}" for i in range(30)) + "$$"
 
     async with playwright.async_playwright() as app:
@@ -123,11 +117,14 @@ async def test_a_wide_equation_can_be_read_on_a_narrow_screen(engine: str) -> No
                                    '<div class="msg aura"><div class="msg-content"></div></div></main>')
             await page.add_style_tag(path=STATIC / "vendor/katex/katex.min.css")
             await page.add_style_tag(path=STATIC / "aura.css")
+            await page.add_style_tag(path=STATIC / "chat_reading.css")
             await page.add_script_tag(path=STATIC / "vendor/katex/katex.min.js")
-            await page.add_script_tag(content=escaping + renderer +
-                                      "\ndocument.addEventListener('keydown', scrollChatReadingRegion);")
-            await page.evaluate("text => document.querySelector('.msg-content').innerHTML = renderMessageMarkdown(text)",
-                                value)
+            await page.add_script_tag(path=STATIC / "chat_reading.js")
+            await page.evaluate("""text => {
+                const reading = globalThis.AuraChatReading;
+                document.addEventListener('keydown', reading.scrollRegion);
+                document.querySelector('.msg-content').innerHTML = reading.render(text);
+            }""", value)
             equation = page.get_by_role("region", name="Equation")
             assert await equation.evaluate("node => node.scrollWidth > node.clientWidth")
             assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")

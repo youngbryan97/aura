@@ -292,7 +292,9 @@ button, textarea {
 .chat-panel,
 .sidebar {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr auto;
+  min-width: 0;
   min-height: 0;
 }
 
@@ -434,6 +436,54 @@ button, textarea {
   overflow: visible;
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+.message-reading {
+  white-space: normal;
+  min-width: 0;
+  word-break: normal;
+}
+
+.message-reading a {
+  color: var(--accent);
+  text-underline-offset: 0.2em;
+}
+
+.message-reading blockquote {
+  margin-inline: 0;
+  padding-inline-start: 0.85em;
+  border-inline-start: 2px solid var(--accent-violet);
+  color: var(--muted);
+}
+
+.message-reading blockquote p { margin: 0; }
+.message-reading blockquote p + p { margin-block-start: 0.6em; }
+
+.message-reading pre {
+  overflow-x: auto;
+  padding: 0.8em;
+  margin-block: 0.5em 0.9em;
+  background: var(--panel-strong);
+  border-radius: 6px;
+  white-space: pre;
+}
+
+.message-reading code { font-family: "Space Mono", monospace; }
+
+.message-reading .code-lang-label {
+  color: var(--muted);
+  font-size: 0.78em;
+}
+
+.message-reading table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+}
+
+.message-reading :is(th, td) {
+  padding: 0.45em 0.7em;
+  border-block-end: 1px solid var(--border);
 }
 
 .message-meta {

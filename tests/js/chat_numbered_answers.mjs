@@ -3,11 +3,9 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const source = readFileSync(process.argv[2], 'utf8');
-const renderer = source.slice(source.indexOf('function renderMessageMarkdown('), source.indexOf('async function appendMsg('));
-const render = vm.runInNewContext(`${renderer}\nrenderMessageMarkdown`, {
-    escHtml: text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
-    URL,
-});
+const context = vm.createContext({ URL });
+vm.runInContext(source, context);
+const { render } = context.AuraChatReading;
 
 const loose = render('1. Surface.\n\n2. Temperature.\n\n3. Energy.\n\nExamples follow.');
 assert.deepEqual([...loose.matchAll(/<ol start="(\d+)">/g)].map(match => +match[1]), [1]);

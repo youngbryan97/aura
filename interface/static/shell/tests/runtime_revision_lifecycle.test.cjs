@@ -118,11 +118,13 @@ test('service worker binds cache and assets to the full revision without deletin
   await installPromise;
 
   assert.ok(harness.opened.includes(`aura-runtime-shell-${revision}`));
-  assert.equal(harness.cacheEntries.size, 24);
+  assert.equal(harness.cacheEntries.size, 26);
   for (const path of [
     '/static/index.html',
     '/static/aura.js',
     '/static/aura.css',
+    '/static/chat_reading.js',
+    '/static/chat_reading.css',
     '/static/icon-192.png',
   ]) {
     assert.ok(harness.cacheEntries.has(`${path}?_aura_runtime=${revision}`), path);

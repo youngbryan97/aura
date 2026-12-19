@@ -1,4 +1,25 @@
-import React, { startTransition, useDeferredValue, useEffect, useRef, useState } from "react";
+import React, { memo, startTransition, useDeferredValue, useEffect, useRef, useState } from "react";
+
+import "../../chat_reading.js";
+import "../../conversation_visuals.js";
+
+const ReplyContent = memo(function ReplyContent({ text, complete = true }) {
+  const content = useRef(null);
+  const reading = globalThis.AuraChatReading;
+  const html = reading.render(text);
+  useEffect(() => {
+    if (complete) window.AuraConversationVisuals.enhance(content.current);
+  }, [complete, html]);
+
+  return (
+    <div
+      ref={content}
+      className="message-content message-reading"
+      onKeyDown={reading.scrollRegion}
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+});
 
 const TABS = ["neural", "telemetry", "memory", "tools", "settings"];
 
@@ -649,14 +670,16 @@ export default function App() {
             {deferredMessages.map((message) => (
               <article className={`message ${message.role}`} key={message.id}>
                 <div className="message-role">{message.role}</div>
-                <div className="message-content">{message.content}</div>
+                {message.role === "assistant"
+                  ? <ReplyContent text={message.content} />
+                  : <div className="message-content">{message.content}</div>}
                 <div className="message-meta">{formatClock(message.createdAt)}</div>
               </article>
             ))}
             {streamingMessage ? (
               <article className="message assistant streaming">
                 <div className="message-role">assistant</div>
-                <div className="message-content">{streamingMessage}</div>
+                <ReplyContent text={streamingMessage} complete={false} />
               </article>
             ) : null}
           </div>

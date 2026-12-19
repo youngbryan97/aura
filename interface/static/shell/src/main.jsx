@@ -2,6 +2,8 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import "./shell.css";
+import "../../chat_reading.css";
+import "../../conversation_visuals.css";
 
 class ShellErrorBoundary extends React.Component {
   constructor(props) {

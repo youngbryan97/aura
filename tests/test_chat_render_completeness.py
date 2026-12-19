@@ -106,7 +106,7 @@ def test_numbered_answers_keep_their_ordinals_across_paragraphs() -> None:
         [
             shutil.which("node"),
             str(PROJECT_ROOT / "tests/js/chat_numbered_answers.mjs"),
-            str(AURA_JS),
+            str(AURA_JS.parent / "chat_reading.js"),
         ],
         capture_output=True,
         text=True,
