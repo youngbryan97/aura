@@ -31,6 +31,8 @@ class OperationClauses:
 
 def admits_direct_operation_fallback(said: str) -> bool:
     """Keep undirected speech and unresolved exclusions out of legacy plans."""
+    if has_leading_after_clause(said):
+        return False
     plain, _ = _in_plain_words(said, _written_in(said))
     document, _ = _read_as_asked(plain)
     return document is not None and bool(directed_predicates(document)) and not denied_predicates(document)
@@ -71,7 +73,8 @@ def _operation_clauses(said: str, *, recover_order: bool, allow_single: bool = F
             part = said[start:stop].strip()
             if not part:
                 return None
-            if requested.intersection(range(sentence.start, sentence.end)) == {sentence.root.i}:
+            if (requested.intersection(range(sentence.start, sentence.end)) == {sentence.root.i}
+                    and not has_leading_after_clause(part)):
                 clauses = OperationClauses((part,))
             else:
                 clauses = _operation_clauses(part, recover_order=recover_order)
@@ -94,6 +97,8 @@ def _operation_clauses(said: str, *, recover_order: bool, allow_single: bool = F
         if any(word.dep_ == "neg" and word.i >= root.i for word in root.children):
             return None
         return OperationClauses((said[_back(written, root.idx - ahead):],), denied=True)
+    if has_leading_after_clause(said):
+        return _read_after_clause(said, document, written, ahead) if recover_order and not denied and root.i in requested else None
     if recover_order and not denied and root.i in requested:
         ordered = _read_explicit_sequence(said, document, written, ahead)
         if ordered is not None:
@@ -137,6 +142,53 @@ def _operation_clauses(said: str, *, recover_order: bool, allow_single: bool = F
     stops = [*(end for end, _ in boundaries), len(said)]
     parts = tuple(said[start:stop].strip().rstrip(",").rstrip() for start, stop in zip(starts, stops, strict=True))
     return OperationClauses(parts, prerequisites=tuple(prerequisites))
+
+
+def has_leading_after_clause(said: str) -> bool:
+    return re.match(r"\s*after\b", said, re.IGNORECASE) is not None
+
+
+def _read_after_clause(said: str, document: Any, written: list[tuple[str, str, int, int]], ahead: int) -> OperationClauses | None:
+    """Bind a leading temporal clause only when its actor is the addressee."""
+    if not has_leading_after_clause(said) or document[0].lemma_ != "after":
+        return None
+    lead, main = document[0], document[:].root
+    if lead.dep_ == "mark" and lead.head.dep_ == "advcl" and lead.head.head == main:
+        verb = lead.head
+        subjects = [word for word in verb.children if word.dep_ == "nsubj"]
+        if len(subjects) != 1 or subjects[0].lower_ != "you" or subjects[0].i != lead.i + 1:
+            return None
+        prefix = document[subjects[0].i + 1:verb.i]
+        if any(word.dep_ != "aux" or word.lemma_ != "have" or word.head != verb for word in prefix):
+            return None
+    elif lead.dep_ == "prep" and lead.head == main and len(document) > 1:
+        verb = document[1]
+        if verb.head != lead or verb.dep_ != "pcomp" or verb.tag_ != "VBG":
+            return None
+    else:
+        return None
+    if verb.pos_ != "VERB" or verb.i >= main.i:
+        return None
+
+    separators = [word for word in document[verb.i + 1:main.i] if word.text == ","]
+    if not separators:
+        return None
+    separator = separators[-1]
+    if any(word.dep_ in {"neg", "cc", "conj", "advcl"} for word in document[verb.i + 1:separator.i]):
+        return None
+    after_verb = _back(written, verb.idx + len(verb.text) - ahead)
+    split = _back(written, separator.idx - ahead)
+    if not 0 < after_verb < split < len(said) or said[split] != ",":
+        return None
+    producer = _operation_clauses(f"{verb.lemma_}{said[after_verb:split]}".strip(), recover_order=False, allow_single=True)
+    consumer = _operation_clauses(said[split + 1:].strip(), recover_order=True, allow_single=True)
+    if producer is None or producer.denied or len(producer.parts) != 1 or consumer is None or consumer.denied:
+        return None
+    return OperationClauses(
+        (*producer.parts, *consumer.parts),
+        prerequisites=((), *((0, *(index + 1 for index in consumer.dependencies(member)))
+                             for member in range(len(consumer.parts)))),
+    )
 
 
 def _read_explicit_sequence(

@@ -586,8 +586,13 @@ async def run_registered_binding(said: str) -> JSONResponse | None:
             recovered = _single_argument_reading(([], None, retention, []))
             if not identified_inquiries or (prior is not None and _completes_arguments(prior, recovered)):
                 return await run_bound_inquiry(said, bound=retention, remember=True)
-    if identified_count != 1 and (group := await _serve_operation_group(said)) is not None:
+    from core.cognition.operation_requests import has_leading_after_clause
+
+    requires_prior = has_leading_after_clause(said)
+    if (identified_count != 1 or requires_prior) and (group := await _serve_operation_group(said)) is not None:
         return group
+    if requires_prior and identified_count:
+        return await _open_operation_group(said, "What should I verify before taking the requested action?")
     if identified_count == 0:
         if (contextual := await _gather_contextual_source_computation(said)) is not None:
             return contextual

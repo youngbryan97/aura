@@ -4303,6 +4303,8 @@ async def test_a_proved_group_keeps_order_and_observations_across_registered_cap
     ("Measure 'birch panel' and measure 'maple panel'. Then survey 'kiln'. Measure 'cedar panel'.", [1, 2]),
     ("Measure 'birch panel' and measure 'maple panel', then survey 'kiln'. Measure 'cedar panel'.", [1, 2]),
     ("Measure 'birch panel' and measure 'maple panel' and then survey 'kiln' and measure 'cedar panel'.", [1, 2]),
+    ("After measuring 'birch panel', survey 'kiln'. Measure 'cedar panel'.", [1]),
+    ("After you have measured 'birch panel', survey 'kiln'. Measure 'cedar panel'.", [1]),
 ])
 async def test_a_failed_observation_blocks_only_the_explicitly_dependent_chat_read(monkeypatch, said, ordering):
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
@@ -4334,6 +4336,17 @@ async def test_a_failed_observation_blocks_only_the_explicitly_dependent_chat_re
     assert "required earlier operation did not finish" in data["response"] and "Measured the other panel." in data["response"]
     bound, = [row["payload"] for row in turn.receipts() if row["kind"] == "operation_group_bound"]
     assert bound["members"][len(ordering)]["prerequisites"] == ordering
+
+
+@pytest.mark.parametrize("said", [
+    "After the inspector measures 'birch panel', survey 'kiln'.",
+    "After you have not measured 'birch panel', survey 'kiln'.",
+])
+def test_a_prerequisite_cannot_be_replaced_by_a_direct_dispatch(said):
+    from core.cognition.operation_requests import admits_direct_operation_fallback, operation_clauses
+
+    assert operation_clauses(said) is None
+    assert not admits_direct_operation_fallback(said)
 
 
 @pytest.mark.asyncio
