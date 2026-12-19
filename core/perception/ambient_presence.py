@@ -1204,13 +1204,18 @@ class AmbientPresence(_CarriesTheBubble):
             seen = self._current_screen_observation()
             if seen is None or (seen.detail or {}).get("drawn_by_her"):
                 return
+            with self._lock:
+                observed_window = self._last_context.key if self._last_context else None
 
             def offer(thought: str, displayed: Callable[[float], None]) -> bool:
                 def can_present() -> bool:
                     if not held.open or conversation != current_desk_conversation() or _proactivity_suppressed():
                         return False
                     current = self._current_screen_observation()
-                    return current is not None and (current.source, current.capture) == (seen.source, seen.capture)
+                    with self._lock:
+                        current_window = self._last_context.key if self._last_context else None
+                    return (current is not None and current_window == observed_window
+                            and (current.source, current.capture) == (seen.source, seen.capture))
 
                 async def on_display(text: str, receipt_id: str, at: float) -> None:
                     displayed(at)

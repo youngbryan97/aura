@@ -82,7 +82,7 @@ def test_what_she_says_in_the_bubble_is_kept_in_her_conversation(presence):
     assert len(routed["displayed"]) == 1
 
 
-@pytest.mark.parametrize("change", ["conversation", "screen", "quiet"])
+@pytest.mark.parametrize("change", ["conversation", "screen", "window", "quiet"])
 def test_queued_shared_remark_cannot_be_presented_after_its_context_changes(presence, monkeypatch, change):
     from core.conversation import sitting
     from core.perception import ambient_presence
@@ -94,6 +94,7 @@ def test_queued_shared_remark_cannot_be_presented_after_its_context_changes(pres
     current = [original]
     monkeypatch.setattr(sitting, "current_desk_conversation", lambda: current[0])
     host.set_mode(ambient_presence.PresenceMode.BUBBLE)
+    host._last_context = ambient_presence.ScreenContext(app="Editor", title="First document", owner_pid=42)
     asyncio.run(host._consider_speaking(None))
     receipt = host.state(surface="native-bubble")["utterance_id"]
     assert receipt
@@ -102,6 +103,8 @@ def test_queued_shared_remark_cannot_be_presented_after_its_context_changes(pres
         current[0] = sitting.DeskConversation("second-session", "bryan", "second-turn", now + 1)
     elif change == "screen":
         routed["seen"] = Observation(ObservationKind.SCREEN_TEXT, "Another document", source="Editor")
+    elif change == "window":
+        host._last_context = ambient_presence.ScreenContext(app="Editor", title="Second document", owner_pid=42)
     else:
         monkeypatch.setattr(ambient_presence, "_proactivity_suppressed", lambda: True)
 
