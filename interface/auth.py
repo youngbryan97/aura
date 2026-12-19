@@ -475,14 +475,18 @@ def device_for_request(request: Request) -> PairedDevice | None:
         return None
 
 
-def paired_device_session_id(request: Request) -> str | None:
-    """Return the stable private chat-session key for a paired principal."""
-
-    device = device_for_request(request)
-    if device is None:
-        return None
-    device_id = str(getattr(device, "device_id", "") or "").strip()
+def paired_chat_session_id(device_id: str | None) -> str | None:
+    """Use the same private conversation for paired text and focused voice."""
+    device_id = str(device_id or "").strip()
     return f"paired-device:{device_id}" if device_id else None
+
+
+def paired_device_session_id(request: Request) -> str | None:
+    """Return the paired device's private chat key outside a shared room."""
+    if getattr(getattr(request, "state", None), "ambient_voice", False) is True:
+        return None
+    device = device_for_request(request)
+    return paired_chat_session_id(getattr(device, "device_id", None))
 
 
 def local_owner_principal_id() -> str | None:
@@ -539,6 +543,15 @@ def _handoff_scope(surface: str, identity: str) -> str:
     return hashlib.sha256(material).hexdigest()
 
 
+def _ambient_voice_access(identity: str) -> dict[str, Any]:
+    return {
+        "surface": "ambient_voice",
+        "conversation_only": True,
+        "handoff_scope": _handoff_scope("ambient_voice", identity),
+        "capabilities": {"chat": True, "voice_stream": True},
+    }
+
+
 def request_access_profile(request: Request | None) -> dict[str, Any]:
     """Describe the authenticated UI surface without exposing credentials."""
 
@@ -581,8 +594,10 @@ def request_access_profile(request: Request | None) -> dict[str, Any]:
                 str(getattr(paired_device, "principal_id", "") or "").strip().casefold(),
             )
         )
+        if ambient_voice:
+            return _ambient_voice_access(device_identity)
         return {
-            "surface": "ambient_voice" if ambient_voice else "paired_device",
+            "surface": "paired_device",
             "conversation_only": True,
             "handoff_scope": _handoff_scope("paired_device", device_identity),
             "capabilities": {
@@ -613,12 +628,7 @@ def request_access_profile(request: Request | None) -> dict[str, Any]:
     if owner_authenticated:
         owner_identity = local_owner_principal_id() or "configured-owner"
         if ambient_voice:
-            return {
-                "surface": "ambient_voice",
-                "conversation_only": True,
-                "handoff_scope": _handoff_scope("ambient_voice", owner_identity),
-                "capabilities": {"chat": True, "voice_stream": True},
-            }
+            return _ambient_voice_access(owner_identity)
         return {
             "surface": "owner",
             "conversation_only": False,

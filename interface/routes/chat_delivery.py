@@ -228,7 +228,7 @@ def _chat_delivery_principal(
     surface = str(profile.get("surface") or "internal").strip().casefold()
     if surface == "owner":
         return "authenticated-local-owner"
-    if surface == "paired_device":
+    if surface in {"paired_device", "ambient_voice"}:
         return f"authenticated-{session_key}"
     client = getattr(request, "client", None) if request is not None else None
     host = str(getattr(client, "host", "internal") or "internal").strip().casefold()

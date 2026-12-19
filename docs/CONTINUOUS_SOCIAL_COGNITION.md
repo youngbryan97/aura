@@ -64,6 +64,8 @@ These are functional claims. Use the evidence stages in
   A cut-off contributes observed playback context to the next turn.
   An ambient microphone carries conversation permission. It does not acquire
   the owner's action or relational-memory authority from device authentication.
+  Each shared-room connection has its own transcript. On a paired device,
+  focused speech and typed chat use the device's private conversation.
 - The admitted voice turn holds the existing foreground reservation until
   listening resumes or the session closes. The [initiative controls](../tests/test_autonomy_visibility.py)
   check that ongoing conversation inhibits visible autonomous delivery and that

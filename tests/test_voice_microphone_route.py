@@ -7,6 +7,8 @@ import json
 import time
 from types import SimpleNamespace
 
+import pytest
+
 from core.voice.microphone_authority import MicrophoneDenial, MicrophoneLease
 
 
@@ -91,11 +93,16 @@ def test_microphone_denial_happens_before_voice_models_are_constructed(monkeypat
     asyncio.run(exercise())
 
 
-def test_runtime_input_revocation_closes_an_open_duplex_session(monkeypatch):
+@pytest.mark.parametrize("failed_model_admission", [False, True])
+def test_voice_transport_releases_microphone_and_capacity(monkeypatch, failed_model_admission):
     async def exercise() -> None:
+        from core.voice.duplex import address_process
         from interface.routes import voice_duplex
 
         _local_auth(monkeypatch)
+        monkeypatch.setattr(address_process, "warm_her_address_process", lambda: None)
+        monkeypatch.setattr(voice_duplex, "a_voice_session_opened", lambda: None)
+        monkeypatch.setattr(voice_duplex, "a_voice_session_closed", lambda: None)
         input_allowed = True
         released: list[str] = []
         lease = MicrophoneLease(
@@ -149,6 +156,16 @@ def test_runtime_input_revocation_closes_an_open_duplex_session(monkeypatch):
         class Runtime:
             tts = object()
 
+            async def reserve_session(self, session_id):
+                self.session_id = session_id
+                if failed_model_admission:
+                    raise RuntimeError("model admission unavailable")
+
+            def release_session(self, session_id):
+                assert session_id == self.session_id
+                if failed_model_admission:
+                    raise RuntimeError("model release unavailable")
+
             @staticmethod
             def new_asr():
                 return object()
@@ -173,11 +190,15 @@ def test_runtime_input_revocation_closes_an_open_duplex_session(monkeypatch):
         socket = _Socket()
 
         await asyncio.wait_for(voice_duplex.voice_duplex_endpoint(socket), timeout=2.0)
-
-        assert socket.close_code == 4004
-        assert socket.close_reason == "Voice disabled"
-        assert any("voice_disabled_in_settings" in value for value in socket.text)
-        assert "duplex_session_closed" in released
+        if failed_model_admission:
+            assert socket.close_code == 1011
+            assert released == ["duplex_transport_closed"]
+        else:
+            assert socket.close_code == 4004
+            assert socket.close_reason == "Voice disabled"
+            assert any("voice_disabled_in_settings" in value for value in socket.text)
+            assert released == ["duplex_session_closed"]
         assert voice_duplex._SESSION_RESERVATIONS == {}
+        assert voice_duplex._SESSION_MICROPHONE_LEASES == {}
 
     asyncio.run(exercise())

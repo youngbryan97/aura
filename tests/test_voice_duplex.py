@@ -615,6 +615,58 @@ def test_ambient_voice_on_an_owner_connection_does_not_adopt_owner_authority(mon
     asyncio.run(exercise())
 
 
+def test_paired_ambient_voice_keeps_each_room_out_of_focused_chat(monkeypatch):
+    async def exercise() -> None:
+        from fastapi.responses import JSONResponse
+
+        from interface import auth
+        from interface.routes import chat, chat_delivery, chat_memory_state, chat_preflight
+        from interface.routes.voice_duplex import conversation_key_for
+
+        device = SimpleNamespace(device_id="paired-mic", principal_id="owner")
+        monkeypatch.setattr(auth, "device_for_request", lambda request: device)
+        patch_chat_lane(monkeypatch, "validate_runtime_security_request", lambda request: None)
+        patch_chat_lane(monkeypatch, "_require_internal", lambda request: None)
+        patch_chat_lane(monkeypatch, "_check_rate_limit", lambda request: None)
+        observed = []
+
+        async def fake_chat(*, body, request, _, __):
+            profile = auth.request_access_profile(request)
+            session = chat_delivery._chat_turn_session_key(request, body)
+            assert session == chat_delivery._resolved_conversation_session(request, body)
+            assert session == chat_preflight.the_turns_session(
+                body, request, conversation_only_surface=profile["conversation_only"],
+            )
+            principal = chat_delivery._chat_delivery_principal(
+                request, auth.relational_principal_id_for_request(request) or "", session,
+            )
+            observed.append((session, principal, profile))
+            return JSONResponse({"response": "I heard you."})
+
+        monkeypatch.setattr(chat, "api_chat", fake_chat)
+        for room in ("first-connection", None, "second-connection"):
+            key = conversation_key_for(device.device_id, "127.0.0.1", ambient_session_id=room)
+            await chat.run_governed_voice_chat_turn(
+                "Can you repeat our last decision?", session_id=key, surface_context="", timeout_s=2.0,
+                ambient_voice=room is not None, source_headers=((b"x-aura-device-token", b"adt1.paired"),),
+            )
+
+        first, focused, second = observed
+        assert first[0] == "ambient:first-connection" and second[0] == "ambient:second-connection"
+        assert focused[0] == "paired-device:paired-mic"
+        assert len({row[1] for row in observed}) == 3
+        assert first[2]["handoff_scope"] != focused[2]["handoff_scope"]
+        assert "sessions" not in first[2]["capabilities"]
+        for session, principal, profile in observed:
+            for other_session, other_principal, other_profile in observed:
+                assert chat_memory_state._conversation_record_visible_to_principal(
+                    {"principal_id": other_principal, "principal_surface": other_profile["surface"]},
+                    principal_id=principal, principal_surface=profile["surface"],
+                ) is (session == other_session)
+
+    asyncio.run(exercise())
+
+
 def test_governed_voice_handoff_preserves_only_authenticated_principal():
     from interface.routes.voice_duplex import _governed_chat_source_headers
 
@@ -998,8 +1050,13 @@ def test_authentication_rejects_non_object_json(monkeypatch):
 
 def test_silent_paired_revocation_closes_outgoing_lane(monkeypatch):
     async def exercise() -> None:
+        from core.voice.duplex import address_process
         from interface import auth, server
         from interface.routes import voice_duplex
+
+        monkeypatch.setattr(address_process, "warm_her_address_process", lambda: None)
+        monkeypatch.setattr(voice_duplex, "a_voice_session_opened", lambda: None)
+        monkeypatch.setattr(voice_duplex, "a_voice_session_closed", lambda: None)
 
         device = SimpleNamespace(device_id="paired-1")
         verify_calls = 0
@@ -1077,8 +1134,13 @@ def test_silent_paired_revocation_closes_outgoing_lane(monkeypatch):
 
 def test_remote_owner_token_rotation_revokes_open_voice_session(monkeypatch):
     async def exercise() -> None:
+        from core.voice.duplex import address_process
         from interface import auth, server
         from interface.routes import voice_duplex
+
+        monkeypatch.setattr(address_process, "warm_her_address_process", lambda: None)
+        monkeypatch.setattr(voice_duplex, "a_voice_session_opened", lambda: None)
+        monkeypatch.setattr(voice_duplex, "a_voice_session_closed", lambda: None)
 
         class FakeSession:
             def __init__(self, **_kwargs):

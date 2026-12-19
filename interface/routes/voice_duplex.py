@@ -142,26 +142,15 @@ def _governed_chat_source_headers(
     return filtered
 
 
-def conversation_key_for(device_id: str | None, client_host: str) -> str:
-    """The thread a spoken turn belongs to.
+def conversation_key_for(
+    device_id: str | None, client_host: str, *, ambient_session_id: str | None = None,
+) -> str:
+    """Keep focused voice with typed chat and shared-room speech in its own socket."""
+    from interface.auth import paired_chat_session_id
 
-    One conversation, however it is being conducted. The socket's own id is a
-    fresh uuid per connection — right for bookkeeping, wrong for identity.
-    Passing it downstream as the conversation key made a spoken turn and a
-    typed turn two different threads to everything that keys on it, and a
-    voice socket that merely *reconnected* (the client retries with backoff,
-    so this is routine rather than exotic) started a third. Switching from
-    talking to typing mid-thought is the most ordinary thing a person does
-    with something that sits on their desk, and it must not be the moment she
-    loses the thread.
-
-    So the key is derived from the principal, exactly as the desktop's own
-    chat turns derive theirs: same person, same conversation, whichever way
-    they said it.
-    """
-    if device_id:
-        return f"paired:{device_id}"
-    return str(client_host or "")
+    if ambient_session_id is not None:
+        return f"ambient:{ambient_session_id}"
+    return paired_chat_session_id(device_id) or str(client_host or "")
 
 
 def active_sessions() -> dict[str, dict[str, Any]]:
@@ -440,15 +429,12 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
                     raise RuntimeError("voice_principal_authorization_revoked")
                 await ws.send_bytes(payload)
 
-        # One conversation, however it is being conducted. See
-        # `conversation_key_for` for why this is not the socket's own id.
+        ambient_voice = requested_mode == "ambient"
         conversation_key = conversation_key_for(
             device_session.device_id if device_session is not None else None,
             host,
+            ambient_session_id=session_id if ambient_voice else None,
         )
-        ambient_voice = requested_mode == "ambient"
-        if ambient_voice and device_session is None:
-            conversation_key = f"ambient:{conversation_key}"
 
         live = HerLiveContext(conversation_key, prepare_generation=False)
 
@@ -561,8 +547,11 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
             if ambient_voice:
                 await live.open(())
                 return
-            principal_id = (getattr(device_session, "principal_id", "") if device_session is not None
-                            else local_owner_principal_id())
+            principal_id = (
+                getattr(device_session, "principal_id", "") or f"authenticated-{conversation_key}"
+                if device_session is not None
+                else local_owner_principal_id() or "authenticated-local-owner"
+            )
             scope = SharedPastScope(
                 session_id=conversation_key,
                 principal_id=str(principal_id or "").strip().casefold(),
@@ -673,17 +662,22 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
         with contextlib.suppress(RuntimeError):
             await ws.close(code=1011, reason="Voice lane error")
     finally:
-        if model_runtime is not None:
-            model_runtime.release_session(session_id)
-        if microphone_lease is not None:
-            if microphone_lease.session_id:
-                _SESSION_MICROPHONE_LEASES.pop(
-                    microphone_lease.session_id,
-                    None,
-                )
-            get_microphone_authority().release(
-                microphone_lease,
-                reason="duplex_transport_closed",
+        try:
+            if model_runtime is not None:
+                model_runtime.release_session(session_id)
+        except _VOICE_ERRORS as exc:
+            record_degradation(
+                "voice_duplex.model_release", exc, enforce_failure_policy=False,
+                action="released the remaining microphone and transport reservations",
             )
-        if reserved_session_id:
-            _release_voice_session(reserved_session_id)
+        finally:
+            try:
+                if microphone_lease is not None:
+                    _SESSION_MICROPHONE_LEASES.pop(reserved_session_id, None)
+                    microphone_authority.release(
+                        microphone_lease,
+                        reason="duplex_transport_closed",
+                    )
+            finally:
+                if reserved_session_id:
+                    _release_voice_session(reserved_session_id)
