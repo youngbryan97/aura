@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Collection, Mapping
+from heapq import heappop, heappush
+from itertools import count
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -111,7 +113,7 @@ def _next_observation(
     inventory_gaps: Mapping[str, str], untested: Mapping[str, frozenset[str]], inspected_controls: Collection[str],
     outcome_inventories: Mapping[tuple[str, str], set[frozenset[str]]],
 ) -> dict[str, Any] | None:
-    """Find a nearby open choice, preserving paths conditional on an outcome."""
+    """Prefer observable stable routes, then shorter paths with equal branch counts."""
     route: dict[str, tuple[str, str] | None] = {start: None}
     route_cost = {start: (0, 0)}
 
@@ -125,15 +127,20 @@ def _next_observation(
         gap: dict[str, Any] = {"state": state, "path": list(reversed(path)), "kind": kind}
         if action is not None:
             gap["action"] = action
-        if route_cost[state][1]:
+        if route_cost[state][0]:
             gap["conditional_route"] = True
         return gap
 
-    pending = deque([start])
+    order = count()
+    pending = [((0, 0), next(order), start)]
     unclosed_inventory = None
     inspected_inventory = None
     while pending:
-        state = pending.popleft()
+        cost, _, state = heappop(pending)
+        if cost != route_cost[state]:
+            continue
+        if cost[0] and unclosed_inventory is not None and not unclosed_inventory.get("conditional_route"):
+            return unclosed_inventory
         kind = inventory_gaps.get(state)
         if kind == "observe_actions":
             if state in untested:
@@ -157,17 +164,15 @@ def _next_observation(
                     return gap
             elif len(outcomes) != 1:
                 return describe(state, "reconcile" if outcomes else "observe", option)
-            depth, branches = route_cost[state]
-            cost = depth + 1, branches + (len(outcomes) > 1)
+            branches, depth = route_cost[state]
+            next_cost = branches + (len(outcomes) > 1), depth + 1
             for following in sorted(outcomes):
-                if following not in route:
-                    pending.append(following)
-                elif cost >= route_cost[following]:
+                if following in route and next_cost >= route_cost[following]:
                     continue
-                # BFS processes all parents at this depth before the child.
-                # Prefer fewer outcome-dependent hops on equally short paths.
+                # Even a longer stable route can avoid a conditional replay.
                 route[following] = state, option
-                route_cost[following] = cost
+                route_cost[following] = next_cost
+                heappush(pending, (next_cost, next(order), following))
     return unclosed_inventory or inspected_inventory
 
 

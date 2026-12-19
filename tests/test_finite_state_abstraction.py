@@ -2615,3 +2615,41 @@ def test_acquisition_uses_the_confirmed_route_when_a_branch_reaches_the_same_sta
     assert result["status"] == "proved"
     assert routes == [(), ("ask",), ("ask",), ("retry",), ("retry", "poll")]
     assert result["model"]["world"]["states"]["waiting"]["transitions"] == {"poll": "done"}
+
+
+def test_acquisition_discovers_a_longer_stable_route_before_requiring_conditional_replay():
+    from core.cognition.finite_trace_acquisition import TraceVisit, acquire_finite_trace
+    from core.cognition.finite_trace_model import (
+        OutcomeInventoryObservation,
+        StateObservation,
+        TransitionObservation,
+    )
+
+    readings = {
+        "ready": StateObservation(observation="ready", legal_actions=["ask", "retry"]),
+        "handoff": StateObservation(observation="handoff", legal_actions=["proceed"]),
+        "waiting": StateObservation(observation="waiting", legal_actions=["poll"]),
+        "closed": StateObservation(observation="closed", terminal=-1),
+        "done": StateObservation(observation="done", terminal=1),
+    }
+    stable = {("ready", "retry"): "handoff", ("handoff", "proceed"): "waiting", ("waiting", "poll"): "done"}
+    asks = iter(("waiting", "closed"))
+    routes = []
+
+    def visit(route):
+        routes.append(route)
+        state = "ready"
+        edges = []
+        for action in route:
+            successor = next(asks) if action == "ask" else stable[state, action]
+            edges.append(TransitionObservation(before=state, action=action, after=successor))
+            state = successor
+        return TraceVisit(state, readings[state], tuple(edges))
+
+    result = acquire_finite_trace(
+        "ready", visit, observation_budget=6, transition_budget=8,
+        outcome_inventories=[OutcomeInventoryObservation(state="ready", action="ask", successors=["closed", "waiting"])],
+    )
+    assert result["status"] == "proved"
+    assert routes == [(), ("ask",), ("ask",), ("retry",), ("retry", "proceed"), ("retry", "proceed", "poll")]
+    assert result["model"]["world"]["states"]["waiting"]["transitions"] == {"poll": "done"}
