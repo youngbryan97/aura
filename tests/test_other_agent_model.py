@@ -823,5 +823,28 @@ def test_failed_observation_save_preserves_earlier_unflushed_evidence(tmp_path, 
     assert reopened.estimate("bryan").evidence_digest == earlier
 
 
+@pytest.mark.parametrize("prior_record", [False, True])
+def test_social_estimator_honors_an_unsaved_authority_receipt(tmp_path, monkeypatch, prior_record):
+    authority = _authority(tmp_path)
+    _grant(authority)
+    estimator = OtherAgentStateEstimator(authority=authority, storage_path=tmp_path / "legacy.json", autosave=True)
+    if prior_record:
+        earlier = _digest("durable observation")
+        estimator.observe_message("bryan", "I am frustrated", evidence_digest=earlier)
+    later = _digest("later observation")
+    with monkeypatch.context() as patch:
+        patch.setattr(authority, "_save_locked", lambda: False)
+        result = estimator.observe_message("bryan", "I am tired", evidence_digest=later)
+        if prior_record:
+            assert result.evidence_digest == earlier
+        else:
+            assert result.evidence_digest == later
+            assert not estimator.save()
+
+    assert estimator.save()
+    reopened = OtherAgentStateEstimator(authority=_authority(tmp_path), storage_path=tmp_path / "legacy.json", autosave=False)
+    assert reopened.estimate("bryan").evidence_digest == (earlier if prior_record else later)
+
+
 def test_singleton_is_stable():
     assert get_other_agent_model() is get_other_agent_model()

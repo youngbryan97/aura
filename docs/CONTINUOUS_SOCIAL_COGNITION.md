@@ -84,7 +84,9 @@ These are functional claims. Use the evidence stages in
   establish an individual's identity or grant access to their history.
   A failed observation save keeps the current participant and any prior
   unsaved evidence available for a later flush. The [estimator controls](../tests/test_other_agent_model.py)
-  exercise this with both explicit statements and authenticated presence.
+  exercise this with explicit statements and authenticated presence. They
+  also verify that a session-only receipt caused by a write failure leaves
+  persistence pending and that a failed update preserves the durable record.
 - [Shared activity controls](../tests/test_being_with_somebody_is_not_doing_a_task_for_them.py)
   track separate conversations with the same participant. Ending an earlier
   activity leaves its replacement and the concurrent activity open. Moving

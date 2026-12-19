@@ -17,7 +17,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from core.runtime.errors import record_degradation
 from core.runtime.state_ownership import state_root
@@ -545,16 +545,16 @@ class OtherAgentStateEstimator:
         self._models[agent_id] = model
         return model
 
-    def _persist_agent(self, agent_id: str, model: _AgentModel) -> bool:
+    def _persist_agent(self, agent_id: str, model: _AgentModel) -> Literal["kept", "retry_pending", "failed"]:
         if not self._authority.allows(agent_id, _SNAPSHOT_KIND, "recall"):
-            return False
+            return "failed"
         confidence = max(
             [signal.confidence for signal in model.affect.values()]
             + [signal.confidence for signal in model.aura_beliefs.values()]
             + [0.0]
         )
         try:
-            self._authority.upsert_snapshot(
+            _, receipt = self._authority.upsert_snapshot(
                 agent_id,
                 namespace=_SNAPSHOT_NAMESPACE,
                 kind=_SNAPSHOT_KIND,
@@ -565,15 +565,20 @@ class OtherAgentStateEstimator:
         except (RuntimeError, TypeError, ValueError) as exc:
             record_degradation("other_agent_model", exc)
             logger.warning("Other-agent authority snapshot save failed: %s", exc)
-            return False
+            return "failed"
+        if receipt.reason == "persistence_failed_prior_preserved":
+            return "failed"
+        if receipt.reason == "persistence_failed_session_only":
+            self._dirty_agents.add(agent_id)
+            return "retry_pending"
         self._dirty_agents.discard(agent_id)
         self._last_save = time.time()
-        return True
+        return "kept"
 
     def _keep_observation(self, agent_id: str, model: _AgentModel, *, persist: bool) -> bool:
         """Publish a new observation after its required save succeeds."""
         if persist and self._autosave:
-            if not self._persist_agent(agent_id, model):
+            if self._persist_agent(agent_id, model) == "failed":
                 if not self._authority.allows(agent_id, _SNAPSHOT_KIND, "recall"):
                     self._invalidate(agent_id)
                 return False
@@ -592,7 +597,7 @@ class OtherAgentStateEstimator:
                 for agent_id in sorted(self._dirty_agents)
             ]
             for agent_id, model in pending:
-                if model is not None and not self._persist_agent(agent_id, model):
+                if model is not None and self._persist_agent(agent_id, model) != "kept":
                     success = False
         return success
 
