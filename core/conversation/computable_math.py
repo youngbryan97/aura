@@ -292,6 +292,40 @@ def complete_arithmetic_term(question: str) -> tuple[str, Fraction] | None:
     return (match[0].strip(), value) if value is not None else None
 
 
+def complete_arithmetic_terms(question: str) -> tuple[tuple[str, Fraction], ...]:
+    """Read coordinated closed terms under one direct mathematical request."""
+    if len(question) > 4096:
+        return ()
+    text = question.strip()
+    asked = _ASKS_TO_COMPUTE_RE.search(text)
+    if asked is None:
+        return ()
+    prefix = text[:asked.start()].strip()
+    if prefix:
+        from core.language.english_grammar import parse
+
+        # A fronted contextual preposition can locate the question. A
+        # reporting predicate or an unresolved quantitative premise cannot.
+        if not prefix.endswith(","):
+            return ()
+        context = parse(prefix[:-1])
+        if context is None or not context or context[0].pos_ != "ADP" or any(
+            token.pos_ in {"VERB", "AUX", "NUM"} for token in context
+        ):
+            return ()
+    remainder = text[asked.end():].strip().rstrip("?.").strip()
+    pieces = re.split(r"(?:,\s+(?:and\s+)?|\s+and\s+)", remainder, flags=re.IGNORECASE)
+    if not 2 <= len(pieces) <= 16:
+        return ()
+    terms = []
+    for piece in pieces:
+        term = complete_arithmetic_term(f"What is {piece}?")
+        if term is None or not contains_arithmetic_notation(piece):
+            return ()
+        terms.append(term)
+    return tuple(terms)
+
+
 def complete_integer_arithmetic(question: str) -> ComputedNumber | None:
     """Return a result only when the entire request asks for one exact integer."""
     term = complete_arithmetic_term(question)

@@ -49,6 +49,14 @@ _A_STATED_SUM = re.compile(
     re.IGNORECASE,
 )
 
+# A written equality may end in another arithmetic term, including a
+# fraction. Read the entire chain before comparing any adjacent pair.
+_EQUALITY_TERM = rf"{_AN_OPERAND}(?:[ \t]*{_AN_OPERATOR}[ \t]*{_AN_OPERAND})*"
+_EQUALITY_CHAIN = re.compile(
+    rf"(?<![\w.,])({_EQUALITY_TERM}(?:[ \t]*=[ \t]*{_EQUALITY_TERM})+)(?![\w.,/]|[ \t]*[=+*/^×÷−–])",
+    re.IGNORECASE,
+)
+
 #: What a sum is the tail of when it opens partway through a longer expression:
 #: `2^61 - 1 = 2305843009213693951` is not `61 - 1`, and `10 / (2 + 3) * 4 - 1 = 7`
 #: is not `4 - 1`. LIVE 18 November 2026: a correct 2^61 - 1 was served with a note
@@ -223,6 +231,24 @@ def sums_that_do_not_hold(text: object) -> tuple[ASumThatDoesNotHold, ...]:
         return ()
     body = _arithmetic_surface(body)
     body, wrong = _check_displayed_math(body)
+
+    for chain in _EQUALITY_CHAIN.finditer(body):
+        sides = [term.strip() for term in chain[0].split("=")]
+        if len(sides) < 3 and not any(operator in sides[-1] for operator in ("/", "÷")):
+            continue  # The ordinary one-result reader owns this statement.
+        line_start = body.rfind("\n", 0, chain.start()) + 1
+        if _THE_EXPRESSION_BEGAN_EARLIER.search(body, line_start, chain.start()):
+            continue
+        values = [_value_of(term) for term in sides]
+        if any(value is None for value in values):
+            continue
+        hedged = bool(_A_HEDGE.search(body, line_start, chain.end()))
+        for (left, expected), (right, said) in pairwise(zip(sides, values, strict=True)):
+            if expected is None or said is None:
+                continue
+            exact = not hedged and "." not in left + right
+            if (expected != said if exact else _is_wrong(expected, said, hedged=hedged)):
+                wrong.append(ASumThatDoesNotHold(f"{left} = {right}", str(expected), str(said)))
 
     for match in _A_STATED_SUM.finditer(body):
         expression, said_text = match.groups()

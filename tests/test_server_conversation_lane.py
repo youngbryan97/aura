@@ -18644,7 +18644,12 @@ async def test_owner_receives_a_closed_fraction_without_generation(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_owner_receives_multiple_closed_calculations_without_generation(monkeypatch):
+@pytest.mark.parametrize(("message", "expected"), [
+    ("What is 2400 * 37? What is 84 divided by 16?", "2400 * 37 = 88800.\n\n84 / 16 = 21/4."),
+    ("For a workshop, what are 73 times 29 and 135 divided by 24? Give both exact results.",
+     "73 * 29 = 2117.\n135 / 24 = 45/8."),
+])
+async def test_owner_receives_multiple_closed_calculations_without_generation(monkeypatch, message, expected):
     from interface import server as server_module
 
     async def forbidden(*args, **kwargs):
@@ -18654,7 +18659,7 @@ async def test_owner_receives_multiple_closed_calculations_without_generation(mo
     patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", forbidden)
     response = await server_module.api_chat(
         server_module.ChatRequest(
-            message="What is 2400 * 37? What is 84 divided by 16?",
+            message=message,
             session_id="checked-composite-calculation",
         ),
         SimpleNamespace(
@@ -18667,7 +18672,7 @@ async def test_owner_receives_multiple_closed_calculations_without_generation(mo
     assert response.status_code == 200
     payload = json.loads(response.body)
     assert payload["status"] == "checked_composite_calculation"
-    assert payload["response"].startswith("2400 * 37 = 88800.\n\n84 / 16 = 21/4.")
+    assert payload["response"].startswith(expected)
     contract = payload["live_turn_contract"]
     assert contract["semantic_completion_satisfied"] and not contract["model_generation_used"]
 
@@ -20087,6 +20092,30 @@ async def test_mixed_support_reads_spelled_operators_as_exact_independent_questi
             assert checked in evidence
         else:
             assert not evidence
+        assert not custody.generations()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending,complete", [
+    ("Give both exact results.", True),
+    ("Show all exact values.", True),
+    ("Give both exact results. How should I use them to plan a budget?", False),
+    ("Give both results in scientific notation.", False),
+    ("Delete both results.", False),
+])
+async def test_coordinated_exact_arithmetic_answers_its_presentation_requirement(ending, complete):
+    from core.conversation.supporting_evidence import complete_supported_reply, supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_supporting_evidence import record_computational_support
+
+    request = "For a workshop, what are 73 times 29 and 135 divided by 24? " + ending
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="arithmetic-coordination", turn_id=turn.turn_id) as custody:
+        await record_computational_support(request)
+        evidence = supporting_reply_evidence(request, producer="rational_arithmetic")
+        assert "73 * 29 = 2117" in evidence and "135 / 24 = 45/8" in evidence
+        assert bool(complete_supported_reply(request)) is complete
         assert not custody.generations()
 
 

@@ -172,3 +172,9 @@ def test_displayed_math_checks_the_whole_expression():
     assert (wrong.expected, wrong.said) == ("5.25", "5.5")
     assert not sums_that_do_not_hold(r"\[100\pm 2 = 102\]")
     assert not sums_that_do_not_hold(r"\[r + 1 = 4\]")
+
+
+def test_written_fraction_chain_keeps_exact_equalities_and_detects_a_wrong_tail():
+    assert not sums_that_do_not_hold("135/24 = 45/8 = 5.625")
+    wrong = sums_that_do_not_hold("- 135/24 = 45/8 = 55/8")
+    assert len(wrong) == 1 and wrong[0].expected == "45/8" and wrong[0].said == "55/8"

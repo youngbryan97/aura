@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
-from core.conversation.computable_math import complete_arithmetic_term, contains_arithmetic_notation
+from core.conversation.computable_math import complete_arithmetic_term, complete_arithmetic_terms, contains_arithmetic_notation
 from core.conversation.supporting_evidence import (
     record_supporting_computation_disposition,
     record_supporting_reply_evidence,
@@ -118,7 +118,8 @@ def _written_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _
     split = operation_clauses(plain)
     requested = split.parts if split is not None and not split.denied and len(split.parts) > 1 else ()
     retained: list[tuple[int, int]] = []
-    for clause in dict.fromkeys((*literal_sentence_segments(plain), *requested, *questions)):
+    sentences = literal_sentence_segments(plain)
+    for clause in dict.fromkeys((*sentences, *requested, *questions)):
         source = clause.strip().rstrip(" .!?")
         start = plain.find(source)
         end = start + len(source)
@@ -127,6 +128,7 @@ def _written_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _
                 or any(start < right and left < end for left, right in (*quoted, *retained))):
             continue
         term = complete_arithmetic_term(clause)
+        coordinated = complete_arithmetic_terms(clause) if term is None else ()
         if (equation := read_equation_request(clause)) is not None:
             formal.append(_FormalSubproblem(source, clause, equation=equation))
             retained.append((start, end))
@@ -134,9 +136,46 @@ def _written_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _
             expression, value = term
             observations.append(_ArithmeticFinding(source, f"{expression} = {value}.", (start, end)))
             retained.append((start, end))
+        elif coordinated:
+            result = "\n".join(f"{expression} = {value}." for expression, value in coordinated)
+            observations.append(_ArithmeticFinding(source, result, (start, end)))
+            retained.append((start, end))
+            if clause in sentences and (index := sentences.index(clause) + 1) < len(sentences):
+                presentation = sentences[index].strip().rstrip(" .!?")
+                following = plain.find(presentation, end)
+                if (following >= end and plain.find(presentation, following + 1) < 0
+                        and not any(following < right and left < following + len(presentation) for left, right in quoted)
+                        and _requests_exact_results(presentation, len(coordinated))):
+                    span = (following, following + len(presentation))
+                    observations.append(_ArithmeticFinding(presentation, result, span))
+                    retained.append(span)
         elif clause in requested or clause in questions:
             formal.append(_FormalSubproblem(source, clause))
     return _WrittenSubproblems(tuple(observations), tuple(formal))
+
+
+def _requests_exact_results(text: str, count: int) -> bool:
+    """Recognize a presentation clause whose only object is the results just computed."""
+    from core.language.english_grammar import parse
+    from core.language.what_she_is_asked_to_do import the_acts_asked_of_her
+
+    document = parse(text)
+    if document is None or not the_acts_asked_of_her(text):
+        return False
+    sentences = tuple(document.sents)
+    if len(sentences) != 1:
+        return False
+    root = sentences[0].root
+    if root.lemma_ not in {"give", "provide", "report", "return", "show", "list"}:
+        return False
+    result = next((child for child in root.children if child.dep_ == "dobj"), None)
+    if result is None or result.lemma_ not in {"result", "answer", "value"}:
+        return False
+    if any(not token.is_punct and token not in {root, result} and (
+        token.head != result or token.lemma_ not in {"all", "both", "the", "exact"}
+    ) for token in document):
+        return False
+    return count == 2 or all(token.lemma_ != "both" for token in document)
 
 
 async def _retain_worker_finding(

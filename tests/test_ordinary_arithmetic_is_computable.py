@@ -43,6 +43,20 @@ def test_ordinary_arithmetic_is_answered_exactly(question, expected):
     assert computable_answer(question) == expected
 
 
+@pytest.mark.parametrize("question,expected", [
+    ("For a workshop, what are 73 times 29 and 135 divided by 24?", ("2117", "45/8")),
+    ("Calculate 1,024 / 8, 19 times 3, and 17/6.", ("128", "57", "17/6")),
+    ("What are (7 + 3) * 4 and 2**12?", ("40", "4096")),
+    ("My teacher says, what are 73 times 29 and 135 divided by 24?", ()),
+    ("What are 73 times 29 and 135 divided by 24 plus the rent?", ()),
+    ("What are 73 times 29 or 135 divided by 24?", ()),
+])
+def test_shared_arithmetic_operator_applies_to_every_complete_coordinated_term(question, expected):
+    from core.conversation.computable_math import complete_arithmetic_terms
+
+    assert tuple(str(value) for _, value in complete_arithmetic_terms(question)) == expected
+
+
 @pytest.mark.parametrize(
     "text",
     [
