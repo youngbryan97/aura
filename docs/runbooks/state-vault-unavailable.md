@@ -42,6 +42,7 @@ to the running signed revision.
 | `key_unavailable` | The key provider did not supply a usable key. |
 | `existing_payload_unverified` | The existing vault has no authenticated read. Verify the owner’s key custody and the snapshot together. |
 | `storage_unreadable` | The vault file could not be read as text. Check its owning path and access. |
+| `storage_changed` | The file changed during recovery. Check for an overlapping restore or writer before retrying. |
 | `record_collection_invalid` | Authentication succeeded and the decoded record collection failed validation. |
 | `initialization_failed` | Recovery failed outside the recorded stages. Check the attributed runtime error. |
 

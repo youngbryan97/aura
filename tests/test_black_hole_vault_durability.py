@@ -364,6 +364,52 @@ def test_existing_vault_reports_the_failed_stage_and_withholds_writes(monkeypatc
     assert artifact.read_text() == original
 
 
+@pytest.mark.parametrize("phase", ["before_authentication", "after_authentication"])
+def test_vault_recovery_leaves_replaced_storage_intact(monkeypatch, tmp_path, phase):
+    import base64
+
+    from core.memory.black_hole import encode_payload
+
+    fixture_key = b"d" * 32
+    encoded_key = base64.b64encode(fixture_key).decode("ascii")
+    directory = tmp_path / "vault"
+    directory.mkdir()
+    artifact = directory / "event_horizon.json"
+    artifact.write_text(encode_payload('[{"id":"previous"}]', encoded_key)["encoded"])
+    updated = encode_payload('[{"id":"replacement"}]', encoded_key)["encoded"]
+    replacement = directory / "replacement"
+    replacement.write_text(updated)
+
+    class KeyProvider:
+        derived_key = None
+
+        def __init__(self, *, base_dir):
+            assert base_dir == str(tmp_path)
+
+        async def initialize(self, *, allow_provision, admit_key):
+            assert not allow_provision and admit_key is not None
+            if phase == "before_authentication" and replacement.exists():
+                replacement.replace(artifact)
+            assert await admit_key(fixture_key)
+            if phase == "after_authentication" and replacement.exists():
+                replacement.replace(artifact)
+            self.derived_key = fixture_key
+            return True
+
+        def get_key_string(self):
+            return encoded_key
+
+    monkeypatch.setattr(black_hole_vault, "HorcruxManager", KeyProvider)
+    vault = black_hole_vault.BlackHoleVault(str(directory))
+    assert vault.recovery_status() == {"state": "unavailable", "failure": "storage_changed"}
+    assert vault.memories == [] and artifact.read_text() == updated
+
+    assert vault._run_initialize_blocking(explicit=True)
+    assert vault.recovery_status() == {"state": "ready"}
+    assert [row["id"] for row in vault.memories] == ["replacement"]
+    assert artifact.read_text() == updated
+
+
 
 def test_recall_does_not_join_an_in_flight_vault_recovery(monkeypatch, tmp_path):
     directory = tmp_path / "vault"

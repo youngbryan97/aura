@@ -54,6 +54,11 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
     except (TypeError, ValueError):
         return default
 
+
+def _file_revision(stat: os.stat_result) -> tuple[int, int, int, int, int]:
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
 class BlackHoleVault(_LetsMemoriesGo):
     """The central unified interface replacing VectorMemory.
 
@@ -164,14 +169,30 @@ class BlackHoleVault(_LetsMemoriesGo):
     async def _open_vault(self) -> bool:
         self._initialized = False
         self._init_error = None
+        path = Path(self.memories_file)
         try:
-            encrypted = Path(self.memories_file).read_text(encoding="utf-8").strip()
+            with path.open(encoding="utf-8") as vault_file:
+                revision = _file_revision(os.fstat(vault_file.fileno()))
+                encrypted = vault_file.read().strip()
         except FileNotFoundError:
-            encrypted = None
+            encrypted, revision = None, None
         except (OSError, UnicodeError):
             self._init_error = "storage_unreadable"
             raise
 
+        def require_current_storage() -> None:
+            try:
+                observed = _file_revision(path.stat())
+            except FileNotFoundError:
+                observed = None
+            except OSError:
+                self._init_error = "storage_unreadable"
+                raise
+            if observed != revision:
+                self._init_error = "storage_changed"
+                raise OSError("the vault file changed during recovery")
+
+        require_current_storage()
         admitted: list[dict[str, Any]] | None = None
 
         async def check_key(candidate: bytes) -> bool:
@@ -191,6 +212,7 @@ class BlackHoleVault(_LetsMemoriesGo):
             except ValueError:
                 self._init_error = "record_collection_invalid"
                 raise
+            require_current_storage()
             admitted = rows
             return True
 
@@ -201,6 +223,7 @@ class BlackHoleVault(_LetsMemoriesGo):
             self._init_error = self._init_error or ("existing_payload_unverified" if initialized else "key_unavailable")
             self._fallback_mode = True
             return False
+        require_current_storage()
         with self._mutation_guard():
             self.key = self.horcrux.get_key_string()
             self.memories = admitted if admitted is not None else []
