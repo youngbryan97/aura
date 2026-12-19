@@ -11,9 +11,8 @@ verdict.
 
 Two modes (auto-selected):
 
-  live_api    The live desktop instance is running (port 8000): sample her
-              public status surface at ~1 Hz. The strongest claim — the
-              full mind, running naturally. (Never touches the process.)
+  live_api    Sample functional signals from the desktop health API.
+              The analysis describes those observed signals.
 
   organ_host  The live instance is down (agents must never boot a second
               one): boot her REAL organs in this process — AffectEngineV2,
@@ -41,6 +40,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import platform
 import random
 import sys
@@ -402,57 +402,102 @@ async def run_organ_host(minutes: float, hz: float, probe_trials: int) -> dict:
 # live_api mode (exercised when the desktop instance is up)
 # ─────────────────────────────────────────────────────────────────────────────
 
-async def run_live_api(minutes: float, hz: float, port: int) -> dict:
-    """Sample the LIVE instance's public metrics surface. Read-only."""
+_LIVE_SIGNALS = {
+    "liquid_state": ("energy", "curiosity", "frustration", "focus", "confidence"),
+    "soma": ("thermal_load", "resource_anxiety", "vitality", "cpu_pressure", "ram_pressure"),
+    "pneuma": ("arousal", "temperature", "free_energy"),
+    "mhaf": ("free_energy",),
+    "qualia": ("pri", "q_norm"),
+    "homeostasis": ("metabolism", "curiosity", "vitality", "sovereignty"),
+}
+
+
+def _live_signals(payload: dict) -> dict[str, float]:
+    signals = {}
+    for organ, names in _LIVE_SIGNALS.items():
+        group = payload.get(organ)
+        if not isinstance(group, dict) or group.get("_stale") or group.get("online") is False:
+            continue
+        for name in names:
+            value = group.get(name)
+            if type(value) in (int, float) and math.isfinite(value):
+                signals[f"{organ}.{name}"] = float(value)
+    return signals
+
+
+async def run_live_api(minutes: float, hz: float, port: int, *, n_surrogates: int = 20, n_boot: int = 20) -> dict:
+    """Sample the same desktop process through its read-only health API."""
     import urllib.request
 
     from core.consciousness.integrated_information import estimate_whole_system_phi
 
-    samples: list[dict[str, float]] = []
-    interval = 1.0 / hz
+    if not math.isfinite(minutes) or not math.isfinite(hz) or minutes <= 0 or hz <= 0:
+        raise ValueError("Sampling duration and rate must be positive and finite.")
     total = int(minutes * 60 * hz)
-    print(f"[live_api] sampling http://127.0.0.1:{port}/metrics "
+    if total < 16:
+        raise ValueError("The estimator requires at least 16 samples.")
+    interval = 1.0 / hz
+    samples: list[dict[str, float]] = []
+    captures: list[float] = []
+    identity = None
+    started_at = time.monotonic()
+    print(f"[live_api] sampling http://127.0.0.1:{port}/api/health "
           f"for {minutes} min at {hz} Hz…")
     for i in range(total):
-        started = time.time()
+        started = time.monotonic()
         try:
             with urllib.request.urlopen(
-                f"http://127.0.0.1:{port}/metrics", timeout=3
+                f"http://127.0.0.1:{port}/api/health", timeout=3
             ) as resp:
                 payload = json.loads(resp.read().decode())
-            flat: dict[str, float] = {}
-
-            def _walk(obj, prefix=""):
-                if isinstance(obj, dict):
-                    for k, v in obj.items():
-                        _walk(v, f"{prefix}{k}." if prefix else f"{k}.")
-                elif isinstance(obj, (int, float)) and not isinstance(obj, bool):
-                    flat[prefix[:-1]] = float(obj)
-
-            _walk(payload)
-            if flat:
-                samples.append(flat)
-        except OSError as exc:
-            print(f"  sample {i} failed: {exc}")
-        sleep_for = interval - (time.time() - started)
+        except (OSError, UnicodeError, ValueError) as exc:
+            raise RuntimeError(f"Live sample {i + 1} could not be read.") from exc
+        if not isinstance(payload, dict):
+            raise RuntimeError(f"Live sample {i + 1} did not contain a health record.")
+        revision = payload.get("runtime_revision") or {}
+        lane = (payload.get("resilience") or {}).get("conversation_lane") or {}
+        observed_identity = (revision.get("actual_commit_sha"), lane.get("process_started_at"))
+        if not all(observed_identity) or (identity is not None and observed_identity != identity):
+            raise RuntimeError(f"The live process identity was unavailable or changed at sample {i + 1}.")
+        identity = observed_identity
+        snapshot = payload.get("health_read_model") or {}
+        captured = snapshot.get("captured_at_unix")
+        if type(captured) not in (int, float) or not math.isfinite(captured):
+            raise RuntimeError(f"Live sample {i + 1} has no snapshot timestamp.")
+        if captures and captured < captures[-1]:
+            raise RuntimeError(f"The health snapshot went backwards at sample {i + 1}.")
+        if not captures or captured > captures[-1]:
+            captures.append(float(captured))
+            samples.append(_live_signals(payload))
+        sleep_for = interval - (time.monotonic() - started)
         if sleep_for > 0:
             await asyncio.sleep(sleep_for)
 
-    names = sorted(set().union(*[set(s) for s in samples]))
+    if len(samples) < 16:
+        raise RuntimeError(f"Only {len(samples)} distinct health snapshots were observed. At least 16 are required.")
+    names = sorted(set(samples[0]).intersection(*samples[1:]))
+    if len(names) < 2:
+        raise RuntimeError("Fewer than two measured channels were available throughout the window.")
     import numpy as np
 
-    X = np.asarray([[s.get(k, 0.0) for k in names] for s in samples])
-    est = estimate_whole_system_phi(X, channel_names=tuple(names))
+    X = np.asarray([[s[k] for k in names] for s in samples])
+    est = estimate_whole_system_phi(X, channel_names=tuple(names), n_surrogates=n_surrogates, n_boot=n_boot)
+    capture_intervals = [later - earlier for earlier, later in zip(captures, captures[1:], strict=False)]
     return {
         "mode": "live_api",
         "scope_claim": (
-            "The LIVE desktop instance (full mind, 32B cortex), sampled "
-            "read-only over her public metrics surface while running "
-            "naturally. No perturbation campaign in this mode: the live "
-            "instance is never intervened on by tooling."
+            "Functional signals reported by the LIVE desktop instance. "
+            "Channels were sampled read-only during ordinary operation. "
+            "The estimate covers the selected telemetry channels."
         ),
         "window_seconds": round(minutes * 60, 1),
+        "elapsed_sampling_seconds": round(time.monotonic() - started_at, 3),
         "hz": hz,
+        "polls": total,
+        "distinct_snapshots": len(samples),
+        "snapshot_interval_seconds": [min(capture_intervals), max(capture_intervals)],
+        "runtime_commit": identity[0],
+        "runtime_process_started_at": identity[1],
         # live_api never perturbs, so there is only one estimate. It is
         # published under both keys rather than implying a campaign happened.
         "estimate_pre_campaign": est.to_dict(),
@@ -507,8 +552,7 @@ async def main() -> int:
     os.environ["AURA_WSPHI_SURROGATES"] = str(surrogates)
     os.environ["AURA_WSPHI_BOOTSTRAPS"] = str(bootstraps)
     print(
-        f"[stats] {surrogates} surrogates (p-floor {1.0 / (surrogates + 1):.6f}), "
-        f"{bootstraps} bootstrap draws"
+        f"[stats] requested {surrogates} surrogates and {bootstraps} bootstrap draws"
     )
 
     mode = args.mode
@@ -517,7 +561,7 @@ async def main() -> int:
         print(f"[auto] live instance {'UP — sampling her live surface' if mode == 'live_api' else 'down — real-organ campaign'}")
 
     if mode == "live_api":
-        body = await run_live_api(args.minutes, args.hz, args.port)
+        body = await run_live_api(args.minutes, args.hz, args.port, n_surrogates=surrogates, n_boot=bootstraps)
     else:
         body = await run_organ_host(args.minutes, args.hz, args.probe_trials)
 

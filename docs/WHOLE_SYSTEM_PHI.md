@@ -135,6 +135,15 @@ headless with a declared realistic workload — NOT the full live mind (no
 desktop instance is up, the same tool auto-selects `live_api` mode and
 samples the running system read-only. Plan any later measurement under the
 [operational resource rules](../CLAUDE.md) and retain its actual mode.
+
+The December 19 telemetry pilot polled `/api/health` on signed revision
+`f10a64ff0`. The 228 polls yielded 22 distinct snapshots, with 5.15 to
+9.03 seconds between observations. The estimator used 11 varying channels
+and did not establish integration. The sampler excludes repeated snapshots
+and channels missing from any observation. It stops if the serving process
+changes. The earlier `/metrics` default now serves Prometheus text on the
+signed app. [Live sampler](../tools/measure_whole_system_phi.py)
+
 Documentation work does not authorise a restart, a model load or another
 organ-host process beside the live instance.
 
