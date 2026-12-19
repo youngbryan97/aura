@@ -165,16 +165,17 @@ def as_measured(messages: list[Any]) -> list[Any]:
     )
     if asked is None:
         return messages
-    # What the model was given, on the record: a measurement of a prompt has
-    # to be able to show the prompt it measured.
+    # The ordinary neural feed must not carry private runtime readings. A
+    # compact diagnostic identifies the framing without exposing its text.
+    import hashlib
     import logging
 
-    for message in framing:
-        logging.getLogger("Aura.Persona").info(
-            "measurement turn framing (%d chars): %s",
-            len(str(message.get("content") or "")),
-            " ⏎ ".join(str(message.get("content") or "").splitlines())[:2400],
-        )
+    contents = [(message.get("role"), message.get("content")) for message in framing]
+    encoded = json.dumps(contents, ensure_ascii=True, separators=(",", ":"), default=str).encode()
+    logging.getLogger("Aura.Persona").debug(
+        "Measurement framing: %d blocks, %d bytes, digest=%s",
+        len(framing), len(encoded), hashlib.sha256(encoded).hexdigest(),
+    )
     return [*framing, asked]
 
 
