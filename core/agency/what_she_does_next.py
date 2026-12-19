@@ -31,6 +31,7 @@ from typing import Any
 
 import numpy as np
 
+from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
 
@@ -163,6 +164,10 @@ class Chosen:
     weighed: int | None = None
     counts: float = 1.0
     origin_refs: tuple[str, ...] = ()
+
+    @property
+    def evidence_ref(self) -> str:
+        return "choice:" + canonical_request_hash({"at": self.at, "id": self.id})
 
     def says(self) -> str:
         """The grounds in a sentence, from what was measured."""
@@ -319,6 +324,18 @@ class WhatSheDoesNext:
             else:
                 self._weigh_again(chosen, before)
             self._keep_outcome(chosen)
+        try:
+            from core.cognition.cognitive_event import Phase, get_event_graph
+
+            get_event_graph().record(
+                Phase.LEARN, "what_she_does_next", "choice outcome updated",
+                consumes=(chosen.evidence_ref,), outcome="observed",
+                detail={"reward": reward, "revised": before is not None,
+                        "checked_complete": came.checked_complete, "advanced": came.advanced, "declined": came.declined},
+            )
+        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            record_degradation("what_she_does_next", exc, severity="info",
+                               action="retained the learned outcome without a live causal graph entry")
         return reward
 
     def _weigh(self, chosen: Chosen, counts: float) -> None:
@@ -421,6 +438,19 @@ class WhatSheDoesNext:
             return None
         with self._lock:
             self._choices.append(chosen)
+        try:
+            from core.cognition.cognitive_event import Phase, ReadDependency, get_event_graph
+
+            get_event_graph().record(
+                Phase.SELECT, "what_she_does_next", "choice from available options",
+                reads=(ReadDependency("choice_features", value_digest=canonical_request_hash(chosen.features),
+                                      owner="what_she_does_next"),),
+                consumes=tuple(f"contact:{ref}" for ref in chosen.origin_refs),
+                produced=(chosen.evidence_ref,), outcome="selected",
+            )
+        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            record_degradation("what_she_does_next", exc, severity="info",
+                               action="retained the choice without a live causal graph entry")
         logger.info("She chose, of %d: %s", len(held), chosen.says()[:400])
         return best, chosen
 

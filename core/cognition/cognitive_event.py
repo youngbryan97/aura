@@ -139,6 +139,9 @@ class CognitiveEvent:
     duration_s: float = 0.0
     outcome: str = ""
     detail: Mapping[str, Any] = field(default_factory=dict)
+    consumes: tuple[str, ...] = ()
+    unlinked_consumes: tuple[str, ...] = ()
+    unavailable_parents: tuple[int, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -155,6 +158,9 @@ class CognitiveEvent:
             "duration_s": self.duration_s,
             "outcome": self.outcome,
             "detail": dict(self.detail),
+            **({"consumes": list(self.consumes), "unlinked_consumes": list(self.unlinked_consumes)}
+               if self.consumes else {}),
+            **({"unavailable_parents": list(self.unavailable_parents)} if self.unavailable_parents else {}),
         }
 
 
@@ -217,6 +223,7 @@ class EventGraph:
         self._order: deque[int] = deque()
         self._by_organ: dict[str, dict[int, None]] = {}
         self._by_cycle: dict[int, list[int]] = {}
+        self._by_produced: dict[str, set[int]] = {}
         self._seq = itertools.count(1)
         self._capacity = int(capacity)
         self._clock = clock
@@ -234,12 +241,23 @@ class EventGraph:
         parents: Sequence[int] = (),
         reads: Sequence[ReadDependency] = (),
         produced: Sequence[str] = (),
+        consumes: Sequence[str] = (),
         duration_s: float = 0.0,
         outcome: str = "",
         detail: Mapping[str, Any] | None = None,
     ) -> CognitiveEvent:
-        """Record one step and return it. The returned ``seq`` is its parent id."""
+        """Record one step, linking explicitly consumed references when unambiguous."""
         with self._lock:
+            consumed = tuple(dict.fromkeys(consumes))
+            linked = [int(parent) for parent in parents if parent in self._events]
+            unavailable_parents = tuple(dict.fromkeys(int(parent) for parent in parents if parent not in self._events))
+            unlinked = []
+            for ref in consumed:
+                producers = self._by_produced.get(ref, set())
+                if len(producers) == 1:
+                    linked.append(next(iter(producers)))
+                else:
+                    unlinked.append(ref)
             event = CognitiveEvent(
                 seq=next(self._seq),
                 phase=phase,
@@ -247,16 +265,21 @@ class EventGraph:
                 label=label,
                 loop=loop,
                 cycle_id=current_cycle(),
-                parents=tuple(int(p) for p in parents if p in self._events),
+                parents=tuple(dict.fromkeys(linked)),
                 reads=tuple(reads),
                 produced=tuple(produced),
                 at=self._clock(),
                 duration_s=float(duration_s),
                 outcome=outcome,
                 detail=dict(detail or {}),
+                consumes=consumed,
+                unlinked_consumes=tuple(unlinked),
+                unavailable_parents=unavailable_parents,
             )
             self._events[event.seq] = event
             self._order.append(event.seq)
+            for ref in event.produced:
+                self._by_produced.setdefault(ref, set()).add(event.seq)
             self._by_organ.setdefault(event.organ, {})[event.seq] = None
             if event.cycle_id:
                 self._by_cycle.setdefault(event.cycle_id, []).append(event.seq)
@@ -267,6 +290,11 @@ class EventGraph:
         while len(self._order) > self._capacity:
             oldest = self._order.popleft()
             event = self._events.pop(oldest)
+            for ref in set(event.produced):
+                producers = self._by_produced[ref]
+                producers.remove(oldest)
+                if not producers:
+                    del self._by_produced[ref]
             organ_events = self._by_organ[event.organ]
             del organ_events[oldest]
             if not organ_events:
@@ -307,6 +335,27 @@ class EventGraph:
                             frontier.append(parent)
             return out
 
+    @staticmethod
+    def _causal_gaps(events: Sequence[CognitiveEvent]) -> tuple[tuple[int, ...], tuple[str, ...]]:
+        retained = {event.seq for event in events}
+        missing_parents = {
+            parent for event in events for parent in (*event.parents, *event.unavailable_parents)
+            if parent not in retained
+        }
+        unlinked = {ref for event in events for ref in event.unlinked_consumes}
+        return tuple(sorted(missing_parents)), tuple(sorted(unlinked))
+
+    def complete_trace(self, seq: int) -> tuple[tuple[CognitiveEvent, ...], tuple[ReadDependency, ...]] | None:
+        """Capture the event and its support atomically, withholding incomplete chains."""
+        with self._lock:
+            event = self._events.get(seq)
+            if event is None:
+                return None
+            events = (event, *self.ancestors(seq))
+            if any(self._causal_gaps(events)):
+                return None
+            return events, tuple(self._support_of(events))
+
     def bundle(self, seq: int) -> dict[str, Any]:
         """Everything needed to reconstruct why this event happened.
 
@@ -318,13 +367,17 @@ class EventGraph:
             if event is None:
                 return {"found": False, "seq": seq}
             chain = self.ancestors(seq)
-            support = self.minimal_support(seq)
+            events = (event, *chain)
+            support = self._support_of(events)
+            missing_parents, unlinked = self._causal_gaps(events)
             return {
                 "found": True,
                 "event": event.to_dict(),
                 "cycle_id": event.cycle_id,
                 "ancestors": [e.to_dict() for e in reversed(chain)],
                 "minimal_support": [d.to_dict() for d in support],
+                "unavailable_parent_ids": list(missing_parents),
+                "unlinked_consumes": list(unlinked),
                 "unsupportable_reads": [
                     d.to_dict()
                     for e in [event, *chain]
@@ -351,18 +404,22 @@ class EventGraph:
             event = self._events.get(seq)
             if event is None:
                 return []
-            best: dict[str, ReadDependency] = {}
-            for step in [event, *self.ancestors(seq)]:
-                for dependency in step.reads:
-                    if not dependency.supportable:
-                        continue
-                    existing = best.get(dependency.key)
-                    if existing is None or (
-                        existing.status is Epistemic.OBSERVED_ABSENT
-                        and dependency.status is Epistemic.OBSERVED
-                    ):
-                        best[dependency.key] = dependency
-            return [best[k] for k in sorted(best)]
+            return self._support_of((event, *self.ancestors(seq)))
+
+    @staticmethod
+    def _support_of(events: Sequence[CognitiveEvent]) -> list[ReadDependency]:
+        best: dict[str, ReadDependency] = {}
+        for step in events:
+            for dependency in step.reads:
+                if not dependency.supportable:
+                    continue
+                existing = best.get(dependency.key)
+                if existing is None or (
+                    existing.status is Epistemic.OBSERVED_ABSENT
+                    and dependency.status is Epistemic.OBSERVED
+                ):
+                    best[dependency.key] = dependency
+        return [best[k] for k in sorted(best)]
 
     def cycle_events(self, cycle_id: int) -> list[CognitiveEvent]:
         with self._lock:

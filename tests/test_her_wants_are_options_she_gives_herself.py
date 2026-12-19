@@ -163,7 +163,8 @@ def test_a_search_that_failed_leaves_nothing_open(record):
 def test_personal_experience_sources_reach_the_actual_choice_and_survive_reopen(record, tmp_path):
     from core.agency.her_own_time import HerOwnTime
     from core.agency.what_she_could_do import things_to_find_out
-    from core.agency.what_she_does_next import WhatSheDoesNext
+    from core.agency.what_she_does_next import CameOf, WhatSheDoesNext
+    from core.cognition.cognitive_event import get_event_graph
 
     offer, = things_to_find_out(HerOwnTime(path=tmp_path / "own-time.json"), None)
     assert offer.id == f"find_out:{TIDE}"
@@ -173,6 +174,16 @@ def test_personal_experience_sources_reach_the_actual_choice_and_survive_reopen(
     chooser = WhatSheDoesNext(path=journal, seed=7)
     _, chosen = chooser.choose([offer], can_rest=False)
     assert chosen.origin_refs == offer.origin_refs
+    graph = get_event_graph()
+    selection = graph.organ_events("what_she_does_next")[-1]
+    assert selection.produced == (chosen.evidence_ref,)
+    assert not selection.unlinked_consumes
+    assert set(selection.consumes) <= {ref for event in graph.ancestors(selection.seq) for ref in event.produced}
+    chooser.learn(chosen, CameOf(got=1.0, checked_complete=True))
+    learned = graph.organ_events("what_she_does_next")[-1]
+    assert learned.parents == (selection.seq,)
+    assert {"what_she_wants", "what_she_does_next"} <= set(graph.bundle(learned.seq)["organs"])
+    assert learned.detail["checked_complete"] is True
     chooser.keep()
     remembered, = WhatSheDoesNext(path=journal).choices()
     assert remembered.origin_refs == offer.origin_refs

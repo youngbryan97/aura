@@ -612,6 +612,22 @@ class WhatSheWants(_WantReadouts):
         if save_contact:
             _save(self, defer=defer_persistence)
         _teach(self, things, liking, error, shares)
+        if source_ref and any(thing.reachable for thing in things):
+            try:
+                from core.cognition.cognitive_event import Phase, ReadDependency, get_event_graph
+                from core.runtime.chat_delivery_journal import canonical_request_hash
+
+                reading_digest = canonical_request_hash({"source_ref": source_ref, "liking": liking,
+                                                         "predicted": predicted, "error": error, "shares": shares})
+                get_event_graph().record(
+                    Phase.LEARN, "what_she_wants", "observed contact valuation",
+                    reads=(ReadDependency(f"appraisal:{source_ref}", value_digest=reading_digest, owner="turn_appraisal"),),
+                    produced=(f"contact:{source_ref}",), outcome="observed",
+                    detail={"reachable_contacts": sum(thing.reachable for thing in things)},
+                )
+            except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
+                record_degradation("what_she_wants", exc, severity="info",
+                                   action="retained the contact observation without a live causal graph entry")
         return {"read": True, "predicted": predicted, "error": error, "shares": shares}
 
 

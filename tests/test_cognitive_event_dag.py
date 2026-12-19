@@ -261,3 +261,44 @@ def test_the_delivery_ledger_is_bounded():
     for i in range(5000):
         coordinator.broadcast(_broadcast(evidence_id=f"e{i}"))
     assert coordinator.report()["tracked_events"] <= 4096
+
+
+def test_exact_consumed_references_link_only_unique_retained_producers():
+    graph = EventGraph(capacity=5)
+    first = graph.record(Phase.LEARN, "experience", "valued contact", produced=("contact:1",))
+    unrelated = graph.record(Phase.LEARN, "experience", "separate contact", produced=("contact:2",))
+    chosen = graph.record(Phase.SELECT, "agency", "choose", consumes=("contact:1", "contact:missing"))
+    assert chosen.parents == (first.seq,)
+    assert chosen.unlinked_consumes == ("contact:missing",)
+    assert unrelated.seq not in [event.seq for event in graph.ancestors(chosen.seq)]
+    graph.record(Phase.LEARN, "experience", "duplicate origin", produced=("contact:1",))
+    ambiguous = graph.record(Phase.SELECT, "agency", "choose again", consumes=("contact:1",))
+    assert ambiguous.parents == () and ambiguous.unlinked_consumes == ("contact:1",)
+
+    small = EventGraph(capacity=1)
+    small.record(Phase.LEARN, "experience", "old", produced=("old",))
+    small.record(Phase.LEARN, "experience", "new")
+    gone = small.record(Phase.SELECT, "agency", "choose", consumes=("old",))
+    assert gone.parents == () and gone.unlinked_consumes == ("old",)
+
+
+def test_incomplete_causal_history_cannot_become_a_compiled_trace():
+    from core.cognition.procedure import reset_procedure_registry_for_test
+    from core.cognition.trace_compiler import TraceCompiler
+
+    graph = EventGraph(capacity=2)
+    read = graph.record(Phase.PERCEIVE, "perception", "necessary condition",
+                        reads=reads([("window", "expected")]), produced=("window:checked",))
+    action = graph.record(Phase.APPLY, "execution", "act", consumes=("window:checked",))
+    compiler = TraceCompiler(reset_procedure_registry_for_test())
+    assert compiler.observe(graph, "act", action.seq) is not None
+
+    graph.record(Phase.PERCEIVE, "perception", "later condition")
+    assert graph.bundle(action.seq)["unavailable_parent_ids"] == [read.seq]
+    assert compiler.observe(graph, "act", action.seq) is None
+
+    incomplete = graph.record(Phase.APPLY, "execution", "act again",
+                              parents=(123456,), consumes=("missing",))
+    assert graph.bundle(incomplete.seq)["unavailable_parent_ids"] == [123456]
+    assert graph.bundle(incomplete.seq)["unlinked_consumes"] == ["missing"]
+    assert compiler.observe(graph, "act", incomplete.seq) is None

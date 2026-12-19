@@ -186,3 +186,15 @@ learning progress. The contact controls exercise both properties. This
 measures progress in predicting the payoff of the observed contacts.
 Competence acquisition on unfamiliar tasks still requires its own checked
 outcomes.
+
+The [causal event graph](../core/cognition/cognitive_event.py) now resolves
+explicitly consumed reference identities to unique retained producers.
+The ordinary contact, choice and outcome paths use this relation to retain
+the observation ancestry of an interest-driven choice and its learned
+outcome. Missing and ambiguous producers stay visible in the graph. The
+[trace compiler](../core/cognition/trace_compiler.py) takes an atomic causal
+snapshot and refuses compilation when a parent or consumed reference is
+unavailable. Regression controls exercise a contact-to-choice-to-outcome
+chain and an evicted parent. These links describe the observed source
+sample and action selection, while causal interventions are needed to
+establish the sample's independent effect on a decision.

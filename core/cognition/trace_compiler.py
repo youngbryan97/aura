@@ -117,18 +117,18 @@ class TraceCompiler:
         self, graph: EventGraph, task: str, terminal_event: int, *, outcome_value: float = 1.0
     ) -> Trace | None:
         """Record one successful run of a task from the event graph."""
-        bundle = graph.bundle(terminal_event)
-        if not bundle["found"]:
+        captured = graph.complete_trace(terminal_event)
+        if captured is None:
+            with self._lock:
+                self._refusals.append({"task": task, "reason": "causal history unavailable or incomplete"})
             return None
-        event = graph.get(terminal_event)
-        chain = graph.ancestors(terminal_event)
-        seconds = sum(e.duration_s for e in [event, *chain] if e is not None)
+        events, support = captured
         trace = Trace(
             task=task,
             terminal_event=terminal_event,
-            events=tuple(e for e in [event, *chain] if e is not None),
-            support=tuple(graph.minimal_support(terminal_event)),
-            seconds=seconds,
+            events=events,
+            support=support,
+            seconds=sum(event.duration_s for event in events),
             outcome_value=outcome_value,
         )
         with self._lock:
