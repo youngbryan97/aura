@@ -175,13 +175,9 @@ def test_a_greeting_claims_overnight_work_only_when_there_was_some(monkeypatch):
     core._autonomous_actions_since_contact = 0
     monkeypatch.setattr(time, "localtime", lambda *_a: time.struct_time((2026, 8, 15, 7, 0, 0, 4, 227, 0)))
 
-    for _ in range(50):
-        action = AgencyCore._pathway_temporal_rhythm(core, now=100_000.0, idle_seconds=600.0)
-        if action is None:
-            continue
-        message = action["message"]
-        assert "overnight" not in message
-        assert "on my own" not in message
+    action = AgencyCore._pathway_temporal_rhythm(core, now=100_000.0, idle_seconds=600.0)
+    assert "message" not in action
+    assert action["expression_reading"]["actions_initiated_since_contact"] == 0
 
 
 def test_a_greeting_may_report_work_that_happened(monkeypatch):
@@ -190,13 +186,9 @@ def test_a_greeting_may_report_work_that_happened(monkeypatch):
     core._autonomous_actions_since_contact = 4
     monkeypatch.setattr(time, "localtime", lambda *_a: time.struct_time((2026, 8, 15, 7, 0, 0, 4, 227, 0)))
 
-    seen = set()
-    for _ in range(200):
-        action = AgencyCore._pathway_temporal_rhythm(core, now=100_000.0, idle_seconds=600.0)
-        if action:
-            seen.add(action["message"])
-
-    assert any("4 things" in m for m in seen), seen
+    action = AgencyCore._pathway_temporal_rhythm(core, now=100_000.0, idle_seconds=600.0)
+    assert "message" not in action
+    assert action["expression_reading"]["actions_initiated_since_contact"] == 4
 
 
 def test_a_recent_sound_does_not_make_an_old_sighting_fresh():
@@ -222,7 +214,7 @@ def test_a_genuinely_fresh_observation_is_reacted_to():
     action = AgencyCore._pathway_sensory_reactivity(core, now=now, idle_seconds=600.0)
 
     assert action is not None
-    assert action["message"] == "you just walked in"
+    assert action["expression_reading"]["observed"] == "you just walked in"
     assert action["priority"] == 0.8
 
 

@@ -115,6 +115,44 @@ async def test_expression_keeps_its_exact_words_and_settles_the_delivery(approve
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("change", [False, True])
+async def test_selected_expression_is_worded_once_and_stays_with_the_chosen_exchange(approve_agency, monkeypatch, change):
+    import json
+    import time
+    from dataclasses import replace
+
+    from core.conversation import sitting
+
+    proposal = {"type": "emotional_expression", "source": "emotional_expression",
+                "expression_reading": {"unresolved_failure_domain": "navigation", "recovered": False}}
+    harness = _AgencyHarness(proposal)
+    receipt = {"action": "released", "target": "primary", "output_receipt_id": "receipt"}
+    harness.emit_spontaneous_message = _AsyncRecorder(receipt)
+    harness._agency_core.settle_expression = _AsyncRecorder()
+    desk = sitting.DeskConversation("127.0.0.1:desk:one", "owner", "first", time.time())
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", desk)
+    monkeypatch.setattr("core.runtime.foreground_guard.foreground_activity_reason", lambda: "")
+    composed = []
+
+    async def word(heading, reading, *, least_s):
+        assert sitting.desk_context().conversation == desk
+        composed.append(json.loads(reading))
+        if change:
+            monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", replace(desk, exchange_id="second"))
+        return "The navigation failure is still on my mind."
+
+    monkeypatch.setattr("core.brain.her_unprompted_turn.her_turn_at_the_desk", word)
+    await harness._pulse_agency_core()
+    assert not composed and harness._agency_core._expression_pending
+    assert harness.scheduled[0][0] == "agency.expression"
+    await harness.scheduled[0][1]
+    assert composed == [{"purpose": "emotional_expression", **proposal["expression_reading"]}]
+    assert not harness._agency_core._expression_pending
+    assert harness._agency_core.settle_expression.calls == [((proposal, None if change else receipt), {})]
+    assert bool(harness.emit_spontaneous_message.calls) is not change
+
+
+@pytest.mark.asyncio
 async def test_structured_embodiment_choice_executes_without_phrase_rerouting(approve_agency):
     harness = _AgencyHarness(
         {

@@ -161,3 +161,9 @@ record. A social check-in can refer to a retained discussion topic; sensory
 remarks have their own freshness check. The
 [conversation regressions](../tests/test_what_she_says_unasked_is_in_the_conversation.py)
 exercise the route through persistence and subsequent semantic reading.
+The agency pathways now offer measured contact pressure, elapsed time,
+retained topics, current observations and unresolved failure evidence as
+structured readings. The winning reading is worded by the existing governed
+expression lane in a supervised background task. An unavailable voice or a
+changed conversation leaves it unsent. No fixed greeting or speculative
+thought is supplied as an utterance by these pathways.

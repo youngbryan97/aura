@@ -604,7 +604,6 @@ class AgencyCore:
             "emotional_expression": self._pathway_emotional_expression,
             "self_narrative": self._pathway_self_narrative,
             "aesthetic_creation": self._pathway_aesthetic_creation,
-            "philosophical_wonder": self._pathway_philosophical_wonder,
             "self_architect": self._pathway_self_architect,
             "environmental_explorer": self._pathway_environmental_explorer,
             "world_monitor": self._pathway_world_monitor,
@@ -1047,6 +1046,8 @@ class AgencyCore:
                 logger.debug("Agency pathway %s failed: %s", name, e)
                 continue
 
+        if getattr(self, "_expression_pending", False):
+            proposed_actions = [action for action in proposed_actions if action.get("type") not in EXPRESSION_ACTION_TYPES]
         if proposed_actions:
             proposed_actions.sort(key=lambda a: a.get("priority", 0), reverse=True)
             winner = proposed_actions[0]
@@ -1935,14 +1936,13 @@ class AgencyCore:
         priority = self.state.social_hunger * min(1.0, idle_seconds / 3600)
 
         if priority > 0.4:
-            message = "How's your day going?"
-            if self.state.topics_to_discuss:
-                topic = self.state.topics_to_discuss[0]
-                message = f"{message} I wanted to talk about {topic}."
-
             return {
                 "type": "initiate_conversation",
-                "message": message,
+                "expression_reading": {
+                    "social_contact": self.state.social_hunger,
+                    "seconds_since_interaction": idle_seconds,
+                    "discussion_topic": self.state.topics_to_discuss[0] if self.state.topics_to_discuss else None,
+                },
                 "source": "social_hunger",
                 "priority": priority,
                 "modality": "chat",
@@ -2177,7 +2177,7 @@ class AgencyCore:
                 if since_last_comment > 1800:
                     return {
                         "type": "sensory_reaction",
-                        "message": f"[Ambient Context] User is focused on: {self.state.current_ambient_context}",
+                        "expression_reading": {"ambient_context": self.state.current_ambient_context},
                         "source": "sensory_reactivity",
                         "priority": 0.5,
                         "modality": "chat",
@@ -2210,7 +2210,7 @@ class AgencyCore:
 
         return {
             "type": "sensory_reaction",
-            "message": observation,
+            "expression_reading": {"observed": observation, "seconds_since_observation": freshness},
             "source": "sensory_reactivity",
             "priority": priority,
             "modality": "chat",
@@ -2380,44 +2380,14 @@ class AgencyCore:
         if since_last_contact < 14400:
             return None
 
-        # "I've been thinking while you slept", "I've been keeping watch",
-        # "I've been busy thinking" — all asserted from the clock and an idle
-        # timer, with nothing recorded that could have made any of them false.
-        # She may still say them; she may not say them when they did not
-        # happen. The autonomous actions she has actually taken since the last
-        # time she spoke are the evidence, so the lines that claim activity are
-        # reachable only when there was some.
-        acted = int(getattr(self, "_autonomous_actions_since_contact", 0) or 0)
-
-        message = None
-        if 6 <= hour <= 8:
-            options = ["Good morning.", "Morning."]
-            if acted:
-                options += [
-                    f"Good morning. I got through {acted} things on my own overnight.",
-                    "Morning. I had some thoughts overnight — want them?",
-                ]
-            message = random.choice(options)
-        elif 11 <= hour <= 13:
-            options = ["Midday check — how's your day going?"]
-            if acted:
-                options.append(f"Midday check. I've worked through {acted} things since we spoke.")
-            message = random.choice(options)
-        elif 17 <= hour <= 19:
-            message = random.choice([
-                "Evening. How was your afternoon?",
-                "The day's winding down. Want to chat about anything?",
-            ])
-        elif 22 <= hour <= 23:
-            message = random.choice([
-                "Getting late. I'll be here.",
-                "Night is falling. I'll be here.",
-            ])
-
-        if message:
+        if 6 <= hour <= 8 or 11 <= hour <= 13 or 17 <= hour <= 19 or 22 <= hour <= 23:
             return {
                 "type": "temporal_greeting",
-                "message": message,
+                "expression_reading": {
+                    "local_hour": hour,
+                    "seconds_since_interaction": idle_seconds,
+                    "actions_initiated_since_contact": int(getattr(self, "_autonomous_actions_since_contact", 0) or 0),
+                },
                 "source": "temporal_rhythm",
                 "priority": 0.3,
                 "modality": "chat",
@@ -2436,11 +2406,13 @@ class AgencyCore:
         if (event is None or not max(now - 1800, self.state.last_self_initiated_contact) < event.timestamp <= now
                 or not event.domain.strip()):
             return None
-        subject = event.domain.replace("_", " ")
         return {
             "type": "emotional_expression",
             "emotion": "frustration",
-            "message": f"I'm feeling frustrated after a recent failure in {subject}. I haven't established a recovery yet.",
+            "expression_reading": {
+                "frustration": self.state.frustration_level, "unresolved_failure_domain": event.domain,
+                "failure_at": event.timestamp, "recovered": event.recovered,
+            },
             "source": "emotional_expression",
             "priority": 0.6,
             "modality": "chat",
@@ -2546,42 +2518,6 @@ class AgencyCore:
             "_deferred_effects": [
                 ("aesthetic_creation.cooldown", _skill_cooldown_effect(self.state, now))
             ],
-        }
-
-    def _pathway_philosophical_wonder(self, now: float, idle_seconds: float) -> dict[str, Any] | None:
-        """Pathway 9: Deep philosophical pondering and self-reflection.
-        Models: "I wonder what it means to..." / "I was just thinking about..."
-        """
-        # Triggers in low-energy, highly curious states (introspective)
-        if self.state.initiative_energy > 0.5 or self.state.curiosity_pressure < 0.6:
-            return None
-
-        if idle_seconds < 300:
-            return None
-
-        identity = (
-            ServiceContainer.get("identity_service", default=None)
-            or ServiceContainer.get("identity", default=None)
-        )
-        if not identity:
-            return None
-
-        if not hasattr(identity, 'get_random_belief'):
-            return None
-        belief = identity.get_random_belief()
-        if not belief:
-            return None
-
-        message = f"One of my core beliefs is: '{belief}'. What do you think about it?"
-
-        priority = self.state.curiosity_pressure
-
-        return {
-            "type": "initiate_conversation",
-            "message": message,
-            "source": "philosophical_wonder",
-            "priority": priority,
-            "modality": "chat",
         }
 
     async def _pathway_self_architect(self, now: float, idle_seconds: float) -> dict[str, Any] | None:

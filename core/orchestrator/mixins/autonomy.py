@@ -3,6 +3,7 @@ Extracts autonomous thought, impulse, and agency pulse logic.
 """
 
 import asyncio
+import json
 import logging
 import time
 import uuid
@@ -417,6 +418,22 @@ class AutonomyMixin:
 
             message = action.get("message")
             if action_type in EXPRESSION_ACTION_TYPES:
+                if isinstance(action.get("expression_reading"), dict):
+                    from core.conversation.sitting import current_desk_conversation
+
+                    conversation = current_desk_conversation()
+                    if conversation is None or getattr(agency, "_expression_pending", False):
+                        await agency.settle_expression(raw_action, None)
+                        return
+                    agency._expression_pending = True
+                    task = self._fire_and_forget(
+                        self._express_agency_reading(agency, raw_action, action, conversation),
+                        name="agency.expression",
+                    )
+                    if task is None:
+                        agency._expression_pending = False
+                        await agency.settle_expression(raw_action, None)
+                    return
                 decision = None
                 try:
                     if message:
@@ -976,6 +993,29 @@ class AutonomyMixin:
             )
             return False
         return await self._on_her_own_time()
+
+    async def _express_agency_reading(self, agency, raw_action, action, conversation) -> None:
+        """Put the already selected reading into words under its original conversation."""
+        from core.brain.her_unprompted_turn import her_turn_at_the_desk
+        from core.conversation.sitting import bind_desk_conversation, current_desk_conversation
+        from core.runtime.foreground_guard import foreground_activity_reason
+
+        decision = None
+        try:
+            with bind_desk_conversation(conversation):
+                if current_desk_conversation() != conversation or foreground_activity_reason():
+                    return
+                reading = {"purpose": action["type"], **action["expression_reading"]}
+                message = await her_turn_at_the_desk("SELECTED EXPRESSION", json.dumps(reading, ensure_ascii=False), least_s=5.0)
+                if not message or current_desk_conversation() != conversation or foreground_activity_reason():
+                    return
+                decision = await self.emit_spontaneous_message(
+                    message, origin=f"agency_core.{action['source']}", modality="chat",
+                    metadata={"keep_in_transcript": True, "visible_presence": True},
+                )
+        finally:
+            agency._expression_pending = False
+            await agency.settle_expression(raw_action, decision)
 
     async def emit_spontaneous_message(
         self,

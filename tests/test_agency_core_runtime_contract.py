@@ -210,7 +210,8 @@ def test_emotional_expression_requires_a_recent_unresolved_failure():
     event = FailureEvent(900.0, "tool_execution", 0.8, 0.5)
     profile.failure_history.append(event)
     proposal = agency._pathway_emotional_expression(1000.0, 400.0)
-    assert proposal is not None and "tool execution" in proposal["message"]
+    assert proposal is not None and "message" not in proposal
+    assert proposal["expression_reading"]["unresolved_failure_domain"] == "tool_execution"
     event.recovered = True
     assert agency._pathway_emotional_expression(1000.0, 400.0) is None
     event.recovered = False
