@@ -19476,6 +19476,55 @@ def test_mixed_computations_keep_only_the_directed_arithmetic(message, expected)
     assert all(source in message for source, _ in parts.arithmetic)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("question", "checked_text", "remainder"), [
+    ("What is 23 times 19, and how could we use that to estimate a packing limit?",
+     "What is 23 times 19", "and how could we use that to estimate a packing limit?"),
+    ("Calculate 38 times 16 and then explain how quality checks could change the shipment count.",
+     "Calculate 38 times 16", "and then explain how quality checks could change the shipment count."),
+    ("What is 59 times 13 and what would make that estimate uncertain?",
+     "What is 59 times 13", "and what would make that estimate uncertain?"),
+])
+async def test_checked_arithmetic_projects_the_original_span_of_a_coordinated_question(
+    question, checked_text, remainder,
+):
+    from core.conversation.supporting_evidence import (
+        checked_specialist_observations,
+        complete_supported_reply,
+        fenced_specialist_findings,
+        remaining_composition_budget,
+        source_findings_for_delivery,
+        the_question_after_specialist_inputs,
+    )
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.language.english_grammar import parse
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_supporting_evidence import record_computational_support
+
+    assert await asyncio.to_thread(parse, "Is this request ready?") is not None
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="coordinated-calculation", turn_id=turn.turn_id):
+        await record_computational_support(question)
+        evidence = fenced_specialist_findings(question)
+        assert "rational_arithmetic" not in evidence and evidence
+        projected = the_question_after_specialist_inputs(question, question, evidence)
+        assert checked_text not in projected
+        assert projected.endswith(remainder)
+        assert "checked answer to this part of the request" in projected
+        assert the_question_after_specialist_inputs(question, projected, evidence) == projected
+        quoted_source = f"Someone wrote {checked_text!r}. {question}"
+        assert the_question_after_specialist_inputs(question, quoted_source, evidence) == quoted_source
+        assert complete_supported_reply(question) == ""
+        assert remaining_composition_budget(question) is not None
+        observation, = checked_specialist_observations()
+        result = observation["observation"]
+        explanation = "That gives us an estimate to compare with the measured limit."
+        assert source_findings_for_delivery(question, explanation) == (f"{result}\n\n{explanation}", False)
+        assert source_findings_for_delivery(question, result) == (result, False)
+        assert source_findings_for_delivery(question + " Later.", explanation) == (explanation, False)
+        assert source_findings_for_delivery(question, "") == ("", False)
+
+
 @pytest.mark.parametrize(("message", "range_text", "limit"), (
     (
         "I have three ribbon rolls, each between 5 and 7 metres long. "

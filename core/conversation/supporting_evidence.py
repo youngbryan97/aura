@@ -20,14 +20,14 @@ _SOURCE_READING_KIND = "source_reading_for_question"
 def record_supporting_reply_evidence(
     request: str, *, producer: str, source: str, observed: str, scope: str,
     evidence_roots: tuple[str, ...] = (), consumes_input: bool = False, completes_clause: bool = False,
-    premises: tuple[str, ...] = (),
+    premises: tuple[str, ...] = (), source_span: tuple[int, int] | None = None,
 ) -> bool:
     """Bind a native observation and its scope to the request's exact turn."""
     if not scope:
         return False
     return _record_scoped_support(
         _RECEIPT_KIND, request, producer, source, observed, scope, evidence_roots, consumes_input,
-        completes_clause=completes_clause, premises=premises,
+        completes_clause=completes_clause, premises=premises, source_span=source_span,
     )
 
 
@@ -49,7 +49,7 @@ def record_supporting_computation_disposition(
 def _record_scoped_support(
     kind: str, request: str, producer: str, source: str, observed: str, scope: str, evidence_roots: tuple[str, ...],
     consumes_input: bool, *, gap: str | None = None, completes_clause: bool = False,
-    premises: tuple[str, ...] = (),
+    premises: tuple[str, ...] = (), source_span: tuple[int, int] | None = None,
 ) -> bool:
     turn, custody = current_turn(), current_turn_evidence_custody()
     if (turn is None or custody is None or turn.turn_id != custody.turn_id
@@ -67,6 +67,10 @@ def _record_scoped_support(
         payload["input_consumed_by_specialist"] = True
     if completes_clause and evidence_roots:
         payload["clause_completed_by_specialist"] = True
+        if source_span is not None:
+            left, right = source_span
+            if 0 <= left < right <= len(request) and request[left:right] == source:
+                payload["source_span"] = [left, right]
         if premises:
             payload["premises_sha256"] = tuple(sha256(premise.encode()).hexdigest() for premise in premises)
     if gap and evidence_roots:
@@ -153,11 +157,17 @@ def remaining_composition_budget(request: str) -> int | None:
     if not receipts:
         return None
     consumed = {item["source_sha256"] for item in receipts if item.get("input_consumed_by_specialist") is True}
+    excluded = {tuple(item["source_span"]) for item in receipts if item.get("source_span")}
+    excluded.update(
+        (block.start, block.end) for block in markdown_fences(request)
+        if block.closed and sha256(request[block.start:block.end].encode()).hexdigest() in consumed
+    )
     text = request
-    if consumed:
-        for block in reversed(markdown_fences(request)):
-            if block.closed and sha256(request[block.start:block.end].encode()).hexdigest() in consumed:
-                text = text[:block.start] + "\n" + text[block.end:]
+    limit = len(request)
+    for left, right in sorted(excluded, reverse=True):
+        if right <= limit:
+            text = text[:left] + "\n" + text[right:]
+            limit = left
     covered = {item["source_sha256"] for item in receipts if item.get("clause_completed_by_specialist") is True}
     if covered:
         segments = analyze_prompt_shape(text).question_segments
@@ -167,7 +177,7 @@ def remaining_composition_budget(request: str) -> int | None:
         )
         if len(remaining) < len(segments):
             text = "\n".join(remaining)
-    if not text.strip() or text == request:
+    if not text.strip(" \t\r\n,.!?;") or text == request:
         return None
     return answer_surface_planning_tokens(text)
 
@@ -360,6 +370,7 @@ def the_question_after_specialist_inputs(request: str, message: str, delivered_e
     carried_sources = set()
     consumed: dict[str, list[str]] = {}
     answered: dict[str, list[str]] = {}
+    bound_clauses: dict[tuple[int, int], list[str]] = {}
     for kind in (_RECEIPT_KIND, _DISPOSITION_KIND):
         for item in _supporting_observations(kind):
             if item["request_sha256"] != request_digest:
@@ -373,11 +384,26 @@ def the_question_after_specialist_inputs(request: str, message: str, delivered_e
             if item.get("input_consumed_by_specialist") is True:
                 consumed.setdefault(item["source_sha256"], []).append(result)
             if kind == _RECEIPT_KIND and item.get("clause_completed_by_specialist") is True:
-                answered.setdefault(item["source_sha256"], []).append(result)
+                if span := item.get("source_span"):
+                    bound_clauses.setdefault(tuple(span), []).append(result)
+                else:
+                    answered.setdefault(item["source_sha256"], []).append(result)
     if source_hashes and source_hashes <= carried_sources and message.count(request) == 1:
         return message.replace(request, source_question, 1)
-    if not consumed and not answered:
+    if not consumed and not answered and not bound_clauses:
         return message
+
+    if bound_clauses and message.count(request) == 1:
+        offset = message.index(request)
+        limit = len(request)
+        for (left, right), findings in sorted(bound_clauses.items(), reverse=True):
+            if right > limit or message.count(request[left:right]) != 1:
+                continue
+            stop = right + (right < len(request) and request[right] in ",.!?;")
+            projection = fence("\n\n".join(dict.fromkeys(findings)), label="checked answer to this part of the request")
+            message = message[:offset + left] + f"\n{projection}\n" + message[offset + stop:]
+            limit = left
+        message = message.strip()
 
     blocks = markdown_fences(request)
     for block in blocks:
@@ -404,8 +430,25 @@ def the_question_after_specialist_inputs(request: str, message: str, delivered_e
 
 def source_findings_for_delivery(request: str, reply: str) -> tuple[str, bool]:
     """Keep the runtime's findings with a draft and recognize serialized effects in prose."""
-    if not question_after_bound_sources(request):
-        return reply, False
+    digest = sha256(request.encode()).hexdigest()
+    observations = [item for item in checked_specialist_observations() if item["request_sha256"] == digest]
+    known = [
+        item["observation"] for item in observations
+        if item.get("producer") == "rational_arithmetic" and item.get("source_span") and reply.strip()
+    ]
+    if question_after_bound_sources(request):
+        if _unexecuted_source_effect_packet(reply):
+            return reply, True
+        known.extend(item["observation"] for item in observations if item.get("producer") == "source_computation")
+        if gaps := supporting_reply_dispositions(request):
+            known.append(gaps)
+        known.extend(_source_reading_status(item) for item in _supporting_observations(_SOURCE_READING_KIND)
+                     if item["request_sha256"] == digest and not item["complete"])
+    rendered = tuple(dict.fromkeys(text for text in known if text and text not in reply))
+    return ("\n\n".join((*rendered, reply)) if rendered else reply), False
+
+
+def _unexecuted_source_effect_packet(reply: str) -> bool:
     from re import finditer
 
     from core.conversation.request_coverage import markdown_fences
@@ -413,23 +456,11 @@ def source_findings_for_delivery(request: str, reply: str) -> tuple[str, bool]:
 
     protected_spans = (*quotation_spans(reply, include_unclosed=True),
                        *((block.start, block.end) for block in markdown_fences(reply)))
-    # A composite XML argument packet in prose has no execution authority.
-    # Recognize structural packets, leaving words, labels and code examples alone.
-    for packet in finditer(r"<[A-Za-z]\w*(?:_\w+)+\s*>\s*<([A-Za-z][\w-]*)>[^<>]+</\1\s*>", reply):
-        if not any(start <= packet.start() and packet.end() <= stop for start, stop in protected_spans):
-            return reply, True
-
-    digest = sha256(request.encode()).hexdigest()
-    known = [item["observation"] for item in _supporting_observations()
-             if item.get("producer") == "source_computation" and item.get("request_sha256") == digest
-             and item.get("evidence_roots")]
-    gaps = supporting_reply_dispositions(request)
-    if gaps:
-        known.append(gaps)
-    known.extend(_source_reading_status(item) for item in _supporting_observations(_SOURCE_READING_KIND)
-                 if item["request_sha256"] == digest and not item["complete"])
-    rendered = tuple(dict.fromkeys(text for text in known if text and text not in reply))
-    return ("\n\n".join((*rendered, reply)) if rendered else reply), False
+    # Serialized arguments in prose carry no evidence of execution.
+    return any(
+        not any(start <= packet.start() and packet.end() <= stop for start, stop in protected_spans)
+        for packet in finditer(r"<[A-Za-z]\w*(?:_\w+)+\s*>\s*<([A-Za-z][\w-]*)>[^<>]+</\1\s*>", reply)
+    )
 
 
 def _render_support(

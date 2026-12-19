@@ -11345,8 +11345,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 _append_turn_text_mutation(
                     _live_turn_trace,
                     stage="chat.checked_source_findings",
-                    method="retained_source_computation",
-                    reasons=["checked_source_finding_or_disposition"],
+                    method="retained_checked_computation",
+                    reasons=["checked_finding_or_source_disposition"],
                     before=_final_reply,
                     after=_with_sources,
                     deterministic=True,

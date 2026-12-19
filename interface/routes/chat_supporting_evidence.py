@@ -18,7 +18,6 @@ from core.runtime.errors import record_degradation
 from core.runtime.executors import run_interactive_cpu
 from core.runtime.the_turn_clock import time_for_supporting_read
 
-
 if TYPE_CHECKING:
     from core.cognition.invoking_herself import Concern
     from core.cognition.worked_apart import Worked
@@ -143,7 +142,11 @@ async def _retain_worker_finding(
 
 
 async def _work_typed_subproblem(request: str, problem: _FormalSubproblem) -> None:
-    from core.cognition.invoking_herself import Concern, publish_closed_invocation, record_closed_invocation
+    from core.cognition.invoking_herself import (
+        Concern,
+        publish_closed_invocation,
+        record_closed_invocation,
+    )
     from core.cognition.native_problem import work_out_native_problem
 
     budget = time_for_supporting_read(3.0)
@@ -301,7 +304,7 @@ async def record_computational_support(request: str) -> None:
                 written = await run_interactive_cpu(
                     _written_subproblems, request, quoted, timeout_s=time_for_supporting_read(2.0),
                 )
-                await _keep_written_subproblems(request, written)
+                await _keep_written_subproblems(request, written, project_arithmetic=True)
     except TimeoutError as exc:
         record_degradation("chat.computational_support", exc, severity="info", enforce_failure_policy=False)
 
@@ -347,12 +350,16 @@ def _inventory_support(plain: str) -> tuple[str, str, str, str, tuple[str, ...]]
     return model.question.rstrip(" .!?"), finding, scope, digest, premises
 
 
-async def _keep_written_subproblems(request: str, subproblems: _WrittenSubproblems) -> None:
+async def _keep_written_subproblems(
+    request: str, subproblems: _WrittenSubproblems, *, project_arithmetic: bool = False,
+) -> None:
     for source, observed in subproblems.arithmetic:
+        start = request.index(source) if project_arithmetic else None
         record_supporting_reply_evidence(
             request, producer="rational_arithmetic", source=source, observed=observed,
             scope="This calculation uses the numbers supplied in the question.",
             evidence_roots=(sha256(f"{source}\n{observed}".encode()).hexdigest(),), completes_clause=True,
+            source_span=(start, start + len(source)) if start is not None else None,
         )
     for problem in subproblems.formal:
         try:
