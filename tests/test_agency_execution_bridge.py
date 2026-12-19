@@ -537,3 +537,21 @@ def test_stale_goal_execution_claim_is_recovered(monkeypatch):
     assert goal["status"] == "pending"
     assert goal["active_execution_id"] == ""
     assert goal["execution_failures"] == 1
+
+
+def test_goal_lease_and_completion_require_the_named_goal_when_objectives_match(monkeypatch):
+    agency = AgencyCore(orchestrator=None)
+    monkeypatch.setattr(agency, "_constitutional_runtime_live", lambda: False)
+    first = {"id": "first", "text": "Check the indicator", "status": "pending"}
+    second = {"id": "second", "text": first["text"], "status": "pending"}
+    agency.state.pending_goals = [first, second]
+
+    assert not agency.claim_goal_for_execution({"id": "missing", "text": first["text"]}, execution_id="other")
+    assert not agency.complete_goal_by_match({"text": first["text"]})
+    assert agency.claim_goal_for_execution(second.copy(), execution_id="second-lease")
+    assert first["status"] == "pending"
+    assert second["active_execution_id"] == "second-lease"
+    assert agency.settle_goal_execution(second.copy(), execution_id="second-lease", succeeded=True) == "completed"
+    assert first["status"] == "pending"
+    assert agency.complete_goal_by_match({"id": "first", "text": second["text"]})
+    assert first["status"] == "completed"

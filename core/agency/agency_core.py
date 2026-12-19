@@ -1602,25 +1602,11 @@ class AgencyCore:
         if not isinstance(goal, dict):
             return False
 
-        goal_id = goal.get("id")
         goal_text = goal.get("text") or goal.get("description") or goal.get("objective")
-
-        target_index = -1
-        for idx, g in enumerate(self.state.pending_goals):
-            # Check ID match if available
-            if goal_id is not None and g.get("id") == goal_id:
-                target_index = idx
-                break
-            # Check text/description/objective match
-            g_text = g.get("text") or g.get("description") or g.get("objective")
-            if goal_text and g_text == goal_text:
-                target_index = idx
-                break
-
-        if target_index == -1:
+        target_goal = self._matching_pending_goal(goal)
+        if target_goal is None:
             return False
 
-        target_goal = self.state.pending_goals[target_index]
         # Approve mutation via get_constitutional_core preflight check
         bounded_result = dict(execution_result or {})
         if bounded_result:
@@ -1781,18 +1767,24 @@ class AgencyCore:
 
     def _matching_pending_goal(self, goal: dict[str, Any]) -> dict[str, Any] | None:
         goal_id = goal.get("id")
+        if goal_id is not None:
+            matches = [candidate for candidate in self.state.pending_goals if candidate.get("id") == goal_id]
+            return matches[0] if len(matches) == 1 else None
         goal_text = goal.get("text") or goal.get("description") or goal.get("objective")
+        if not goal_text:
+            return None
+        match = None
         for candidate in self.state.pending_goals:
-            if goal_id is not None and candidate.get("id") == goal_id:
-                return candidate
             candidate_text = (
                 candidate.get("text")
                 or candidate.get("description")
                 or candidate.get("objective")
             )
-            if goal_text and candidate_text == goal_text:
-                return candidate
-        return None
+            if candidate_text == goal_text:
+                if match is not None:
+                    return None
+                match = candidate
+        return match
 
     @staticmethod
     def _bounded_goal_execution_result(
