@@ -95,3 +95,27 @@ def test_each_written_formalization_proves_the_answer_written_beside_it(name):
             continue
         proof = prove_comparison_order(StrictComparisonProblem.model_validate(case["reading"]))
         assert proof.get("answer") == case["answer"], case["text"]
+
+
+def test_a_proved_order_carries_the_fewest_premises_that_prove_it():
+    problem = StrictComparisonProblem.model_validate({"dimension": "old", "find": "maximum", "comparisons": [
+        {"greater": "A", "lesser": "B"}, {"greater": "B", "lesser": "C"},
+        {"greater": "A", "lesser": "C"}, {"greater": "C", "lesser": "D"}]})
+    proof = prove_comparison_order(problem)
+    assert proof["answer"] == "A"
+    assert proof["premises"] == [{"greater": "A", "lesser": "B"}, {"greater": "A", "lesser": "C"},
+                                 {"greater": "C", "lesser": "D"}]
+
+
+@pytest.mark.parametrize("name", ["comparison_word_problems_20261218.json",
+                                  "comparison_word_problems_20261218_second.json"])
+def test_the_premises_alone_prove_the_same_answer(name):
+    for case in json.loads((FIXTURES / name).read_text("utf-8"))["cases"]:
+        if case["answer"] is None:
+            continue
+        problem = StrictComparisonProblem.model_validate(case["reading"])
+        proof = prove_comparison_order(problem)
+        alone = prove_comparison_order(problem.model_copy(update={"comparisons": [
+            c for c in problem.comparisons if {"greater": c.greater, "lesser": c.lesser} in proof["premises"]]}))
+        assert alone["answer"] == proof["answer"] and alone["items"] == proof["items"], case["text"]
+        assert len(proof["premises"]) == proof["items"] - 1

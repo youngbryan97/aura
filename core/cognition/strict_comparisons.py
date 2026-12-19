@@ -6,6 +6,7 @@ its opposite ("younger") is the same order turned round, as WordNet gives opposi
 
 from __future__ import annotations
 
+from collections import deque
 from graphlib import CycleError, TopologicalSorter
 from typing import Any, Literal
 
@@ -28,7 +29,8 @@ class StrictComparisonProblem(BaseModel):
 
 
 def prove_comparison_order(problem: StrictComparisonProblem) -> dict[str, Any]:
-    """A unique source in a finite acyclic strict order reaches every other item."""
+    """A unique source in a finite acyclic strict order reaches every other item. A proved answer carries its premises:
+    the stated comparisons that take it past every other item, each item by the fewest."""
     graph: dict[str, set[str]] = {}
     for comparison in problem.comparisons:
         above, below = comparison.greater, comparison.lesser
@@ -43,7 +45,32 @@ def prove_comparison_order(problem: StrictComparisonProblem) -> dict[str, Any]:
     choices = sorted(ordered.get_ready())
     if len(choices) != 1:
         return {"status": "unresolved", "possible": choices}
-    return {"status": "proved", "answer": choices[0], "items": len(graph), "direction": problem.find}
+    answer = choices[0]
+    return {"status": "proved", "answer": answer, "items": len(graph), "direction": problem.find,
+            "premises": _premises(answer, problem)}
+
+
+def _premises(answer: str, problem: StrictComparisonProblem) -> list[dict[str, str]]:
+    """The comparisons that take ``answer`` past each other item, in the order they were stated."""
+    toward = problem.find == "maximum"
+    onward: dict[str, list[StrictComparison]] = {}
+    for comparison in problem.comparisons:
+        onward.setdefault(comparison.greater if toward else comparison.lesser, []).append(comparison)
+    reached, used, waiting = {answer}, set(), deque([answer])
+    while waiting:
+        for comparison in onward.get(waiting.popleft(), []):
+            beyond = comparison.lesser if toward else comparison.greater
+            if beyond not in reached:
+                reached.add(beyond)
+                used.add(id(comparison))
+                waiting.append(beyond)
+    return [{"greater": c.greater, "lesser": c.lesser} for c in problem.comparisons if id(c) in used]
+
+
+def premises_written(proof: dict[str, Any], dimension: str) -> str:
+    """A proof's premises as its order states them: "Fen > Dita, Gia > Dita (old)"."""
+    stated = ", ".join(f"{c['greater']} > {c['lesser']}" for c in proof.get("premises", []))
+    return f"{stated} ({dimension})" if stated else ""
 
 
 def read_strict_comparisons(text: str) -> dict[str, Any] | None:
@@ -53,8 +80,9 @@ def read_strict_comparisons(text: str) -> dict[str, Any] | None:
     treebanks (core/language/universal_dependencies.py). Each reads the question here on its own, and it is admitted
     only where every parse here reads the same order, the same way round, asked of the same end: a formalization two
     readers made apart is checked by the other, and one they read differently is left unresolved rather than settled by
-    either. Where only one parse is here (Stanza is not installed, or this is an event loop), that one reads it alone.
-    The second is asked only of what the first has read as such a question: most of what is put to her is not one.
+    either. Where Stanza is not installed, her shared parse reads it alone. On an event loop, where Stanza may not be
+    asked, nothing is read: a caller there reads through a worker (interface/routes/chat_floor_analysis.py). The second
+    is asked only of what the first has read as such a question: most of what is put to her is not one.
 
     MEASURED 18 December 2026 (`tools/measure_comparison_formalization.py`). On 44 word problems written after it was
     changed on the first set, 38 of them with an order to read: the reader before read 1 as written, this one 25, none
@@ -65,8 +93,9 @@ def read_strict_comparisons(text: str) -> dict[str, Any] | None:
     wrongly ("Mo." taken with its full stop for a name, and "sings better" as a degree of good where spaCy read well),
     and the agreement admitted neither."""
     from core.language.english_grammar import UNIVERSAL, parse
+    from core.language.universal_dependencies import is_worker_thread
 
-    if len(text) > 4096 or "?" not in text:
+    if len(text) > 4096 or "?" not in text or not is_worker_thread():
         return None
     first = parse(text)
     reading = _read(first) if first is not None else None

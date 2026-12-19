@@ -165,7 +165,8 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
     if said.lstrip().startswith("{"):
         notation = said
     else:
-        notation = (read_native_request(said) if allow_named else None) or read_written_plot(said)
+        # A specialist's reader may parse the request twice, and one of her parsers may not run on the loop.
+        notation = (await asyncio.to_thread(read_native_request, said) if allow_named else None) or read_written_plot(said)
     scope = current_shared_past_scope()
     if notation is None or scope is None:
         return None

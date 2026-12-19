@@ -10938,6 +10938,15 @@ needs her 27B free (her app down, or her app's own influence trials).
     asking takes less than her look did. Not seen live yet.
     Still open: what may be taken in passing and the count toward a draw in a game she did not see begin, and whether
     a step asks for a switch on or off.
+  - 18 December, evening. A typed question that states an order by comparisons is now put to her proof of the order
+    before her model (F23, point 23). Her reader of comparisons is offered to the route that takes a whole typed
+    problem to one of her exact ways (`interface/routes/chat_floor_analysis.py`), and that route now reads the
+    request in a worker, since Stanza's parse is not run on the event loop and the reader admits only what both her
+    parses read alike. "Fen is older than Dita, and Dita is younger than Gia. Who is the youngest of the three?" is
+    answered Dita in 0.38 s with her model not asked, and the answer carries the premises it was proved from, "Fen >
+    Dita, Gia > Dita (old)": for each other item, the fewest stated comparisons that put the answer past it, as point
+    23 asks of a proof. Where the clues leave two answers open the reply says so
+    (`tests/test_a_typed_order_question_is_proved_by_her.py`). Not seen live.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act

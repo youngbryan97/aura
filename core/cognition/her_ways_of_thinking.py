@@ -373,6 +373,12 @@ def native_surface_readings(said: str) -> tuple[tuple[str, dict[str, Any]], ...]
                  if (inputs := reader(said)) is not None)
 
 
+def _comparisons_read(said: str) -> dict[str, Any] | None:
+    from core.cognition.strict_comparisons import read_strict_comparisons
+
+    return read_strict_comparisons(said)
+
+
 def _exact_way(
     engine: str, form: type[BaseModel], name: str, purpose: str, *,
     read_surface: Callable[[str], dict[str, Any] | None] | None = None,
@@ -433,7 +439,8 @@ async def inequalities(concern: Concern) -> Worked | DeferredWork | None:
 
 
 @_exact_way("strict comparison order", StrictComparisonProblem, "proving an order from comparisons",
-            "checks inconsistent comparisons and proves a unique greatest or least item when the clues determine one")
+            "checks inconsistent comparisons and proves a unique greatest or least item when the clues determine one",
+            read_surface=_comparisons_read)
 async def strict_comparison_order(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("strict comparison order", StrictComparisonProblem, concern)
 

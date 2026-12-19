@@ -1245,13 +1245,13 @@ def _finite_abstraction_result(
 
 #: Each engine, by name: what it is given, to what it was asked, what it came to and how that is known.
 def _strict_comparison_order(given: Mapping[str, Any]) -> _EngineAnswer:
-    from core.cognition.strict_comparisons import StrictComparisonProblem, prove_comparison_order
+    from core.cognition.strict_comparisons import StrictComparisonProblem, premises_written, prove_comparison_order
 
     spec = StrictComparisonProblem.model_validate({key: value for key, value in given.items() if key != "within_s"})
     asked = f"find the {spec.find} in the supplied order for {spec.dimension}"
     proof = prove_comparison_order(spec)
     if proof["status"] == "proved":
-        return asked, proof["answer"], f"The strict order of {proof['items']} items has one {spec.find}.", proof
+        return asked, proof["answer"], f"The strict order of {proof['items']} items has one {spec.find}, from {premises_written(proof, spec.dimension)}.", proof
     if "cycle" in proof:
         return asked, "unresolved", "The comparisons contain a strict cycle.", proof
     return asked, "unresolved", f"The comparisons permit {len(proof['possible'])} different answers.", proof
