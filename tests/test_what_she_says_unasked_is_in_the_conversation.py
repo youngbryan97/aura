@@ -158,6 +158,7 @@ async def test_scoped_followup_keeps_its_exchange_before_publishing_and_survives
     from types import SimpleNamespace
 
     from core.conversation import sitting
+    from core.runtime.receipts import digest_principal_binding
     from core.utils.output_gate import AutonomousOutputGate
     from interface import event_bridge
 
@@ -188,7 +189,11 @@ async def test_scoped_followup_keeps_its_exchange_before_publishing_and_survives
         assert event_bridge._shape_user_facing_ws_message(event)["message"] == finished
         events.append(event)
 
-    async def receipt(*args, **kwargs):
+    async def receipt(content, *, origin, target, metadata, desktop_remark):
+        assert content == finished
+        assert metadata["recipient_principal_digest"] == digest_principal_binding(desk.principal)
+        assert desktop_remark == {"exchange_id": "e1", "occurrence_id": remark,
+                                  "recorded_at": events[-1]["metadata"]["timestamp"]}
         return "receipt"
 
     monkeypatch.setattr("core.event_bus.get_event_bus", lambda: SimpleNamespace(

@@ -189,6 +189,7 @@ class AutonomousOutputGate:
         origin: str,
         target: str,
         metadata: dict[str, Any] | None = None,
+        desktop_remark: dict[str, Any] | None = None,
     ) -> str | None:
         try:
             from core.runtime.executors import run_durable_receipt_io
@@ -223,6 +224,7 @@ class AutonomousOutputGate:
                     "accepted_sinks": list((metadata or {}).get("accepted_sinks", [])),
                     "delivery_stage": "transport_accepted",
                     "recipient_principal_digest": recipient_principal_digest,
+                    **({"desktop_remark": desktop_remark} if desktop_remark else {}),
                 },
             )
             stored = await run_durable_receipt_io(
@@ -726,10 +728,14 @@ class AutonomousOutputGate:
             prepare_desk_remark,
             she_said_unasked,
         )
+        from core.conversation.sitting import desk_context
         from core.event_bus import get_event_bus
+        from core.runtime.receipts import digest_principal_binding
 
         remark_id = metadata.get("transcript_remark_id")
-        if not isinstance(remark_id, str) or not is_remark_id(remark_id) or not desk_remark_is_current(exchange_id):
+        scope = desk_context()
+        if (scope is None or scope.conversation is None or not isinstance(remark_id, str)
+                or not is_remark_id(remark_id) or not desk_remark_is_current(exchange_id)):
             return None
         content = prepare_desk_remark(content)
         if not content:
@@ -747,8 +753,10 @@ class AutonomousOutputGate:
         except (AttributeError, RuntimeError) as exc:
             record_degradation("output_gate.primary_delivery", exc, action="kept the follow-up in its exchange")
             return None
-        metadata["accepted_sinks"] = ["event_bus"]
-        return await self._emit_output_receipt(content, origin=origin, target="primary", metadata=metadata)
+        return await self._emit_output_receipt(content, origin=origin, target="primary", metadata={
+            **metadata, "accepted_sinks": ["event_bus"],
+            "recipient_principal_digest": digest_principal_binding(scope.conversation.principal),
+        }, desktop_remark={"exchange_id": exchange_id, "occurrence_id": remark_id, "recorded_at": at})
 
     async def _send_to_secondary(
         self,
