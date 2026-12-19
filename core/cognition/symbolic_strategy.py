@@ -6,7 +6,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
 from fractions import Fraction
 from itertools import islice, permutations, product
-from math import prod
+from math import gcd, prod
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -25,7 +25,8 @@ _MAX_OBLIGATIONS = 512
 _MAX_RANK_TEMPLATES = 32
 type _Multipliers = dict[str, list[list[int | str]]]
 type _Proof = tuple[str, tuple[LinConstraint, ...]]
-type _SupportedWitness = tuple[tuple[LinConstraint, Fraction], ...]
+type _Direction = tuple[tuple[str, Fraction], ...]
+type _SupportedWitness = tuple[tuple[_Direction, Fraction], ...]
 _Integer = Annotated[int, Field(gt=-(1 << 256), lt=1 << 256)]
 _Name = Annotated[str, Field(min_length=1, max_length=80)]
 _Interval = Annotated[list[_Integer], Field(min_length=2, max_length=2)]
@@ -92,8 +93,11 @@ def _box(bounds: _Box) -> tuple[LinConstraint, ...]:
 
 
 def _negate_integer(row: LinConstraint) -> LinConstraint:
-    # The rows are integer expressions, so their strict negation is closed at the next integer.
-    return LinConstraint(tuple((axis, -value) for axis, value in row.coeffs), -row.rhs - 1)
+    # Each integer input contributes a multiple of the coefficients' gcd.
+    # The first violating value is the next point on that lattice.
+    stride = gcd(*(value.numerator for _, value in row.coeffs)) or 1
+    threshold = stride * (row.rhs // stride + 1)
+    return LinConstraint(tuple((axis, -value) for axis, value in row.coeffs), Fraction(-threshold))
 
 
 def _after(row: LinConstraint, action: GuardedAction) -> LinConstraint:
@@ -204,7 +208,9 @@ def _local_obligations(
 ) -> Iterator[_Proof]:
     region = regions[name]
     for index, rank in enumerate(spec.rank.get(name, ())):
-        negative = LinConstraint(_form(rank).coeffs, Fraction(-rank.constant - 1))
+        rank_form = _form(rank)
+        nonnegative = LinConstraint(tuple((axis, -value) for axis, value in rank_form.coeffs), -rank_form.rhs)
+        negative = _negate_integer(nonnegative)
         yield f"negative rank {index}", region + (negative,)
     terminal = spec.locations[name].terminal
     if terminal is not None:
@@ -308,8 +314,14 @@ def _scope(spec: SymbolicStrategy) -> dict[str, Any]:
     }
 
 
-def _source_witnesses(sources: list[SymbolicStrategySource]) -> dict[LinConstraint, list[tuple[_SupportedWitness, str]]]:
-    """Index checked contradictions by a premise they actually use."""
+def _row_direction(row: LinConstraint) -> tuple[_Direction, Fraction]:
+    """Normalize positive rescalings without changing an inequality's direction."""
+    scale = abs(row.coeffs[0][1]) if row.coeffs else Fraction(1)
+    return tuple((axis, value / scale) for axis, value in row.coeffs), scale
+
+
+def _source_witnesses(sources: list[SymbolicStrategySource]) -> dict[_Direction, list[tuple[_SupportedWitness, str]]]:
+    """Index checked contradictions by their positively normalized premise directions."""
     known = defaultdict(list)
     seen = set()
     for source in sources:
@@ -322,8 +334,9 @@ def _source_witnesses(sources: list[SymbolicStrategySource]) -> dict[LinConstrai
             supported = defaultdict(Fraction)
             for index, weight in witness.multipliers:
                 if weight > 0:
-                    supported[rows[index]] += weight
-            support = tuple(supported.items())
+                    direction, scale = _row_direction(rows[index])
+                    supported[direction] += weight * scale
+            support = tuple(sorted(supported.items()))
             if support not in seen:
                 seen.add(support)
                 known[support[-1][0]].append((support, receipt["receipt_sha256"]))
@@ -345,11 +358,20 @@ def prove_symbolic_strategy(
             if len(proofs) >= _MAX_OBLIGATIONS:
                 raise ValueError("the symbolic proof budget was exhausted")
             if known:
-                positions = {row: index for index, row in enumerate(constraints)}
-                for row in positions:
-                    for support, source in known.get(row, ()):
+                positions = {}
+                for index, row in enumerate(constraints):
+                    direction, scale = _row_direction(row)
+                    strength = (row.rhs / scale, not row.strict)
+                    previous = positions.get(direction)
+                    if previous is None or strength < previous[2]:
+                        positions[direction] = index, scale, strength
+                for direction in positions:
+                    for support, source in known.get(direction, ()):
                         if all(premise in positions for premise, _ in support):
-                            proof = FarkasCertificate(tuple((positions[premise], weight) for premise, weight in support))
+                            proof = FarkasCertificate(tuple(
+                                (positions[premise][0], weight / positions[premise][1])
+                                for premise, weight in support
+                            ))
                             if check_farkas(constraints, proof).verified:
                                 proofs[constraints], reused[constraints] = proof, source
                                 return proof

@@ -299,3 +299,32 @@ async def test_symbolic_regions_multiply_after_the_interaction_is_checked(monkey
     changed = prove_symbolic_strategy(SymbolicStrategy.model_validate(inputs), sources=sources)
     assert changed["status"] == "unresolved"
     assert "rank unchanged" in changed["first_unproved_obligation"]
+
+
+def test_symbolic_proof_reuses_witnesses_under_positive_inequality_scaling():
+    from core.cognition.symbolic_strategy import SymbolicStrategySource
+
+    size = 10**30
+    original = _scenario(size)
+    source = SymbolicStrategy.model_validate(original)
+    certificate = prove_symbolic_strategy(source)
+    assert certificate["status"] == "proved"
+    target = deepcopy(original)
+    for location in target["locations"].values():
+        for action in location.get("actions", {}).values():
+            for guard in action.get("guards", []):
+                guard["terms"] = {name: coefficient * 37 for name, coefficient in guard["terms"].items()}
+                guard["constant"] = guard.get("constant", 0) * 37
+    scaled = SymbolicStrategy.model_validate(target)
+    proof = prove_symbolic_strategy(scaled, sources=[SymbolicStrategySource(problem=source, certificate=certificate)])
+    assert proof["status"] == "proved" and recheck_symbolic_strategy(scaled, proof)
+    assert proof["policy"] == certificate["policy"]
+    assert proof["initial_configurations"] == certificate["initial_configurations"]
+    assert proof["witness_searches"] < proof["obligations"] // 4
+
+    # Changing the threshold instead of its units leaves an actual uncovered integer.
+    target["locations"]["review"]["actions"]["approve_one"]["guards"][0]["constant"] = 38
+    target["locations"]["review"]["actions"]["defer"]["guards"][0]["constant"] = 38
+    assert prove_symbolic_strategy(SymbolicStrategy.model_validate(target), sources=[
+        SymbolicStrategySource(problem=source, certificate=certificate),
+    ])["status"] == "unresolved"
