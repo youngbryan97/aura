@@ -317,10 +317,14 @@ def test_a_locked_vault_bounds_passive_recovery_and_allows_an_explicit_retry(mon
     assert not vault._ensure_ready()
     assert not vault.add_memory("Still unavailable.")
     assert attempts == [0.0, clock[0]]
+    clock[0] += black_hole_vault._VAULT_REOPEN_INTERVAL_S
+    assert not vault._ensure_ready()
+    assert attempts == [0.0, black_hole_vault._VAULT_REOPEN_INTERVAL_S]
     assert artifact.read_text() == original
     assert vault._run_initialize_blocking(explicit=True)
     assert vault._ensure_ready()
-    assert attempts == [0.0, clock[0], clock[0]]
+    assert attempts == [0.0, black_hole_vault._VAULT_REOPEN_INTERVAL_S, clock[0]]
+    assert vault._passive_reopen_interval == black_hole_vault._VAULT_REOPEN_INTERVAL_S
 
 
 @pytest.mark.parametrize(("case", "failure"), (

@@ -38,6 +38,7 @@ logger = logging.getLogger("Aura.BlackHoleVault")
 SEMANTIC_DECAY_LAMBDA_PER_DAY = 0.08
 _VAULT_WRITE_TIMEOUT_S = 30.0
 _VAULT_REOPEN_INTERVAL_S = 30.0
+_VAULT_MAX_REOPEN_INTERVAL_S = 300.0
 _VAULT_LOAD_ERRORS = (
     OSError,
     json.JSONDecodeError,
@@ -92,6 +93,7 @@ class BlackHoleVault(_LetsMemoriesGo):
         self._initialization_lock = checked_lock("black_hole_vault.initialization")
         self._initialization: Future[bool] | None = None
         self._next_passive_open = 0.0
+        self._passive_reopen_interval = _VAULT_REOPEN_INTERVAL_S
         self._initialized = False
         self._init_error: Optional[str] = None
         if not verify_only:
@@ -151,10 +153,16 @@ class BlackHoleVault(_LetsMemoriesGo):
             record_degradation("black_hole_vault.load", exc,
                                action="left the encrypted vault in place and blocked new vault writes")
         finally:
-            flight.set_result(available)
             with self._initialization_lock:
-                self._next_passive_open = 0.0 if available else time.monotonic() + _VAULT_REOPEN_INTERVAL_S
+                if available:
+                    self._next_passive_open = 0.0
+                    self._passive_reopen_interval = _VAULT_REOPEN_INTERVAL_S
+                else:
+                    interval = self._passive_reopen_interval
+                    self._next_passive_open = time.monotonic() + interval
+                    self._passive_reopen_interval = min(2 * interval, _VAULT_MAX_REOPEN_INTERVAL_S)
                 self._initialization = None
+            flight.set_result(available)
         return available
 
     def _ensure_ready(self, *, join_in_flight: bool = True) -> bool:
