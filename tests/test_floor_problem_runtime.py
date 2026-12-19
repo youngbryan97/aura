@@ -21,6 +21,8 @@ from core.cognition.the_floor_she_stands_on import (
 from core.runtime.evidence_ancestry import MODEL_ROOT
 from interface.routes.chat_floor_analysis import floor_problem_from_message, read_explicit_floor_problem
 
+pytestmark = pytest.mark.usefixtures("grammars_loaded")
+
 
 @pytest.mark.parametrize("fault", ("limit", "observation"))
 def test_exact_worker_aborts_before_solving_without_a_valid_memory_budget(fault):

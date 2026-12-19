@@ -11,8 +11,8 @@ from core.config import config
 from core.container import ServiceContainer
 from core.council.god_council import GodCouncil
 from core.epistemics import get_truth_engine
-from core.factory.software_factory import SoftwareFactory
 from core.factory.code_writer import CodeWriter
+from core.factory.software_factory import SoftwareFactory
 from core.forge import get_self_improvement_forge
 from core.kernel.leviathan_kernel import get_leviathan_kernel
 from core.memory.memory_civilization import get_memory_civilization

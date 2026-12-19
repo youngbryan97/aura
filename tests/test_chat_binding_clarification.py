@@ -14,6 +14,8 @@ from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
 from core.skills.web_search import EnhancedWebSearchSkill
 from interface.routes import chat_inquiry_clarification as clarification
 
+pytestmark = pytest.mark.usefixtures("grammars_loaded")
+
 AMBIGUOUS = "Find information about the history of the bicycle on the internet"
 
 

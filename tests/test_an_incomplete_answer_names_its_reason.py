@@ -16,6 +16,7 @@ no reason at all.
 
 from __future__ import annotations
 
+import ast
 import inspect
 
 from core.brain.llm.mlx_worker_surface_quality import (
@@ -100,29 +101,32 @@ def test_a_refusal_with_no_named_condition_says_so():
     ]
 
 
+def _conditions_no_reason_names(decision: str, reasons: str) -> set[str]:
+    """What ``decision`` works out and settles ``satisfied`` on, that no key read in ``reasons`` carries."""
+    body = ast.parse(decision).body[0]
+    settled = next(node.value for node in ast.walk(body)
+                   if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "satisfied")
+    worked_out = {node.id for node in ast.walk(body) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
+    receipt = next(node.value for node in ast.walk(body) if isinstance(node, ast.Return) and isinstance(node.value, ast.Dict))
+    read = {node.value for node in ast.walk(ast.parse(reasons)) if isinstance(node, ast.Constant)}
+    carried = {name.id for key, value in zip(receipt.keys, receipt.values, strict=True) if key.value in read
+               for name in ast.walk(value) if isinstance(name, ast.Name)}
+    return {node.id for node in ast.walk(settled) if isinstance(node, ast.Name)} & worked_out - carried
+
+
 def test_every_condition_the_contract_reads_is_one_this_can_name():
     # A condition added to the receipt's decision must be nameable here, or
     # the next live warning is unexplained again.
     decision = inspect.getsource(_semantic_completion_receipt_state)
-    tail = decision[decision.index("eos_stop_ready = bool(") :]
-    named = inspect.getsource(semantic_completion_blockers)
-    for key in (
-        "missing_indexes",
-        "discourse_missing",
-        "quality_reasons",
-        "epistemic_covered",
-        "eos_completion_boundary",
-    ):
-        assert key in tail
-    for reported in (
-        "semantic_completion_missing_part_indexes",
-        "semantic_completion_unfulfilled_discourse",
-        "semantic_completion_quality_reasons",
-        "semantic_completion_epistemic_partition_covered",
-        "semantic_completion_eos_boundary",
-        "semantic_completion_terminal_boundary",
-    ):
-        assert reported in named
+    reasons = inspect.getsource(semantic_completion_blockers)
+    assert _conditions_no_reason_names(decision, reasons) == set()
+    # And one that was added and not named is found.
+    unnamed = decision.replace("    satisfied = bool(\n        required\n",
+                               "    one_more = True\n    satisfied = bool(\n        required\n        and one_more\n")
+    assert _conditions_no_reason_names(unnamed, reasons) == {"one_more"}
+    # As is one whose reason is taken away.
+    silent = reasons.replace("semantic_completion_unfulfilled_discourse", "left_out")
+    assert _conditions_no_reason_names(decision, silent) == {"discourse_missing"}
 
 
 def test_the_worker_logs_the_derived_reasons():

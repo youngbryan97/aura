@@ -16,13 +16,7 @@ from core.skills.file_operation import FileOpInput
 from core.skills.http_request import HttpRequestInput
 from core.skills.install_package import InstallPackageParams, InstallPackageSkill
 
-
-@pytest.fixture(scope="module", autouse=True)
-def _grammars_loaded():
-    """Each request is read by the grammars themselves, whichever test comes first and however busy the machine is."""
-    from core.language.english_grammar import prewarm_binding_grammars
-
-    prewarm_binding_grammars()
+pytestmark = pytest.mark.usefixtures("grammars_loaded")
 
 
 @pytest.mark.parametrize(("said", "expected"), [

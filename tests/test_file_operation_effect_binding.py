@@ -15,6 +15,8 @@ from core.skills.file_operation_effects import (
     file_operation_evidence,
 )
 
+pytestmark = pytest.mark.usefixtures("grammars_loaded")
+
 _PATH = "/tmp/aura-file-binding/report.txt"
 _DESTINATION = "/tmp/aura-file-binding/archive.txt"
 

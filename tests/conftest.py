@@ -3538,3 +3538,15 @@ def _a_watcher_hears_each_test_afresh():
     forget_what_was_heard()
     yield
     forget_what_was_heard()
+
+
+@pytest.fixture(scope="session")
+def grammars_loaded():
+    """Her grammars, in before a test reads by them.
+
+    On an event loop the first read of one is "not in yet" while it loads behind the loop, which is right for her and
+    made a test pass or fail by what had run before it.
+    """
+    from core.language.english_grammar import prewarm_binding_grammars
+
+    prewarm_binding_grammars()

@@ -202,6 +202,8 @@ async def test_conversation_resolves_a_qualified_operation_without_semantic_rele
     monkeypatch.setattr(her_operational_self, "what_of_herself_bears", lambda *_: set())
     monkeypatch.setattr(what_fits, "how_parts_fit", lambda *_: {})
     monkeypatch.setattr(chat_preflight, "_reference_corpus_summary", lambda *_: [])
+    # What is read is asked here, and not how soon: a busy machine runs past what a turn can wait.
+    monkeypatch.setattr(her_operational_self, "_SELF_EVIDENCE_BUDGET_S", 60.0)
 
     supplied = await her_operational_self.inject_operational_self_context("How does computer_use.pursue_on_screen work?")
     assert "action=pursue_on_screen" in supplied and "window pixels" in supplied

@@ -3538,7 +3538,10 @@ async def test_worker_checks_only_the_reply_it_owes_after_native_computation(che
     from core.brain.llm.mlx_worker_surface_quality import _semantic_completion_receipt_state
     from core.conversation.supporting_evidence import source_findings_for_delivery
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
-    from core.conversation.user_surface_contract import bind_user_surface_prompt, resolve_user_surface_prompt
+    from core.conversation.user_surface_contract import (
+        bind_user_surface_prompt,
+        resolve_user_surface_prompt,
+    )
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from interface.routes.chat_supporting_evidence import record_computational_support
 

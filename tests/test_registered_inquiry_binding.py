@@ -10,6 +10,8 @@ from core.knowledge.local_corpus import LocalCorpusStore
 from core.language.english_grammar import prewarm_english_grammar
 from core.skills.local_reference import LocalReferenceInput, LocalReferenceSearchSkill
 
+pytestmark = pytest.mark.usefixtures("grammars_loaded")
+
 
 @pytest.fixture(scope="module", autouse=True)
 def _warm_the_parser():
