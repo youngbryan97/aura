@@ -80,6 +80,18 @@ def test_each_act_asked_keeps_its_own_words_and_what_hangs_off_them():
     assert [words for words, _at in planner.what_is_asked("Find a man who sings and dances.")] == ["Find a man who sings and dances"]
 
 
+@pytest.mark.parametrize("said, asks", [
+    ("What time is it, and how are you running right now?", ["What time is it", "how are you running right now"]),
+    ("Look up the Forth Bridge, and what time is it?", ["Look up the Forth Bridge", "what time is it"]),
+    ("How long is the Forth Bridge, and who built it?", ["How long is the Forth Bridge", "who built it"]),
+    # What is only told is not asked.
+    ("The bridge is old. Find out when it was built.", ["Find out when it was built"]),
+    ("Tell me what you are working on and how it is going.", ["Tell me what you are working on and how it is going"]),
+])
+def test_everything_asked_is_found_whatever_verb_it_rests_on(said, asks):
+    assert [words for words, _at in planner.what_is_asked(said)] == asks
+
+
 def test_nothing_is_planned_where_her_readers_are_not_there(monkeypatch):
     monkeypatch.setattr(planner, "_vectors", lambda texts: None)
     assert planner.worked_out("Find a page.", {"finder": "Find a page in the atlas."}) is None

@@ -60,6 +60,8 @@ CALLED_FOR = 0.0
 AMONG = 40
 #: The forms of a verb that say when.
 _TENSED = frozenset({"VBD", "VBZ", "VBP"})
+#: The grammar's tags for the words a question opens with.
+_ASKING_WORDS = frozenset({"WP", "WP$", "WDT", "WRB"})
 #: How an ability being wanted is put to her reader of entailment.
 WANTED = "What is wanted is {}."
 #: What a chain counts against each step, and against a second step from the same part, in the same odds.
@@ -97,12 +99,13 @@ class Planned:
 @dataclass(frozen=True, slots=True)
 class _Part:
     #: What is said, as it is held beside an ability; the words of the request it is, exactly; where they begin; whether it is
-    #: asked of her; and the sentence it is in.
+    #: an act asked of her; the sentence it is in; and whether it asks for anything, as an act or as a question.
     said: str
     written: str
     at: int
     asked: bool
     sentence: str
+    asks: bool = False
 
 
 def _acts_of_their_own(read: Any) -> frozenset[int]:
@@ -113,6 +116,26 @@ def _acts_of_their_own(read: Any) -> frozenset[int]:
     asked = directed_predicates(read)
     return frozenset(word.i for word in read if word.dep_ == "conj" and word.tag_ == "VB" and word.head.tag_ in _TENSED
                      and any(above.i in asked for above in word.ancestors))
+
+
+def _rests_on_being(word: Any) -> bool:
+    """Whether a whole clause rests on "is" or the like: "what time is it" has no other verb."""
+    while word.dep_ == "conj" and word.pos_ == "AUX":
+        word = word.head
+    return word.dep_ == "ROOT"
+
+
+def _what_asks(read: Any, acts: frozenset[int]) -> set[int]:
+    """The acts and questions put to her. A clause joined to a question is asked with it, and so is a question joined to an
+    act: "look up who built it, and what time is it?" asks two things."""
+    from core.language.what_she_is_asked_to_do import requested_predicates
+
+    asks = set(requested_predicates(read) | acts)
+    for word in read:
+        if (word.dep_ == "conj" and word.pos_ in ("VERB", "AUX") and word.head.i in asks
+                and (word.head.i not in acts or word.left_edge.tag_ in _ASKING_WORDS)):
+            asks.add(word.i)
+    return asks
 
 
 def _parts_of(said: str) -> list[_Part]:
@@ -126,9 +149,10 @@ def _parts_of(said: str) -> list[_Part]:
         return []
     apart = _acts_of_their_own(read)
     asked = directed_predicates(read) | apart
+    asks = _what_asks(read, asked)
     found: dict[str, _Part] = {}
     for verb in read:
-        if verb.pos_ != "VERB" or all(one.dep_ in ("aux", "auxpass", "punct", "nsubj", "neg") for one in verb.children):
+        if not (verb.pos_ == "VERB" or verb.pos_ == "AUX" and _rests_on_being(verb)) or all(one.dep_ in ("aux", "auxpass", "punct", "nsubj", "neg") for one in verb.children):
             continue
         words = asked_clause(verb)
         what = " ".join(one.text for one in words).strip()
@@ -148,17 +172,17 @@ def _parts_of(said: str) -> list[_Part]:
             while first < verb.i and (read[first].is_punct or read[first].dep_ == "cc"):
                 first += 1
             found[what] = _Part(what, said[read[first].idx:read[last].idx + len(read[last].text)], verb.idx, verb.i in asked,
-                                verb.sent.text.strip())
+                                verb.sent.text.strip(), verb.i in asks)
     return sorted(found.values(), key=lambda part: part.at) or [_Part(said, said, 0, False, said)]
 
 
 def what_is_asked(said: str) -> list[tuple[str, int]]:
-    """Each part of ``said`` that asks for something, in its own words, and where it begins: the acts asked of her, or
-    whatever is said that is not part of another, where none is."""
+    """Each part of ``said`` that asks for something, in its own words, and where it begins: the acts and the questions put
+    to her, or whatever is said that is not part of another, where there are none."""
     parts = _parts_of(str(said or "").strip())
     found: list[tuple[str, int]] = []
     end = 0
-    for part in [one for one in parts if one.asked] or parts:
+    for part in [one for one in parts if one.asks] or parts:
         start = said.find(part.written, end)
         if start >= 0:
             found.append((part.written, start))

@@ -205,6 +205,10 @@ What the bench shows:
    full-strength game is one.
 6. Playing a position out with her own search on both sides is no second witness at her strength: from turn 58 it gave
    Black two wins in four after the losing move and after the safe one alike.
+7. The habits of her search are not what costs her the traps. On 19 December eight of them were changed one at a time,
+   on the undecided positions of half the games (454 cases from 10 games), at 400,000 positions a move. A trap cost
+   24.1 centipawns as she searches now and 23.2 under the best of the eight, which is noise, and five of the eight
+   made her choices clearly worse overall. None was adopted. The other half of the games is unspent.
 
 ## Situations, not one rule
 
@@ -255,7 +259,29 @@ of situation they are in. The order of work follows from it:
    Stockfish's line from turn 58 she judged the ending at about half its size at every ply, at depth 22 to 32. A rule
    that steers her away from endings needs her own record to show her judgement weaker there, and it does not. What
    could teach it is positions of that kind, taught at volume by her learning from a better one, and measured on
-   positions held out. That is open.
+   positions held out.
+
+   Tried on 19 December, and nothing was adopted. Of the positions with 11 to 17 pieces that she calls level, this is
+   the share that is truly decided, on games held out of her fitting. From one million lessons, with some repeated:
+
+   | Lessons | Misread |
+   | --- | --- |
+   | One million, as now | 14.6% |
+   | The same, her biggest misses repeated | 16.4% |
+   | The same, those with 11 to 17 pieces repeated | 16.6% |
+   | The same, a random share repeated | 15.3% |
+
+   With 750,000 new lessons added, on another set of held-out games, two seeds averaged:
+
+   | Lessons | Misread |
+   | --- | --- |
+   | One million | 11.6% |
+   | And new ones with 11 to 17 pieces | 9.6% |
+   | And new ones drawn at random | 9.9% |
+
+   Repeating lessons made it worse. New ones of any kind helped, and a diet of this kind helped no more than chance
+   would allow over a random one. Open: how far new lessons of every kind go, and whether the network that learns from
+   them is too small to hold more.
 4. **A pass of her search begun only where it can finish.** Built as a habit of her compiled search
    (`predicts_the_next`): measured on 600 of the bench's positions at a 2 s share, it chose as well as the present rule
    (8.7 centipawns a move against 9.0 at equal time; 18 moves differed) with a shorter slow tail. It is off until

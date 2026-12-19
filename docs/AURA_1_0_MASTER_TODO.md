@@ -10997,6 +10997,21 @@ needs her 27B free (her app down, or her app's own influence trials).
     fails, and plan over her ways of thinking as well as her skills. Not seen live.
     Also found: what each ability gives had never been kept, since it was noted only in `action_executor.py`, which
     hardly any use of one goes through. It is noted now at the end of every use (`core/capability_engine.py`).
+  - 19 December, later. 16 of her 100 abilities said nothing of what they take, so no plan could ever use one of them. 11
+    now say it: the clock, what machine she is on, looking at the screen, planning mode, a message to another agent, the
+    three that work her voice, her two ways of resting, and the check of her own links. The other five are
+    left (`coding_skill`, `curiosity`, `embodiment`, `native_chat`, `train_self`), and
+    `tests/test_each_ability_says_what_it_takes.py` lets that list only shrink. Saying it found a fault in two of
+    them: the engine hands an ability its inputs as they are, and these read them only from under "params", so planning
+    mode could be entered and never left, and the machine's full detail was never given when asked for. Coding read its
+    inputs the same way, and is mended too.
+    Her planner now takes a question that rests on "is" for a part of what was asked ("what time is it"), and a question
+    joined to another, or to an act, is no longer left out of the plan without a word. On TaskBench that moves her steps by
+    0.0 to 0.7 points, within the noise, and links by -0.8 to 0.4. On the 60 requests written for her own abilities she
+    now plans 3 rightly where she planned 2, none wrongly, and leaves alone all 10 that ask for nothing. Taking
+    steps only from the parts that ask was tried there and lost 16 to 39 points, so every part still counts.
+    Open: a file named without its folder ("notes.txt") is not read as one; and a question joined after "look up who ..."
+    can be hung on the wrong word by her parser, in which case she asks and runs nothing. Not seen live.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act
