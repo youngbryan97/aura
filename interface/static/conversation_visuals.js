@@ -21,7 +21,8 @@
         const match = String(text).trim().match(/^([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(%|ms|s|px|GB|MB|KB|tok\/s)?$/);
         if (!match) return null;
         const value = Number(match[1].replaceAll(',', '').replace('−', '-'));
-        return Number.isFinite(value) ? { value, unit: match[2] || '', label: text } : null;
+        return Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER
+            ? { value, unit: match[2] || '', label: text } : null;
     }
 
     function sourceView(source, label) {
@@ -244,7 +245,6 @@
         const bounds = plot.axes.map((_, axis) => [
             Math.min(...points.map(point => point[axis])), Math.max(...points.map(point => point[axis])),
         ]);
-        const center = bounds.map(([low, high]) => (low + high) / 2);
         const halves = bounds.map(([low, high]) => (high - low) / 2);
         const radius = Math.hypot(...halves) || 1;
         const scales = plot.scale === 'axis' ? halves.map(half => (half || 1) * Math.sqrt(3)) : halves.map(() => radius);
@@ -261,7 +261,8 @@
             const up = Math.cos(elevation), tilt = Math.sin(elevation);
             const project = point => {
                 if (spatial) {
-                    const [x, y, z] = point.map((value, index) => (value - center[index]) / scales[index]);
+                    const [x, y, z] = point.map((value, index) =>
+                        (value - bounds[index][0] - halves[index]) / scales[index]);
                     const forward = x * s + y * c;
                     return [220 + 135 * (x * c - y * s), 158 - 135 * (z * up + forward * tilt),
                         forward * up - z * tilt];
@@ -316,6 +317,13 @@
                     group.append(point);
                 });
                 picture.append(group);
+            }
+            if (plot.interactive && samples.length > 1) {
+                const [group, point] = samples[sample];
+                const [cx, cy] = project(plot.series[group].points[point]);
+                picture.append(svg('circle', {
+                    cx, cy, r: 7, class: 'conversation-plot-selection', 'data-series': group, 'aria-hidden': 'true',
+                }));
             }
         }
         draw();

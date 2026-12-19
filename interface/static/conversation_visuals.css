@@ -74,6 +74,7 @@
 .conversation-plot-series polyline { fill: none; stroke: var(--plot-color); stroke-width: 2.25; }
 .conversation-plot-series polygon { fill: var(--plot-color); fill-opacity: .16; stroke: var(--plot-color); stroke-opacity: .5; stroke-width: .65; }
 .conversation-plot-series circle { fill: var(--plot-color); stroke: var(--aura-raised, #211b2b); stroke-width: 1.1; }
+.conversation-plot-selection { fill: none; stroke: var(--plot-color); stroke-width: 2; pointer-events: none; }
 .conversation-plot [data-series="1"] { --plot-color: #68d5ca; }
 .conversation-plot [data-series="2"] { --plot-color: #ffbb86; }
 .conversation-plot [data-series="3"] { --plot-color: #ec97c7; }

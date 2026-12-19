@@ -8,7 +8,7 @@ vm.runInNewContext(readFileSync(`${root}/interface/static/conversation_visuals.j
 const { numberOf, flowOf } = context.window.AuraConversationVisuals;
 assert.equal(numberOf('1,024 ms').value, 1024);
 assert.equal(numberOf('−2.5%').value, -2.5);
-for (const missing of ['N/A', '—', '~12', '3–5', '54/60', '', 'NaN', 'Infinity', '1,23']) {
+for (const missing of ['N/A', '—', '~12', '3–5', '54/60', '', 'NaN', 'Infinity', '1,23', '9,007,199,254,740,993']) {
     assert.equal(numberOf(missing), null, missing);
 }
 const flow = flowOf('flowchart LR\nA[Observe] --> B[Act] --> C[Check]');
