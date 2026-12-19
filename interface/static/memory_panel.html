@@ -650,6 +650,7 @@
             const note = nexusEl('nexus-note');
             const { cx, cy, R, tilt, rInner, rOuter } = NX;
             const events = Array.isArray(data.recent_events) ? data.recent_events : [];
+            const unavailable = data.vault_state && data.vault_state !== 'ready';
 
             const parts = [
                 `<defs>
@@ -682,7 +683,8 @@
             ];
 
             if (!events.length) {
-                parts.push(`<text x="${cx}" y="${cy + 118}" text-anchor="middle" class="nexus-null">the vault is holding nothing yet</text>`);
+                const label = unavailable ? 'Encrypted vault unavailable' : 'No vault memories';
+                parts.push(`<text x="${cx}" y="${cy + 118}" text-anchor="middle" class="nexus-null">${label}</text>`);
             } else {
                 const maxAge = Math.max(1, ...events.map(e => Number(e.age_seconds) || 0));
                 const maxGravity = Math.max(1, ...events.map(e => Number(e.gravity) || 0));
@@ -705,6 +707,7 @@
                     const tx = cx + orbit * Math.cos(trailStart);
                     const ty = cy + orbit * tilt * Math.sin(trailStart);
                     const layer = Math.sin(angle) >= 0 ? 'front' : 'back';
+                    const recall = e.gravity == null ? '' : `recalled ${gravity} time(s) · `;
                     return {
                         layer,
                         markup:
@@ -714,7 +717,7 @@
                                 ? `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(mass * 2.0).toFixed(1)}" class="nexus-halo"/>`
                                 : '') +
                             `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${mass.toFixed(1)}" class="nexus-mote" opacity="${bright.toFixed(2)}">` +
-                            `<title>${escapeAttr(e.text || '')}\n\nrecalled ${gravity} time(s) · ${formatAge(age)} old</title></circle>`,
+                            `<title>${escapeAttr(e.text || '')}\n\n${recall}${formatAge(age)} old</title></circle>`,
                     };
                 });
                 // Motes on the far side of the orbit pass behind the shadow.
@@ -740,9 +743,13 @@
                 const degraded = data.degraded
                     ? ` · degraded: ${(data.degradation_reasons || []).join(', ')}`
                     : '';
-                note.textContent = events.length
-                    ? `Distance from the core is age; size is how often she has reached for it.${degraded}`
-                    : `Nothing in the vault yet.${degraded}`;
+                const reading = unavailable
+                    ? 'Encrypted vault unavailable.'
+                    : events.length && !data.is_fallback
+                        ? 'Distance from the core shows age. Size shows how often she recalled each memory.'
+                        : 'The vault is empty.';
+                const source = data.is_fallback ? ' Showing recent episodes.' : '';
+                note.textContent = `${reading}${source}${degraded}`;
             }
         }
 

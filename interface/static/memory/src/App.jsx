@@ -7,12 +7,12 @@ import { fetchMemoryStats, getLocalState, setLocalState } from './utils/apiProxy
 const DEFAULT_STATS = {
     status: 'offline',
     horcrux: 'UNKNOWN',
-    shards_active: 0,
-    total_nodes: 0,
-    total_mass_kb: 0,
-    bit_density: 0,
+    shards_active: null,
+    total_nodes: null,
+    total_mass_kb: null,
+    bit_density: null,
     radius_cm: 10,
-    evaporation_count: 0,
+    evaporation_count: null,
     recent_events: [],
 };
 
@@ -101,10 +101,10 @@ function App() {
                         {syncState === 'live' ? 'Live Sync' : syncState === 'stale' ? 'Cached Sync' : 'Offline'}
                     </div>
                     <div className="flex flex-col items-end">
-                        <span className="text-[9px] uppercase tracking-widest text-gray-500 mb-1">Horcrux Integrity</span>
+                        <span className="text-[9px] uppercase tracking-widest text-gray-500 mb-1">Observed Shards</span>
                         <div className="flex gap-1.5">
-                            {[...Array(5)].map((_, i) => (
-                                <ShardNode key={i} active={i < stats.shards_active} />
+                            {stats.shards_active == null ? '—' : Array.from({ length: stats.shards_active }, (_, i) => (
+                                <ShardNode key={i} active />
                             ))}
                         </div>
                     </div>
@@ -169,7 +169,7 @@ function App() {
                 <div className="col-span-3 flex flex-col min-h-0 glass rounded-3xl p-6 border-purple-500/10">
                     <h3 className="text-[10px] uppercase font-bold tracking-widest text-purple-400 mb-6 flex items-center gap-2">
                         <div className="w-1.5 h-1.5 bg-purple-500 rounded-full animate-pulse"></div>
-                        Neural Stream (Recent Recall)
+                        {stats.is_fallback ? 'Recent Episodes' : 'Recent Recall'}
                     </h3>
                     <div className="flex-1 overflow-y-auto space-y-4 pr-2 custom-scrollbar">
                         {(stats.recent_events || []).map((ev, i) => (
@@ -178,7 +178,7 @@ function App() {
                                 <div className="flex flex-col gap-1">
                                     <div className="flex justify-between items-center text-[9px] mono text-gray-500 mb-0.5">
                                         <span>T-{ev.age_seconds}s</span>
-                                        <span className="text-purple-500/60 font-bold">G: {ev.gravity}</span>
+                                        {ev.gravity != null && <span className="text-purple-500/60 font-bold">G: {ev.gravity}</span>}
                                     </div>
                                     <p className="text-[11px] leading-relaxed text-gray-300 font-light group-hover:text-white transition-colors tracking-tight">
                                         {ev.text}
@@ -188,7 +188,7 @@ function App() {
                         ))}
                         {(!stats.recent_events || stats.recent_events.length === 0) && (
                             <div className="h-full flex items-center justify-center italic text-gray-600 mono text-xs">
-                                Singularity is void...
+                                {stats.vault_state === 'ready' ? 'No recent memories' : 'Encrypted vault unavailable'}
                             </div>
                         )}
                     </div>

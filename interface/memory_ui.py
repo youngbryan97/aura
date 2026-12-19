@@ -41,13 +41,22 @@ async def get_vault_stats():
 
     vault = getattr(facade, "vector", None) or getattr(facade, "vault", None)
     if not facade or not vault:
-        return {"status": "offline", "error": "BlackHoleVault not found"}
+        return {"status": "offline", "vault_state": "unavailable", "error": "BlackHoleVault not found"}
 
+    memories = []
+    vault_state = "ready"
     try:
-        memories = list(getattr(vault, "memories", []) or [])
+        status = getattr(vault, "recovery_status", None)
+        if callable(status):
+            vault_state = status()["state"]
+        if vault_state == "ready":
+            memories = list(getattr(vault, "memories", []) or [])
+        else:
+            degradations.append("Encrypted vault is unavailable")
     except _MEMORY_UI_RECOVERABLE_ERRORS as e:
         _record_memory_ui_degradation("Memory vault read failed", e, degradations)
-        memories = []
+        vault_state = "unavailable"
+    vault_observed = vault_state == "ready"
     
     # 1. Mass/Density (Bekenstein)
     try:
@@ -71,16 +80,16 @@ async def get_vault_stats():
     evaporating = len(memories) - len(active_mems)
     
     # 3. Horcrux Health
-    horcrux_status = "STABLE"
-    shard_count = 0
-    if hasattr(vault, "horcrux"):
+    horcrux_status = "UNKNOWN" if vault_observed else "UNAVAILABLE"
+    shard_count = None
+    if vault_observed and hasattr(vault, "horcrux"):
         try:
             shards = await vault.horcrux.check_shards()
-            shard_count = sum(1 for s in shards.values() if s)
+            shard_count = sum(1 for available in shards.values() if available)
             if shard_count < 3:
                 horcrux_status = "CRITICAL"
-            elif shard_count < 5:
-                horcrux_status = "UNSTABLE"
+            else:
+                horcrux_status = "STABLE"
         except _MEMORY_UI_RECOVERABLE_ERRORS as e:
             _record_memory_ui_degradation("Horcrux shard check failed", e, degradations)
             horcrux_status = "UNKNOWN"
@@ -100,7 +109,7 @@ async def get_vault_stats():
                     {
                         "text": f"{e.context} -> {e.action}: {e.outcome}",
                         "created": e.timestamp * 1000,
-                        "access_count": 1 if e.importance > 0.5 else 0
+                        "access_count": None,
                     } for e in recent_episodes
                 ]
         except _MEMORY_UI_RECOVERABLE_ERRORS as e:
@@ -129,14 +138,15 @@ async def get_vault_stats():
         "status": "degraded" if degradations else "online",
         "degraded": bool(degradations),
         "degradation_reasons": degradations,
+        "vault_state": vault_state,
         "horcrux": horcrux_status,
         "shards_active": shard_count,
-        "total_nodes": len(memories) if memories else len(source_memories),
+        "total_nodes": len(memories) if vault_observed else None,
         "is_fallback": is_fallback,
-        "total_mass_kb": round(total_bytes / 1024, 2),
-        "bit_density": round(density, 4),
+        "total_mass_kb": round(total_bytes / 1024, 2) if vault_observed else None,
+        "bit_density": round(density, 4) if vault_observed else None,
         "radius_cm": radius,
-        "evaporation_count": evaporating,
+        "evaporation_count": evaporating if vault_observed else None,
         "recent_events": recent,
         # No "entropy_fidelity" here. It was a hardcoded 0.998 carrying the
         # comment "Fictional metric for UI", and the memory panel rendered it

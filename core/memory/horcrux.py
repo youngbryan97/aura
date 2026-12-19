@@ -589,7 +589,7 @@ class HorcruxManager:
             return None, None
 
     async def check_shards(self) -> dict[int, bool]:
-        """Async status check for all shards."""
+        """Report only the shard locations this process can observe."""
         status = {}
         x1, _ = await self._load_keychain()
         status[1] = x1 is not None
@@ -601,7 +601,6 @@ class HorcruxManager:
             os.path.exists,
             os.path.join(self.aura_dir, ".hint_seed"),
         )
-        status[5] = True
         return status
 
     def get_key_string(self) -> str:

@@ -26,8 +26,8 @@ const StatCard = ({ label, value, unit, color }) => {
     <div className={`glass p-4 rounded-xl border-l-4 ${styles.border} flex flex-col justify-center`}>
         <span className="text-[10px] uppercase tracking-[0.2em] text-gray-400 mb-1 font-bold">{label}</span>
         <div className="flex items-baseline gap-1">
-            <span className="text-2xl font-bold mono leading-none tracking-tight">{value}</span>
-            <span className={`text-[10px] ${styles.unit} font-bold uppercase`}>{unit}</span>
+            <span className="text-2xl font-bold mono leading-none tracking-tight">{value ?? '—'}</span>
+            {value != null && <span className={`text-[10px] ${styles.unit} font-bold uppercase`}>{unit}</span>}
         </div>
     </div>
     );

@@ -39,6 +39,15 @@ def test_keychain_shard_uses_injected_secret_store(tmp_path: Path) -> None:
     assert manager._load_keychain_sync(service="AuraHorcrux") == (1, b"keychain-shard")
 
 
+@pytest.mark.asyncio
+async def test_shard_status_leaves_unobserved_recovery_material_out(tmp_path: Path, monkeypatch) -> None:
+    manager = _manager(tmp_path)
+    monkeypatch.setattr(manager, "_load_legacy_env", lambda: (None, None))
+    manager._save_keychain_sync(1, b"test-shard")
+
+    assert await manager.check_shards() == {1: True, 2: False, 3: False, 4: False}
+
+
 def test_shard_cache_is_encrypted_and_round_trips(tmp_path: Path) -> None:
     manager = _manager(tmp_path)
     shards = {1: b"one", 2: b"two", 3: b"three"}
