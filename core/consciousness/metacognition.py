@@ -8,17 +8,17 @@ Enables Aura to:
 4. Select appropriate reasoning strategies
 5. Evaluate her own performance
 """
-from core.runtime.errors import record_degradation
+from core.runtime.turn_outcome import OutcomeStatus, VerificationGrade, settled_turn_receipt
 from core.utils.task_tracker import get_task_tracker
 import json
 import logging
 import random
 import asyncio
 import time
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any, Dict, List, Optional
-from core.container import ServiceContainer
 from core.memory.retention_policy import working_history_retention_policy
 from core.meta.mirror_layer import MirrorLayer
 
@@ -28,6 +28,7 @@ logger = logging.getLogger("AGI.MetaCognition")
 class ReasoningQuality(Enum):
     """Quality assessment of reasoning"""
 
+    UNMEASURED = "unmeasured"
     EXCELLENT = "excellent"
     GOOD = "good"
     ACCEPTABLE = "acceptable"
@@ -52,12 +53,15 @@ class MetaCognitiveAssessment:
     timestamp: float
     task: str
     reasoning_quality: ReasoningQuality
-    confidence: float
+    confidence: float | None
     knowledge_state: KnowledgeState
     knowledge_gaps: List[str]
     confusions: List[str]
     reasoning_strategy: str
     should_ask_for_help: bool
+    turn_id: str = ""
+    outcome_status: str = "unmeasured"
+    verification_grade: str = "none"
     
     def to_dict(self):
         d = asdict(self)
@@ -71,7 +75,6 @@ class MetaCognitiveMonitor:
     """
     
     def __init__(self, cognitive_engine):
-        self.brain = cognitive_engine
         self.reasoning_history: List[MetaCognitiveAssessment] = []
         self.max_history = working_history_retention_policy(
             "AURA_METACOGNITIVE_REASONING_HISTORY_MAX",
@@ -84,109 +87,28 @@ class MetaCognitiveMonitor:
         reasoning_trace: str,
         result: Any
     ) -> MetaCognitiveAssessment:
-        """Assess the quality of reasoning for a task."""
-        logger.info("Assessing reasoning for: %s", task)
-        evaluation = await self._evaluate_with_llm(task, reasoning_trace, result)
-        gaps = self._identify_knowledge_gaps(task, reasoning_trace, evaluation)
-        confusions = self._detect_confusions(reasoning_trace, evaluation)
-        should_ask = self._should_ask_for_help(evaluation, gaps, confusions)
-        
+        """Record the turn's settled outcome independently of draft language."""
+        receipt = settled_turn_receipt()
+        status = receipt.status if receipt is not None else OutcomeStatus.UNKNOWN
+        grade = receipt.verification_grade if receipt is not None else VerificationGrade.NONE
         assessment = MetaCognitiveAssessment(
             timestamp=time.time(),
             task=task,
-            reasoning_quality=ReasoningQuality(evaluation.get('quality', 'acceptable')),
-            confidence=evaluation.get('confidence', 0.5),
-            knowledge_state=KnowledgeState(evaluation.get('knowledge_state', 'learning')),
-            knowledge_gaps=gaps,
-            confusions=confusions,
-            reasoning_strategy=evaluation.get('strategy_used', 'default'),
-            should_ask_for_help=should_ask
+            reasoning_quality=ReasoningQuality.UNMEASURED,
+            confidence=None,
+            knowledge_state=KnowledgeState.UNKNOWN,
+            knowledge_gaps=[],
+            confusions=[],
+            reasoning_strategy="unmeasured",
+            should_ask_for_help=False,
+            turn_id=receipt.turn_id if receipt is not None else "",
+            outcome_status=status.value,
+            verification_grade=grade.value,
         )
-        
         self.reasoning_history.append(assessment)
         if len(self.reasoning_history) > self.max_history:
             self.reasoning_history = self.reasoning_history[-self.max_history:]
-        
         return assessment
-    
-    async def _evaluate_with_llm(self, task: str, reasoning: str, result: Any) -> Dict[str, Any]:
-        """Use LLM to evaluate reasoning quality"""
-        # ... (same prompt code)
-        prompt = f"""You are evaluating your own reasoning. Be honest and critical.
-
-Task: {task}
-
-Your Reasoning:
-{reasoning}
-
-Result: {result}
-
-Evaluate your reasoning:
-1. Quality (excellent/good/acceptable/poor/failing)
-2. Confidence (0.0-1.0)
-3. Knowledge state (expert/proficient/learning/novice/unknown)
-4. Strategy used
-5. Logical flaws or gaps
-6. Unjustified assumptions
-
-Return JSON:
-{{
-  "quality": "acceptable",
-  "confidence": 0.7,
-  "knowledge_state": "learning",
-  "strategy_used": "description",
-  "logical_flaws": [],
-  "assumptions": []
-}}"""
-        try:
-            # Bypass meta-cognition to prevent infinite recursion
-            thought = await self.brain.think(
-                prompt,
-                bypass_metacognition=True,
-                origin="metacognition",
-                is_background=True,
-            )
-            
-            # Handle Thought objects or Dicts
-            if hasattr(thought, 'content'):
-                response = thought.content
-            elif isinstance(thought, dict): 
-                response = thought.get('content', '')
-            else:
-                response = str(thought)
-            
-            # Hardening: Use robust extraction
-            from core.utils.json_utils import extract_json
-            data = extract_json(response)
-            
-            if data:
-                return data
-            else:
-                # Graceful degradation — return a minimal valid assessment
-                # without triggering system-wide cooldowns that block unrelated reasoning
-                logger.warning("Meta-Cognition: JSON parse failed — returning minimal assessment.")
-                return {
-                    "quality": "acceptable",
-                    "confidence": 0.5,
-                    "knowledge_state": "uncertain",
-                    "strategy_used": "fallback",
-                }
-                
-        except (ImportError, AttributeError, RuntimeError) as e:
-            record_degradation('metacognition', e)
-            logger.error("Self-evaluation failed: %s", e)
-            return {"quality": "acceptable", "confidence": 0.5, "knowledge_state": "learning"}
-
-    def _identify_knowledge_gaps(self, task: str, reasoning: str, evaluation: Dict[str, Any]) -> List[str]:
-        return evaluation.get('logical_flaws', [])[:5]
-
-    def _detect_confusions(self, reasoning: str, evaluation: Dict[str, Any]) -> List[str]:
-        return evaluation.get('logical_flaws', [])[:3]
-
-    def _should_ask_for_help(self, evaluation: Dict[str, Any], gaps: List[str], confusions: List[str]) -> bool:
-        if evaluation.get('confidence', 1.0) < 0.3: return True
-        if evaluation.get('quality') in ['poor', 'failing']: return True
-        return False
 
     def get_knowledge_state(self, domain: str) -> KnowledgeState:
         # Simplified: check history
@@ -315,8 +237,6 @@ class MetaCognitionEngine:
         self.strategy_selector = StrategySelector(cognitive_engine)
         self.reflector = OmniReflector(cognitive_engine)
         self.mirror = MirrorLayer()
-        self.violation_count = 0
-        self.max_violations = 10
         self.running = False
         self._task = None
 
@@ -335,28 +255,6 @@ class MetaCognitionEngine:
             # Periodic checks of the global system state/logs
             await asyncio.sleep(60)
 
-    def _check_consistency(self, thought: str, action: str) -> Optional[str]:
-        # Rule-based consistency audit (Merged from MetacognitiveAudit)
-        thought_low = thought.lower()
-        action_low = action.lower()
-        
-        negative_intents = ["not do", "refuse", "avoid", "shouldn't", "must not"]
-        for ni in negative_intents:
-            if ni in thought_low and action_low in thought_low and "but" not in thought_low:
-                return f"Thought expresses intent to avoid '{action_low}', but action is taken."
-        return None
-
-    async def _trigger_cognitive_reset(self):
-        logger.error("CRITICAL COGNITIVE FAILURE: Triggering Reset.")
-        substrate = ServiceContainer.get("liquid_substrate", default=None)
-        if substrate:
-            with substrate.sync_lock:
-                substrate.x[substrate.idx_energy] = 0.5
-                marker = getattr(substrate, "mark_state_mutated_locked", None)
-                if callable(marker):
-                    marker("metacognition.cognitive_reset")
-        self.violation_count = 0
-    
     def before_reasoning(self, task: str, context: Dict[str, Any]) -> Dict[str, Any]:
         strategy = self.strategy_selector.select_strategy(task, context)
         knowledge_state = self.monitor.get_knowledge_state(task)
@@ -366,7 +264,7 @@ class MetaCognitionEngine:
             "should_proceed": True
         }
     
-    async def after_reasoning(self, task: str, reasoning: str, result: Any, success: bool, context: Optional[Dict] = None) -> MetaCognitiveAssessment:
+    async def after_reasoning(self, task: str, reasoning: str, result: Any, success: bool, context: Optional[Dict] = None) -> MetaCognitiveAssessment | None:
         # Phase 19.3: Skip evaluation for background placeholders
         if reasoning == "Processing deeper reflections in the background...":
             logger.debug("Skipping meta-cognitive audit for background placeholder.")
@@ -374,15 +272,6 @@ class MetaCognitionEngine:
             
         assessment = await self.monitor.assess_reasoning(task, reasoning, result)
         
-        # Consistency Check (Merged Layer)
-        action_desc = str(result)[:100]
-        violation = self._check_consistency(reasoning, action_desc)
-        if violation:
-            self.violation_count += 1
-            logger.warning("COGNITIVE DISSONANCE: %s", violation)
-            if self.violation_count >= self.max_violations:
-                await self._trigger_cognitive_reset()
-
         # Phase 19.1 & 19.3: Audit via Mirror Layer
         self.mirror.audit_cycle({
             "id": f"thought_{int(time.time())}",
@@ -401,23 +290,13 @@ class MetaCognitionEngine:
         return assessment
 
     async def perform_architectural_audit(self) -> str:
-        """Deep introspective audit of Aura's own cognitive health."""
-        mirror_summary = self.mirror.get_audit_summary()
-        
-        prompt = f"""[ARCHITECTURAL AUDIT]
-Current Mirror State: {json.dumps(mirror_summary)}
-History Items: {len(self.mirror.history)}
-
-Analyze the current 'Cathedral Acoustics'. Are there logic loops? Context pollution?
-Identify 3 structural improvements to your own cognition based on these patterns.
-Output as a technical 'Sovereign Directive'."""
-        
-        try:
-             # Escalating to REFLECTIVE mode for self-audit
-             from core.brain.types import ThinkingMode
-             thought = await self.brain.think(prompt, mode=ThinkingMode.REFLECTIVE)
-             return thought.content
-        except (ImportError, AttributeError, RuntimeError) as e:
-            record_degradation('metacognition', e)
-            logger.error("Architectural audit failed: %s", e, exc_info=True)
-            return "Audit failed due to process interruption."
+        """Summarize recorded repetition and context changes without issuing directives."""
+        if not self.mirror.history:
+            return "No reasoning samples have been recorded for this audit."
+        observations = self.mirror.get_audit_summary()
+        counts = Counter(item.outcome_status for item in self.monitor.reasoning_history)
+        return json.dumps({
+            "reasoning_samples": len(self.mirror.history),
+            "repeated_summary_windows": observations["logic_loops"],
+            "recorded_turn_outcomes": dict(counts),
+        }, sort_keys=True)

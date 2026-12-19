@@ -75,6 +75,7 @@ __all__ = [
     "finalize_turn",
     "bind_turn",
     "current_turn",
+    "settled_turn_receipt",
     "note_candidate",
     "note_suppression",
     "recoverable_answer",
@@ -1227,6 +1228,12 @@ def current_turn() -> TurnOutcome | None:
     if outcome is not None and outcome.is_finalized:
         return None
     return outcome
+
+
+def settled_turn_receipt() -> TurnReceipt | None:
+    """Read the bound turn's terminal observation without reopening it for writes."""
+    outcome = _CURRENT_TURN.get()
+    return outcome.receipt if outcome is not None else None
 
 
 @contextlib.contextmanager
