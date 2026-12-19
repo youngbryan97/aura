@@ -769,6 +769,7 @@ class _CorroboratingReference:
         )
 
 
+@pytest.mark.usefixtures("grammars_loaded")
 class TestEpistemicReachEngine:
     def _felt(self, text: str, **payload_overrides):
         from core.being.thought_interoception import get_thought_interoception
