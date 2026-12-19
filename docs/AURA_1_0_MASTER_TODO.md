@@ -10011,8 +10011,10 @@ needs her 27B free (her app down, or her app's own influence trials).
       down, which is for what something else stopped and teaches her nothing, so it was as likely to be chosen after the
       fiftieth time as the first. Failing to keep her own record is now an act that came to nothing, and is learned from
       (`tests/test_an_idea_of_hers_is_tried.py`).
-    - Left: no work of hers has been handed to an agent yet, so what that takes off her runtime is not measured; and what
-      is left of 15 and 17 December above.
+    - Of the 33 records with no link that were left to her curiosity on 17 December, one is left, a dream insight: what she
+      finds is joined to what it was about, so no order is left to choose among them.
+    - Left: no work of hers has been handed to an agent yet, so what that takes off her runtime is not measured; whether a
+      dream insight is hers to send to a web search; and why part of her is hard to predict.
 - [ ] F21 Her loop from seeing to acting is tight. Added 24 November, Bryan, from Aura's own words: a channel that answers
     in 200 ms is more alive than five that answer in 5 s. Left: measured end to end, and each part of it brought down.
   - 25 November, measured on three typed turns at 19:20 the evening before: 102 s, the smaller model's words; 109 s; 62 s.

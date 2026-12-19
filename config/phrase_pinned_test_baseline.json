@@ -1,5 +1,5 @@
 {
-  "total": 248,
+  "total": 247,
   "files": 115,
   "by_file": {
     "tests/conversation/test_choice_consistency.py": 2,
@@ -107,7 +107,7 @@
     "tests/test_support_for_a_goal_survives_a_reboot.py": 1,
     "tests/test_the_shipped_inventory_has_no_orphans.py": 2,
     "tests/test_three_stalls_named_by_their_dumps.py": 1,
-    "tests/test_tier4_unification.py": 3,
+    "tests/test_tier4_unification.py": 2,
     "tests/test_unknown_provenance_is_not_permission.py": 1,
     "tests/test_warmup_handoff_is_not_a_stuck_load.py": 1,
     "tests/test_web_interlocutor_effect_boundary.py": 1,
