@@ -1,0 +1,85 @@
+{
+  "schema": "aura.signed_runtime_probe.v1",
+  "signed_revision": "f10a64ff0350f8501393262dbb6bf05a106735e6",
+  "operations": "read-only desktop observations and a replay of an isolated chat delivery receipt",
+  "restart_delivery": {
+    "previous_revision": "3d22026c361ac30e9033d7d5816d45bd983d1665",
+    "signed_revision": "f10a64ff0350f8501393262dbb6bf05a106735e6",
+    "delivery_http": 200,
+    "terminal": true,
+    "same_turn": true,
+    "same_reply": true
+  },
+  "renderer": {
+    "browser": "Chromium",
+    "actual_delivery_receipt": true,
+    "signed_shell_http": 200,
+    "native_math_visible": true,
+    "correct_packaging_visible": true,
+    "model_generated": false,
+    "scope": "signed shell rendered a saved isolated reply with the app renderer; unrelated API calls were intercepted"
+  },
+  "phi_mesh": [
+    {
+      "at": "2026-12-19T12:14:35-08:00",
+      "revision": "f10a64ff0350f8501393262dbb6bf05a106735e6",
+      "mesh": {
+        "name": "mesh",
+        "grounding": "computational_units",
+        "available": true,
+        "phi_s": 0.690859,
+        "tpm_n_samples": 1041
+      },
+      "primary_estimator": "residual_stream_grassmann",
+      "primary_samples": 1413,
+      "primary_grounding": "activation_geometry",
+      "primary_citable_as_evidence": false,
+      "primary_integration_is_significant": false,
+      "certification_ready": false
+    },
+    {
+      "at": "2026-12-19T12:15:00-08:00",
+      "revision": "f10a64ff0350f8501393262dbb6bf05a106735e6",
+      "mesh": {
+        "name": "mesh",
+        "grounding": "computational_units",
+        "available": true,
+        "phi_s": 0.695144,
+        "tpm_n_samples": 1065
+      },
+      "primary_estimator": "residual_stream_grassmann",
+      "primary_samples": 1413,
+      "primary_grounding": "activation_geometry",
+      "primary_citable_as_evidence": false,
+      "primary_integration_is_significant": false,
+      "certification_ready": false
+    },
+    {
+      "at": "2026-12-19T12:15:25-08:00",
+      "revision": "f10a64ff0350f8501393262dbb6bf05a106735e6",
+      "mesh": {
+        "name": "mesh",
+        "grounding": "computational_units",
+        "available": true,
+        "phi_s": 0.695144,
+        "tpm_n_samples": 1065
+      },
+      "primary_estimator": "residual_stream_grassmann",
+      "primary_samples": 1413,
+      "primary_grounding": "activation_geometry",
+      "primary_citable_as_evidence": false,
+      "primary_integration_is_significant": false,
+      "certification_ready": false
+    }
+  ],
+  "retained_board": {
+    "application": "En Croissant",
+    "checkpoint_readable": true,
+    "checkpoint_owner_seen_in_live_window_list": false,
+    "different_app_process_open": true,
+    "resume_attempted": false
+  },
+  "integrity_blockers": [
+    "integrity:Encrypted memory vault is unavailable."
+  ]
+}

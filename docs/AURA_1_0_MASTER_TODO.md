@@ -52,6 +52,13 @@ workshop questions with the checked remaining counts and zero model
 generations. [Signed workshop receipts](evidence/F25_SIGNED_WORKSHOP_CONTINUATION_2026-12-19.json)
 · [Native replay](evidence/F25_SIGNED_WORKSHOP_NATIVE_2026-12-19.json)
 
+Chromium rendered the checked workshop result and handoff from the signed
+shell and a saved isolated reply. The same build's reported mesh sample
+count advanced from 1,041 to 1,065. Its primary estimate was marked
+non-citable. The retained En Croissant checkpoint was readable and belonged
+to a different process from the one with the current window. The check
+left the game untouched. [Signed readback](evidence/F25_SIGNED_DESKTOP_READBACK_2026-12-19.json)
+
 The
 [embodiment](CONTINUOUS_COMPUTATIONAL_EMBODIMENT.md),
 [personal development](CONTINUOUS_PERSONAL_DEVELOPMENT.md), and
