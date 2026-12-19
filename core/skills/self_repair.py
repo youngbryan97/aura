@@ -1,24 +1,22 @@
-"""Self-Repair Skill — Autonomous diagnosis and repair of broken components.
-
-Analyzes errors, locates the source file, reads the code, asks the LLM
-for a targeted fix, and saves a repair proposal. Integrates with the
-learning system to remember what worked.
-"""
-from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
-from core.runtime.errors import record_degradation
-from core.runtime.action_executor import ActionExecutor
-from core.governance.action_domain import ActionDomain
+"""Save repair drafts and route applied repairs through the fault verifier."""
+import asyncio
 import logging
 import re
-import time
 from pathlib import Path
 from typing import Any, Dict, Optional
+from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
 from core.config import config
 from core.container import ServiceContainer
+from core.governance.action_domain import ActionDomain
+from core.runtime.action_executor import ActionExecutor
+from core.runtime.errors import record_degradation
+from core.runtime.service_registry import get_runtime_service
+from core.service_names import ServiceNames
 from core.skills.base_skill import BaseSkill
+from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
 logger = logging.getLogger("Skills.SelfRepair")
 
@@ -26,7 +24,7 @@ logger = logging.getLogger("Skills.SelfRepair")
 class SelfRepairInput(BaseModel):
     component: Optional[str] = Field(None, description="Name of the broken component or skill.")
     error: Optional[str] = Field(None, description="Error message or failure pattern observed.")
-    auto_apply: bool = Field(False, description="If True, attempt to apply the fix automatically (requires GrowthLadder approval).")
+    auto_apply: bool = Field(False, description="Use the governed repair loop for a retained fault in this component.")
 
 
 class SelfRepairSkill(BaseSkill):
@@ -44,8 +42,6 @@ class SelfRepairSkill(BaseSkill):
     metabolic_cost = 2
 
     async def execute(self, params: Any, context: Dict[str, Any] = None) -> Dict[str, Any]:
-        context = context or {}
-
         if isinstance(params, dict):
             component = params.get("component")
             error = params.get("error")
@@ -72,10 +68,16 @@ class SelfRepairSkill(BaseSkill):
         target_path = self._locate_component(component)
         if not target_path:
             return {"ok": False, "error": f"Could not locate component: {component}"}
+        if auto_apply is True:
+            return await self._mend_observed_fault(target_path)
 
         # 2. Read the source
         try:
-            source_code = Path(target_path).read_text(errors="replace")
+            def excerpt() -> str:
+                with Path(target_path).open(encoding="utf-8", errors="replace") as file:
+                    return file.read(4000)
+
+            source_code = await asyncio.to_thread(excerpt)
         except (OSError, IOError) as e:
             record_degradation('self_repair', e)
             return {"ok": False, "error": f"Could not read {target_path}: {e}"}
@@ -93,7 +95,7 @@ class SelfRepairSkill(BaseSkill):
             from core.brain.types import ThinkingMode
             prompt = (
                 f"FILE: {target_path}\n"
-                f"CONTENT:\n{source_code[:4000]}\n\n"
+                f"CONTENT:\n{source_code}\n\n"
                 f"ERROR: {error or 'Unknown — please diagnose'}\n\n"
                 "TASK: Identify the bug and provide a minimal, precise Python fix.\n"
                 "Rules:\n"
@@ -104,29 +106,16 @@ class SelfRepairSkill(BaseSkill):
                 "- Do NOT rewrite the entire file."
             )
             result = await brain.think(prompt, mode=ThinkingMode.CRITICAL)
-            fix_content = getattr(result, "content", str(result))
+            fix_content = result if isinstance(result, str) else getattr(result, "content", "")
         except (ImportError, AttributeError, RuntimeError) as e:
             record_degradation('self_repair', e)
             return {"ok": False, "error": f"Diagnosis failed: {e}"}
 
-        # 4. Check for dependency requirements
-        if "pip install" in fix_content:
-            package_match = re.search(r'pip install\s+([\w-]+)', fix_content)
-            package = package_match.group(1) if package_match else "unknown"
-            if not re.match(r'^[a-zA-Z0-9_-]+$', package):
-                return {"ok": False, "error": f"Suspicious package name: {package}"}
-            return {
-                "ok": False,
-                "action": "manual_install_required",
-                "summary": f"Missing dependency: '{package}'. Run: pip install {package}",
-                "proposal": fix_content[:500],
-            }
+        if not isinstance(fix_content, str) or not fix_content.strip():
+            return {"ok": False, "status": "proposal_unavailable", "error": "No repair draft was produced."}
 
-        # 5. Save repair proposal via ActionExecutor
-        patch_dir = config.paths.data_dir / "repairs"
-        patch_dir.mkdir(parents=True, exist_ok=True)
-        patch_path = patch_dir / f"repair_{component}_{int(time.time())}.patch"
-        await ActionExecutor.execute(
+        patch_path = config.paths.data_dir / "repairs" / f"repair_{Path(target_path).stem}_{uuid4().hex}.patch"
+        written = await ActionExecutor.execute(
             domain=ActionDomain.FILE_WRITE,
             action_name="save_repair_patch",
             params={
@@ -136,23 +125,11 @@ class SelfRepairSkill(BaseSkill):
             source="self_repair",
         )
 
-        # 6. Record in learning system
-        try:
-            learning = ServiceContainer.get("learning_system", default=None)
-            if learning and hasattr(learning, "record_fix"):
-                learning.record_fix(
-                    component=component,
-                    error=error or "",
-                    fix=fix_content[:500],
-                    success=True,
-                )
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            logger.debug(
-                "%s unavailable (%s: %s); the fix was not recorded, so the repair learns nothing from it",
-                "it",
-                type(exc).__name__,
-                exc,
-            )
+        receipt = written.get("post_action_receipt_id")
+        if not (written.get("ok") is True and written.get("effect_verified") is True and isinstance(receipt, str) and receipt):
+            return {"ok": False, "status": "proposal_write_unconfirmed", "repair_verified": False,
+                    "error": "The repair draft was produced, but its save could not be confirmed.",
+                    "proposal": fix_content[:500], "file": target_path}
 
         # 7. Record in WorldState
         try:
@@ -173,27 +150,51 @@ class SelfRepairSkill(BaseSkill):
 
         return {
             "ok": True,
-            "summary": f"Repair proposal generated for {component}. Saved to {patch_path.name}",
+            "status": "proposal_saved",
+            "repair_verified": False,
+            "summary": f"Saved a repair draft for {component}. It awaits testing.",
             "proposal": fix_content[:500],
             "file": target_path,
             "patch_path": str(patch_path),
+            "proposal_write_receipt_id": receipt,
+        }
+
+    async def _mend_observed_fault(self, target_path: str) -> dict[str, Any]:
+        mend = get_runtime_service(ServiceNames.FAULT_MENDING, default=None)
+        if not callable(mend):
+            return {"ok": False, "status": "repair_unavailable", "error": "Verified fault repair is unavailable."}
+        try:
+            async with asyncio.timeout(self.timeout_seconds - 5.0):
+                result = await mend(target_path, seconds=self.timeout_seconds - 10.0)
+        except TimeoutError:
+            return {"ok": False, "status": "repair_pending_verification", "error": "The repair did not finish in this turn."}
+        if result is None:
+            return {"ok": False, "status": "repair_fault_missing", "error": "This component has no eligible recorded fault."}
+        commit = result.get("commit")
+        merged = result.get("status") == "merged" and isinstance(commit, str) and bool(commit)
+        loaded = result.get("loaded") or {}
+        return {
+            "ok": merged, "status": "repair_source_merged" if merged else "repair_unresolved",
+            "summary": "The checked repair was merged into source." if merged else "The fault has no merged repair from this attempt.",
+            "file": target_path, "repair_verified": merged,
+            "runtime_loaded": merged and loaded.get("commit") == commit and bool(loaded.get("functions")),
+            "mend": {field: result[field] for field in ("slug", "status", "why", "commit") if result.get(field)},
         }
 
     @staticmethod
     def _locate_component(name: str) -> Optional[str]:
         """Search common directories for the component file."""
-        base = config.paths.base_dir
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,127}", name):
+            return None
+        name = name.removesuffix(".py").replace("-", "_")
+        base = config.paths.base_dir.resolve()
         search_dirs = ["core/skills", "core", "skills", "infrastructure", "core/brain",
                        "core/consciousness", "core/agency", "core/phases"]
-        for d in search_dirs:
-            candidate = base / d / f"{name}.py"
-            if candidate.exists():
-                return str(candidate)
-        # Fuzzy search
-        for d in search_dirs:
-            dir_path = base / d
-            if dir_path.is_dir():
-                for f in dir_path.glob("*.py"):
-                    if name.replace("-", "_") in f.stem:
-                        return str(f)
-        return None
+        if "." in name:
+            if not all(part.isidentifier() for part in name.split(".")) or name.split(".")[0] not in {"core", "skills", "infrastructure"}:
+                return None
+            candidates = [base.joinpath(*name.split(".")).with_suffix(".py")]
+        else:
+            candidates = [base / directory / f"{name}.py" for directory in search_dirs]
+        matches = {path.resolve() for path in candidates if path.is_file() and path.resolve().is_relative_to(base)}
+        return str(next(iter(matches))) if len(matches) == 1 else None

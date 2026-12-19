@@ -14737,14 +14737,6 @@
       "scope": "<module>.PluginManager.__init__"
     },
     {
-      "callee": "patch_dir.mkdir",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/skills/self_repair.py",
-      "scope": "<module>.SelfRepairSkill.execute"
-    },
-    {
       "callee": "self._output_dir.mkdir",
       "canonical_owner": false,
       "category": "raw_file_mutation",
@@ -17562,6 +17554,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "440e2b721e28d45c0a2f3f6b3042277f610ccdb487eb21bcdb8eabc121526720",
+  "inventory_sha256": "9c8e8008fa52877b43bd90f34e466271aa8cec1e1d185099a65695374f00caf7",
   "schema_version": 1
 }
