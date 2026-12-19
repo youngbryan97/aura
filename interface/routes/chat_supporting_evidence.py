@@ -50,6 +50,7 @@ class _InventorySupport:
     digest: str
     premises: tuple[str, ...]
     refuted_remainder: tuple[str, str, str] | None
+    handoff: tuple[str, str] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -386,6 +387,12 @@ async def record_computational_support(request: str, *, allow_named: bool = True
                         evidence_roots=(proof.digest,), completes_clause=True, premises=proof.premises,
                         refuted_remainder=proof.refuted_remainder,
                     )
+                    if proof.handoff is not None:
+                        question, advice = proof.handoff
+                        record_supporting_reply_evidence(
+                            request, producer="inventory handoff", source=question, observed=advice,
+                            scope=proof.scope, evidence_roots=(proof.digest,), completes_clause=True,
+                        )
             if _MARKED_MATH.search(request):
                 marked = await run_interactive_cpu(
                     _marked_subproblems, request, quoted, timeout_s=time_for_supporting_read(2.0),
@@ -451,9 +458,22 @@ def _inventory_support(plain: str) -> _InventorySupport | None:
     else:
         scope = "This assumes the remaining items stay available within their stated ranges."
     premises = tuple(sentence.rstrip(" .!?") for sentence in model.premises)
+    handoff = None
+    if model.handoff is not None:
+        step = model.handoff
+        if step.count == 0:
+            advice = "There would be nothing left to pack or store after the stated use."
+        else:
+            count = f"the remaining {step.items}" if step.count == 1 else f"the {step.count} remaining {step.items}"
+            advice = (
+                f"{step.operation} {count} so each can be taken out separately. "
+                f"Label each with its measured amount in {model.unit_words}. "
+                f"Choose packaging to fit the actual {step.items}."
+            )
+        handoff = step.question.rstrip(" .!?"), advice
     digest = canonical_request_hash({"input": given, "evidence": evidence, "finding": finding, "scope": scope,
-                                     "premises": premises})
-    return _InventorySupport(model.question.rstrip(" .!?"), finding, scope, digest, premises, refuted_remainder)
+                                     "premises": premises, "handoff": handoff})
+    return _InventorySupport(model.question.rstrip(" .!?"), finding, scope, digest, premises, refuted_remainder, handoff)
 
 
 async def _keep_written_subproblems(

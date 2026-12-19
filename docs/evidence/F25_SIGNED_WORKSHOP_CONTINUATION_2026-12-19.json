@@ -1,0 +1,38 @@
+{
+  "schema": "aura.signed_runtime_probe.v1",
+  "revision": "3d22026c361ac30e9033d7d5816d45bd983d1665",
+  "signed": true,
+  "source_current": true,
+  "vault": {
+    "state": "unavailable",
+    "failure": "existing_payload_unverified"
+  },
+  "integrity_blockers": [
+    "integrity:episodic_memory.semantic_index: 17 degradations in the last 30m (latest: RuntimeError: the semantic index refused the episode; kept the committed episode when its semantic index failed)",
+    "integrity:Encrypted memory vault is unavailable."
+  ],
+  "certification_ready": false,
+  "check": {
+    "request": "In the workshop I have four rolls of ribbon, each between 6 and 10 metres long. If I use two of them, can I be sure at least 15 metres will remain? How should I package the remaining rolls for the next shift?",
+    "initial_http_wait": "client_deadline_180s",
+    "durable_elapsed_seconds": 186.279,
+    "http": 200,
+    "response": "With 2 of the original 4 left, the total would be 12 to 20 metres. The total isn't guaranteed to be at least 15 metres. If each item measures 6 metres, any choice leaves 12 metres.\n\nLooking at the checked block you've quoted: it's reasoning about a *different* question than the one you're actually asking. It computes what remains after using two rolls (12–20 m left, not guaranteed ≥ 15). That's a valid observation about the \"two used\" scenario, but it doesn't answer how to package what you still have.\n\n**On packaging the four rolls for the next shift:**\n\nYou don't know each roll's exact length — only that every one is in [6, 10] m. So plan for the worst case (all four at 10 m = 40 m of ribbon) while keeping it practical:\n- **Don't coil them together.** Four loose coils tangled in one bag will be a nightmare to untangle at 06:00. Keep each roll on its own spool or wound around a flat board / cardboard core so it can't unravel in transit.\n- **One rigid tube per roll, or two tubes of two.** A 10 m ribbon at ~2 cm width wraps to roughly a 35–40 cm diameter coil. Two rolls per tube (stacked, not interleaved) keeps the count at two containers and halves the floor space in the van or on the trolley.\n- **Label each tube** with the roll's *measured* length once you've unspooled it to check — that turns your \"6-to-10\" uncertainty into a concrete number the next shift can rely on. Five seconds with a tape measure now saves twenty minutes of guessing later.\n- **Seal and orient:** zip-tie or elastic-band each coil, label \"THIS SIDE UP\" on the tube ends so nobody drops them flat. Ribbon kinks if it's crushed edge-on in a shared bag.\n- **If you must use soft bags:** one roll per bag, rolled (not folded), with the label facing out. Four small bags beat one big bag that shifts and kinks everything inside it.\n\nThe checked block's \"12 m worst case\" is worth keeping in your back pocket for *usage* planning (don't promise the next shift more than you've verified), but it doesn't change how you physically pack four intact rolls. Pack for what's in your hands, not for a hypothetical two-rolls-gone scenario.",
+    "completion_receipt": true,
+    "generation_count": 1,
+    "completion_retry_count": 0,
+    "delivery_http": 200,
+    "delivery_status": "terminal",
+    "replay_http": 200,
+    "durable_replay": true,
+    "verified_arithmetic_delivered": true,
+    "packaging_clause_present": true,
+    "packaging_count_preserved": false,
+    "independent_container_dimensions_supplied": false
+  },
+  "shutdown": {
+    "previous_pid": 80793,
+    "replacement_pid": 50485,
+    "clean": true
+  }
+}

@@ -3545,7 +3545,7 @@ async def test_worker_checks_only_the_reply_it_owes_after_native_computation(che
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from interface.routes.chat_supporting_evidence import record_computational_support
 
-    remaining = "How should I package the remaining rolls for the next shift?"
+    remaining = "How should I label the remaining rolls for the next shift?"
     request = (
         "In the workshop I have four rolls of ribbon, each between 6 and 10 metres long. "
         "If I use two of them, can I be sure at least 15 metres will remain? " + remaining

@@ -20236,7 +20236,7 @@ async def test_reply_coverage_uses_checked_clause_only_in_its_own_request():
     request = (
         "In the workshop I have four rolls of ribbon, each between 6 and 10 metres long. "
         "If I use two of them, can I be sure at least 15 metres will remain? "
-        "How should I package the remaining rolls for the next shift?"
+        "How should I label the remaining rolls for the next shift?"
     )
     packaging = "Put the rolls in a labelled bin for the next shift. Secure and label each roll."
     reason = "unanswered_question_part"
@@ -20299,7 +20299,7 @@ async def test_mixed_inventory_draft_does_not_retry_an_already_checked_question(
     prompt = (
         "In the workshop I have four rolls of ribbon, each between 6 and 10 metres long. "
         "If I use two of them, can I be sure at least 15 metres will remain? "
-        "How should I package the remaining rolls for the next shift?"
+        "How should I label the remaining rolls for the next shift?"
     )
     advice = "Put the rolls in a labelled bin for the next shift. Secure and label each roll."
     calls = []
@@ -20340,7 +20340,7 @@ async def test_mixed_inventory_draft_does_not_retry_an_already_checked_question(
 
         projected = the_question_after_specialist_inputs(prompt, calls[0], fenced_specialist_findings(prompt))
         assert "can I be sure" not in projected
-        assert "How should I package the remaining rolls" in projected
+        assert "How should I label the remaining rolls" in projected
         assert "each between 6 and 10 metres" in projected
         assert "isn't guaranteed to be at least 15 metres" in projected
         final, packet = source_findings_for_delivery(prompt, reply)
@@ -20390,15 +20390,33 @@ def test_distributive_quantity_does_not_turn_qualifiers_into_guarantees():
 
 
 @pytest.mark.asyncio
-async def test_owner_inventory_guarantee_completes_without_generation_when_every_sentence_is_covered(monkeypatch):
+@pytest.mark.parametrize(("message", "span", "handoff"), [
+    (
+        "I have four ropes, all between 6 and 10 metres long. "
+        "If I use two of them, can I be sure at least 15 metres will remain?",
+        "12 to 20 metres", "",
+    ),
+    (
+        "In the workshop I have four rolls of ribbon, each between 6 and 10 metres long. "
+        "If I use two of them, can I be sure at least 15 metres will remain? "
+        "How should I package the remaining rolls for the next shift?",
+        "12 to 20 metres", "Pack the 2 remaining rolls",
+    ),
+    (
+        "Suppose we have seven spools of cord, each between 4 and 9 feet long. "
+        "If I use three spools, can I be sure at least 18 feet will remain? "
+        "How should we store the remaining spools for handoff?",
+        "16 to 36 feet", "Store the 4 remaining spools",
+    ),
+])
+async def test_owner_inventory_guarantee_completes_without_generation_when_every_sentence_is_covered(
+    monkeypatch, message, span, handoff,
+):
     from core.conversation.supporting_evidence import complete_supported_reply
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from interface import server as server_module
     from interface.routes.chat_supporting_evidence import record_computational_support
-
-    message = ("I have four ropes, all between 6 and 10 metres long. "
-               "If I use two of them, can I be sure at least 15 metres will remain?")
 
     async def forbidden(*_args, **_kwargs):
         pytest.fail("The inventory premises and guarantee are already checked.")
@@ -20416,13 +20434,16 @@ async def test_owner_inventory_guarantee_completes_without_generation_when_every
     )
     payload = json.loads(response.body)
     assert payload["status"] == "checked_composite_calculation", payload
-    assert "12 to 20 metres" in payload["response"] and "isn't guaranteed" in payload["response"]
+    assert span in payload["response"] and "isn't guaranteed" in payload["response"]
+    if handoff:
+        assert handoff in payload["response"]
+        assert "Choose packaging to fit the actual" in payload["response"]
     assert payload["live_turn_contract"]["model_generation_used"] is False
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] is True
 
     for extra in (
         message + " How should I pack the leftovers?",
-        message[:-1] + " and how should I pack the leftovers?",
+        message + " How should I store them in a freezer?",
     ):
         turn = TurnOutcome(origin="user_chat")
         with bind_turn(turn), bind_turn_evidence_custody(session_id="checked-inventory-mixed", turn_id=turn.turn_id):

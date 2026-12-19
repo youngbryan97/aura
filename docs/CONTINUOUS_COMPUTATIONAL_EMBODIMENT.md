@@ -338,8 +338,20 @@ packaging advice. The generation worker marked the already-checked question
 as unanswered. Generation now checks the remaining question when the prompt
 carries the verified finding. Chat keeps the original request to assemble
 and evaluate the complete reply. The checked and unchecked cases exercise
-the worker's completion logic under the same request. The repair still
-needs a signed replay. Open-world scientific inference remains open.
+the worker's completion logic under the same request. A
+[signed replay](evidence/F25_SIGNED_WORKSHOP_CONTINUATION_2026-12-19.json)
+then delivered both the calculation and the advice with one generation and
+no completion retry. The calculation was correct. The advice assumed four
+rolls instead of the two that remained and introduced an unmeasured coil
+diameter. The delivery journal settled after 186.279 seconds and returned
+the same reply on replay.
+
+The inventory calculation now supplies the remaining count to a bound
+packing or storage question about the same items. It recommends separate
+handling and labelling with measured quantities, leaving container size
+to the actual items. Scope changes and additional conditions remain open.
+The owner ingress tests exercise two inventories and the separate
+language-generation path. Open-world scientific inference remains open.
 
 ## Operational autonomy
 

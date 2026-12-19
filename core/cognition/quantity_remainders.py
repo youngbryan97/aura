@@ -8,6 +8,14 @@ from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
+class InventoryHandoff:
+    question: str
+    operation: str
+    items: str
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
 class InventoryRemainder:
     total: int
     removed: int
@@ -23,6 +31,7 @@ class InventoryRemainder:
     hypothetical: bool = False
     premises: tuple[str, ...] = ()
     asks_possibility: bool = False
+    handoff: InventoryHandoff | None = None
 
     def inputs(self) -> dict[str, Any]:
         # An attainable satisfying value refutes the universal complement.
@@ -173,6 +182,28 @@ def _range_in_next_sentence(sentence: Any) -> tuple[Fraction, Fraction, Any, str
     return reading
 
 
+def _read_handoff(sentence: Any, noun: Any, remaining: int) -> InventoryHandoff | None:
+    """Bind a packaging question to the group left by the immediately preceding calculation."""
+    root = sentence.root
+    words = tuple(word for word in sentence if not (word.is_punct or word.is_space))
+    if (not sentence.text.rstrip().endswith("?") or root.lemma_ not in {"pack", "package", "store"}
+            or len(words) < 7 or words[0].lemma_ != "how" or words[0].head != root
+            or words[1].lemma_ not in {"can", "should"} or words[1].head != root
+            or words[2].lower_ not in {"i", "we"} or words[2].dep_ != "nsubj"
+            or words[2].head != root or words[3] != root):
+        return None
+    article, marker, group = words[4:7]
+    if (group.lemma_ != noun.lemma_ or group.head != root or group.dep_ not in {"dobj", "obj"}
+            or article.lower_ != "the" or article.head != group
+            or marker.lemma_ not in {"remain", "leftover"} or marker.head != group):
+        return None
+    tail = tuple(word.lower_ for word in words[7:])
+    if tail not in {(), ("for", "handoff"), ("for", "the", "next", "shift")}:
+        return None
+    operation = "Store" if root.lemma_ == "store" else "Pack"
+    return InventoryHandoff(sentence.text, operation, group.lemma_ if remaining == 1 else group.text, remaining)
+
+
 def read_inventory_remainder(text: str) -> InventoryRemainder | None:
     """Require a unique per-item range, removal, and compatible remainder question."""
     from core.language.english_grammar import parse
@@ -283,8 +314,10 @@ def read_inventory_remainder(text: str) -> InventoryRemainder | None:
         asks_possibility = _remainder_question_mode(sentence, measure, outcome, removal)
         if asks_possibility is None:
             continue
+        subsequent = next((part for part in sentences if part.start == sentence.end), None)
+        handoff = _read_handoff(subsequent, noun, total - removed) if subsequent is not None else None
         return InventoryRemainder(
             total, removed, lower, upper, unit, unit_words, relation, threshold, target_unit, measure.text,
-            sentence.text, hypothetical, tuple(premises), asks_possibility,
+            sentence.text, hypothetical, tuple(premises), asks_possibility, handoff,
         )
     return None
