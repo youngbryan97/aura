@@ -5,7 +5,7 @@ import tempfile
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -685,6 +685,36 @@ async def test_presence_retry_uses_its_reserved_slot_when_the_queue_is_full(monk
     assert following["content"] == accepted[1]
     presence._finish_queued_message(following, held=False)
     assert presence.queue_autonomous_message("A newly admitted observation")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("switch_conversation", [False, True])
+async def test_queued_presence_carries_its_source_exchange(monkeypatch, switch_conversation):
+    from core.conversation import sitting
+
+    _simulate_idle_background_runtime(monkeypatch)
+    start = time.time()
+    source = sitting.DeskConversation("original", "owner", "exchange-a", start, work_subject_id="work-a")
+    replacement = sitting.DeskConversation("different", "owner", "exchange-b", start + 1, work_subject_id="work-b")
+
+    async def observe_scope(*_args, **_kwargs):
+        assert sitting.desk_context().conversation == source
+        return {"ok": False, "action": "suppressed", "target": "discarded"}
+
+    deliver = AsyncMock(side_effect=observe_scope)
+    presence = ProactivePresence(orchestrator=SimpleNamespace(emit_spontaneous_message=deliver))
+    fallback = Mock()
+    monkeypatch.setattr("core.conversation.terminal_chat.get_terminal_fallback", lambda: fallback)
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", replacement if switch_conversation else source)
+
+    with sitting.bind_desk_conversation(source):
+        assert presence.queue_autonomous_message("I have an update on the measurement.")
+
+    queued = presence._next_ready_queued_message()
+    outcome = await presence._emit(queued["content"], queued_message=queued)
+    presence._finish_queued_message(queued, held=outcome is False)
+    assert deliver.await_count == int(not switch_conversation)
+    fallback.queue_autonomous_message.assert_not_called()
 
 
 @pytest.mark.asyncio

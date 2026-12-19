@@ -60,6 +60,12 @@ These are functional claims. Use the evidence stages in
 
 ## Runtime evidence
 
+- A queued desktop remark retains the source exchange when it was created
+  in one. The delivery path checks that exchange again before publishing.
+  A switch to another conversation withholds the remark. A confirmed
+  temporary hold can retry within the original scope. The tests exercise
+  delivery in the original exchange and a switch to a separate conversation.
+  [Queued remark tests](../tests/test_autonomy_visibility.py)
 - The [duplex session](../core/voice/duplex/session.py) processes overlapping
   sound, echo and interruption while speech is playing. In the [ambient address
   controls](../tests/test_ambient_addressivity.py), a failed address check

@@ -51,6 +51,8 @@ packaging error remained in the historical record. New turns completed both
 workshop questions with the checked remaining counts and zero model
 generations. [Signed workshop receipts](evidence/F25_SIGNED_WORKSHOP_CONTINUATION_2026-12-19.json)
 · [Native replay](evidence/F25_SIGNED_WORKSHOP_NATIVE_2026-12-19.json)
+Both native receipts returned HTTP 404 when read from the other test
+conversation and HTTP 200 from their original conversation.
 
 Chromium rendered the checked workshop result and handoff from the signed
 shell and a saved isolated reply. The same build's reported mesh sample

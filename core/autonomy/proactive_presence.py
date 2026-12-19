@@ -22,8 +22,10 @@ import logging
 import re
 import time
 from collections import deque
+from contextlib import nullcontext
 from typing import Any
 
+from core.conversation.sitting import bind_desk_conversation, current_desk_conversation, desk_context
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.lockdep import LockRank, checked_lock
 from core.utils.concurrency import cancel_and_join
@@ -255,6 +257,7 @@ class ProactivePresence:
                     "allow_during_away": bool(allow_during_away),
                     "not_before": float(not_before or 0.0),
                     "retries": max(0, int(retries or 0)),
+                    "desk_scope": desk_context(),
                 }
             )
         return True
@@ -633,6 +636,12 @@ class ProactivePresence:
         if not content:
             return
 
+        scope = queued_message.get("desk_scope") if queued_message is not None else desk_context()
+        if scope is not None:
+            if scope.conversation is None or current_desk_conversation() != scope.conversation:
+                logger.debug("[ProactivePresence] The source exchange is no longer current")
+                return
+
         # Leakage scrubber
         content = re.sub(r'<thought>.*?</thought>', '', content, flags=re.DOTALL)
         content = re.sub(r'<thinking>.*?</thinking>', '', content, flags=re.DOTALL)
@@ -683,18 +692,19 @@ class ProactivePresence:
 
         if visible_presence and self.orchestrator and hasattr(self.orchestrator, "emit_spontaneous_message"):
             try:
-                decision = await self.orchestrator.emit_spontaneous_message(
-                    content,
-                    origin=source,
-                    urgency=0.78 if initiative_activity else 0.72,
-                    metadata={
-                        "visible_presence": True,
-                        "overt_presence": True,
-                        "initiative_activity": initiative_activity,
-                        "keep_in_transcript": True,
-                        "trigger": "proactive_presence",
-                    },
-                )
+                with bind_desk_conversation(scope.conversation) if scope is not None else nullcontext():
+                    decision = await self.orchestrator.emit_spontaneous_message(
+                        content,
+                        origin=source,
+                        urgency=0.78 if initiative_activity else 0.72,
+                        metadata={
+                            "visible_presence": True,
+                            "overt_presence": True,
+                            "initiative_activity": initiative_activity,
+                            "keep_in_transcript": True,
+                            "trigger": "proactive_presence",
+                        },
+                    )
                 from core.conversation.said_unasked import primary_remark_delivered
 
                 if primary_remark_delivered(decision):
@@ -742,6 +752,9 @@ class ProactivePresence:
             except (OSError, ConnectionError, TimeoutError) as e:
                 record_degradation('proactive_presence', e)
                 logger.debug("[ProactivePresence] Visible emission failed: %s", e)
+
+        if scope is not None:
+            return
 
         try:
             from core.thought_stream import get_emitter
