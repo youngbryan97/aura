@@ -745,6 +745,7 @@ class _BuildsAPlanWithoutTheModel:
         from core.cognition.floor_execution import FLOOR_TASK_TOOL
         from core.cognition.invoking_herself import skills_ready_to_be_asked_for
         from core.cognition.operation_requests import registered_operation_contract
+        from core.skills.action_scope import within_scope
 
         from .autonomous_task_engine import TaskPlan, TaskStep
         from .steps_worked_out import steps_worked_out
@@ -777,7 +778,8 @@ class _BuildsAPlanWithoutTheModel:
                 except (TypeError, ValueError):
                     return open_plan("The operation inputs could not be retained for execution.")
                 digest, scope = contract.digest, contract.effect_scope
-            if len(found.steps) > 1 and scope not in {"read_only", "pure_compute"}:
+            # As her scopes are ranked, what only reports ("status", her clock) does no more than reading does.
+            if len(found.steps) > 1 and not within_scope(scope, "read_only"):
                 return open_plan("This set includes an effect that needs its own operation.")
             steps.append(TaskStep(
                 f"{plan_id}_s{index}", step.said, step.tool, arguments, "The registered operation returned verified evidence.",

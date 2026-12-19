@@ -20,6 +20,7 @@ What it will not do:
 
 - It leaves nothing out in silence. A part that nothing of hers does, an input still missing, or a word of the request that
   a step would pass over is said, and nothing is run.
+- It is less sure of an ability than it has to be, and takes it, only where the ability fits all of what is said.
 - A step chosen by the planner can only read or compute. What changes anything needs the binder's exact reading, in a
   request of its own, as before.
 """
@@ -40,6 +41,10 @@ __all__ = ["Given", "WorkedOut", "steps_worked_out"]
 #: December 2026. Even odds was settled on abilities described in a line each, and kept the right one for 13 of 41 acts
 #: written for hers. This keeps 18, and 2 wrong ones, each of which still has to be given what it needs.
 CALLED_FOR = -0.93
+#: How sure it has to be where the ability only reads, everything it needs is in the words that ask for it, and no word is left
+#: over: that speaks for it too. On 19 December 2026, over 30 requests and the fifty everyday remarks, the right abilities that
+#: fitted so came down to -2.84. The likeliest wrong one that fitted came to -4.36 on the requests, and to -5.2 on the remarks.
+WHERE_IT_FITS = -3.5
 #: What a word of a request is, where leaving it out would leave out some of what was asked.
 _SAYS_SOMETHING = frozenset({"NOUN", "PROPN", "NUM", "ADJ"})
 
@@ -186,9 +191,10 @@ def steps_worked_out(said: str, catalog: Mapping[str, Any], *, solver: str = "",
                   for words, _at, _after in parts]
         settled = [len(readings) == 1 or solved for readings, solved in zip(exact, formal, strict=True)]
         purposes = {name: str(getattr(one, "description", "") or "") for name, one in catalog.items()}
-        planned = [] if all(settled) else worked_out(said, purposes, called_for=CALLED_FOR)
+        planned = [] if all(settled) else worked_out(said, purposes, called_for=CALLED_FOR, down_to=WHERE_IT_FITS)
         if planned is None or not (planned or any(settled)):
             return None
+        sure = [one for one in planned if one.sure]
         steps: list[Given] = []
         of_part: list[list[int]] = []
         try:
@@ -205,9 +211,18 @@ def steps_worked_out(said: str, catalog: Mapping[str, Any], *, solver: str = "",
                     mine.append(Given(reading.name, words, reading.arguments))
                 else:
                     taken = {step.tool for step in steps}
-                    for one in planned:
+                    for one in sure:
                         if at <= one.at < end and one.way not in taken:
                             mine.append(_filled(one.way, catalog[one.way], words, [*steps, *mine], catalog, local))
+                    for one in () if mine else planned:
+                        if not one.sure and at <= one.at < end and one.way not in taken:
+                            try:
+                                mine.append(_filled(one.way, catalog[one.way], words, steps, catalog, local))
+                                break
+                            except _Open:
+                                continue
+                if not mine and not (steps or sure or any(settled)):
+                    return None
                 if not mine:
                     raise _Open(f"Nothing of hers was found that does this part: {words}")
                 waits = {step for part in after for step in of_part[part]}

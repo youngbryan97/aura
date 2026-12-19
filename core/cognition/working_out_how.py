@@ -87,13 +87,15 @@ _ASKED, _HOW_MANY_PARTS, _START = 0.2617, 0.6119, -1.4620
 @dataclass(frozen=True, slots=True)
 class Planned:
     """One step: the ability it calls for, the words of the request that call for it, the steps it goes on from by their
-    places, the odds that it is called for, as a logarithm, and where in the request its words are."""
+    places, the odds that it is called for, as a logarithm, where in the request its words are, and whether the odds are
+    enough by themselves."""
 
     way: str
     said: str
     goes_on_from: tuple[int, ...]
     odds: float
     at: int = 0
+    sure: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,8 +115,12 @@ def _acts_of_their_own(read: Any) -> frozenset[int]:
     was joined to "built". A bare form is no second half of a tensed one, so it is asked as the outer act is."""
     from core.language.what_she_is_asked_to_do import directed_predicates
 
+    def tensed(verb: Any) -> bool:
+        # "They are handled" is tensed by its "are".
+        return verb.tag_ in _TENSED or any(one.dep_ in ("aux", "auxpass") and one.tag_ in _TENSED for one in verb.children)
+
     asked = directed_predicates(read)
-    return frozenset(word.i for word in read if word.dep_ == "conj" and word.tag_ == "VB" and word.head.tag_ in _TENSED
+    return frozenset(word.i for word in read if word.dep_ == "conj" and word.tag_ == "VB" and tensed(word.head)
                      and any(above.i in asked for above in word.ancestors))
 
 
@@ -276,9 +282,13 @@ def _best_steps(odds: np.ndarray) -> list[tuple[int, int]]:
     return sorted(steps, key=lambda step: (step[1], -odds[step[1], step[0]]))
 
 
-def worked_out(said: str, purposes: Mapping[str, str], *, called_for: float = CALLED_FOR) -> list[Planned] | None:
+def worked_out(
+    said: str, purposes: Mapping[str, str], *, called_for: float = CALLED_FOR, down_to: float | None = None,
+) -> list[Planned] | None:
     """The steps ``said`` takes, of the abilities whose ``purposes`` are given, in order. [] where it calls for none of them,
-    and None where it cannot be read now. Not on her event loop: it reads her encoder and her reader of entailment."""
+    and None where it cannot be read now. After them, for each part that calls for none so far, come the abilities whose odds
+    are at least ``down_to``, the likeliest first and none of them sure: something else has to speak for one. Not on her
+    event loop: it reads her encoder and her reader of entailment."""
     words = str(said or "").strip()
     named = {str(name): str(purpose).strip() for name, purpose in purposes.items() if str(purpose).strip()}
     parts = _parts_of(words) if words and named else []
@@ -290,5 +300,10 @@ def worked_out(said: str, purposes: Mapping[str, str], *, called_for: float = CA
     best = _best_steps(odds - min(called_for, CALLED_FOR))
     kept = [(ability, part) for ability, part in best if odds[part, ability] >= called_for]
     logger.info("worked out %d step(s) from %d part(s), among %d of %d abilities", len(kept), len(parts), len(names), len(named))
-    return [Planned(names[ability], parts[part].written, (at - 1,) if at else (), round(float(odds[part, ability]), 3), parts[part].at)
-            for at, (ability, part) in enumerate(kept)]
+    found = [Planned(names[ability], parts[part].written, (at - 1,) if at else (), round(float(odds[part, ability]), 3), parts[part].at)
+             for at, (ability, part) in enumerate(kept)]
+    if down_to is not None:
+        without = set(range(len(parts))) - {part for _ability, part in kept}
+        found += [Planned(names[ability], parts[part].written, (), round(float(odds[part, ability]), 3), parts[part].at, False)
+                  for part in sorted(without) for ability in np.argsort(-odds[part], kind="stable") if odds[part, ability] >= down_to]
+    return found

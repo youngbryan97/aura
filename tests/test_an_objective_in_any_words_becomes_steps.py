@@ -49,9 +49,10 @@ CATALOG = {"finder": skill("finder", "Find a page in the atlas.", Finder), "read
            "painter": skill("painter", "Paint a page.", Finder, "read_write_artifacts")}
 
 
-def planned(monkeypatch, *steps):
-    monkeypatch.setattr(planner, "worked_out", lambda said, purposes, called_for=0.0: [
-        planner.Planned(way, words, (), 1.0, said.index(words)) for way, words in steps])
+def planned(monkeypatch, *steps, less_sure=()):
+    monkeypatch.setattr(planner, "worked_out", lambda said, purposes, called_for=0.0, down_to=None: [
+        planner.Planned(way, words, (), 1.0, said.index(words), sure) for some, sure in ((steps, True), (less_sure, False))
+        for way, words in some])
 
 
 def test_the_best_steps_are_found_exactly_and_no_ability_is_taken_twice():
@@ -86,6 +87,7 @@ def test_each_act_asked_keeps_its_own_words_and_what_hangs_off_them():
     ("How long is the Forth Bridge, and who built it?", ["How long is the Forth Bridge", "who built it"]),
     # What is only told is not asked.
     ("The bridge is old. Find out when it was built.", ["Find out when it was built"]),
+    ("Find where leases are handled in the source and read that file.", ["Find where leases are handled in the source", "read that file"]),
     ("Tell me what you are working on and how it is going.", ["Tell me what you are working on and how it is going"]),
 ])
 def test_everything_asked_is_found_whatever_verb_it_rests_on(said, asks):
@@ -122,6 +124,30 @@ def test_the_planner_alone_never_starts_anything_that_changes_something(monkeypa
     planned(monkeypatch, ("painter", "Paint a page"))
     found = joined.steps_worked_out("Paint a page.", CATALOG)
     assert found.steps == () and found.still_open
+
+
+def test_a_less_sure_choice_stands_only_where_it_fits_all_that_is_said(monkeypatch):
+    said = "Find a page in the atlas."
+    # One that changes something and one with an input missing are passed by, however likely.
+    planned(monkeypatch, less_sure=[("painter", said[:-1]), ("reader", said[:-1]), ("finder", said[:-1])])
+    assert [step.tool for step in joined.steps_worked_out(said, CATALOG).steps] == ["finder"]
+    # With a word it would leave out, it does not fit, and what was said is nobody's to plan.
+    over = "Find a page about otters."
+    planned(monkeypatch, less_sure=[("finder", over[:-1])])
+    assert joined.steps_worked_out(over, CATALOG) is None
+    # Beside a step that is settled, what nothing fits is still said.
+    both = "Find a page in the atlas and wash the car."
+    planned(monkeypatch, ("finder", "Find a page in the atlas"), less_sure=[("reader", "wash the car")])
+    assert "wash the car" in joined.steps_worked_out(both, CATALOG).still_open
+
+
+def test_those_it_is_less_sure_of_come_after_and_only_for_parts_with_no_step(monkeypatch):
+    parts = planner._parts_of("Find the page and wash the car.")
+    assert len(parts) == 2
+    monkeypatch.setattr(planner, "_odds", lambda said, parts, purposes: (["a", "b", "c"], np.array([[2.0, -2.0, -9.0], [-9.0, -3.0, -2.5]])))
+    found = planner.worked_out("Find the page and wash the car.", {"a": "a", "b": "b", "c": "c"}, called_for=-1.0, down_to=-3.5)
+    assert [(one.way, one.sure) for one in found] == [("a", True), ("c", False), ("b", False)]
+    assert [one.way for one in planner.worked_out("Find the page and wash the car.", {"a": "a", "b": "b", "c": "c"}, called_for=-1.0)] == ["a"]
 
 
 def test_nothing_called_for_is_no_plan(monkeypatch):
@@ -186,6 +212,13 @@ async def test_the_engine_plans_it_only_where_nothing_else_of_hers_did(monkeypat
     plan = await engine._decompose_goal(goal, "p", {})
     assert [(step.tool, step.depends_on) for step in plan.steps] == [("finder", []), ("reader", ["p_s0"])]
     assert all(step.bound_operation_digest for step in plan.steps)
+    # What only reports does no more than reading does, and what does more is not one of several steps.
+    for scope, steps in (("status", 2), ("external_io", 0)):
+        telling = {**CATALOG, "finder": skill("finder", "Find a page in the atlas.", Finder, scope)}
+        with monkeypatch.context() as other:
+            told = engine_with(other, telling)
+            planned(other, ("finder", "Find a page in the atlas"), ("reader", "read the page"))
+            assert len((await told._decompose_goal(goal, "p", {})).steps) == steps, scope
     # A goal of her own is worked at by her, as before.
     hers = await engine._decompose_goal(goal, "p", {"requested_by": "aura", "initiative": {"id": "one"}})
     assert hers.steps == [] and hers.context.get("not_planned")

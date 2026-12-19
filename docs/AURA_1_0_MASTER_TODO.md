@@ -11012,6 +11012,19 @@ needs her 27B free (her app down, or her app's own influence trials).
     steps only from the parts that ask was tried there and lost 16 to 39 points, so every part still counts.
     Open: a file named without its folder ("notes.txt") is not read as one; and a question joined after "look up who ..."
     can be hung on the wrong word by her parser, in which case she asks and runs nothing. Not seen live.
+  - 19 December, later still. Her planner may now be less sure of an ability where the ability fits all of what is said:
+    it only reads, everything it needs is in the words that ask for it, and no word is left over. Over the 30 requests
+    already read and fifty everyday remarks, the right abilities that fitted so had odds down to -2.84, and the likeliest
+    wrong one came to -4.36, so the bar there is -3.5 where it is otherwise -0.93 (`WHERE_IT_FITS` in
+    `core/agency/steps_worked_out.py`). Of the 30 requests not read before they were run, she now plans 6 rightly, from 3.
+    Of the 30 already read she plans 1, from none. None is planned wrongly, and the 10 that ask for nothing are left
+    alone. For "how are you running right now" she took what machine she is on, where her own reading of how she
+    is running would have said more.
+    Also mended: "find where leases are handled and read that file" took "read that file" into what to find; and a plan of
+    several steps would not hold one that only reports, such as the clock, because the builder knew two scopes by name
+    where her own ranking of effects holds them all. What she plans on TaskBench did not change.
+    Open: of the 50 that ask for something, 24 are met with what is still open and 19 with nothing. Most of the abilities
+    they want change something, which still needs her binder's exact reading. Not seen live.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act
