@@ -162,7 +162,7 @@ class TakingItUp:
         screen = await begun(SCREEN, (who, held.began), _the_screen_now)
         if screen and self._withs().current(who) is held:
             read["screen"] = screen
-            held.shown(_what_is_in_front(screen), time.time(), change=_how_much_changed(held, screen))
+            held.shown(_what_is_in_front(screen), time.time(), change=_how_much_changed(held, screen), shared=False)
 
     def of_this_turn(self, said: str) -> str:
         """The readings her model is handed with what was said: her answer, her senses, the screen."""

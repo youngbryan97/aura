@@ -729,6 +729,7 @@ def test_a_joint_question_reads_readiness_and_an_ongoing_activity_has_shared_sig
     asyncio.run(taking.take_what_it_needs())
     assert taking_it_up.SCREEN_HEADER in taking.of_this_turn(followup)
     assert held.in_view(time.time()).what == "Safari — Herons at dawn — YouTube"
+    assert not held.in_common("Safari — Herons at dawn — YouTube")
 
 
 def test_a_request_carries_her_senses_and_a_telling_carries_nothing(record, monkeypatch):
@@ -1113,3 +1114,31 @@ def test_social_timing_reopens_only_observed_history_of_the_same_participant_and
         assert separate.welcome() == 0.5 and separate.moment(520.0) is None
     new.end(INES, by=THEM, session_id="shared-watch", at=550.0)
     assert reopened.shared_timing(INES, FILM, "shared-watch")["settled"] == 1
+
+
+def test_a_delayed_capture_does_not_replace_the_shared_referent_in_view():
+    held = With(who=INES, what=FILM, began=0.0)
+    held.shown("the bow", 2.0)
+    latest = held.shown("the stern", 8.0)
+    held.shown("a figure on the dock", 4.0, shared=False)
+
+    assert held.in_view(8.0) is latest
+    assert held.before(8.0).what == "a figure on the dock"
+    assert held.in_common("the stern")
+    assert not held.in_common("a figure on the dock")
+
+
+def test_a_remark_does_not_follow_a_view_that_changed_while_it_was_composed(monkeypatch):
+    import asyncio
+
+    from core.together.remarks import remark_in_a_with
+
+    held, _ = _watching_with_ines(monkeypatch)
+    later = held.turns[-1].until + 60.0
+
+    async def compose(_observation):
+        held.shown("the next scene", later + 1.0)
+        return "Look at the bird."
+
+    assert asyncio.run(remark_in_a_with(held, _Screen("A heron in the shallows"), now=later, compose=compose)) == ""
+    assert held.remarks == 6

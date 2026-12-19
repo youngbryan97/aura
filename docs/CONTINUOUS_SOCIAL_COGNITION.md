@@ -124,3 +124,16 @@ entry marked as humor. The [delivery and audience controls](../tests/test_humor_
 exercise those boundaries. This establishes bounded feedback attribution.
 Whether humor itself develops and transfers in unscripted interaction
 requires separate observation.
+
+Voice acknowledgements now expire with the observed pause that admitted them.
+A resumed speaker, ended utterance or changed floor invalidates pending audio.
+The runtime publishes a backchannel event after transport accepts the audio.
+A warm register can express attention without claiming agreement. The
+[duplex controls](../tests/test_voice_preview_is_playback.py) test delayed
+synthesis against changes to the current floor.
+
+The [shared-activity controls](../tests/test_being_with_somebody_is_not_doing_a_task_for_them.py)
+distinguish a local screen capture from a jointly visible reference. A delayed
+capture cannot replace a newer view, and a scene change during composition
+invalidates a remark based on the earlier view. Neither transport acceptance
+nor a visible change establishes that a participant heard or understood it.

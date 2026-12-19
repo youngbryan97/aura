@@ -240,6 +240,8 @@ def test_at_the_desk_an_ordinary_look_is_worth_nothing_against_the_ones_before_i
     said = asyncio.run(remarks.remark_in_a_with(held, SimpleNamespace(capture="ordinary", source="TextEdit"),
                                                now=100.0, compose=compose, against_usual=True))
     assert said == "" and composed == []
+    assert held.in_view(100.0).what == "TextEdit"
+    assert not held.in_common("TextEdit")
 
 
 def test_her_own_recent_turn_said_again_is_not_a_remark(monkeypatch):

@@ -199,7 +199,7 @@ async def remark_in_a_with(
     interest, thing = await asyncio.to_thread(_interest, capture, change)
     if not held.open:
         return ""
-    held.shown(shown, now, change=change)
+    view = held.shown(shown, now, change=change, shared=not against_usual)
     before = list(held.interests)
     held.interests.append(interest)
     if against_usual:
@@ -220,7 +220,8 @@ async def remark_in_a_with(
     subject = thing or shown
     latest_turn = held.turns[-1] if held.turns else None
     # A turn may have started and finished while this remark was composing.
-    if (not held.open or latest_turn is not previous_turn or held.speaking(ready_at)
+    if (not held.open or held.in_view(ready_at) is not view
+            or latest_turn is not previous_turn or held.speaking(ready_at)
             or held.she_has_said_her_piece(subject)):
         return ""
 

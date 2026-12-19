@@ -74,7 +74,7 @@ class Turn:
 
 @dataclass
 class Shown:
-    """What the shared field showed from a moment on, and how much it had changed."""
+    """What Aura observed from a moment on, and how much it had changed."""
 
     at: float
     what: str
@@ -295,33 +295,30 @@ class With:
         *,
         where: tuple[float, float, float, float] | None = None,
         change: float | None = None,
+        shared: bool = True,
     ) -> Shown:
-        """The shared field shows `what` from `at`; `change` is how different it is from before."""
+        """Retain a view and ground it jointly only when its audience is known."""
         seen = Shown(at=at, what=str(what), where=where, change=change)
         self.field_of_view.append(seen)
         key = str(what).strip()
-        if key and not self.in_common(key):
+        if shared and key and not self.in_common(key):
             self.ground[key] = Grounded(by=IT, at=at, evidence="in view", taken_at=at)
         return seen
 
     def in_view(self, at: float) -> Shown | None:
-        """What the shared field showed at `at`."""
-        found = None
-        for seen in self.field_of_view:
-            if seen.at <= at:
-                found = seen
-            else:
-                break
-        return found
+        """Read the latest view by observation time, including delayed arrivals."""
+        return max((seen for seen in reversed(self.field_of_view) if seen.at <= at),
+                   key=lambda seen: seen.at, default=None)
 
     def before(self, at: float, *, steps: int = 1) -> Shown | None:
         """What was in view `steps` changes of the field before what was showing at `at`."""
-        earlier = [seen for seen in self.field_of_view if seen.at <= at]
+        earlier = sorted((seen for seen in self.field_of_view if seen.at <= at), key=lambda seen: seen.at)
         return earlier[-1 - steps] if len(earlier) > steps else None
 
     def eventful(self) -> float | None:
         """How much the field is changing now against how much it has changed, in [0, 1]."""
-        changes = [seen.change for seen in self.field_of_view if seen.change is not None]
+        changes = [seen.change for seen in sorted(self.field_of_view, key=lambda seen: seen.at)
+                   if seen.change is not None]
         if not changes:
             return None
         return _share_below(changes[:-1], changes[-1]) if len(changes) > 1 else None
