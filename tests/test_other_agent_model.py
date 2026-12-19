@@ -793,5 +793,35 @@ def test_concurrent_observations_are_serialized_without_lost_events(estimator):
     assert 0.0 < estimate.affect_confidence["frustration"] <= 1.0
 
 
+@pytest.mark.parametrize("source", ["message", "presence"])
+def test_failed_observation_save_preserves_earlier_unflushed_evidence(tmp_path, monkeypatch, source):
+    authority = _authority(tmp_path)
+    _grant(authority)
+    _grant(authority, "casey")
+    estimator = OtherAgentStateEstimator(authority=authority, storage_path=tmp_path / "legacy.json", autosave=True)
+    earlier = _digest("kept observation")
+    estimator.observe_message("bryan", "I am frustrated", evidence_digest=earlier, persist=False)
+    estimator.observe_message("casey", "I am tired", persist=False)
+
+    with monkeypatch.context() as patch:
+        def fail_save(*_args, **_kwargs):
+            raise RuntimeError("snapshot write unavailable")
+
+        patch.setattr(authority, "upsert_snapshot", fail_save)
+        if source == "message":
+            estimator.observe_message("bryan", "I am not frustrated", evidence_digest=_digest("failed correction"))
+        else:
+            assert not estimator.observe_signal(
+                "bryan", evidence_digest=_digest("failed presence"), source="authenticated_presence", presence=1.0,
+            )
+
+    assert estimator.active_agent_id == "casey"
+    estimate = estimator.estimate("bryan")
+    assert estimate.evidence_digest == earlier and estimate.observations == 1
+    assert estimator.save()
+    reopened = OtherAgentStateEstimator(authority=authority, storage_path=tmp_path / "legacy.json", autosave=False)
+    assert reopened.estimate("bryan").evidence_digest == earlier
+
+
 def test_singleton_is_stable():
     assert get_other_agent_model() is get_other_agent_model()

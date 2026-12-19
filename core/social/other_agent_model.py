@@ -570,6 +570,19 @@ class OtherAgentStateEstimator:
         self._last_save = time.time()
         return True
 
+    def _keep_observation(self, agent_id: str, model: _AgentModel, *, persist: bool) -> bool:
+        """Publish a new observation after its required save succeeds."""
+        if persist and self._autosave:
+            if not self._persist_agent(agent_id, model):
+                if not self._authority.allows(agent_id, _SNAPSHOT_KIND, "recall"):
+                    self._invalidate(agent_id)
+                return False
+        else:
+            self._dirty_agents.add(agent_id)
+        self._models[agent_id] = model
+        self._active_agent_id = agent_id
+        return True
+
     def save(self) -> bool:
         """Flush only dirty models; deleted snapshots cannot be resurrected."""
         success = True
@@ -699,10 +712,10 @@ class OtherAgentStateEstimator:
             bounded_text,
             observed_at,
         )
-        model = self._load_agent(exact_id, purpose="recall") or _AgentModel()
-        if digest in model.seen_event_digests:
-            return self._estimate_from_model(exact_id, model, observed_at)
-        before = copy.deepcopy(model)
+        before = self._load_agent(exact_id, purpose="recall") or _AgentModel()
+        if digest in before.seen_event_digests:
+            return self._estimate_from_model(exact_id, before, observed_at)
+        model = copy.deepcopy(before)
         pending = self._pending_responses.get(exact_id)
         pending_age = (
             observed_at - pending[1] if pending is not None else float("inf")
@@ -724,9 +737,10 @@ class OtherAgentStateEstimator:
         elif response_context is True and not confirmed_feedback_window:
             inferred_feedback = False
 
+        self_reports = []
         for channel, pattern in _EXPLICIT_AFFECT_CORRECTIONS.items():
             if pattern.search(bounded_text):
-                self._note_said(before, channel, _AFFECT_SPEC[channel][0], observed_at)
+                self_reports.append((channel, _AFFECT_SPEC[channel][0]))
                 self._record(
                     model,
                     channel,
@@ -737,7 +751,7 @@ class OtherAgentStateEstimator:
                     correction=True,
                 )
             elif _EXPLICIT_AFFECT[channel].search(bounded_text):
-                self._note_said(before, channel, 0.85, observed_at)
+                self_reports.append((channel, 0.85))
                 self._record(
                     model,
                     channel,
@@ -863,13 +877,12 @@ class OtherAgentStateEstimator:
         model.last_evidence_digest = digest
         model.seen_event_digests.append(digest)
         model.seen_event_digests = model.seen_event_digests[-_MAX_SEEN_EVENTS:]
-        self._models[exact_id] = model
-        self._dirty_agents.add(exact_id)
-        self._active_agent_id = exact_id
-        if persist and self._autosave and not self._persist_agent(exact_id, model):
-            self._models[exact_id] = before
-            self._dirty_agents.discard(exact_id)
+        if not self._keep_observation(exact_id, model, persist=persist):
+            if not self._authority.allows(exact_id, _SNAPSHOT_KIND, "recall"):
+                return self._empty_estimate(exact_id, observed_at, abstained=True)
             return self._estimate_from_model(exact_id, before, observed_at)
+        for channel, value in self_reports:
+            self._note_said(before, channel, value, observed_at)
         self._note_heard(
             exact_id,
             model,
@@ -1052,13 +1065,13 @@ class OtherAgentStateEstimator:
             return False
         if not self._authority.allows(exact_id, _SNAPSHOT_KIND, "recall"):
             return False
-        model = self._load_agent(exact_id, purpose="recall") or _AgentModel()
-        if digest in model.seen_event_digests:
+        before = self._load_agent(exact_id, purpose="recall") or _AgentModel()
+        if digest in before.seen_event_digests:
             return False
-        before = copy.deepcopy(model)
         presence = _clamp(signals.get("presence"))
         if presence <= 0.0:
             return False
+        model = copy.deepcopy(before)
         observed_at = _bounded_timestamp(time.time() if now is None else now)
         self._record(
             model,
@@ -1072,14 +1085,7 @@ class OtherAgentStateEstimator:
         model.seen_event_digests = model.seen_event_digests[-_MAX_SEEN_EVENTS:]
         model.last_evidence_digest = digest
         model.last_seen = observed_at
-        self._models[exact_id] = model
-        self._dirty_agents.add(exact_id)
-        self._active_agent_id = exact_id
-        if persist and self._autosave and not self._persist_agent(exact_id, model):
-            self._models[exact_id] = before
-            self._dirty_agents.discard(exact_id)
-            return False
-        return True
+        return self._keep_observation(exact_id, model, persist=persist)
 
     def observe_outcome(
         self,
