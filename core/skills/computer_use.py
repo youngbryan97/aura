@@ -2474,7 +2474,11 @@ end tell
         result = await self._execute_action(params, context)
         text = result.get("text")
 
-        from core.perception.observation_evidence import Observation, ObservationKind, remember_observation
+        from core.perception.observation_evidence import (
+            Observation,
+            ObservationKind,
+            remember_observation,
+        )
         from core.runtime.tool_result_contracts import ObservedToolResult
 
         observed_at = result.get("timestamp")

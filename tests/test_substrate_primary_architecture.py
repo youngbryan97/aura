@@ -939,7 +939,12 @@ async def test_overt_action_keeps_an_unobserved_effect_open(tmp_path, monkeypatc
 
 @pytest.mark.asyncio
 async def test_overt_action_preserves_a_plan_waiting_for_effect_reconciliation(monkeypatch):
-    from core.agency.autonomous_task_engine import AutonomousTaskEngine, StepStatus, TaskPlan, TaskStep
+    from core.agency.autonomous_task_engine import (
+        AutonomousTaskEngine,
+        StepStatus,
+        TaskPlan,
+        TaskStep,
+    )
     from core.runtime.overt_action_loop import OvertActionLoop
     from core.runtime.tool_result_contracts import tool_requires_reconciliation
 
@@ -963,7 +968,12 @@ async def test_overt_action_preserves_a_plan_waiting_for_effect_reconciliation(m
 
 @pytest.mark.asyncio
 async def test_overt_goal_reopens_its_own_interrupted_plan_after_restart(tmp_path, monkeypatch):
-    from core.agency.autonomous_task_engine import AutonomousTaskEngine, StepStatus, TaskPlan, TaskStep
+    from core.agency.autonomous_task_engine import (
+        AutonomousTaskEngine,
+        StepStatus,
+        TaskPlan,
+        TaskStep,
+    )
     from core.agency.task_recovery import current_task_scope
     from core.runtime.overt_action_loop import ActionSelection, OvertActionLoop
     from core.runtime.receipts import ReceiptStore
