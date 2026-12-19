@@ -2082,6 +2082,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
 
     def get_status(self) -> dict[str, Any]:
         """Return a compact sync-friendly status payload for health checks and tests."""
+        vault_recovery = getattr(self._vault if self._vault is not None else self._vector, "recovery_status", None)
         return {
             "episodic": self._episodic is not None,
             "semantic": self._semantic is not None,
@@ -2091,6 +2092,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             "short_term": self._short_term is not None,
             "goals": self._goals is not None,
             "vault": self._vault is not None,
+            "semantic_vault": vault_recovery() if callable(vault_recovery) else None,
             "cold": self._cold is not None,
             "last_commit": self._last_commit_time.isoformat() if self._last_commit_time else None,
         }

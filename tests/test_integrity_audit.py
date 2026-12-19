@@ -82,6 +82,22 @@ def test_unavailable_vault_blocks_proof_without_reopening_the_service(monkeypatc
     assert "integrity:Encrypted memory vault is unavailable." not in payload["proof_blockers"]
 
 
+def test_registered_unopened_vault_leaves_proof_pending(monkeypatch):
+    from core.container import ServiceContainer
+    from interface.routes.system import _runtime_integrity_public_payload
+
+    has = ServiceContainer.has
+    peek = ServiceContainer.peek
+    monkeypatch.setattr(ServiceContainer, "has", lambda name: name == "memory_vector" or has(name))
+    monkeypatch.setattr(
+        ServiceContainer, "peek", lambda name, default=None: default if name == "memory_vector" else peek(name, default),
+    )
+    payload = _runtime_integrity_public_payload(ia.run_integrity_audit(log=False))
+    assert payload["memory_vault"] == {"state": "unopened"}
+    assert "integrity:Encrypted memory vault availability has yet to be established." in payload["proof_blockers"]
+    assert not payload["operational_blocking"]
+
+
 def test_maybe_run_is_throttled(monkeypatch):
     ia._last_run = 0.0
     first = ia.maybe_run(interval_s=10_000)

@@ -646,6 +646,15 @@ def _retention_evidence() -> list[str]:
         stores = [name for name, value in observed.items() if value is True]
         if stores:
             lines.append("Memory stores wired in this runtime: " + ", ".join(sorted(stores)) + ".")
+        vault = observed.get("semantic_vault")
+        if isinstance(vault, Mapping):
+            state = vault.get("state")
+            if state == "ready":
+                lines.append("The encrypted semantic vault is open for recall within the permitted scope.")
+            elif state == "unavailable":
+                lines.append("The encrypted semantic vault is currently unavailable. Recollection through that store is unverified.")
+            elif state in ("unopened", "opening"):
+                lines.append("The encrypted semantic vault has yet to complete an authenticated read.")
         if isinstance(committed := observed.get("last_commit"), str) and committed:
             lines.append(f"The memory facade last recorded a commit at {committed}.")
     return lines

@@ -532,6 +532,25 @@ def test_memory_scope_describes_persistence_separately_from_a_specific_recollect
     assert "vector" not in rendered and "last recorded a commit" not in rendered
 
 
+def test_retention_context_reports_live_vault_availability_from_the_facade(monkeypatch):
+    from core.memory.memory_facade import MemoryFacade
+    from core.runtime import service_access
+
+    facade = MemoryFacade()
+    recovery = {"state": "unavailable", "failure": "existing_payload_unverified"}
+    facade._vector = SimpleNamespace(recovery_status=lambda: dict(recovery))
+    monkeypatch.setattr(service_access, "resolve_memory_facade", lambda: facade)
+
+    rendered = _render(monkeypatch, {"retention"})
+    assert "Memory stores wired in this runtime: vector." in rendered
+    assert "The encrypted semantic vault is currently unavailable." in rendered
+    assert "existing_payload_unverified" not in rendered
+
+    recovery.update(state="ready")
+    rendered = _render(monkeypatch, {"retention"})
+    assert "The encrypted semantic vault is open for recall within the permitted scope." in rendered
+
+
 def test_missing_state_and_memory_telemetry_preserve_architectural_facts(monkeypatch):
     from core.consciousness import unified_self
     from core.conversation import chat_preflight

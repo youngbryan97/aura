@@ -303,11 +303,13 @@ def run_integrity_audit(*, log: bool = True) -> dict[str, Any]:
         recovery_status = getattr(vault, "recovery_status", None)
         if callable(recovery_status):
             memory_vault = recovery_status()
-            state = memory_vault["state"]
-            if state == "unavailable":
-                advisory.append("Encrypted memory vault is unavailable.")
-            elif state != "ready":
-                advisory.append("Encrypted memory vault availability has yet to be established.")
+        elif ServiceContainer.has("memory_vector"):
+            memory_vault = {"state": "unopened"}
+        state = memory_vault.get("state")
+        if state == "unavailable":
+            advisory.append("Encrypted memory vault is unavailable.")
+        elif state is not None and state != "ready":
+            advisory.append("Encrypted memory vault availability has yet to be established.")
     except (ImportError, AttributeError, RuntimeError, TypeError):
         advisory.append("Encrypted memory vault availability could not be read.")
 
