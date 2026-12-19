@@ -1318,6 +1318,45 @@ def test_powered_maps_agree_with_successive_noncommuting_coordinate_updates(repe
         } == {"a": a, "b": b}
 
 
+def test_repeated_signed_permutations_keep_exact_drift_with_bounded_work():
+    from core.cognition.integer_affine_frame import AffineExpression, AffineWork, repeat_affine_map
+
+    rounds = 10**100
+    repeat = 12 * rounds + 7
+    changes = {
+        "x": AffineExpression((("y", 1),), 2),
+        "y": AffineExpression((("x", -1),), 5),
+        "u": AffineExpression((("v", 1),), 3),
+        "v": AffineExpression((("w", 1),), 7),
+        "w": AffineExpression((("u", 1),), -2),
+    }
+    work = AffineWork(400, 400)
+    powered = repeat_affine_map(changes, repeat, work)
+    drift = 32 * rounds + 16
+    assert powered == {
+        "x": AffineExpression((("y", -1),), 5),
+        "y": AffineExpression((("x", 1),), -2),
+        "u": AffineExpression((("v", 1),), drift + 3),
+        "v": AffineExpression((("w", 1),), drift + 7),
+        "w": AffineExpression((("u", 1),), drift - 2),
+    }
+    whole_periods = repeat_affine_map(changes, 12 * rounds, AffineWork(400, 400))
+    assert whole_periods == {
+        axis: AffineExpression(((axis, 1),), 0 if axis in {"x", "y"} else 32 * rounds)
+        for axis in changes
+    }
+
+    raw = {"schema": "aura.floor_problem.v1", "fuel": 2500, "problem": {
+        "kind": "transition", "state_space": {axis: [0, 1] for axis in changes}, "repeat": repeat,
+        "changes": {axis: {"coefficients": dict(change.terms), "offset": change.offset}
+                    for axis, change in changes.items()},
+        "observations": {"x": 4, "u": drift + 3},
+    }}
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert receipt["status"] == "proved"
+    assert receipt["transition_count"] == "32" and receipt["retained_count"] == "8"
+
+
 def test_symmetry_uses_measured_support_after_representational_changes():
     raw = {"schema": "aura.floor_problem.v1", "problem": {
         "kind": "transition",

@@ -193,6 +193,30 @@ def _substitute_affine(
     return AffineExpression(tuple(sorted((axis, weight) for axis, weight in terms.items() if weight)), offset)
 
 
+def _signed_permutation_period(changes: Mapping[str, AffineExpression]) -> int | None:
+    """Return a period of the linear part when it permutes and signs coordinates."""
+    edges = {name: change.terms[0] for name, change in changes.items()
+             if len(change.terms) == 1 and abs(change.terms[0][1]) == 1}
+    if len(edges) != len(changes) or {source for source, _ in edges.values()} != edges.keys():
+        return None
+
+    period = 1
+    visited: set[str] = set()
+    for start in edges:
+        if start in visited:
+            continue
+        axis = start
+        length = 0
+        sign = 1
+        while axis not in visited:
+            visited.add(axis)
+            axis, weight = edges[axis]
+            length += 1
+            sign *= weight
+        period = lcm(period, length if sign == 1 else 2 * length)
+    return period
+
+
 def repeat_affine_map(
     changes: Mapping[str, AffineExpression], applications: int, work: AffineWork,
 ) -> dict[str, AffineExpression]:
@@ -202,6 +226,29 @@ def repeat_affine_map(
     work.check(applications)
     if not changes:
         return {}
+    if applications.bit_length() >= 16:
+        period = _signed_permutation_period(changes)
+        if period is not None and 2 * period.bit_length() < applications.bit_length():
+            # One full linear period leaves only a translation. Multiply its
+            # drift by the number of periods and compose the short remainder.
+            turns, remainder = divmod(applications, period)
+            work.charge(3 * len(changes))
+            translation = _power_affine_by_squaring(changes, period, work)
+            trailing = _power_affine_by_squaring(changes, remainder, work)
+            result = {}
+            for axis in changes:
+                tail = trailing.get(axis) or _identity_coordinate(axis)
+                drift = turns * translation[axis].offset
+                offset = drift + tail.offset
+                work.check(drift, offset)
+                result[axis] = AffineExpression(tail.terms, offset)
+            return result
+    return _power_affine_by_squaring(changes, applications, work)
+
+
+def _power_affine_by_squaring(
+    changes: Mapping[str, AffineExpression], applications: int, work: AffineWork,
+) -> dict[str, AffineExpression]:
     power = dict(changes)
     result: dict[str, AffineExpression] = {}
     while applications:

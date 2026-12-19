@@ -4555,6 +4555,15 @@ projected states to determine the outcomes of all \(2\times2^{200}\)
 addresses, including the exact population of each outcome. The same maps
 compose an affine move repeated \(10^{40}+1\) times into one exact map.
 
+For integer Floor transitions that permute and sign coordinates, the cycle
+lengths determine when the linear map returns to the identity. One full
+period then acts as an exact translation. The Floor multiplies that drift
+and composes the remaining steps. A test combines a signed rotation and a
+three-coordinate cycle with drift, repeated \(12\times10^{100}+7\) times.
+The same checked map advances all 32 starting points and retains exactly
+eight after two coordinate readings. The map agreed with repeated squaring
+while using 222 charged units instead of 9,356 in this example.
+
 Linear guards can observe a relationship between coordinates directly.
 The solver closes the group of observed linear forms under each move's
 pullback. Their common kernel partitions the coordinates into classes
