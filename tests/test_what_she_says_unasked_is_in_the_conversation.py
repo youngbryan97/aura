@@ -50,6 +50,12 @@ def test_her_model_reads_what_she_said_after_her_reply_as_part_of_that_exchange(
                                       "\n\nIt's over. That door stayed with me.")
 
 
+def test_retained_remarks_keep_their_list_and_equation_layout_in_dialogue():
+    words = "I found two readings.\n\n- Start at 4.\n- End at 9.\n\n\\[9 - 4 = 5\\]"
+    history = [stamp_runtime_payload({"user": "Watch the gauge.", "aura": "I am watching.", "said_after": [words]})]
+    assert delivered_exchange_messages(history)[1]["content"] == f"I am watching.\n\n{words}"
+
+
 def test_the_last_exchange_a_request_answers_into_carries_what_followed_it():
     exchanges = [
         stamp_runtime_payload({"user": f"question {n}", "aura": f"answer {n}"}) for n in range(3)

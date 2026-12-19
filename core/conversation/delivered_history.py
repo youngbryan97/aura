@@ -84,8 +84,9 @@ def _attested_pairs(
         aura_text = str(entry.get("aura") or "").strip()
         if not user_text or not aura_text or aura_text == "...":
             continue
-        pair = {"user": user_text, "aura": _with_what_followed(aura_text, entry.get("said_after")),
-                "reply": aura_text, "remarks": _remarks(entry.get("said_after"))}
+        remarks = _remarks(entry.get("said_after"))
+        pair = {"user": user_text, "aura": "\n\n".join([aura_text, *remarks]),
+                "reply": aura_text, "remarks": remarks}
         # When it was last active, for where a sitting begins (core/conversation/sitting.py): when it was completed, or
         # when she last said something after it.
         completed = when(entry.get("timestamp"))
@@ -104,7 +105,7 @@ def _attested_pairs(
 def _remarks(said_after: Any) -> list[str]:
     if not isinstance(said_after, Sequence) or isinstance(said_after, (str, bytes)):
         return []
-    return [" ".join(str(words).split()) for words in said_after if str(words or "").strip()]
+    return [words.strip() for words in said_after if isinstance(words, str) and words.strip()]
 
 
 #: Where remarks of hers are left out of an exchange to fit the sitting, this stands in their place.
@@ -158,19 +159,6 @@ def _the_sitting_fitted(pairs: list[dict[str, Any]], now: float | None = None) -
         left_out[index].add(min(set(range(len(fitted[index]["remarks"]) - 1)) - left_out[index]))
         fitted[index]["aura"] = written(index)
     return fitted
-
-
-def _with_what_followed(aura_text: str, said_after: Any) -> str:
-    """Her reply and what she said after it unasked, before the person spoke again: all she said in that exchange.
-
-    LIVE 7 November 2026, dress rehearsal: her remarks on three videos were in the chat window and not in the
-    conversation her model read, whose last turn was her choosing a video before it played; asked what she thought of
-    all three, she chose it again (core/conversation/said_unasked.py).
-    """
-    if not isinstance(said_after, Sequence) or isinstance(said_after, (str, bytes)):
-        return aura_text
-    followed = [" ".join(str(words).split()) for words in said_after if str(words or "").strip()]
-    return "\n\n".join([aura_text, *followed]) if followed else aura_text
 
 
 def _as_messages(
