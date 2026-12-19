@@ -19278,6 +19278,16 @@ async def test_a_checked_plot_survives_in_a_reply_to_a_mixed_request():
         plot = json.loads(block.body)
         assert plot["series"][0]["points"] == [[-1, 0], [0, -1], [1, 0]]
         assert restore_checked_reply_plots(request, rendered) == rendered
+        fabricated = {**plot, "series": [{**plot["series"][0], "points": [[-1, 80], [0, 90], [1, 80]]}]}
+        draft = "This figure shows the result.\n\n" + "```aura-plot\n" + json.dumps(fabricated) + "\n```"
+        checked = restore_checked_reply_plots(request, draft)
+        proposed, native = (json.loads(fence.body) for fence in markdown_fences(checked))
+        assert proposed == {**fabricated, "basis": "illustrative"} and native == plot
+        assert len(markdown_fences(restore_checked_reply_plots(request, checked))) == 2
+        in_another_turn, = markdown_fences(restore_checked_reply_plots("A different request.", rendered))
+        assert json.loads(in_another_turn.body)["basis"] == "illustrative"
+        code_example = "````markdown\n" + draft + "\n````"
+        assert restore_checked_reply_plots("Show a Markdown example.", code_example) == code_example
         assert restore_checked_reply_plots("Could you explain that workshop?", reply) == reply
         unclosed = reply + "\n\n```text\nExample"
         assert restore_checked_reply_plots(request, unclosed) == unclosed

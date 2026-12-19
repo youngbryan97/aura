@@ -302,7 +302,9 @@ factorial expansion unresolved.
 
 The same [specialist path](../interface/routes/chat_supporting_evidence.py)
 can keep the finished calculation and its visualization while another
-conversation clause remains open. The terminal [claim check](../core/conversation/unbacked_work_claims.py)
+conversation clause remains open. In a mixed reply, the computed label
+requires matching plot data from a checked result in the current turn.
+The terminal [claim check](../core/conversation/unbacked_work_claims.py)
 withholds explicit prose promises of execution and false claims about a
 system-wide floating-point ceiling. Any accepted work still comes through
 its operation's actual admission and delivery path. These checks use

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from fractions import Fraction
 from hashlib import sha256
@@ -255,7 +256,7 @@ def complete_supported_reply(request: str) -> str:
 
 
 def restore_checked_reply_plots(request: str, reply: str) -> str:
-    """Carry checked visuals into the response that uses their result."""
+    """Restore checked visuals and reserve computed attribution for native plot data."""
     from core.conversation.request_coverage import markdown_fences
 
     digest = sha256(request.encode()).hexdigest()
@@ -267,15 +268,30 @@ def restore_checked_reply_plots(request: str, reply: str) -> str:
         for block in markdown_fences(text):
             if block.closed and block.info == "aura-plot" and len(block.body) <= 32_000:
                 plots.setdefault(block.body.strip(), text[block.start:block.end].strip())
-    if not reply.strip() or not plots:
+    if not reply.strip() or (not plots and "aura-plot" not in reply):
         return reply
     blocks = markdown_fences(reply)
-    if any(not block.closed for block in blocks):
-        return reply
-    for block in blocks:
-        if block.info == "aura-plot":
-            plots.pop(block.body.strip(), None)
-    return "\n\n".join((reply.rstrip(), *plots.values())) if plots else reply
+    delivered = set()
+    for block in reversed(blocks):
+        if block.info != "aura-plot" or len(block.body) > 32_000:
+            continue
+        body = block.body.strip()
+        if block.closed and body in plots:
+            delivered.add(body)
+            continue
+        try:
+            data = json.loads(body)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(data, dict) and data.get("basis") == "computed":
+            data["basis"] = "illustrative"
+            rendered = json.dumps(data, separators=(",", ":"))
+            terminator = "\n" if block.body.endswith("\n") else ""
+            reply = reply[:block.body_start] + rendered + terminator + reply[block.body_end:]
+    remaining = [text for body, text in plots.items() if body not in delivered]
+    if remaining and all(block.closed for block in blocks):
+        return "\n\n".join((reply.rstrip(), *remaining))
+    return reply
 
 
 def supporting_reply_evidence(request: str, *, producer: str | None = None) -> str:

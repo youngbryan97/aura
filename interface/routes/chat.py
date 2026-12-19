@@ -11387,8 +11387,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 _append_turn_text_mutation(
                     _live_turn_trace,
                     stage="chat.checked_reply_plots",
-                    method="retained_specialist_visuals",
-                    reasons=["checked_specialist_result"],
+                    method="reconciled_plot_attribution",
+                    reasons=["specialist_plot_custody"],
                     before=_final_reply,
                     after=_with_plots,
                     deterministic=True,
