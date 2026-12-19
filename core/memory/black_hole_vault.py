@@ -98,24 +98,34 @@ class BlackHoleVault(_LetsMemoriesGo):
         """Async initialization for Horcrux and Vault."""
         return await asyncio.to_thread(self._run_initialize_blocking, explicit=True)
 
+    def is_ready(self) -> bool:
+        """A read-only probe for the facade and health callers."""
+        return bool(self._initialized and self.horcrux.derived_key)
+
+    @property
+    def health_item_count(self) -> int | None:
+        """Count the loaded records when the vault has an admitted key."""
+        return len(self.memories) if self.is_ready() else None
+
     def recovery_state(self) -> str:
         """Observe current availability without starting a retry or reading protected data."""
-        if self._initialized:
+        if self.is_ready():
             return "ready"
         if self._initialization is not None:
             return "opening"
-        return "unavailable" if self._init_error else "unopened"
+        return "unavailable" if self._init_error or self._initialized else "unopened"
 
     def recovery_status(self) -> dict[str, str]:
         """Report availability and the stage that failed without exposing key or vault data."""
         state = self.recovery_state()
-        error = self._init_error
-        return {"state": state, "failure": error} if state == "unavailable" and error else {"state": state}
+        if state == "unavailable":
+            return {"state": state, "failure": self._init_error or "key_unavailable"}
+        return {"state": state}
 
     def _run_initialize_blocking(self, *, explicit: bool = False, join_in_flight: bool = True) -> bool:
         """One initializer owns recovery, without holding a lock during I/O."""
         with self._initialization_lock:
-            if self._initialized and self.horcrux.derived_key:
+            if self.is_ready():
                 return True
             pending = self._initialization
             if pending is None:
@@ -141,7 +151,7 @@ class BlackHoleVault(_LetsMemoriesGo):
         return available
 
     def _ensure_ready(self, *, join_in_flight: bool = True) -> bool:
-        if self._initialized and self.horcrux.derived_key:
+        if self.is_ready():
             return True
         try:
             asyncio.get_running_loop()

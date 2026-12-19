@@ -54,6 +54,8 @@ def test_caa_collection_failure_remains_visible_in_public_proof_health(monkeypat
 
 
 def test_unavailable_vault_blocks_proof_without_reopening_the_service(monkeypatch):
+    from types import SimpleNamespace
+
     from core.container import ServiceContainer
     from core.memory.black_hole_vault import BlackHoleVault
     from interface.routes.system import _runtime_integrity_public_payload
@@ -72,6 +74,7 @@ def test_unavailable_vault_blocks_proof_without_reopening_the_service(monkeypatc
     assert "Encrypted memory vault is unavailable." not in payload["concerns"]
 
     vault._initialized = True
+    vault.horcrux = SimpleNamespace(derived_key=b"test-key")
     vault._init_error = None
     report = ia.run_integrity_audit(log=False)
     payload = _runtime_integrity_public_payload(report)

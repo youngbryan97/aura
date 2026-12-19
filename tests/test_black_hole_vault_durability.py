@@ -404,3 +404,41 @@ def test_recall_does_not_join_an_in_flight_vault_recovery(monkeypatch, tmp_path)
     assert starts == [True]
     [result] = vault.search("remembered")
     assert result["content"] == "remembered trail"
+
+
+def test_memory_readiness_distinguishes_a_locked_vault_from_an_empty_one(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.memory.memory_facade import MemoryFacade
+    from core.memory.memory_inventory import collect_memory_inventory
+
+    vault = black_hole_vault.BlackHoleVault.__new__(black_hole_vault.BlackHoleVault)
+    vault._initialized = False
+    vault._initialization = None
+    vault._init_error = "existing_payload_unverified"
+    vault.memories = []
+    vault.horcrux = SimpleNamespace(derived_key=None)
+    monkeypatch.setattr(vault, "_ensure_ready", lambda **_: pytest.fail("a probe started vault recovery"))
+    monkeypatch.setattr(vault, "count", lambda: pytest.fail("inventory used the compatibility count"))
+
+    facade = MemoryFacade()
+    facade._vector = vault
+    monkeypatch.setattr(facade, "_refresh_subsystems", lambda: None)
+
+    def vector_status():
+        return next(store for store in collect_memory_inventory(facade).stores if store.name == "vector")
+
+    assert not facade.is_ready()
+    status = vector_status()
+    assert status.present and not status.count_available and status.item_count is None
+
+    vault.horcrux.derived_key = b"test-key"
+    vault._initialized = True
+    vault._init_error = None
+    assert facade.is_ready()
+    status = vector_status()
+    assert status.count_available and status.item_count == 0
+
+    vault.horcrux.derived_key = None
+    assert not facade.is_ready()
+    assert vault.recovery_status() == {"state": "unavailable", "failure": "key_unavailable"}

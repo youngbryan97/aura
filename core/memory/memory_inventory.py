@@ -67,6 +67,7 @@ _COUNT_METHODS = ("count", "size", "__len__", "item_count", "total_records")
 # the runtime. Stores can publish this scalar only when they maintain it as
 # part of their own commit path.
 _NONBLOCKING_COUNT_ATTRIBUTE = "health_item_count"
+_NO_COUNT_READER = object()
 
 #: Attributes that name a store's backing technology. Read from the object so
 #: the register reports what a store IS rather than what its name suggests.
@@ -149,10 +150,12 @@ def _count_items(store: Any) -> tuple[int | None, bool, str]:
     an empty one, which is the reading that turns a broken store into "nothing
     was remembered".
     """
-    cached_value = getattr(store, _NONBLOCKING_COUNT_ATTRIBUTE, None)
+    cached_value = getattr(store, _NONBLOCKING_COUNT_ATTRIBUTE, _NO_COUNT_READER)
     if not isinstance(cached_value, bool) and isinstance(cached_value, int):
         if cached_value >= 0:
             return cached_value, True, f"via {_NONBLOCKING_COUNT_ATTRIBUTE}"
+    if cached_value is not _NO_COUNT_READER:
+        return None, False, f"{_NONBLOCKING_COUNT_ATTRIBUTE} is unavailable"
 
     try:
         asyncio.get_running_loop()
