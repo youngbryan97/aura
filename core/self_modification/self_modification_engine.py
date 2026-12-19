@@ -80,6 +80,21 @@ async def _keep_the_faults_she_heard() -> None:
                            action="faults she heard stay in memory only; a restart before her loop runs loses them")
 
 
+def _offer_her_loop_to_the_healer() -> None:
+    """Her repair loop under the name her healer looks it up by: the healer is in the runtime's foundation, which may
+    import nothing of hers above it."""
+    from core.agency.mending_a_fault_of_hers import mend_what_was_heard_in
+    from core.runtime.service_registry import register_runtime_service
+    from core.service_names import ServiceNames
+
+    register_runtime_service(
+        ServiceNames.FAULT_MENDING, mend_what_was_heard_in, required=False,
+        owner="core/agency/mending_a_fault_of_hers.py", registered_by="self_modification_engine",
+        required_for="mending the module of a service that could not be restarted",
+        failure_policy="degrade_with_receipt",
+    )
+
+
 async def _mend_and_say() -> list[dict[str, Any]]:
     """Her loop's mend of the faults she heard, each outcome said in her stream."""
     from core.agency.mending_a_fault_of_hers import mend_the_faults_she_heard
@@ -1236,6 +1251,7 @@ class AutonomousSelfModificationEngine:
             from core.self_modification.loop_drill import run_the_drill_if_armed
 
             listen()
+            _offer_her_loop_to_the_healer()
             run_the_drill_if_armed()
         except (ImportError, OSError, RuntimeError) as exc:
             record_degradation("self_modification_engine", exc, severity="warning",

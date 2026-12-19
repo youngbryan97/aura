@@ -12,10 +12,6 @@
    "characters": 331,
    "strings": 1
   },
-  "core/adaptation/dream_journal.py": {
-   "characters": 614,
-   "strings": 1
-  },
   "core/adaptation/epistemic_humility.py": {
    "characters": 601,
    "strings": 1
@@ -26,14 +22,6 @@
   },
   "core/adaptation/star_reasoner.py": {
    "characters": 194,
-   "strings": 1
-  },
-  "core/affect/damasio_appraisal.py": {
-   "characters": 188,
-   "strings": 1
-  },
-  "core/agency/autonomous_task_engine.py": {
-   "characters": 1497,
    "strings": 1
   },
   "core/agency/canvas_manager.py": {
@@ -60,17 +48,9 @@
    "characters": 627,
    "strings": 1
   },
-  "core/agency/self_play.py": {
-   "characters": 559,
-   "strings": 2
-  },
   "core/agency/self_repair_backlog.py": {
    "characters": 676,
    "strings": 2
-  },
-  "core/agency/task_commitment_verifier.py": {
-   "characters": 448,
-   "strings": 1
   },
   "core/agency/the_craft_of_play.py": {
    "characters": 80,
@@ -95,10 +75,6 @@
   "core/autonomy/reflection_loop.py": {
    "characters": 784,
    "strings": 2
-  },
-  "core/autonomy/research_cycle.py": {
-   "characters": 326,
-   "strings": 1
   },
   "core/being/causal_self_state.py": {
    "characters": 481,
@@ -156,13 +132,9 @@
    "characters": 108,
    "strings": 1
   },
-  "core/brain/deliberation.py": {
-   "characters": 259,
-   "strings": 1
-  },
   "core/brain/executable_reasoning.py": {
-   "characters": 1785,
-   "strings": 4
+   "characters": 1958,
+   "strings": 5
   },
   "core/brain/frontier_gap.py": {
    "characters": 117,
@@ -173,8 +145,8 @@
    "strings": 2
   },
   "core/brain/inference_gate_prompt.py": {
-   "characters": 3773,
-   "strings": 8
+   "characters": 1375,
+   "strings": 2
   },
   "core/brain/initiative_engine.py": {
    "characters": 159,
@@ -189,12 +161,12 @@
    "strings": 2
   },
   "core/brain/llm/context_assembler.py": {
-   "characters": 4312,
-   "strings": 7
+   "characters": 798,
+   "strings": 4
   },
   "core/brain/llm/context_assembler_blocks.py": {
-   "characters": 1166,
-   "strings": 6
+   "characters": 455,
+   "strings": 3
   },
   "core/brain/llm/latent_cortex/capability_canaries.py": {
    "characters": 112,
@@ -232,10 +204,6 @@
    "characters": 996,
    "strings": 5
   },
-  "core/brain/llm/llm_router.py": {
-   "characters": 2085,
-   "strings": 1
-  },
   "core/brain/llm/mlx_worker.py": {
    "characters": 1861,
    "strings": 7
@@ -253,8 +221,8 @@
    "strings": 1
   },
   "core/brain/narrative_memory.py": {
-   "characters": 1269,
-   "strings": 2
+   "characters": 667,
+   "strings": 1
   },
   "core/brain/narrator.py": {
    "characters": 810,
@@ -262,10 +230,6 @@
   },
   "core/brain/persona_adapter.py": {
    "characters": 144,
-   "strings": 1
-  },
-  "core/brain/personality_engine.py": {
-   "characters": 84,
    "strings": 1
   },
   "core/brain/personality_kernel.py": {
@@ -280,10 +244,6 @@
    "characters": 169,
    "strings": 1
   },
-  "core/brain/reasoning_strategies.py": {
-   "characters": 1980,
-   "strings": 5
-  },
   "core/brain/recent_actions.py": {
    "characters": 206,
    "strings": 1
@@ -291,10 +251,6 @@
   "core/capabilities/self_code_improver.py": {
    "characters": 308,
    "strings": 2
-  },
-  "core/capabilities/source_summarizer.py": {
-   "characters": 432,
-   "strings": 1
   },
   "core/capabilities/web_interlocutor.py": {
    "characters": 2074,
@@ -316,13 +272,13 @@
    "characters": 255,
    "strings": 1
   },
-  "core/cognition/what_i_know_of_a_place.py": {
-   "characters": 510,
+  "core/cognitive/homeostatic_rl.py": {
+   "characters": 86,
    "strings": 1
   },
   "core/cognitive/state_machine.py": {
-   "characters": 686,
-   "strings": 3
+   "characters": 204,
+   "strings": 2
   },
   "core/cognitive/strange_loop.py": {
    "characters": 96,
@@ -349,19 +305,11 @@
    "strings": 1
   },
   "core/consciousness/crsm.py": {
-   "characters": 172,
-   "strings": 1
-  },
-  "core/consciousness/crsm_lora_bridge.py": {
-   "characters": 85,
+   "characters": 163,
    "strings": 1
   },
   "core/consciousness/existential_stakes.py": {
    "characters": 85,
-   "strings": 1
-  },
-  "core/consciousness/experience_consolidator.py": {
-   "characters": 963,
    "strings": 1
   },
   "core/consciousness/hedonic_gradient.py": {
@@ -384,10 +332,6 @@
    "characters": 593,
    "strings": 1
   },
-  "core/consciousness/phenomenological_experiencer.py": {
-   "characters": 1134,
-   "strings": 2
-  },
   "core/consciousness/resource_stakes.py": {
    "characters": 116,
    "strings": 1
@@ -397,7 +341,7 @@
    "strings": 1
   },
   "core/consciousness/stream_of_being.py": {
-   "characters": 651,
+   "characters": 427,
    "strings": 1
   },
   "core/consciousness/synaptic_plasticity.py": {
@@ -420,20 +364,20 @@
    "characters": 625,
    "strings": 1
   },
-  "core/continuity.py": {
-   "characters": 412,
+  "core/conversation/capability_condition.py": {
+   "characters": 242,
    "strings": 1
   },
-  "core/conversation/capability_condition.py": {
-   "characters": 591,
-   "strings": 2
-  },
   "core/conversation/chat_preflight.py": {
-   "characters": 1788,
-   "strings": 6
+   "characters": 1334,
+   "strings": 3
   },
   "core/conversation/conversation_loop.py": {
    "characters": 206,
+   "strings": 1
+  },
+  "core/conversation/delivered_history.py": {
+   "characters": 118,
    "strings": 1
   },
   "core/conversation/hierarchical_memory_orchestrator.py": {
@@ -452,16 +396,8 @@
    "characters": 141,
    "strings": 1
   },
-  "core/conversation_reflection.py": {
-   "characters": 273,
-   "strings": 1
-  },
   "core/conversational/humor_engine.py": {
    "characters": 117,
-   "strings": 1
-  },
-  "core/coordinators/cognitive_coordinator.py": {
-   "characters": 203,
    "strings": 1
   },
   "core/council/debate.py": {
@@ -476,21 +412,13 @@
    "characters": 186,
    "strings": 1
   },
-  "core/epistemics/belief_challenger.py": {
-   "characters": 1198,
-   "strings": 3
-  },
   "core/epistemics/epistemic_reach.py": {
    "characters": 354,
    "strings": 1
   },
-  "core/epistemics/inquiry_engine.py": {
-   "characters": 771,
-   "strings": 1
-  },
   "core/epistemics/opinion_engine.py": {
-   "characters": 1148,
-   "strings": 3
+   "characters": 287,
+   "strings": 1
   },
   "core/ethics/adversarial_conscience.py": {
    "characters": 152,
@@ -506,10 +434,6 @@
   },
   "core/evolution/persona_evolver.py": {
    "characters": 517,
-   "strings": 1
-  },
-  "core/evolution/singularity_loops.py": {
-   "characters": 335,
    "strings": 1
   },
   "core/factory/code_writer.py": {
@@ -608,10 +532,6 @@
    "characters": 275,
    "strings": 1
   },
-  "core/orchestrator/mixins/autonomy.py": {
-   "characters": 202,
-   "strings": 1
-  },
   "core/orchestrator/mixins/message_handling.py": {
    "characters": 293,
    "strings": 1
@@ -620,13 +540,9 @@
    "characters": 140,
    "strings": 1
   },
-  "core/perception/ambient_utterance.py": {
-   "characters": 558,
-   "strings": 2
-  },
   "core/perception/observation_evidence.py": {
-   "characters": 505,
-   "strings": 3
+   "characters": 259,
+   "strings": 2
   },
   "core/phases/cognitive_routing.py": {
    "characters": 173,
@@ -649,12 +565,12 @@
    "strings": 7
   },
   "core/phases/response_generation.py": {
-   "characters": 383,
-   "strings": 2
+   "characters": 193,
+   "strings": 1
   },
   "core/phases/response_generation_steps.py": {
-   "characters": 1283,
-   "strings": 2
+   "characters": 1150,
+   "strings": 1
   },
   "core/phases/response_generation_unitary.py": {
    "characters": 5645,
@@ -668,13 +584,13 @@
    "characters": 661,
    "strings": 1
   },
-  "core/planning/mission_state.py": {
-   "characters": 300,
-   "strings": 1
-  },
   "core/planning/strategic_planner.py": {
    "characters": 800,
    "strings": 2
+  },
+  "core/reasoning/written_as_constraints.py": {
+   "characters": 590,
+   "strings": 1
   },
   "core/rebuilding/programs_in_code.py": {
    "characters": 211,
@@ -696,21 +612,9 @@
    "characters": 358,
    "strings": 2
   },
-  "core/search/research_pipeline.py": {
-   "characters": 97,
-   "strings": 1
-  },
-  "core/security/trust_engine.py": {
-   "characters": 819,
-   "strings": 5
-  },
   "core/self/self_condition.py": {
-   "characters": 275,
+   "characters": 292,
    "strings": 1
-  },
-  "core/self/source_excerpt.py": {
-   "characters": 947,
-   "strings": 4
   },
   "core/self/stated_preferences.py": {
    "characters": 137,
@@ -723,10 +627,6 @@
   "core/self_improvement/program_materialization.py": {
    "characters": 698,
    "strings": 2
-  },
-  "core/self_modification/code_repair.py": {
-   "characters": 640,
-   "strings": 1
   },
   "core/self_modification/error_intelligence.py": {
    "characters": 948,
@@ -750,10 +650,6 @@
   },
   "core/senses/interaction_signals.py": {
    "characters": 128,
-   "strings": 1
-  },
-  "core/senses/turn_evidence.py": {
-   "characters": 125,
    "strings": 1
   },
   "core/skills/coding_skill.py": {
@@ -780,17 +676,9 @@
    "characters": 186,
    "strings": 1
   },
-  "core/skills/notify_user.py": {
-   "characters": 402,
-   "strings": 1
-  },
   "core/skills/os_automation.py": {
    "characters": 1224,
    "strings": 3
-  },
-  "core/skills/reddit_adapter.py": {
-   "characters": 1061,
-   "strings": 1
   },
   "core/skills/sovereign_browser_understanding.py": {
    "characters": 293,
@@ -836,9 +724,13 @@
    "characters": 105,
    "strings": 1
   },
+  "core/subject/self_prediction.py": {
+   "characters": 81,
+   "strings": 1
+  },
   "core/synthesis.py": {
-   "characters": 2200,
-   "strings": 4
+   "characters": 96,
+   "strings": 1
   },
   "core/tools/tool_forge.py": {
    "characters": 132,
@@ -853,8 +745,8 @@
    "strings": 1
   },
   "core/values/prime_directives.py": {
-   "characters": 453,
-   "strings": 4
+   "characters": 354,
+   "strings": 3
   },
   "core/voice/natural_followup.py": {
    "characters": 486,
@@ -864,13 +756,9 @@
    "characters": 202,
    "strings": 2
   },
-  "core/volition.py": {
-   "characters": 227,
-   "strings": 1
-  },
   "interface/routes/chat.py": {
-   "characters": 1817,
-   "strings": 6
+   "characters": 1618,
+   "strings": 5
   },
   "interface/routes/chat_capability_inventory.py": {
    "characters": 660,
@@ -884,22 +772,14 @@
    "characters": 384,
    "strings": 1
   },
-  "interface/routes/chat_preflight.py": {
-   "characters": 378,
-   "strings": 2
-  },
   "interface/routes/chat_protected_prompt.py": {
    "characters": 371,
    "strings": 1
   },
-  "interface/routes/chat_reply_repair.py": {
-   "characters": 2819,
-   "strings": 6
-  },
   "skills/social_media.py": {
-   "characters": 672,
+   "characters": 631,
    "strings": 1
   }
  },
- "total_characters": 133641
+ "total_characters": 99159
 }

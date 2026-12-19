@@ -482,7 +482,7 @@ class SelfHealing:
                 "deep_repair_scheduled",
                 "deep_repair_already_running",
                 "deep_repair_failed_no_module_path",
-                "deep_repair_failed_no_lab",
+                "deep_repair_failed_no_repair_loop",
             ):
                 try:
                     restarted = await asyncio.wait_for(
@@ -672,9 +672,8 @@ class SelfHealing:
         reason: str,
         watch_name: str | None = None,
         metadata: dict[str, Any] | None = None,
-        max_attempts: int | None = None,
     ) -> dict[str, Any]:
-        """Schedule a ReimplementationLab repair without blocking the watchdog."""
+        """Schedule her repair loop on one module without blocking the watchdog."""
 
         key = str(module_path)
         block_reason = _deep_repair_block_reason("self_healing_schedule_deep_repair")
@@ -698,7 +697,6 @@ class SelfHealing:
                 reason=reason,
                 watch_name=watch_name,
                 metadata=metadata,
-                max_attempts=max_attempts,
             )
 
         try:
@@ -730,12 +728,13 @@ class SelfHealing:
         reason: str,
         watch_name: str | None = None,
         metadata: dict[str, Any] | None = None,
-        max_attempts: int | None = None,
     ) -> dict[str, Any]:
-        """Run ReimplementationLab as a deep repair strategy.
+        """Hand the module to her repair loop, which mends the faults she heard raised in it.
 
         This is intentionally separate from restart healing so patch-based
         repair systems can call the same hardened path when local diffs fail.
+        A module none of her kept faults was raised in is left as it is, and
+        the record says so: there is no test a change to it could be held to.
         """
 
         record: dict[str, Any] = {
@@ -752,7 +751,7 @@ class SelfHealing:
             return record
         # Is this anything we know?
         #
-        # The ladder reached governed reconstruction without ever asking. A
+        # The ladder reached repair without ever asking. A
         # failure the system has a concept for should be repaired by the
         # concept's runbook; one it does not is the hard case, and the hard
         # case is worth naming so the next occurrence is cheap. Off the loop,
@@ -765,39 +764,22 @@ class SelfHealing:
         try:
             from core.service_names import ServiceNames
 
-            lab = (
-                get_runtime_service(ServiceNames.REIMPLEMENTATION_LAB, default=None)
-                or get_runtime_service(ServiceNames.PROGRAM_DNA_RECONSTRUCTION, default=None)
-            )
-            if lab is None:
-                from core.self_improvement.reimplementation_lab import (
-                    register_reimplementation_lab,
-                )
-
-                lab = register_reimplementation_lab()
-            if lab is None:
-                record["result"] = "deep_repair_failed_no_program_dna_lab"
+            mend = get_runtime_service(ServiceNames.FAULT_MENDING, default=None)
+            if mend is None:
+                record["result"] = "deep_repair_failed_no_repair_loop"
                 return record
-
-            lab_metadata = {
-                "trigger": "self_healing",
-                "reason": reason,
-                "watch_name": watch_name,
-                **(metadata or {}),
-            }
-            result = await lab.run_reconstruction(
-                str(module_path),
-                max_attempts=max_attempts,
-                metadata=lab_metadata,
-            )
-            result_dict = result.to_dict() if hasattr(result, "to_dict") else {"success": False}
-            record["result"] = "deep_repair_succeeded" if result_dict.get("success") else "deep_repair_rejected"
-            record["lab_result"] = result_dict
+            mended = await mend(str(module_path))
+            if mended is None:
+                record["result"] = "deep_repair_no_fault_heard_there"
+                return record
+            record["mend"] = {name: mended.get(name) for name in ("slug", "status", "why", "commit") if mended.get(name)}
+            held = mended.get("status") == "merged"
+            record["result"] = "deep_repair_succeeded" if held else "deep_repair_rejected"
             # Step six, and only on a repair that held. A concept minted for
             # a failure that is still happening teaches the recogniser to
             # expect the broken state, and every later occurrence comes back
             # KNOWN with nothing known about it.
-            if diagnosis is not None and result_dict.get("success"):
+            if diagnosis is not None and held:
                 learned = _learn_this_failure_class(diagnosis, module_path)
                 if learned:
                     record["failure_concept"] = learned

@@ -1,15 +1,14 @@
 """The hard version of self-repair, happening in a running system.
 
 The ladder already reached code. A repeatedly failing or unrestartable
-service escalates through `SelfHealing.request_deep_repair`, which gets or
-registers the reimplementation lab, runs a governed reconstruction, and writes
-a receipt. So repair is not
+service escalates through `SelfHealing.request_deep_repair`, which asks her
+repair loop for the module and writes a receipt. So repair is not
 
     failure → restart
 
 it is
 
-    failure → localisation → module path → governed reconstruction → receipt.
+    failure → localisation → module path → her repair loop → receipt.
 
 What `unknown_failure.py` adds is the step before all of that:
 

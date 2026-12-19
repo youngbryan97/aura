@@ -2717,14 +2717,6 @@
       "canonical_owner": false,
       "category": "direct_atomic_file_write",
       "count": 1,
-      "path": "core/self_improvement/deterministic_comparator.py",
-      "scope": "<module>.DeterministicComparator.compare"
-    },
-    {
-      "callee": "core.runtime.atomic_writer.async_atomic_write_text",
-      "canonical_owner": false,
-      "category": "direct_atomic_file_write",
-      "count": 1,
       "path": "core/self_model.py",
       "scope": "<module>.SelfModel.persist"
     },
@@ -6527,46 +6519,6 @@
       "count": 1,
       "path": "core/self/mind_state_export.py",
       "scope": "<module>.MindStateExporter.export_mind"
-    },
-    {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_bytes",
-      "canonical_owner": false,
-      "category": "file_write_gateway",
-      "count": 1,
-      "path": "core/self_improvement/blinded_workspace.py",
-      "scope": "<module>.BlindedWorkspaceFactory._copy_tests"
-    },
-    {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text",
-      "canonical_owner": false,
-      "category": "file_write_gateway",
-      "count": 1,
-      "path": "core/self_improvement/blinded_workspace.py",
-      "scope": "<module>.BlindedWorkspaceFactory._copy_tests"
-    },
-    {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text",
-      "canonical_owner": false,
-      "category": "file_write_gateway",
-      "count": 2,
-      "path": "core/self_improvement/blinded_workspace.py",
-      "scope": "<module>.BlindedWorkspaceFactory._create"
-    },
-    {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text",
-      "canonical_owner": false,
-      "category": "file_write_gateway",
-      "count": 1,
-      "path": "core/self_improvement/blinded_workspace.py",
-      "scope": "<module>.BlindedWorkspaceFactory._write_audit_manifest"
-    },
-    {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text",
-      "canonical_owner": false,
-      "category": "file_write_gateway",
-      "count": 1,
-      "path": "core/self_improvement/blinded_workspace.py",
-      "scope": "<module>.BlindedWorkspaceFactory._write_init_files"
     },
     {
       "callee": "<file_write_gateway>.ensure_directory",
@@ -14289,22 +14241,6 @@
       "scope": "<module>.CanonicalSelfEngine._persist_sync"
     },
     {
-      "callee": "shutil.rmtree",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/self_improvement/blinded_workspace.py",
-      "scope": "<module>.BlindedWorkspace.cleanup"
-    },
-    {
-      "callee": "current.mkdir",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/self_improvement/blinded_workspace.py",
-      "scope": "<module>.BlindedWorkspaceFactory._write_init_files"
-    },
-    {
       "callee": "clone_dir.mkdir",
       "canonical_owner": false,
       "category": "raw_file_mutation",
@@ -16701,14 +16637,6 @@
       "canonical_owner": false,
       "category": "subprocess_gateway",
       "count": 1,
-      "path": "core/self_improvement/deterministic_comparator.py",
-      "scope": "<module>.DeterministicComparator._run_tests"
-    },
-    {
-      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().run",
-      "canonical_owner": false,
-      "category": "subprocess_gateway",
-      "count": 1,
       "path": "core/self_improvement/host_reconstruction.py",
       "scope": "<module>.observe_binary"
     },
@@ -17634,6 +17562,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "0b52c3815177ada1f672a9bc5b6e63dc060be62386b54968369c554902bff493",
+  "inventory_sha256": "440e2b721e28d45c0a2f3f6b3042277f610ccdb487eb21bcdb8eabc121526720",
   "schema_version": 1
 }

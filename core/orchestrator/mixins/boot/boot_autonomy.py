@@ -394,7 +394,6 @@ class BootAutonomyMixin(_SalvagesWhatItCan):
         "core.resilience.snapshot_manager",
         "core.runtime.shutdown_coordinator",
         "core.safety.constitutional_gate",
-        "core.self_improvement.reimplementation_lab",
         "core.self_modification.shadow_ast_healer",
         "core.session.session_guardian",
         "core.state.state_authority",
@@ -450,7 +449,6 @@ class BootAutonomyMixin(_SalvagesWhatItCan):
         await self._salvage_value_autopoiesis()
         await self._salvage_constitutional_gate()
         await self._salvage_star_reasoner()
-        await self._salvage_reimplementation_lab()
         await self._salvage_continuous_simulator_loop()
 
     async def _init_motivation_engine(self):

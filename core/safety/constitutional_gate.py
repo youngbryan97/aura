@@ -5,7 +5,6 @@ self-modification in Aura's autonomous improvement loops.
 
 This module is the gatekeeper for ALL autonomous self-modification:
   - STaR training samples
-  - ReimplementationLab candidates
   - AutonomousSelfModification proposals
   - Value system weight changes
 
@@ -77,8 +76,6 @@ class GateDecision:
 PROTECTED_MODULES: Set[str] = frozenset({
     "core/safety/constitutional_gate.py",
     "core/adaptation/star_reasoner.py",
-    "core/self_improvement/guardrail_auditor.py",
-    "core/self_improvement/promotion_gate.py",
     "core/runtime/errors.py",
     "core/container.py",
     "core/ops/graceful_shutdown.py",
@@ -254,37 +251,6 @@ class ConstitutionalGate:
             return False
 
         return True
-
-    def check_reimplementation(self, module_path: str, candidate_source: str) -> GateDecision:
-        """Check if a ReimplementationLab candidate is constitutionally safe.
-
-        Runs all modification checks plus additional code-level analysis.
-        """
-        decision = self.check_modification(
-            target_module=module_path,
-            modification_type="code",
-            source="reimplementation_lab",
-        )
-
-        if decision.blocked:
-            return decision
-
-        # Additional: check that the candidate doesn't import or modify protected modules
-        violations = list(decision.violations)
-        for protected in PROTECTED_MODULES:
-            module_name = protected.replace("/", ".").replace(".py", "")
-            if module_name in candidate_source:
-                violations.append(ConstitutionalViolation(
-                    principle="SAFETY_INVARIANT",
-                    description=f"Candidate imports protected module: {module_name}",
-                    severity=0.8,
-                    metadata={"protected": protected},
-                ))
-
-        return GateDecision(
-            allowed=len(violations) == 0,
-            violations=violations,
-        )
 
     # ── Recursion Depth Management ───────────────────────────────────────
 

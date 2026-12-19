@@ -914,7 +914,7 @@ class AutonomousCodeRepair:
         detail: Any = None,
         fix: CodeFix | None = None,
     ) -> dict[str, Any]:
-        """Invoke module reconstruction when localized patch repair fails."""
+        """Hand the module to her repair loop when localized patch repair fails."""
 
         metadata: dict[str, Any] = {
             "trigger": "patch_repair_failed",
@@ -935,7 +935,6 @@ class AutonomousCodeRepair:
                 file_path,
                 reason="patch_repair_failed",
                 metadata=metadata,
-                max_attempts=1,
             )
         except (ImportError, AttributeError, RuntimeError) as exc:
             record_degradation('code_repair', exc)

@@ -71,7 +71,7 @@ class ServiceNames:
     EXPERT_LORA_LIBRARY = "expert_lora_library"
     RESEARCH = "research_cycle"
     GOVERNOR = "memory_governor"
-    REIMPLEMENTATION_LAB = "reimplementation_lab"
+    FAULT_MENDING = "fault_mending"          # core/agency/mending_a_fault_of_hers.py — her repair loop, asked for one module
     PROGRAM_DNA_RECONSTRUCTION = "program_dna_reconstruction_engine"
     
     # Runtime convergence (Salt fusion)

@@ -2640,25 +2640,6 @@ def _register_runtime_singletons(orchestrator: Any) -> None:
         logger.warning("native_system2 boot singleton unavailable: %s", exc)
 
     try:
-        if _foreground_only_runtime() or not _env_flag("AURA_REGISTER_REIMPLEMENTATION_LAB", True):
-            lab = None
-        else:
-            lab = ServiceContainer.get("reimplementation_lab", default=None)
-            if lab is None:
-                from core.config import config
-                from core.llm.code_generator import LLMCodeGenerator
-                from core.self_improvement.reimplementation_lab import ReimplementationLab
-
-                lab = ReimplementationLab(
-                    project_root=str(config.paths.base_dir),
-                    generator=LLMCodeGenerator(prefer_tier="primary"),
-                )
-                ServiceContainer.register_instance("reimplementation_lab", lab, required=False)
-    except _AURA_MAIN_BOUNDARY_ERRORS as exc:
-        record_degradation('aura_main', exc)
-        logger.warning("reimplementation_lab boot singleton unavailable: %s", exc)
-
-    try:
         store = ServiceContainer.get("markdown_workspace", default=None)
         if store is None:
             from core.workspace.markdown_workspace import MarkdownWorkspace

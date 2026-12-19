@@ -1,104 +1,10 @@
-"""Aura Reimplementation Lab — Spec-to-Code Reproduction Engine.
+"""Programs rebuilt from what they do: clean-room reconstruction from evidence a person authorised her to read.
 
-Clean-room module reconstruction subsystem that enables Aura to regenerate,
-repair, and improve parts of herself from behavioral specifications.
-
-Adapted from "Read the Paper, Write the Code" (Kohler et al. 2026):
-    specification → blinded isolation → independent implementation
-    → sandbox execution → deterministic comparison
-    → discrepancy attribution → promotion / rejection
-
-The authority is deterministic: tests + trace comparison + sandbox execution
-+ safety invariants + promotion gate. Not an LLM judge.
-
-Usage:
-    from core.self_improvement import ReimplementationLab
-    lab = ReimplementationLab(project_root=".")
-    result = await lab.run_reconstruction("core/promotion/behavioral_contracts.py")
+Her own source is mended by her repair loop (core/agency/mending_a_fault_of_hers.py). Until 18 December 2026 a lab here
+asked her model to write whole modules of hers again from a specification; her logs from 6 to 18 December hold 266
+starts of it and nothing promoted, and what it wrote most was the code that governs her.
 """
-from core.self_improvement.interface_contract import (
-    AuditResult,
-    BehavioralInvariant,
-    CandidateModule,
-    ClassSignature,
-    ComparisonReport,
-    DiscrepancyCategory,
-    DiscrepancyItem,
-    DiscrepancyReport,
-    FunctionSignature,
-    InterfaceContract,
-    LabResult,
-    ModuleSpec,
-    PromotionVerdict,
-    TestCase,
-    TestVerdict,
-    TraceExample,
-)
-from core.self_improvement.spec_extractor import SpecExtractor
-from core.self_improvement.blinded_workspace import BlindedWorkspace, BlindedWorkspaceFactory
-from core.self_improvement.candidate_builder import (
-    CandidateBuilder,
-    CodeGenerator,
-    PromptBuilder,
-    StubGenerator,
-)
-from core.self_improvement.deterministic_comparator import DeterministicComparator
-from core.self_improvement.discrepancy_attributor import DiscrepancyAttributor
-from core.self_improvement.hardcoding_auditor import HardcodingAuditor
-from core.self_improvement.guardrail_auditor import GuardrailAuditor
-from core.self_improvement.promotion_gate import LabPromotionGate
-from core.self_improvement.reimplementation_lab import (
-    ReimplementationLab,
-    get_reimplementation_lab,
-    register_reimplementation_lab,
-)
-
-__all__ = [
-    # Pipeline
-    "ReimplementationLab",
-    "get_reimplementation_lab",
-    "register_reimplementation_lab",
-    "ProgramDNABlueprint",
-    "ProgramDNAEvidence",
-    "ProgramDNAFeature",
-    "ProgramDNAGenome",
-    "ProgramDNAReconstructionEngine",
-    "ProgramDNAResult",
-    "ProgramDNAVerificationPlan",
-    "get_program_dna_reconstruction_engine",
-    "register_program_dna_reconstruction_engine",
-    # Components
-    "SpecExtractor",
-    "BlindedWorkspace",
-    "BlindedWorkspaceFactory",
-    "CandidateBuilder",
-    "CodeGenerator",
-    "DeterministicComparator",
-    "DiscrepancyAttributor",
-    "HardcodingAuditor",
-    "GuardrailAuditor",
-    "LabPromotionGate",
-    "PromptBuilder",
-    "StubGenerator",
-    # Data types
-    "AuditResult",
-    "BehavioralInvariant",
-    "CandidateModule",
-    "ClassSignature",
-    "ComparisonReport",
-    "DiscrepancyCategory",
-    "DiscrepancyItem",
-    "DiscrepancyReport",
-    "FunctionSignature",
-    "InterfaceContract",
-    "LabResult",
-    "ModuleSpec",
-    "PromotionVerdict",
-    "TestCase",
-    "TestVerdict",
-    "TraceExample",
-]
-
+from __future__ import annotations
 
 _PROGRAM_DNA_EXPORTS = {
     "ProgramDNABlueprint",
@@ -111,6 +17,18 @@ _PROGRAM_DNA_EXPORTS = {
     "get_program_dna_reconstruction_engine",
     "register_program_dna_reconstruction_engine",
 }
+
+__all__ = [
+    "ProgramDNABlueprint",
+    "ProgramDNAEvidence",
+    "ProgramDNAFeature",
+    "ProgramDNAGenome",
+    "ProgramDNAReconstructionEngine",
+    "ProgramDNAResult",
+    "ProgramDNAVerificationPlan",
+    "get_program_dna_reconstruction_engine",
+    "register_program_dna_reconstruction_engine",
+]
 
 
 def __getattr__(name: str):

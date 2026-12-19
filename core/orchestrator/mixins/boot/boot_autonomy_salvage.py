@@ -668,35 +668,6 @@ class _SalvagesWhatItCan:
             )
             logger.error("STaR Reasoner init failed: %s", e)
 
-    async def _salvage_reimplementation_lab(self) -> None:
-        # ReimplementationLab — register but DON'T start (gated by memory/Zenith)
-        from .boot_autonomy import (
-            _BOOT_AUTONOMY_BOUNDARY_ERRORS,
-            ServiceContainer,
-            _env_flag,
-            _foreground_only_runtime,
-            _record_boot_autonomy_degradation,
-            logger,
-        )
-
-        if _foreground_only_runtime() or not _env_flag("AURA_REGISTER_REIMPLEMENTATION_LAB", True):
-            logger.info("ReimplementationLab disabled for foreground-only boot.")
-        else:
-            try:
-                from core.config import config
-                from core.self_improvement.reimplementation_lab import ReimplementationLab
-
-                lab = ReimplementationLab(project_root=str(config.paths.project_root))
-                ServiceContainer.register_instance("reimplementation_lab", lab, required=False)
-                logger.info(
-                    "ReimplementationLab REGISTERED (gated — awaiting resource clearance)"
-                )
-            except _BOOT_AUTONOMY_BOUNDARY_ERRORS as e:
-                _record_boot_autonomy_degradation(
-                    e, "Boot autonomy optional subsystem failed; continuing degraded boot: %s"
-                )
-                logger.error("ReimplementationLab registration failed: %s", e)
-
     async def _salvage_continuous_simulator_loop(self) -> None:
         # ContinuousSimulatorLoop — register but DON'T start (gated by memory)
         from .boot_autonomy import (

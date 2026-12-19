@@ -1052,7 +1052,35 @@ async def mend_the_faults_she_heard(*, seconds: float = _RUN_SECONDS) -> list[di
     asked = await _ask_again_of_a_draft_that_waits(only_a_changed_judge=True)
     if asked is not None:
         return [asked]
-    heard = faults_heard()
+    mended = await _mend_the_next_of(faults_heard(), seconds=seconds)
+    if mended is not None:
+        return [mended]
+    # A way her work keeps failing, on goal after goal, is a goal of hers (it costs one read of her records).
+    from core.agency.what_keeps_failing_her import set_what_keeps_failing_her
+
+    await set_what_keeps_failing_her()
+    # Nothing heard to mend: a draft of hers that waits on her own yes is asked again, once her source has moved.
+    asked = await _ask_again_of_a_draft_that_waits()
+    if asked is not None:
+        return [asked]
+    # Then a change for a cost her running measures, or the judgement of one she made (F16, part 3).
+    from core.agency.improving_by_measurement import improve_by_measurement
+
+    return await improve_by_measurement()
+
+
+async def mend_what_was_heard_in(file: str, *, seconds: float = _RUN_SECONDS) -> dict[str, Any] | None:
+    """The most frequent fault she heard in ``file`` and has not tried as things now stand, mended; None where there is
+    none. Her healer asks this of a service it could not restart (core/runtime/self_healing.py)."""
+    from core.self_modification.faults_she_can_reproduce import faults_heard
+
+    return await _mend_the_next_of([fault for fault in faults_heard() if fault.call.file == file], seconds=seconds)
+
+
+async def _mend_the_next_of(heard: Sequence[Any], *, seconds: float) -> dict[str, Any] | None:
+    """The first of ``heard`` that is not mended, offered or stalled as things now stand, mended; None where none is."""
+    from core.agency import her_goal_at_work as goals
+
     head = await asyncio.to_thread(goals.source_head) if heard else ""
     for fault in heard:
         record = goals.load(goals.slug_of(goal_for(fault)))
@@ -1070,19 +1098,8 @@ async def mend_the_faults_she_heard(*, seconds: float = _RUN_SECONDS) -> list[di
         # (Bryan, 22 November 2026: "as a last resort ... so long as its checked and verified the same way").
         from core.self_modification.a_mend_her_model_proposes import her_model_as_a_last_resort
 
-        return [await mend_one(fault, proposals=sys.maxsize, seconds=seconds, model=her_model_as_a_last_resort)]
-    # A way her work keeps failing, on goal after goal, is a goal of hers (it costs one read of her records).
-    from core.agency.what_keeps_failing_her import set_what_keeps_failing_her
-
-    await set_what_keeps_failing_her()
-    # Nothing heard to mend: a draft of hers that waits on her own yes is asked again, once her source has moved.
-    asked = await _ask_again_of_a_draft_that_waits()
-    if asked is not None:
-        return [asked]
-    # Then a change for a cost her running measures, or the judgement of one she made (F16, part 3).
-    from core.agency.improving_by_measurement import improve_by_measurement
-
-    return await improve_by_measurement()
+        return await mend_one(fault, proposals=sys.maxsize, seconds=seconds, model=her_model_as_a_last_resort)
+    return None
 
 
 #: The code of each gate that judges a change: when it has changed since it refused a draft, its verdict may too.
@@ -1186,4 +1203,5 @@ def _brought_up(record: Any, head: str) -> str:
     return goals.brought_up(record, head)
 
 
-__all__ = ["InHerWorkspace", "goal_for", "her_own_python_first", "mend", "mend_the_faults_she_heard", "the_callers_fault"]
+__all__ = ["InHerWorkspace", "goal_for", "her_own_python_first", "mend", "mend_the_faults_she_heard", "mend_what_was_heard_in",
+           "the_callers_fault"]

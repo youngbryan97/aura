@@ -91,8 +91,6 @@ _ALLOWED_DIRECT_WRITE_FILES = {
     "core/runtime/tenant_boundary.py",
     "core/runtime/diagnostics_bundle.py",
     "core/runtime/audit_chain.py",
-    "core/self_improvement/deterministic_comparator.py",
-    "core/self_improvement/blinded_workspace.py",
     "core/governance/feature_flags.py",
     "core/environment/belief_graph.py",
     "core/adaptation/safe_optimizer.py",

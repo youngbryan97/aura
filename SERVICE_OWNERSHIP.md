@@ -144,6 +144,7 @@ This file outlines every registered service, its source code location, registrat
 | `executive_core` | `core/executive/executive_core.py` | `core/executive/executive_core.py` | optional features | `degrade_with_receipt` |
 | `experience_consolidator` | `core/orchestrator/main.py` | `core/orchestrator/main.py` | boot | `fail-closed` |
 | `external_chat` | `core/orchestrator/mixins/boot/boot_autonomy.py` | `core/orchestrator/mixins/boot/boot_autonomy.py` | boot | `fail-closed` |
+| `fault_mending` | `core/agency/mending_a_fault_of_hers.py` | `core/self_modification/self_modification_engine.py` | optional features | `degrade_with_receipt` |
 | `feedback_processor` | `core/somatic/action_feedback.py` | `core/somatic/action_feedback.py` | optional features | `degrade_with_receipt` |
 | `file_broker` | `core/capabilities/file_broker.py` | `core/capabilities/file_broker.py` | optional features | `degrade_with_receipt` |
 | `free_energy_engine` | `core/providers/consciousness_provider.py` | `core/providers/consciousness_provider.py` | boot | `fail-closed` |
@@ -299,7 +300,6 @@ This file outlines every registered service, its source code location, registrat
 | `recursive_self_improvement` | `core/orchestrator/mixins/boot/boot_cognitive.py` | `core/orchestrator/mixins/boot/boot_cognitive.py` | boot | `fail-closed` |
 | `recursive_tom` | `core/consciousness/system.py` | `core/consciousness/system.py` | boot | `fail-closed` |
 | `refusal_engine` | `core/orchestrator/mixins/boot/boot_autonomy.py` | `core/orchestrator/mixins/boot/boot_autonomy.py` | boot | `fail-closed` |
-| `reimplementation_lab` | `core/orchestrator/mixins/boot/boot_autonomy.py` | `core/orchestrator/mixins/boot/boot_autonomy.py` | optional features | `degrade_with_receipt` |
 | `reliability_engine` | `core/reliability_engine.py` | `core/reliability_engine.py` | boot | `fail-closed` |
 | `research_cycle` | `core/autonomy/research_cycle.py` | `core/autonomy/research_cycle.py` | boot | `fail-closed` |
 | `resilience` | `core/providers/ops_provider.py` | `core/providers/ops_provider.py` | optional features | `degrade_with_receipt` |

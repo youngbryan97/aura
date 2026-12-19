@@ -16,22 +16,6 @@ from __future__ import annotations
 import inspect
 
 
-def test_the_blinded_workspace_declares_its_scope():
-    from core.self_improvement.blinded_workspace import BlindedWorkspaceFactory
-
-    source = inspect.getsource(BlindedWorkspaceFactory.create)
-    assert "local_internal_governed_scope(" in source
-    assert 'domain="file_write"' in source
-
-
-def test_the_whole_workspace_is_built_inside_one_scope():
-    from core.self_improvement.blinded_workspace import BlindedWorkspaceFactory
-
-    source = inspect.getsource(BlindedWorkspaceFactory.create)
-    # Every write of it happens under the scope, not only the first.
-    assert "return self._create(spec, original_module_path)" in source
-
-
 def test_a_state_commit_without_a_decision_is_scoped_like_one_with():
     from core.state import state_repository
 

@@ -1325,7 +1325,6 @@ core/self/stated_preferences.py
 core/self/will_engine.py
 core/self_improvement/artifact_grading.py
 core/self_improvement/artifact_quality.py
-core/self_improvement/blinded_workspace.py
 core/self_improvement/checkers_reference.py
 core/self_improvement/host_reconstruction.py
 core/self_improvement/presentation_contract.py
@@ -2055,7 +2054,6 @@ tests/test_bhms.py
 tests/test_bicameral_advisory.py
 tests/test_black_hole_fail_closed.py
 tests/test_black_hole_semantic_pruning.py
-tests/test_blinded_workspace_gateway.py
 tests/test_bonding_phase_runtime.py
 tests/test_boot_and_admission_say_what_they_achieved.py
 tests/test_boot_autonomy_hardening.py

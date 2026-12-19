@@ -34,9 +34,9 @@ change for promotion. This guide calls that pipeline Recursive Self-Improvement
 
 ## Module Counts
 
-As of 2026-09-15, the RSI architecture comprises **64** primary modules:
-- `core/self_modification/`: ~41 files orchestrating the self-modification engine.
-- `core/self_improvement/`: ~23 files defining the self-improvement lab and program DNA.
+As of 2026-12-18, the RSI architecture comprises **85** primary modules:
+- `core/self_modification/`: 73 files orchestrating the self-modification engine.
+- `core/self_improvement/`: 12 files that rebuild programs from what can be observed of them (program DNA).
 
 ## Self-Modification Engine Architecture
 
@@ -75,15 +75,15 @@ certain lookup errors, so this is not an unconditional fail-closed claim.
 A policy admitting an attempt is not evidence that a particular repair was
 applied safely or improved behavior; that needs a source-bound repair receipt.
 
-The `LabPromotionGate` (`core/self_improvement/promotion_gate.py`) evaluates candidate patches for promotion. It assesses comparison reports, guardrail audits, hardcoding audits, and syntax validations. A patch is rejected outright if it violates governance bounds.
+A service that cannot be restarted goes to the same loop as any fault she
+hears. `SelfHealing.request_deep_repair` asks `mend_what_was_heard_in`
+(`core/agency/mending_a_fault_of_hers.py`) for the faults raised in that
+module, and each is held to a test that makes the fault again. Where none was
+heard, the module is left as it is.
 
-## Self-Improvement Lab & Program DNA
+## Program DNA
 
-The self-improvement lab (`core/self_improvement/`) is a clean-room reimplementation and analysis engine.
-
-### Program DNA & Interface Contracts
-
-The `program_dna.py` module builds a lawful behavioral "DNA" profile from authorized sources (e.g., open source, user-owned, public observation). It reconstructs a program's blueprint without decompiling proprietary code. The predefined `interface_contract.py` states the public interfaces a change must preserve. Those contract checks supply a specific acceptance test for a candidate modification.
+The `program_dna.py` module builds a lawful behavioral "DNA" profile from authorized sources (e.g., open source, user-owned, public observation). It reconstructs a program's blueprint without decompiling proprietary code.
 
 ## Evidence, Consent, and Authorization
 

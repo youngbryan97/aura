@@ -71,7 +71,7 @@ class GenerationRequest:
     prefer_tier: str
     max_tokens: int
     temperature: float
-    origin: str = "reimplementation_lab"
+    origin: str = "code_generator"
     is_background: bool = True
 
 

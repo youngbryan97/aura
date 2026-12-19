@@ -1,7 +1,7 @@
 """Python source out of a model's reply, without trusting the wrapper.
 
 Pure text and AST work; no runtime, no model. Lives here so the packages
-that ask a model for code — the reimplementation lab, self-repair — can
+that ask a model for code can
 share one extractor without an import edge between them.
 """
 

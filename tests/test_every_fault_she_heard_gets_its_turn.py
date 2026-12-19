@@ -57,6 +57,24 @@ def test_a_fault_in_what_governs_her_does_not_stand_in_front_of_the_others(monke
     assert tried == ["core/notes.py"]
 
 
+def test_a_fault_asked_for_by_its_file_is_the_one_mended_and_one_she_has_tried_is_not(monkeypatch):
+    """Her healer asks for the module of a service it could not restart."""
+    elsewhere, tried_before, hers = (_fault("core/other.py"), _fault("core/notes.py", "count"), _fault("core/notes.py", "first"))
+    stalled = goals.GoalRecord(goal="g", slug="g", status=goals.STALLED, stalled_on="now")
+    tried: list[str] = []
+
+    async def mend(found, **_kwargs):
+        tried.append(found.call.qualname)
+        return {"slug": found.call.qualname}
+    monkeypatch.setattr(heard, "faults_heard", lambda: [elsewhere, tried_before, hers])
+    monkeypatch.setattr(goals, "source_head", lambda: "now")
+    monkeypatch.setattr(goals, "load", lambda slug: stalled if "count" in slug else None)
+    monkeypatch.setattr(loop, "mend", mend)
+    assert asyncio.run(loop.mend_what_was_heard_in("core/notes.py")) == {"slug": "first"}
+    assert asyncio.run(loop.mend_what_was_heard_in("core/nothing_heard.py")) is None
+    assert tried == ["first"]
+
+
 def test_a_path_is_written_back_as_the_path_it_is():
     for value in (PosixPath("/tmp/her state/notes.db"), Path("relative/x.json")):
         source = _written_back(value)

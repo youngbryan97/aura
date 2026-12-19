@@ -7897,6 +7897,18 @@ needs her 27B free (her app down, or her app's own influence trials).
     failed. Both now give no answer, with how it ended carried on it, and the window shows the runtime's notice of 18
     November. The chat route's reply check already refused the first as runtime boilerplate; it took the second for a
     reply. Neither was said in her logs of 6 to 16 December.
+  - 18 December: her reimplementation lab is gone. Where a service of hers could not be restarted, or a patch had failed,
+    her healer had the lab take the whole module and ask her model to write it again from a specification. The modules
+    it started on most were core/runtime/state_ownership.py and core/governance_context.py, which govern her. Her logs
+    of 6 to 18 December hold 266 starts and nothing promoted, and of the 332,337 characters counted as instructing her
+    model on 17 and 18 December, 238,369 went with the lab's 94 dispatches. Her healer now asks her repair loop
+    (`mend_what_was_heard_in` in core/agency/mending_a_fault_of_hers.py): the faults she heard raised in that module are
+    mended as any of hers are, held to a test that makes the fault again, and a module no fault was heard in is left as
+    it is, and the record says so. Nothing is counted a repair unless it landed. The rest of that count is the
+    curriculum loop's 93,716 characters, the last of them on 17 December at 02:44 UTC, before she ran the change that
+    put its tasks to her whole mind, and 252 characters that are a person's own sentences beginning "You can just".
+    From 17 December at 12:00 UTC the lab was the one origin of hers that instructed her model. Left: a day of her
+    running without it.
 - [ ] F07 Digital organism. Repair by selection has fitness and heredity (best
   parent, child patch, lineage). Left: variants of her that reproduce, inherit
   and are selected over generations, with fitness measured. Lane: no, for the

@@ -496,23 +496,12 @@ def _register_retrieval_and_organism_services(container) -> None:
     def create_identity_chronicle():
         from core.identity.id_rag import get_identity_chronicle
         return get_identity_chronicle()
-    def create_reimplementation_lab():
-        from core.config import config
-        from core.llm.code_generator import LLMCodeGenerator
-        from core.self_improvement.reimplementation_lab import ReimplementationLab
-        # Use LLM generator configured for local primary tier
-        generator = LLMCodeGenerator(prefer_tier="primary")
-        return ReimplementationLab(
-            project_root=str(config.paths.base_dir),
-            generator=generator
-        )
     def create_program_dna_reconstruction():
         import importlib
 
         program_dna = importlib.import_module("core.self_improvement.program_dna")
         return program_dna.ProgramDNAReconstructionEngine(
             project_root=str(config.paths.base_dir),
-            internal_lab=container.get("reimplementation_lab", default=None),
         )
     def create_being_runtime():
         from core.being.runtime import get_being_runtime
@@ -689,7 +678,6 @@ def _register_retrieval_and_organism_services(container) -> None:
     # which is where its resource, authority and identity boundaries are.
     container.register('self_awareness_suite', create_self_awareness_suite, lifetime=ServiceLifetime.SINGLETON, required=False)
     container.register('identity_chronicle', create_identity_chronicle, lifetime=ServiceLifetime.SINGLETON, required=False)
-    container.register('reimplementation_lab', create_reimplementation_lab, lifetime=ServiceLifetime.SINGLETON, required=False)
     container.register(
         'program_dna_reconstruction_engine',
         create_program_dna_reconstruction,
@@ -709,13 +697,6 @@ def _register_retrieval_and_organism_services(container) -> None:
         required=False,
     )
     container.register('aura_now_runtime', lambda: container.get("being_runtime"), lifetime=ServiceLifetime.SINGLETON, required=False)
-    try:
-        # Materialize during boot registration so deep repair is available even
-        # before another subsystem lazily asks for it.
-        container.get("reimplementation_lab", default=None)
-    except (OSError, ConnectionError, TimeoutError) as exc:
-        record_degradation('service_registration', exc)
-        logger.warning("ReimplementationLab boot singleton unavailable: %s", exc)
 
 
 def _register_workspaces_routing_and_state(container, is_proxy: bool) -> None:

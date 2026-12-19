@@ -1,7 +1,6 @@
 """Program DNA reconstruction engine.
 
-This module generalizes Aura's internal clean-room reimplementation lab to
-authorized external programs. It does not steal or decompile proprietary code.
+This module rebuilds authorized external programs. It does not steal or decompile proprietary code.
 It builds a lawful behavioral "DNA" profile from available sources:
 
 * open-source or user-owned source trees
@@ -271,32 +270,8 @@ class ProgramDNAReconstructionEngine(_LooksAtWhatIsThere):
         self,
         *,
         project_root: str | os.PathLike[str] | None = None,
-        internal_lab: Any | None = None,
     ) -> None:
         self.project_root = Path(project_root or ".").resolve()
-        self.internal_lab = internal_lab
-
-    async def run_reconstruction(self, module_path: str, **kwargs: Any) -> Any:
-        """Compatibility hook for SelfHealing deep repair.
-
-        When this engine is used as the program-DNA service, internal Aura module
-        repairs still delegate to the deterministic ReimplementationLab.
-        """
-
-        service_registry = importlib.import_module("core.runtime.service_registry")
-        service_names = importlib.import_module("core.service_names")
-        service_names_cls = service_names.ServiceNames
-
-        lab = self.internal_lab or service_registry.get_runtime_service(
-            service_names_cls.REIMPLEMENTATION_LAB,
-            default=None,
-        )
-        if lab is None:
-            lab_module = importlib.import_module("core.self_improvement.reimplementation_lab")
-
-            lab = lab_module.register_reimplementation_lab()
-            self.internal_lab = lab
-        return await lab.run_reconstruction(module_path, **kwargs)
 
     async def reconstruct(self, request: dict[str, Any] | None = None, **kwargs: Any) -> ProgramDNAResult:
         payload = dict(request or {})
@@ -2440,13 +2415,11 @@ _PROGRAM_DNA_INSTANCE: ProgramDNAReconstructionEngine | None = None
 def get_program_dna_reconstruction_engine(
     *,
     project_root: str | os.PathLike[str] | None = None,
-    internal_lab: Any | None = None,
 ) -> ProgramDNAReconstructionEngine:
     global _PROGRAM_DNA_INSTANCE
     if _PROGRAM_DNA_INSTANCE is None:
         _PROGRAM_DNA_INSTANCE = ProgramDNAReconstructionEngine(
             project_root=project_root,
-            internal_lab=internal_lab,
         )
     return _PROGRAM_DNA_INSTANCE
 
@@ -2454,9 +2427,8 @@ def get_program_dna_reconstruction_engine(
 def register_program_dna_reconstruction_engine(
     *,
     project_root: str | os.PathLike[str] | None = None,
-    internal_lab: Any | None = None,
 ) -> ProgramDNAReconstructionEngine:
-    engine = get_program_dna_reconstruction_engine(project_root=project_root, internal_lab=internal_lab)
+    engine = get_program_dna_reconstruction_engine(project_root=project_root)
     service_registry = importlib.import_module("core.runtime.service_registry")
     service_names = importlib.import_module("core.service_names")
     service_names_cls = service_names.ServiceNames

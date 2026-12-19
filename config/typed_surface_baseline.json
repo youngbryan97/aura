@@ -1,6 +1,6 @@
 {
  "description": "Production modules that do not annotate every parameter and every return. This list may only SHRINK: tools/check_typed_surface.py fails on any unannotated module not listed here and refuses to add one.",
- "count": 1067,
+ "count": 1059,
  "untyped_modules": [
   "core/actuators/actuator_registry.py",
   "core/actuators/authority.py",
@@ -830,13 +830,6 @@
   "core/self/canonical_self.py",
   "core/self/will_engine.py",
   "core/self_improvement/__init__.py",
-  "core/self_improvement/blinded_workspace.py",
-  "core/self_improvement/candidate_builder.py",
-  "core/self_improvement/deterministic_comparator.py",
-  "core/self_improvement/guardrail_auditor.py",
-  "core/self_improvement/promotion_gate.py",
-  "core/self_improvement/reimplementation_lab.py",
-  "core/self_improvement/spec_extractor.py",
   "core/self_model.py",
   "core/self_modification/ast_analyzer.py",
   "core/self_modification/boot_validator.py",
