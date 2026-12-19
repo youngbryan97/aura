@@ -2486,7 +2486,11 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         summary = f"Verified {completed}/{total} steps toward '{plan.goal}'."
         if verified_steps:
             consumed = {binding.source_step for step in verified_steps for binding in step.result_bindings.values()}
-            delivered = [step for step in verified_steps if step.step_id not in consumed or step.result_bindings]
+            delivered = [
+                step for step in verified_steps
+                if step.step_id not in consumed or step.result_bindings
+                or getattr(self._tool_registry.get(step.tool), "effect_scope", None) == "pure_compute"
+            ]
             detail = "\n".join(str(step.result_summary or step.raw_result)[:200] for step in delivered)
             summary = f"{summary} {detail}"
         if plan.status != "succeeded":

@@ -376,6 +376,7 @@ class _BuildsAPlanWithoutTheModel:
         from core.cognition.floor_execution import FLOOR_TASK_TOOL
         from core.cognition.floor_source import floor_problem_from_message
         from core.cognition.invoking_herself import discoverable_skills, observe_read_arguments
+        from core.cognition.native_problem import native_directive_input
         from core.language.search_request import read_search_request
 
         candidates = {
@@ -385,7 +386,8 @@ class _BuildsAPlanWithoutTheModel:
                 for port in getattr(tool, "result_ports", {}).values()
             )
         }
-        if FLOOR_TASK_TOOL in candidates and floor_problem_from_message(clause) is not None:
+        if FLOOR_TASK_TOOL in candidates and (native_directive_input(clause) is not None
+                                              or floor_problem_from_message(clause) is not None):
             return {FLOOR_TASK_TOOL: {"problem": clause}}, ""
         reads, gaps = {}, set()
         for name, registration in discoverable_skills().items():
@@ -414,7 +416,9 @@ class _BuildsAPlanWithoutTheModel:
         plan_id: str,
         context: dict[str, Any] | None,
     ) -> TaskPlan | None:
-        from core.cognition.operation_requests import operation_clauses, result_consumer
+        from core.cognition.native_problem import native_directive_input
+        from core.cognition.operation_requests import OperationClauses, operation_clauses, result_consumer
+        from core.runtime.structured_input import literal_sentence_segments
 
         from .autonomous_task_engine import (
             TaskPlan,
@@ -422,7 +426,12 @@ class _BuildsAPlanWithoutTheModel:
         )
 
         clauses = operation_clauses(goal)
-        if clauses is None or clauses.denied:
+        if clauses is None:
+            parts = literal_sentence_segments(goal)
+            if len(parts) < 2 or not all(native_directive_input(part) is not None for part in parts):
+                return None
+            clauses = OperationClauses(parts)
+        if clauses.denied:
             return None
         first, *later = clauses.parts
         reads, source_gap = self._observed_chain_producer(first)
@@ -455,7 +464,6 @@ class _BuildsAPlanWithoutTheModel:
         steps = [source_step(0, producer, supplied, [])]
         active = steps.copy()
         produced = steps.copy()
-        has_consumer = False
         for index, clause in enumerate(later, start=1):
             ordering = [steps[prior].step_id for prior in clauses.dependencies(index)]
             save = result_consumer(clause, predicate="save", destination_relation="to", allow_numbered_results=True)
@@ -485,7 +493,6 @@ class _BuildsAPlanWithoutTheModel:
                     produced.append(step)
                     steps.append(step)
                     continue
-            has_consumer = True
             selected = active
             if request is not None and request.result_number is not None:
                 if request.result_number > len(produced):
@@ -543,7 +550,7 @@ class _BuildsAPlanWithoutTheModel:
                 active.append(step)
                 produced.append(step)
 
-        return TaskPlan(plan_id, goal, steps, "", context=admitted) if has_consumer else None
+        return TaskPlan(plan_id, goal, steps, "", context=admitted) if len(steps) > 1 else None
 
     def _build_single_skill_fallback_plan(
         self,

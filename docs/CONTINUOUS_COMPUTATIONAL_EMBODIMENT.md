@@ -373,3 +373,17 @@ for outside proof of origin or generalization.
 The [continuous personal development ledger](CONTINUOUS_PERSONAL_DEVELOPMENT.md)
 tracks the fifteen-layer integration proposal, shared developmental mechanisms,
 and CPD01–CPD30 acceptance claims. It uses the same evidence stages.
+
+Registered specialist directives now reach the same checked worker from the
+task planner, goal pursuit, own-time inquiry and cognitive-loop inquiry.
+The original words are a proof root when a registered surface reader
+translates them into structured input. A reopened inquiry rebinds the words
+and verifies the receipt before awarding credit. The [pursuit controls](../tests/test_goal_execution_evidence.py)
+exercise both completed and unresolved calculations through these entrances.
+
+The [task engine controls](../tests/test_autonomous_task_engine_runtime.py)
+also run a natural computation before saving its attributed finding.
+The save remains unexecuted when the requested calculation has only a
+checked bound on its expansion. Two independent, fully bound computations
+can execute together, retaining the completed finding even when the other
+calculation remains unresolved. These are isolated execution results.

@@ -659,6 +659,48 @@ async def test_task_engine_executes_and_chains_an_exact_floor_proof(monkeypatch,
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("problem", "finding", "complete"), [
+    ("Model thermal equilibrium", "300 K", True),
+    ("Compute (10^308)!", "expanded output exceeds", False),
+])
+async def test_registered_computation_chains_a_checked_result_to_another_operation(monkeypatch, problem, finding, complete):
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
+    write = AsyncCallRecorder(return_value={"ok": True, "verified": True})
+    monkeypatch.setattr("core.agency.autonomous_task_engine.resolve_orchestrator",
+                        lambda: SimpleNamespace(execute_tool=write))
+
+    goal = problem + (" Save" if problem.endswith("!") else ". Save") + " the result to proof.txt."
+    plan = await engine._decompose_goal(goal, "proof", None)
+    assert [step.tool for step in plan.steps] == ["prove_floor", "write_file"]
+    assert plan.steps[1].result_bindings == {"content": ResultBinding("proof_s0", "source_text")}
+    result = await engine.execute_goal(goal)
+    assert result.succeeded is complete and finding in result.summary
+    if complete:
+        ((name, arguments), _context), = write.await_args_list
+        assert name == "file_operation" and arguments["path"] == "proof.txt"
+        assert arguments["content"].startswith("Specialist finding sha256:")
+        assert finding in arguments["content"]
+    else:
+        write.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_two_independent_registered_computations_are_a_complete_plan(monkeypatch):
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
+    goal = "Model thermal equilibrium. Compute (10^308)!"
+    plan = await engine._decompose_goal(goal, "proof", None)
+    assert [step.tool for step in plan.steps] == ["prove_floor", "prove_floor"]
+    assert all(not step.depends_on for step in plan.steps)
+    result = await engine.execute_goal(goal)
+    assert not result.succeeded
+    assert "300 K" in result.summary and "expanded output exceeds" in result.summary
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("kind", "expected"), [
     ("floor", "exact maximum is 90"),
     ("specialist", "yielded 1 m/s"),

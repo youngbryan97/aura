@@ -219,3 +219,12 @@ remarks, invitations and previously imported samples do not become new
 observations. This supplies isolated evidence of experience-dependent
 social judgment and separation of audiences. Signed audio and longer
 developmental observations remain open.
+
+A signed-runtime appraisal exposed a durable write attempted while the
+exchange-appraisal lock was held, tainting proof readiness. The appraisal
+now records the in-memory change and its delivery acknowledgement together,
+then waits for persistence after releasing the exchange lock. The writer
+captures both under the same lock before encoding and writing. The contact
+controls exercise duplicate replay, concurrent snapshot capture and restore
+without counting a delivered experience twice. Signed adoption of the
+lock correction remains to be checked.
