@@ -372,3 +372,79 @@ def test_interest_learning_progress_is_read_from_the_same_observations_after_res
     reopened.wants()
     after = _conation(reopened)._states[TIDE].readings[ValueOrigin.EPISTEMIC].detail["learning_progress"]
     assert after == before
+
+
+def test_delivered_appraisal_writes_its_acknowledgement_outside_the_exchange_lock(record, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    from core.conation.what_she_wants import read_turn
+    from core.runtime import atomic_writer
+    from tests.fixtures.things_her_library_names import NamesThese
+
+    record.about = NamesThese("anemone")
+    original = atomic_writer.atomic_write_bytes
+    writes = []
+
+    def verify(path, payload, **kwargs):
+        assert not record._exchange_lock.held_by_current_thread()
+        assert not record._lock.held_by_current_thread()
+        snapshot = json.loads(payload)
+        assert "delivered-once" in snapshot["applied_exchange_reads"]
+        assert next(row["contacts"] for row in snapshot["things"] if row["key"] == "topic:anemone") == 1
+        writes.append(path)
+        return original(path, payload, **kwargs)
+
+    monkeypatch.setattr(atomic_writer, "atomic_write_bytes", verify)
+    reading = SimpleNamespace(measured=True, worth=1.0, size=0.7, payoff={})
+    for _ in range(2):
+        read_turn(["person:ines"], reading, record, said=("Anemone", "Its tentacles"),
+                  conversation=("visit", 1.0), operation_id="delivered-once")
+    assert len(writes) == 2
+
+
+def test_other_snapshot_waits_for_an_inflight_appraisals_acknowledgement(record, monkeypatch):
+    import json
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    from core.conation.what_she_wants import _save, read_turn
+    from core.runtime import atomic_writer
+    from tests.fixtures.things_her_library_names import NamesThese
+
+    record.about = NamesThese("anemone")
+    learned = threading.Event()
+    allow_ack = threading.Event()
+    writing = threading.Event()
+    original_met = record.met
+    original_write = atomic_writer.atomic_write_bytes
+
+    def pause_after_learning(*args, **kwargs):
+        result = original_met(*args, **kwargs)
+        learned.set()
+        assert allow_ack.wait(timeout=5)
+        return result
+
+    def check_snapshot(path, payload, **kwargs):
+        snapshot = json.loads(payload)
+        assert "delivered-together" in snapshot["applied_exchange_reads"]
+        assert not record._exchange_lock.held_by_current_thread()
+        writing.set()
+        return original_write(path, payload, **kwargs)
+
+    monkeypatch.setattr(record, "met", pause_after_learning)
+    monkeypatch.setattr(atomic_writer, "atomic_write_bytes", check_snapshot)
+    reading = SimpleNamespace(measured=True, worth=1.0, size=0.7, payoff={})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        applied = pool.submit(read_turn, ["person:ines"], reading, record, said=("Anemone", "Its tentacles"),
+                              operation_id="delivered-together")
+        assert learned.wait(timeout=5)
+        other = pool.submit(_save, record)
+        try:
+            assert not writing.wait(timeout=0.1)
+        finally:
+            allow_ack.set()
+        assert applied.result(timeout=10)["read"]
+        assert other.result(timeout=10)
+    assert writing.is_set()

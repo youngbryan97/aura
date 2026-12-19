@@ -1192,8 +1192,13 @@ def read_turn(
     # encounter an outbox retry simultaneously. The state lock stays free
     # during subject reading and ordinary writer custody.
     with record._exchange_lock if operation_id else nullcontext():
-        return _read_turn(present, reading, record, said=said, conversation=conversation,
-                          defer_persistence=defer_persistence, operation_id=operation_id)
+        result = _read_turn(present, reading, record, said=said, conversation=conversation,
+                            defer_persistence=defer_persistence, operation_id=operation_id)
+    # The acknowledgement and appraisal are one in-memory operation. Writer
+    # custody may block on durability, so wait only after releasing it.
+    if operation_id and not _save(record):
+        raise OSError("appraisal snapshot did not commit")
+    return result
 
 
 def _read_turn(
@@ -1202,8 +1207,6 @@ def _read_turn(
     defer_persistence: bool, operation_id: str,
 ) -> dict[str, Any]:
     if operation_id and record.read_exchange_already(operation_id):
-        if not _save(record):
-            raise OSError("appraisal snapshot did not commit")
         return {"read": False}
     keys = [str(key) for key in present if str(key).strip()]
     words = [str(text) for text in said if str(text or "").strip()]
@@ -1262,8 +1265,6 @@ def _read_turn(
                 record._applied_exchange_reads[operation_id] = None
                 while len(record._applied_exchange_reads) > MAX_THINGS:
                     record._applied_exchange_reads.pop(next(iter(record._applied_exchange_reads)))
-            if not _save(record):
-                raise OSError("appraisal snapshot did not commit")
         return result
     finally:
         # A measured contact saves the whole exchange, including its care
@@ -1385,7 +1386,10 @@ def _care_of(self, stored: Any = None) -> WhatSheCaresAbout:
 def _save(self, *, defer: bool = False) -> bool:
     """Read the latest state in writer order, and encode it outside the record lock."""
     def snapshot() -> str:
-        with self._lock:
+        # A concurrent writer may arrive between subject reading and adding
+        # the operation acknowledgement. Capture only the settled exchange.
+        # Neither lock is held when the encoded snapshot is written.
+        with self._exchange_lock, self._lock:
             payload = _held(self)
         return json.dumps(payload)
 
