@@ -1115,7 +1115,14 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
             qualia_norm=episode.qualia_snapshot.get("q_norm", 0.0),
         )
         try:
-            if self._vector_memory.add_memory(episode.full_description, metadata=projection) is False:
+            vector_memory = self._vector_memory
+            recovery_state = getattr(vector_memory, "recovery_state", None)
+            if callable(recovery_state) and recovery_state() == "unavailable":
+                # The vault owns this outage report. The authoritative row
+                # is already durable, so another projection cannot fix it.
+                logger.debug("Kept the episode in its durable store while the semantic vault is unavailable.")
+                return
+            if vector_memory.add_memory(episode.full_description, metadata=projection) is False:
                 raise RuntimeError("the semantic index refused the episode")
         except (OSError, ConnectionError, TimeoutError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
             record_degradation("episodic_memory.semantic_index", exc,

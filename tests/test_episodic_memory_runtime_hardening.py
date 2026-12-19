@@ -62,6 +62,33 @@ def test_failed_semantic_projection_reports_its_own_fault_after_a_durable_episod
     assert details["enforce_failure_policy"] is False
 
 
+def test_unavailable_vault_leaves_episodes_durable_and_keeps_its_own_fault(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from core.memory import episodic_memory
+
+    degradation = Mock()
+    monkeypatch.setattr(episodic_memory, "record_degradation", degradation)
+    vault = SimpleNamespace(recovery_state=Mock(return_value="unavailable"), add_memory=Mock(return_value=True))
+    memory = EpisodicMemory(db_path=str(tmp_path / "projection.db"), vector_memory=vault)
+    memory._approve_memory_write = lambda *_args, **_kwargs: (True, None)
+
+    retained = memory.record_episode(
+        "An event during the outage", "observed", "retained", success=True, idempotency_key="during-outage",
+    )
+    assert retained and memory._fetch_by_ids([retained])
+    vault.add_memory.assert_not_called()
+    degradation.assert_not_called()
+
+    vault.recovery_state.return_value = "ready"
+    indexed = memory.record_episode(
+        "An event after recovery", "observed", "retained", success=True, idempotency_key="after-recovery",
+    )
+    assert indexed and {row.episode_id for row in memory._fetch_by_ids([retained, indexed])} == {retained, indexed}
+    vault.add_memory.assert_called_once()
+    assert vault.add_memory.call_args.kwargs["metadata"]["episode_id"] == indexed
+
+
 @pytest.mark.parametrize("source", ["episodic_memory", "chat_turn_logger"])
 def test_idempotent_episode_insert_is_atomic_across_memory_instances(tmp_path, source):
     db_path = str(tmp_path / "episodic-concurrent.db")
