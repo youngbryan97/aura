@@ -44,7 +44,7 @@ from core.voice.duplex.audio import (
     float32_to_pcm16,
     pcm16_to_float32,
 )
-from core.voice.duplex.backchannel import BackchannelReflex
+from core.voice.duplex.backchannel import BackchannelDecision, BackchannelReflex
 from core.voice.duplex.clause_chunker import StreamingChunker
 from core.voice.duplex.config import (
     CAPTURE_RATE,
@@ -293,6 +293,7 @@ class DuplexVoiceSession:
         self._speaking: _SpeakingTrack | None = None
         self._utterance_counter = 0
         self._utterance_generation = 0
+        self._pause_revision = 0
         self._barge_run_ms = 0.0
         self._client_played_s = 0.0
         self._client_playback_utterance_id = 0
@@ -506,6 +507,7 @@ class DuplexVoiceSession:
             if vf.event is SpeechEvent.RESUMED:
                 # They were not finished after all, so any speculative
                 # transcript describes an unfinished sentence. Drop it.
+                self._pause_revision += 1
                 self._discard_speculation()
             self._maybe_schedule_partial()
 
@@ -569,11 +571,8 @@ class DuplexVoiceSession:
             substrate=self._substrate_snapshot(),
         )
         if bc.should_emit and self._floor_explicitly_open:
-            self._spawn(self._speak_aside(bc.text, protocol.AudioOpcode.BACKCHANNEL, bc.gain))
-            await self._send_json(
-                {"type": protocol.EVT_BACKCHANNEL, "text": bc.text, "register": bc.register}
-            )
-            await self._mind.publish("backchannel", {"text": bc.text, "register": bc.register})
+            deadline = monotonic_time() + (self._config.backchannel.pause_max_ms - silence_ms) / 1000
+            self._spawn(self._speak_backchannel(bc, self._utterance_generation, self._pause_revision, deadline))
 
         self._maybe_schedule_partial()
 
@@ -1771,15 +1770,38 @@ class DuplexVoiceSession:
                 return
             await asyncio.sleep(0.05)
 
+    async def _speak_backchannel(
+        self, decision: BackchannelDecision, generation: int, pause: int, deadline: float,
+    ) -> None:
+        """Keep a short acknowledgement tied to the pause that made room for it."""
+        def still_current() -> bool:
+            return (
+                self._state is SessionState.USER_SPEAKING
+                and self._floor_explicitly_open and self._capture_available and not self._muted
+                and self._utterance_generation == generation and self._pause_revision == pause
+                and monotonic_time() <= deadline
+            )
+
+        sent = await self._speak_aside(
+            decision.text, protocol.AudioOpcode.BACKCHANNEL, decision.gain, still_current=still_current,
+        )
+        if sent:
+            reading = {"text": decision.text, "register": decision.register}
+            await self._send_json({"type": protocol.EVT_BACKCHANNEL, **reading})
+            await self._mind.publish("backchannel", reading)
+
     async def _speak_aside(
         self, text: str, opcode: protocol.AudioOpcode, gain: float, *, nominal: bool = False,
-    ) -> None:
+        still_current: Callable[[], bool] | None = None,
+    ) -> bool:
         """Synthesise a backchannel or filler.
 
         Asides deliberately do not touch ``_speaking``: they are not turns,
         they must not be interruptible as if they were, and they must not
         overwrite the record of what she actually said.
         """
+        if self._closed or (still_current is not None and not still_current()):
+            return False
         # Voice selection auditions the prepared voice, independently of the
         # current conversation's affect, mirroring and speaking-rate overrides.
         spec = (ProsodySpec(voice=self._voice_override or self._config.tts.voice,
@@ -1797,9 +1819,9 @@ class DuplexVoiceSession:
                 action=f"skipped a {opcode.name.lower()} utterance",
                 severity="warning",
             )
-            return
-        if result is None or self._closed:
-            return
+            return False
+        if result is None or self._closed or (still_current is not None and not still_current()):
+            return False
         self._echo.note_spoken(result.text, result.samples, OUTPUT_RATE)
         await self._send_binary(
             protocol.encode_audio(
@@ -1810,6 +1832,7 @@ class DuplexVoiceSession:
                 last=True,
             )
         )
+        return not self._closed
 
     def _cancel_playback(self) -> None:
         if self._speaking is not None:
@@ -1902,7 +1925,10 @@ class DuplexVoiceSession:
             # open and the client cannot close it — otherwise a stale message
             # could switch on a gate the user never asked for.
             if self._ambient_gate is not None:
-                self._floor_explicitly_open = bool(message.get("open"))
+                opening = bool(message.get("open"))
+                if self._floor_explicitly_open != opening:
+                    self._pause_revision += 1
+                self._floor_explicitly_open = opening
                 logger.info(
                     "floor %s", "opened deliberately" if self._floor_explicitly_open else "released to ambient"
                 )

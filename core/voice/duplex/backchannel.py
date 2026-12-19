@@ -41,15 +41,15 @@ logger = logging.getLogger("Aura.Voice.Backchannel")
 # state; the item within a register is random so it does not become a tic.
 _REGISTERS: dict[str, tuple[str, ...]] = {
     # Default: "I'm with you, keep going."
-    "neutral": ("mhm.", "mm.", "yeah.", "right.", "okay.", "mm-hm."),
+    "neutral": ("mhm.", "mm.", "hm.", "mm-hm."),
     # Elevated curiosity / arousal: leaning in.
     "curious": ("oh?", "huh.", "oh really?", "hm!", "interesting."),
-    # High agreement / positive valence.
-    "affirming": ("yeah.", "right.", "exactly.", "totally.", "yep."),
+    # Positive valence can warm an acknowledgement without implying agreement.
+    "warm": ("mhm!", "mm-hm.", "oh!", "I'm listening."),
     # Low arousal — quieter, sparser tokens.
     "settled": ("mm.", "mhm.", "hm."),
     # Something sounds heavy; acknowledgement without brightness.
-    "grave": ("mm.", "yeah.", "I hear you."),
+    "grave": ("mm.", "mhm.", "I hear you."),
 }
 
 
@@ -146,7 +146,7 @@ class BackchannelReflex:
             if valence <= -0.35:
                 return "grave"
             if valence >= 0.45 and arousal >= 0.45:
-                return "affirming"
+                return "warm"
             if arousal <= 0.3:
                 return "settled"
         except (TypeError, ValueError) as exc:
