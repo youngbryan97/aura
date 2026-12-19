@@ -4686,3 +4686,15 @@ The result covers possible paths in the supplied model. Adversarial
 guarantees use the strategy solver. The chat response can plot the
 cumulative counts at up to 128 checked steps while the receipt keeps every
 first arrival.
+
+## Dependent lookup arguments from sources
+
+A follow-up lookup can take a name from a previous lookup. The
+[source reader](../core/search/who_it_was.py) checks that two identified
+pages directly state the claim with that name. A parser locates names and
+clauses, and a literal clause check decides what can pass into the next
+argument. The earlier path used an entailment model's score to choose the
+name. Reported speech, conflicting names, URL aliases, and unattributed
+excerpts now leave the dependent question unresolved. This check covers
+direct statements. Paraphrases, ambiguous or partial names, and whether a
+page's assertion is true remain outside its scope.

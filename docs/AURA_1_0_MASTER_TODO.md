@@ -44,6 +44,14 @@ Its vault state blocks certification. The [signed self-description replay](evide
 answered the original question about how Aura handles a request in 1.366 seconds
 from operational state with zero model generations. The known v15 binder suite
 replayed with 32 exact specified stages, 10 typed open stages, and zero wrong dispatches.
+
+The signed build `f10a64ff0` recovered the same terminal turn and reply from
+the preceding build `3d22026c3` after a clean restart. The earlier reply's
+packaging error remained in the historical record. New turns completed both
+workshop questions with the checked remaining counts and zero model
+generations. [Signed workshop receipts](evidence/F25_SIGNED_WORKSHOP_CONTINUATION_2026-12-19.json)
+· [Native replay](evidence/F25_SIGNED_WORKSHOP_NATIVE_2026-12-19.json)
+
 The
 [embodiment](CONTINUOUS_COMPUTATIONAL_EMBODIMENT.md),
 [personal development](CONTINUOUS_PERSONAL_DEVELOPMENT.md), and

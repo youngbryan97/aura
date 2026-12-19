@@ -52,17 +52,18 @@ def test_a_question_that_asks_who_is_said_as_a_statement(asked, form):
 
 @pytest.fixture
 def bears_out(monkeypatch):
-    """Her readers, with a sentence bearing out exactly what it says."""
+    """Supply name spans so the claim check runs independently of name recognition."""
     monkeypatch.setattr(who, "_people_in", lambda sentence: [
-        name for name in ("Pablo Picasso", "Paloma Picasso", "Picasso", "Dora Maar", "John Fowler", "Benjamin Baker") if name in sentence])
+        name for name in ("Pablo Picasso", "Paloma Picasso", "Picasso", "Dora Maar", "John Fowler", "Benjamin Baker")
+        if name in sentence and (name != "Picasso" or "Pablo Picasso" not in sentence and "Paloma Picasso" not in sentence)])
     monkeypatch.setattr("core.epistemics.what_her_record_refutes.how_likely_each_follows",
-                        lambda premise, said: [float(one.rstrip(".") in premise) for one in said])
+                        lambda *_: pytest.fail("A model score cannot supply a dependent search argument."))
 
 
 @pytest.mark.parametrize("said, name", [
-    ([("a", "Pablo Picasso painted Guernica in 1937."), ("b", "They say Pablo Picasso painted Guernica fast.")], "Pablo Picasso"),
+    ([("a", "Pablo Picasso painted Guernica in 1937."), ("b", "Pablo Picasso painted Guernica in Paris.")], "Pablo Picasso"),
     # One page's fuller name may be somebody else's.
-    ([("a", "Paloma Picasso painted Guernica, it says."), ("b", "Picasso painted Guernica for the pavilion.")], "Picasso"),
+    ([("a", "Paloma Picasso painted Guernica in Paris."), ("b", "Picasso painted Guernica for the pavilion.")], None),
     ([("a", "Pablo Picasso painted Guernica in 1937."), ("a", "Picasso painted Guernica in Paris.")], None),  # one page, twice
     ([("a", "Dora Maar photographed Guernica."), ("b", "Dora Maar was there for Guernica.")], None),
 ])
@@ -73,6 +74,19 @@ def test_a_name_is_given_where_two_pages_bear_it_out(bears_out, said, name):
 def test_two_names_as_well_borne_out_come_to_neither(bears_out):
     said = [(page, f"{name} designed the bridge with others.") for page in "ab" for name in ("John Fowler", "Benjamin Baker")]
     assert who.who_it_was("who designed the bridge", said, str.split) is None
+
+
+@pytest.mark.parametrize("second", [
+    "They say Pablo Picasso painted Guernica in 1937.",
+    "Pablo Picasso painted Guernica in 1937?",
+    "Pablo Picasso painted Guernica in 1937, supposedly.",
+    'The sentence "Pablo Picasso painted Guernica" is printed here.',
+    "Pablo Picasso painted Guernica in 1937, but the record could be wrong.",
+    "In Madrid today, Pablo Picasso painted Guernica…",
+])
+def test_a_dependent_lookup_requires_two_observed_assertions(bears_out, second):
+    assert who.who_it_was("who painted Guernica", [
+        ("a", "Pablo Picasso painted Guernica in Paris."), ("b", second)], str.split) is None
 
 
 class Asked(BaseModel):
@@ -118,6 +132,19 @@ def test_a_search_gives_the_name_its_pages_agree_on(bears_out):
     for nobody in (found("Pablo Picasso painted Guernica in 1937."), {**both, "ok": False}):
         with pytest.raises(ValueError):
             port.capture(nobody, max_bytes=1000)
+
+
+def test_search_aliases_and_unattributed_results_cannot_supply_a_second_source(bears_out):
+    canonical = "https://catalog.example/painting"
+    pages = [
+        {"fetched": True, "resolved_url": canonical + "?first", "canonical_url": canonical,
+         "text": "Pablo Picasso painted Guernica in 1937."},
+        {"fetched": True, "resolved_url": canonical + "?second", "canonical_url": canonical,
+         "text": "Pablo Picasso painted Guernica in Paris."},
+        {"title": "Anonymous excerpt", "text": "Pablo Picasso painted Guernica for the pavilion."},
+    ]
+    with pytest.raises(ValueError):
+        named_port(f"{WHO_IT_WAS}who painted Guernica").capture({"ok": True, "chunks": pages}, max_bytes=1000)
 
 
 @pytest.mark.parametrize(("said", "asks"), [
