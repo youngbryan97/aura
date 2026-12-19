@@ -2583,3 +2583,35 @@ async def test_the_native_acquisition_entry_reaches_declared_branches(reveal_act
     open_answer = await work_out_native_problem(json.dumps(request), within_s=8)
     assert open_answer is not None and not open_answer.complete
     assert open_answer.receipt["worker_evidence"]["termination"] == "transition_budget"
+
+
+def test_acquisition_uses_the_confirmed_route_when_a_branch_reaches_the_same_state():
+    from core.cognition.finite_trace_acquisition import TraceVisit, acquire_finite_trace
+    from core.cognition.finite_trace_model import OutcomeInventoryObservation, StateObservation, TransitionObservation
+
+    readings = {
+        "ready": StateObservation(observation="ready", legal_actions=["ask", "retry"]),
+        "waiting": StateObservation(observation="waiting", legal_actions=["poll"]),
+        "closed": StateObservation(observation="closed", terminal=-1),
+        "done": StateObservation(observation="done", terminal=1),
+    }
+    asks = iter(("waiting", "closed"))
+    routes = []
+
+    def visit(route):
+        routes.append(route)
+        state = "ready"
+        edges = []
+        for action in route:
+            successor = next(asks) if action == "ask" else {"retry": "waiting", "poll": "done"}[action]
+            edges.append(TransitionObservation(before=state, action=action, after=successor))
+            state = successor
+        return TraceVisit(state, readings[state], tuple(edges))
+
+    result = acquire_finite_trace(
+        "ready", visit, observation_budget=5, transition_budget=5,
+        outcome_inventories=[OutcomeInventoryObservation(state="ready", action="ask", successors=["closed", "waiting"])],
+    )
+    assert result["status"] == "proved"
+    assert routes == [(), ("ask",), ("ask",), ("retry",), ("retry", "poll")]
+    assert result["model"]["world"]["states"]["waiting"]["transitions"] == {"poll": "done"}

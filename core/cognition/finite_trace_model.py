@@ -113,6 +113,7 @@ def _next_observation(
 ) -> dict[str, Any] | None:
     """Find a nearby open choice, preserving paths conditional on an outcome."""
     route: dict[str, tuple[str, str] | None] = {start: None}
+    route_cost = {start: (0, 0)}
 
     def describe(state: str, kind: str, action: str | None = None) -> dict[str, Any]:
         path = []
@@ -124,7 +125,7 @@ def _next_observation(
         gap: dict[str, Any] = {"state": state, "path": list(reversed(path)), "kind": kind}
         if action is not None:
             gap["action"] = action
-        if any(len(successors[(edge["before"], edge["action"])]) > 1 for edge in path):
+        if route_cost[state][1]:
             gap["conditional_route"] = True
         return gap
 
@@ -156,10 +157,17 @@ def _next_observation(
                     return gap
             elif len(outcomes) != 1:
                 return describe(state, "reconcile" if outcomes else "observe", option)
+            depth, branches = route_cost[state]
+            cost = depth + 1, branches + (len(outcomes) > 1)
             for following in sorted(outcomes):
                 if following not in route:
-                    route[following] = (state, option)
                     pending.append(following)
+                elif cost >= route_cost[following]:
+                    continue
+                # BFS processes all parents at this depth before the child.
+                # Prefer fewer outcome-dependent hops on equally short paths.
+                route[following] = state, option
+                route_cost[following] = cost
     return unclosed_inventory or inspected_inventory
 
 

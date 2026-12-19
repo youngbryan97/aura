@@ -232,9 +232,10 @@ The [bounded acquisition tests](../tests/test_finite_state_abstraction.py)
 also exercise reset trials with variable outcomes and declared successor
 inventories. A guarded replay stops before issuing another action if a
 transition took a different branch. A missing outcome leaves an
-observation gap when the budget ends. The acquired trace goes through the
-ordinary verifier. These trials use supplied simulators with identifiable
-states.
+observation gap when the budget ends. When two observed routes take the
+same number of steps, acquisition prefers the route with fewer outcome
+branches. The acquired trace goes through the ordinary verifier. These
+trials use supplied simulators with identifiable states.
 
 The [window grounding checks](../tests/test_grounded_finite_trace.py) also
 measure the position of an accessible control relative to another visible
