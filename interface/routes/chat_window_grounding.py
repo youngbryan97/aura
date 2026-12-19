@@ -2,10 +2,15 @@
 from __future__ import annotations
 
 import json
+import re
 
 from fastapi.responses import JSONResponse
 
-from core.agency.measure_window_transitions import WindowGrounding, WindowGroundingRequest, read_window_grounding
+from core.agency.measure_window_transitions import (
+    WindowGrounding,
+    WindowGroundingRequest,
+    read_window_grounding,
+)
 from core.cognition.structured_operation_arguments import read_json_literal
 from core.conversation.our_shared_past import current_shared_past_scope
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
@@ -19,23 +24,39 @@ from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
 from interface.routes.chat_http_shapes import observed_capability_response
 from interface.routes.chat_inquiry_clarification import _active_owner
 
+_WINDOW_CONTROLS = re.compile(
+    r"(?:show me|list|what are)\s+(?:the\s+)?visible controls\s+(?:in|on)\s+"
+    r'(?:"(?P<quoted>[^"\r\n]{1,128})"|(?P<unquoted>[\w][\w &+_()-]{0,127}?))[.!?]?',
+    re.IGNORECASE,
+)
+
+
+def _window_request(said: str) -> dict | None:
+    text = said.strip()
+    if text.startswith("{"):
+        try:
+            document = read_json_literal(text)
+        except (ValueError, RecursionError):
+            return None
+        return document if isinstance(document, dict) and document.get("schema") == "aura.window_grounding.v1" else None
+    if (match := _WINDOW_CONTROLS.fullmatch(text)) is None:
+        return None
+    application = match["quoted"] or match["unquoted"]
+    if match["quoted"] is None and re.search(r"\b(?:and|or|then)\b", application, re.IGNORECASE):
+        return None
+    return {"schema": "aura.window_grounding.v1", "application": application}
+
 
 async def run_window_grounding(said: str) -> JSONResponse | None:
     """Read one nominated foreground surface under owner and screen policy."""
-    if len(said) > 4096 or not said.lstrip().startswith("{") or not _active_owner(said):
-        return None
-    try:
-        document = read_json_literal(said.strip())
-    except (ValueError, RecursionError):
-        return None
-    if not isinstance(document, dict) or document.get("schema") != "aura.window_grounding.v1":
+    if not _active_owner(said) or (document := _window_request(said)) is None:
         return None
     turn, scope, custody = current_turn(), current_shared_past_scope(), current_turn_evidence_custody()
     if turn is None or scope is None or custody is None:
         return None
 
     try:
-        request = WindowGroundingRequest.model_validate_json(said)
+        request = WindowGroundingRequest.model_validate_json(json.dumps(document))
     except ValueError:
         result = WindowGrounding("invalid_request", "The application, control selectors, or state bounds could not be bound.")
     else:
@@ -67,14 +88,36 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
                 text += f" An exact reading of {json.dumps(result.next_axis)} could narrow it down."
         else:
             text += " The reading falls outside the supplied state definitions."
+    if (discovery := result.discovery) is not None:
+        if discovery.controls:
+            lines = [
+                f"- {control.selector.name} ({control.selector.role})"
+                + (f" under {' / '.join(control.selector.under)}" if control.selector.under else "")
+                for control in discovery.controls
+            ]
+            text = "I found these visible, enabled controls in the nominated window."
+            text += "\n\n```text\n" + "\n".join(lines) + "\n```"
+        else:
+            text = "The window's accessibility reading gave me no uniquely identifiable visible, enabled controls."
+        if discovery.unresolved_controls:
+            text += f"\n\nI left {discovery.unresolved_controls} controls without a unique selector."
+        if discovery.omitted_controls:
+            text += f"\n\n{discovery.omitted_controls} more controls were outside this report's limit."
     turn.record_receipt("window_grounding", {
         "request_sha256": canonical_request_hash(document), "status": result.status,
         "capture": result.measurement.model_dump(mode="json") if result.measurement else None,
         "anchor": result.anchor, "candidates": result.candidates, "next_axis": result.next_axis,
+        **({"discovery": {
+            "capture_sha256": discovery.capture_sha256, "controls": len(discovery.controls),
+            "unresolved_controls": discovery.unresolved_controls, "omitted_controls": discovery.omitted_controls,
+        }} if discovery is not None else {}),
     }, once=True)
-    status = "window_grounded" if result.anchor is not None else "window_grounding_open"
+    if discovery is not None:
+        status = "window_controls_observed"
+    else:
+        status = "window_grounded" if result.anchor is not None else "window_grounding_open"
     from interface.routes import chat_preflight
 
     await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)
     record_response_path(status, model_generation=False)
-    return observed_capability_response(said, text, status=status, complete=result.anchor is not None)
+    return observed_capability_response(said, text, status=status, complete=result.anchor is not None or discovery is not None)

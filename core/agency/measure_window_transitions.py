@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import re
 import time
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from fractions import Fraction
@@ -70,21 +71,38 @@ class WindowMeasurement:
 
 
 class WindowGroundingRequest(BaseModel):
-    """A read of specified controls and the state predicates it should check."""
+    """Read a named window, optionally checking supplied state predicates."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     version: Literal["aura.window_grounding.v1"] = Field(alias="schema")
     application: _Label
-    features: dict[_Label, WindowMeasurement] = Field(min_length=1, max_length=16)
-    anchors: dict[_Label, MeasurementIntervals] = Field(min_length=1, max_length=128)
+    features: dict[_Label, WindowMeasurement] | None = Field(default=None, min_length=1, max_length=16)
+    anchors: dict[_Label, MeasurementIntervals] | None = Field(default=None, min_length=1, max_length=128)
 
     @model_validator(mode="after")
     def _validate_axes(self) -> WindowGroundingRequest:
-        for bounds in self.anchors.values():
-            if bounds.keys() - self.features.keys() or any(lo > hi for lo, hi in bounds.values()):
+        if (self.features is None) != (self.anchors is None):
+            raise ValueError("A state measurement needs both control selectors and state definitions.")
+        for bounds in (self.anchors or {}).values():
+            if bounds.keys() - (self.features or {}).keys() or any(lo > hi for lo, hi in bounds.values()):
                 raise ValueError("Each state needs declared measurement axes and ordered bounds.")
         return self
+
+
+@dataclass(frozen=True, slots=True)
+class ObservedWindowControl:
+    selector: WindowControlSelector
+    properties: tuple[str, ...]
+    kind: str
+
+
+@dataclass(frozen=True, slots=True)
+class WindowControls:
+    capture_sha256: str
+    controls: tuple[ObservedWindowControl, ...]
+    unresolved_controls: int
+    omitted_controls: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +113,7 @@ class WindowGrounding:
     anchor: str | None = None
     candidates: tuple[str, ...] = ()
     next_axis: str | None = None
+    discovery: WindowControls | None = None
 
 
 def _unique_control(
@@ -185,13 +204,63 @@ def measure_window(
     )
 
 
+def discover_window_controls(inventory: ElementInventory, *, window_scope: str) -> WindowControls | None:
+    """Find reusable selectors and measurable properties without testing an action."""
+    if not inventory.is_fresh() or not 0 < inventory.captured_at <= time.time() or not window_scope:
+        return None
+    elements = tuple(element for element in inventory.elements if element.source == "accessibility")
+    counts = Counter(
+        (element.role, element.name, element.before[-size:] if size else ())
+        for element in elements for size in range(min(8, len(element.before)) + 1)
+    )
+    controls = []
+    unresolved = 0
+    for element in elements:
+        if element.in_view is not True or not element.enabled or not element.interactable:
+            continue
+        if not all(text.strip() and len(text) <= 128 and text.isprintable() for text in (element.name, element.role)):
+            unresolved += 1
+            continue
+        for size in range(min(8, len(element.before)) + 1):
+            under = element.before[-size:] if size else ()
+            if counts[element.role, element.name, under] == 1 and all(
+                text.strip() and len(text) <= 128 and text.isprintable() for text in under
+            ):
+                break
+        else:
+            unresolved += 1
+            continue
+        properties = ["visible"]
+        if _screen_coordinate(element, "x") is not None:
+            properties.extend((*_POSITION_OFFSETS, "width", "height"))
+        if element.kind in {"slide", "toggle"} and _DECIMAL.fullmatch(element.value.strip()):
+            properties.append("value")
+        controls.append(ObservedWindowControl(
+            WindowControlSelector(role=element.role, name=element.name, under=under), tuple(properties),
+            element.kind if element.kind in {"press", "type", "choose", "toggle", "slide"} else "",
+        ))
+    selected = tuple(controls[:24])
+    digest = canonical_request_hash({
+        "surface": window_scope, "captured_at": inventory.captured_at,
+        "controls": [asdict(control) for control in selected],
+        "unresolved": unresolved, "omitted": len(controls) - len(selected),
+    })
+    return WindowControls(digest, selected, unresolved, len(controls) - len(selected))
+
+
 def read_window_grounding(request: WindowGroundingRequest) -> WindowGrounding:
     """Use the accessibility tree of the named foreground window under screen policy."""
     reading = read_foreground_inventory(request.application, within_s=0.75)
     if reading.inventory is None or reading.window_identity is None:
         return WindowGrounding(reading.status, reading.reason)
-    measurement = measure_window(reading.inventory, request.features, sequence=time.monotonic_ns(),
-                                 window_scope=canonical_request_hash(reading.window_identity))
+    window_scope = canonical_request_hash(reading.window_identity)
+    if request.features is None:
+        discovery = discover_window_controls(reading.inventory, window_scope=window_scope)
+        if discovery is None:
+            return WindowGrounding("inventory_unavailable", "The window did not supply a fresh control reading.")
+        return WindowGrounding("controls_observed", discovery=discovery)
+    assert request.anchors is not None
+    measurement = measure_window(reading.inventory, request.features, sequence=time.monotonic_ns(), window_scope=window_scope)
     if measurement is None:
         return WindowGrounding("no_measurement", "I could not uniquely measure the requested controls.")
     anchor, candidates = match_measured_anchors(request.anchors, measurement.measurements)

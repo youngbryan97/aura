@@ -8054,7 +8054,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                     _semantic_user_message, reply_to=body.binding_reply_to,
                     delivery_session=_chat_delivery._chat_turn_session_key(request, body),
                 )
-            if not body.attachments and _semantic_user_message.lstrip().startswith("{"):
+            if not body.attachments:
                 from interface.routes.chat_window_grounding import run_window_grounding
 
                 if (grounded_window := await run_window_grounding(_semantic_user_message)) is not None:

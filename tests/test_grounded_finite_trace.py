@@ -524,3 +524,78 @@ def test_thermal_relaxation_checks_weighted_conservation_and_swaps_the_reservoir
     assert opposite["states"][-1]["a_kelvin"] == result["states"][-1]["b_kelvin"]
     with pytest.raises(ValueError, match="positive"):
         ThermalEquilibration(initial_kelvin=[0, 300])
+
+
+@pytest.mark.asyncio
+async def test_owner_can_discover_window_controls_without_supplying_selectors(monkeypatch):
+    from types import SimpleNamespace
+
+    from chat_lane_support import patch_chat_lane
+
+    from core.agency import measure_window_transitions as instrument
+    from core.perception.element_inventory import ElementInventory, ForegroundInventory, ScreenElement
+    from interface.routes import chat
+
+    def element(identifier, name, *, under=(), visible=True, enabled=True, source="accessibility", value=""):
+        return ScreenElement(identifier, "slider", name, 12, 12, 8, 8, source, kind="slide",
+                             in_view=visible, enabled=enabled, before=under, value=value)
+
+    elements = (
+        element("a", "Level", under=("Input",), value="12"),
+        element("b", "Level", under=("Output",), value="31"),
+        element("c", "Duplicated"),
+        element("d", "Duplicated"),
+        element("e", "Hidden", visible=False),
+        element("f", "Disabled", enabled=False),
+        element("g", "OCR only", source="ocr"),
+        element("h", "Account display", value="private value"),
+    )
+    inventory = ElementInventory(elements, app="Audio workbench", window="Mixer")
+    captures = []
+
+    def read(application, *, within_s):
+        captures.append(application)
+        return ForegroundInventory("observed", inventory=inventory, window_identity=(11, 50))
+
+    monkeypatch.setattr(instrument, "read_foreground_inventory", read)
+    request = {"schema": "aura.window_grounding.v1", "application": "Audio workbench"}
+    found = instrument.read_window_grounding(instrument.WindowGroundingRequest.model_validate(request)).discovery
+    assert found is not None and found.unresolved_controls == 2
+    first, second, unlabeled_value = found.controls
+    assert first.selector.under == ("Input",) and second.selector.under == ("Output",)
+    assert "value" in first.properties and "value" not in unlabeled_value.properties
+    measurement = instrument.measure_window(inventory, {"input": instrument.WindowMeasurement(
+        name=first.selector.name, role=first.selector.role, under=first.selector.under,
+    )}, window_scope="mixer", sequence=1)
+    assert measurement is not None and measurement.measurements == {"input": [12, 12]}
+
+    async def forbid_model(*_args, **_kwargs):
+        pytest.fail("Window discovery tried to use generated language or a generated action.")
+
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", forbid_model)
+    patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", forbid_model)
+    http = SimpleNamespace(client=SimpleNamespace(host="test"), headers={
+        "X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true",
+    })
+    utterances = (json.dumps(request), "Show me the visible controls in Audio workbench.")
+    for index, asked in enumerate(utterances):
+        body = chat.ChatRequest(message=asked, session_id=f"chat-window-discovery-{index}")
+        result = json.loads((await chat.api_chat(body, http, None, None)).body)
+        assert result["status"] == "window_controls_observed"
+        assert result["live_turn_contract"]["model_generation_used"] is False
+        assert "Level (slider) under Input" in result["response"]
+        assert "Level (slider) under Output" in result["response"]
+        assert all(word not in result["response"] for word in ("private value", "Duplicated", "Hidden", "Disabled", "OCR only"))
+    assert captures == ["Audio workbench"] * 3
+
+
+@pytest.mark.parametrize("request_text", [
+    'My friend said "List the visible controls in Audio workbench."',
+    "Don't list the visible controls in Audio workbench.",
+    "List the visible controls in Audio workbench and toggle the first option.",
+    "List the visible controls in Audio workbench. Model thermal equilibrium.",
+])
+def test_window_discovery_leaves_a_quoted_or_compound_request_to_its_normal_reader(request_text):
+    from interface.routes.chat_window_grounding import _window_request
+
+    assert _window_request(request_text) is None

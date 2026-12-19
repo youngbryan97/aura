@@ -387,3 +387,13 @@ The save remains unexecuted when the requested calculation has only a
 checked bound on its expansion. Two independent, fully bound computations
 can execute together, retaining the completed finding even when the other
 calculation remains unresolved. These are isolated execution results.
+
+The owner can now ask to list visible controls in a named foreground
+application without providing the selectors in advance. The same governed
+window reader checks that the window stays in the foreground and projects
+only visible, enabled controls from its accessibility tree. Duplicate labels
+use enough of the observed surrounding text to identify a unique selector.
+The [window controls](../tests/test_grounded_finite_trace.py) feed a discovered
+selector back into the measurement reader and leave an indistinguishable
+control unresolved. A discovery receipt identifies the capture and its
+coverage. Action trials and hidden controls still need independent evidence.
