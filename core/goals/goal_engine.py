@@ -1877,13 +1877,18 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
         try:
             loop = ServiceContainer.get("intention_loop", default=None)
             active = list(getattr(loop, "_active_intentions", {}).values()) if loop is not None else []
-            completed = list(getattr(loop, "_completed_intentions", []))[:10] if loop is not None else []
+            completed = list(getattr(loop, "_completed_intentions", []))[-10:] if loop is not None else []
         except (ImportError, AttributeError, RuntimeError):
             active = []
             completed = []
         for intention in list(active) + list(completed):
+            raw_status = getattr(intention, "status", "")
+            if raw_status == "deferred":
+                # A deferred tool attempt landed and closed its intention.
+                # It belongs in the attempt history. A retry needs its own goal.
+                continue
             status = self._coerce_status(
-                getattr(getattr(intention, "status", None), "value", getattr(intention, "status", "")),
+                getattr(raw_status, "value", raw_status),
                 default=GoalStatus.QUEUED.value,
             )
             items.append(

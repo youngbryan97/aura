@@ -1257,14 +1257,16 @@ def _probe_deferred_action() -> Availability:
             blocker="the intention store does not exist",
             evidence={"store": str(store)},
         )
-    rows = 0
     try:
         import sqlite3
 
         from core.runtime.sqlite_support import connecting
 
         with connecting(sqlite3.connect(f"file:{store}?mode=ro", uri=True)) as con:
-            rows = int(con.execute("SELECT COUNT(*) FROM intentions").fetchone()[0])
+            rows, open_rows = con.execute(
+                "SELECT COUNT(*), COUNT(CASE WHEN status IN ('intended', 'in_progress') THEN 1 END) "
+                "FROM intentions"
+            ).fetchone()
     except _PROBE_ERRORS + (Exception,):
         return Availability(
             name="deferred_action",
@@ -1279,10 +1281,9 @@ def _probe_deferred_action() -> Availability:
         present=True,
         usable_now=True,
         summary=(
-            "I can hold an intention past this turn — they go to a durable "
-            f"store on disk, which currently holds {rows}."
+            f"My intention store holds {rows} records, including {open_rows} open."
         ),
-        evidence={"intentions": rows},
+        evidence={"intentions": rows, "open_intentions": open_rows},
     )
 
 

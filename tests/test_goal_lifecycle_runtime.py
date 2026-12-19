@@ -8,6 +8,34 @@ from core.runtime.errors import get_degradation_tracker
 from core.state.aura_state import AuraState
 
 
+def test_deferred_attempts_survive_reopen_without_counting_as_open_work(tmp_path, monkeypatch):
+    from core.agency.intention_loop import IntentionLoop, IntentionStatus
+    from core.self.capability_ledger import _probe_deferred_action
+
+    directory = tmp_path / "memory"
+    directory.mkdir()
+    path = str(directory / "intention_loop.db")
+    monkeypatch.setattr("core.config.config", SimpleNamespace(paths=SimpleNamespace(data_dir=tmp_path)))
+    loop = IntentionLoop(db_path=path)
+    try:
+        deferred = loop.intend("Review the compliance report", "maintenance", "Review checked")
+        loop.revise(deferred, success=False, status=IntentionStatus.DEFERRED)
+        ongoing = loop.intend("Check the part inventory", "maintenance")
+    finally:
+        loop.close()
+
+    reopened = IntentionLoop(db_path=path)
+    try:
+        assert reopened.get_intention(deferred).status == IntentionStatus.DEFERRED
+        monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: reopened if name == "intention_loop" else default)
+        engine = GoalEngine(db_path=str(tmp_path / "goals.db"))
+        active = engine.get_active_goals(limit=10, include_external=True, fresh=True)
+        assert {item["intention_id"] for item in active} == {ongoing}
+        assert _probe_deferred_action().evidence == {"intentions": 2, "open_intentions": 1}
+    finally:
+        reopened.close()
+
+
 @pytest.mark.asyncio
 async def test_goal_engine_persists_short_and_long_horizon_lifecycle(tmp_path):
     engine = GoalEngine(db_path=str(tmp_path / "goal_lifecycle.db"))

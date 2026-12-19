@@ -291,7 +291,7 @@ class IntentionLoop:
 
             # Also load recent completed for history
             cur = self._conn.execute(
-                "SELECT * FROM intentions WHERE status IN ('completed', 'failed', 'abandoned') "
+                "SELECT * FROM intentions WHERE status IN ('completed', 'deferred', 'failed', 'abandoned') "
                 "ORDER BY completed_at DESC LIMIT ?",
                 (self.COMPLETED_HISTORY,),
             )
