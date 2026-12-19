@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -71,6 +73,47 @@ def test_conformance_runs_static_proofs(monkeypatch, tmp_path):
     assert result["live_runtime_verified"] is False
     assert "report" in result and "results" in result["report"]
     assert result["ok"], f"static conformance proofs should pass: {result['report']}"
+
+
+def test_verify_memory_collects_recovery_material_privately(monkeypatch, tmp_path):
+    import getpass
+
+    from core.memory.black_hole_vault import BlackHoleVault
+
+    verify = AsyncMock(return_value={"state": "verified"})
+    secret_reader = Mock(side_effect=["test-recovery-phrase", "test-hint-answer"])
+    monkeypatch.setattr(BlackHoleVault, "verify_snapshot", verify)
+    monkeypatch.setattr(getpass, "getpass", secret_reader)
+    monkeypatch.setattr(operator_cli.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    args = ["verify-memory", "--prompt-for-vault-recovery"]
+
+    assert operator_cli.run_command(args)["error"] == "vault_snapshot_dir_required"
+    assert secret_reader.call_count == 0
+
+    result = operator_cli.run_command([*args, "--vault-snapshot-dir", str(tmp_path)])
+    assert result == {"command": "verify-memory", "ok": True, "vault_snapshot": {"state": "verified"}}
+    verify.assert_awaited_once_with(
+        tmp_path.resolve(), recovery_phrase="test-recovery-phrase", hint_answer="test-hint-answer",
+    )
+
+
+def test_verify_memory_requires_a_private_terminal(monkeypatch, tmp_path):
+    import getpass
+
+    from core.memory.black_hole_vault import BlackHoleVault
+
+    verify = AsyncMock()
+    secret_reader = Mock(side_effect=getpass.GetPassWarning)
+    monkeypatch.setattr(BlackHoleVault, "verify_snapshot", verify)
+    monkeypatch.setattr(getpass, "getpass", secret_reader)
+    args = ["verify-memory", "--vault-snapshot-dir", str(tmp_path), "--prompt-for-vault-recovery"]
+
+    monkeypatch.setattr(operator_cli.sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    assert operator_cli.run_command(args)["error"] == "local_terminal_required"
+    secret_reader.assert_not_called()
+    monkeypatch.setattr(operator_cli.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    assert operator_cli.run_command(args)["error"] == "private_recovery_input_unavailable"
+    verify.assert_not_awaited()
 
 
 # ── chaos ────────────────────────────────────────────────────────────────────

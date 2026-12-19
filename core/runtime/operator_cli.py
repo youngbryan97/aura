@@ -210,10 +210,28 @@ def cmd_verify_state(args: argparse.Namespace) -> Dict[str, Any]:
 
 @register("verify-memory")
 def cmd_verify_memory(args: argparse.Namespace) -> Dict[str, Any]:
-    if directory := getattr(args, "vault_snapshot_dir", None):
+    directory = getattr(args, "vault_snapshot_dir", None)
+    prompt_for_recovery = getattr(args, "prompt_for_vault_recovery", False)
+    if prompt_for_recovery and not directory:
+        return {"command": "verify-memory", "ok": False, "error": "vault_snapshot_dir_required"}
+    if directory:
         from core.memory.black_hole_vault import BlackHoleVault
 
-        result = asyncio.run(BlackHoleVault.verify_snapshot(Path(directory).expanduser().resolve()))
+        inputs = {}
+        if prompt_for_recovery:
+            import getpass
+            import warnings
+
+            if not sys.stdin.isatty():
+                return {"command": "verify-memory", "ok": False, "error": "local_terminal_required"}
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error", getpass.GetPassWarning)
+                    inputs["recovery_phrase"] = getpass.getpass("Vault recovery phrase, or Enter to skip: ").strip()
+                    inputs["hint_answer"] = getpass.getpass("Vault hint answer, or Enter to skip: ")
+            except (getpass.GetPassWarning, OSError, EOFError, KeyboardInterrupt):
+                return {"command": "verify-memory", "ok": False, "error": "private_recovery_input_unavailable"}
+        result = asyncio.run(BlackHoleVault.verify_snapshot(Path(directory).expanduser().resolve(), **inputs))
         return {"command": "verify-memory", "ok": result["state"] == "verified", "vault_snapshot": result}
     from core.runtime.receipts import get_receipt_store
 
@@ -308,6 +326,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("verify-state")
     p_verify_memory = sub.add_parser("verify-memory")
     p_verify_memory.add_argument("--vault-snapshot-dir", help="Authenticate the saved vault in this directory without restoring it.")
+    p_verify_memory.add_argument("--prompt-for-vault-recovery", action="store_true",
+                                 help="Read recovery material privately from a local terminal for the snapshot check.")
     sub.add_parser("control-plane")
     p_rebuild = sub.add_parser("rebuild-index")
     p_rebuild.add_argument("--source", required=False, default=None)

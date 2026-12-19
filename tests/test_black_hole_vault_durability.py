@@ -438,12 +438,19 @@ async def test_vault_snapshot_inspection_returns_only_authentication_status(monk
             assert base_dir == str(tmp_path)
             assert read_only is True
 
-        async def initialize(self, *, allow_provision, admit_key, verify_only):
+        async def initialize(
+            self, *, allow_provision, admit_key, verify_only, recovery_phrase="", hint_answer="",
+        ):
             assert verify_only and not allow_provision
+            if recovery_phrase or hint_answer:
+                assert (recovery_phrase, hint_answer) == ("test-recovery-phrase", "test-hint-answer")
             return await admit_key(key)
 
     monkeypatch.setattr(black_hole_vault, "HorcruxManager", KeyProvider)
     assert await black_hole_vault.BlackHoleVault.verify_snapshot(directory) == {"state": "verified"}
+    assert await black_hole_vault.BlackHoleVault.verify_snapshot(
+        directory, recovery_phrase="test-recovery-phrase", hint_answer="test-hint-answer",
+    ) == {"state": "verified"}
     assert artifact.read_text() == content
 
 

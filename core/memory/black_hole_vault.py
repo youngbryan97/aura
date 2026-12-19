@@ -176,7 +176,9 @@ class BlackHoleVault(_LetsMemoriesGo):
         # Keychain reader on the application loop.
         return False
 
-    async def _open_vault(self, *, verify_only: bool = False) -> bool:
+    async def _open_vault(
+        self, *, verify_only: bool = False, recovery_phrase: str = "", hint_answer: str = "",
+    ) -> bool:
         self._initialized = False
         self._init_error = None
         path = Path(self.memories_file)
@@ -232,6 +234,8 @@ class BlackHoleVault(_LetsMemoriesGo):
         initialized = await self.horcrux.initialize(
             allow_provision=encrypted is None, admit_key=check_key if encrypted is not None else None,
             **({"verify_only": True} if verify_only else {}),
+            **({"recovery_phrase": recovery_phrase} if recovery_phrase else {}),
+            **({"hint_answer": hint_answer} if hint_answer else {}),
         )
         if not initialized or (encrypted is not None and admitted is None):
             self._init_error = self._init_error or ("existing_payload_unverified" if initialized else "key_unavailable")
@@ -250,7 +254,9 @@ class BlackHoleVault(_LetsMemoriesGo):
         return True
 
     @classmethod
-    async def verify_snapshot(cls, directory: Path) -> dict[str, str]:
+    async def verify_snapshot(
+        cls, directory: Path, *, recovery_phrase: str = "", hint_answer: str = "",
+    ) -> dict[str, str]:
         """Authenticate a saved vault using normal key custody and return only a disposition."""
         if not (directory / "event_horizon.json").is_file():
             return {"state": "unavailable", "failure": "snapshot_missing"}
@@ -259,7 +265,7 @@ class BlackHoleVault(_LetsMemoriesGo):
         except FileNotFoundError:
             return {"state": "unavailable", "failure": "key_unavailable"}
         try:
-            if await vault._open_vault(verify_only=True):
+            if await vault._open_vault(verify_only=True, recovery_phrase=recovery_phrase, hint_answer=hint_answer):
                 return {"state": "verified"}
         except _VAULT_LOAD_ERRORS:
             return {"state": "unavailable", "failure": vault._init_error or "initialization_failed"}

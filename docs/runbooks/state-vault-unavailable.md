@@ -59,6 +59,14 @@ command against the `vault` subdirectory.
 aura verify-memory --vault-snapshot-dir /path/to/scratch/vault
 ```
 
+If the default key custody cannot authenticate the snapshot, an operator
+with the original recovery phrase or hint answer can test that material
+using hidden input in a local terminal.
+
+```sh
+aura verify-memory --vault-snapshot-dir /path/to/scratch/vault --prompt-for-vault-recovery
+```
+
 The verification reports whether the configured key custody authenticated
 the collection and whether its records decoded. The verifier leaves the
 snapshot, key stores and installed vault intact. A verified snapshot still
