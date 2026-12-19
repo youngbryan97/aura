@@ -261,3 +261,32 @@ def test_the_compiler_says_which_tasks_are_still_waiting_for_repetition():
     seqs: list[int] = []
     compiler.observe(graph, "rare", _run(graph, theme="dark", task_seq=seqs))
     assert compiler.report()["awaiting_repetition"] == ["rare"]
+
+
+def test_replayed_terminal_and_failed_outcome_do_not_count_as_new_experiences():
+    graph = reset_event_graph_for_test()
+    compiler = TraceCompiler(reset_procedure_registry_for_test())
+    seqs = []
+    terminal = _run(graph, theme="dark", task_seq=seqs)
+    first = compiler.observe(graph, "save", terminal)
+    for _ in range(5):
+        assert compiler.observe(graph, "save", terminal) is first
+    failed = _run(graph, theme="light", task_seq=seqs)
+    assert compiler.observe(graph, "save", failed, outcome_value=0) is None
+    result = compiler.compile("save")
+    assert result.occurrences == 1 and result.compiled is None
+
+
+def test_concurrent_compilation_retains_one_procedure_for_the_observed_runs():
+    from concurrent.futures import ThreadPoolExecutor
+
+    graph = reset_event_graph_for_test()
+    compiler = TraceCompiler(reset_procedure_registry_for_test())
+    seqs = []
+    for theme in ("light", "dark", "light"):
+        compiler.observe(graph, "save", _run(graph, theme=theme, task_seq=seqs))
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        results = list(workers.map(compiler.compile, ["save"] * 8))
+    assert all(result.occurrences == 3 for result in results)
+    assert len({result.compiled.procedure_id for result in results}) == 1
+    assert sum(result.reason == "already compiled" for result in results) == 7

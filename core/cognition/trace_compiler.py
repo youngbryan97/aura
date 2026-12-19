@@ -34,7 +34,7 @@ saving will always find that it saved something.
 
 from __future__ import annotations
 
-import threading
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -117,6 +117,10 @@ class TraceCompiler:
         self, graph: EventGraph, task: str, terminal_event: int, *, outcome_value: float = 1.0
     ) -> Trace | None:
         """Record one successful run of a task from the event graph."""
+        if not math.isfinite(outcome_value) or outcome_value <= 0:
+            with self._lock:
+                self._refusals.append({"task": task, "reason": "no successful outcome"})
+            return None
         captured = graph.complete_trace(terminal_event)
         if captured is None:
             with self._lock:
@@ -132,13 +136,22 @@ class TraceCompiler:
             outcome_value=outcome_value,
         )
         with self._lock:
-            self._traces.setdefault(task, []).append(trace)
+            retained = self._traces.setdefault(task, [])
+            # Sequence numbers are local to a graph. The captured terminal
+            # event is the same immutable object on every read of this run.
+            for previous in retained:
+                if previous.events[0] is events[0]:
+                    return previous
+            retained.append(trace)
         return trace
 
     def compile(self, task: str) -> CompilationResult:
         """Generalise over the recorded runs and emit a procedure, or say why not."""
         with self._lock:
-            traces = list(self._traces.get(task, ()))
+            return self._compile_locked(task)
+
+    def _compile_locked(self, task: str) -> CompilationResult:
+        traces = list(self._traces.get(task, ()))
         if len(traces) < self._min:
             return CompilationResult(
                 task, None, len(traces), (), (),
@@ -216,8 +229,7 @@ class TraceCompiler:
                 provisional_conditions=varied,
             ),
         )
-        with self._lock:
-            self._compiled[task] = procedure.procedure_id
+        self._compiled[task] = procedure.procedure_id
         return CompilationResult(
             task, procedure, len(traces), tuple(sorted(shared)), unvaried,
             reason=(
