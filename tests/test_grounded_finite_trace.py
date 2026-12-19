@@ -390,3 +390,60 @@ def test_foreground_grounding_transfers_with_the_controls_across_display_origins
     )
     assert absolute is not None and absolute.measurements == {"horizontal": [-409, -409]}
     assert absolute.epoch != result.measurement.epoch
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reference_visible", [True, False])
+async def test_chat_reports_relative_window_grounding_from_the_owned_capture(monkeypatch, reference_visible):
+    from types import SimpleNamespace
+
+    from chat_lane_support import patch_chat_lane
+
+    from core.agency import measure_window_transitions as instrument
+    from core.perception.element_inventory import (
+        ElementInventory,
+        ForegroundInventory,
+        ScreenElement,
+    )
+    from interface.routes import chat
+
+    marker = ScreenElement("position", "slider", "Marker", -45.0, 28, 10, 10, "accessibility", in_view=True)
+    zero = ScreenElement("zero", "slider", "Origin", -61.0, 28, 10, 10, "accessibility", in_view=reference_visible)
+    inventory = ElementInventory((marker, zero), app="Track editor", window="Position")
+    captures = []
+
+    def read(application, *, within_s):
+        captures.append(application)
+        return ForegroundInventory("observed", inventory=inventory, window_identity=(11, 50))
+
+    monkeypatch.setattr(instrument, "read_foreground_inventory", read)
+
+    async def unexpected_generation(*_args, **_kwargs):
+        pytest.fail("A scoped measurement must not depend on generated words.")
+
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", unexpected_generation)
+    patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", unexpected_generation)
+    request = SimpleNamespace(client=SimpleNamespace(host="test"), headers={
+        "X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true",
+    })
+    document = {
+        "schema": "aura.window_grounding.v1",
+        "application": "Track editor",
+        "features": {"offset": {
+            "role": "slider", "name": "Marker", "property": "x",
+            "relative_to": {"role": "slider", "name": "Origin"},
+        }},
+        "anchors": {"aligned": {"offset": [16, 16]}, "elsewhere": {"offset": [17, 19]}},
+    }
+    body = chat.ChatRequest(message=json.dumps(document), session_id="chat-window-relative")
+    reply = await chat.api_chat(body, request, None, None)
+    payload = json.loads(reply.body)
+    if reference_visible:
+        assert payload["status"] == "window_grounded", payload
+        assert '"offset" = 16' in payload["response"]
+        assert '"aligned"' in payload["response"]
+    else:
+        assert payload["status"] == "window_grounding_open", payload
+        assert '"aligned"' not in payload["response"]
+    assert payload["live_turn_contract"]["model_generation_used"] is False
+    assert captures == ["Track editor"]
