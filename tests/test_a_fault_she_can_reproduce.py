@@ -159,6 +159,26 @@ def test_the_fault_runner_distinguishes_setup_failure_from_a_test_that_runs(tmp_
     assert not observed.failed and observed.observed
 
 
+def test_slowly_progressing_fault_witness_has_a_wall_deadline(tmp_path, monkeypatch):
+    import time
+    from itertools import count
+
+    from core.runtime import subprocess_gateway
+
+    test = tmp_path / "test_slow_witness.py"
+    test.write_text("import time\ndef test_wedge():\n    while True:\n        time.sleep(0.01)\n", encoding="utf-8")
+    monkeypatch.setattr(faults, "_RUN_SECONDS", 1.0)
+    # CPU measurements keep increasing below the CPU budget, even if the
+    # host's process meter is unavailable in this test environment.
+    progress = count(step=0.001)
+    monkeypatch.setattr(subprocess_gateway, "_child_cpu_seconds", lambda _pid: next(progress))
+    start = time.monotonic()
+    run = faults._run_the_test(test.name, tmp_path)
+    assert time.monotonic() - start < 10.0
+    assert not run.observed and not run.failed and not run.witness
+    assert "wall-time budget exhausted" in run.output
+
+
 @pytest.mark.parametrize("replacement", ["cause.sqlite_errorcode = 20", "cause = ValueError('different cause')"])
 def test_same_outer_exception_at_the_same_function_needs_the_same_cause(planted, tmp_path, replacement):
     kept = the_call_that_failed(_raised(planted.save_record))

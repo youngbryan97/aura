@@ -839,6 +839,11 @@ def _run_the_test(test: str, workspace: Path) -> _FaultTestRun:
             "nice", "-n", "10", sys.executable, str(witness_program),
             "-q", "-p", "no:cacheprovider", "--tb=short", test,
         ]
+        deadline = time.monotonic() + _RUN_SECONDS
+
+        def trial_deadline(_pid: int) -> str:
+            return "fault witness wall-time budget exhausted" if time.monotonic() >= deadline else ""
+
         try:
             with local_internal_governed_scope(
                 "faults_she_can_reproduce.run", domain="tool_execution", receipt_prefix="her-fault-run",
@@ -847,6 +852,7 @@ def _run_the_test(test: str, workspace: Path) -> _FaultTestRun:
                 done = get_subprocess_gateway().run(
                     argv, cwd=workspace, env=env, timeout=_RUN_SECONDS, capture_output=True,
                     source="faults_she_can_reproduce.run", accelerator_capability="none",
+                    stop_when=trial_deadline, stdin_devnull=True,
                 )
         except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
             record_degradation("faults_she_can_reproduce", exc, severity="warning",
