@@ -1904,15 +1904,13 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
 
             if self.semantic:
                 try:
-                    if hasattr(self.semantic, "remember"):
-                        if inspect.iscoroutinefunction(self.semantic.remember):
-                            await self.semantic.remember(text, payload)
-                        else:
-                            await asyncio.to_thread(self.semantic.remember, text, payload)
-                        return {"ok": True, "reason": "stored_via_semantic.remember"}
-                    if hasattr(self.semantic, "add_memory"):
-                        await asyncio.to_thread(self.semantic.add_memory, text, payload)
-                        return {"ok": True, "reason": "stored_via_semantic.add_memory"}
+                    for method_name in ("remember", "add_memory"):
+                        method = getattr(self.semantic, method_name, None)
+                        if callable(method):
+                            result = await self._call_maybe_async(method, text, payload)
+                            stored = result is None or bool(result)
+                            reason = f"stored_via_semantic.{method_name}" if stored else "semantic_backend_returned_false"
+                            return {"ok": stored, "reason": reason}
                 except (RuntimeError, AttributeError, TypeError) as e:
                     record_degradation('memory_facade', e)
                     logger.error("MemoryFacade.add_memory via semantic failed: %s", e)

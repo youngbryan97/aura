@@ -903,6 +903,31 @@ async def test_memory_facade_add_memory_treats_none_returning_vector_backend_as_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "outcome"), [("remember", False), ("add_memory", False), ("remember", None)])
+async def test_semantic_memory_acknowledges_the_backend_disposition(monkeypatch, method, outcome):
+    monkeypatch.setenv("AURA_STRICT_RUNTIME", "0")
+    monkeypatch.setenv("AURA_MEMORY_WRITES_UNGOVERNED", "1")
+    facade = MemoryFacade()
+    writer = AsyncCallFixture(return_value=outcome)
+    facade._semantic = SimpleNamespace(**{method: writer})
+    monkeypatch.setattr(
+        "core.constitution.get_constitutional_core",
+        lambda *_args, **_kwargs: SimpleNamespace(approve_memory_write=AsyncCallFixture(return_value=(True, "ok"))),
+    )
+
+    ok = await facade.add_memory(
+        "Keep the measured spool length in the workshop record.",
+        metadata={"origin": "user", "explicit_memory_request": True},
+    )
+
+    assert len(writer.calls) == 1
+    assert ok is (outcome is None)
+    assert facade.last_add_memory_status()["reason"] == (
+        f"stored_via_semantic.{method}" if outcome is None else "semantic_backend_returned_false"
+    )
+
+
+@pytest.mark.asyncio
 async def test_memory_facade_add_memory_degrades_open_for_legacy_non_user_writes(monkeypatch):
     monkeypatch.setenv("AURA_STRICT_RUNTIME", "0")
     # These exercise the direct episodic and semantic writes, which is
