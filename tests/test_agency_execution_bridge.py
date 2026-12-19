@@ -119,9 +119,11 @@ async def test_expression_keeps_its_exact_words_and_settles_the_delivery(approve
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change,cancel_before_start", [(False, False), (True, False), (False, True)])
+@pytest.mark.parametrize("change,cancel_before_start,promise", [
+    (False, False, False), (True, False, False), (False, True, False), (False, False, True),
+])
 async def test_selected_expression_is_worded_once_and_stays_with_the_chosen_exchange(
-    approve_agency, monkeypatch, change, cancel_before_start,
+    approve_agency, monkeypatch, change, cancel_before_start, promise,
 ):
     import json
     import time
@@ -145,6 +147,8 @@ async def test_selected_expression_is_worded_once_and_stays_with_the_chosen_exch
         composed.append(json.loads(reading))
         if change:
             monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", replace(desk, exchange_id="second"))
+        if promise:
+            return "I'll run the navigation tests now."
         return "The navigation failure is still on my mind."
 
     monkeypatch.setattr("core.brain.her_unprompted_turn.her_turn_at_the_desk", word)
@@ -162,8 +166,9 @@ async def test_selected_expression_is_worded_once_and_stays_with_the_chosen_exch
     await harness.scheduled[-1][1]
     assert composed == [{"purpose": "emotional_expression", **proposal["expression_reading"]}]
     assert harness._agency_core._expression_task.done()
-    assert harness._agency_core.settle_expression.calls == [((proposal, None if change else receipt), {})]
-    assert bool(harness.emit_spontaneous_message.calls) is not change
+    withheld = change or promise
+    assert harness._agency_core.settle_expression.calls == [((proposal, None if withheld else receipt), {})]
+    assert bool(harness.emit_spontaneous_message.calls) is not withheld
 
 
 @pytest.mark.asyncio

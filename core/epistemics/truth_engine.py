@@ -201,13 +201,12 @@ class TruthEngine:
         return [c for c in self.claims.values() if c.is_stale]
 
     def verify_action_outcome(self, objective: str, result: Dict[str, Any]) -> Dict[str, Any]:
-        """Verify an action outcome against the truth store."""
-        ok = result.get("ok", False)
+        """Record the executor's disposition pending an independent outcome check."""
         return {
-            "verified": ok,
-            "method": "outcome_check",
+            "verified": False,
+            "method": "executor_report",
             "objective": objective[:80],
-            "result_ok": ok,
+            "result_ok": result.get("ok") is True,
         }
 
     async def update_for_objective(self, objective: str) -> Dict[str, Any]:

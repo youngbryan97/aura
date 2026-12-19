@@ -209,8 +209,9 @@ async def test_end_to_end_kernel_mission(monkeypatch):
         )
 
         assert result["ok"] is True
-        assert result["verified"] is True
-        assert len(kernel.get_recent_traces(1)) > 0
+        assert result["verified"] is False
+        verification = kernel.get_recent_traces(1)[-1].verification
+        assert verification is not None and verification["method"] == "executor_report"
 
         # Verify the patch is actually written to our temporary file!
         content = weakness_file.read_text(encoding="utf-8")

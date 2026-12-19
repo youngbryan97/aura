@@ -88,6 +88,11 @@ DECIDES = (CHOOSES, SCORES, FILLS)
 #: Asks a person has looked at, by file and function, that decide nothing though something of the answer is read. Each
 #: says why, and names the test that holds it. One that is no longer found fails the check.
 REVIEWED: dict[str, tuple[str, str]] = {
+    "core/orchestrator/mixins/autonomy.py:AutonomyMixin._express_agency_reading": (
+        "Agency selects the observation and exchange before generation. The wording can only reach the expression "
+        "gate. Native checks can withhold it, and only the delivery disposition settles the selected reading.",
+        "tests/test_agency_execution_bridge.py",
+    ),
     "core/cognition/asking_her_sources.py:consulted": (
         "The model supplies candidate prose. The source comparison decides its evidence status.",
         "tests/test_her_model_is_asked_last_as_a_consultant.py",

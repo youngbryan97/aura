@@ -998,6 +998,7 @@ class AutonomyMixin:
         """Put the already selected reading into words under its original conversation."""
         from core.brain.her_unprompted_turn import her_turn_at_the_desk
         from core.conversation.sitting import bind_desk_conversation, current_desk_conversation
+        from core.conversation.unbacked_work_claims import unbacked_work_claims
         from core.runtime.foreground_guard import foreground_activity_reason
 
         decision = None
@@ -1008,6 +1009,8 @@ class AutonomyMixin:
                 reading = {"purpose": action["type"], **action["expression_reading"]}
                 message = await her_turn_at_the_desk("SELECTED EXPRESSION", json.dumps(reading, ensure_ascii=False), least_s=5.0)
                 if not message or current_desk_conversation() != conversation or foreground_activity_reason():
+                    return
+                if unbacked_work_claims(message):
                     return
                 decision = await self.emit_spontaneous_message(
                     message, origin=f"agency_core.{action['source']}", modality="chat",

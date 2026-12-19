@@ -19,6 +19,36 @@ No percentage is meaningful until that inventory is reconciled.
 - Platform limits can suspend execution; continuation does not bypass them.
 - Unknown research outcomes are not deadline commitments or guaranteed wins.
 
+## Original 13-item continuation docket
+
+This is the scope agreed in chat on December 9 local time. Keep the later
+additions in the linked ledgers and apply the execution contract to each item.
+
+1. Verify the signed app with the retained En Croissant game, Phi mesh sampling, desktop provenance, and conversation isolation.
+2. Deliver and retain chat across reloads, restarts, delayed writes, tool timeouts, and offline operation. Keep work contexts separate and attribute unsolicited remarks to their source and exchange.
+3. Finish F25 authority across faculties, including goals, scoring, argument binding, permissions, and verifying effects. Ground conversational expression in the same runtime evidence.
+4. Qualify unified semantic binding with unfamiliar schemas, typed clarifications, negation, linked effects, a sealed audit, and signed ingress checks.
+5. Ground self-knowledge in actual faculty state, permissions, observations, and capability combinations. Verify continuity and available controls.
+6. Fix runtime fault causes, taints, verifier and CAA degradation, service health, lock-held I/O, stalls, memory growth, and noisy diagnostics.
+7. Repair the memory and governance spine. Check persistence, principal isolation, vault readiness, evidence scope, desktop provenance, and process, file, and socket containment.
+8. Finish F23 specialist coordination and verify the live couplings between prediction error, affect, workspace activity, and recurrent state.
+9. Verify ordinary autonomous goal pursuit and a live mend. Extend resource discovery, experimentation, replanning, bounded learning, retention, and transfer.
+10. Extend Universal Floor reasoning, abstraction, proof reuse, and planning. Connect it to ordinary language, binding, making, play, and self-knowledge.
+11. Finish the environment and movement handoff. Verify partial observation, navigation, geometry, contact, and recovery across continuous worlds, grids, boards, and desktop apps.
+12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
+13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
+
+The [December 19 signed receipt](evidence/F25_SIGNED_COMPOSITION_REFRESH_2026-12-19.json)
+records checked native chat and a live mixed request that remained incomplete.
+Its vault state blocks certification. The [signed self-description replay](evidence/F25_SIGNED_OPERATIONAL_SELF_DESCRIPTION_2026-12-19.json)
+answered the original question about how Aura handles a request in 1.366 seconds
+from operational state with zero model generations. The known v15 binder suite
+replayed with 32 exact specified stages, 10 typed open stages, and zero wrong dispatches.
+The
+[embodiment](CONTINUOUS_COMPUTATIONAL_EMBODIMENT.md),
+[personal development](CONTINUOUS_PERSONAL_DEVELOPMENT.md), and
+[social cognition](CONTINUOUS_SOCIAL_COGNITION.md) ledgers retain the later work.
+
 ## Findings added on 2 December
 
 - Recurrent experiments. Separate Python-compiled prompts and program states from latent reasoning evidence.

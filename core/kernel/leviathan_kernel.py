@@ -316,12 +316,12 @@ class LeviathanKernel:
 
             # ── 7. VERIFY: Check action outcome ────────────────────────
             truth = self.get_subsystem("truth_engine")
-            verification = {"verified": True, "method": "default"}
+            verification = {"verified": False, "method": "unavailable"}
             if truth and hasattr(truth, "verify_action_outcome"):
                 try:
                     verification = truth.verify_action_outcome(objective, result)
                 except _KERNEL_RECOVERABLE_ERRORS as e:
-                    record_degradation("leviathan_kernel", e, action="continued spine without truth verification")
+                    record_degradation("leviathan_kernel", e, action="left the reported mission result unverified")
             trace.verification = verification
 
             # ── 8. COMMIT: Persist to memory civilization ──────────────
@@ -353,7 +353,7 @@ class LeviathanKernel:
                 "duration_s": trace.completed_at - trace.started_at,
                 "result": result,
                 "council_approved": True,
-                "verified": verification.get("verified", False),
+                "verified": verification.get("verified") is True,
             }
 
         except (AttributeError, LookupError, RuntimeError, TypeError, ValueError) as e:

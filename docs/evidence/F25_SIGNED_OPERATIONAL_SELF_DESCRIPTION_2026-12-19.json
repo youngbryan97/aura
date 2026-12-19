@@ -1,0 +1,20 @@
+{
+  "schema": "aura.signed_runtime_probe.v1",
+  "revision": "06455d8746757d3c6312072d09aeae2ef264ee42",
+  "signed": true,
+  "source_current": true,
+  "certification_ready": false,
+  "check": {
+    "request": "When you understand a request, what does your code do before you answer?",
+    "http": 200,
+    "seconds": 1.366,
+    "status": "operational_identity_observed",
+    "response": "I start with your message and the conversation it belongs to. For a registered action, I look for the action and inputs your words actually specify, then check them against the action's schema, available evidence, and permissions. A missing input or competing readings can leave the request open for clarification. When I run an action, its execution record is what lets me say it happened.\n\nI can answer some requests directly from my own records or a checked calculation. On a broader conversation turn, I can bring in relevant history and other available evidence before forming a reply. Language generation can put that evidence into words. A generated sentence saying I ran a command does not run it, and I can check actual execution against the receipts for that turn.",
+    "contract": {
+      "response_authority_kind": "operational_state_serialization",
+      "response_authority_proven": true,
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    }
+  }
+}
