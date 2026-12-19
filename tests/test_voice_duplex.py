@@ -1953,11 +1953,40 @@ def test_stale_overlap_verifier_cannot_restore_playback():
         session._speaking = track
         session._overlap_epoch = 2
 
-        await session._resume_after_backchannel(track, "mhm", 1)
+        await session._resume_after_overlap(track, "mhm", 1)
         assert not any(event.get("type") == "voice.duck" for event in events)
         await session.close()
 
     asyncio.run(exercise())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reading", ["mhm", "   ", TimeoutError("probe did not return")])
+async def test_overlap_resumption_only_counts_confirmed_acknowledgements(reading):
+    from unittest.mock import AsyncMock
+
+    send = AsyncMock()
+    mind = SimpleNamespace(publish=AsyncMock(), stop_activity_watch=AsyncMock())
+    probe = AsyncMock(side_effect=reading) if isinstance(reading, Exception) else AsyncMock(return_value=reading)
+    session = DuplexVoiceSession(
+        session_id="overlap-reading", send_json=send, send_binary=send, mind=mind,
+    )
+    session._asr.probe = probe
+    track = _SpeakingTrack(utterance_id=1, intended="first reply")
+    session._speaking = track
+    audio = np.ones(1024, dtype=np.float32)
+    session._unheard_burst = (0.0, audio)
+
+    await session._verify_backchannel(audio, track, session._overlap_epoch)
+
+    assert send.await_args.args == ({"type": "voice.duck", "gain": 1.0, "ramp_ms": 140},)
+    if reading == "mhm":
+        mind.publish.assert_awaited_once_with("user_backchannel", {"transcript_available": True})
+        assert session._unheard_burst is None
+    else:
+        mind.publish.assert_awaited_once_with("speech_overlap_unresolved", {"utterance_id": 1})
+        assert session._unheard_burst[1] is audio
+    await session.close()
 
 
 def test_playback_receipts_are_monotonic_and_bound_to_the_utterance():

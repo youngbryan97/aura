@@ -134,6 +134,11 @@ The runtime publishes a backchannel event after transport accepts the audio.
 A warm register can express attention without claiming agreement. The
 [duplex controls](../tests/test_voice_preview_is_playback.py) test delayed
 synthesis against changes to the current floor.
+When listening to overlap, restoration of playback volume alone leaves the
+meaning of the overlap unresolved. An audible acknowledgement needs a
+supporting transcript before the voice lane records it as such. A second
+burst can clarify the first within the same reply. Starting a new reply or
+interrupting the current reply clears that pending evidence.
 
 The [shared-activity controls](../tests/test_being_with_somebody_is_not_doing_a_task_for_them.py)
 distinguish a local screen capture from a jointly visible reference. A delayed

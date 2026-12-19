@@ -564,15 +564,16 @@ class DuplexVoiceSession:
 
         # Not an endpoint — so this gap is a prosodic boundary, which is
         # exactly where acknowledgement belongs.
-        bc = self._backchannel.consider(
-            silence_ms=silence_ms,
-            speech_ms=speech_ms,
-            aura_is_speaking=self._state is SessionState.SPEAKING,
-            substrate=self._substrate_snapshot(),
-        )
-        if bc.should_emit and self._floor_explicitly_open:
-            deadline = monotonic_time() + (self._config.backchannel.pause_max_ms - silence_ms) / 1000
-            self._spawn(self._speak_backchannel(bc, self._utterance_generation, self._pause_revision, deadline))
+        if self._floor_explicitly_open:
+            bc = self._backchannel.consider(
+                silence_ms=silence_ms,
+                speech_ms=speech_ms,
+                aura_is_speaking=self._state is SessionState.SPEAKING,
+                substrate=self._substrate_snapshot(),
+            )
+            if bc.should_emit:
+                deadline = monotonic_time() + (self._config.backchannel.pause_max_ms - silence_ms) / 1000
+                self._spawn(self._speak_backchannel(bc, self._utterance_generation, self._pause_revision, deadline))
 
         self._maybe_schedule_partial()
 
@@ -833,7 +834,7 @@ class DuplexVoiceSession:
                 )
             )
         else:
-            await self._resume_after_backchannel(track, "", overlap_epoch)
+            await self._resume_after_overlap(track, "", overlap_epoch)
 
     async def _verify_backchannel(
         self,
@@ -848,11 +849,12 @@ class DuplexVoiceSession:
                 self._asr.probe(audio),
                 timeout=OVERLAP_PROBE_TIMEOUT_S,
             )
+            text = text.strip()
         except (RuntimeError, ValueError, OSError, AttributeError) as exc:
             record_degradation(
                 "voice_duplex.overlap",
                 exc,
-                action="kept the timing-based backchannel verdict",
+                action="resumed audio with the meaning of the overlap unresolved",
                 severity="debug",
             )
             text = ""
@@ -869,7 +871,7 @@ class DuplexVoiceSession:
         if text:  # heard: an acknowledgment, or words that cut her off
             self._unheard_burst = None
         if not text or looks_like_backchannel(text):
-            await self._resume_after_backchannel(track, text, overlap_epoch)
+            await self._resume_after_overlap(track, text, overlap_epoch)
             return
 
         logger.info("Verified barge-in")
@@ -881,7 +883,7 @@ class DuplexVoiceSession:
         # no later VAD pause will close it for us.
         await self._end_user_turn("verified_barge_in")
 
-    async def _resume_after_backchannel(
+    async def _resume_after_overlap(
         self,
         track: _SpeakingTrack,
         transcript: str,
@@ -895,6 +897,11 @@ class DuplexVoiceSession:
             return
         self._echo.ducked(1.0)
         await self._send_json({"type": protocol.EVT_DUCK, "gain": 1.0, "ramp_ms": 140})
+        if self._speaking is not track or self._closed or overlap_epoch != self._overlap_epoch:
+            return
+        if not transcript:
+            await self._mind.publish("speech_overlap_unresolved", {"utterance_id": track.utterance_id})
+            return
         await self._mind.publish(
             "user_backchannel",
             {"transcript_available": bool(transcript)},
@@ -911,6 +918,7 @@ class DuplexVoiceSession:
         self._overlap_epoch += 1
         self._overlap.reset()
         self._overlap_audio = []
+        self._unheard_burst = None
         track.token.cancel()
 
         # The client owns the playback buffer, so its reported position is
@@ -1566,6 +1574,7 @@ class DuplexVoiceSession:
         self._client_playback_overflow_samples = 0
         self._overlap.reset()
         self._overlap_audio = []
+        self._unheard_burst = None
         await self._set_state(SessionState.SPEAKING)
 
         intended_parts: list[str] = []
