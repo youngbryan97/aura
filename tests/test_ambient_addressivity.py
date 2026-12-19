@@ -209,8 +209,13 @@ def test_a_fault_in_ambient_address_does_not_admit_speech_or_publish_room_text(m
 
     import numpy as np
 
+    from core.brain import llm_health_router_gate_owners as resource_owners
     from core.runtime import foreground_guard
     from core.voice.duplex.session import DuplexVoiceSession, SessionState, TurnMetrics
+
+    preemptions: list[str] = []
+    monkeypatch.setattr(resource_owners, "_LIVE_TURNS", set())
+    monkeypatch.setattr(resource_owners, "_background_stands_aside", preemptions.append)
 
     async def exercise() -> None:
         sent = AsyncMock()
@@ -237,12 +242,16 @@ def test_a_fault_in_ambient_address_does_not_admit_speech_or_publish_room_text(m
         assert session._state is SessionState.LISTENING
         assert any(call.args[0].get("text") == transcript for call in sent.await_args_list)
         assert not foreground_guard.snapshot()["active"]
+        assert not preemptions
 
         await session.handle_command({"command": "set_floor", "open": True})
         await session._set_state(SessionState.USER_SPEAKING)
         assert foreground_guard.snapshot()["source"] == "voice"
+        assert resource_owners.a_live_turn_is_under_way()
+        assert len(preemptions) == 1
         assert (await session._evaluate_addressivity(transcript, None)).rung == "explicit"
         await session.close()
+        assert not resource_owners.a_live_turn_is_under_way()
         assert not foreground_guard.snapshot()["active"]
 
     foreground_guard._reset_for_tests()

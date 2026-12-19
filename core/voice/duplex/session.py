@@ -30,6 +30,7 @@ from typing import Any
 
 import numpy as np
 
+from core.brain.llm_health_router_gate_owners import a_live_turn
 from core.runtime.errors import record_degradation
 from core.runtime.foreground_guard import ForegroundLease, begin_foreground_turn
 from core.runtime.wall_clock import monotonic_time
@@ -1941,6 +1942,7 @@ class DuplexVoiceSession:
                     reason="superseded_by_typed_turn",
                     return_to_listening=False,
                 )
+                self._hold_foreground()
                 self._metrics = TurnMetrics(speech_end_at=time.monotonic())
                 await self._set_state(SessionState.THINKING)
                 self._turn_task = self._spawn(self._run_typed_turn(text))
@@ -2060,11 +2062,13 @@ class DuplexVoiceSession:
     def _hold_foreground(self) -> None:
         if self._foreground_lease is None and not self._closed:
             self._foreground_lease = begin_foreground_turn(owner="voice_duplex", source="voice", quiet_seconds=0.0)
+            a_live_turn(f"voice:{self._id}", True)
 
     def _release_foreground(self) -> None:
         if self._foreground_lease is not None:
             self._foreground_lease.close()
             self._foreground_lease = None
+            a_live_turn(f"voice:{self._id}", False)
 
     def _substrate_snapshot(self) -> dict[str, float]:
         """Current affect, for choosing a backchannel register."""

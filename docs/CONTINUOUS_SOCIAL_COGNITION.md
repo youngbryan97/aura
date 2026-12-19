@@ -69,8 +69,10 @@ These are functional claims. Use the evidence stages in
   Changing audiences closes the old socket and releases its microphone lease.
   The [browser controls](../tests/test_voice_settings_lifetime.py) keep room
   speech out of private chat and reject events from the old connection.
-- The admitted voice turn holds the existing foreground reservation until
-  listening resumes or the session closes. The [initiative controls](../tests/test_autonomy_visibility.py)
+- An admitted voice turn holds the foreground and generation reservations
+  until listening resumes or its socket closes. [Room transport controls](../tests/test_voice_microphone_route.py)
+  exercise unaddressed speech without interrupting background generation.
+  The [initiative controls](../tests/test_autonomy_visibility.py)
   check that ongoing conversation inhibits visible autonomous delivery and that
   an away-held message does not obstruct an independently eligible update.
   A proactive note needs a confirmed desktop receipt to count as heard.

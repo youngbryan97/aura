@@ -93,9 +93,10 @@ def test_microphone_denial_happens_before_voice_models_are_constructed(monkeypat
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("stop", ["revoked", "model_failed", "close_session", "close_floor"])
+@pytest.mark.parametrize("stop", ["revoked", "model_failed", "close_session", "close_floor", "overheard_then_close"])
 def test_voice_transport_releases_microphone_and_capacity(monkeypatch, stop):
     async def exercise() -> None:
+        from core.brain import llm_health_router_gate_owners as resource_owners
         from core.voice.duplex import address_process
         from interface.routes import voice_duplex
 
@@ -103,6 +104,9 @@ def test_voice_transport_releases_microphone_and_capacity(monkeypatch, stop):
         monkeypatch.setattr(address_process, "warm_her_address_process", lambda: None)
         monkeypatch.setattr(voice_duplex, "a_voice_session_opened", lambda: None)
         monkeypatch.setattr(voice_duplex, "a_voice_session_closed", lambda: None)
+        monkeypatch.setattr(resource_owners, "_LIVE_TURNS", set())
+        preemptions: list[str] = []
+        monkeypatch.setattr(resource_owners, "_background_stands_aside", preemptions.append)
         input_allowed = True
         released: list[str] = []
         lease = MicrophoneLease(
@@ -173,12 +177,15 @@ def test_voice_transport_releases_microphone_and_capacity(monkeypatch, stop):
         monkeypatch.setattr(voice_duplex, "get_voice_model_runtime", lambda _cfg: Runtime())
 
         class Session:
-            def __init__(self, **_kwargs):
-                return None
+            def __init__(self, *, send_json, **_kwargs):
+                self.send_json = send_json
 
             async def start(self):
                 nonlocal input_allowed
                 input_allowed = stop != "revoked"
+                if stop == "overheard_then_close":
+                    for state in ("user_speaking", "thinking", "listening"):
+                        await self.send_json({"type": "voice.state", "state": state})
 
             async def close(self):
                 return None
@@ -188,7 +195,9 @@ def test_voice_transport_releases_microphone_and_capacity(monkeypatch, stop):
 
         monkeypatch.setattr(voice_duplex, "DuplexVoiceSession", Session)
         socket = _Socket()
-        if stop in {"close_session", "close_floor"}:
+        if stop == "overheard_then_close":
+            socket.query_params = {"mode": "ambient"}
+        if stop in {"close_session", "close_floor", "overheard_then_close"}:
             close = socket.close
 
             async def close_after_release(*, code, reason):
@@ -197,7 +206,7 @@ def test_voice_transport_releases_microphone_and_capacity(monkeypatch, stop):
                 await close(code=code, reason=reason)
 
             async def read_close():
-                command = {"command": "close_session"} if stop == "close_session" else {
+                command = {"command": "close_session"} if stop != "close_floor" else {
                     "command": "set_floor", "open": False,
                 }
                 return {"type": "websocket.receive", "text": json.dumps(command)}
@@ -209,7 +218,7 @@ def test_voice_transport_releases_microphone_and_capacity(monkeypatch, stop):
         if stop == "model_failed":
             assert socket.close_code == 1011
             assert released == ["duplex_transport_closed"]
-        elif stop in {"close_session", "close_floor"}:
+        elif stop in {"close_session", "close_floor", "overheard_then_close"}:
             assert socket.close_code == 1000 and released == ["duplex_session_closed"]
         else:
             assert socket.close_code == 4004
@@ -218,6 +227,8 @@ def test_voice_transport_releases_microphone_and_capacity(monkeypatch, stop):
             assert released == ["duplex_session_closed"]
         assert voice_duplex._SESSION_RESERVATIONS == {}
         assert voice_duplex._SESSION_MICROPHONE_LEASES == {}
+        assert not preemptions
+        assert not resource_owners.a_live_turn_is_under_way()
 
     asyncio.run(exercise())
 

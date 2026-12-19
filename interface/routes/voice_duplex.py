@@ -26,7 +26,7 @@ from typing import Any
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from core.brain.llm.her_pinned_weights import a_voice_session_closed, a_voice_session_opened
-from core.brain.llm_health_router_gate_owners import a_live_turn, a_voice_session
+from core.brain.llm_health_router_gate_owners import a_voice_session
 from core.conversation.delivered_history import VISIBLE_CONVERSATION_EXCHANGES
 from core.runtime.errors import record_degradation
 from core.utils.task_tracker import get_task_tracker
@@ -427,11 +427,8 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
                 if not principal_authorized():
                     raise RuntimeError("voice_principal_authorization_revoked")
                 await ws.send_text(json.dumps(payload, default=str))
-            if payload.get("type") == "voice.state":
-                # A live turn runs from their first word to her last played (llm_health_router_gate_owners.py).
-                a_live_turn(conversation_key, payload.get("state") in ("user_speaking", "thinking", "speaking"))
-                if payload.get("state") == "user_speaking":
-                    live.a_person_began_to_speak()  # preserve turn evidence for the address reader
+            if payload.get("type") == "voice.state" and payload.get("state") == "user_speaking":
+                live.a_person_began_to_speak()  # preserve turn evidence for the address reader
 
         async def send_binary(payload: bytes) -> None:
             async with send_lock:
@@ -667,7 +664,6 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
                 # the endpoint as "Exception in ASGI application". The release runs on in its thread either way.
                 with contextlib.suppress(asyncio.CancelledError):
                     await asyncio.shield(asyncio.to_thread(a_voice_session_closed))
-            a_live_turn(conversation_key, False)  # a socket that died mid-turn sent no last state
             a_voice_session(session_id, False)
             logger.info("Voice session %s closed", session_id)
 
