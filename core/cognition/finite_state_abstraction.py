@@ -863,18 +863,48 @@ def compose_finite_outcomes(
         raise ValueError("supply between two and eight source proofs")
     target = FiniteObservationWorld.model_validate(target.model_dump(mode="json"))
     states = dict(sorted(target.checked().items()))
-    incoming = _outcome_predecessors(states)
-    groups = _outcome_partition(states)
+    # Group the checked source worlds and the target together. Distinct
+    # labels (including labels that happen to coincide) carry no implication
+    # of equality. The joint quotient must preserve each owner's full set
+    # of successor classes before an outcome can cross the boundary.
+    joined = {
+        "target:" + name: row.model_copy(update={"transitions": {
+            action: "target:" + successor for action, successor in row.transitions.items()
+        }})
+        for name, row in states.items()
+    }
+    source_states_checked = 0
+    for number, source in enumerate(sources):
+        snapshot = FiniteObservationWorld.model_validate(source.world.model_dump(mode="json"))
+        if not recheck_finite_outcomes(snapshot, source.receipt):
+            raise ValueError("the retained outcome certificate does not verify against its source world")
+        prior = source.receipt["class_by_state"]
+        # The source partition already establishes behavioral equivalence.
+        # Admit one representative per checked class into the joint search.
+        representatives: dict[int, FiniteStateObservation] = {}
+        for name, row in sorted(snapshot.states.items()):
+            representatives.setdefault(prior[name], row)
+        source_states_checked += len(snapshot.states)
+        prefix = f"source{number}:"
+        for group, row in sorted(representatives.items()):
+            joined[prefix + str(group)] = row.model_copy(update={"transitions": {
+                action: prefix + str(prior[successor]) for action, successor in row.transitions.items()
+            }})
+    shared = _outcome_partition(joined)
+    _check_outcome_partition(joined, shared)
+    renumbered: dict[int, int] = {}
+    groups = {name: renumbered.setdefault(shared["target:" + name], len(renumbered)) for name in states}
     boundary: dict[int, Outcome] = {}
     source_coverage = {}
-    for source in sources:
+    for number, source in enumerate(sources):
         receipt = source.receipt
-        _, affected = _retained_outcome_states(source.world, receipt, states, incoming)
         admitted = set()
-        for name in states.keys() - affected:
-            group = groups[name]
+        for prior_group, row in enumerate(receipt["outcomes"]):
+            group = renumbered.get(shared[f"source{number}:{prior_group}"])
+            if group is None:
+                continue
             admitted.add(group)
-            outcome = tuple(receipt["outcomes"][receipt["class_by_state"][name]])
+            outcome = tuple(row)
             if boundary.setdefault(group, outcome) != outcome:
                 raise ValueError("the verified source outcomes disagree in the target class")
         source_coverage[receipt["receipt_sha256"]] = len(admitted)
@@ -883,6 +913,8 @@ def compose_finite_outcomes(
     body = {
         "schema": "aura.finite_outcome_composition.v1", "status": "proved", "certificate": certificate,
         "source_coverage": source_coverage,
+        "source_states_checked": source_states_checked,
+        "source_representatives_compared": len(joined) - len(states),
         "reused_states": sum(group in boundary for group in groups.values()),
         "reused_classes": len(boundary), "resolved_classes": certificate["classes"] - len(boundary),
     }

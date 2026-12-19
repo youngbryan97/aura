@@ -173,8 +173,15 @@ the study.
 
 The [signed proof-reuse receipt](evidence/F25_SIGNED_COMPOUNDING_PROOFS_2026-12-18.json)
 records native composition and an adverse interaction control. It is evidence
-for a bounded mechanism relevant to CCE27. It supplies no independent
-acquisition, long-duration continuity or causal developmental result.
+for a bounded mechanism relevant to CCE27. Outcome composition can now
+discover equivalent behavior across separately named finite worlds. Source
+certificates are checked, their representatives enter a joint behavioral
+quotient, and only established classes become outcome boundaries in the
+target. In an isolated test, the engine checked 1,024 source states but
+compared four source representatives. Renaming every target state and
+changing one opposing transition exercised the same certificate checker.
+These are finite supplied models. They supply no independent acquisition,
+long-duration continuity or causal developmental result.
 
 The [signed Work receipt](evidence/F25_SIGNED_WORK_ADMISSION_2026-12-18.json)
 contributes to CCE42. It links a delivered project answer to saved checks and

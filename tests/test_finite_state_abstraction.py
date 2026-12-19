@@ -2692,3 +2692,75 @@ def test_a_stepwise_history_instrument_withholds_actions_after_public_state_chan
         assert result["model"]["contradictory_read"] == "public_reading_changed"
         assert result["stopped_read"]["actions"] == (() if drift == "reset" else ("open",))
         assert calls == ([] if drift == "reset" else [(2, "open"), (3, "open")])
+
+
+def test_compound_proofs_find_renamed_regions_in_another_domain_and_check_changed_interactions():
+    from core.cognition.finite_state_abstraction import (
+        FiniteObservationWorld, FiniteOutcomeSource, abstract_finite_outcomes, compose_finite_outcomes,
+        recheck_finite_outcomes,
+    )
+
+    def world(start, states):
+        return FiniteObservationWorld.model_validate({"start": start, "states": states})
+
+    source_a = world("cold", {
+        "cold": {"observation": "component not seated", "transitions": {"seat": "warm"}},
+        "warm": {"observation": "verified assembly", "terminal": 1},
+    })
+    source_b = world("start", {
+        "start": {"observation": "waiting for supplier", "owner": "against", "transitions": {"arrives": "given"}},
+        "given": {"observation": "received", "terminal": 1},
+    })
+    sources = [FiniteOutcomeSource(world=one, receipt=abstract_finite_outcomes(one)) for one in (source_a, source_b)]
+    target = world("entry", {
+        "entry": {"observation": "choose an inspection", "transitions": {"route one": "left", "route two": "right"}},
+        "left": {"observation": "pending calculation", "transitions": {"compute": "checked"}},
+        "right": {"observation": "waiting for reading", "owner": "against", "transitions": {"observe": "checked"}},
+        "checked": {"observation": "result verified", "terminal": 1},
+    })
+    composed = compose_finite_outcomes(sources, target)
+    assert composed["reused_states"] == 3 and composed["resolved_classes"] == 1
+    assert composed["certificate"]["outcomes"][composed["certificate"]["start_class"]] == [1, 2]
+    assert recheck_finite_outcomes(target, composed["certificate"])
+
+    different = world("entry", {
+        **target.model_dump()["states"],
+        "right": {"observation": "waiting for reading", "owner": "against",
+                  "transitions": {"observe": "checked", "interference": "refused"}},
+        "refused": {"observation": "invalid measurement", "terminal": -1},
+    })
+    repaired = compose_finite_outcomes(sources, different)
+    assert repaired["reused_states"] == 2
+    assert repaired["certificate"]["optimal_actions_by_state"]["entry"] == ["route one"]
+    assert recheck_finite_outcomes(different, repaired["certificate"])
+
+
+def test_compound_search_compares_verified_representatives_instead_of_all_source_states():
+    from core.cognition.finite_state_abstraction import (
+        FiniteObservationWorld, FiniteOutcomeSource, abstract_finite_outcomes, compose_finite_outcomes,
+    )
+
+    sources = []
+    for owner in ("hers", "against"):
+        world = FiniteObservationWorld.model_validate({
+            "start": "start-0",
+            "states": {
+                **{f"start-{i}": {"observation": f"start {i}", "owner": owner,
+                                   "transitions": {"finish": f"end-{i}"}} for i in range(256)},
+                **{f"end-{i}": {"observation": f"end {i}", "terminal": 1} for i in range(256)},
+            },
+        })
+        sources.append(FiniteOutcomeSource(world=world, receipt=abstract_finite_outcomes(world)))
+    target = FiniteObservationWorld.model_validate({
+        "start": "decision",
+        "states": {
+            "decision": {"observation": "route", "transitions": {"select": "intermediate"}},
+            "intermediate": {"observation": "wait", "owner": "against", "transitions": {"advance": "success"}},
+            "success": {"observation": "checked", "terminal": 1},
+        },
+    })
+    result = compose_finite_outcomes(sources, target)
+    assert result["source_states_checked"] == 1024
+    assert result["source_representatives_compared"] == 4
+    assert result["reused_states"] == 2
+    assert result["certificate"]["outcomes"][result["certificate"]["start_class"]] == [1, 2]
