@@ -213,7 +213,8 @@ def as_spacy(text: str, vocab: Any, *, exact_text: bool = False) -> Any | None:
     for i, dep in enumerate(deps):
         if dep == "xcomp" and pos[i] not in {"VERB", "AUX"}:
             deps[i] = "oprd" if any(deps[j] == "dobj" and heads[j] == heads[i] for j in range(len(deps))) else "acomp"
-        if dep == "advmod" and "Polarity=Neg" in morphs[i].split("|"):
+        # "Not" is negative by one feature and "never" by the other.
+        if dep == "advmod" and {"Polarity=Neg", "PronType=Neg"} & set(morphs[i].split("|")):
             deps[i] = "neg"
         if dep == "punct":
             punctuation_by_head.setdefault(heads[i], []).append(i)

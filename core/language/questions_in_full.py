@@ -50,10 +50,15 @@ def _question_of(word: Any) -> Any | None:
     return None
 
 
+def _is_a_place(word: Any) -> bool:
+    """"There", where it is somewhere: "how many people live there". The one in "how many are there" is another word to her grammar."""
+    return word.pos_ == "ADV" and word.lemma_.casefold() == "there" and word.dep_ == "advmod" and word.head.pos_ in ("VERB", "AUX")
+
+
 def _pointing_back(read: Any) -> list[tuple[Any, Any]]:
-    """Each word for a third person or thing that a question has, and the question."""
-    asked = ((word, _question_of(word)) for word in read
-             if word.pos_ == "PRON" and "3" in word.morph.get("Person") and "Prs" in word.morph.get("PronType"))
+    """Each word for a third person, thing or place that a question has, and the question."""
+    asked = ((word, _question_of(word)) for word in read if _is_a_place(word)
+             or word.pos_ == "PRON" and "3" in word.morph.get("Person") and "Prs" in word.morph.get("PronType"))
     return [(word, question) for word, question in asked if question is not None]
 
 
@@ -88,7 +93,7 @@ def _what_it_stands_for(word: Any, question: Any) -> tuple[int, int, bool] | Non
     many = joined or "Plur" in thing.morph.get("Number")
     several = "Plur" in word.morph.get("Number")
     # A name of one thing can end as a plural does: "Leeds".
-    if several and not many or many and not several and (joined or thing.pos_ != "PROPN"):
+    if not _is_a_place(word) and (several and not many or many and not several and (joined or thing.pos_ != "PROPN")):
         return None
     inside = [one for one in thing.subtree if one.i < starts]
     while inside[-1].dep_ in ("cc", "punct"):
@@ -202,5 +207,7 @@ def in_full(said: str, *, stands_for_something_in: Sequence[tuple[int, int]] = (
         named = text[start:end]
         if word.tag_ == "PRP$":
             named += "'" if many and named.endswith("s") else "'s"
+        elif _is_a_place(word):
+            named = f"in {named}"
         text = text[:ahead] + named + text[ahead + len(word.text):]
     return text

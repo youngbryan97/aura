@@ -6,7 +6,7 @@ runtime's, so the two meet here.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import numpy as np
@@ -49,7 +49,7 @@ def _the_meanings() -> Meanings | None:
                 raise RuntimeError("capability request encoder is unavailable")
             return np.asarray(vector, dtype=np.float32)
 
-        def previously_measured(texts, measure):
+        def previously_measured(texts: tuple[str, ...], measure: Callable[[], list[Any]]) -> list[Any]:
             from core.memory.static_meaning_cache import measure_static_evidence
 
             vectors, publish = measure_static_evidence(texts, engine, measure, cache_kind="core_capabilities")

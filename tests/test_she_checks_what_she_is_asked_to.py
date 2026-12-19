@@ -56,7 +56,6 @@ class _Source:
 def _engine(sources, monkeypatch):
     from core.epistemics import epistemic_reach
 
-    monkeypatch.setattr(epistemic_reach, "_how_it_reads", lambda evidence, claim: None)  # no reader model loaded here
     gateway = SimpleNamespace(policy=SimpleNamespace(read_hosts=frozenset(), mutate_hosts=frozenset()))
     return epistemic_reach.EpistemicReachEngine(gateway=gateway, sources=sources)
 

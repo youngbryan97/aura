@@ -95,6 +95,8 @@ class SearchRequest:
     local_place: str = ""
     decided_by: str = ""
     explicit_web_source: bool = False
+    #: Whether the query is what the instruction itself names, and not the rest of the message or what came before it.
+    named_by_the_act: bool = False
 
     @property
     def about_the_world(self) -> bool:
@@ -502,7 +504,8 @@ def read_search_request(text: str, previous_request: str = "", *, grammar_only: 
         # The governing instruction fixes the source of its own query. A
         # source word inside that query is part of what was asked about.
         place = "" if target_has_web_source else _local_place(source_context)
-        return SearchRequest(True, query, place, "instruction", explicit_web_source=target_has_web_source)
+        return SearchRequest(True, query, place, "instruction", explicit_web_source=target_has_web_source,
+                             named_by_the_act=bool(target))
     if not grammar_only and _finds_out_by_meaning(message):
         return SearchRequest(True, message, _local_place(message), "learned")
     return SearchRequest(False)

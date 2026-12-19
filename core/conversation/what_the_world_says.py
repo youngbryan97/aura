@@ -562,6 +562,26 @@ def _answers_only_in_part(local: Sequence[WorldSource], fact: bool | None) -> bo
     return best is None or best < median
 
 
+def is_about_neither_of_them(words: str) -> bool:
+    """Whether ``words`` say nothing of the person or of her, quote nobody, and hold no address: what may be put to a search
+    engine, where the person asks for that."""
+    from core.language.english_grammar import parse
+    from core.language.typography import quotation_spans
+    from core.security.search_query_privacy import has_private_search_address
+
+    if not words or len(words) > 4096 or quotation_spans(words) or links_in(words) or has_private_search_address(words):
+        return False
+    document = parse(words)
+    return document is not None and not any(says_whose_it_is(word) for word in document)
+
+
+def says_whose_it_is(word: Any) -> bool:
+    """Whether a word stands for the person or for her. Her grammar gives "yours" and "ours" no person at all, so a word for
+    somebody is one of theirs unless it is said to be a third's."""
+    persons = set(word.morph.get("Person"))
+    return word.pos_ in {"PRON", "DET"} and (bool({"1", "2"} & persons) or ("Prs" in word.morph.get("PronType") and "3" not in persons))
+
+
 def inferred_public_query(request: str) -> str:
     """Keep implicit web evidence within the intact, independently asked question.
 
@@ -571,10 +591,9 @@ def inferred_public_query(request: str) -> str:
     unresolved action, quoted text, or owned object as a public topic.
     """
     from core.language.english_grammar import parse
-    from core.language.typography import quotation_spans
     from core.language.what_she_is_asked_to_do import independent_question_roots
 
-    if not request or len(request) > 4096 or quotation_spans(request) or links_in(request):
+    if not is_about_neither_of_them(request):
         return ""
     document = parse(request)
     sentences = tuple(document.sents) if document is not None else ()
@@ -582,11 +601,6 @@ def inferred_public_query(request: str) -> str:
         return ""
     sentence, = sentences
     root = sentence.root
-    if any(
-        word.pos_ in {"PRON", "DET"} and {"1", "2"} & set(word.morph.get("Person"))
-        for word in sentence
-    ):
-        return ""
     if not any(word.tag_ in {"WDT", "WP", "WP$", "WRB"} and word.head == root and word.i <= root.i
                for word in sentence):
         subject = next((word for word in root.children if word.dep_ == "nsubj"), None)
@@ -616,8 +630,12 @@ async def gather_world_evidence(
     render: Fetch | None = None,
     now_wanted: bool = False,
     progress: WorldEvidence | None = None,
+    told_to_look_up: bool = False,
 ) -> WorldEvidence:
     """Read what the request names, from the page sent, a search asked for, or the offline corpus.
+
+    ``told_to_look_up``: the request is itself what a person told her to look up (core/agency/look_ups_asked_for.py), so it is
+    searched for as it stands, whatever her offline corpus has.
 
     ``read_since`` is when the turn began (epoch seconds): what its own
     searches kept since then is not read back as a separate source.
@@ -701,7 +719,7 @@ async def gather_world_evidence(
     from core.language.search_request import read_search_request
 
     asked = await asyncio.to_thread(read_search_request, request, previous_request)
-    asked_for = asked.query if asked.about_the_world and asked.query else None
+    asked_for = question if told_to_look_up else asked.query if asked.about_the_world and asked.query else None
     if asked_for is None and previous_reply:
         from core.language.search_request import asks_about_grounds
 

@@ -80,13 +80,15 @@ class _Open(ValueError):
 
 
 def _the_parts(said: str) -> list[tuple[str, int, tuple[int, ...]]] | None:
-    """Each part of ``said`` that asks for something, where it begins, and the parts it waits for. None where what was said is
-    that something is not to be done."""
+    """Each part of ``said`` that asks for something, where it begins, and the parts it waits for. None where any of it is that
+    something is not to be done: the parts are what is asked, and a plan made of them would leave that out."""
     from core.cognition.operation_requests import operation_clauses
     from core.cognition.working_out_how import what_is_asked
+    from core.language.english_grammar import parse
+    from core.language.what_she_is_asked_to_do import denied_predicates
 
     clauses = operation_clauses(said)
-    if clauses is not None and clauses.denied:
+    if (clauses is not None and clauses.denied) or ((read := parse(said)) is not None and denied_predicates(read)):
         return None
     parts: list[tuple[str, int, tuple[int, ...]]] = []
     if clauses is not None and len(clauses.parts) > 1:

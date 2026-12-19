@@ -11122,6 +11122,27 @@ needs her 27B free (her app down, or her app's own influence trials).
     Open: "Things Fall Apart" is a sentence to her grammar, so the question after it is not taken apart; "Search" at the
     start of a request can be read as a thing. Of the 60 requests for her own abilities she plans
     10 rightly and none wrongly, as before. Not seen live.
+  - 19 December, midday. What she is told to look up in the chat is looked up. Since 11 December a question handed on by the act
+    ("look up who wrote Dracula"), "Google ..." and every request of two parts had been left by both routes a chat turn has: in
+    her log, 126 turns on this route searched the web up to 10 December and none of 140 after. Now only an act of looking up,
+    read by grammar, sends anything (`core/agency/look_ups_asked_for.py`). A request of two parts goes to her planner, and the
+    second search waits for the name the first one finds. The 11 December rule stands: what is read as a search only by its
+    meaning still sends nothing.
+    Measured on requests written before any of it was built. Of 20 with two parts, the answer was in what she was shown for 5
+    on main, for 19 when this was first run, and for all 20 once the one it missed ("Google who ...") was mended. Of 14 with one
+    part that reach this route, 7 and 14.
+    That was before `649368927`, which lets a name through only where two pages state it in the question's own words. On 68 such
+    questions searched once and read by both, the reader before it gave 43 right names and 2 wrong ones, and this one gives none.
+    Until that is mended, a second search that waits for a name is not put.
+    Kept in: 68 of 69 requests that are private, refused or about the two of them. "Look up the Tay Bridge, cc Priya" still
+    sends the whole of it, Priya's name included, and is open.
+    No better by much: one search for the whole sentence had the answer for 17 of the 20, in 9 seconds against 17.
+    Also open: "Things Fall Apart" and "search for who X, then look up Y" are misread by her grammar, and "look it up", said
+    of the turn before, sends nothing.
+  - 19 December, midday. "Don't" is a refusal to each of her three grammars. "Don't delete the file" was read as no refusal at
+    all by the one she asks first, "don’t email Sam", with the apostrophe a Mac types, was read as an order, and "never delete
+    it" was an order to the one she asks last. Thirteen ways of saying not to, each with 40 acts, now read as refused in all
+    three and as asked in none. On main the first grammar read 203 of those 520 as refused, and 76 as asked.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act

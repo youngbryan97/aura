@@ -99,9 +99,11 @@ def _asks_her(verb: Any, *, include_denied: bool = False) -> bool:
     auxiliaries = [c for c in verb.children if c.dep_ in ("aux", "auxpass")]
     if not include_denied and any(c.dep_ == "neg" for c in verb.children):
         return False  # "don't open it" asks her not to act
-    if subject is None and verb.tag_ == "VB" and all(a.tag_ == "VB" for a in auxiliaries):
+    if subject is None and verb.tag_ == "VB" and all(a.tag_ == "VB" or (a.tag_ == "VBP" and a.lemma_ == "do") for a in auxiliaries):
         # An imperative: the one to act is the one addressed. A helper in its bare form belongs to it ("go play
-        # chess"); a tensed or modal one makes it a statement or a question.
+        # chess"); a tensed or modal one makes it a statement or a question. "Do" with nobody to do it is an order's
+        # own, and her grammar calls the one in "don't" present. Until 19 December 2026 "do not delete the file" was
+        # read as a thing she was told not to do and "don't delete the file" as nothing at all.
         return True
     if subject is None and verb.tag_ == "VBP" and not auxiliaries and any(
             c.dep_ == "parataxis" and c.i < verb.i and _subject(c) is not None for c in verb.children):

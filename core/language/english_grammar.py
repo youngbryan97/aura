@@ -7,6 +7,7 @@ readers so no turn pays for the load.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterator
 from concurrent.futures import Future
 from contextlib import contextmanager
@@ -135,8 +136,33 @@ def whole() -> Any | None:
     return _loaded(LARGE)
 
 
+#: "Don\u2019t" with the apostrophe a Mac or a phone puts in it, which her grammars did not learn from.
+_CURLY_NOT = re.compile("(?<=n)[\u2019\u02bc](?=t\\b)", re.IGNORECASE)
+
+
+def _as_typed(read: Any, text: str) -> Any:
+    """``read``, the parse of ``text`` with another apostrophe in its "n\u2019t", with every word as it was typed."""
+    from spacy.tokens import Doc
+
+    words = list(read)
+    typed = Doc(
+        read.vocab, words=[text[word.idx:word.idx + len(word.text)] for word in words], spaces=[bool(word.whitespace_) for word in words],
+        tags=[word.tag_ for word in words], pos=[word.pos_ for word in words], morphs=[str(word.morph) for word in words],
+        lemmas=[word.lemma_ for word in words], heads=[word.head.i for word in words], deps=[word.dep_ for word in words],
+    )
+    for word, as_read in zip(typed, words, strict=True):
+        word.norm_ = as_read.norm_
+    return typed
+
+
 @lru_cache(maxsize=512)
 def _parsed(text: str, name: str = PARSER) -> Any | None:
+    """The parse of ``text``. "N\u2019t" is read with the apostrophe her grammars know: until 19 December 2026 "don\u2019t" was an order to
+    them for 9 acts of 40, and "you mustn\u2019t" for 33. Only there: with the one in "Alex\u2019s voice at rate 95" changed as well,
+    the rate was read as the voice's."""
+    if (straight := _CURLY_NOT.sub("'", text)) != text:
+        read = _parsed(straight, name)
+        return _as_typed(read, text) if read is not None else None
     if name == UNIVERSAL:
         from core.language.universal_dependencies import as_spacy
 

@@ -28,10 +28,13 @@ from interface.routes import chat_runtime_proof as _chat_runtime_proof  # noqa: 
 from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS, _SEARCH_SKILL_NAMES, logger
 from interface.routes.chat_turn_evidence import _build_explicit_local_file_artifact, _read_named_document
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import asyncio
 import re
 import time
+
+if TYPE_CHECKING:
+    from core.conversation.what_the_world_says import WorldEvidence
 
 # Lifted alongside this module; imported rather than re-derived.
 from .chat_lane_bookkeeping import (
@@ -1223,6 +1226,7 @@ async def _what_the_world_says_for_the_turn(
     checks read; the person's message is returned unchanged. Returns the
     completed-search evidence when a web search ran.
     """
+    from core.agency.look_ups_asked_for import LookUp, look_each_up, look_ups_asked_for
     from core.conversation.answer_provenance import select_prior_delivered_answer
     from core.conversation.what_the_world_says import (
         LOOKING_UP_S,
@@ -1322,8 +1326,11 @@ async def _what_the_world_says_for_the_turn(
         record_degradation("chat.world_evidence", exc, severity="info", action="read the request without the one before it")
     ran: dict[str, tuple[dict[str, Any], int]] = {}
 
+    # What may be sent out for this turn: the question it is, and what its own act of looking up names.
+    may_be_sent = {public_query} - {""}
+
     async def search(query: str) -> list[dict[str, Any]]:
-        if " ".join(query.strip().rstrip("?").split()) != public_query:
+        if _as_sent(query) not in may_be_sent:
             return []
         result = await _chat_capability_inventory._execute_governed_live_skill(
             "web_search",
@@ -1406,6 +1413,38 @@ async def _what_the_world_says_for_the_turn(
     if room <= 0 and not contracted:
         return None, effective_user_message
     progress = WorldEvidence()
+    look_ups: tuple[LookUp, ...] = ()
+    if asked.decided_by == "instruction" and not contracted and (
+        asked.explicit_web_source or not await asyncio.to_thread(_its_evidence_is_on_her_disk, user_message)
+    ):
+        try:
+            async with asyncio.timeout(room):
+                look_ups = await asyncio.to_thread(look_ups_asked_for, user_message)
+        except TimeoutError:
+            logger.info("Working out what to look up reached the evidence deadline.")
+        except _CHAT_RECOVERABLE_ERRORS as exc:
+            record_degradation("chat.world_evidence", exc, severity="warning", action="read what she has and searched for nothing")
+        room = evidence_room()
+
+    async def look_up(place: int, query: str) -> list[dict[str, Any]]:
+        """One of the look-ups the turn asks for, read as any question of the world is, with the pages it was read from."""
+        pages: list[dict[str, Any]] = []
+
+        async def kept(words: str) -> list[dict[str, Any]]:
+            pages.extend(await search(words))
+            return pages
+
+        may_be_sent.add(_as_sent(query))
+        found = looked_up[place]
+        await gather_world_evidence(
+            query, search=kept, told_to_look_up=True, read_since=turn_began, now_wanted=current,
+            render=_read_a_page_as_shown if current else None, deadline_s=evidence_room(), progress=found,
+        )
+        # Her library's passages name people too, where the web's do not settle who it was.
+        return [*pages, *({"url": one.location, "title": one.title, "text": one.full_text or one.text}
+                          for one in found.sources if one.location not in {page.get("url") for page in pages})]
+
+    looked_up = [WorldEvidence() for _ in look_ups]
 
     document_reads: dict[str, dict[str, Any]] = {}
     if named_url_evidence is not None and isinstance(named_url := named_url_evidence.get("url"), str):
@@ -1419,7 +1458,9 @@ async def _what_the_world_says_for_the_turn(
 
     try:
         async with asyncio.timeout(room):
-            evidence = await gather_world_evidence(
+            if look_ups:
+                await look_each_up(look_ups, look_up)
+            evidence = progress if look_ups else await gather_world_evidence(
                 user_message, previous_request=previous, fetch=already_read_or_fetch,
                 search=None if contracted or search_failed or on_her_disk or not public_query else search,
                 outside_wanted=outside, read_since=turn_began,
@@ -1434,6 +1475,8 @@ async def _what_the_world_says_for_the_turn(
         record_degradation("chat.world_evidence", exc, severity="warning", action="retained completed source readings")
         evidence = progress
         evidence.seconds = time.monotonic() - looking_began
+    if look_ups:
+        evidence = _side_by_side(looked_up, time.monotonic() - looking_began)
     if (room := evidence_room()) > 0:
         try:
             from core.conversation.what_the_world_says import her_check_reads
@@ -1496,6 +1539,25 @@ async def _what_the_world_says_for_the_turn(
             )
     _beside_the_turn(rendered)
     return completed, effective_user_message
+
+
+def _as_sent(query: str) -> str:
+    return " ".join(query.strip().rstrip("?").split())
+
+
+def _side_by_side(looked_up: list[WorldEvidence], seconds: float) -> WorldEvidence:
+    """What several look-ups found, as the evidence of one turn: the best of each before the next best of any."""
+    from itertools import chain, zip_longest
+
+    from core.conversation.what_the_world_says import WorldEvidence, within_the_evidence_budget
+
+    return WorldEvidence(
+        sources=within_the_evidence_budget([
+            source for source in chain.from_iterable(zip_longest(*(one.sources for one in looked_up))) if source is not None]),
+        searched=[query for one in looked_up for query in one.searched],
+        read=list(dict.fromkeys(url for one in looked_up for url in one.read)),
+        unreadable=[url for one in looked_up for url in one.unreadable], seconds=seconds,
+    )
 
 
 def _source_retrieval_receipt(passages: int) -> str:

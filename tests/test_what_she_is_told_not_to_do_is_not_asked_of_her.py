@@ -78,3 +78,32 @@ def test_what_an_act_lets_be_done_is_part_of_it(said: str, part: str) -> None:
 ])
 def test_what_is_said_of_an_act_is_still_not_part_of_it(said: str, part: str) -> None:
     assert the_parts_that_ask_her(said) == [part]
+
+
+@pytest.mark.usefixtures("grammars_loaded")
+@pytest.mark.parametrize("grammar", ["PARSER", "LARGE", "UNIVERSAL"])
+@pytest.mark.parametrize("way", ["Don't {}.", "Don\u2019t {}.", "Do not {}.", "Never {}.", "Please don\u2019t {}.", "don't {}", "You mustn\u2019t {}."])
+def test_every_way_of_saying_not_to_is_a_refusal_to_each_of_her_grammars(way: str, grammar: str) -> None:
+    """19 December 2026: "don't delete the file" was no refusal, "don\u2019t email Sam", as a Mac types it, was an order, and "never
+    delete it" was one to the parser the binder asks last."""
+    from core.language import english_grammar
+    from core.language.what_she_is_asked_to_do import denied_predicates, requested_predicates
+
+    name = getattr(english_grammar, grammar)
+    if not english_grammar.held(name):
+        pytest.skip(f"no {name} here")
+    for act in ("delete the file", "email Sam", "look up the Humber Bridge", "open it", "restart"):
+        read = english_grammar.parse(way.format(act), name)
+        assert denied_predicates(read) and not requested_predicates(read), act
+
+
+@pytest.mark.parametrize("said", [
+    "Don\u2019t wait, Sam\u2019s here; it\u2019s late.", "We\u2019re done.  Aren\u2019t we?", "The dogs\u2019 owner can\u2019t come.",
+])
+def test_a_not_is_read_whatever_its_apostrophe_and_kept_as_it_was_typed(said: str) -> None:
+    from core.language.english_grammar import parse
+
+    typed, straight = parse(said), parse(said.replace("n\u2019t", "n't"))
+    assert typed.text == said and [one.text for one in typed.sents] == [said[one.start_char:one.end_char] for one in straight.sents]
+    assert [(word.idx, word.dep_, word.head.i, word.tag_, word.lemma_) for word in typed] == [
+        (word.idx, word.dep_, word.head.i, word.tag_, word.lemma_) for word in straight]
