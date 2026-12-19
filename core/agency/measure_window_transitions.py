@@ -54,10 +54,13 @@ class WindowMeasurement:
     under: Annotated[tuple[_Label, ...], Field(max_length=8)] = ()
     scale: Annotated[int, Field(ge=1, le=10**9)] | None = None
     relative_to: WindowControlSelector | None = None
+    normalize_by_reference: bool = False
 
     def __post_init__(self) -> None:
         if self.scale is not None and self.property == "visible":
             raise ValueError("Visibility cannot use a measurement scale.")
+        if self.normalize_by_reference and self.relative_to is None:
+            raise ValueError("A normalized position needs a reference control.")
         if self.relative_to is not None:
             if self.property not in _POSITION_OFFSETS:
                 raise ValueError("Only position coordinates can use another control as their origin.")
@@ -155,6 +158,9 @@ def measure_window(
                 if origin is None:
                     continue
                 value -= origin
+                if feature.normalize_by_reference:
+                    _, extent, _ = _POSITION_OFFSETS[feature.property]
+                    value /= Fraction(str(getattr(reference, extent)))
                 witness = (witness, reference.element_id)
         value *= feature.scale or 1
         lo, remainder = divmod(value.numerator, value.denominator)
@@ -169,6 +175,7 @@ def measure_window(
         surface=canonical_request_hash({"scope": window_scope, "app": inventory.app, "window": inventory.window}),
         epoch=canonical_request_hash({axis: {"role": f.role, "name": f.name, "under": f.under, "property": f.property,
                                              **({"scale": f.scale} if f.scale is not None else {}),
+                                             **({"normalize_by_reference": True} if f.normalize_by_reference else {}),
                                              **({"relative_to": {key: value for key, value in asdict(f.relative_to).items()
                                                                  if value is not None}} if f.relative_to is not None else {})}
                                       for axis, f in features.items()}),

@@ -405,8 +405,8 @@ def test_foreground_grounding_transfers_with_the_controls_across_display_origins
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("reference_visible", [True, False])
-async def test_chat_reports_relative_window_grounding_from_the_owned_capture(monkeypatch, reference_visible):
+@pytest.mark.parametrize(("reference_visible", "factor"), [(True, 1), (True, 3), (False, 1)])
+async def test_chat_reports_relative_window_grounding_from_the_owned_capture(monkeypatch, reference_visible, factor):
     from types import SimpleNamespace
 
     from chat_lane_support import patch_chat_lane
@@ -419,8 +419,8 @@ async def test_chat_reports_relative_window_grounding_from_the_owned_capture(mon
     )
     from interface.routes import chat
 
-    marker = ScreenElement("position", "slider", "Marker", -45.0, 28, 10, 10, "accessibility", in_view=True)
-    zero = ScreenElement("zero", "slider", "Origin", -61.0, 28, 10, 10, "accessibility", in_view=reference_visible)
+    marker = ScreenElement("position", "slider", "Marker", -45.0 * factor, 28, 10 * factor, 10, "accessibility", in_view=True)
+    zero = ScreenElement("zero", "slider", "Origin", -61.0 * factor, 28, 10 * factor, 10, "accessibility", in_view=reference_visible)
     inventory = ElementInventory((marker, zero), app="Track editor", window="Position")
     captures = []
 
@@ -442,17 +442,17 @@ async def test_chat_reports_relative_window_grounding_from_the_owned_capture(mon
         "schema": "aura.window_grounding.v1",
         "application": "Track editor",
         "features": {"offset": {
-            "role": "slider", "name": "Marker", "property": "x",
+            "role": "slider", "name": "Marker", "property": "x", "scale": 100, "normalize_by_reference": True,
             "relative_to": {"role": "slider", "name": "Origin", "property": "right"},
         }},
-        "anchors": {"aligned": {"offset": [6, 6]}, "elsewhere": {"offset": [17, 19]}},
+        "anchors": {"aligned": {"offset": [60, 60]}, "elsewhere": {"offset": [17, 19]}},
     }
     body = chat.ChatRequest(message=json.dumps(document), session_id="chat-window-relative")
     reply = await chat.api_chat(body, request, None, None)
     payload = json.loads(reply.body)
     if reference_visible:
         assert payload["status"] == "window_grounded", payload
-        assert '"offset" = 6' in payload["response"]
+        assert '"offset" = 60' in payload["response"]
         assert '"aligned"' in payload["response"]
     else:
         assert payload["status"] == "window_grounding_open", payload

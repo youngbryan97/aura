@@ -242,8 +242,10 @@ control in the same capture. A measurement can compare two edges or centres
 along the same axis, for example the gap between one control's right edge
 and another's left edge. Translating both controls preserves the measured
 state, even when coordinates cross zero. Fractional measurements retain
-their bounds. Missing, hidden and ambiguous references leave the affected
-coordinate open. The request supplies the selectors and state definitions.
+their bounds. A measurement in units of the reference control's width or
+height also survives a common scale change. Missing, hidden and ambiguous
+references leave the affected coordinate open. The request supplies the
+selectors and state definitions.
 
 The [intention controls](../tests/test_agency_comparator_wiring.py) keep
 predictions from parallel intentions and the executive distinct, even
