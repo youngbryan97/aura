@@ -229,6 +229,15 @@
         return plot;
     }
 
+    function plotTicks(low, high) {
+        if (low === high) return [low];
+        const span = high - low;
+        if (Number.isInteger(low) && Number.isInteger(high) && span <= 4) {
+            return Array.from({ length: span + 1 }, (_, offset) => low + offset);
+        }
+        return [low, low + span / 4, low + span / 2, high - span / 4, high];
+    }
+
     function makePlot(code) {
         const source = code.closest('.code-block-wrap');
         if (!source || source.closest('.conversation-visual-source')
@@ -250,6 +259,12 @@
         const scales = plot.scale === 'axis' ? halves.map(half => (half || 1) * Math.sqrt(3)) : halves.map(() => radius);
         const xFormat = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 6 });
         const format = value => xFormat.format(value);
+        const axisTicks = bounds.map(([low, high]) => {
+            const values = plotTicks(low, high);
+            const labels = values.map(format);
+            if (new Set(labels).size !== values.length) return values.map(value => [value, String(value)]);
+            return values.map((value, index) => [value, labels[index]]);
+        });
         const samples = plot.series.flatMap((series, index) => series.points.map((_, point) => [index, point]));
         let angle = Math.PI / 4;
         let elevation = 26 * Math.PI / 180;
@@ -287,14 +302,15 @@
                     picture.append(svg('text', { x: labelX, y: ty - 7, 'text-anchor': anchor }, label));
                 });
             } else {
-                for (let i = 0; i <= 4; i++) {
-                    const fraction = i / 4, x = 71 + 450 * fraction, y = 234 - 211 * fraction;
-                    picture.append(svg('path', { d: `M${x} 23 V234 M71 ${y} H521`, class: 'conversation-plot-axis' }));
-                    const [a, b] = bounds;
-                    if (a[0] !== a[1] || i === 2) picture.append(svg('text',
-                        { x, y: 253, 'text-anchor': 'middle' }, format(a[0] + (a[1] - a[0]) * fraction)));
-                    if (b[0] !== b[1] || i === 2) picture.append(svg('text',
-                        { x: 61, y: y + 4, 'text-anchor': 'end' }, format(b[0] + (b[1] - b[0]) * fraction)));
+                for (const [value, label] of axisTicks[0]) {
+                    const [x] = project([value, bounds[1][0]]);
+                    picture.append(svg('path', { d: `M${x} 23 V234`, class: 'conversation-plot-axis' }));
+                    picture.append(svg('text', { x, y: 253, 'text-anchor': 'middle' }, label));
+                }
+                for (const [value, label] of axisTicks[1]) {
+                    const [, y] = project([bounds[0][0], value]);
+                    picture.append(svg('path', { d: `M71 ${y} H521`, class: 'conversation-plot-axis' }));
+                    picture.append(svg('text', { x: 61, y: y + 4, 'text-anchor': 'end' }, label));
                 }
                 picture.append(svg('text', { x: 296, y: 284, 'text-anchor': 'middle' }, plot.axes[0]));
                 picture.append(svg('text', { transform: 'translate(13 128) rotate(-90)', 'text-anchor': 'middle' }, plot.axes[1]));
@@ -390,5 +406,5 @@
     }
     activity();
 
-    window.AuraConversationVisuals = Object.freeze({ enhance, activity, numberOf, flowOf, readPlot });
+    window.AuraConversationVisuals = Object.freeze({ enhance, activity, numberOf, flowOf, readPlot, plotTicks });
 })();

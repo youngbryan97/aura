@@ -38,7 +38,11 @@ assert.equal(removed, 1);
 assert.equal(cancelled, 1);
 console.log('browser events stay out of the conversation');
 
-const { readPlot } = context.window.AuraConversationVisuals;
+const { readPlot, plotTicks } = context.window.AuraConversationVisuals;
+assert.deepEqual(Array.from(plotTicks(0, 2)), [0, 1, 2]);
+assert.deepEqual(Array.from(plotTicks(-1, 1)), [-1, 0, 1]);
+assert.deepEqual(Array.from(plotTicks(4, 4)), [4]);
+assert.deepEqual(Array.from(plotTicks(0.25, 1.25)), [0.25, 0.5, 0.75, 1, 1.25]);
 const geometry = {
     title: 'Reflecting a three-dimensional path',
     caption: 'Coordinates come from the supplied example.',
