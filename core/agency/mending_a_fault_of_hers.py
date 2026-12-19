@@ -21,6 +21,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -189,23 +190,108 @@ async def _workspace_matches_draft(workspace: Path, commit: str, *, require_clea
             and (not require_clean or all(line.startswith("# ") for line in lines)))
 
 
+async def _draft_set_aside(record: Any, workspace: Path, why: str, evidence: Any = "") -> dict[str, Any] | None:
+    """Her unlanded draft moved to what she tried before, with why, and her workspace back where the draft began; None
+    where that is done or there was no draft, and the goal stalled where the draft could not be moved."""
+    offer = dict(record.offer or {})
+    if not offer.get("commit") or offer.get("merged_at"):
+        return None
+    if not record.base or not await _workspace_matches_draft(workspace, offer["commit"], require_clean=True):
+        return await _stop(record, "the workspace changed since the draft was offered", evidence, by_design=True)
+    status, detail = await _governed_run(
+        ["git", "-c", "core.fsmonitor=false", "reset", "-q", "--keep", record.base],
+        cwd=workspace, env=None, timeout=60.0, effect="commit",
+    )
+    if status:
+        return await _stop(record, "the refused draft could not be set aside", detail)
+    record.offers_before = [*record.offers_before, {**offer, "set_aside": why}]
+    record.offer = {}
+    return None
+
+
+async def _made_again_on(fault: Any, revision: str, beside: Path) -> bool | None:
+    """Whether the fault's test makes it again on ``revision``, in a checkout of that revision and nothing else; None
+    where the run did not show either."""
+    from core.agency import her_goal_at_work as goals
+    from core.self_modification.faults_she_can_reproduce import reproduce
+
+    scratch = await asyncio.to_thread(tempfile.TemporaryDirectory, prefix="her-fault-source-")
+    at = Path(scratch.name) / "source"
+    try:
+        made = await asyncio.to_thread(goals._git, "worktree", "add", "-q", "--detach", str(at), revision, cwd=beside,
+                                       effect="workspace")
+        if made.returncode != 0:
+            return None
+        try:
+            run = await reproduce(fault, at)
+        finally:
+            await asyncio.to_thread(goals._git, "worktree", "remove", "--force", str(at), cwd=beside,
+                                    effect="workspace")
+    finally:
+        await asyncio.to_thread(scratch.cleanup)
+    return run.reproduced if run.observed else None
+
+
+def _the_source_it_was_heard_on(fault: Any) -> str:
+    """The commit she was running when the kept call was raised. A fault kept before that was kept gives the last commit
+    made before it was first heard."""
+    from core.agency import her_goal_at_work as goals
+
+    if fault.source:
+        return str(fault.source)
+    when = datetime.fromtimestamp(float(fault.first_at), UTC).isoformat()
+    found = goals._git("rev-list", "-1", f"--before={when}", "HEAD", cwd=goals.source_root())
+    return found.stdout.strip() if found.returncode == 0 else ""
+
+
+async def _mended_since(record: Any, workspace: Path, fault: Any, head: str, *,
+                        tried_now: bool = False) -> dict[str, Any] | None:
+    """The goal ended, where the fault's test makes it again on the source she heard it on and not on ``head``, her
+    source as it is now without her draft: something else has mended it. None where that is not shown. ``tried_now`` is
+    that the test has just been run on ``head`` and did not make it.
+
+    Asked before a draft is carried onto ``head``: a mend made elsewhere is often on the lines the draft changes, and the
+    draft then conflicts with the very change that makes it needless.
+
+    LIVE 3 to 18 December 2026: the config attribute her practice between games asked for was put right in her source,
+    and nothing in her loop could find that out. Her draft for it, which gives None for every call, was carried onto each
+    new commit and refused by the same test of hers, and the goal's record holds 2,182 notes of it. Thirteen more goals
+    stood stalled on "its test did not raise what she raised", which said the same of a fault that was mended and of one
+    her test could never make."""
+    from core.agency import her_goal_at_work as goals
+
+    heard_on = await asyncio.to_thread(_the_source_it_was_heard_on, fault)
+    if not heard_on or not head or heard_on == head:
+        return None
+    if not tried_now and await _made_again_on(fault, head, workspace) is not False:
+        return None
+    if await _made_again_on(fault, heard_on, workspace) is not True:
+        return None
+    stopped = await _draft_set_aside(record, workspace, "her source no longer makes the fault without it")
+    if stopped is not None:
+        return stopped
+    record.status = goals.DONE
+    record.came_of_it = {"words": f"It is mended in my source already. My test makes it again on {heard_on[:9]}, which I "
+                                  f"was running when I heard it, and not on {head[:9]}, my source now.",
+                         "at": time.time(), "made_on": heard_on, "not_made_on": head}
+    record.said.append({"words": record.came_of_it["words"], "at": record.came_of_it["at"]})
+    await goals.save(record)
+    return {"slug": record.slug, "status": record.status, "why": record.came_of_it["words"]}
+
+
+def _ended_before_it_was_heard_last(record: Any, fault: Any) -> bool:
+    """Whether a goal that ended has had its fault raised since, so it is hers to work again."""
+    return float(fault.last_at) > float((record.came_of_it or {}).get("at") or 0.0)
+
+
 async def _left_as_it_is(record: Any, workspace: Path, fault: Any, rests: Any, why: str) -> dict[str, Any]:
     """The function left as it is, since it made the error itself and nothing shows that its check is wrong, so a change
     there would stop it saying so: a draft of hers that changed it is set aside, and her workspace goes back to where the
     draft began."""
-    offer = dict(record.offer or {})
-    if offer.get("commit") and not offer.get("merged_at"):
-        if not record.base or not await _workspace_matches_draft(Path(workspace), offer["commit"], require_clean=True):
-            return await _stop(record, "the workspace changed since the draft was offered", why, by_design=True)
-        status, detail = await _governed_run(
-            ["git", "-c", "core.fsmonitor=false", "reset", "-q", "--keep", record.base],
-            cwd=Path(workspace), env=None, timeout=60.0, effect="commit",
-        )
-        if status:
-            return await _stop(record, "the refused draft could not be set aside", detail)
-        record.offers_before = [*record.offers_before,
-                                {**offer, "set_aside": "the function made this error itself, and the draft changed it"}]
-        record.offer = {}
+    stopped = await _draft_set_aside(record, Path(workspace),
+                                     "the function made this error itself, and the draft changed it", why)
+    if stopped is not None:
+        return stopped
     return await _stop(record, f"{fault.call.qualname} makes this error itself, so I leave it as it is: {why}. "
                                f"It rests on {rests.says()}",
                        json.dumps(rests.as_kept()), by_design=True)
@@ -446,6 +532,8 @@ async def mend(fault: Any, *, proposals: int, seconds: float,
     record = goals.load(slug) or goals.GoalRecord(goal=goal, slug=slug)
     if record.status in (goals.OFFERED, goals.MERGED):
         return {"slug": slug, "status": record.status, "why": "already mended or offered"}
+    if record.status == goals.DONE and not _ended_before_it_was_heard_last(record, fault):
+        return {"slug": slug, "status": record.status, "why": str(record.came_of_it.get("words") or "ended")}
     if goals.governs_her(fault.call.file):
         # LIVE 16 November 2026, 01:11 to 01:35, her loop searched until its deadline for a change to
         # require_governance, the check that refused an ungoverned save. A mend there loosens the check, and her own
@@ -457,10 +545,10 @@ async def mend(fault: Any, *, proposals: int, seconds: float,
             # heard on every surprise of her mind tick was said again each time, some sixty times in an afternoon.
             return {"slug": slug, "status": record.status, "why": why, "worked": False}
         return await _stop(record, why, fault.call.error_message, by_design=True)
-    if record.status == goals.STALLED:
+    if record.status in (goals.STALLED, goals.DONE):
         # Taken up again: worked again, so its workspace is brought up to her source before anything runs in it.
         # LIVE 16 November 2026 her drill's retry ran in the workspace of the try before, on the old source.
-        record.status = goals.WORKING
+        record.status, record.came_of_it = goals.WORKING, {}
     try:
         source_head = await asyncio.to_thread(goals.source_head)
         if not source_head:
@@ -470,6 +558,10 @@ async def mend(fault: Any, *, proposals: int, seconds: float,
         if offered and not offer.get("merged_at") and not offer.get("reverted"):
             workspace = record.workspace
             old_base = record.base
+            if old_base != source_head:
+                mended = await _mended_since(record, Path(workspace), fault, source_head)
+                if mended is not None:
+                    return mended
             replayed = await asyncio.to_thread(goals.brought_up, record, source_head)
             if replayed:
                 record.carry_offer_to(replayed, previous_base=old_base)
@@ -507,7 +599,8 @@ async def mend(fault: Any, *, proposals: int, seconds: float,
     if not reproduction.observed:
         return await _stop(record, "the reproduction check did not establish a completed test body", reproduction.output)
     if not reproduction.reproduced:
-        return await _stop(record, "its test did not raise what she raised", reproduction.output)
+        return (await _mended_since(record, Path(workspace), fault, record.base, tried_now=True)
+                or await _stop(record, "its test did not raise what she raised", reproduction.output))
     # Her source has moved since it was heard, and where it was raised now is where it is made and searched from.
     line = reproduction.raised_line
     if rests is None:
@@ -964,6 +1057,7 @@ async def mend_the_faults_she_heard(*, seconds: float = _RUN_SECONDS) -> list[di
     for fault in heard:
         record = goals.load(goals.slug_of(goal_for(fault)))
         if record is not None and (record.status in (goals.OFFERED, goals.MERGED) or (
+                record.status == goals.DONE and not _ended_before_it_was_heard_last(record, fault)) or (
                 record.status == goals.STALLED
                 and not await asyncio.to_thread(_what_it_stalled_on_has_moved, record, fault.call.file, head))):
             continue
@@ -1058,6 +1152,10 @@ async def _ask_again_of_a_draft_that_waits(*, only_a_changed_judge: bool = False
         left = await _a_draft_that_silences(record, fault, source, goals.source_root())
         if left is not None:
             return await _left_as_it_is(record, record.workspace, fault, *left)
+        if record.base != head:
+            mended = await _mended_since(record, Path(record.workspace), fault, head)
+            if mended is not None:
+                return mended
     record.offer = {**record.offer, "asked_on": head, "asked_at": time.time()}
     previous_base = record.base
     try:

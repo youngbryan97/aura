@@ -8,14 +8,24 @@ the repository's make targets, which a stand-in tree has none of.
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import subprocess
 import sys
 import textwrap
+from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
 from core.agency import her_goal_at_work as goals
-from core.agency.mending_a_fault_of_hers import InHerWorkspace, mend, the_lines_it_ran
+from core.agency.mending_a_fault_of_hers import (
+    InHerWorkspace,
+    _the_source_it_was_heard_on,
+    goal_for,
+    mend,
+    the_lines_it_ran,
+)
 from core.runtime import a_call_that_failed
 from core.runtime.a_call_that_failed import the_call_that_failed
 from core.self_modification import faults_she_can_reproduce
@@ -432,3 +442,103 @@ def test_conflicted_mend_does_not_ask_gates_on_the_stale_draft(her_source, monke
     assert stopped.offer["commit"] == old.offer["commit"]
     assert _git("rev-parse", "HEAD", cwd=stopped.workspace).strip() == old.offer["commit"]
     assert any("workspace could not be brought up" in item["words"] for item in stopped.said)
+
+
+def _committed(source, said):
+    _git("-c", "user.name=t", "-c", "user.email=t@t", "add", "-A", cwd=source)
+    _git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", said, cwd=source)
+    return goals.source_head()
+
+
+def test_a_fault_mended_elsewhere_ends_its_goal_and_sets_her_draft_aside(her_source, monkeypatch):
+    """LIVE 3 to 18 December 2026: a config attribute was put right in her source, and her own draft for it, which a
+    test of hers refused, was carried onto each commit after and asked of her gates again."""
+    import planted_pkg.rows as rows
+
+    asked = []
+
+    def ask(record):
+        asked.append(record.base)
+        return {"tests": {"passed": False, "finished": True, "tail": "a test of hers says otherwise"}}
+
+    monkeypatch.setattr(goals, "the_gates_her_yes_asks", ask)
+    fault = replace(_fault(lambda: rows.first([1, 2])), source=goals.source_head())
+    first = asyncio.run(mend(fault, proposals=80, seconds=900))
+    drafted = goals.load(first["slug"])
+    assert drafted.offer["commit"] and len(asked) == 1
+    (her_source / "planted_pkg" / "rows.py").write_text(_ROWS + "\n\ndef last(rows):\n    return rows[-1]\n")
+    _committed(her_source, "something else in the same file")
+    asyncio.run(mend(fault, proposals=80, seconds=900))
+    assert len(asked) == 2, "the fault is still made without her draft, so her draft is still asked"
+
+    (her_source / "planted_pkg" / "rows.py").write_text(_ROWS.replace("if len(rows) > 0:", "if not rows:"))
+    now = _committed(her_source, "mended by somebody else")
+    ended = asyncio.run(mend(fault, proposals=80, seconds=900))
+    record = goals.load(first["slug"])
+    assert ended["status"] == record.status == goals.DONE and len(asked) == 2, ended
+    assert record.came_of_it["made_on"] == fault.source and record.came_of_it["not_made_on"] == now
+    assert not record.offer and record.offers_before[-1]["commit"], "her draft is kept as one she tried"
+    assert _git("rev-parse", "HEAD", cwd=record.workspace).strip() == record.base, "back where her draft began"
+    assert len(_git("worktree", "list", cwd=her_source).splitlines()) == 2, "each source tried on is taken away again"
+
+    again = asyncio.run(mend(fault, proposals=80, seconds=900))
+    assert again["why"] == record.came_of_it["words"] and goals.load(first["slug"]).said == record.said
+
+
+def test_a_fault_raised_again_after_its_goal_ended_is_hers_to_work_again(her_source):
+    import planted_pkg.rows as rows
+
+    fault = replace(_fault(lambda: rows.first([1, 2])), source=goals.source_head())
+    slug = goals.slug_of(goal_for(fault))
+    goals._write_now(goals.GoalRecord(goal=goal_for(fault), slug=slug, status=goals.DONE,
+                                      came_of_it={"words": "It is mended.", "at": 100.0}))
+    assert asyncio.run(mend(replace(fault, last_at=99.0), proposals=80, seconds=900))["status"] == goals.DONE
+    assert asyncio.run(mend(replace(fault, last_at=101.0), proposals=80, seconds=900))["status"] == "merged"
+
+
+def test_a_fault_her_test_makes_on_neither_source_is_not_called_mended(her_source):
+    import planted_pkg.rows as rows
+
+    heard_on = goals.source_head()
+    fault = _fault(lambda: rows.first([1, 2]))
+    never = replace(fault, source=heard_on, call=replace(fault.call, error_type="builtins.TimeoutError"))
+    (her_source / "NOTES.md").write_text("moved\n")
+    _committed(her_source, "moved")
+    stopped = asyncio.run(mend(never, proposals=80, seconds=900))
+    assert stopped["status"] == goals.STALLED and stopped["why"] == "its test did not raise what she raised"
+
+
+def test_a_fault_kept_without_its_source_is_tried_on_the_last_commit_before_it(her_source):
+    import planted_pkg.rows as rows
+
+    before = goals.source_head()
+    made_at = float(_git("log", "-1", "--format=%ct", cwd=her_source))
+    (her_source / "NOTES.md").write_text("moved\n")
+    _git("add", "-A", cwd=her_source)
+    dated = {"GIT_COMMITTER_DATE": f"{int(made_at) + 60} +0000", "GIT_AUTHOR_DATE": f"{int(made_at) + 60} +0000"}
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "later"], cwd=her_source,
+                   check=True, env={**os.environ, **dated})
+    fault = _fault(lambda: rows.first([1, 2]))
+    assert _the_source_it_was_heard_on(replace(fault, first_at=made_at + 30)) == before
+    assert _the_source_it_was_heard_on(replace(fault, first_at=made_at + 90)) == goals.source_head()
+    assert _the_source_it_was_heard_on(replace(fault, source="abc")) == "abc"
+
+
+def test_a_fault_heard_on_a_later_source_keeps_the_call_made_there(monkeypatch):
+    heard = faults_she_can_reproduce
+    call = a_call_that_failed.FailedCall(module="core.notes", qualname="count", file="core/notes.py", line=3,
+                                         error_type="builtins.ValueError", error_message="no", positional=("1",))
+    record = SimpleNamespace(severity="warning", failed_call=call, timestamp=1.0, subsystem="planted")
+    heard.forget_for_test()
+    try:
+        monkeypatch.setattr(heard, "_undo_a_mend_that_did_not_hold", lambda record: None)
+        for source, positional, at in (("old", ("1",), 1.0), ("old", ("2",), 2.0), ("new", ("3",), 3.0)):
+            monkeypatch.setattr(heard, "_BEGAN_ON", [source])
+            heard.hear(SimpleNamespace(**{**vars(record), "failed_call": replace(call, positional=positional),
+                                          "timestamp": at}))
+        (kept,) = heard.faults_heard()
+        assert (kept.call.positional, kept.source, kept.times, kept.first_at, kept.last_at) == (("3",), "new", 3, 1.0, 3.0)
+        assert heard._from_row(json.loads(json.dumps(heard._as_row(kept)))) == kept
+        assert heard._FIRST_HEARD[0] == 2, "what is kept on disk is written again when the call kept changes"
+    finally:
+        heard.forget_for_test()

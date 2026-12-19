@@ -54,6 +54,8 @@ class HeardFault:
     first_at: float
     last_at: float
     times: int = 1
+    #: The commit of her source this process began on, where the kept call was raised; "" where it was not known.
+    source: str = ""
 
 
 @dataclass(frozen=True)
@@ -79,7 +81,10 @@ class _FaultTestRun:
 _LOCK = checked_lock("faults_she_can_reproduce.heard")
 _HEARD: dict[tuple[str, str, str], HeardFault] = {}
 _LISTENING = [False]
-#: How many faults have been heard for the first time in this process, and how many of those were last kept on disk.
+#: The commit of her source as this process began to listen, "" where it could not be read.
+_BEGAN_ON = [""]
+#: How many faults have been heard for the first time in this process, or for the first time on a later source, and how
+#: many of those were last kept on disk.
 _FIRST_HEARD = [0]
 _KEPT = [0]
 _PENDING_WRITE: Future[None] | None = None
@@ -116,12 +121,17 @@ def hear(record: DegradationRecord) -> None:
     with _LOCK:
         known = _HEARD.get(call.fingerprint)
         if known is not None:
-            _HEARD[call.fingerprint] = HeardFault(known.call, known.subsystem, known.first_at, record.timestamp,
-                                                  known.times + 1)
+            # Heard on a later source than the call kept: this call is the one to make again there.
+            moved = bool(_BEGAN_ON[0]) and _BEGAN_ON[0] != known.source
+            _HEARD[call.fingerprint] = HeardFault(call if moved else known.call, known.subsystem, known.first_at,
+                                                  record.timestamp, known.times + 1,
+                                                  _BEGAN_ON[0] if moved else known.source)
+            _FIRST_HEARD[0] += moved
             return
         if len(_HEARD) >= _how_many_are_kept():
             return
-        _HEARD[call.fingerprint] = HeardFault(call, record.subsystem, record.timestamp, record.timestamp)
+        _HEARD[call.fingerprint] = HeardFault(call, record.subsystem, record.timestamp, record.timestamp,
+                                              source=_BEGAN_ON[0])
         _FIRST_HEARD[0] += 1
     logger.info("A fault she can make again: %s.%s raised %s, from %s (%s:%d).", call.module, call.qualname,
                 call.error_type.rsplit(".", 1)[-1], record.subsystem, call.file, call.line)
@@ -211,6 +221,9 @@ def listen() -> bool:
         if _LISTENING[0]:
             return False
         _LISTENING[0] = True
+    from core.agency.her_goal_at_work import source_head
+
+    _BEGAN_ON[0] = source_head()
     recall()
     tracker = get_degradation_tracker()
     began = bool(tracker.add_listener(hear))
@@ -245,7 +258,7 @@ def _call_from(kept: Any) -> FailedCall:
 def _from_row(row: Any) -> HeardFault | None:
     try:
         return HeardFault(call=_call_from(row["call"]), subsystem=str(row["subsystem"]), first_at=float(row["first_at"]),
-                          last_at=float(row["last_at"]), times=int(row["times"]))
+                          last_at=float(row["last_at"]), times=int(row["times"]), source=str(row.get("source") or ""))
     except (KeyError, TypeError, ValueError) as exc:
         logger.debug("a kept fault could not be read back: %s", exc)
         return None
@@ -329,6 +342,7 @@ def forget_for_test() -> None:
         _SAID_WHY_NOT.clear()
         _UNDONE.clear()
         _FIRST_HEARD[0] = _KEPT[0] = 0
+        _BEGAN_ON[0] = ""
 
 
 def name_of(fault: HeardFault) -> str:

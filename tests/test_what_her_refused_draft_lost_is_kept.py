@@ -298,7 +298,7 @@ def test_retry_checks_rebased_mend_before_reusing_an_old_rejection(her_source, m
     monkeypatch.setattr(mending, "_a_draft_that_silences", inspect_draft)
     monkeypatch.setattr(mending, "_taken_and_loaded", take)
     monkeypatch.setattr(mending, "_search_again_keeping_what_was_lost", stale_trial)
-    result = asyncio.run(mending.mend(SimpleNamespace(call=SimpleNamespace(file="core/notes.py")), proposals=1, seconds=1))
+    result = asyncio.run(mending.mend(SimpleNamespace(call=SimpleNamespace(file="core/notes.py"), source=current), proposals=1, seconds=1))
     assert result["why"] == "her draft asked of her gates again"
     assert agreed == [_git(record.workspace, "rev-parse", "HEAD")]
     assert agreed[0] != old_draft and _git(record.workspace, "rev-parse", "HEAD^") == current

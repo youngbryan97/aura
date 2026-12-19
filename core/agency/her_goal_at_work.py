@@ -238,6 +238,8 @@ def describe_recent_mending() -> str:
             if checked.get("by_design") is True:
                 return "My most recent repair stopped at an authorization boundary before I could accept a change."
             return "My most recent repair attempt stopped during checking. Its record shows no verified change from that attempt."
+        if record.status == DONE and record.came_of_it.get("made_on"):
+            return str(record.came_of_it["words"])
         if record.status == OFFERED:
             return "I made a repair draft. Its record shows it is still waiting to clear the checks for that source revision."
         if record.status == WORKING:

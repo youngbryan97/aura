@@ -257,8 +257,11 @@ def _waiting_draft(her_source, monkeypatch, source, call):  # noqa: F811
     _her_source_is(her_source, source)
     fault = _heard(call)
     record = goals.GoalRecord(goal=mending.goal_for(fault), slug=goals.slug_of(mending.goal_for(fault)))
+    workspace = goals.ensure_workspace(record)
+    (workspace / "core" / "notes.py").write_text(source + "\n\nDRAFTED = True\n")
+    _git("commit", "-qam", "her draft", cwd=workspace)
     record.status = goals.OFFERED
-    record.offer = {"commit": "d" * 40, "files": ["core/notes.py"], "at": 1.0}
+    record.offer = {"commit": _git("rev-parse", "HEAD", cwd=workspace), "files": ["core/notes.py"], "at": 1.0}
     asyncio.run(goals.save(record))
     taken: list[str] = []
     monkeypatch.setattr(heard, "faults_heard", lambda: [fault])

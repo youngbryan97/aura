@@ -8273,6 +8273,20 @@ needs her 27B free (her app down, or her app's own influence trials).
     as the other shadow steps of a repair do; what the check asks of a patch is as it was. Tested under the rule she
     runs by, a right patch passes and a wrong one is refused (`tests/test_what_she_keeps_is_kept_where_she_runs.py`).
     Open as before, and one repair carried through that check live.
+  - 18 December, evening. Her loop could not find out that a fault had been mended by somebody else. On 3 December her
+    practice between games asked her config for an attribute it does not have, and a later commit put that right. Her own
+    draft for it gives None for every call. It was refused by a test of hers, carried onto each new commit and asked of
+    her gates again, and the goal's record holds 2,182 notes of it. Now, before a draft is carried onto a later source,
+    and where a fault's test does not make it, the test is run on two checkouts of their own: the source she heard the
+    fault on and her source now. Made on the first and not on the second, the fault is mended: her draft is set aside,
+    the goal ends and says which two sources it goes by, and it is taken up again only if the fault is raised again
+    (`_mended_since` in core/agency/mending_a_fault_of_hers.py). A fault she hears now keeps the commit she began on, and
+    one heard on a later source keeps the call made there. Run over the 14 goals that stood stalled on their test or
+    their draft and whose fault is still kept: 2 are mended since, 1 is still made and is hers to mend (`_a_browser`),
+    10 are made on neither source, and 1 gave no evidence. For the faults kept before today the source is the last
+    commit before each was heard, which may be later than the code she was running. Open: the 10, whose tests carry
+    what the call was given and not what the function read beyond it; and a test that never returns, as her
+    hypervisor's watch loop does, holds her repair cycle until its 40 minutes run out.
 - [ ] F16 She is her own senior engineer. Added 16 November, Bryan: "senior
   engineering level. literally as capable as you can possibly make it ... a
   time where i dont really have to physically maintain aura ... if she
