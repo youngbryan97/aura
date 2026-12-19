@@ -86,7 +86,9 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
             text += " The reading leaves the state unresolved."
             if result.next_axis is not None:
                 text += f" An exact reading of {json.dumps(result.next_axis)} could narrow it down."
-        else:
+        elif result.status == "measurement_partial":
+            text += f" I could not uniquely measure {json.dumps(result.next_axis)}."
+        elif result.status != "measurement_observed":
             text += " The reading falls outside the supplied state definitions."
     if (discovery := result.discovery) is not None:
         if discovery.controls:
@@ -114,10 +116,13 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
     }, once=True)
     if discovery is not None:
         status = "window_controls_observed"
+    elif result.status == "measurement_observed":
+        status = "window_measurement_observed"
     else:
         status = "window_grounded" if result.anchor is not None else "window_grounding_open"
     from interface.routes import chat_preflight
 
     await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)
     record_response_path(status, model_generation=False)
-    return observed_capability_response(said, text, status=status, complete=result.anchor is not None or discovery is not None)
+    complete = result.anchor is not None or discovery is not None or status == "window_measurement_observed"
+    return observed_capability_response(said, text, status=status, complete=complete)

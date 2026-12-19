@@ -1,4 +1,4 @@
-"""Bind measured intervals to declared state predicates before checking a trace."""
+"""Bind measured intervals or discover exact state signatures before checking a trace."""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -58,11 +58,11 @@ class MeasuredTrial(BaseModel):
 
 
 class GroundedFiniteTrace(BaseModel):
-    """Observations from an instrument with a declared coordinate and action vocabulary."""
+    """Observations with supplied anchors or exact state signatures learned from readings."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    anchors: dict[_Name, StateAnchor] = Field(min_length=1, max_length=128)
+    anchors: dict[_Name, StateAnchor] | None = Field(default=None, min_length=1, max_length=128)
     starting_read: CapturedMeasurement
     trials: list[MeasuredTrial] = Field(max_length=512)
     repetitions: int = Field(default=2, ge=2, le=8)
@@ -127,12 +127,51 @@ def distinguish_anchors(
     return separating, {"axis": axis, "max_compatible_anchors": worst, "requires_exact_reading": True}
 
 
+def _exact_state_signatures(
+    spec: GroundedFiniteTrace, scope: tuple[str, str],
+) -> tuple[dict[str, StateAnchor], set[str]]:
+    """Find complete point readings on the axes observed in the current capture scope."""
+    samples = [spec.starting_read]
+    samples.extend(
+        sample for trial in spec.trials for sample in (trial.before, trial.after)
+        if (sample.surface, sample.epoch) == scope and sample.sequence >= spec.starting_read.sequence
+    )
+    axes = set().union(*(sample.measurements.keys() for sample in samples))
+    if len(axes) > 16:
+        raise ValueError("the observed state uses more than 16 axes")
+    anchors: dict[str, StateAnchor] = {}
+    for sample in samples:
+        measurements = sample.measurements
+        if measurements.keys() != axes or any(low != high for low, high in measurements.values()):
+            continue
+        identity = canonical_request_hash(measurements)
+        key = f"observed:{identity}"
+        if key not in anchors:
+            anchors[key] = StateAnchor(measurements=measurements, reading=StateObservation(observation=key))
+            if len(anchors) > 128:
+                raise ValueError("the observed state signatures exceed the anchor limit")
+    return anchors, axes
+
+
 def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
     """Admit only compelled anchor identities and repeated observed successors."""
-    anchors = {name: anchor.measurements for name, anchor in spec.anchors.items()}
-    axes = set().union(*(bounds.keys() for bounds in anchors.values()))
+    scope = spec.starting_read.surface, spec.starting_read.epoch
+    if spec.anchors is None:
+        state_anchors, axes = _exact_state_signatures(spec, scope)
+    else:
+        state_anchors = spec.anchors
+        axes = set().union(*(anchor.measurements.keys() for anchor in state_anchors.values()))
+    anchors = {name: anchor.measurements for name, anchor in state_anchors.items()}
+    need_observed_controls = spec.require_observed_controls or spec.anchors is None
     captures: dict[tuple[str, str, int], CapturedMeasurement] = {}
     control_reads: dict[str, dict[tuple[str, ...], set[int]]] = defaultdict(lambda: defaultdict(set))
+
+    def next_read(sample: CapturedMeasurement, candidates: list[str]) -> tuple[list[str], dict[str, Any] | None]:
+        sample_axes, best = distinguish_anchors(anchors, sample.measurements, candidates)
+        if spec.anchors is None:
+            sample_axes = sorted(axis for axis in axes if axis not in sample.measurements
+                                 or sample.measurements[axis][0] != sample.measurements[axis][1])
+        return sample_axes, best
 
     def bound(sample: CapturedMeasurement) -> tuple[str | None, list[str]]:
         identity = sample.surface, sample.epoch, sample.sequence
@@ -148,16 +187,15 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
             control_reads[name][actions].add(sample.sequence)
         return name, candidates
 
-    if any(lo > hi for anchor in spec.anchors.values() for lo, hi in anchor.measurements.values()):
+    if any(lo > hi for bounds in anchors.values() for lo, hi in bounds.values()):
         raise ValueError("anchor intervals must be ordered")
     start, start_candidates = bound(spec.starting_read)
     gaps = []
     if start is None:
-        sample_axes, next_measurement = distinguish_anchors(anchors, spec.starting_read.measurements, start_candidates)
+        sample_axes, next_measurement = next_read(spec.starting_read, start_candidates)
         gaps.append({"kind": "ground_start", "candidates": start_candidates,
                      "sample_axes": sample_axes,
                      **({"next_measurement": next_measurement} if next_measurement else {})})
-    scope = spec.starting_read.surface, spec.starting_read.epoch
     capture_sequences = {spec.starting_read.capture_sha256: spec.starting_read.sequence}
     occurrences: dict[tuple[str, str, str], list[tuple[int, int]]] = defaultdict(list)
     last_sequence = -1
@@ -181,8 +219,8 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
         before, from_candidates = bound(a)
         after, to_candidates = bound(b)
         if before is None or after is None:
-            before_axes, before_measurement = distinguish_anchors(anchors, a.measurements, from_candidates) if before is None else ([], None)
-            after_axes, after_measurement = distinguish_anchors(anchors, b.measurements, to_candidates) if after is None else ([], None)
+            before_axes, before_measurement = next_read(a, from_candidates) if before is None else ([], None)
+            after_axes, after_measurement = next_read(b, to_candidates) if after is None else ([], None)
             gaps.append({"kind": "ground_trial", "trial": number,
                          "before_candidates": from_candidates, "after_candidates": to_candidates,
                          "before_sample_axes": before_axes, "after_sample_axes": after_axes,
@@ -231,10 +269,10 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
     inventories = []
     for name, choices in sorted(control_reads.items()):
         readings = set(choices)
-        anchor = spec.anchors[name].reading
+        anchor = state_anchors[name].reading
         if anchor.terminal is not None:
             readings.add(())
-        elif not spec.require_observed_controls and anchor.legal_actions is not None:
+        elif not need_observed_controls and anchor.legal_actions is not None:
             readings.add(tuple(sorted(anchor.legal_actions)))
         if len(readings) > 1 or any(not attempted_actions[name].issubset(options) for options in choices):
             gaps.append({
@@ -249,8 +287,8 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
         if len(sequences) >= spec.repetitions:
             inventories.append(ActionInventoryObservation(state=name, actions=list(options)))
     states = {
-        name: anchor.reading.model_copy(update={"legal_actions": None}) if spec.require_observed_controls else anchor.reading
-        for name, anchor in spec.anchors.items()
+        name: anchor.reading.model_copy(update={"legal_actions": None}) if need_observed_controls else anchor.reading
+        for name, anchor in state_anchors.items()
     }
     model = None
     if start is not None:
@@ -275,12 +313,14 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
         "next_observation": gaps[0] if gaps else model.get("next_observation") if model else None,
         "model": model,
     }
+    if spec.anchors is None:
+        body["observed_state_signatures"] = anchors
     if spec.outcome is not None and body["status"] == "proved":
         assert model is not None
         # This is the checked reachable world, obtained from the readings.
         # Target identities outside that world need their own evidence.
         targets = set(spec.outcome.targets)
-        absent = targets - (model["world"]["states"].keys() & spec.anchors.keys())
+        absent = targets - (model["world"]["states"].keys() & state_anchors.keys())
         if absent:
             body.update(status="unresolved", next_observation={
                 "kind": "ground_target", "states": sorted(absent),

@@ -936,7 +936,10 @@ def _grounded_finite_trace(given: Mapping[str, Any]) -> _EngineAnswer:
         return asked, "the capture model remains open", str(exc), {"status": "unresolved"}
     if result["status"] == "proved":
         certificate = result["model"]["abstraction"]
-        detail = f"The repeated captures support {certificate['classes']} outcome classes under the supplied anchors and controls."
+        source = "the exact state signatures and observed controls" if spec.anchors is None else "the supplied anchors and controls"
+        detail = f"The repeated captures support {certificate['classes']} outcome classes under {source}."
+        if spec.anchors is None:
+            detail += " The coordinates identify observed states. The captures supply no terminal values."
         if result["model"].get("environment_choices"):
             detail += " The policy accounts for every independently observed and listed outcome of each variable action."
         if outcome := result.get("outcome"):

@@ -402,3 +402,11 @@ The [window controls](../tests/test_grounded_finite_trace.py) feed a discovered
 selector back into the measurement reader and leave an indistinguishable
 control unresolved. A discovery receipt identifies the capture and its
 coverage. Action trials and hidden controls still need independent evidence.
+
+The same foreground reader can capture named measurements before any state
+definitions exist. The finite trace worker can derive identities from
+complete exact measurements within one capture scope. Repeated trials and
+observed action inventories are still required to check the resulting graph.
+Missing coordinates and conflicting successors leave the graph unresolved.
+The capture-derived identities carry no terminal values. The [grounding
+controls](../tests/test_grounded_finite_trace.py) exercise both paths.

@@ -629,7 +629,7 @@ async def finite_product_game(concern: Concern) -> Worked | DeferredWork | None:
 
 
 @_exact_way("grounded finite trace", GroundedFiniteTrace, "grounding a transition model in captured measurements",
-            "checks anchored state identities, repeated action results and contradictory readings before solving")
+            "derives or checks state identities and verifies repeated action results before solving")
 async def grounded_finite_trace(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("grounded finite trace", GroundedFiniteTrace, concern)
 

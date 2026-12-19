@@ -40,6 +40,47 @@ def _measurement(sequence, bounds):
 
 
 @pytest.mark.asyncio
+async def test_grounding_discovers_state_signatures_without_supplied_state_names():
+    def capture(sequence, point, controls):
+        return _measurement(sequence, [point, point]).model_copy(update={"controls": controls})
+
+    start = capture(0, 12, ["advance"])
+    end = capture(1, 34, [])
+    repeat = MeasuredTrial(before=capture(2, 12, ["advance"]), after=capture(3, 34, []), action="advance")
+    spec = GroundedFiniteTrace(starting_read=start, trials=[
+        MeasuredTrial(before=start, after=end, action="advance"), repeat,
+    ])
+    proof = ground_finite_trace(spec)
+    assert proof["status"] == "proved"
+    world = proof["model"]["world"]
+    next_state = world["states"][world["start"]]["transitions"]["advance"]
+    assert proof["observed_state_signatures"][world["start"]] == {"indicator": [12, 12]}
+    assert proof["observed_state_signatures"][next_state] == {"indicator": [34, 34]}
+    assert all(state["terminal"] is None for state in world["states"].values())
+
+    request = json.dumps({"schema": "aura.native_problem.v1", "backend": "grounded finite trace",
+                          "inputs": spec.model_dump(mode="json", exclude_none=True)})
+    result = await work_out_native_problem(request, within_s=8)
+    assert result is not None and result.complete
+    assert result.receipt["worker_evidence"]["observed_state_signatures"] == proof["observed_state_signatures"]
+
+    changed = repeat.model_copy(update={"after": capture(3, 50, [])})
+    contradictory = ground_finite_trace(spec.model_copy(update={"trials": [spec.trials[0], changed]}))
+    assert contradictory["status"] == "unresolved"
+    assert contradictory["next_observation"]["kind"] == "reconcile_transition"
+
+    blurred = start.model_copy(update={"measurements": {"indicator": [11, 13]}})
+    unresolved = ground_finite_trace(spec.model_copy(update={"starting_read": blurred, "trials": [repeat]}))
+    assert unresolved["status"] == "unresolved"
+    assert unresolved["next_observation"]["sample_axes"] == ["indicator"]
+
+    controls_unknown = repeat.model_copy(update={"after": capture(3, 34, None)})
+    unresolved = ground_finite_trace(spec.model_copy(update={"trials": [spec.trials[0], controls_unknown]}))
+    assert unresolved["status"] == "unresolved"
+    assert unresolved["next_observation"]["kind"] == "observe_actions"
+
+
+@pytest.mark.asyncio
 async def test_grounded_trace_replays_the_same_native_outcome_proof_and_keeps_ambiguity_open():
     observations = [(0, 7), (3, 9), (240, 245), (0, 15), (232, 245)]
     readings = [_measurement(index, list(bounds)) for index, bounds in enumerate(observations)]
@@ -586,7 +627,19 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
         assert "Level (slider) under Input" in result["response"]
         assert "Level (slider) under Output" in result["response"]
         assert all(word not in result["response"] for word in ("private value", "Duplicated", "Hidden", "Disabled", "OCR only"))
-    assert captures == ["Audio workbench"] * 3
+
+    requested_features = {"input": {"role": first.selector.role, "name": first.selector.name, "under": first.selector.under}}
+    for index, features in enumerate((requested_features, {
+        **requested_features, "output": {"role": "slider", "name": "Level"},
+    })):
+        asked = json.dumps({**request, "features": features})
+        body = chat.ChatRequest(message=asked, session_id=f"chat-window-measurement-{index}")
+        result = json.loads((await chat.api_chat(body, http, None, None)).body)
+        assert result["status"] == ("window_grounding_open" if index else "window_measurement_observed")
+        assert result["live_turn_contract"]["model_generation_used"] is False
+        assert '"input" = 12' in result["response"]
+        assert ('could not uniquely measure "output"' in result["response"]) is bool(index)
+    assert captures == ["Audio workbench"] * 5
 
 
 @pytest.mark.parametrize("request_text", [

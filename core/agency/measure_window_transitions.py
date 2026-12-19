@@ -82,8 +82,8 @@ class WindowGroundingRequest(BaseModel):
 
     @model_validator(mode="after")
     def _validate_axes(self) -> WindowGroundingRequest:
-        if (self.features is None) != (self.anchors is None):
-            raise ValueError("A state measurement needs both control selectors and state definitions.")
+        if self.anchors is not None and self.features is None:
+            raise ValueError("Checking state definitions requires control selectors.")
         for bounds in (self.anchors or {}).values():
             if bounds.keys() - (self.features or {}).keys() or any(lo > hi for lo, hi in bounds.values()):
                 raise ValueError("Each state needs declared measurement axes and ordered bounds.")
@@ -259,10 +259,14 @@ def read_window_grounding(request: WindowGroundingRequest) -> WindowGrounding:
         if discovery is None:
             return WindowGrounding("inventory_unavailable", "The window did not supply a fresh control reading.")
         return WindowGrounding("controls_observed", discovery=discovery)
-    assert request.anchors is not None
     measurement = measure_window(reading.inventory, request.features, sequence=time.monotonic_ns(), window_scope=window_scope)
     if measurement is None:
         return WindowGrounding("no_measurement", "I could not uniquely measure the requested controls.")
+    if request.anchors is None:
+        missing = sorted(request.features.keys() - measurement.measurements.keys())
+        if missing:
+            return WindowGrounding("measurement_partial", measurement=measurement, next_axis=missing[0])
+        return WindowGrounding("measurement_observed", measurement=measurement)
     anchor, candidates = match_measured_anchors(request.anchors, measurement.measurements)
     if anchor is not None:
         return WindowGrounding("grounded", measurement=measurement, anchor=anchor, candidates=(anchor,))
