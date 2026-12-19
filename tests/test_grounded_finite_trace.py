@@ -79,6 +79,14 @@ async def test_grounding_discovers_state_signatures_without_supplied_state_names
     assert unresolved["status"] == "unresolved"
     assert unresolved["next_observation"]["kind"] == "observe_actions"
 
+    forged = capture(4, 99, []).model_copy(update={"capture_sha256": end.capture_sha256})
+    repeated = ground_finite_trace(spec.model_copy(update={"trials": [
+        *spec.trials, MeasuredTrial(before=capture(3, 34, []), after=forged, action="advance"),
+    ]}))
+    assert repeated["status"] == "unresolved"
+    assert repeated["next_observation"]["kind"] == "repeated_capture"
+    assert repeated["observed_state_signatures"] == proof["observed_state_signatures"]
+
 
 @pytest.mark.asyncio
 async def test_grounded_trace_replays_the_same_native_outcome_proof_and_keeps_ambiguity_open():

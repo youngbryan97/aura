@@ -127,15 +127,39 @@ def distinguish_anchors(
     return separating, {"axis": axis, "max_compatible_anchors": worst, "requires_exact_reading": True}
 
 
-def _exact_state_signatures(
+def _admit_recorded_trials(
     spec: GroundedFiniteTrace, scope: tuple[str, str],
+) -> list[tuple[int, MeasuredTrial, str | None]]:
+    """Check capture identity and chronology before letting a trial define state."""
+    start = spec.starting_read
+    captures = {start.sequence: start}
+    capture_sequences = {start.capture_sha256: start.sequence}
+    last_sequence = -1
+    checked = []
+    for number, trial in sorted(enumerate(spec.trials), key=lambda item: item[1].before.sequence):
+        a, b = trial.before, trial.after
+        if (a.sequence < start.sequence or not last_sequence <= a.sequence < b.sequence
+                or (a.surface, a.epoch) != scope or (b.surface, b.epoch) != scope):
+            checked.append((number, trial, "capture_scope_or_order"))
+        elif any(captures.get(sample.sequence, sample) != sample for sample in (a, b)):
+            checked.append((number, trial, "reconcile_capture"))
+        elif a.capture_sha256 == b.capture_sha256 or any(
+            capture_sequences.get(sample.capture_sha256, sample.sequence) != sample.sequence for sample in (a, b)
+        ):
+            checked.append((number, trial, "repeated_capture"))
+        else:
+            last_sequence = b.sequence
+            capture_sequences.update((sample.capture_sha256, sample.sequence) for sample in (a, b))
+            captures.update((sample.sequence, sample) for sample in (a, b))
+            checked.append((number, trial, None))
+    return checked
+
+
+def _exact_state_signatures(
+    start: CapturedMeasurement, trials: list[tuple[int, MeasuredTrial, str | None]],
 ) -> tuple[dict[str, StateAnchor], set[str]]:
     """Find complete point readings on the axes observed in the current capture scope."""
-    samples = [spec.starting_read]
-    samples.extend(
-        sample for trial in spec.trials for sample in (trial.before, trial.after)
-        if (sample.surface, sample.epoch) == scope and sample.sequence >= spec.starting_read.sequence
-    )
+    samples = [start, *(sample for _, trial, gap in trials if gap is None for sample in (trial.before, trial.after))]
     axes = set().union(*(sample.measurements.keys() for sample in samples))
     if len(axes) > 16:
         raise ValueError("the observed state uses more than 16 axes")
@@ -156,14 +180,14 @@ def _exact_state_signatures(
 def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
     """Admit only compelled anchor identities and repeated observed successors."""
     scope = spec.starting_read.surface, spec.starting_read.epoch
+    trials = _admit_recorded_trials(spec, scope)
     if spec.anchors is None:
-        state_anchors, axes = _exact_state_signatures(spec, scope)
+        state_anchors, axes = _exact_state_signatures(spec.starting_read, trials)
     else:
         state_anchors = spec.anchors
         axes = set().union(*(anchor.measurements.keys() for anchor in state_anchors.values()))
     anchors = {name: anchor.measurements for name, anchor in state_anchors.items()}
     need_observed_controls = spec.require_observed_controls or spec.anchors is None
-    captures: dict[tuple[str, str, int], CapturedMeasurement] = {}
     control_reads: dict[str, dict[tuple[str, ...], set[int]]] = defaultdict(lambda: defaultdict(set))
 
     def next_read(sample: CapturedMeasurement, candidates: list[str]) -> tuple[list[str], dict[str, Any] | None]:
@@ -174,9 +198,6 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
         return sample_axes, best
 
     def bound(sample: CapturedMeasurement) -> tuple[str | None, list[str]]:
-        identity = sample.surface, sample.epoch, sample.sequence
-        if captures.setdefault(identity, sample) != sample:
-            raise ValueError("a capture identity has contradictory observations")
         if sample.measurements.keys() - axes or any(lo > hi for lo, hi in sample.measurements.values()):
             raise ValueError("measurements need declared axes and ordered bounds")
         name, candidates = match_measured_anchors(anchors, sample.measurements)
@@ -196,26 +217,12 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
         gaps.append({"kind": "ground_start", "candidates": start_candidates,
                      "sample_axes": sample_axes,
                      **({"next_measurement": next_measurement} if next_measurement else {})})
-    capture_sequences = {spec.starting_read.capture_sha256: spec.starting_read.sequence}
     occurrences: dict[tuple[str, str, str], list[tuple[int, int]]] = defaultdict(list)
-    last_sequence = -1
-    for number, trial in sorted(enumerate(spec.trials), key=lambda item: item[1].before.sequence):
+    for number, trial, gap in trials:
+        if gap is not None:
+            gaps.append({"kind": gap, "trial": number})
+            continue
         a, b = trial.before, trial.after
-        if (a.sequence < spec.starting_read.sequence or not last_sequence <= a.sequence < b.sequence
-                or (a.surface, a.epoch) != scope or (b.surface, b.epoch) != scope):
-            gaps.append({"kind": "capture_scope_or_order", "trial": number})
-            continue
-        if any(captures.get((*scope, sample.sequence), sample) != sample for sample in (a, b)):
-            gaps.append({"kind": "reconcile_capture", "trial": number})
-            continue
-        if a.capture_sha256 == b.capture_sha256 or any(
-            capture_sequences.get(sample.capture_sha256, sample.sequence) != sample.sequence
-            for sample in (a, b)
-        ):
-            gaps.append({"kind": "repeated_capture", "trial": number})
-            continue
-        last_sequence = b.sequence
-        capture_sequences.update((sample.capture_sha256, sample.sequence) for sample in (a, b))
         before, from_candidates = bound(a)
         after, to_candidates = bound(b)
         if before is None or after is None:
