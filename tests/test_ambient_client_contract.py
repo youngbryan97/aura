@@ -113,7 +113,7 @@ def test_audio_does_not_flow_before_voice_models_are_ready() -> None:
     opened = opened[: opened.index("ws.onmessage")]
     assert "setStatus('preparing')" in opened
     assert "setStatus('listening')" not in opened
-    startup = source[source.index("async function openSession") :]
+    startup = source[source.index("async function startSession") :]
     startup = startup[: startup.index("function surface")]
     assert "startCapture()" not in startup
     assert "connect();" in startup
@@ -135,7 +135,8 @@ def test_live_voice_turns_are_not_exported_into_chat_twice() -> None:
     export = source[source.index("function exportTranscript()") :]
     export = export[: export.index("async function toggleMute()")]
     assert "!line.mirroredToChat" in export
-    assert "if (missing.length) sink(missing)" in export
+    assert "if (!state.ambient && state.transcript.length)" in export
+    assert "if (missing.length && typeof sink === 'function') sink(missing)" in export
     chunk = source[source.index("case 'voice.chunk':") :]
     # To the next case, not the first break: the handler now leaves early for
     # speech that was rejected or interrupted, and that break is not its end.
