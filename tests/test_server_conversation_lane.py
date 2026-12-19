@@ -20152,6 +20152,58 @@ async def test_reply_coverage_uses_checked_clause_only_in_its_own_request():
         changed = request.replace("four rolls", "five rolls")
         assert reason in assess_user_facing_reply(changed, packaging).reasons
 
+@pytest.mark.asyncio
+async def test_mixed_inventory_draft_does_not_retry_an_already_checked_question(monkeypatch):
+    from core.conversation.supporting_evidence import source_findings_for_delivery
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.providers import engine_connection_pool as pool_module
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat as chat_routes
+    from interface.routes.chat_supporting_evidence import record_computational_support
+
+    prompt = (
+        "In the workshop I have four rolls of ribbon, each between 6 and 10 metres long. "
+        "If I use two of them, can I be sure at least 15 metres will remain? "
+        "How should I package the remaining rolls for the next shift?"
+    )
+    advice = "Put the rolls in a labelled bin for the next shift. Secure and label each roll."
+    calls = []
+
+    async def think(objective, context=None, **_kwargs):
+        calls.append(objective)
+        return SimpleNamespace(content=advice, metadata=_bound_live_mind_controls_metadata())
+
+    class Pool:
+        async def acquire_engine_connection(self, *_args, **_kwargs):
+            return None
+
+        async def execute_with_retry(self, _name, operation, **_kwargs):
+            return await operation()
+
+    engine = SimpleNamespace(think=think)
+    monkeypatch.setattr(pool_module, "get_engine_connection_pool", lambda: Pool())
+    patch_chat_lane(monkeypatch, "_desktop_secondary_model_repair_allowed", lambda **_kwargs: (True, "ready"))
+    patch_chat_lane(monkeypatch, "_gather_recent_user_messages_for_relevance", AsyncCallFixture(return_value=[]))
+    monkeypatch.setattr(chat_routes.ServiceContainer, "get", staticmethod(
+        lambda name, default=None: engine if name == "cognitive_engine" else default,
+    ))
+
+    trace = {}
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="inventory", turn_id=turn.turn_id):
+        await record_computational_support(prompt)
+        reply = await chat_routes._run_cognitive_engine_chat_turn(
+            prompt, visible_user_message=prompt, origin="user", timeout_s=60.0,
+            lane={"conversation_ready": True, "state": "ready", "foreground_endpoint": "Cortex"},
+            source="desktop_ui", require_engine=True, turn_trace=trace,
+        )
+        assert reply is not None
+        assert len(calls) == 1
+        final, packet = source_findings_for_delivery(prompt, reply)
+        assert not packet and "12 to 20 metres" in final and advice in final
+        assert trace.get("completion_retry_count", 0) == 0
+
+
 @pytest.mark.parametrize("following", [
     "Change how we plan for spare capacity.",
     "Tell me how to plan capacity and schedule it in the calendar.",
