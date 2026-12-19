@@ -25,7 +25,11 @@ from collections import deque
 from contextlib import nullcontext
 from typing import Any
 
-from core.conversation.sitting import bind_desk_conversation, current_desk_conversation, desk_context
+from core.conversation.sitting import (
+    bind_desk_conversation,
+    current_desk_conversation,
+    desk_context,
+)
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.lockdep import LockRank, checked_lock
 from core.utils.concurrency import cancel_and_join
