@@ -13,7 +13,7 @@ from typing import Any
 from core.container import ServiceContainer
 from core.runtime.errors import record_degradation
 from core.skills.base_skill import BaseSkill
-from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
+from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT, TakesNothing
 
 # last_commit_at older than this (with commits expected) counts as stale.
 _STALE_COMMIT_SECONDS = 15 * 60
@@ -26,13 +26,13 @@ class UplinkSkill(BaseSkill):
     result_schema = THE_SHARED_RESULT
 
     name = "uplink_local"
+    input_model = TakesNothing
     retry_safe = False  # external send/act — never double-fire on retry
     description = (
         "Verify local persistence for real: state-repository health (DB connected, "
         "consumer alive, commits flowing) plus a governed write-read-delete "
         "round-trip on the data directory. Reports exactly what was checked."
     )
-    inputs = {"goal": "objective"}
     output = "Evidence-backed persistence verdict"
 
     def match(self, goal: dict[str, Any]) -> bool:

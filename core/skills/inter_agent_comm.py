@@ -5,6 +5,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from pydantic import AliasChoices, BaseModel, Field
+
 from core.runtime.errors import record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.network_gateway import get_network_gateway
@@ -14,6 +16,11 @@ from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
 # Configure logger
 logger = logging.getLogger("Skills.InterAgent")
+
+class InterAgentInput(BaseModel):
+    agent_name: str = Field("", validation_alias=AliasChoices("agent_name", "recipient"), description="The peer agent it goes to, by name.")
+    message: str = Field("", description="What to say to it.")
+
 
 class InterAgentCommSkill(BaseSkill):
     """Skill for communication with registered local peer agents.
@@ -26,6 +33,7 @@ class InterAgentCommSkill(BaseSkill):
 
     
     name = "inter_agent_comm"
+    input_model = InterAgentInput
     retry_safe = False  # external send/act — never double-fire on retry
     description = "Send a message to a registered local peer agent to request assistance."
 
@@ -36,9 +44,8 @@ class InterAgentCommSkill(BaseSkill):
 
     async def execute(self, goal: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
         """Execute the communication request (Async)."""
-        params = goal.get("params", {}) if "params" in goal else goal
-        agent_name = params.get("agent_name") or params.get("recipient")
-        message = params.get("message")
+        asked = self.given(goal)
+        agent_name, message = asked.agent_name, asked.message
         
         if not agent_name or not message:
             return {"ok": False, "error": "Missing agent_name or message in params"}

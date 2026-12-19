@@ -318,6 +318,17 @@ class BaseSkill(ABC):
 
         return "transient"  # Default: give the retry loop a chance
 
+    def given(self, params: Any) -> Any:
+        """What this use was given, in its declared form, however the caller held it: the form itself, its fields, or its
+        fields under "params". A skill that read only the last was given nothing by the engine, which hands them over as they
+        are: planning mode could be entered and never left."""
+        model = self.input_model
+        if model is None or isinstance(params, model):
+            return params
+        held = dict(params or {})
+        inner = held.pop("params", None) if "params" not in model.model_fields else None
+        return model.model_validate({**held, **inner} if isinstance(inner, dict) else held)
+
     @abstractmethod
     async def execute(self, params: Any, context: dict[str, Any]) -> dict[str, Any]:
         """Execute the skill's core logic.

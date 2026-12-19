@@ -2,13 +2,14 @@ from datetime import datetime
 from typing import Any, Dict
 
 from core.skills.base_skill import BaseSkill
+from core.skills.what_every_skill_gives_back import TakesNothing
 
 
 class ClockSkill(BaseSkill):
     name = "clock"
+    input_model = TakesNothing
     description = "Get the current date and time."
     effect_scope = "status"
-    inputs = {}
     output = "Current date and time string"
     #: What a caller gets back, machine-readable. `output` above is prose: it
     #: tells a reader what to expect and tells a caller nothing it can check.

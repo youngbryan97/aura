@@ -24,10 +24,13 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from pydantic import BaseModel
+
 logger = logging.getLogger("Aura.WhatEverySkillGivesBack")
 
 __all__ = [
     "THE_SHARED_RESULT",
+    "TakesNothing",
     "check_a_result",
     "how_results_have_differed",
 ]
@@ -120,3 +123,8 @@ def how_results_have_differed() -> dict[str, dict[str, int]]:
 def forget_everything() -> None:
     """For tests. The live runtime never calls this."""
     _DIFFERED.clear()
+
+
+class TakesNothing(BaseModel):
+    """For a skill with nothing to be told. Saying so is what lets it be planned: one that says nothing of what it takes can
+    never be given all it needs."""

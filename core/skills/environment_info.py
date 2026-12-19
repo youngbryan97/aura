@@ -2,11 +2,18 @@ import os
 import platform
 import socket
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Literal
 
-from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
+from pydantic import BaseModel, Field
+
 from core.runtime.errors import record_degradation
 from core.skills.base_skill import BaseSkill
+from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
+
+
+class EnvironmentInput(BaseModel):
+    detail: Literal["basic", "full"] = Field("basic", description="How much to tell: the machine and system, or its memory, disk, load "
+                                                                  "and battery as well.")
 
 
 class EnvironmentSkill(BaseSkill):
@@ -18,9 +25,7 @@ class EnvironmentSkill(BaseSkill):
     name = "environment_info"
     description = "Self-Diagnostic: Returns information about the current server environment, location, and identity."
     effect_scope = "read_only"
-    inputs = {
-        "detail": "basic | full (default: basic)"
-    }
+    input_model = EnvironmentInput
     output = "Dictionary of system information."
 
     def match(self, goal: Dict[str, Any]) -> bool:
@@ -29,7 +34,7 @@ class EnvironmentSkill(BaseSkill):
         return any(kw in obj for kw in env_keywords)
 
     async def execute(self, goal: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
-        detail = goal.get("params", {}).get("detail", "basic")
+        detail = self.given(goal).detail
         
         # Issue 63 Fix: Robust user detection with getpass
         try:

@@ -7,7 +7,7 @@ from typing import Any
 from core.container import ServiceContainer
 from core.runtime.errors import Severity, record_degradation
 from core.skills.base_skill import BaseSkill
-from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
+from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT, TakesNothing
 
 logger = logging.getLogger("Skills.Dream")
 
@@ -97,10 +97,8 @@ class DreamSkill(BaseSkill):
 
 
     name = "force_dream_cycle"
+    input_model = TakesNothing
     description = "Initiates immediate memory consolidation and dead-letter queue (DLQ) re-processing."
-    inputs = {
-        "focus": "(Optional) A specific concept or timeframe to focus consolidation on."
-    }
 
     async def execute(
         self,

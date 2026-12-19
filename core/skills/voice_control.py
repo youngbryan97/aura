@@ -17,7 +17,7 @@ from typing import Any
 
 from core.container import ServiceContainer
 from core.runtime.errors import record_degradation
-from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
+from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT, TakesNothing
 from infrastructure import BaseSkill
 
 logger = logging.getLogger("Skills.VoiceControl")
@@ -44,6 +44,7 @@ class VoiceMuteSkill(BaseSkill):
     result_schema = THE_SHARED_RESULT
 
     name = "voice_mute"
+    input_model = TakesNothing
     description = "Disable the microphone and speech output."
     effect_scope = "state_mutation"
 
@@ -67,6 +68,7 @@ class VoiceUnmuteSkill(BaseSkill):
     result_schema = THE_SHARED_RESULT
 
     name = "voice_unmute"
+    input_model = TakesNothing
     description = "Re-enable the microphone and speech output."
     effect_scope = "state_mutation"
 
@@ -90,6 +92,7 @@ class VoiceStopTtsSkill(BaseSkill):
     result_schema = THE_SHARED_RESULT
 
     name = "voice_stop_tts"
+    input_model = TakesNothing
     description = "Stop speaking now, without disabling the microphone."
     effect_scope = "state_mutation"
 

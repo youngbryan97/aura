@@ -2,11 +2,11 @@
 Dedicated code generation with existing reasoning and sandbox execution checks.
 """
 
-from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
-from core.runtime.errors import record_degradation
 import logging
 from typing import Any, Dict
 
+from core.runtime.errors import record_degradation
+from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 from infrastructure import BaseSkill
 
 logger = logging.getLogger("Skills.Coding")
@@ -24,7 +24,8 @@ class CodingSkill(BaseSkill):
         self.brain = None
 
     async def execute(self, goal: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
-        params = goal.get("params", {})
+        # The engine hands over the fields as they are; only a caller of its own puts them under "params".
+        params = {**goal, **(goal.get("params") or {})}
         task = params.get("task", goal.get("objective", ""))
         language = params.get("language", "auto")
 

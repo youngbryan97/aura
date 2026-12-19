@@ -1,11 +1,19 @@
-from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
-from core.runtime.errors import record_degradation
 import logging
 from typing import Any, Dict
-from core.skills.base_skill import BaseSkill
+
+from pydantic import BaseModel, Field
+
 from core.container import ServiceContainer
+from core.runtime.errors import record_degradation
+from core.skills.base_skill import BaseSkill
+from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
 logger = logging.getLogger(__name__)
+
+class VisualContextInput(BaseModel):
+    prompt: str = Field("Describe what is currently happening on the screen.",
+                        description="What to find out about what is on the screen or in front of the camera.")
+
 
 class VisualContextSkill(BaseSkill):
     """
@@ -19,10 +27,12 @@ class VisualContextSkill(BaseSkill):
 
     
     name = "query_visual_context"
+    effect_scope = "read_only"
+    input_model = VisualContextInput
     description = "Analyze the current rolling visual buffer (last 3 frames of screen/camera) to understand visual context."
     
     async def execute(self, params: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
-        prompt = params.get("prompt", "Describe what is currently happening on the screen.")
+        prompt = self.given(params).prompt
         
         vision = ServiceContainer.get("continuous_vision", default=None)
         if not vision:

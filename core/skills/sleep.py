@@ -15,7 +15,7 @@ from typing import Any
 from core.container import ServiceContainer
 from core.runtime.errors import Severity, record_degradation
 from core.skills.base_skill import BaseSkill
-from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
+from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT, TakesNothing
 
 logger = logging.getLogger("Skills.Sleep")
 
@@ -110,6 +110,7 @@ class SleepSkill(BaseSkill):
     result_schema = THE_SHARED_RESULT
 
     name = "dream_sleep"
+    input_model = TakesNothing
     description = "Consolidates memories and evolves identity during downtime."
     timeout_seconds = 120.0
     metabolic_cost = 3
