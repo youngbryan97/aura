@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import asdict
 from typing import Any
 
 from core.agency.pixels_inside_control_trials import FrozenPixelFrame, PixelPress
@@ -54,19 +55,48 @@ def ground_pixel_transitions(
         )
 
     measured = []
+    deliveries = []
     ordinals: set[int] = set()
     last_release = -1.0
+    last_sequence = start.sequence - 1
     for press in trials:
         if (reason := press.refusal()) is not None:
             raise ValueError(f"the pixel control trial is unresolved: {reason}")
     for press in sorted(trials, key=lambda trial: trial.before.sequence):
-        if press.schedule.ordinal in ordinals or press.before.lower < last_release:
+        before, after = press.before, press.after
+        if (type(press.schedule.ordinal) is not int or press.schedule.ordinal < 0
+                or press.schedule.ordinal in ordinals or press.neutral_began < last_release
+                or before.sequence <= last_sequence or before.sequence < start.sequence
+                or (before != start and (before.sequence == start.sequence or before.lower < start.upper))):
             raise ValueError("the pixel control trials do not have independent acknowledged inputs")
         ordinals.add(press.schedule.ordinal)
         last_release = press.up_ack
-        measured.append(MeasuredTrial(before=measure(press.before), after=measure(press.after), action=press.schedule.key))
-    return ground_finite_trace(GroundedFiniteTrace(
+        last_sequence = after.sequence
+        trial = MeasuredTrial(before=measure(before), after=measure(after), action=press.schedule.key)
+        measured.append(trial)
+        deliveries.append({
+            "schedule": asdict(press.schedule),
+            "before_sha256": trial.before.capture_sha256,
+            "after_sha256": trial.after.capture_sha256,
+            "neutral_began": press.neutral_began,
+            "down_dispatch": press.down_dispatch,
+            "down_ack": press.down_ack,
+            "up_dispatch": press.up_dispatch,
+            "up_ack": press.up_ack,
+        })
+    grounded = ground_finite_trace(GroundedFiniteTrace(
         anchors=dict(anchors) if anchors is not None else None,
         starting_read=measure(start),
         trials=measured,
     ))
+    prior = grounded.pop("receipt_sha256")
+    body = {
+        **grounded,
+        "pixel_delivery": {
+            "schema": "aura.pixel_transition_delivery.v1",
+            "grounding_receipt_sha256": prior,
+            "trials": len(deliveries),
+            "deliveries_sha256": canonical_request_hash(deliveries),
+        },
+    }
+    return {**body, "receipt_sha256": canonical_request_hash(body)}

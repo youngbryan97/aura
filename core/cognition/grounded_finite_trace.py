@@ -65,6 +65,7 @@ class GroundedFiniteTrace(BaseModel):
     anchors: dict[_Name, StateAnchor] | None = Field(default=None, min_length=1, max_length=128)
     starting_read: CapturedMeasurement
     trials: list[MeasuredTrial] = Field(max_length=512)
+    state_reads: list[CapturedMeasurement] = Field(default_factory=list, max_length=512)
     repetitions: int = Field(default=2, ge=2, le=8)
     require_observed_controls: bool = False
     outcome_inventories: list[OutcomeInventoryObservation] = Field(default_factory=list, max_length=512)
@@ -156,10 +157,9 @@ def _admit_recorded_trials(
 
 
 def _exact_state_signatures(
-    start: CapturedMeasurement, trials: list[tuple[int, MeasuredTrial, str | None]],
+    samples: list[CapturedMeasurement],
 ) -> tuple[dict[str, StateAnchor], set[str]]:
     """Find complete point readings on the axes observed in the current capture scope."""
-    samples = [start, *(sample for _, trial, gap in trials if gap is None for sample in (trial.before, trial.after))]
     axes = set().union(*(sample.measurements.keys() for sample in samples))
     if len(axes) > 16:
         raise ValueError("the observed state uses more than 16 axes")
@@ -181,8 +181,27 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
     """Admit only compelled anchor identities and repeated observed successors."""
     scope = spec.starting_read.surface, spec.starting_read.epoch
     trials = _admit_recorded_trials(spec, scope)
+    captures = {spec.starting_read.sequence: spec.starting_read}
+    for _, trial, gap in trials:
+        if gap is None:
+            captures.update((sample.sequence, sample) for sample in (trial.before, trial.after))
+    by_digest = {sample.capture_sha256: sample.sequence for sample in captures.values()}
+    additional_reads = []
+    read_gaps = []
+    for number, sample in enumerate(spec.state_reads):
+        if (sample.surface, sample.epoch) != scope or sample.sequence < spec.starting_read.sequence:
+            read_gaps.append({"kind": "capture_scope_or_order", "state_read": number})
+        elif sample.sequence in captures:
+            if captures[sample.sequence] != sample:
+                read_gaps.append({"kind": "reconcile_capture", "state_read": number})
+        elif sample.capture_sha256 in by_digest:
+            read_gaps.append({"kind": "repeated_capture", "state_read": number})
+        else:
+            captures[sample.sequence] = sample
+            by_digest[sample.capture_sha256] = sample.sequence
+            additional_reads.append((number, sample))
     if spec.anchors is None:
-        state_anchors, axes = _exact_state_signatures(spec.starting_read, trials)
+        state_anchors, axes = _exact_state_signatures(list(captures.values()))
     else:
         state_anchors = spec.anchors
         axes = set().union(*(anchor.measurements.keys() for anchor in state_anchors.values()))
@@ -235,6 +254,13 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
                          **({"after_next_measurement": after_measurement} if after_measurement else {})})
             continue
         occurrences[before, trial.action, after].append((a.sequence, b.sequence))
+    gaps.extend(read_gaps)
+    for number, sample in additional_reads:
+        name, candidates = bound(sample)
+        if name is None:
+            axes_to_sample, best = next_read(sample, candidates)
+            gaps.append({"kind": "ground_state_read", "state_read": number, "candidates": candidates,
+                         "sample_axes": axes_to_sample, **({"next_measurement": best} if best else {})})
     successors: dict[tuple[str, str], set[str]] = defaultdict(set)
     observations = []
     for before, action, after in occurrences:
@@ -312,9 +338,9 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
     body = {
         "schema": "aura.grounded_finite_trace.v1",
         "status": "proved" if not gaps and model is not None and model["status"] == "proved" else "unresolved",
-        "request_sha256": canonical_request_hash(spec.model_dump(
-            mode="json", exclude=set() if spec.outcome_inventories else {"outcome_inventories"},
-        )),
+        "request_sha256": canonical_request_hash(spec.model_dump(mode="json", exclude={
+            field for field in ("outcome_inventories", "state_reads") if not getattr(spec, field)
+        })),
         "capture_scope": {"surface": scope[0], "epoch": scope[1]},
         "grounding_gaps": gaps,
         "next_observation": gaps[0] if gaps else model.get("next_observation") if model else None,

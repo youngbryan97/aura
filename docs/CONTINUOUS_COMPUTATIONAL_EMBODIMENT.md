@@ -410,3 +410,6 @@ observed action inventories are still required to check the resulting graph.
 Missing coordinates and conflicting successors leave the graph unresolved.
 The capture-derived identities carry no terminal values. The [grounding
 controls](../tests/test_grounded_finite_trace.py) exercise both paths.
+Separate reads within the same capture scope can settle a missing control
+inventory without repeating an action. Replayed captures cannot count twice.
+Pixel trial receipts also bind their acknowledged delivery intervals.

@@ -78,6 +78,16 @@ async def test_grounding_discovers_state_signatures_without_supplied_state_names
     unresolved = ground_finite_trace(spec.model_copy(update={"trials": [spec.trials[0], controls_unknown]}))
     assert unresolved["status"] == "unresolved"
     assert unresolved["next_observation"]["kind"] == "observe_actions"
+    extended = spec.model_copy(update={
+        "trials": [spec.trials[0], controls_unknown], "state_reads": [capture(5, 34, [])],
+    })
+    settled = ground_finite_trace(extended)
+    assert settled["status"] == "proved" and settled["model"]["observed_state_actions"] == 1
+    duplicate = extended.model_copy(update={"state_reads": [end, end]})
+    assert ground_finite_trace(duplicate)["status"] == "unresolved"
+    foreign = capture(6, 34, []).model_copy(update={"epoch": "another"})
+    rejected = ground_finite_trace(extended.model_copy(update={"state_reads": [foreign]}))
+    assert rejected["next_observation"] == {"kind": "capture_scope_or_order", "state_read": 0}
 
     forged = capture(4, 99, []).model_copy(update={"capture_sha256": end.capture_sha256})
     repeated = ground_finite_trace(spec.model_copy(update={"trials": [
@@ -311,6 +321,12 @@ def test_scoped_pixel_trials_feed_the_transition_model_from_measured_pixels(monk
     result = ground_pixel_transitions(start, trials, regions=regions, anchors=_anchors())
     assert result["model"]["status"] == "proved"
     assert decoded == [trials[0].before.sequence, trials[0].after.sequence]
+    redelivered = ground_pixel_transitions(start, [
+        trials[0], replace(trials[1], up_ack=trials[1].up_ack + .01),
+    ], regions=regions, anchors=_anchors())
+    assert redelivered["model"] == result["model"]
+    assert redelivered["pixel_delivery"]["deliveries_sha256"] != result["pixel_delivery"]["deliveries_sha256"]
+    assert redelivered["receipt_sha256"] != result["receipt_sha256"]
     discovered = ground_pixel_transitions(start, trials, regions=regions)
     assert discovered["status"] == "unresolved"
     assert discovered["model"]["observed_state_actions"] == 1
@@ -329,6 +345,13 @@ def test_scoped_pixel_trials_feed_the_transition_model_from_measured_pixels(monk
     for press in (replayed_press, replace(replayed_press, schedule=trials[1].schedule)):
         with pytest.raises(ValueError, match="independent acknowledged inputs"):
             ground_pixel_transitions(start, [trials[0], press], regions=regions, anchors=_anchors())
+    for opening, runs in (
+        (frame(1, 5.15, 5), trials),
+        (start, [trials[0], replace(trials[1], neutral_began=trials[0].up_ack - .01)]),
+        (start, [trials[0], replace(trials[1], before=replace(trials[1].before, sequence=3))]),
+    ):
+        with pytest.raises(ValueError, match="independent acknowledged inputs"):
+            ground_pixel_transitions(opening, runs, regions=regions, anchors=_anchors())
 
 
 def test_window_measurements_leave_aliased_or_ocr_only_controls_unmeasured():
