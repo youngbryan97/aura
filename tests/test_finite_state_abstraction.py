@@ -2250,11 +2250,37 @@ async def test_native_time_keeps_all_branches_and_respects_exact_vs_cumulative_h
     even = spec.model_copy(update={"steps": spec.steps + 1})
     assert advance_finite_time(even)["destinations"] == ["a"]
     assert advance_finite_time(even.model_copy(update={"hold_terminal": True}))["destinations"] == ["a", "done"]
-    assert advance_finite_time(spec.model_copy(update={"horizon": "within"}))["destinations"] == ["a", "b", "done"]
+    cumulative = advance_finite_time(spec.model_copy(update={"horizon": "within"}))
+    assert cumulative["destinations"] == ["a", "b", "done"]
+    assert cumulative["frontier_rounds"] == 2 and cumulative["squared_relations"] == 0
     assert advance_finite_time(spec.model_copy(update={"max_work": 1}))["status"] == "unresolved"
     request = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite time", "inputs": spec.model_dump(mode="json")})
     answer = await work_out_native_problem(request, within_s=5)
     assert answer is not None and answer.complete and answer.receipt["worker_evidence"] == odd
+
+
+def test_cumulative_horizon_visits_each_state_once_even_when_walks_multiply():
+    from core.cognition.finite_time import FiniteTime, advance_finite_time
+
+    size = 301
+    states = {
+        str(i): {"observation": "", "transitions": {
+            "single": str((i + 1) % size), "double": str((i + 2) % size),
+        }} for i in range(size)
+    }
+    states["end"] = {"observation": "", "terminal": 1}
+    states["5"]["transitions"]["finish"] = "end"
+    spec = FiniteTime.model_validate({
+        "world": {"start": "0", "states": states}, "initial": ["0", "10"],
+        "steps": 10**60, "horizon": "within", "max_work": 500,
+    })
+    result = advance_finite_time(spec)
+    assert result["status"] == "proved" and set(result["destinations"]) == set(states)
+    assert result["work"] == len(states) + result["frontier_rounds"]
+    assert advance_finite_time(spec.model_copy(update={"steps": 2}))["destinations"] == sorted(
+        str(index) for index in (*range(5), *range(10, 15))
+    )
+    assert advance_finite_time(spec.model_copy(update={"max_work": result["work"] - 1}))["status"] == "unresolved"
 
 
 def test_finite_time_composes_only_states_closed_under_successors_from_the_starts():

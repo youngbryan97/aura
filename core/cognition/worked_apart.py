@@ -1613,9 +1613,13 @@ def _finite_time(given: Mapping[str, Any]) -> _EngineAnswer:
         return asked, "the time calculation is unresolved", str(exc), {"status": "unresolved"}
     if result["status"] != "proved":
         return asked, "the time calculation is unresolved", result["reason"].capitalize() + ".", result
-    horizon = "after exactly" if spec.horizon == "exactly" else "within"
+    if spec.horizon == "within":
+        return asked, f"{result['reachable_states']} possible destinations", (
+            f"I found the states reachable within {result['steps']} steps by checking first arrivals "
+            f"in {result['frontier_rounds']} rounds. The receipt names every resulting state."
+        ), result
     return asked, f"{result['reachable_states']} possible destinations", (
-        f"I computed the states reachable {horizon} {result['steps']} steps by composing the transition relation "
+        f"I computed the states reachable after exactly {result['steps']} steps by composing the transition relation "
         f"in {result['squared_relations']} rounds of squaring over {result['relation_states']} states "
         "reachable from the supplied starts. The receipt names every resulting state."
     ), result

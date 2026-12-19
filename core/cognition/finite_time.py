@@ -24,7 +24,7 @@ class FiniteTime(BaseModel):
     max_work: int = Field(default=250_000, ge=1, le=2_000_000)
 
 
-class _WorkExhausted(Exception):
+class _WorkBudgetExceededError(Exception):
     pass
 
 
@@ -54,7 +54,7 @@ def advance_finite_time(spec: FiniteTime) -> dict[str, Any]:
 
     horizon = spec.steps
     rows = tuple(sum(1 << indices[child] for child in set(states[name].transitions.values()))
-                 | ((1 << index) if spec.horizon == "within" or spec.hold_terminal and states[name].terminal is not None else 0)
+                 | ((1 << index) if spec.hold_terminal and states[name].terminal is not None else 0)
                  for index, name in enumerate(names))
     population = sum(1 << indices[name] for name in starts)
     body: dict[str, Any] = {"schema": "aura.finite_time.v1", "request_sha256": canonical_request_hash(spec.model_dump(mode="json")),
@@ -65,34 +65,46 @@ def advance_finite_time(spec: FiniteTime) -> dict[str, Any]:
         nonlocal work
         work += 1 + mask.bit_count()
         if work > spec.max_work:
-            raise _WorkExhausted
+            raise _WorkBudgetExceededError
         result = 0
         for index in positions(mask):
             result |= relation[index]
         return result
 
-    squared = 0
+    squared = frontier_rounds = 0
     try:
-        while horizon and population:
-            if horizon & 1:
-                population = follow(population, rows)
-            horizon >>= 1
-            if horizon and population:
-                composition: dict[int, int] = {}
-                for row in rows:
-                    if row not in composition:
-                        composition[row] = follow(row, rows)
-                following = tuple(composition[row] for row in rows)
-                squared += 1
-                if following == rows:
-                    # Idempotence makes every remaining positive power equal.
+        if spec.horizon == "within":
+            # Only first arrivals can improve a shortest path. Once the
+            # frontier empties, additional time cannot add destinations.
+            frontier = population
+            while horizon and frontier:
+                frontier = follow(frontier, rows) & ~population
+                population |= frontier
+                frontier_rounds += 1
+                horizon -= 1
+        else:
+            while horizon and population:
+                if horizon & 1:
                     population = follow(population, rows)
-                    break
-                rows = following
-    except _WorkExhausted:
-        return {**body, "status": "unresolved", "reason": "relation composition exhausted its work budget",
+                horizon >>= 1
+                if horizon and population:
+                    composition: dict[int, int] = {}
+                    for row in rows:
+                        if row not in composition:
+                            composition[row] = follow(row, rows)
+                    following = tuple(composition[row] for row in rows)
+                    squared += 1
+                    if following == rows:
+                        # Idempotence makes every remaining positive power equal.
+                        population = follow(population, rows)
+                        break
+                    rows = following
+    except _WorkBudgetExceededError:
+        return {**body, "status": "unresolved", "reason": "reachability calculation exhausted its work budget",
                 "work": spec.max_work}
     destinations = [names[index] for index in positions(population)]
     body.update(status="proved", destinations=destinations, reachable_states=len(destinations),
                 squared_relations=squared, work=work)
+    if spec.horizon == "within":
+        body["frontier_rounds"] = frontier_rounds
     return {**body, "receipt_sha256": canonical_request_hash(body)}

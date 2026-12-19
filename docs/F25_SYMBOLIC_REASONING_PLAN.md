@@ -67,7 +67,7 @@ single action. A short run reports the proved exclusions and leaves the
 invariant open.
 The finite time worker takes a complete observed transition graph and
 computes all possible destinations at or within a horizon. It composes
-the relation by squaring, shares equal rows, and stops squaring if the
+the relation for exact horizons by squaring, shares equal rows, and stops squaring if the
 relation becomes idempotent. A cyclic regression distinguishes outcomes
 at \(10^{44}+1\) steps from the next exact horizon. A separate comparison
 matched 2,800 direct traversals. Opponent choices contribute to what is
@@ -78,6 +78,12 @@ two-state cycle uses the same composition work as the isolated cycle.
 A query that starts outside that cycle can still enter it. A separate
 deterministic check matched 3,072 successive evaluations across exact
 and cumulative horizons, with and without terminal persistence.
+For cumulative horizons, a state only enters the frontier on its first
+arrival. Every successor therefore needs to be considered only once as a
+frontier state, even through cycles. In a branching cyclic example with
+302 destinations and a horizon of \(10^{60}\), this used 448 work units
+versus 159,152 with the previous relation squaring and gave the same
+destinations. A further 2,250 checks matched direct traversal.
 The ranked threshold game addresses a different question. When every
 move is an additive shift available throughout play and the stopping
 condition is linear, the condition determines a scalar rank. The engine
