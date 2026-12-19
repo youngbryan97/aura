@@ -20122,6 +20122,33 @@ async def test_coordinated_exact_arithmetic_answers_its_presentation_requirement
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("grammar_ready", [False, True])
+async def test_native_calculation_allows_parser_startup_within_the_support_deadline(monkeypatch, grammar_ready):
+    from core.conversation.supporting_evidence import complete_supported_reply
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_supporting_evidence as support
+
+    real_executor = support.run_interactive_cpu
+    requests = []
+
+    async def observe(function, *args, timeout_s):
+        if function is support._written_subproblems:
+            requests.append(timeout_s)
+        return await real_executor(function, *args, timeout_s=timeout_s)
+
+    monkeypatch.setattr("core.language.english_grammar.held", lambda: grammar_ready)
+    monkeypatch.setattr(support, "run_interactive_cpu", observe)
+    request = "Compute 7 * 11 and 24 divided by 7."
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="arithmetic-warmup", turn_id=turn.turn_id):
+        await support.record_computational_support(request)
+        response = complete_supported_reply(request)
+    assert requests == [2.0 if grammar_ready else 6.0]
+    assert "7 * 11 = 77." in response and "24 / 7 = 24/7." in response
+
+
+@pytest.mark.asyncio
 async def test_practical_question_binds_the_range_from_the_next_sentence():
     from core.cognition.quantity_remainders import read_inventory_remainder
     from core.conversation.supporting_evidence import (

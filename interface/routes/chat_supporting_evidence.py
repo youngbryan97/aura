@@ -336,6 +336,8 @@ def _named_specialist_inputs(request: str) -> tuple[_FormalSubproblem, ...]:
 
 async def record_computational_support(request: str, *, allow_named: bool = True) -> None:
     """Carry independent native calculations or proofs into a mixed reply."""
+    from core.language.english_grammar import held as grammar_is_warm
+
     possibly_bounded = len(request) <= 4096 and "?" in request and bool(
         re.search(r"\beach\b|\ball\s+(?:between|from|[0-9])\b", request, re.IGNORECASE)
     )
@@ -365,7 +367,8 @@ async def record_computational_support(request: str, *, allow_named: bool = True
                     plain[start:end] = " " * (end - start)
                 try:
                     proof = await run_interactive_cpu(
-                        _inventory_support, "".join(plain), timeout_s=time_for_supporting_read(2.0),
+                        _inventory_support, "".join(plain),
+                        timeout_s=time_for_supporting_read(2.0 if grammar_is_warm() else 6.0),
                     )
                 except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
                     record_degradation(
@@ -390,7 +393,8 @@ async def record_computational_support(request: str, *, allow_named: bool = True
                 await _keep_written_subproblems(request, marked)
             if len(request) <= 4096:
                 written = await run_interactive_cpu(
-                    _written_subproblems, request, quoted, timeout_s=time_for_supporting_read(2.0),
+                    _written_subproblems, request, quoted,
+                    timeout_s=time_for_supporting_read(2.0 if grammar_is_warm() else 6.0),
                 )
                 await _keep_written_subproblems(request, written)
     except TimeoutError as exc:
