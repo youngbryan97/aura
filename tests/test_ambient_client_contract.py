@@ -157,6 +157,11 @@ def test_playback_worklet_reports_only_live_audio_and_fades_before_drop() -> Non
         "if (this._available === 0) this._dropAll()"
     )
     assert "sourceSampleRate" in source
+    assert source.count("utteranceId: this._utteranceId") == 3
+    voice = _voice()
+    playback = voice[voice.index("state.speechNode.port.onmessage ="):voice.index("state.asideNode.port.onmessage =")]
+    assert "d.utteranceId !== state.speechUtteranceId" in playback
+    assert playback.count("utterance_id: d.utteranceId") == 3
 
 
 def test_the_overheard_line_is_transient_and_never_enters_the_thread() -> None:

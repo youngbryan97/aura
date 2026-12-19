@@ -563,36 +563,37 @@
 
         state.speechNode.port.onmessage = (e) => {
             const d = e.data;
+            if (!d.utteranceId || d.utteranceId !== state.speechUtteranceId
+                || state.interruptedUtterances.has(d.utteranceId)) return;
             if (d.type === 'progress') {
                 state.playedMs = d.playedMs;
                 state.bufferedMs = d.bufferedMs;
                 state.auraLevel = d.level;
                 // The server needs this to know what was actually heard.
                 if (
-                    state.speechUtteranceId > 0
-                    && (state.lastPlaybackReportMs < 0
-                        || Math.abs(d.playedMs - state.lastPlaybackReportMs) >= 35)
+                    state.lastPlaybackReportMs < 0
+                    || Math.abs(d.playedMs - state.lastPlaybackReportMs) >= 35
                 ) {
                     state.lastPlaybackReportMs = d.playedMs;
                     sendCommand('playback', {
                         played_ms: d.playedMs,
-                        utterance_id: state.speechUtteranceId,
+                        utterance_id: d.utteranceId,
                     });
                 }
-            } else if (d.type === 'drained' && state.speechUtteranceId > 0) {
+            } else if (d.type === 'drained') {
                 state.playedMs = d.playedMs;
                 state.bufferedMs = 0;
                 state.lastPlaybackReportMs = d.playedMs;
                 sendCommand('playback', {
                     played_ms: d.playedMs,
-                    utterance_id: state.speechUtteranceId,
+                    utterance_id: d.utteranceId,
                     drained: true,
                 });
             } else if (d.type === 'overflow') {
                 console.warn('[voice] playback buffer overflow, dropped', d.dropped, 'samples');
                 sendCommand('playback', {
                     played_ms: state.playedMs,
-                    utterance_id: state.speechUtteranceId,
+                    utterance_id: d.utteranceId,
                     overflow_samples: d.dropped,
                 });
             }
@@ -973,7 +974,7 @@
         state.playedMs = 0;
         state.bufferedMs = 0;
         state.lastPlaybackReportMs = -1;
-        if (state.speechNode) state.speechNode.port.postMessage({ type: 'reset' });
+        if (state.speechNode) state.speechNode.port.postMessage({ type: 'reset', utteranceId: state.speechUtteranceId });
     }
 
     function resetSpeechPlayback() {

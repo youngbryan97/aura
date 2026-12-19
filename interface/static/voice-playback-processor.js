@@ -30,6 +30,7 @@ class VoicePlaybackProcessor extends AudioWorkletProcessor {
         // Frames actually rendered to the speakers. This — not how much the
         // server sent — is the honest answer to "what did the user hear".
         this._playedFrames = 0;
+        this._utteranceId = 0;
         this._reportCountdown = 0;
 
         // Short linear fade applied when flushing, so an interruption sounds
@@ -79,6 +80,7 @@ class VoicePlaybackProcessor extends AudioWorkletProcessor {
             case 'reset':
                 this._dropAll();
                 this._playedFrames = 0;
+                this._utteranceId = msg.utteranceId || 0;
                 this._fadeRemaining = 0;
                 this._draining = false;
                 this._gain = 1;
@@ -137,7 +139,7 @@ class VoicePlaybackProcessor extends AudioWorkletProcessor {
         // newest instead and report it — silently losing audio mid-sentence
         // is the kind of bug that looks like a model failure.
         if (this._available + output.length > this._capacity) {
-            this.port.postMessage({ type: 'overflow', dropped: output.length });
+            this.port.postMessage({ type: 'overflow', dropped: output.length, utteranceId: this._utteranceId });
             return;
         }
         for (let i = 0; i < output.length; i++) {
@@ -199,6 +201,7 @@ class VoicePlaybackProcessor extends AudioWorkletProcessor {
             this._reportCountdown = Math.round(sampleRate * 0.05);
             this.port.postMessage({
                 type: 'progress',
+                utteranceId: this._utteranceId,
                 playedMs: (this._playedFrames / sampleRate) * 1000,
                 bufferedMs: (this._available / sampleRate) * 1000,
                 level: this._level,
@@ -209,6 +212,7 @@ class VoicePlaybackProcessor extends AudioWorkletProcessor {
             this._draining = false;
             this.port.postMessage({
                 type: 'drained',
+                utteranceId: this._utteranceId,
                 playedMs: (this._playedFrames / sampleRate) * 1000,
             });
         }

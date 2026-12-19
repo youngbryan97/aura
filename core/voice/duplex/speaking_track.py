@@ -22,7 +22,6 @@ class SpeakingTrack:
     intended: str = ""
     chunks: list[tuple[str, float]] = field(default_factory=list)
     sent_duration_s: float = 0.0
-    last_piece_s: float = 0.0  # the audio sent last: a drain reported before it began playing was a gap, not the end
     started_at: float = 0.0
     token: CancellationToken = field(default_factory=CancellationToken)
 
@@ -36,19 +35,21 @@ class SpeakingTrack:
             self.chunks.append((text, duration_s))
         self.sent_duration_s += duration_s
 
-    def spoken_prefix(self, played_s: float) -> str:
+    def spoken_prefix(self, played_s: float, *, include_partial_clause: bool = True) -> str:
         """The text corresponding to ``played_s`` seconds of playback."""
         if played_s <= 0:
             return ""
         out: list[str] = []
         remaining = played_s
         for text, duration in self.chunks:
-            if remaining <= 0:
+            if remaining <= 0 or duration <= 0:
                 break
             if remaining >= duration:
                 out.append(text)
                 remaining -= duration
                 continue
+            if not include_partial_clause:
+                break
             # Partially played chunk: approximate by word fraction. Speech
             # is not uniform in time, but for the purpose of "what did they
             # hear" a proportional cut is far closer than all-or-nothing.

@@ -161,8 +161,8 @@ def test_interruption_hands_the_unheard_tail_to_the_next_turn():
     bridge.record_spoken(record)
     effective = bridge._compose_effective_message("wait, what?")
 
-    # The engine is told what the user did and did not hear...
-    assert "did not hear" in effective
+    assert 'Rendered prefix: "Yeah, I think so."' in effective
+    assert "Unconfirmed remainder" in effective
     assert "The tricky part" in effective
     # ...and the user's own words survive verbatim at the end.
     assert effective.endswith("wait, what?")
@@ -173,7 +173,7 @@ def test_uninterrupted_turn_adds_no_interruption_note():
     bridge.record_spoken(SpokenRecord(intended="All of it.", spoken="All of it.", interrupted=False))
     effective = bridge._compose_effective_message("next question")
 
-    assert "did not hear" not in effective
+    assert "Unconfirmed remainder" not in effective
     assert effective.endswith("next question")
 
 
@@ -973,6 +973,60 @@ def test_zero_audio_is_never_recorded_as_fully_spoken():
         await session.close()
 
     asyncio.run(exercise())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reported_ms, drained, spoken", [
+    (None, False, ""),
+    (160, True, "First clause."),
+    (299, False, "First clause."),
+    (300, True, "First clause. Second clause."),
+])
+async def test_playback_timeout_releases_the_floor_without_certifying_transmitted_audio(
+    monkeypatch, reported_ms, drained, spoken,
+):
+    from itertools import count
+
+    from core.voice.duplex.tts_stream import SynthesisResult
+
+    class Tts:
+        async def stream(self, chunks, _spec, _token):
+            async for text in chunks:
+                yield SynthesisResult(
+                    samples=np.ones(3600, dtype=np.float32), sample_rate=24000, text=text, synth_ms=1.0, engine="test",
+                )
+
+        def shutdown(self):
+            return None
+
+    async def pieces():
+        yield "First clause."
+        yield "Second clause."
+
+    async def send_json(_payload):
+        return None
+
+    async def send_binary(payload):
+        if len(payload) == 8 and reported_ms is not None:
+            await session.handle_command({
+                "command": "playback", "utterance_id": session._speaking.utterance_id,
+                "played_ms": reported_ms, "drained": drained,
+            })
+
+    clock = count(step=10)
+    monkeypatch.setattr("core.voice.duplex.session.monotonic_time", lambda: next(clock))
+    session = DuplexVoiceSession(
+        session_id="playback-confirmation", send_json=send_json, send_binary=send_binary, tts=Tts(),
+    )
+    await session._deliver_utterance(pieces(), cause=None, expected_pieces=2)
+    record = session._mind.last_spoken
+    assert session.state.value == "listening"
+    assert record.spoken == spoken
+    assert record.delivery_complete is (reported_ms == 300)
+    assert record.playback_confirmed is record.delivery_complete
+    if not spoken:
+        assert session._last_reply_ended_at == 0.0
+    await session.close()
 
 
 def test_oversized_audio_is_rejected_before_frame_iteration():

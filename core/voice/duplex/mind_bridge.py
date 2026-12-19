@@ -68,10 +68,10 @@ Responder = Callable[..., Coroutine[Any, Any, str | None]]
 
 @dataclass(slots=True)
 class SpokenRecord:
-    """What she actually got out loud, versus what she meant to say.
+    """Speech supported by playback evidence, alongside the intended text.
 
-    ``spoken`` is the ground truth of the conversation: it is what the user
-    heard. ``intended`` is only useful for diagnostics.
+    ``spoken`` is the best supported rendered prefix. Playback does not
+    establish what a participant heard or understood.
     """
 
     intended: str = ""
@@ -80,10 +80,11 @@ class SpokenRecord:
     delivery_complete: bool = True
     started_at: float = 0.0
     ended_at: float = 0.0
+    playback_confirmed: bool | None = None
 
     @property
     def unheard(self) -> str:
-        """The tail she never delivered."""
+        """The tail outside the supported spoken prefix."""
         if not self.interrupted and self.delivery_complete:
             return ""
         intended = self.intended.strip()
@@ -454,10 +455,9 @@ class MindBridge:
             if unheard:
                 heard = pending.spoken.strip()
                 parts.append(
-                    "[voice context: your previous spoken reply did not finish. "
-                    f'The user heard only: "{heard[:400]}". '
-                    f'They did not hear: "{unheard[:400]}". '
-                    "Treat the unheard part as unsaid — do not assume they know it.]"
+                    "[voice context: playback of the previous reply was not confirmed in full. "
+                    f'Rendered prefix: "{heard[:400]}". Unconfirmed remainder: "{unheard[:400]}". '
+                    "Avoid assuming the listener heard the remainder.]"
                 )
 
         parts.append(transcript)
@@ -475,7 +475,7 @@ class MindBridge:
             if self._on_cut_off is not None:
                 self._on_cut_off(record.spoken)
             logger.info(
-                "Interrupted after %d of %d chars; %d chars never heard",
+                "Incomplete voice delivery after %d of %d chars (%d outside the supported prefix)",
                 len(record.spoken),
                 len(record.intended),
                 len(record.unheard),

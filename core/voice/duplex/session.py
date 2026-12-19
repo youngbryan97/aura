@@ -1620,6 +1620,7 @@ class DuplexVoiceSession:
                 clause_open = not result.ends_clause
                 if not result.samples.size:
                     continue  # an empty frame would not advance the client's sequence, and the next would look lost
+                self._client_playback_drained = False  # more audio is on its way to be played
                 await self._send_binary(
                     protocol.encode_audio(
                         float32_to_pcm16(result.samples),
@@ -1628,8 +1629,6 @@ class DuplexVoiceSession:
                         utterance_id=track.utterance_id,
                     )
                 )
-                track.last_piece_s = result.duration_s
-                self._client_playback_drained = False  # more audio is on its way to be played
                 seq += 1
         except asyncio.CancelledError:
             raise
@@ -1656,10 +1655,10 @@ class DuplexVoiceSession:
 
         if self._speaking is track and not track.token.cancelled:
             delivered_text = " ".join(chunk_text for chunk_text, _ in track.chunks)
-            delivery_complete = bool(track.chunks) and not synthesis_failed and (
+            synthesis_complete = not synthesis_failed and (
                 expected_pieces is None or len(track.chunks) == expected_pieces
             )
-            if not track.chunks:
+            if not seq:
                 self._mind.record_spoken(
                     SpokenRecord(
                         intended=intended_text,
@@ -1699,10 +1698,11 @@ class DuplexVoiceSession:
             # LISTENING here would disarm barge-in for the remaining twelve
             # seconds — the user would talk over her and nothing would stop.
             # So the turn stays open until the audio has actually been heard.
-            await self._await_playback_drain(track)
+            playback_confirmed = await self._await_playback_drain(track)
             if track.token.cancelled or self._speaking is not track:
                 return delivered_text
 
+            delivery_complete = playback_confirmed and synthesis_complete
             if self._client_playback_overflow_samples:
                 delivery_complete = False
                 record_degradation(
@@ -1718,28 +1718,34 @@ class DuplexVoiceSession:
                     severity="warning",
                 )
 
+            played_s = track.sent_duration_s + 1e-9 if playback_confirmed else self._client_played_s
+            spoken = track.spoken_prefix(played_s, include_partial_clause=False)
+            delivery_complete = delivery_complete and spoken == delivered_text
             self._mind.record_spoken(
                 SpokenRecord(
                     intended=intended_text,
-                    spoken=delivered_text,
+                    spoken=spoken,
                     interrupted=False,
                     delivery_complete=delivery_complete,
                     started_at=track.started_at,
                     ended_at=time.monotonic(),
+                    playback_confirmed=playback_confirmed,
                 )
             )
             self._speaking = None
             # The floor is open from here. Inside the ambient window, a bare
             # reply needs no name — which is the whole reason a conversation
             # with her feels like one rather than like a series of commands.
-            self._last_reply_ended_at = time.monotonic()
+            if spoken:
+                self._last_reply_ended_at = time.monotonic()
             await self._send_json({"type": protocol.EVT_METRICS, **self._metrics.as_dict()})
             logger.info("voice turn spoken: %s", self._metrics.as_dict())  # the split, readable in her log (U02)
             await self._mind.publish(
                 "spoke",
                 {
-                    "chars": len(delivered_text),
+                    "chars": len(spoken),
                     "delivery_complete": delivery_complete,
+                    "playback_confirmed": playback_confirmed,
                     **self._metrics.as_dict(),
                 },
             )
@@ -1747,37 +1753,34 @@ class DuplexVoiceSession:
             return delivered_text
         return " ".join(chunk_text for chunk_text, _ in track.chunks)
 
-    async def _await_playback_drain(self, track: _SpeakingTrack) -> None:
+    async def _await_playback_drain(self, track: _SpeakingTrack) -> bool:
         """Stay in SPEAKING until the client has actually played the audio.
 
-        The client's reported position is authoritative. The wall-clock
-        deadline is a fallback for a client that stops reporting: without it
-        a dropped report would strand the session in SPEAKING forever, which
-        is a worse failure than ending the turn slightly early.
+        The wall-clock deadline releases the floor if reports stop. Only a
+        current playback receipt can establish that the audio drained.
         """
         total = track.sent_duration_s
         if total <= 0:
-            return
+            return False
         deadline = monotonic_time() + total + 3.0
         while not track.token.cancelled and self._speaking is track:
             if (
                 self._client_playback_utterance_id == track.utterance_id
                 and self._client_playback_drained
-                # A piece that came late empties the client's buffer mid-reply; only a drain inside the last piece
-                # sent is the end of it.
-                and self._client_played_s > total - track.last_piece_s
+                # The resampler can retain the final source sample, and the
+                # rendered output is quantized to audio frames.
+                and 0 < self._client_played_s >= total - 0.001
             ):
-                return
-            if self._client_played_s >= total - 0.05:
-                return
+                return True
             if monotonic_time() >= deadline:
                 logger.debug(
                     "Playback drain fell back to wall clock (played %.2fs of %.2fs)",
                     self._client_played_s,
                     total,
                 )
-                return
+                break
             await asyncio.sleep(0.05)
+        return False
 
     async def _speak_backchannel(
         self, decision: BackchannelDecision, generation: int, pause: int, deadline: float,
@@ -1902,7 +1905,7 @@ class DuplexVoiceSession:
             track = self._speaking
             if track is None:
                 return
-            if reported_utterance and reported_utterance != track.utterance_id:
+            if reported_utterance != track.utterance_id:
                 logger.debug(
                     "Ignored stale playback receipt for utterance %s (current %s)",
                     reported_utterance,

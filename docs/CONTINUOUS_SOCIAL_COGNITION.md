@@ -139,6 +139,11 @@ meaning of the overlap unresolved. An audible acknowledgement needs a
 supporting transcript before the voice lane records it as such. A second
 burst can clarify the first within the same reply. Starting a new reply or
 interrupting the current reply clears that pending evidence.
+The playback worklet tags its reports at the point of rendering, so a
+report queued by a previous reply cannot complete the current one. A drain
+before the end of the transmitted audio leaves delivery incomplete. If the
+playback deadline expires, the voice lane releases the floor and retains
+only the complete clauses covered by the current rendering reports.
 
 The [shared-activity controls](../tests/test_being_with_somebody_is_not_doing_a_task_for_them.py)
 distinguish a local screen capture from a jointly visible reference. A delayed
