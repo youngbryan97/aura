@@ -11053,7 +11053,13 @@ needs her 27B free (her app down, or her app's own influence trials).
     that engine alone and found nothing; a second engine is asked now.
     No better: choosing pages, passages and sentences by the same measure came to 22 to 25 of the 30, where shared words
     give 23, for up to 14 seconds a question. It is not done.
-    Open: in 15 of the 60 the page is right and the sentence she quotes from it is not. Not seen live.
+    Which sentence she quotes was chosen by how many of the question's words it held, so a heading that repeats the question
+    came first. A word now counts by how rare it is among what was read, and what a sentence adds by how far other pages
+    bear it out, one vote to a page (`core/search/what_pages_agree_on.py`). On the 30 it was settled on it is right for 26,
+    where it was 23. On 123 it was not settled on, 93 of them written for this, it is right for 102, where it was 93. On the
+    93 alone, counted once, 12 were gained and 6 lost, which is luck about one time in eight: a likely gain, and small. It costs two thousandths of a second.
+    Open: for 24 of the 153 a page she opened is right and the sentences are not, most often where the answer is a name or a date.
+    Not seen live.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act

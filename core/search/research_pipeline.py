@@ -28,6 +28,7 @@ from core.runtime.state_ownership import state_root
 from core.search.how_near import nothing_about
 from core.search.page_text import observed_page_passages
 from core.search.recent_pages import ddg_within, ddgs_timelimit, recency_key
+from core.search.what_pages_agree_on import borne_out
 from core.security.search_query_privacy import LOCAL_ADDRESS_ERROR, has_private_search_address
 from core.thought_stream import get_emitter
 from core.utils.readable_text import source_text_digest
@@ -209,6 +210,10 @@ def _normalize_query(text: str) -> str:
     cleaned = re.sub(r"[\"'`]+", "", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned)
     return cleaned.strip(" .?!,")
+
+
+#: The passages an answer is quoted from: as many as are kept as evidence.
+_CHUNKS_QUOTED = 5
 
 
 def _tokenize(text: str) -> list[str]:
@@ -1511,46 +1516,24 @@ class ResearchSearchPipeline:
         query: str,
         chunks: list[dict[str, Any]],
     ) -> tuple[str, list[str]]:
-        query_tokens = set(_tokenize(query))
-        source_reading = query_requires_source_reading(query)
-        quoted_phrases = _quoted_phrases(query)
-
-        # Extract sentences with keyword matches
-        scored_sentences = []
-        for item in chunks[:4]:
-            sentences = re.split(r"(?<=[.!?])\s+", item["text"])
-            for idx, sentence in enumerate(sentences):
+        said: dict[str, str] = {}
+        standing: dict[str, float] = {}
+        for item in chunks[:_CHUNKS_QUOTED]:
+            page = str(item.get("url") or "")
+            standing[page] = max(standing.get(page, 0.0), float(item.get("score", 0.0) or 0.0))
+            for sentence in re.split(r"(?<=[.!?])\s+", item["text"]):
                 clean = _normalize_text(sentence, limit=200)
-                if not clean or len(clean) < 35:
-                    continue
-                    
-                sentence_tokens = set(_tokenize(clean))
-                overlap = len(query_tokens & sentence_tokens)
-                if not source_reading and overlap <= 0:
-                    continue
-                score = float(item.get("score", 0.0) or 0.0)
-                score += overlap * 0.08
-                if idx == 0:
-                    score += 0.08
-                if source_reading:
-                    score += 0.2
-                lower = clean.lower()
-                if any(phrase.lower() in lower for phrase in quoted_phrases):
-                    score += 0.35
-                scored_sentences.append((score, clean))
-                    
-        # Sort by overlap score and pick top sentences
-        scored_sentences.sort(key=lambda x: x[0], reverse=True)
-        best_sentences = []
-        seen = set()
-        for _, sentence in scored_sentences:
-            if sentence not in seen:
-                best_sentences.append(sentence)
-                seen.add(sentence)
-            if len(best_sentences) >= 3:
-                break
-                
-        # If we failed to extract keyword matches, fallback to lead snippets
+                if len(clean) >= 35:
+                    said.setdefault(clean, page)
+        sentences_read = list(said)
+        order = borne_out(query, [(page, sentence) for sentence, page in said.items()], _tokenize, standing)
+        if query_requires_source_reading(query):  # one page was asked for: all it says counts, and before any other page
+            rank = {place: at for at, place in enumerate(order)}
+            order = sorted(range(len(sentences_read)), key=lambda place: (
+                -standing[said[sentences_read[place]]], rank.get(place, len(rank) + place)))
+        best_sentences = [sentences_read[place] for place in order[:3]]
+
+        # Where no sentence holds a word of the question, what the pages open with.
         if not best_sentences:
             top = chunks[0]
             lead = _normalize_text(top["text"], limit=320)
