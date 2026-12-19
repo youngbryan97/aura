@@ -210,6 +210,11 @@ def cmd_verify_state(args: argparse.Namespace) -> Dict[str, Any]:
 
 @register("verify-memory")
 def cmd_verify_memory(args: argparse.Namespace) -> Dict[str, Any]:
+    if directory := getattr(args, "vault_snapshot_dir", None):
+        from core.memory.black_hole_vault import BlackHoleVault
+
+        result = asyncio.run(BlackHoleVault.verify_snapshot(Path(directory).expanduser().resolve()))
+        return {"command": "verify-memory", "ok": result["state"] == "verified", "vault_snapshot": result}
     from core.runtime.receipts import get_receipt_store
 
     store = get_receipt_store()
@@ -301,7 +306,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_migrate.add_argument("--target-version", type=int, default=None)
     p_migrate.add_argument("--dry-run", action="store_true")
     sub.add_parser("verify-state")
-    sub.add_parser("verify-memory")
+    p_verify_memory = sub.add_parser("verify-memory")
+    p_verify_memory.add_argument("--vault-snapshot-dir", help="Authenticate the saved vault in this directory without restoring it.")
     sub.add_parser("control-plane")
     p_rebuild = sub.add_parser("rebuild-index")
     p_rebuild.add_argument("--source", required=False, default=None)

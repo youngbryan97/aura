@@ -51,6 +51,19 @@ the affected store and be tested with matching authorized key material.
 An unavailable vault blocks proof certification even when conversation can
 continue. Existing process taints also require a clean, authorized restart.
 
+To authenticate a backup, place its `vault` directory and associated key
+custody files together in a private scratch directory. Run the operator
+command against the `vault` subdirectory.
+
+```sh
+aura verify-memory --vault-snapshot-dir /path/to/scratch/vault
+```
+
+The verification reports whether the configured key custody authenticated
+the collection and whether its records decoded. The verifier leaves the
+snapshot, key stores and installed vault intact. A verified snapshot still
+needs a separate restoration and live readiness check.
+
 ## Safe mitigation
 - Preserve the failure evidence. If rollback is justified, identify a verified
   source/state pair and follow [the recovery procedure](disaster-recovery.md)

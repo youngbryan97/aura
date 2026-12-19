@@ -73,12 +73,13 @@ class BlackHoleVault(_LetsMemoriesGo):
     embedding_version = "black-hole-tfhash384-v1"
     single_principal_collection = True
 
-    def __init__(self, data_dir: str | None = None):
+    def __init__(self, data_dir: str | None = None, *, verify_only: bool = False):
         self.data_dir = os.path.expanduser(data_dir) if data_dir is not None else str(state_root() / "vault")
-        os.makedirs(self.data_dir, exist_ok=True)
+        if not verify_only:
+            os.makedirs(self.data_dir, exist_ok=True)
         self.memories_file = os.path.join(self.data_dir, "event_horizon.json")
         
-        self.horcrux = HorcruxManager(base_dir=os.path.dirname(self.data_dir))
+        self.horcrux = HorcruxManager(base_dir=os.path.dirname(self.data_dir), **({"read_only": True} if verify_only else {}))
         self.key = ""
         self.memories = []
         self._retention_policy = black_hole_retention_policy()
@@ -93,7 +94,8 @@ class BlackHoleVault(_LetsMemoriesGo):
         self._next_passive_open = 0.0
         self._initialized = False
         self._init_error: Optional[str] = None
-        self._ensure_ready()
+        if not verify_only:
+            self._ensure_ready()
         
     async def on_start_async(self):
         """Standard lifecycle hook called by ServiceContainer."""
@@ -166,7 +168,7 @@ class BlackHoleVault(_LetsMemoriesGo):
         # Keychain reader on the application loop.
         return False
 
-    async def _open_vault(self) -> bool:
+    async def _open_vault(self, *, verify_only: bool = False) -> bool:
         self._initialized = False
         self._init_error = None
         path = Path(self.memories_file)
@@ -179,6 +181,9 @@ class BlackHoleVault(_LetsMemoriesGo):
         except (OSError, UnicodeError):
             self._init_error = "storage_unreadable"
             raise
+        if verify_only and encrypted is None:
+            self._init_error = "snapshot_missing"
+            return False
 
         def require_current_storage() -> None:
             try:
@@ -218,12 +223,15 @@ class BlackHoleVault(_LetsMemoriesGo):
 
         initialized = await self.horcrux.initialize(
             allow_provision=encrypted is None, admit_key=check_key if encrypted is not None else None,
+            **({"verify_only": True} if verify_only else {}),
         )
         if not initialized or (encrypted is not None and admitted is None):
             self._init_error = self._init_error or ("existing_payload_unverified" if initialized else "key_unavailable")
             self._fallback_mode = True
             return False
         require_current_storage()
+        if verify_only:
+            return True
         with self._mutation_guard():
             self.key = self.horcrux.get_key_string()
             self.memories = admitted if admitted is not None else []
@@ -232,6 +240,22 @@ class BlackHoleVault(_LetsMemoriesGo):
             self._init_error = None
             self._initialized = True
         return True
+
+    @classmethod
+    async def verify_snapshot(cls, directory: Path) -> dict[str, str]:
+        """Authenticate a saved vault using normal key custody and return only a disposition."""
+        if not (directory / "event_horizon.json").is_file():
+            return {"state": "unavailable", "failure": "snapshot_missing"}
+        try:
+            vault = cls(str(directory), verify_only=True)
+        except FileNotFoundError:
+            return {"state": "unavailable", "failure": "key_unavailable"}
+        try:
+            if await vault._open_vault(verify_only=True):
+                return {"state": "verified"}
+        except _VAULT_LOAD_ERRORS:
+            return {"state": "unavailable", "failure": vault._init_error or "initialization_failed"}
+        return {"state": "unavailable", "failure": vault._init_error or "initialization_failed"}
             
     def _mutation_guard(self):
         """Return the one lock that owns the in-memory collection."""

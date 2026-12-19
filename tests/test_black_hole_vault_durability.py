@@ -410,6 +410,38 @@ def test_vault_recovery_leaves_replaced_storage_intact(monkeypatch, tmp_path, ph
     assert artifact.read_text() == updated
 
 
+@pytest.mark.asyncio
+async def test_vault_snapshot_inspection_returns_only_authentication_status(monkeypatch, tmp_path):
+    import base64
+
+    from core.memory.black_hole import encode_payload
+
+    directory = tmp_path / "vault"
+    assert await black_hole_vault.BlackHoleVault.verify_snapshot(directory) == {
+        "state": "unavailable", "failure": "snapshot_missing",
+    }
+    assert not directory.exists()
+    directory.mkdir()
+    artifact = directory / "event_horizon.json"
+    key = b"a" * 32
+    content = encode_payload('[{"id":"retained","text":"private"}]', base64.b64encode(key).decode())["encoded"]
+    artifact.write_text(content)
+
+    class KeyProvider:
+        derived_key = None
+
+        def __init__(self, *, base_dir, read_only):
+            assert base_dir == str(tmp_path)
+            assert read_only is True
+
+        async def initialize(self, *, allow_provision, admit_key, verify_only):
+            assert verify_only and not allow_provision
+            return await admit_key(key)
+
+    monkeypatch.setattr(black_hole_vault, "HorcruxManager", KeyProvider)
+    assert await black_hole_vault.BlackHoleVault.verify_snapshot(directory) == {"state": "verified"}
+    assert artifact.read_text() == content
+
 
 def test_recall_does_not_join_an_in_flight_vault_recovery(monkeypatch, tmp_path):
     directory = tmp_path / "vault"

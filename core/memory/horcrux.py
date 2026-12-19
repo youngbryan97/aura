@@ -161,7 +161,7 @@ def _recovery_bases(shares: dict[int, bytes], alternate: dict[int, bytes], thres
 # ═══════════════════════════════════════════════════════════
 # HARDWARE ENTANGLEMENT
 # ═══════════════════════════════════════════════════════════
-def _load_or_create_local_hardware_seed() -> bytes:
+def _load_or_create_local_hardware_seed(*, read_only: bool = False) -> bytes:
     """Return a stable private seed when hardware identifiers are unavailable."""
     seed_path = state_root() / ".hardware_seed"
     try:
@@ -169,11 +169,14 @@ def _load_or_create_local_hardware_seed() -> bytes:
             seed = seed_path.read_bytes().strip()
             if len(seed) >= 32:
                 return hashlib.sha256(seed).digest()
-            logger.warning("Horcrux local hardware seed was malformed; rotating it.")
+            if not read_only:
+                logger.warning("Horcrux local hardware seed was malformed; rotating it.")
     except _HORCRUX_RECOVERABLE_ERRORS as exc:
         record_degradation("horcrux", exc)
         logger.debug("Horcrux local hardware seed read failed: %s", exc)
 
+    if read_only:
+        raise FileNotFoundError("no readable device seed for snapshot verification")
     seed = secrets.token_bytes(32)
     try:
         seed_path.parent.mkdir(parents=True, exist_ok=True)
@@ -188,7 +191,7 @@ def _load_or_create_local_hardware_seed() -> bytes:
     return hashlib.sha256(seed).digest()
 
 
-def get_hardware_seed():
+def get_hardware_seed(*, read_only: bool = False):
     """Derive a deterministic seed from native host signals without shelling out."""
     signals = []
     machine_id = _read_machine_id()
@@ -206,7 +209,7 @@ def get_hardware_seed():
 
     if signals:
         return hashlib.sha256("|".join(signals).encode()).digest()
-    return _load_or_create_local_hardware_seed()
+    return _load_or_create_local_hardware_seed(read_only=read_only)
 
 
 def _keychain_secret_name(service: str) -> str:
@@ -242,12 +245,15 @@ class HorcruxManager:
         *,
         secret_getter: SecretGetter | None = None,
         secret_setter: SecretSetter | None = None,
+        read_only: bool = False,
     ):
         self.threshold = 3
         self.num_shares = 5
         self.aura_dir = os.path.expanduser(base_dir) if base_dir else str(state_root())
-        os.makedirs(self.aura_dir, exist_ok=True)
-        self.hardware_base = get_hardware_seed()
+        self._read_only = read_only
+        if not read_only:
+            os.makedirs(self.aura_dir, exist_ok=True)
+        self.hardware_base = get_hardware_seed(read_only=True) if read_only else get_hardware_seed()
         self.derived_key = None
         self._shard_cache_path = os.path.join(self.aura_dir, "shard_cache.enc")
         self._secret_getter = secret_getter or get_secret
@@ -426,8 +432,12 @@ class HorcruxManager:
         self, recovery_phrase=None, hint_answer=None, *,
         allow_provision: bool = True,
         admit_key: Callable[[bytes], Awaitable[bool]] | None = None,
+        verify_only: bool = False,
     ) -> bool:
         """Harvest shards using async non-blocking I/O. Fallback to cache if Keychain stalls."""
+        verify_only = verify_only or self._read_only
+        if verify_only and (allow_provision or admit_key is None):
+            raise ValueError("snapshot verification needs an existing payload admission check")
         tasks = [
             self._load_keychain(),
             self._load_zshrc(),
@@ -479,6 +489,8 @@ class HorcruxManager:
             if result is None:
                 logger.error("Horcrux recovery found no admissible threshold basis; key custody is unchanged.")
                 return False
+            if verify_only:
+                return True
             basis, self.derived_key = result
             logger.info("✓ Master Key reconstructed (%d shards).", len(shards))
             # Background healing and cache update
@@ -486,6 +498,8 @@ class HorcruxManager:
             self._save_shard_cache({index: _share_at(basis, index) for index in shards.keys() | basis.keys()})
             return True
 
+        if verify_only:
+            return False
         # DEV mode fallback
         from core.config import Environment, config
         if config.env == Environment.DEV and shards:

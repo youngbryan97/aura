@@ -40,6 +40,38 @@ def test_keychain_shard_uses_injected_secret_store(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_snapshot_check_authenticates_without_installing_or_healing_key_custody(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    manager = _manager(tmp_path)
+    secret = b"a-test-key".ljust(32, b"0")
+    shards = split_secret(secret, threshold=3, num_shares=5)
+    for index, loader in enumerate(("_load_keychain", "_load_zshrc", "_load_file"), start=1):
+        monkeypatch.setattr(manager, loader, AsyncMock(return_value=(index, shards[index])))
+    heal = AsyncMock()
+    write_cache = Mock()
+    monkeypatch.setattr(manager, "heal", heal)
+    monkeypatch.setattr(manager, "_save_shard_cache", write_cache)
+    expected = hashlib.sha256(secret + manager.hardware_base).digest()
+    admits = AsyncMock(side_effect=lambda candidate: candidate == expected)
+
+    assert await manager.initialize(allow_provision=False, admit_key=admits, verify_only=True)
+    admits.assert_awaited_once_with(expected)
+    assert manager.derived_key is None
+    heal.assert_not_awaited()
+    write_cache.assert_not_called()
+
+
+def test_snapshot_check_does_not_provision_a_missing_local_device_seed(tmp_path, monkeypatch):
+    from core.memory import horcrux
+
+    monkeypatch.setattr(horcrux, "state_root", lambda: tmp_path)
+    with pytest.raises(FileNotFoundError, match="no readable device seed"):
+        horcrux._load_or_create_local_hardware_seed(read_only=True)
+    assert not (tmp_path / ".hardware_seed").exists()
+
+
+@pytest.mark.asyncio
 async def test_shard_status_leaves_unobserved_recovery_material_out(tmp_path: Path, monkeypatch) -> None:
     manager = _manager(tmp_path)
     monkeypatch.setattr(manager, "_load_legacy_env", lambda: (None, None))
