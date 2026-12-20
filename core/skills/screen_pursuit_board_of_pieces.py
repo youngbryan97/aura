@@ -433,6 +433,10 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     # at full strength was given up 28 moves in, the board still showing it; asked to continue it, she looked for a
     # board at its start, found none, and stopped.
     retained = _SUSPENDED_GAMES.get(app_key)
+    if retained is not None and (
+        process_started is None or retained.owner != owner or retained.process_started != process_started
+    ):
+        retained = None
     if retained is None and process_started is not None:
         retained = await asyncio.to_thread(checkpoints.load, app_key, owner, process_started)
     from .screen_pursuit_a_setting import FOR_HER_PRACTICE
@@ -485,7 +489,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     # rounds: practice between games (core/agency/practising_between_games.py) keeps its rounds with the record.
     in_hand, recorded = keep.get("pieces_rehearsal"), kept.get("rehearsal")
     rehearsal = max((r for r in (in_hand, recorded) if r is not None), key=lambda r: r.rounds, default=None)
-    playing = retained or checkpoints.WindowGame(owner, seat, BoardSession())
+    playing = retained or checkpoints.WindowGame(owner, seat, BoardSession(), process_started=process_started)
 
     async def save(held: WindowGame | None) -> None:
         if process_started is not None:

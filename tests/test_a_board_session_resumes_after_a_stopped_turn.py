@@ -132,6 +132,15 @@ async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatc
         boards._SUSPENDED_GAMES.clear()
 
     clicks = app.clicks
+    from core.runtime import process_identity
+
+    started = process_identity.capture_identity(window).create_time
+    with monkeypatch.context() as patched:
+        patched.setattr(process_identity, "_create_time", lambda _pid: started + 1)
+        assert await boards.played_a_board_of_pieces(
+            window.owner, time.monotonic() + 3, {}, resume=True, resume_window=(window.pid, window.number),
+        ) is None
+        assert app.clicks == clicks
     assert await boards.played_a_board_of_pieces(
         window.owner, time.monotonic() + 3, {}, resume=True, resume_window=(window.pid, window.number + 1),
     ) is None

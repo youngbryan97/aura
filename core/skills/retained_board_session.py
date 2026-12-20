@@ -51,6 +51,7 @@ class WindowGame:
     kept_for: dict[str, Any] = field(default_factory=dict)
     #: What the window has shown while the game went on, which is no word of how it ended.
     words: TheWordsShownWhileItGoesOn = field(default_factory=TheWordsShownWhileItGoesOn)
+    process_started: float | None = None
 
 
 def _path(app_key: str) -> Path:
@@ -173,7 +174,10 @@ def load(app_key: str, owner: tuple[int, int], process_started: float) -> Window
             payload = legacy["payload"]
         if payload["owner"] != [*owner, process_started] or payload["game"] is None:
             return None
-        return _restore(payload["game"], owner)
+        game = _restore(payload["game"], owner)
+        if game is not None:
+            game.process_started = process_started
+        return game
     except FileNotFoundError:
         return None
     except (AtomicWriteError, WhatCameBackIsNotWhatWentIn, AttributeError, IndexError,
