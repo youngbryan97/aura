@@ -10145,6 +10145,16 @@ needs her 27B free (her app down, or her app's own influence trials).
         chat.
       Open: whether mending one cause at a time keeps more of her model's mends, which only her own runs can measure; and
       the plant tracker's date pair is found only once a mend has held each of its tests.
+  - 20 December: whether a desktop request leaves her words to write is read from its grammar and from WordNet
+    (`core/language/whose_words.py`), where it was patterns of words. A request for a folder and nothing in it was read as
+    a request for writing, and with no writer free it made no folder. On requests it had not been settled on it read 48
+    of 54, 37 of 40 and 33 of 38, where the patterns read 29, 21 and 23. With those mended it reads 77 of 81 and 100 of
+    100. Three texts that were set beforehand are gone: a page about "the requested subject", a page about the task, and
+    the sentence "Written by Aura, through the governed desktop file lane". Where nobody has written the words, a file
+    that was to hold them is not made, and a PDF of words that nobody has read is refused before its folder and note are
+    made. Left: a quiz, an itinerary and a glossary are not read as writing yet (four marked cases in
+    `tests/test_whose_words_a_request_needs.py`); what a Calculator shows is not read into the document that was to
+    carry it; and a folder asked for live.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her
@@ -11370,9 +11380,9 @@ needs her 27B free (her app down, or her app's own influence trials).
     actions. That is how 164 of her tasks in June and 224 in July were planned, and none since 1 August, when her own
     reading of the request took over: 142 in August, 28 in September, 1 in October, 65 in November and 42 so far in
     December. The contract and the reading of a plan from her words are gone; steps a caller settled are still taken as
-    they are (`core/skills/desktop_task.py`, `tests/test_desktop_task_skill.py`). Found beside it and not mended yet: a
-    request for a folder and nothing in it is read as a request for writing, by patterns of words, and with no writer
-    free it makes no folder.
+    they are (`core/skills/desktop_task.py`, `tests/test_desktop_task_skill.py`). Found beside it and mended the
+    same day (see F17): a request for a folder and nothing in it was read as a request for writing, by patterns of
+    words, and with no writer free it made no folder.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act

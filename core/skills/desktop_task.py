@@ -1138,6 +1138,8 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
         Topic requests such as ``write a note about climate`` deliberately do
         not qualify because they require composition rather than transcription.
         """
+        from core.language.whose_words import leaves_her_words_to_supply, words_given_in_quotes
+
         text = str(objective or "").replace("\x00", "").strip()
         if not text:
             return ""
@@ -1163,7 +1165,7 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
         if direct:
             starts.append(direct.end())
         if not starts:
-            return ""
+            return words_given_in_quotes(text)
 
         start = min(starts)
         remainder = text[start:].lstrip()
@@ -1196,6 +1198,9 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
                 body = candidate[:close_index]
             else:
                 body = candidate[: cls._literal_command_tail_boundary(candidate)]
+        elif leaves_her_words_to_supply(text):
+            # "Containing one sentence you choose" says what is to be written, and is not it.
+            return words_given_in_quotes(text)
         else:
             body = remainder[: cls._literal_command_tail_boundary(remainder)]
             body = body.rstrip(" \t\r\n")
@@ -1453,19 +1458,6 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
                 if authored:
                     return cls._ensure_requested_timestamp(objective, authored)
         return ""
-
-    #: The content already has a source — a clipboard, a file, a quotation.
-    #: Authoring one instead would ignore what the person actually asked for.
-    _CONTENT_SOURCE_RE = re.compile(
-        r"(?i)("
-        # Named sources are a content source wherever they appear: "save the
-        # clipboard into a file" is not a request to write something new.
-        r"\b(clipboard|pasteboard|the selection)\b"
-        r"|\b(from|out of|using|based on)\s+(the\s+)?"
-        r"(that file|this file|the file|the document|the page|the article|"
-        r"the text above|what i (said|wrote|sent))\b"
-        r")"
-    )
 
     #: A label the model wrote ABOUT the document, on the front of the document:
     #: "Note created in Notes app: Orcas, also known as..." — measured live, in
@@ -1816,30 +1808,6 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
         r"(?:\s+app)?\s*$"
     )
 
-    #: Words that make what follows a destination rather than a thing to write.
-    #: "put it into Notes" names the app the text goes to; "write notes" names
-    #: the text. The word in front is what tells them apart, and without it the
-    #: app name read as a request to author.
-    _PUTTING_IT_SOMEWHERE = frozenset(
-        {"into", "in", "to", "onto", "within", "from", "inside", "at"}
-    )
-
-    _PLURAL_WRITING_RE = re.compile(
-        r"\b(?:write|writing|written|draft|compose|type|create|make|made|put|"
-        r"add|save|jot|generate|produce|fill)\b.{0,80}?"
-        r"(?:\b(?P<lead>\w+)\s+)?"
-        r"\b(?:paragraphs|sentences|lines|notes|documents|essays|summaries|"
-        r"poems|stories|letters|captions|verses|lyrics)\b"
-    )
-
-    @classmethod
-    def _asks_for_plural_writing(cls, lowered: str) -> bool:
-        """Whether a plural form here is something to write or somewhere to put."""
-        found = cls._PLURAL_WRITING_RE.search(lowered)
-        if found is None:
-            return False
-        return (found.group("lead") or "") not in cls._PUTTING_IT_SOMEWHERE
-
     @classmethod
     def _the_plan_brought_its_own_words(
         cls, task_context: dict[str, Any], steps: Any = (), objective: str = ""
@@ -1884,50 +1852,14 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
             target = getattr(step, "target", None)
             if target is None and isinstance(step, dict):
                 target = step.get("target")
+            if isinstance(target, str):
+                target = DesktopTaskSkill._structured_payload_from_text(target)
             if not isinstance(target, dict):
                 continue
             for named in ("content", "body", "text"):
                 if str(target.get(named) or "").strip():
                     return True
         return False
-
-    @classmethod
-    def _compose_requested_writing_body(cls, objective: str) -> str:
-        """Fallback prose for writing tasks when the model only produced dispatch text.
-
-        This is intentionally modest: it satisfies the requested visible writing
-        artifact without converting receipts or task-status narration into the
-        document body. Richer content should still come from CognitiveEngine when
-        available.
-        """
-        topic = cls._extract_requested_writing_topic(objective)
-        if not topic:
-            topic = "the requested subject"
-        topic_display = topic[:1].upper() + topic[1:]
-        plural = bool(re.search(r"s\b", topic.strip(), flags=re.IGNORECASE)) and not re.search(
-            r"\b(?:news|physics|mathematics|economics|politics)\b",
-            topic,
-            flags=re.IGNORECASE,
-        )
-        verb = "are" if plural else "is"
-        possessive = "their" if plural else "its"
-        timestamp = ""
-        if _objective_wants_a_timestamp(objective):
-            timestamp = f"[{_local_timestamp()}] "
-        if re.search(r"\bparagraph\b", str(objective or ""), flags=re.IGNORECASE):
-            return (
-                f"{timestamp}{topic_display} {verb} worth understanding because {possessive} story connects "
-                "concrete details with a larger pattern of change, evidence, and consequence. A good paragraph "
-                f"about {topic} should give the subject shape: what it is, how it appears in the world, and why "
-                "it still matters beyond a label. Looked at closely, the subject becomes less like a flat fact "
-                "and more like a living context, with origins, visible traces, surprising variations, and a "
-                "reason for someone to keep asking better questions about it."
-            )
-        return (
-            f"{timestamp}Notes on {topic}: {topic_display} {verb} the focus of this note. The important part is "
-            "to describe the subject clearly, ground it in concrete details, and preserve enough context that "
-            "the note is useful after the moment of writing has passed."
-        )
 
     @classmethod
     def _named_writable_app(cls, objective: str) -> str:
@@ -2068,19 +2000,9 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
                         return usable
                 elif not cls._looks_like_dispatch_narration(value):
                     return value[:9000]
-        if cls._objective_requests_freeform_written_content(objective):
-            return cls._compose_requested_writing_body(objective)[:9000]
-        if cls._objective_requests_written_artifact(objective):
-            return cls._compose_requested_writing_body(objective)[:9000]
-        stamp = _local_timestamp()
-        return (
-            "Aura desktop task receipt\n\n"
-            f"Timestamp: {stamp}\n"
-            f"Objective: {str(objective or '').strip()}\n\n"
-            "This document was created through Aura's governed desktop_task lane. "
-            "It records the requested objective and the actions Aura attempted through her "
-            "canonical computer-use gateway."
-        )
+        # Nobody has written anything. A file asked for with nothing in it has nothing in it, and where words were asked for
+        # and could not be had the task has said so already. Until December 2026 a page about the request went in here.
+        return ""
 
     #: URL shapes that are never an article: ad redirects, click trackers, and
     #: search-result pages. Measured live, a DuckDuckGo ad redirect
@@ -2861,34 +2783,6 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
         return False, f"unsupported effect evidence for desktop action {action}"
 
     @staticmethod
-    def _inline_sentence_for(objective: str) -> str:
-        """Content for a file whose body the user left to her.
-
-        "containing one sentence you choose" is a real instruction with no
-        text attached, and writing an empty file would satisfy the letter of
-        it while failing the request.
-        """
-        text = str(objective or "")
-        quoted = re.search(r"[\"“‘']([^\"”’']{3,400})[\"”’']", text)
-        if quoted:
-            return quoted.group(1).strip() + "\n"
-        # "containing one sentence you choose" leaves the content to her. The
-        # first attempt echoed the instruction itself into the file — "one
-        # sentence you choose. Actually execute it, then tell me the full
-        # path." — which is the request, not an answer to it.
-        if re.search(
-            r"\b(?:you\s+choose|of\s+your\s+choosing|whatever\s+you\s+(?:like|want)|"
-            r"anything\s+you\s+(?:like|want)|up\s+to\s+you)\b",
-            text,
-            re.IGNORECASE,
-        ):
-            return (
-                "Written by Aura, through the governed desktop file lane — "
-                "the sentence is mine, since you left it to me.\n"
-            )
-        return ""
-
-    @staticmethod
     def _generic_open_app_mentions(objective: str) -> list[str]:
         apps = list(extract_target_apps(str(objective or "")))
         return ["Safari" if app.casefold() == "browser" else app for app in apps[:4]]
@@ -3533,7 +3427,7 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
                         critical=True,
                     ),
                 ]
-            body = self._inline_sentence_for(text) or self._document_body(text, context)
+            body = self._document_body(text, context)
             # ADD to a file and REPLACE a file are the same path apart from the
             # verb, and collapsing them destroys the earlier content. See
             # core/skills/file_modification_intent.py.
@@ -4524,11 +4418,7 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
         context: dict[str, Any],
     ) -> dict[str, Any]:
         step_context = self._child_step_context(context)
-        document_body = (
-            self._document_body(objective, step_context)
-            if self._objective_requests_written_artifact(objective)
-            else ""
-        )
+        document_body = self._document_body(objective, step_context)
         step_context.update(
             {
                 "origin": step_context.get("origin") or "desktop_task",
@@ -5541,9 +5431,7 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
                 if task_context.get("desktop_task_research_authored") is True
                 else "source_grounded_deterministic_synthesis"
             )
-        elif self._objective_requests_freeform_written_content(
-            objective
-        ) or self._objective_requests_written_artifact(objective):
+        elif self._objective_needs_authored_content(objective):
             # Author the artifact, the same way a self-summary is authored.
             #
             # Only self-summaries and research documents ever reached the model.
@@ -5560,7 +5448,6 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
                 and not self._the_plan_brought_its_own_words(
                     task_context, steps, objective
                 )
-                and self._objective_needs_authored_content(objective)
             ):
                 authored = await self._synthesize_requested_writing(
                     objective=objective,
@@ -5601,6 +5488,18 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
             steps,
             self._document_body(objective, task_context),
         )
+        if any(step.action == "render_text_pdf" and not self._words_inside([step]) for step in steps):
+            # A PDF of no words cannot be made, so this would stop there with a blank note and a blank file behind it.
+            return {
+                "ok": False,
+                "status": "desktop_task_content_unavailable",
+                "error": (
+                    "I have no words to put in the document you asked for, so I have not made it. Nothing was created."
+                ),
+                "objective": objective,
+                "steps_completed": 0,
+                "steps_requested": len(steps),
+            }
         if len(steps) > MAX_DESKTOP_TASK_STEPS:
             return {
                 "ok": False,

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from core.container import ServiceContainer
 from core.conversation.word_markers import names_any
+from core.language.whose_words import leaves_her_words_to_supply, the_words_are_there
 from core.runtime.errors import record_degradation
 from core.runtime.what_this_turn_asks import is_done_and_not_said
 from core.runtime.structured_input import (
@@ -1012,59 +1013,21 @@ def _desktop_objective_self_sufficient_without_cognitive_text(user_message: str)
         DesktopTaskSkill._objective_requests_self_summary(text)
     ):
         return True
-    if actions <= local_artifact_actions and (
-        DesktopTaskSkill._objective_requests_self_summary(text)
-        or DesktopTaskSkill._objective_requests_written_artifact(text)
-    ):
+    if actions <= local_artifact_actions:
         # A bounded local artifact can be authored and verified inside
         # desktop_task without first asking the foreground model to narrate an
         # action that has not happened yet. Interactive app typing, research
         # synthesis, essays, and long-form creative writing still stay on the
         # full cognitive draft path below.
         return True
-    # Original prose and source synthesis are cognitive work. They must not use
-    # the pre-cognition mechanical shortcut merely because desktop_task has a
-    # deterministic emergency body composer.
+    # Original prose and source synthesis are cognitive work, and take no mechanical shortcut past it.
     if DesktopTaskSkill._objective_requests_self_summary(text):
         return False
     if DesktopTaskSkill._objective_requests_research_document(text):
         return False
-    explicit_content_markers = (
-        "essay",
-        "letter",
-        "poem",
-        "story",
-        "blog post",
-        "article",
-        "paragraph",
-        "summary",
-        "summarize",
-        "in your own words",
-        "opinion",
-        "explain",
-        "describe",
-        "about",
-    )
-    if names_any(lowered, explicit_content_markers):
+    if leaves_her_words_to_supply(text):
         return False
-    if re.search(r"\b(?:write|draft|compose|create|make)\s+(?:a\s+|an\s+)?report\b", lowered):
-        return False
-    sourced_content_markers = (
-        "copy ",
-        "copy the",
-        "clipboard",
-        "selected text",
-        "selection",
-        "equation body",
-        "from calculator",
-        "from the page",
-        "from chrome",
-        "from safari",
-        "from the article",
-        "from the document",
-        "from notes",
-    )
-    if names_any(lowered, sourced_content_markers):
+    if the_words_are_there(text):
         return True
     operational_report_markers = (
         "report the path",

@@ -372,6 +372,39 @@ def noun_senses_of_kind(noun: str, kind: str) -> tuple[int, int] | None:
 
 
 @functools.lru_cache(maxsize=16384)
+def first_sense_is_a(noun: str, *kinds: str) -> bool | None:
+    """Whether the sense ``noun`` is most often met in is, or is a kind of, a sense of any of ``kinds``; None where
+    WordNet does not have it. A name it does not have whole is read by its head, the last word."""
+    nouns = _nouns()
+    words = noun.lower().split()
+    if nouns is None or not words:
+        return None
+    senses = nouns.senses("_".join(words)) or nouns.senses(words[-1])
+    if not senses:
+        return None
+    return _has_ancestor(nouns, senses[0], frozenset(at for kind in kinds for at in nouns.senses(kind)))
+
+
+@functools.lru_cache(maxsize=4096)
+def an_act_of(verb: str, *, most: int = 1, **meant: int) -> bool | None:
+    """Whether a sense of ``verb`` is one of those ``meant``, or at most ``most`` steps below one. Each is given as the
+    verb it is met in and which of that verb's senses it is, the most often met first: ``write=0``. None where WordNet
+    does not have the verb."""
+    verbs = _verbs()
+    words = verb.lower().split()
+    if verbs is None or not words:
+        return None
+    senses = verbs.senses("_".join(words))
+    if not senses:
+        return None
+    roots = {held[at] for name, at in meant.items() if len(held := verbs.senses(name)) > at}
+    reached = set(senses)
+    for _ in range(most):
+        reached |= {above for sense in reached for above in verbs.kinds_above(sense)}
+    return bool(reached & roots)
+
+
+@functools.lru_cache(maxsize=16384)
 def senses_with_a_body(noun: str) -> tuple[int, int] | None:
     """(how many of ``noun``'s senses have a body, how many senses it has); None where WordNet does not have it. A name
     WordNet does not have whole ("silver general") is read by its head, the last word, which says what the whole is."""

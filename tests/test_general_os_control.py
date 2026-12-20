@@ -113,7 +113,7 @@ class TestWritingIntoAnyApp:
         assert "write_in_app" in actions, actions
         write = next(step for step in steps if step.action == "write_in_app")
         assert write.target["app"] == "TextEdit"
-        assert write.target["body"]
+        assert DesktopTaskSkill._objective_needs_authored_content("Open TextEdit and write a paragraph about orcas")
 
     def test_notes_takes_the_same_path_as_everything_else(self):
         steps = DesktopTaskSkill()._derive_single_objective_steps(

@@ -49,13 +49,6 @@ def test_a_non_writing_request_is_not_claimed(objective: str) -> None:
     assert not DesktopTaskSkill._objective_requests_freeform_written_content(objective)
 
 
-def test_a_creative_request_is_a_written_artifact() -> None:
-    """The artifact predicate gates whether the model is asked to write at all."""
-    assert DesktopTaskSkill._objective_requests_written_artifact(
-        "write a haiku to a file called poem.txt on my desktop"
-    )
-
-
 @pytest.mark.parametrize(
     "objective",
     [

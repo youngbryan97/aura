@@ -2059,7 +2059,7 @@ async def test_desktop_task_rejects_os_automation_receipt_without_postcondition(
 
 
 @pytest.mark.asyncio
-async def test_desktop_task_prefers_durable_primitives_over_freeform_ui_compiler(monkeypatch):
+async def test_a_pdf_of_words_nobody_has_read_is_not_begun(monkeypatch):
     from core.container import ServiceContainer
 
     calls = []
@@ -2084,16 +2084,10 @@ async def test_desktop_task_prefers_durable_primitives_over_freeform_ui_compiler
     skill = DesktopTaskSkill()
     result = await skill.execute({"objective": objective, "steps": []}, {"origin": "desktop_ui"})
 
-    assert result["ok"] is True
-    assert result["status"] == "completed"
-    assert "governed computer-use steps" in result["summary"]
-    assert [call[0] for call in calls]
-    assert "os_automation" not in [call[0] for call in calls]
-    actions = [call[1]["action"] for call in calls]
-    assert "create_folder" in actions
-    assert "open_app" in actions
-    assert "write_text_file" in actions
-    assert "render_text_pdf" in actions
+    # What is to go into the PDF is on the Calculator's screen, and nothing here has read it. Until December 2026 the
+    # document held a page about the task and the task said it was done.
+    assert result["ok"] is False and result["status"] == "desktop_task_content_unavailable"
+    assert calls == [], "nothing is made on the way to a document that cannot be"
 
 
 @pytest.mark.asyncio
@@ -2402,10 +2396,7 @@ def test_freeform_paragraph_request_does_not_fall_back_to_receipt():
         {"cognitive_reply": "I will execute this through the governed desktop_task lane."},
     )
 
-    assert "Aura desktop task receipt" not in body
-    assert "dinosaurs" in body.lower()
-    assert "worth understanding" in body
-    assert "governed desktop pathway" not in body
+    assert body == "", "nobody wrote the paragraph, and nothing is put in its place"
 
 
 def test_freeform_paragraph_with_user_typo_does_not_fall_back_to_receipt():
@@ -2416,10 +2407,7 @@ def test_freeform_paragraph_with_user_typo_does_not_fall_back_to_receipt():
         {},
     )
 
-    assert "Aura desktop task receipt" not in body
-    assert "canonical computer-use gateway" not in body
-    assert "dinosaura" in body.lower()
-    assert "worth understanding" in body
+    assert body == "", "nobody wrote the paragraph, and nothing is put in its place"
 
 
 def test_structured_document_body_rejects_desktop_receipt_text():
@@ -2441,10 +2429,7 @@ def test_structured_document_body_rejects_desktop_receipt_text():
         },
     )
 
-    assert "Aura desktop task receipt" not in body
-    assert "canonical computer-use gateway" not in body
-    assert "dinosaura" in body.lower()
-    assert "worth understanding" in body
+    assert body == "", "nobody wrote the paragraph, and nothing is put in its place"
 
 
 def test_freeform_paragraph_strips_desktop_action_preamble_from_model_body():
@@ -2479,10 +2464,7 @@ def test_freeform_paragraph_rejects_how_to_instructions_as_document_body():
         },
     )
 
-    assert "guide you through" not in body
-    assert "Here's how" not in body
-    assert "dinosaurs" in body.lower()
-    assert "worth understanding" in body
+    assert body == "", "what she said of the request is not the paragraph, and nothing is put in its place"
 
 
 def test_freeform_paragraph_extracts_here_it_is_body_without_action_tail():
@@ -2519,10 +2501,7 @@ def test_freeform_paragraph_rejects_capability_denial_wrapper_as_document_body()
         },
     )
 
-    assert "not actually able" not in body
-    assert "copy it into Notes" not in body
-    assert "dinosaurs" in body.lower()
-    assert "worth understanding" in body
+    assert body == "", "what she said of the request is not the paragraph, and nothing is put in its place"
 
 
 def test_self_summary_objective_composes_substrate_truth():

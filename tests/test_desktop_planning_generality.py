@@ -249,7 +249,7 @@ def test_structured_plan_bypasses_pattern_fallbacks(monkeypatch):
     ServiceContainer.register_instance("capability_engine", engine, required=False)
     try:
         params = DesktopTaskParams(
-            objective="Take notes about robots in a new folder",
+            objective="Make a new folder for robots",
             steps=[
                 {"action": "create_folder",
                  "target": json.dumps({"path": "~/Documents/Robots"}),

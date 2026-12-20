@@ -88,14 +88,12 @@ def test_content_left_to_her_is_hers_not_the_instruction() -> None:
     "one sentence you choose. Actually execute it, then tell me the full path."
     is the instruction, not an answer to it.
     """
-    step = _plan(
+    asked = (
         "create a file on my Desktop called aura_hello.txt containing one "
         "sentence you choose. Actually execute it, then tell me the full path."
-    )[0]
-    content = _target(step)["content"]
-    assert "Actually execute it" not in content
-    assert "tell me the full path" not in content
-    assert content.strip()
+    )
+    assert _target(_plan(asked)[0])["content"] == ""
+    assert DesktopTaskSkill._objective_needs_authored_content(asked), "she writes it before the file is made"
 
 
 @pytest.mark.parametrize(
@@ -113,13 +111,24 @@ def test_every_way_of_leaving_it_to_her_is_recognised(phrasing: str) -> None:
     assert "whatever you like" not in _target(step)["content"]
 
 
-def test_a_file_is_never_written_empty() -> None:
-    """An empty file satisfies the letter of the request and fails it."""
-    for objective in (
-        "create a file on my Desktop called a.txt",
-        "create a file on my Desktop called b.txt containing one sentence you choose",
-    ):
-        assert _target(_plan(objective)[0])["content"].strip()
+def test_a_file_whose_words_are_hers_to_choose_waits_for_them() -> None:
+    """The words are written before the file is made, and where she cannot write them there is no file. Until December
+    2026 a set line went in: "Written by Aura, through the governed desktop file lane ..."."""
+    asked = "create a file on my Desktop called b.txt containing one sentence you choose"
+    assert DesktopTaskSkill._objective_needs_authored_content(asked)
+    assert _target(_plan(asked)[0])["content"] == ""
+
+
+def test_a_file_asked_for_with_nothing_in_it_has_nothing_in_it() -> None:
+    for asked in ("create a file on my Desktop called a.txt", 'create a file on my Desktop called "a.txt"',
+                  "create a file called Bryan's notes.txt on my Desktop and it's fine if it's empty"):
+        assert not DesktopTaskSkill._objective_needs_authored_content(asked)
+        assert _target(_plan(asked)[0])["content"] == "", asked
+
+
+def test_words_given_in_quotes_go_in_as_they_are() -> None:
+    for asked in ('put "see you soon" in note.txt on my desktop', 'create note.txt on my Desktop that says "see you soon"'):
+        assert _target(_plan(asked)[0])["content"].strip() == "see you soon", asked
 
 
 def test_the_write_overwrites_rather_than_versioning() -> None:

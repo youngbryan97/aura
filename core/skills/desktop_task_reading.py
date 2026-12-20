@@ -405,26 +405,12 @@ class _ReadsTheObjective:
 
     @classmethod
     def _objective_needs_authored_content(cls, objective: str) -> bool:
-        """True only when SHE has to supply the words.
-
-        "Create a note from the clipboard" names its own content source; writing
-        something new there would ignore the request. "Write a note with three
-        sentences about orcas" does not, and that is the case where the
-        deterministic composer produced a note describing what a note should
-        contain instead of containing it.
-        """
-
+        """Whether SHE has to supply the words: "create a note from the clipboard" says where its words are, and "write
+        a note with three sentences about orcas" does not."""
         text = str(objective or "")
-        if not text.strip():
+        if not text.strip() or cls._objective_supplies_literal_document_body(text):
             return False
-        if cls._CONTENT_SOURCE_RE.search(text):
-            return False
-        if cls._objective_supplies_literal_document_body(text):
-            return False
-        return bool(
-            cls._objective_requests_freeform_written_content(text)
-            or cls._objective_requests_written_artifact(text)
-        )
+        return cls._objective_requests_freeform_written_content(text) or cls._objective_requests_research_document(text)
 
     @staticmethod
     def _extract_requested_writing_topic(objective: str) -> str:
@@ -474,78 +460,13 @@ class _ReadsTheObjective:
 
     @classmethod
     def _objective_requests_freeform_written_content(cls, objective: str) -> bool:
-        lowered = str(objective or "").lower()
+        """Whether words of her own are asked for, other than who she is and what she has looked up, which have their own
+        ways of being written."""
+        from core.language.whose_words import leaves_her_words_to_supply
+
         if cls._objective_requests_self_summary(objective) or cls._objective_requests_research_document(objective):
             return False
-        return bool(
-            re.search(
-                # Any verb that introduces authored content, not a chosen few.
-                #
-                # The list held "make up" and not "make", so "make a file on my
-                # Desktop with one sentence in it about what you did tonight"
-                # fell through to the deterministic composer and the file held
-                # "Notes on the requested subject: The requested subject is the
-                # focus of this note." Correctly created, correctly saved, and
-                # empty of content — for the third time, reached by a phrasing
-                # nobody had listed.
-                #
-                # Verbs of production are a small closed class and the same one
-                # every request uses; literary forms are open and there is
-                # always another. LIVE 2026-08-26.
-                r"\b(?:write|writing|written|draft|compose|type|create|make|made|put|"
-                r"add|save|jot|record|tell|generate|produce|fill)\b.{0,80}?"
-                # The form has to be used AS a form. Several of these words are
-                # verbs in the same breath — "report the paths", "record the
-                # session", "caption the photo" — and matching the bare word
-                # read every one of them as a request for a document. LIVE
-                # 2026-08-30: "put it into Notes ... and report the paths" was
-                # authored as a report. A determiner in front, or a plural, is
-                # what tells a noun from a verb here, and it is the same signal
-                # a person reads.
-                r"(?:\b(?:a|an|the|one|two|three|four|five|six|several|some|any|"
-                r"another|each|this|that|my|your|his|her|our|their|\d+)\b"
-                r"(?:\s+\w+){0,1}\s+)"
-                r"(?:paragraph|sentence|sentences|line|lines|note|document|essay|"
-                r"summary|report|journal entry|"
-                # Creative forms are freeform writing too. Without them, "write
-                # a haiku to a file called poem.txt" fell through to the
-                # deterministic composer and the file held "Notes on the
-                # requested subject: The requested subject is the focus of this
-                # note" — the same empty template this predicate exists to
-                # avoid, reached by a request nobody had listed.
-                r"haiku|poem|poetry|verse|limerick|sonnet|song|lyric|story|"
-                r"tale|joke|riddle|letter|speech|toast|eulogy|caption)\b",
-                lowered,
-            )
-            # A bare plural is a noun on its own and needs no determiner in
-            # front of it: "write sentences about the harbour".
-            or cls._asks_for_plural_writing(lowered)
-            # A subject with no named form is a writing request only behind a
-            # verb that means writing. "about" is a preposition, not a literary
-            # form, and counting it as one made every request with a subject in
-            # it into a document: LIVE 2026-08-30, "play 2048 for me ... tell me
-            # what you learn ABOUT the game" was authored as a note, failed to
-            # author, and reported that no file had been created — to a request
-            # that never mentioned a file.
-            or re.search(
-                r"\b(?:write|writing|written|draft|compose|pen|jot)\b"
-                r"(?:\s+\w+){0,6}?\s+(?:about|describing|explaining)\b",
-                lowered,
-            )
-        )
-
-    @classmethod
-    def _objective_requests_written_artifact(cls, objective: str) -> bool:
-        lowered = str(objective or "").lower()
-        return bool(
-            cls._objective_requests_freeform_written_content(objective)
-            or cls._objective_requests_self_summary(objective)
-            or cls._objective_requests_research_document(objective)
-            or (
-                re.search(r"\b(?:write|draft|compose|type|create|make|save|export)\b", lowered)
-                and re.search(r"\b(?:note|notes|document|doc|file|pdf|paragraph|summary|report|journal)\b", lowered)
-            )
-        )
+        return bool(leaves_her_words_to_supply(str(objective or "")))
 
     @classmethod
     def _objective_requests_self_summary(cls, objective: str) -> bool:

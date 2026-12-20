@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import inspect
 
+import pytest
+
 from core.skills.desktop_task import DesktopTaskSkill
 from tests.source_contract import declared_in, function_containing
 
@@ -71,11 +73,10 @@ def test_what_she_says_names_the_file_that_was_not_made():
     assert "Ask me again" in said
 
 
-def test_the_template_is_still_available_for_artifacts_that_are_not_authored():
-    """A receipt document for a task that authored nothing is a different
-    thing and keeps its composer."""
-    body = DesktopTaskSkill._compose_requested_writing_body("write a note about whales")
-    assert body, "the composer itself is unchanged"
+@pytest.mark.parametrize("asked", ["Create an empty file named draft.md in Documents", "write a note about whales"])
+def test_nothing_is_put_in_a_file_that_nobody_wrote(asked):
+    """A page about the request went in, under "Notes on", or a receipt of the task did."""
+    assert DesktopTaskSkill._document_body(asked, {}) == ""
 
 
 def test_every_way_the_writer_can_come_back_empty_is_recorded():
@@ -84,8 +85,6 @@ def test_every_way_the_writer_can_come_back_empty_is_recorded():
     source = inspect.getsource(DesktopTaskSkill._synthesize_requested_writing)
     assert source.count("_note_unauthored") >= 3
 
-
-import pytest  # noqa: E402
 
 from core.skills.desktop_task import _is_still_coming_up  # noqa: E402
 
