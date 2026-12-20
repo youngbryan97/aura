@@ -253,6 +253,44 @@ def _env_positive_float(name: str, default: float) -> float:
         return float(default)
 
 
+def _read_memory_vault() -> tuple[dict[str, str], str]:
+    """Validate the registered vault's read-only status before publishing it."""
+    from core.container import ServiceContainer
+
+    unreadable = ({"state": "unknown", "failure": "status_unreadable"},
+                  "Encrypted memory vault availability could not be read.")
+    try:
+        vault = ServiceContainer.peek("memory_vector", default=None)
+        recovery_status = getattr(vault, "recovery_status", None)
+        if callable(recovery_status):
+            status = recovery_status()
+        elif ServiceContainer.has("memory_vector"):
+            status = {"state": "unopened"}
+        else:
+            return {}, ""
+    except (AttributeError, ImportError, OSError, RuntimeError, TypeError, ValueError):
+        return unreadable
+    if not isinstance(status, dict):
+        return unreadable
+    state = status.get("state")
+    if state == "unavailable":
+        failure = status.get("failure")
+        known_failures = (
+            "existing_payload_unverified", "initialization_failed", "key_unavailable",
+            "record_collection_invalid", "snapshot_missing", "storage_changed", "storage_unreadable",
+        )
+        return (
+            {"state": state, "failure": failure if failure in known_failures else "unreported"},
+            "Encrypted memory vault is unavailable.",
+        )
+    if "failure" not in status:
+        if state == "ready":
+            return {"state": state}, ""
+        if state in ("unopened", "opening"):
+            return {"state": state}, "Encrypted memory vault availability has yet to be established."
+    return unreadable
+
+
 def run_integrity_audit(*, log: bool = True) -> dict[str, Any]:
     """Aggregate degradations + CRSM loop + CAA readiness; log loudly if degraded."""
     # RUNTIME-HEALTH concerns (can the process actually serve?) vs ADVISORY concerns
@@ -295,23 +333,9 @@ def run_integrity_audit(*, log: bool = True) -> dict[str, Any]:
     except (ImportError, AttributeError, RuntimeError, TypeError):
         degradations = {}
 
-    memory_vault: dict[str, str] = {}
-    try:
-        from core.container import ServiceContainer
-
-        vault = ServiceContainer.peek("memory_vector", default=None)
-        recovery_status = getattr(vault, "recovery_status", None)
-        if callable(recovery_status):
-            memory_vault = recovery_status()
-        elif ServiceContainer.has("memory_vector"):
-            memory_vault = {"state": "unopened"}
-        state = memory_vault.get("state")
-        if state == "unavailable":
-            advisory.append("Encrypted memory vault is unavailable.")
-        elif state is not None and state != "ready":
-            advisory.append("Encrypted memory vault availability has yet to be established.")
-    except (ImportError, AttributeError, RuntimeError, TypeError):
-        advisory.append("Encrypted memory vault availability could not be read.")
+    memory_vault, vault_advisory = _read_memory_vault()
+    if vault_advisory:
+        advisory.append(vault_advisory)
 
     crsm_loop: dict[str, Any] = {}
     try:

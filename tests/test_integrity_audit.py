@@ -98,6 +98,37 @@ def test_registered_unopened_vault_leaves_proof_pending(monkeypatch):
     assert not payload["operational_blocking"]
 
 
+@pytest.mark.parametrize("reading", [
+    {},
+    "unscoped diagnostic",
+    {"state": "ready", "failure": "storage_changed"},
+    {"state": "provider_error", "detail": "unscoped diagnostic"},
+    OSError("unscoped diagnostic"),
+])
+def test_unreadable_vault_status_blocks_certification_without_publishing_raw_diagnostics(monkeypatch, reading):
+    from types import SimpleNamespace
+
+    from core.container import ServiceContainer
+    from interface.routes.system import _runtime_integrity_public_payload
+
+    def status():
+        if isinstance(reading, OSError):
+            raise reading
+        return reading
+
+    peek = ServiceContainer.peek
+    monkeypatch.setattr(
+        ServiceContainer, "peek", lambda name, default=None:
+        SimpleNamespace(recovery_status=status) if name == "memory_vector" else peek(name, default),
+    )
+    payload = _runtime_integrity_public_payload(ia.run_integrity_audit(log=False))
+    assert not payload["proof_readiness"]
+    blocker = "Encrypted memory vault availability could not be read."
+    assert f"integrity:{blocker}" in payload["proof_blockers"]
+    assert blocker not in payload["concerns"]
+    assert payload["memory_vault"] == {"state": "unknown", "failure": "status_unreadable"}
+
+
 def test_maybe_run_is_throttled(monkeypatch):
     ia._last_run = 0.0
     first = ia.maybe_run(interval_s=10_000)

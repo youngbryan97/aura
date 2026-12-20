@@ -116,6 +116,19 @@ principal's view and verifies that the notice adds no dialogue.
 [Foreground reservation](../tests/test_a_busy_runtime_is_still_ready.py)
 · [Result retention](../tests/test_what_she_says_unasked_is_in_the_conversation.py)
 
+If screen work finishes while the chat exchange is still being written,
+the result waits for confirmation from its own exchange. A confirmation
+for different work or a different conversation cannot release it.
+
+On December 20, all five December state archives passed their manifest hash
+check. Aura's read-only vault verifier could not authenticate the vault in
+any of them with the available key custody. The newest archived payload
+matches the live encrypted payload byte for byte. Proof certification still
+requires matching recovery material. An unreadable vault status also blocks
+certification while chat can remain available.
+[Vault recovery runbook](runbooks/state-vault-unavailable.md)
+· [Integrity status controls](../tests/test_integrity_audit.py)
+
 The startup expression check exercises the reply contract without teaching
 the language matcher a simulated user turn. The tests check that the same
 routing reads leave the training examples intact in that mode.
