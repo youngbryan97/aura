@@ -384,6 +384,12 @@ The window pursuit checks the selected value in the same
 control and window before crediting a numeric choice. Option labels give
 the available values. The application's selected value supplies the result.
 
+A checked possible outcome can transfer through a concrete path that
+preserves each transition under the state mapping. The worker replays the
+path in both rule sets and checks membership in the target sets. This
+includes paths through a different branch from the abstract example.
+A missing lift leaves the transfer unresolved.
+
 The [stochastic investigator](../core/cognition/stochastic_choice_acquisition.py)
 uses repeated binary outcomes under a shared budget to separate alternatives.
 Its receipt retains the trials, concurrent confidence bounds and any

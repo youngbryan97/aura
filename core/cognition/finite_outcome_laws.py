@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -165,7 +165,10 @@ class FiniteImpossibility(BaseModel):
     )
 
 
-def _possible_path(world: FiniteObservationWorld, targets: set[str]) -> list[dict[str, str]] | None:
+def _possible_path(
+    world: FiniteObservationWorld, targets: set[str], *,
+    admits_edge: Callable[[str, str], bool] | None = None,
+) -> list[dict[str, str]] | None:
     seen: dict[str, tuple[str, str] | None] = {world.start: None}
     pending = [world.start]
     for name in pending:
@@ -177,7 +180,7 @@ def _possible_path(world: FiniteObservationWorld, targets: set[str]) -> list[dic
                 name = source
             return list(reversed(reverse))
         for action, target in sorted(world.states[name].transitions.items()):
-            if target not in seen:
+            if target not in seen and (admits_edge is None or admits_edge(name, target)):
                 seen[target] = name, action
                 pending.append(target)
     return None
@@ -338,6 +341,24 @@ class FiniteOutcomeTransfer(BaseModel):
     certificate: dict[str, Any] | None = None
 
 
+def _verify_concrete_path(
+    spec: FiniteOutcomeTransfer, path: list[dict[str, str]],
+) -> bool:
+    """Replay the witness in the two declared rule sets from their starts."""
+    state = spec.concrete.start
+    for step in path:
+        if step["source"] != state:
+            return False
+        successor = spec.concrete.states[state].transitions.get(step["action"])
+        if successor is None or step["successor"] != successor:
+            return False
+        parent = spec.abstraction.world.states[spec.state_map[state]]
+        if spec.state_map[successor] not in parent.transitions.values():
+            return False
+        state = successor
+    return state in spec.target_states and spec.state_map[state] in spec.abstraction.targets
+
+
 def transfer_finite_outcome_law(spec: FiniteOutcomeTransfer) -> dict[str, Any]:
     concrete = spec.concrete.checked()
     abstract = spec.abstraction.world.checked()
@@ -362,10 +383,27 @@ def transfer_finite_outcome_law(spec: FiniteOutcomeTransfer) -> dict[str, Any]:
                             "target_states": sorted(goals),
                             "state_map_sha256": canonical_request_hash(state_map), "source_law": certificate,
                             "question": question}
+    passing = set(certificate["passing_states"])
+    if question == "possible" and certificate["status"] == "proved":
+        # Search only for a concrete witness whose entire image is an
+        # admitted abstract path. Deciding a possible path needs one witness.
+        targets = {name for name in goals if state_map[name] in abstract_goals}
+
+        def admits_edge(source: str, target: str) -> bool:
+            mapped_target = state_map[target]
+            return mapped_target in passing and mapped_target in abstract[state_map[source]].transitions.values()
+
+        path = _possible_path(spec.concrete, targets, admits_edge=admits_edge)
+        if path is None:
+            return {**body, "status": "unresolved", "reason": "no concrete witness lifted from the checked abstract world"}
+        if not _verify_concrete_path(spec, path):
+            raise ValueError("the lifted outcome witness failed replay")
+        body.update(status="proved", path=path, checked_states=len(path) + 1)
+        return {**body, "receipt_sha256": canonical_request_hash(body)}
+
     if not lifts[question]:
         return {**body, "status": "unresolved", "reason": "the checked conclusion does not transfer in this direction"}
 
-    passing = set(certificate["passing_states"])
     at_risk = question in ("force", "inevitable")
     policy = certificate["attractor_choices"] if question == "force" else certificate["defense"]
     concrete_policy = {}

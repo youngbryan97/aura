@@ -1399,6 +1399,9 @@ def _finite_outcome_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
     if result["status"] == "unresolved":
         reason = result.get("reason") or result["witness"]["reason"]
         return asked, "outcome transfer is unresolved", reason.capitalize() + ".", result
+    if (path := result.get("path")) is not None:
+        steps = f" in {len(path)} steps" if path else " at the starting state"
+        return asked, "the target is reachable", f"The concrete witness reaches it{steps}.", result
     answer = "the target remains unreachable" if result["status"] == "refuted" else "the checked guarantee carries over"
     return asked, answer, f"I checked the necessary conditions in {result['checked_states']} concrete states.", result
 

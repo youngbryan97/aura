@@ -137,3 +137,31 @@ async def test_outcome_transfer_lifts_the_policy_across_a_many_to_one_mapping():
     raw = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite outcome transfer", "inputs": eq.model_dump(mode="json")})
     answer = await work_out_native_problem(raw, within_s=5)
     assert answer is not None and answer.complete and answer.receipt["worker_evidence"] == proof
+
+
+@pytest.mark.asyncio
+async def test_a_possible_outcome_transfers_through_a_concrete_witness():
+    study = FiniteOutcomeTransfer.model_validate({
+        "concrete": {"start": "draft", "states": {
+            "draft": {"observation": "draft", "transitions": {"start": "review", "unsupported shortcut": "filed"}},
+            "review": {"observation": "review", "owner": "against", "transitions": {"send onward": "waiting"}},
+            "waiting": {"observation": "waiting", "transitions": {"deliver": "filed"}},
+            "filed": {"observation": "filed", "terminal": 1},
+        }},
+        "target_states": ["filed"],
+        "abstraction": {"world": WORLD, "targets": ["goal"], "question": "possible"},
+        "state_map": {"draft": "decision", "review": "response", "waiting": "detour", "filed": "goal"},
+    })
+    checked = transfer_finite_outcome_law(study)
+    assert checked["status"] == "proved" and checked["checked_states"] == 4
+    assert [step["action"] for step in checked["path"]] == ["start", "send onward", "deliver"]
+
+    raw = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite outcome transfer",
+                      "inputs": study.model_dump(mode="json")})
+    answer = await work_out_native_problem(raw, within_s=5)
+    assert answer is not None and answer.complete and "the target is reachable" in answer.text
+
+    waiting = study.concrete.states["waiting"].model_copy(update={"transitions": {}})
+    changed = study.concrete.model_copy(update={"states": {**study.concrete.states, "waiting": waiting}})
+    unknown = transfer_finite_outcome_law(study.model_copy(update={"concrete": changed}))
+    assert unknown["status"] == "unresolved" and "path" not in unknown
