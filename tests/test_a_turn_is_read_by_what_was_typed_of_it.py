@@ -190,3 +190,26 @@ async def test_what_was_pasted_is_not_taken_for_what_they_typed(chat, monkeypatc
     except AssertionError as seen:
         assert str(seen) == "seen"
     assert typed == ["Sam sent this:"]
+
+
+@pytest.mark.asyncio
+async def test_unspoken_desktop_work_returns_an_open_runtime_notice(chat, monkeypatch):
+    from interface.routes import chat_desktop_objective as objective
+    from interface.routes import chat_work_beside as beside
+
+    _read_as(chat, monkeypatch, "resume")
+    monkeypatch.setattr(objective, "_retained_board_for", lambda *_: ("Fixture Board", object()))
+    native = {"ok": True, "status": beside.UNDER_WAY, "response": "",
+              "result": {"status": beside.UNDER_WAY, "work_id": "desktop:fixture"}}
+    execute = AsyncMock(return_value=native)
+    monkeypatch.setattr(objective, "_execute_desktop_objective_from_chat", execute)
+    payload = json.loads((await chat.api_chat(
+        chat.ChatRequest(message="Continue playing.", session_id="unspoken-board-work"),
+        _sent("unspoken-board-work"), None, None,
+    )).body)
+    assert payload["status"] == beside.UNDER_WAY
+    assert payload["response"] == ""
+    assert payload["notice"] == "Screen work is in progress."
+    assert payload["data"]["desktop_result"]["work_id"] == "desktop:fixture"
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
+    execute.assert_awaited_once()

@@ -145,6 +145,7 @@ from interface.routes import chat_no_reply as _chat_no_reply  # noqa: E402
 from interface.routes import chat_preflight as _chat_preflight  # noqa: E402
 # The self-reply helpers moved to their own module; re-exported here so every
 # existing reference keeps resolving. See interface/routes/chat_self_reply.py.
+from interface.routes.chat_work_beside import UNDER_WAY as _SCREEN_WORK_UNDER_WAY  # noqa: E402
 from interface.routes.chat_desktop_objective_gates import (  # noqa: E402,F401
     _lifted_apply_desktop_objective_chokepoint,
     _lifted_run_desktop_objective_tracked,
@@ -7268,7 +7269,9 @@ async def _lifted_execute_narrow_desktop_objective_before_cognition(
         except _CHAT_RECOVERABLE_ERRORS as exec_exc:
             record_degradation("chat", exec_exc)
             executed = None
-        if isinstance(executed, dict) and executed.get("response"):
+        if isinstance(executed, dict) and (
+            executed.get("response") or executed.get("status") == _SCREEN_WORK_UNDER_WAY
+        ):
             return await _finalize_fastpath(
                 _chat_desktop_repair._apply_aura_voice_shaping(
                     str(executed.get("response") or "")
@@ -8457,6 +8460,24 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 pending_exchange_id=pending_exchange_id,
             )
 
+        async def _unspoken_screen_work() -> JSONResponse | None:
+            execution = _desktop_exec_state.get("executed")
+            if (not isinstance(execution, dict) or execution.get("status") != _SCREEN_WORK_UNDER_WAY
+                    or str(execution.get("response") or "").strip()):
+                return None
+            return await _chat_no_reply.no_reply_response(
+                why="Screen work is in progress.",
+                status=_SCREEN_WORK_UNDER_WAY,
+                user_message=_semantic_user_message,
+                pending_exchange_id=pending_exchange_id,
+                data={"desktop_result": _json_safe_payload(execution.get("result"))},
+                live_turn_contract={
+                    "response_authority_kind": "screen_work_state",
+                    "response_authority_proven": True,
+                    "semantic_completion_satisfied": False,
+                },
+            )
+
         async def _apply_desktop_objective_chokepoint(final_text: str, status: str) -> tuple[str, str]:
             """Run the existing desktop objective gate for this request."""
             final_text, status = await _lifted_apply_desktop_objective_chokepoint(
@@ -8930,6 +8951,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             native_answer: _chat_preflight._NativeChatAnswer | None = None,
         ):
             nonlocal pending_exchange_id
+            if work_notice := await _unspoken_screen_work():
+                return work_notice
             owns_text = native_answer is not None and native_answer.text == reply_text and native_answer.status == status
             closed_floor_request = owns_text and native_answer.closed_floor_request
             keep_text = closed_floor_request or (owns_text and native_answer.transcript_quote)
@@ -9002,6 +9025,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 state_projection_authority = _verified_state_projection_authority(
                     proof_status
                 )
+
+            if work_notice := await _unspoken_screen_work():
+                return work_notice
 
             # A deterministic tool-result response has an author, but it is
             # not the language model. Bind that authority after the shared
@@ -11315,6 +11341,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 deterministic=False,
                 authorship_effect="replaced_by_runtime",
             )
+
+        if work_notice := await _unspoken_screen_work():
+            return work_notice
 
         if _qualified_exact_delivery:
             _bind_qualified_recurrent_terminal_contract(
