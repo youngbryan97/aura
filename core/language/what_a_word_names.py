@@ -45,7 +45,7 @@ from pathlib import Path
 from core.runtime.lockdep import checked_lock
 
 __all__ = ["can_name_a_thing", "degree_of", "gives_a_name", "noun_senses_of_kind", "opposites",
-           "says_it_goes_on", "senses_with_a_body"]
+           "says_it_goes_on", "says_it_is_ended", "senses_with_a_body"]
 
 logger = logging.getLogger("Language.WhatAWordNames")
 
@@ -303,6 +303,21 @@ def says_it_goes_on(verb: str) -> tuple[bool, bool] | None:
         return None
     going_on = frozenset(verbs.senses("continue"))
     return any(sense in going_on for sense in senses), senses[0] in going_on
+
+
+@functools.lru_cache(maxsize=4096)
+def says_it_is_ended(verb: str) -> bool | None:
+    """Whether ``verb`` (its lemma, with its particle where it has one: "stop", "give up") has a sense of putting an end
+    to something, one it shares with "discontinue" or "terminate"; None where WordNet does not have it or is not here."""
+    verbs = _verbs()
+    words = verb.lower().split()
+    if verbs is None or not words:
+        return None
+    senses = verbs.senses("_".join(words))
+    if not senses:
+        return None
+    ending = frozenset(verbs.senses("discontinue")) | frozenset(verbs.senses("terminate"))
+    return any(sense in ending for sense in senses)
 
 
 @functools.cache

@@ -23,10 +23,12 @@ from core.runtime.lockdep import CheckedThreadSemaphore, checked_lock
 
 logger = logging.getLogger("Aura.Understanding.Workbench")
 
-__all__ = ["PutDown", "Work", "Workbench", "get_workbench", "this_work", "working_on"]
+__all__ = ["AT_THE_SCREEN", "PutDown", "Work", "Workbench", "get_workbench", "this_work", "working_on"]
 
 #: How many happenings a work keeps, how many works, and the most of one piece of writing that is kept.
 KEPT, WORKS, MOST_WRITTEN = 1200, 40, 60000
+#: The kind of work that is done at the screen, with her hands, and goes on beside the conversation.
+AT_THE_SCREEN = "at_the_screen"
 #: How many works, and how many happenings of each, are kept for when she is next opened.
 KEPT_WORKS, KEPT_ROWS = 20, 500
 #: How long with nothing written before a work that is writing is said to have stalled.
@@ -361,6 +363,13 @@ class Workbench:
             if len(self._works) > WORKS:
                 self._works = OrderedDict((item.id, item) for item in _retained_works(list(self._works.values()), WORKS))
             return work
+
+    def take_in(self, work: Work) -> None:
+        """Put work already begun among the works: what turned out to take long enough to be watched and spoken to."""
+        with self._lock:
+            self._works[work.id] = work
+            if len(self._works) > WORKS:
+                self._works = OrderedDict((item.id, item) for item in _retained_works(list(self._works.values()), WORKS))
 
     def get(self, work_id: str) -> Work | None:
         with self._lock:

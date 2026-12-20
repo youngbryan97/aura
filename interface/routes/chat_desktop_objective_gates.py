@@ -27,6 +27,7 @@ from interface.routes import chat_desktop_objective as _chat_desktop_objective
 from interface.routes import chat_desktop_repair as _chat_desktop_repair
 from interface.routes import chat_preflight as _chat_preflight
 from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
+from interface.routes.chat_work_beside import HANDS_FULL, UNDER_WAY, under_way
 
 logger = logging.getLogger("Aura.Chat")
 
@@ -38,7 +39,7 @@ __all__ = [
 
 #: A lane result that gave her turn what it found or what it came to: the reply is hers, and a later door serves nothing.
 _HANDED_TO_HER_TURN = frozenset(
-    {"desktop_objective_page_read", "desktop_objective_failure_read", "desktop_objective_pointing_read"})
+    {"desktop_objective_page_read", "desktop_objective_failure_read", "desktop_objective_pointing_read", HANDS_FULL})
 
 
 async def _lifted_run_desktop_objective_tracked(
@@ -83,10 +84,24 @@ async def _lifted_run_desktop_objective_tracked(
         # and the door after her reply served the first run's empty response over it.
         return None if first.get("status") in _HANDED_TO_HER_TURN else first
     _desktop_exec_state["attempted"] = True
+    if (going := under_way()) is not None:
+        # One pair of hands: what she is in the middle of goes on, and what else is asked of them is hers to answer.
+        from interface.routes.chat_carrying_out import read_from_her_record
+
+        full = {"ok": False, "status": HANDS_FULL, "response": "",
+                "result": {"ok": False, "status": HANDS_FULL, "work_id": going.id}}
+        _desktop_exec_state["executed"], _desktop_exec_state["result"] = full, full["result"]
+        read_from_her_record(message, {"begun": False, "in_the_middle_of": going.title,
+                                       "why": "it uses the screen, and goes on until it ends or they ask for it to stop"})
+        return full
+
+    async def came_to(answer: dict[str, Any]) -> None:
+        await _kept_with_its_exchange(message, answer, pending_exchange_id)
+
     options = {"retained_board": retained_board} if retained_board is not None else {}
     executed = await _chat_desktop_objective._execute_desktop_objective_from_chat(
         message, cognitive_reply=cognitive_reply, her_reply_first=her_reply_first, her_reply_stands=her_reply_stands,
-        **options,
+        came_to=came_to, **options,
     )
     if isinstance(executed, dict):
         _desktop_exec_state["executed"] = executed
@@ -95,42 +110,52 @@ async def _lifted_run_desktop_objective_tracked(
         if executed.get("status") in _HANDED_TO_HER_TURN and isinstance(clock, dict):
             # The page is beside her turn now: her answer to it has its own time, from here.
             clock["from"] = time.monotonic()
-        try:
-            from core.conversation.action_episode import (
-                action_episode_from_execution,
-            )
-
-            episode_authority_proven = not bool(executed.get("ok"))
-            episode_authority_reason = "governed_executor_reported_failure"
-            if bool(executed.get("ok")):
-                episode_result = executed.get("result")
-                if isinstance(episode_result, dict):
-                    (
-                        episode_authority_proven,
-                        episode_authority_reason,
-                    ) = _chat_desktop_objective._verified_desktop_task_result(
-                        episode_result
-                    )
-                else:
-                    episode_authority_proven = False
-                    episode_authority_reason = "desktop_result_missing"
-            action_episode = action_episode_from_execution(
-                message,
-                executed,
-                capability="desktop_task",
-                authority_kind="governed_action_episode",
-                authority_proven=episode_authority_proven,
-                authority_reason=episode_authority_reason,
-            )
-            if action_episode is not None:
-                _desktop_exec_state["action_episode"] = action_episode.to_dict()
-                await _chat_preflight._attach_logged_exchange_metadata(
-                    pending_exchange_id,
-                    {"action_episode": action_episode.to_dict()},
-                )
-        except _CHAT_RECOVERABLE_ERRORS as episode_exc:
-            record_degradation("chat.action_episode", episode_exc)
+        if executed.get("status") != UNDER_WAY:  # one that goes on has not come to anything yet
+            episode = await _kept_with_its_exchange(message, executed, pending_exchange_id)
+            if episode is not None:
+                _desktop_exec_state["action_episode"] = episode
     return executed
+
+
+async def _kept_with_its_exchange(message: str, executed: dict[str, Any], exchange_id: Any) -> dict[str, Any] | None:
+    """The record of what was done, kept with the exchange that asked for it, in the turn or after it."""
+    try:
+        from core.conversation.action_episode import (
+            action_episode_from_execution,
+        )
+
+        episode_authority_proven = not bool(executed.get("ok"))
+        episode_authority_reason = "governed_executor_reported_failure"
+        if bool(executed.get("ok")):
+            episode_result = executed.get("result")
+            if isinstance(episode_result, dict):
+                (
+                    episode_authority_proven,
+                    episode_authority_reason,
+                ) = _chat_desktop_objective._verified_desktop_task_result(
+                    episode_result
+                )
+            else:
+                episode_authority_proven = False
+                episode_authority_reason = "desktop_result_missing"
+        action_episode = action_episode_from_execution(
+            message,
+            executed,
+            capability="desktop_task",
+            authority_kind="governed_action_episode",
+            authority_proven=episode_authority_proven,
+            authority_reason=episode_authority_reason,
+        )
+        if action_episode is None:
+            return None
+        await _chat_preflight._attach_logged_exchange_metadata(
+            exchange_id,
+            {"action_episode": action_episode.to_dict()},
+        )
+        return action_episode.to_dict()
+    except _CHAT_RECOVERABLE_ERRORS as episode_exc:
+        record_degradation("chat.action_episode", episode_exc)
+        return None
 
 
 async def _lifted_apply_desktop_objective_chokepoint(

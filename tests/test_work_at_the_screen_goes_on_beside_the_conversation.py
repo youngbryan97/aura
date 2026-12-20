@@ -1,0 +1,215 @@
+"""Work at the screen outlives the turn that asked for it (interface/routes/chat_work_beside.py).
+
+LIVE 19 December 2026 a second message in the chat ended a game ninety seconds in, before her first move. Nothing here
+touches a screen or a model: the work is a coroutine that waits to be told it is done.
+"""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from core.language.what_she_is_asked_to_do import asks_to_end
+from core.runtime import work_somebody_asked_for
+from core.runtime.a_word_in import a_word_in, the_work_here
+from interface.routes import chat_work_beside as beside
+from interface.routes.chat_delivery import FOREGROUND_PREEMPT_REASON
+
+ASKED = "Play a game of chess against Stockfish in En Croissant, as White."
+
+
+@pytest.fixture(autouse=True)
+def told(monkeypatch):
+    """What was said in the conversation after the turn; her words are the record she was handed."""
+    said: list[str] = []
+
+    async def her_words(asked, record, *, or_else):
+        return f"mine: {record}"
+
+    async def say(words):
+        said.append(words)
+        return True
+
+    monkeypatch.setattr(beside, "_her_words", her_words)
+    monkeypatch.setattr(beside, "_said", say)
+    beside._NOW.clear()
+    yield said
+    beside._NOW.clear()
+
+
+async def _as_it_is(result):
+    return {"ok": True, "status": "desktop_objective_completed", "response": result, "result": {"ok": True}}
+
+
+async def _until(so, *, within_s=5.0):
+    async with asyncio.timeout(within_s):
+        while not so():
+            await asyncio.sleep(0.01)
+
+
+async def test_what_ends_while_the_turn_waits_is_answered_in_the_turn(told):
+    async def short():
+        return "The note is written."
+
+    answer = await beside.carried_out("Write a note", short, _as_it_is, waits_s=5)
+    assert answer["response"] == "The note is written."
+    assert beside.under_way() is None and told == []
+    assert not work_somebody_asked_for.under_way()
+
+
+async def test_work_that_outlives_the_turn_goes_on_and_what_it_came_to_is_told(told):
+    ends, kept = asyncio.Event(), []
+
+    async def game():
+        the_work_here().says("I go first.")
+        await ends.wait()
+        return "It was a draw."
+
+    async def came_to(answer):
+        kept.append(answer["response"])
+
+    answer = await beside.carried_out(ASKED, game, _as_it_is, came_to=came_to, waits_s=0.05)
+    assert answer["status"] == beside.UNDER_WAY and "I go first." in answer["response"]
+    assert beside.under_way() is not None and work_somebody_asked_for.under_way()
+    assert "I go first." in beside.what_i_am_in_the_middle_of("How's it going?")
+    assert told == []
+
+    ends.set()
+    await _until(lambda: told)
+    assert told == ["It was a draw."] == kept
+    assert beside.under_way() is None and beside.what_i_am_in_the_middle_of() == ""
+    assert not work_somebody_asked_for.under_way()
+
+
+async def test_a_newer_message_takes_the_turn_and_not_the_work(told):
+    ends = asyncio.Event()
+
+    async def game():
+        await ends.wait()
+        return "It was a draw."
+
+    turn = asyncio.create_task(beside.carried_out(ASKED, game, _as_it_is, waits_s=60))
+    await _until(lambda: beside._NOW)
+    turn.cancel(FOREGROUND_PREEMPT_REASON)
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+    assert beside.under_way() is not None
+    ends.set()
+    await _until(lambda: told)
+    assert told == ["It was a draw."]
+
+
+async def test_cancelling_the_turn_that_still_waits_ends_the_work(told):
+    ended = asyncio.Event()
+
+    async def game():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ended.set()
+
+    turn = asyncio.create_task(beside.carried_out(ASKED, game, _as_it_is, waits_s=60))
+    await _until(lambda: beside._NOW)
+    turn.cancel("chat_delivery_cancelled_by_user")
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+    assert ended.is_set() and beside.under_way() is None and told == []
+
+
+async def test_asked_to_stop_she_stops_at_her_next_step_and_talk_leaves_her_to_it(told):
+    steps = []
+
+    async def game():
+        while not (await a_word_in(hears=False)).stopped:
+            steps.append(1)
+            await asyncio.sleep(0.01)
+        return "stopped"
+
+    await beside.carried_out(ASKED, game, _as_it_is, waits_s=0.05)
+    assert await beside.end_if_asked("How's the game going?") == ""
+    assert beside.under_way() is not None
+    assert await beside.end_if_asked("You can stop playing now.")
+    assert beside.under_way() is None and steps
+    await asyncio.sleep(0.05)
+    assert told == []  # the turn that stopped it says so
+
+
+async def test_work_that_reaches_no_step_is_ended_where_it_is(told, monkeypatch):
+    monkeypatch.setattr(beside, "ENDS_ITSELF_S", 0.05)
+
+    async def game():
+        await asyncio.Event().wait()
+
+    await beside.carried_out(ASKED, game, _as_it_is, waits_s=0.05)
+    assert await beside.end_if_asked("stop")
+    assert beside.under_way() is None
+
+
+async def test_another_request_for_the_screen_does_not_take_her_off_it(told, monkeypatch):
+    from interface.routes import chat_carrying_out, chat_desktop_objective
+    from interface.routes.chat_desktop_objective_gates import _lifted_run_desktop_objective_tracked
+
+    ends, began, read = asyncio.Event(), [], []
+
+    async def game():
+        await ends.wait()
+        return "It was a draw."
+
+    async def would_begin(*args, **kwargs):
+        began.append(args)
+
+    monkeypatch.setattr(chat_desktop_objective, "_execute_desktop_objective_from_chat", would_begin)
+    monkeypatch.setattr(chat_carrying_out, "read_from_her_record", lambda said, found: read.append(found))
+    await beside.carried_out(ASKED, game, _as_it_is, waits_s=0.05)
+
+    state = {"attempted": False, "result": None}
+    for _door in range(2):
+        answer = await _lifted_run_desktop_objective_tracked(
+            "Open Notes", cognitive_reply="", _desktop_exec_state=state, conversation_only_surface=False,
+            pending_exchange_id=None)
+    assert began == [] and answer is None and state["attempted"]
+    assert read and read[0]["begun"] is False
+    assert beside.under_way() is not None
+    ends.set()
+    await _until(lambda: told)
+
+
+async def test_work_that_fails_after_the_turn_is_told_of(told):
+    ends = asyncio.Event()
+
+    async def game():
+        await ends.wait()
+        return None
+
+    async def nothing_in_words(result):
+        return {"ok": False, "status": "desktop_objective_failure_read", "response": "",
+                "result": {"ok": False, "error": "the window was closed"}}
+
+    await beside.carried_out(ASKED, game, nothing_in_words, waits_s=0.05)
+    ends.set()
+    await _until(lambda: told)
+    assert "the window was closed" in told[0]
+
+
+async def test_a_turn_lets_go_before_a_newer_one_would_count_it_as_hung():
+    from interface.routes import chat
+
+    assert beside.A_TURN_WAITS_S < chat._FOREGROUND_CHAT_LOCK_PREEMPT_AFTER_S
+    assert beside.A_TURN_WAITS_S < chat._FOREGROUND_CHAT_BUSY_WAIT_S
+
+
+@pytest.mark.parametrize("said", [
+    "stop", "stop playing", "you can stop now", "Can you stop the game?", "okay stop it", "end the game",
+    "Let's stop here", "I want you to stop playing", "could you quit playing against Stockfish",
+])
+def test_these_ask_for_it_to_end(said):
+    assert asks_to_end(said, ASKED)
+
+
+@pytest.mark.parametrize("said", [
+    "don't stop", "stop the music", "How's the game going?", "when does the game end?", "let's not stop yet",
+    "Did you stop the recording?", "I had to stop for gas today", "good luck with the game", "he told me to stop",
+    "never give up", "Can you stop the timer in the kitchen?", "",
+])
+def test_these_do_not(said):
+    assert not asks_to_end(said, ASKED)

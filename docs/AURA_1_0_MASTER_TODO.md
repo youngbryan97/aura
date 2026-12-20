@@ -89,6 +89,19 @@ runtime notice, with a terminal receipt that replays under the original key.
 Any unconfirmed effects remain unresolved.
 [Delivery handoff test](../tests/test_chat_delivery_cancellation.py)
 
+The request in that handoff was a game, and the newer message ended it ninety
+seconds in, before her first move. Desktop work is now a task of its own. A
+turn waits 40 seconds for it and is answered with what came of it; work still
+going then goes on beside the conversation, every later turn reads what she is
+in the middle of, and what it came to is said when it ends. A newer message
+takes the turn and leaves the work. Another request for the screen is not begun
+while her hands are full, and asking her to stop stops it: the reader takes 17
+of 18 ways of asking, written for it, and none of 24 sentences that ask for something else. It
+misses "quit the game". Still open: she brings the game's window to the front
+for each move, which takes the keyboard from somebody typing to her, and no
+whole game has yet been played with a conversation beside it.
+[Work beside the conversation](../tests/test_work_at_the_screen_goes_on_beside_the_conversation.py)
+
 A separate signed turn reached the primary Cortex twice and both drafts
 failed the current-topic check. The fallback lane then delivered a reply
 from the separately configured Bonsai model. The chat badge now identifies

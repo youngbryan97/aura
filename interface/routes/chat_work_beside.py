@@ -1,0 +1,256 @@
+"""Work at the screen that outlives the turn that asked for it goes on beside the conversation.
+
+LIVE 19 December 2026 she was asked for a game and began it. A second message came ninety seconds later, waited its time
+behind the first, and the first was cancelled as a reply that had hung: the game ended before her first move. Bryan:
+"this shouldnt run in a chat turn. it's not a message. aura should be able to chat while doing this just like i can talk
+while playing videogames. and someone saying something to me doesnt make me forget or stop what i was doing".
+
+So the work is its own from the start. The turn waits for it as long as a reply is worth waiting for, which is all that
+opening an app or writing a note takes, and is answered with what came of it. Work still going then goes on by itself:
+the turn is answered with what is under way and ends, every later turn reads what she is in the middle of, and what it
+came to is said in the conversation when it ends. She has one pair of hands, so nothing else is begun at the screen until
+it ends or somebody stops it. Its own clock (core/resilience/cognitive_governor.py) ends it where it gets nowhere.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import logging
+import time
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope, current_shared_past_scope
+from core.runtime import work_somebody_asked_for
+from core.runtime.errors import record_degradation
+from core.understanding.workbench import AT_THE_SCREEN, Work, get_workbench, working_on
+from core.utils.task_tracker import get_task_tracker
+
+logger = logging.getLogger("Aura.Chat")
+
+__all__ = ["HANDS_FULL", "UNDER_WAY", "carried_out", "end_if_asked", "under_way", "what_i_am_in_the_middle_of"]
+
+#: How a turn ends whose work goes on without it, and one that asked for work while her hands were full.
+UNDER_WAY, HANDS_FULL = "desktop_objective_under_way", "desktop_objective_hands_full"
+
+#: How long the turn waits for the work before it is answered without it. The least a newer message may wait before the
+#: turn ahead of it counts as hung is 45 s (interface/routes/chat.py), so the turn has let go by then.
+A_TURN_WAITS_S = 40.0
+#: How long work told to stop has to end at a step of its own before it is ended where it is.
+ENDS_ITSELF_S = 5.0
+#: How long what it came to waits for a turn that is being answered to end before it is said.
+WAITS_FOR_THE_FLOOR_S = 180.0
+#: How many of the last things she said at the work a turn reads.
+LATELY = 6
+
+_RECOVERABLE = (AttributeError, ImportError, KeyError, OSError, RuntimeError, TimeoutError, TypeError, ValueError)
+
+
+@dataclass(eq=False)
+class _Going:
+    """Work at the screen while it goes on, what was asked, and whose asking it was."""
+
+    asked: str
+    work: Work
+    task: asyncio.Task[Any]
+    scope: SharedPastScope | None
+    #: Set once the turn that asked for it has been answered without it.
+    beside: bool = False
+
+
+_NOW: list[_Going] = []
+
+
+def under_way() -> Work | None:
+    """The work that is going on beside the conversation, where any is."""
+    return next((one.work for one in _NOW if one.beside and not one.task.done()), None)
+
+
+def _title(asked: str) -> str:
+    words = " ".join(asked.split())
+    return words if len(words) <= 90 else words[:90].rsplit(" ", 1)[0] + " …"
+
+
+async def carried_out(
+    asked: str, at_the_screen: Callable[[], Awaitable[Any]], what_it_came_to: Callable[[Any], Awaitable[dict[str, Any]]],
+    *, came_to: Callable[[dict[str, Any]], Awaitable[None]] | None = None, waits_s: float | None = None,
+) -> dict[str, Any]:
+    """Do ``at_the_screen`` as work of its own and answer with ``what_it_came_to`` makes of its result, or with what is
+    under way where it goes on past the turn; ``came_to`` is then given the answer when there is one."""
+    work = Work(f"desktop:{uuid.uuid4().hex[:12]}", _title(asked), AT_THE_SCREEN)
+
+    async def goes() -> Any:
+        work_somebody_asked_for.begun(work.id)
+        try:
+            with working_on(work):
+                return await at_the_screen()
+        finally:
+            work_somebody_asked_for.ended(work.id)
+            work.finished("stopped" if work.stopped else "done")
+
+    task = get_task_tracker().create_task(goes(), name=f"desktop.work.{work.id}")
+    going = _Going(asked, work, task, current_shared_past_scope())
+    _NOW.append(going)
+    task.add_done_callback(lambda _done: _NOW.remove(going) if going in _NOW else None)
+    try:
+        done, _ = await asyncio.wait({task}, timeout=A_TURN_WAITS_S if waits_s is None else waits_s)
+    except asyncio.CancelledError as exc:
+        from interface.routes.chat_delivery import FOREGROUND_PREEMPT_REASON
+
+        if exc.args == (FOREGROUND_PREEMPT_REASON,):
+            # Somebody said something else. What she is doing goes on.
+            _goes_on_beside(going, what_it_came_to, came_to)
+            raise
+        await _ended(going, at_once=True)
+        raise
+    if done:
+        return await what_it_came_to(task.result())
+    _goes_on_beside(going, what_it_came_to, came_to)
+    logger.info("Work %s goes on beside the conversation: %s", work.id, work.title)
+    return {"ok": True, "status": UNDER_WAY, "response": await _told_as_it_goes(going),
+            "result": {"ok": True, "status": UNDER_WAY, "work_id": work.id}}
+
+
+def _goes_on_beside(going: _Going, what_it_came_to: Callable[[Any], Awaitable[dict[str, Any]]],
+                    came_to: Callable[[dict[str, Any]], Awaitable[None]] | None) -> None:
+    """The work is the conversation's from here. What it comes to is told with nothing the turn bound: its clock and its
+    question were the turn's, and the turn is over (core/skills/watching_together.py, start_watching_in_a_with)."""
+    going.beside = True
+    get_workbench().take_in(going.work)
+    get_task_tracker().track(
+        asyncio.get_running_loop().create_task(_tells_what_it_came_to(going, what_it_came_to, came_to),
+                                               context=contextvars.Context()),
+        name=f"desktop.told.{going.work.id}")
+
+
+async def _tells_what_it_came_to(going: _Going, what_it_came_to: Callable[[Any], Awaitable[dict[str, Any]]],
+                                 came_to: Callable[[dict[str, Any]], Awaitable[None]] | None) -> None:
+    from contextlib import nullcontext
+
+    await asyncio.wait({going.task})
+    if going.task.cancelled() or going.work.stopped:
+        logger.info("Work %s was stopped: %s", going.work.id, going.work.title)
+        return  # the turn that stopped it said so
+    with bind_shared_past_scope(going.scope) if going.scope is not None else nullcontext():
+        try:
+            executed = await what_it_came_to(going.task.result())
+            if came_to is not None:
+                await came_to(executed)
+            words = str(executed.get("response") or "").strip() or await _told_of(going, executed)
+            kept = await _said(words) if words else False
+        except _RECOVERABLE as exc:
+            record_degradation("chat.work_beside", exc, severity="warning", action="what the work came to is in Work, and was not told")
+            going.work.trouble(f"What this came to was not told in the conversation: {type(exc).__name__}")
+            return
+    logger.info("Work %s ended (%s) and was %s.", going.work.id, executed.get("status"), "told" if kept else "not told")
+
+
+async def _told_as_it_goes(going: _Going) -> str:
+    """Her word that it is under way, from what she has said and done at it."""
+    return await _her_words(going.asked, f"what she has begun and is doing now, as her record of it has it: {_the_record(going.work)}",
+                            or_else=" ".join(_said_at(going.work)))
+
+
+async def _told_of(going: _Going, executed: dict[str, Any]) -> str:
+    """Her word on what it came to, where what it came to was to have been read in the turn."""
+    result = executed.get("result")
+    result = result if isinstance(result, dict) else {}
+    found = next((text for key in ("evidence", "observation", "summary", "error") if (text := str(result.get(key) or "").strip())), "")
+    return await _her_words(going.asked, f"what came of it, as her record of it has it: {found or executed.get('status')}", or_else=found)
+
+
+async def _her_words(asked: str, record: str, *, or_else: str) -> str:
+    from core.skills.watching_along import OBSERVATION_ROOM, her_turn
+
+    try:
+        return (await her_turn(asked, record[:OBSERVATION_ROOM], [])).strip() or or_else
+    except _RECOVERABLE as exc:
+        record_degradation("chat.work_beside", exc, severity="info", action="told her record of the work as it stands")
+        return or_else
+
+
+def _said_at(work: Work) -> list[str]:
+    return [str(row["words"]) for row in work.seen()["happened"] if row["what"] == "says"][-LATELY:]
+
+
+def _the_record(work: Work) -> str:
+    from core.agency.what_she_is_doing import as_lines
+
+    minutes = (time.time() - work.began) / 60.0
+    lines = [f"Asked for: {work.title}", f"Under way for {minutes:.0f} min." if minutes >= 1 else "Just begun."]
+    lines += [line for line in as_lines() if not line.startswith("Working on:")]
+    if said := _said_at(work):
+        lines.append("What I have said at it lately: " + " / ".join(said))
+    return "\n".join(lines)
+
+
+def what_i_am_in_the_middle_of(_said: str = "") -> str:
+    """The reading every turn carries while work goes on beside it, so she can speak of it as it stands."""
+    work = under_way()
+    if work is None:
+        return ""
+    return ("## WHAT I AM IN THE MIDDLE OF WHILE WE TALK\n"
+            f"{_the_record(work)}\nIt goes on while I answer, and it has not ended.")
+
+
+def _read_in_every_turn() -> None:
+    from core.brain.what_she_is_given import OF_THIS_TURN
+
+    if what_i_am_in_the_middle_of not in OF_THIS_TURN:
+        OF_THIS_TURN.append(what_i_am_in_the_middle_of)
+
+
+_read_in_every_turn()
+
+
+async def end_if_asked(said: str) -> str:
+    """Where ``said`` asks her to stop what she is in the middle of, it is stopped. Its title, or ""."""
+    from core.language.what_she_is_asked_to_do import asks_to_end
+
+    going = next((one for one in _NOW if one.beside and not one.task.done()), None)
+    if going is None or not await asyncio.to_thread(asks_to_end, said, going.asked):
+        return ""
+    await _ended(going)
+    return going.work.title
+
+
+async def _ended(going: _Going, *, at_once: bool = False) -> None:
+    """Stopped at its next step, or where it is if it reaches none in time."""
+    going.work.stop()
+    if not at_once:
+        await asyncio.wait({going.task}, timeout=ENDS_ITSELF_S)
+    if not going.task.done():
+        going.task.cancel()
+        await asyncio.wait({going.task}, timeout=ENDS_ITSELF_S)
+    if not going.task.done():
+        logger.warning("Work %s was told to stop and has not ended yet.", going.work.id)
+
+
+async def _said(words: str) -> bool:
+    """Say ``words`` in the conversation, once nobody is being answered, and keep them in it."""
+    from contextlib import nullcontext
+
+    from core.conversation.said_unasked import new_remark_id, prepare_desk_remark, she_said_unasked
+    from core.conversation.sitting import bind_desk_conversation, current_desk_conversation
+    from core.runtime.foreground_guard import foreground_activity_reason
+    from core.runtime.service_access import resolve_orchestrator
+    from interface.routes.chat_desktop_repair import _apply_aura_voice_shaping
+
+    began = time.monotonic()
+    while foreground_activity_reason(include_quiet=False) and time.monotonic() - began < WAITS_FOR_THE_FLOOR_S:  # noqa: ASYNC110 - the guard is a reading, with no event to wait on
+        await asyncio.sleep(0.5)
+    words = prepare_desk_remark(_apply_aura_voice_shaping(words))
+    if not words:
+        return False
+    conversation, remark_id = current_desk_conversation(), new_remark_id()
+    with bind_desk_conversation(conversation) if conversation is not None else nullcontext():
+        kept = await she_said_unasked(words, origin="desktop_ui", remark_id=remark_id)
+    orchestrator = resolve_orchestrator()
+    publish = getattr(orchestrator, "_publish_telemetry", None) if orchestrator else None
+    if publish is not None:
+        publish({"type": "aura_message", "message": words,
+                 "metadata": {"transcript_remark_id": remark_id,
+                              **({"transcript_exchange_id": conversation.exchange_id} if conversation is not None else {})}})
+    return kept or publish is not None

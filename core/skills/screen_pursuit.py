@@ -1979,6 +1979,11 @@ def _tell(line: str, *, news: bool = False) -> None:
     kept = _SAID_THIS_RUN.get()
     if kept is not None and len(kept) < SAID_KEPT_AT_MOST:
         kept.append(said)
+    from core.runtime.a_word_in import the_work_here
+
+    work = the_work_here()
+    if work is not None and getattr(work, "kind", "") == "at_the_screen":
+        work.says(said)  # what a turn beside the work is told of it, and what is read of it afterwards
     try:
         from core.agency.narrator import Narrator
 

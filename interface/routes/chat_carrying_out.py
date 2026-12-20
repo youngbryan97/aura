@@ -299,6 +299,12 @@ async def take_up_what_is_asked(
     """Take up work only where the current turn contains words supplied as the speaker's own."""
     if not typed.strip():
         return False
+    if _his(typed):
+        from interface.routes.chat_work_beside import end_if_asked
+
+        if stopped := await end_if_asked(typed):
+            _recorded(said, {"stopped_now": stopped, "because": "they asked for it"})
+            return True
     asked = this_turn()
     if asked is None or asked.said != said or asked.effect == "retained_board":
         return False

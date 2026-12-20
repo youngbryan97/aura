@@ -35,12 +35,13 @@ import hashlib
 import json
 import re
 import time
-import uuid
 from core.runtime.errors import describe_error, record_degradation
 from core.skills.watching_together import her_answer_before_it_plays, her_answer_when_nothing_plays
 
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from core.state.stopping_and_starting_again import AnInterruption
 
 
@@ -553,12 +554,16 @@ async def _execute_desktop_objective_from_chat(
     her_reply_first: bool = False,
     her_reply_stands: bool = False,
     retained_board: WatchedGoal | None = None,
+    came_to: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, Any] | None:
     """Execute a desktop objective through the generic desktop_task skill.
 
     This is the live desktop counterpart to proof runners: the UI request is
     first answered/planned by CognitiveEngine, then the actual consequential
     work is performed through Authority/Capability/desktop_task/computer_use.
+
+    It is done as work of its own (interface/routes/chat_work_beside.py): one that outlives the turn goes on beside the
+    conversation, and ``came_to`` is given what it came to when it ends.
     """
     if _blocks_consequential_desktop_execution(user_message):
         logger.info(
@@ -619,12 +624,8 @@ async def _execute_desktop_objective_from_chat(
     # What a person asks done on the desktop is work somebody asked for while it runs: what she does for herself, a game
     # of her own practice among it, gives way (core/runtime/work_somebody_asked_for.py). LIVE 29 November 2026 a game
     # asked for in En Croissant began while a practice game of hers was under way there, and both pressed its window.
-    from core.runtime import work_somebody_asked_for
-
-    asked_for = f"desktop:{uuid.uuid4().hex[:12]}"
-    work_somebody_asked_for.begun(asked_for)
-    try:
-        result = await _chat_capability_inventory._execute_governed_live_skill(
+    async def at_the_screen() -> Any:
+        return await _chat_capability_inventory._execute_governed_live_skill(
             "desktop_task",
             desktop_params,
             objective=objective,
@@ -644,8 +645,24 @@ async def _execute_desktop_objective_from_chat(
                 "action_expectation": action_expectation,
             },
         )
-    finally:
-        work_somebody_asked_for.ended(asked_for)
+
+    async def what_it_came_to(result: Any) -> dict[str, Any]:
+        return await _what_a_desktop_objective_came_to(
+            result, user_message=user_message, objective=objective, cognitive_reply=cognitive_reply,
+            her_reply_first=her_reply_first, her_reply_stands=her_reply_stands, retained_board=retained_board,
+            turn_began_at=turn_began_at,
+        )
+
+    from interface.routes.chat_work_beside import carried_out
+
+    return await carried_out(objective, at_the_screen, what_it_came_to, came_to=came_to)
+
+
+async def _what_a_desktop_objective_came_to(
+    result: Any, *, user_message: str, objective: str, cognitive_reply: str, her_reply_first: bool,
+    her_reply_stands: bool, retained_board: WatchedGoal | None, turn_began_at: float,
+) -> dict[str, Any]:
+    """The reply that the result of a governed desktop run makes, held to what the run's own steps show."""
     if not isinstance(result, dict):
         return {"ok": bool(result), "result": result, "status": "desktop_objective_unknown"}
 

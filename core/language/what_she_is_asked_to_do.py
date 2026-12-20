@@ -29,7 +29,7 @@ from core.language.typography import quotation_spans
 
 logger = logging.getLogger("Aura.WhatSheIsAsked")
 
-__all__ = ["JointActionQuestion", "asked_clause", "asks_only_to_be_in", "asks_to_go_on_with", "grammatical_move", "joint_action_questions", "referential_action_predicate",
+__all__ = ["JointActionQuestion", "asked_clause", "asks_only_to_be_in", "asks_to_end", "asks_to_go_on_with", "grammatical_move", "joint_action_questions", "referential_action_predicate",
            "the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her",
            "the_verbs_asked_of_her"]
 
@@ -444,6 +444,37 @@ def asks_to_go_on_with(text: str) -> list[str] | None:
         return None
     return [word.text.casefold() for word in document
             if word.pos_ in ("NOUN", "PROPN", "NUM", "SYM") or word.like_url or word.like_email]
+
+
+def asks_to_end(text: str, doing: str) -> bool:
+    """Whether ``text`` asks her to put an end to ``doing``, work of hers given in the words it was asked for in.
+
+    The verb is one that says something is ended (core/language/what_a_word_names.py). What it ends is the work where the
+    request names nothing ("stop", "you can stop now", "stop it") or names only what the work's own words do ("stop
+    playing", "quit the chess game"). "Stop the music" while she plays chess is about something else, and "don't stop"
+    asks for no end."""
+    from core.language.what_a_word_names import says_it_is_ended
+
+    document = _parse(text.strip()) if text.strip() else None
+    work = _parse(doing.strip()) if doing.strip() else None
+    if document is None or work is None:
+        return False
+    quoted = quotation_spans(text.strip())
+    its_words = {word.lemma_.casefold() for word in work} | {word.text.casefold() for word in work}
+    # "Let's stop" puts it to both of them, and what is let be done is the act.
+    together = [clause for word in document if word.lemma_ == "let" and not _told_not_to(word) for clause in word.children
+                if _what_it_lets_be_done(clause) and not _told_not_to(clause)
+                and (who := _subject(clause)) is not None and who.lemma_ == "us"]
+    for verb in (*_acts_in(document), *together):
+        if any(start <= verb.idx < stop for start, stop in quoted):
+            continue
+        particle = next((c for c in verb.children if c.dep_ == "prt"), None)
+        if not says_it_is_ended(f"{verb.lemma_} {particle.lemma_}" if particle is not None else verb.lemma_):
+            continue
+        named = [word for word in verb.subtree if word != verb and word.pos_ in ("NOUN", "PROPN", "VERB")]
+        if all(word.lemma_.casefold() in its_words or word.text.casefold() in its_words for word in named):
+            return True
+    return False
 
 
 def task_status_target(text: str) -> str | None:

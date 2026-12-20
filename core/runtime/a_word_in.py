@@ -21,7 +21,7 @@ from typing import Protocol
 
 from core.runtime.still_getting_somewhere import it_got_somewhere
 
-__all__ = ["AWord", "SpokenTo", "a_word_in", "spoken_to"]
+__all__ = ["AWord", "SpokenTo", "a_word_in", "spoken_to", "the_work_here"]
 
 #: How often it is said of work that is held that it is, in seconds.
 SAYS_IT_IS_HELD_S = 5.0
@@ -61,6 +61,11 @@ def spoken_to(work: SpokenTo) -> Iterator[None]:
         yield
     finally:
         _FOR.reset(token)
+
+
+def the_work_here() -> SpokenTo | None:
+    """The work that what runs here acts for, where it acts for any."""
+    return _FOR.get()
 
 
 async def a_word_in(*, hears: bool = True) -> AWord:
