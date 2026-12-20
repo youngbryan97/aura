@@ -814,6 +814,10 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         receipt = await get_host_automation().close_app(target_app)
         came["closed"] = bool(getattr(receipt, "success", False))
     if finished_game:
+        if not FOR_HER_PRACTICE.get() and came.get("read_from_the_window"):
+            appraisal = await going.ending_appraisal(came["ended"])
+            if appraisal:
+                came["ending_appraisal"] = appraisal
         _tell(f"That's the game. I've closed {target_app}." if came.get("closed") else "That's the game.", news=True)
     return came
 

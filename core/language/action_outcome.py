@@ -162,3 +162,29 @@ def past_action_reference(text: str) -> tuple[frozenset[str], frozenset[str]] | 
         if chunk.root in inside and chunk.root.dep_ in {"dobj", "attr", "pobj"}
     }
     return targets, frozenset({event.lemma_.casefold(), *result_terms})
+
+
+_PAST_REACTION_RE = re.compile(
+    r"^(?:how(?:\s+did|['’]d)\s+you\s+feel\s+about|"
+    r"what\s+was\s+your\s+(?:emotional\s+)?reaction\s+to)\s+(?P<target>[^?.!;]+)[?]?$",
+    re.IGNORECASE,
+)
+
+
+def past_reaction_target(text: str) -> str | None:
+    """Read the object of a single past reaction question directed at Aura."""
+    from core.language.english_grammar import parse
+    from core.language.typography import quotation_spans
+
+    match = _PAST_REACTION_RE.fullmatch(_normalize(text))
+    if match is None or quotation_spans(text):
+        return None
+    target = match.group("target").strip()
+    document = parse(text)
+    if not target or document is None or len(tuple(document.sents)) != 1:
+        return None
+    if any(token.dep_ == "parataxis" or
+           (token.dep_ in {"conj", "advcl", "xcomp", "ccomp"} and token.pos_ in {"VERB", "AUX"})
+           for token in document):
+        return None
+    return target

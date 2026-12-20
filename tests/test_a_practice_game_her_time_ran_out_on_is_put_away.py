@@ -103,11 +103,27 @@ async def test_her_time_running_out_puts_away_a_practice_game_on_a_clock_and_kee
 @pytest.mark.asyncio
 @pytest.mark.parametrize("practice", [True, False])
 async def test_a_finished_game_on_the_users_board_leaves_the_application_open(monkeypatch, tmp_path, practice):
+    from core.agency.board_execution_account import observed_board_account
+    from core.interiority.service import InteriorityService
+    from core.together import as_it_goes
+
+    monkeypatch.setenv("AURA_STATE_ROOT", str(tmp_path))
+    interior = InteriorityService()
+    monkeypatch.setattr("core.interiority.service.get_interiority", lambda: interior)
+    monkeypatch.setattr(as_it_goes, "_lands", lambda _state: None)
+
+    async def no_conversation(*_args):
+        return None
+
+    monkeypatch.setattr(as_it_goes.AsItGoes, "_with", no_conversation)
     closed: list[str] = []
     window = _a_board(monkeypatch, closed, tmp_path)
 
-    async def finish(*_args, **_kwargs):
-        return {"ended": "drawn", "moves": 12, "theirs": 12, "read_from_the_window": "Draw"}
+    async def finish(*_args, goes, **_kwargs):
+        goes(theirs="last move", chance_before=0.7, chance_now=0.25)
+        goes(ended="drawn", chance_before=0.25, chance_now=0.5)
+        return {"ended": "drawn", "moves": 12, "theirs": 12, "acts": {"done": 12},
+                "read_from_the_window": "Draw"}
 
     monkeypatch.setattr(playing, "play_pieces_by_kind", finish)
     marked = FOR_HER_PRACTICE.set(practice)
@@ -120,6 +136,16 @@ async def test_a_finished_game_on_the_users_board_leaves_the_application_open(mo
     assert checkpoints.kept_for(window.owner.casefold()) is None
     assert closed == ([window.owner] if practice else [])
     assert (came.get("closed") is True) is practice
+    if practice:
+        assert "ending_appraisal" not in came
+    else:
+        appraisal = came["ending_appraisal"]
+        terminal_event = interior.last_frame().event
+        assert appraisal["event_id"] == terminal_event.event_id and terminal_event.summary == "drawn"
+        assert appraisal["goal_change"] == pytest.approx(0.25)
+        assert "better than my last recorded estimate" in observed_board_account(came)["paragraphs"][1]
+        assert len(observed_board_account({**came, "ending_appraisal": {**appraisal, "ended": "won"}})
+                   ["paragraphs"]) == 1
 
 
 @pytest.mark.asyncio

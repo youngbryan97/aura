@@ -119,7 +119,8 @@ async def test_play_during_the_first_look_is_kept_as_completed(kept_game, monkey
 
     async def play(*_args, **_kwargs):
         return {"ended": "drawn", "moves": 12, "theirs": 12, "closed": True,
-                "acts": {"done": 12}, "read_from_the_window": "Draw"}
+                "acts": {"done": 12}, "read_from_the_window": "Draw",
+                "ending_appraisal": {"ended": "drawn", "event_id": "game-1", "goal_change": 0.2}}
 
     monkeypatch.setattr(sp, "_bring_it_into_view", already_visible)
     monkeypatch.setattr(board_of_pieces, "played_a_board_of_pieces", play)
@@ -137,5 +138,7 @@ async def test_play_during_the_first_look_is_kept_as_completed(kept_game, monkey
     assert result["completed"] is True and result["outcome"] == "goal_reached"
     assert "already_true_at_the_start" not in result
     assert report["action_account"]["outcome"] == "draw"
+    assert report["action_account"]["appraisal_event_id"] == "game-1"
+    assert report["action_account"]["reaction"] == ["The result was better than my last recorded estimate for this game."]
     assert report["retryable"] is False
     assert DesktopTaskSkill._verify_step_effect(step, report)[0] is True

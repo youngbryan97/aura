@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -344,6 +345,9 @@ class AsItGoes:
     _finished: bool = False
     _last_at: float | None = None
     _tasks: set[asyncio.Task[Any]] = field(default_factory=set)
+    _ending_turn: ATurnOfIt | None = field(default=None, init=False)
+    _ending_felt: Felt | None = field(default=None, init=False)
+    _ending_ready: asyncio.Event = field(default_factory=asyncio.Event, init=False)
     _lock: Any = field(default_factory=lambda: checked_async_lock("core.together.as_it_goes.AsItGoes"))
 
     def took(self, turn: ATurnOfIt) -> None:
@@ -355,8 +359,38 @@ class AsItGoes:
         except RuntimeError as exc:
             record_degradation("together", exc, severity="info", action="a turn went by without reaching her")
             return
+        if turn.ended and self._ending_turn is None:
+            self._ending_turn = turn
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    async def ending_appraisal(self, outcome: str, *, within_s: float = 0.5) -> dict[str, Any]:
+        """Read this undertaking's observed ending without waiting for its narration."""
+        turn = self._ending_turn
+        if turn is None or turn.ended != outcome:
+            return {}
+        if not self._ending_ready.is_set():
+            try:
+                await asyncio.wait_for(self._ending_ready.wait(), timeout=within_s)
+            except TimeoutError:
+                return {}
+        felt = self._ending_felt
+        if felt is None:
+            return {}
+        frame = felt.frame
+        event = frame.event
+        if event.source != ORIGIN or event.object != turn.doing or event.summary != outcome or not event.event_id:
+            return {}
+        record: dict[str, Any] = {"ended": outcome, "event_id": event.event_id}
+        congruence = frame.get("congruence")
+        if (turn.moved is not None and congruence.present and congruence.source == "ledger:goal-delta"
+                and math.isclose(congruence.value, turn.moved)):
+            record["goal_change"] = congruence.value
+        if "goal_change" in record or frame.get("pleasantness").present:
+            valence = felt.this_turn().valence
+            if math.isfinite(valence):
+                record["valence"] = valence
+        return record if "valence" in record or "goal_change" in record else {}
 
     def ends(self) -> None:
         """The undertaking is over: what its turns set going finishes after it, and nothing waits for that."""
@@ -418,6 +452,9 @@ class AsItGoes:
                 record_degradation("together", exc, severity="warning",
                                    action="a turn of what she was doing did not reach what she feels")
                 felt = None
+            if turn is self._ending_turn:
+                self._ending_felt = felt
+                self._ending_ready.set()
             if felt is not None:
                 (self.lands or _lands)(felt.state)
             weight = felt.weight() if felt is not None else 0.0

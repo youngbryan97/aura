@@ -525,12 +525,14 @@ async def _resolve_action_episode(user_message: str, *, session_id: str='') -> A
         is_action_episode_question,
         select_action_episode,
         select_observed_episode,
+        select_reaction_episode,
     )
+    from core.language.action_outcome import past_action_reference, past_reaction_target
 
     retrospective = is_action_episode_question(user_message)
+    reaction = await asyncio.to_thread(past_reaction_target, user_message)
     reference = None
-    if not retrospective:
-        from core.language.action_outcome import past_action_reference
+    if not retrospective and reaction is None:
 
         reference = await asyncio.to_thread(past_action_reference, user_message)
         if reference is None:
@@ -551,8 +553,12 @@ async def _resolve_action_episode(user_message: str, *, session_id: str='') -> A
     previous = None
     if recent_exchanges and recent_exchanges[-1].get("session_id") == session_id:
         previous = ActionEpisode.from_dict(recent_exchanges[-1].get("action_episode"))
-    episode = (await asyncio.to_thread(select_observed_episode, reference, episodes)
-               if reference else await asyncio.to_thread(select_action_episode, user_message, episodes, previous=previous))
+    if reaction is not None:
+        episode = await asyncio.to_thread(select_reaction_episode, reaction, episodes, previous=previous)
+    elif reference:
+        episode = await asyncio.to_thread(select_observed_episode, reference, episodes)
+    else:
+        episode = await asyncio.to_thread(select_action_episode, user_message, episodes, previous=previous)
     return episode if episode is not None and episode.authority_proven else None
 
 

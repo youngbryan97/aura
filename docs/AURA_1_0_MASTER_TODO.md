@@ -76,6 +76,11 @@ through the normal computer-use and desktop effect checks.
 The board player now leaves the application open after a requested game.
 It still puts away its own finished practice games, and clears finished
 resume checkpoints in both cases.
+A verified ending can now keep the appraisal event from that same game.
+A follow-up in the same conversation can report how the ending compared with
+the prior estimate and describe any measured valence. The route leaves a
+missing appraisal explicit and abstains when the game reference is ambiguous.
+[Action episode tests](../tests/test_action_episode_continuity.py)
 
 The
 [embodiment](CONTINUOUS_COMPUTATIONAL_EMBODIMENT.md),

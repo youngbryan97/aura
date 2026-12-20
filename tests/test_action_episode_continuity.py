@@ -452,7 +452,8 @@ def test_observed_episode_needs_an_unambiguous_event_or_a_bound_previous_exchang
 
 
 @pytest.mark.asyncio
-async def test_chat_delivers_the_whole_grounded_episode_on_the_first_request(monkeypatch):
+@pytest.mark.parametrize("ask_for_reaction", [False, True])
+async def test_chat_delivers_the_whole_grounded_episode_on_the_first_request(monkeypatch, ask_for_reaction):
     import json
     from datetime import UTC, datetime
     from uuid import uuid4
@@ -463,15 +464,18 @@ async def test_chat_delivers_the_whole_grounded_episode_on_the_first_request(mon
     from interface.routes import chat, chat_memory_state
 
     session = f"action-account-{uuid4().hex}"
-    question = "Do you realize you got a draw with Stockfish"
+    question = ("How’d you feel about that game?" if ask_for_reaction
+                else "Do you realize you got a draw with Stockfish")
+    reaction = "The result was better than my last recorded estimate for this game."
     episode = ActionEpisode(
         objective="Play chess against Stockfish in En Croissant.",
         capability="desktop_task", status="completed", succeeded=True, authority_proven=True,
         observed_outcome="draw", account=(
             "The game ended in a draw.", "I read the window.",
             "I tested possible moves with my learned rules.", "I reused prior search results.",
-            "I checked the actual replies against my forecasts.",
+            "I checked the actual replies against my forecasts.", reaction,
         ),
+        activity="game", reaction=(reaction,), appraisal_event_id="ending-1",
     )
     monkeypatch.setattr(chat_memory_state, "_conversation_log", [{
         "id": "played", "session_id": session, "timestamp": datetime.now(UTC).isoformat(), "status": "complete",
@@ -497,6 +501,36 @@ async def test_chat_delivers_the_whole_grounded_episode_on_the_first_request(mon
     response = await chat.api_chat(chat.ChatRequest(message=question, session_id=session), request, None, None)
     payload = json.loads(response.body)
     assert payload["status"] == "verified_action_episode"
-    assert payload["response"].split("\n\n") == list(episode.account)
+    if ask_for_reaction:
+        assert payload["response"] == f"{episode.account[0]} {reaction}"
+    else:
+        assert payload["response"].split("\n\n") == list(episode.account)
     contract = payload["live_turn_contract"]
     assert contract["answer_delivery_proven"] and contract["foreground_model_generation_count"] == 0
+
+
+def test_a_past_reaction_requires_an_event_and_rejects_an_extra_request():
+    from dataclasses import replace
+
+    from core.conversation.action_episode import select_reaction_episode
+    from core.language.action_outcome import past_reaction_target
+
+    episode = ActionEpisode(
+        objective="Play the position in TheBoard against Salmon.",
+        capability="desktop_task", status="completed", succeeded=True, authority_proven=True,
+        observed_outcome="draw", account=("The game ended in a draw.",),
+        activity="game",
+    )
+    other = replace(episode, objective="Play a game against Comet.")
+    assert past_reaction_target("How would you feel about that game?") is None
+    assert past_reaction_target("You asked, ‘How did you feel about that game?’") is None
+    assert past_reaction_target("How did you feel about that game and will you play again?") is None
+    assert past_reaction_target("What was your reaction to that game?") == "that game"
+    assert select_reaction_episode("that game", [episode], previous=None) is None
+    assert select_reaction_episode("that workshop", [episode], previous=episode) is None
+    assert select_reaction_episode("it", [episode], previous=episode) is episode
+    assert select_reaction_episode("the game against Salmon", [episode, other], previous=other) is episode
+    assert select_reaction_episode("the game", [episode, other], previous=other) is None
+    assert action_episode_reply("How did you feel about that game?", episode, bound=True) == (
+        "The game ended in a draw. I don’t have an appraisal recorded for that event."
+    )

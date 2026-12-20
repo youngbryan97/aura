@@ -14,7 +14,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from core.language.action_outcome import action_outcome_question, episode_nominals
+from core.language.action_outcome import action_outcome_question, episode_nominals, past_reaction_target
 from core.runtime.tool_result_contracts import (
     tool_execution_outcome,
     tool_receipt_is_unconfirmed,
@@ -123,6 +123,9 @@ class ActionEpisode:
     authority_reason: str = ""
     observed_outcome: str = ""
     account: tuple[str, ...] = ()
+    activity: str = ""
+    reaction: tuple[str, ...] = ()
+    appraisal_event_id: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -165,6 +168,9 @@ class ActionEpisode:
             authority_reason=_text(value.get("authority_reason"), limit=200),
             observed_outcome=_text(value.get("observed_outcome"), limit=100),
             account=_paragraphs(value.get("account")),
+            activity=_text(value.get("activity"), limit=100),
+            reaction=_paragraphs(value.get("reaction")),
+            appraisal_event_id=_text(value.get("appraisal_event_id"), limit=160),
         )
 
 
@@ -174,13 +180,13 @@ def _paragraphs(value: object) -> tuple[str, ...]:
     return tuple(part for raw in value if isinstance(raw, str) and (part := _text(raw, limit=_MAX_DETAIL_CHARS)))
 
 
-def recorded_action_account(result: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
-    """Read observations from independently checked step receipts."""
+def _verified_action_account(result: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Read the single observed account in independently checked step receipts."""
     from core.epistemics.turn_effects import receipt_verifies_effect
 
     receipts = result.get("receipts")
     if not isinstance(receipts, list):
-        return "", ()
+        return {}
     accounts = []
     for item in receipts:
         step = _mapping(item)
@@ -188,9 +194,15 @@ def recorded_action_account(result: Mapping[str, Any]) -> tuple[str, tuple[str, 
             continue
         payload = _mapping(step.get("result"))
         account = _mapping(payload.get("action_account"))
-        if paragraphs := _paragraphs(account.get("paragraphs")):
-            accounts.append((_text(account.get("outcome"), limit=100), paragraphs))
-    return accounts[0] if len(accounts) == 1 else ("", ())
+        if _paragraphs(account.get("paragraphs")):
+            accounts.append(account)
+    return accounts[0] if len(accounts) == 1 else {}
+
+
+def recorded_action_account(result: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
+    """Read the outcome and narrative of a checked action."""
+    account = _verified_action_account(result)
+    return _text(account.get("outcome"), limit=100), _paragraphs(account.get("paragraphs"))
 
 
 def action_episode_from_execution(
@@ -228,7 +240,7 @@ def action_episode_from_execution(
     failure_kind, failure_detail = ("", "")
     if not succeeded:
         failure_kind, failure_detail = _first_detail(outer, result)
-    outcome_label, account = recorded_action_account(result) if authority_proven and succeeded else ("", ())
+    account = _verified_action_account(result) if authority_proven and succeeded else {}
     return ActionEpisode(
         objective=_text(objective, limit=_MAX_OBJECTIVE_CHARS),
         capability=_text(capability, limit=120),
@@ -247,8 +259,11 @@ def action_episode_from_execution(
         authority_kind=_text(authority_kind, limit=120),
         authority_proven=authority_proven is True,
         authority_reason=_text(authority_reason, limit=200),
-        observed_outcome=outcome_label,
-        account=account,
+        observed_outcome=_text(account.get("outcome"), limit=100),
+        account=_paragraphs(account.get("paragraphs")),
+        activity=_text(account.get("activity"), limit=100),
+        reaction=_paragraphs(account.get("reaction")),
+        appraisal_event_id=_text(account.get("appraisal_event_id"), limit=160),
     )
 
 
@@ -296,6 +311,31 @@ def select_action_episode(
     if not scored:
         return None
     return max(scored, key=lambda item: item[:3])[3]
+
+
+def select_reaction_episode(
+    target: str, episodes: Iterable[ActionEpisode], *, previous: ActionEpisode | None,
+) -> ActionEpisode | None:
+    """Resolve a reaction question to a named event or the adjacent exchange."""
+    def matches(episode: ActionEpisode) -> bool:
+        if not episode.authority_proven or not episode.succeeded or not episode.account:
+            return False
+        operands = episode_nominals(episode.objective)
+        if operands is None:
+            return False
+        names = operands | {(name, "") for name, _ in operands}
+        if episode.activity:
+            names |= {(episode.activity, "")}
+        return terms <= names
+
+    terms = episode_nominals(target)
+    if terms is None or (not terms and target.casefold() not in {"it", "that", "this"}):
+        return None
+    demonstrative = target.casefold().split(maxsplit=1)[0] in {"it", "that", "this"}
+    if demonstrative:
+        return previous if previous is not None and matches(previous) else None
+    matched = [episode for episode in episodes if matches(episode)]
+    return matched[0] if len(matched) == 1 else None
 
 
 def select_observed_episode(
@@ -382,6 +422,11 @@ def action_episode_reply(question: str, episode: ActionEpisode, *, bound: bool =
     relation = action_outcome_question(question)
     if not relation.asks_about_outcome and not bound:
         return None
+    if bound and past_reaction_target(question) is not None and episode.account:
+        reaction = episode.reaction if episode.appraisal_event_id else ()
+        if not reaction:
+            return f"{episode.account[0]} I don’t have an appraisal recorded for that event."
+        return " ".join((episode.account[0], *reaction))
     if episode.account and not relation.asks_about_failure:
         return "\n\n".join(episode.account)
     if relation.asks_about_failure:

@@ -22,6 +22,25 @@ def observed_board_account(board: Mapping[str, Any]) -> dict[str, Any]:
     report = [
         f"The game ended in a {outcome}. I made {mine:,} confirmed moves and recorded {theirs:,} from the other side.",
     ]
+    reaction = []
+    appraisal = board.get("ending_appraisal")
+    event_id = ""
+    if isinstance(appraisal, Mapping) and appraisal.get("ended") == board.get("ended"):
+        candidate = appraisal.get("event_id")
+        if isinstance(candidate, str):
+            event_id = candidate
+    if event_id:
+        change = appraisal.get("goal_change")
+        valence = appraisal.get("valence")
+        if type(change) in (int, float) and -1 <= change <= 1:
+            if change > 0:
+                reaction.append("The result was better than my last recorded estimate for this game.")
+            elif change < 0:
+                reaction.append("The result was worse than my last recorded estimate for this game.")
+        if type(valence) in (int, float) and -1 <= valence <= 1 and valence:
+            direction = "favorable" if valence > 0 else "unfavorable"
+            reaction.append(f"My appraisal of the ending was {direction}.")
+    report.extend(reaction)
     draw = board.get("draw_record")
     if outcome == "draw" and isinstance(draw, Mapping):
         occurrences, limit = (_count(draw, key) for key in ("position_occurrences", "repetition_limit"))
@@ -87,4 +106,5 @@ def observed_board_account(board: Mapping[str, Any]) -> dict[str, Any]:
         if type(predicted) is int and type(checked) is int and 0 <= predicted <= checked <= theirs and checked:
             report.append(f"I correctly anticipated {predicted:,} of {checked:,} recorded replies from the other side.")
 
-    return {"outcome": outcome, "paragraphs": report}
+    return {"outcome": outcome, "paragraphs": report, "activity": "game",
+            **({"reaction": reaction, "appraisal_event_id": event_id} if reaction else {})}
