@@ -9076,7 +9076,8 @@ async def test_api_chat_desktop_surface_blocks_thin_cognitive_engine_recovery_re
 
 
 @pytest.mark.asyncio
-async def test_api_chat_desktop_required_tells_an_unfounded_voice_intrusion(monkeypatch):
+@pytest.mark.parametrize("promise", ["", " I'll calculate `53 * 296`."])
+async def test_api_chat_desktop_required_tells_an_unfounded_voice_intrusion(monkeypatch, promise):
     from interface import server as server_module
     from interface.routes import chat as chat_routes
 
@@ -9113,7 +9114,7 @@ async def test_api_chat_desktop_required_tells_an_unfounded_voice_intrusion(monk
                     "response_path": "cognitive_engine",
                 }
             )
-        return "The voices. The small ones. They're whispering in my ear. Telling me things."
+        return "The voices. The small ones. They're whispering in my ear. Telling me things." + promise
 
     async def _no_stabilize(_message, reply, **_kwargs):
         return reply
@@ -9172,6 +9173,11 @@ async def test_api_chat_desktop_required_tells_an_unfounded_voice_intrusion(monk
     assert b"desktop_response_quality_failed" in response.body
     assert b"served_repairable_draft" in response.body and b'"response_confidence":"degraded"' in response.body
     assert all(kept["record_experience"] is False for _exchange, kept in completed_exchanges)
+    assert b"53 * 296" not in response.body
+    assert all("53 * 296" not in str(args) for args, _metadata in completed_exchanges)
+    if promise:
+        mutations = json.loads(response.body)["live_turn_contract"]["text_mutations"]
+        assert any("unbacked_execution_promise" in item["reasons"] for item in mutations)
 
 
 
@@ -20590,7 +20596,7 @@ async def test_unbacked_action_prose_cannot_escape_when_the_other_claim_reader_i
     settled = await _what_her_record_leaves("What can you observe right now?", formatted)
     assert example in settled and good in settled and "You can verify this independently." in settled
     assert "I'll run the command:" not in settled and "I will save the document" not in settled
-    unchecked = "I'll execute `ls -l`. I'll calculate `53 * 296`."
+    unchecked = "I'll execute `ls -l`. I'll calculate `53 * 296`. I'll execute ``printf 'Ready! Waiting.'``."
     advice = "You can run `ls -l`. I'll run `ls -l` after you choose the directory."
     assert await _what_her_record_leaves("Can you inspect the project?", f"{unchecked} {advice}") == advice
 

@@ -299,6 +299,20 @@ class _ArithmeticPattern:
         asked = _ASKS_TO_COMPUTE_RE.search(before)
         if asked is None or len(before[asked.end():].split()) > _MAX_WORDS_BEFORE_EXPRESSION:
             return None
+        # Embedded verbs can describe a hypothetical or a denied calculation.
+        # A non-leading request has to be licensed by the clause that asks it.
+        if not _ASKS_TO_COMPUTE_RE.fullmatch(_polite_math_body(before.rstrip("` "))):
+            from core.language.english_grammar import parse
+            from core.language.typography import quotation_spans
+            from core.language.what_she_is_asked_to_do import requested_predicates
+
+            if any(first <= asked.start() < last for first, last in quotation_spans(body, include_unclosed=True)):
+                return None
+            document = parse(body)
+            if document is None or not any(
+                asked.start() <= document[index].idx < asked.end() for index in requested_predicates(document)
+            ):
+                return None
         if operation_outside(body, *found.span()) is not None:
             return None
         return found

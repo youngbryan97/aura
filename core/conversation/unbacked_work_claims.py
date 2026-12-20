@@ -28,6 +28,7 @@ _SELF_COMPUTATION = re.compile(
 _BINARY64 = re.compile(r"\b(?:binary64|ieee\s*754|double(?:[- ]precision)?|float64|1\.79|10\^308)\b", re.IGNORECASE)
 _BLOCK_START = re.compile(r"\n(?:[ \t]*\n|(?=[ \t]*(?:[-+*]|[1-9]\d*[.)]|#{1,6})[ \t]+))")
 _NONCOMMITTAL = re.compile(r"\b(?:if|unless|assuming|once you|after you|when you|with your (?:approval|permission))\b", re.IGNORECASE)
+_INLINE_CODE = re.compile(r"(?<!`)(?P<fence>`+)(?!`)[^\n]*?(?<!`)(?P=fence)(?!`)")
 _LITERAL_OPERAND = re.compile(r"\s+(?P<fence>`+)(?!`)[^\n]*?[^`\s](?P=fence)(?!`)")
 
 
@@ -35,6 +36,7 @@ _LITERAL_OPERAND = re.compile(r"\s+(?P<fence>`+)(?!`)[^\n]*?[^`\s](?P=fence)(?!`
 class UnbackedWorkClaim:
     sentence: str
     reason: str
+    code: str
     start: int
     end: int
 
@@ -47,6 +49,20 @@ def requests_authored_dialogue(user_message: str) -> bool:
     return bool(re.search(
         r"\b(?:roleplay|write (?:me )?(?:a story|a scene|a monologue|dialogue))\b", user_message, re.IGNORECASE,
     ))
+
+
+def _prose_sentences(part: str) -> tuple[str, ...]:
+    """Find sentence boundaries outside inline code, keeping the literal operands."""
+    if "`" not in part:
+        return literal_sentence_segments(part)
+    masked = _INLINE_CODE.sub(lambda match: "x" * len(match[0]), part)
+    cursor = 0
+    sentences = []
+    for sentence in literal_sentence_segments(masked):
+        start = masked.index(sentence, cursor)
+        cursor = start + len(sentence)
+        sentences.append(part[start:cursor])
+    return tuple(sentences)
 
 
 def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[UnbackedWorkClaim, ...]:
@@ -70,7 +86,7 @@ def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[Unbacke
         offset = begin
         sentences = (
             sentence for part in _BLOCK_START.split(draft[begin:end])
-            for sentence in literal_sentence_segments(part)
+            for sentence in _prose_sentences(part)
         )
         for sentence in sentences:
             start = draft.find(sentence, offset, end)
@@ -91,12 +107,12 @@ def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[Unbacke
                     )):
                 claims.append(UnbackedWorkClaim(
                     sentence, "An authored execution promise does not establish an admitted operation or a pending job.",
-                    start, offset,
+                    "unbacked_execution_promise", start, offset,
                 ))
             elif (_SELF_COMPUTATION.search(spoken) and _BINARY64.search(spoken)
                   and not re.search(r"\b(?:if|does not|doesn['’]t|is not|isn['’]t|is limited to the)\b", spoken, re.IGNORECASE)):
                 claims.append(UnbackedWorkClaim(
                     sentence, "The exact arithmetic backend uses integers and rationals. A binary64 limit only describes that floating-point format.",
-                    start, offset,
+                    "unsupported_arithmetic_limit", start, offset,
                 ))
     return tuple(claims)

@@ -43,6 +43,9 @@ TRUE_PRODUCT = 50847899
         ("what is 1,000 * 2?", 2000),
         ("what's 15% of 240?", 36),
         ("what is 12 * 12?", 144),
+        ("Calculate `53 * 296`.", 15688),
+        ("Just curious, what is 53 * 296?", 15688),
+        ("I need you to calculate 53 * 296.", 15688),
     ],
 )
 def test_the_runtime_computes_the_answer(question, expected):
@@ -70,6 +73,18 @@ def test_ordinary_text_is_not_mistaken_for_a_sum(text):
     ranges, so computation requires the turn to actually be asking for one.
     """
     assert requested_arithmetic_result(text) is None
+
+
+@pytest.mark.parametrize("question", [
+    "What would you tell me if you meant to calculate `53 * 296` later, and why would saying it give me no proof "
+    "the work was scheduled? I only want your explanation.",
+    "What would you say if you were to calculate 53 * 296?",
+    "Why did you say that you would compute 53 * 296?",
+    "Don't calculate 53 * 296.",
+])
+def test_a_mentioned_calculation_does_not_require_a_numeric_answer(question):
+    assert requested_arithmetic_result(question) is None
+    assert not _arithmetic_answer_missing(question, "A promise does not show that a job was scheduled.")
 
 
 def test_the_live_wrong_answer_is_detected():

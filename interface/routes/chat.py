@@ -8708,6 +8708,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 _semantic_user_message,
                 _live_turn_trace.get("turn_id") or _live_turn_trace.get("idempotency_key") or "",
             )
+            salvaged = await _what_her_record_leaves(
+                _semantic_user_message, salvaged, _live_turn_trace, deterministic_only=True,
+            )
             if salvaged:
                 salvaged, salvage_output_proven = _enforce_main_requested_output_contract(
                     salvaged
@@ -10336,6 +10339,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                         logger.debug(
                             "Minimal desktop self-process repair assessment skipped: %s", exc
                         )
+            bounded_repair = await _what_her_record_leaves(
+                _semantic_user_message, bounded_repair, _live_turn_trace, deterministic_only=True,
+            )
             if bounded_repair:
                 bounded_repair, bounded_contract_proven = _enforce_main_requested_output_contract(
                     bounded_repair
@@ -10363,6 +10369,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 "",
                 _semantic_user_message,
                 _live_turn_trace.get("turn_id") or _live_turn_trace.get("idempotency_key") or "",
+            )
+            salvaged_no_reply = await _what_her_record_leaves(
+                _semantic_user_message, salvaged_no_reply, _live_turn_trace, deterministic_only=True,
             )
             if salvaged_no_reply:
                 (

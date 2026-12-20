@@ -261,20 +261,24 @@ async def _through_the_record_off_the_loop(user_message: str, reply_text: Any) -
     return await _through_the_record(user_message, reply_text, refuted)
 
 
-async def _what_her_record_leaves(user_message: str, reply_text: Any, trace: Any = None) -> Any:
+async def _what_her_record_leaves(
+    user_message: str, reply_text: Any, trace: Any = None, *, deterministic_only: bool = False,
+) -> Any:
     """Apply the turn's findings to the exact draft presented for delivery."""
     from core.brain.her_turn_as_asked import carry_the_record_to_the_next_turn
     from core.conversation.unbacked_work_claims import unbacked_work_claims
-    from core.epistemics.what_her_record_refutes import sentences_her_record_refutes
 
     if not str(reply_text or "").strip():
         return reply_text
     refuted = list(unbacked_work_claims(str(reply_text), user_message=user_message))
-    try:
-        refuted.extend(await asyncio.to_thread(sentences_her_record_refutes, str(reply_text), str(user_message or "")))
-    except _CHAT_RECOVERABLE_ERRORS as exc:
-        record_degradation("chat.what_her_record_refutes", exc, severity="warning",
-                           action="kept the deterministic work-claim check")
+    if not deterministic_only:
+        try:
+            from core.epistemics.what_her_record_refutes import sentences_her_record_refutes
+
+            refuted.extend(await asyncio.to_thread(sentences_her_record_refutes, str(reply_text), str(user_message or "")))
+        except _CHAT_RECOVERABLE_ERRORS as exc:
+            record_degradation("chat.what_her_record_refutes", exc, severity="warning",
+                               action="kept the deterministic work-claim check")
     if not refuted:
         return reply_text
     checked = _correct_unevidenced_action_claims(reply_text, user_message, refuted)
@@ -285,7 +289,7 @@ async def _what_her_record_leaves(user_message: str, reply_text: Any, trace: Any
         trace,
         stage="chat.what_her_record_refutes",
         method="measured_sentence_excision",
-        reasons=[claim.said() for claim in refuted],
+        reasons=[getattr(claim, "code", "") or claim.said() for claim in refuted],
         before=reply_text,
         after=checked,
         deterministic=True,
