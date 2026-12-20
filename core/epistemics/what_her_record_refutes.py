@@ -132,6 +132,7 @@ class Refuted:
 
     sentence: str
     record: tuple[RecordLine, ...]
+    inference_used: bool = True
 
     def said(self) -> str:
         return " ".join(line.said() for line in self.record)
@@ -536,6 +537,9 @@ def what_her_record_refutes(
         said = " ".join(str(sentence or "").split())
         if not said:
             continue
+        if look := _the_look_it_denies(seen, said):
+            refuted.append(Refuted(str(sentence).strip(), (look,), inference_used=False))
+            continue
         if read is not None and settled and asked and met_only_in_the_world and nothing_done and _says_it_was_done(read, asked, said):
             if not _says_how_it_failed(read, lines, said):
                 refuted.append(Refuted(str(sentence).strip(), tuple(lines)))
@@ -544,7 +548,6 @@ def what_her_record_refutes(
                 or _the_reading(read, settled, said)) if settled and read is not None else None
         if line is not None and _says_how_it_failed(read, lines, said):
             line = None
-        line = line or _the_look_it_denies(seen, said)
         if line is not None:
             refuted.append(Refuted(str(sentence).strip(), (line,)))
     return refuted

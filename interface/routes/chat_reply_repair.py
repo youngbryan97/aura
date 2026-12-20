@@ -270,31 +270,42 @@ async def _what_her_record_leaves(
 
     if not str(reply_text or "").strip():
         return reply_text
-    refuted = list(unbacked_work_claims(str(reply_text), user_message=user_message))
+    direct = list(unbacked_work_claims(str(reply_text), user_message=user_message))
+    inferred = []
     if not deterministic_only:
         try:
             from core.epistemics.what_her_record_refutes import sentences_her_record_refutes
 
-            refuted.extend(await asyncio.to_thread(sentences_her_record_refutes, str(reply_text), str(user_message or "")))
+            candidates = await asyncio.to_thread(sentences_her_record_refutes, str(reply_text), str(user_message or ""))
+            for candidate in candidates:
+                (inferred if getattr(candidate, "inference_used", False) else direct).append(candidate)
         except _CHAT_RECOVERABLE_ERRORS as exc:
             record_degradation("chat.what_her_record_refutes", exc, severity="warning",
                                action="kept the deterministic work-claim check")
-    if not refuted:
+    if not direct and not inferred:
         return reply_text
-    checked = _correct_unevidenced_action_claims(reply_text, user_message, refuted)
-    carry_the_record_to_the_next_turn()
     from .chat_reply_shaping import _append_turn_text_mutation
 
-    _append_turn_text_mutation(
-        trace,
-        stage="chat.what_her_record_refutes",
-        method="measured_sentence_excision",
-        reasons=[getattr(claim, "code", "") or claim.said() for claim in refuted],
-        before=reply_text,
-        after=checked,
-        deterministic=True,
-        authorship_effect="preserved",
-    )
+    checked = reply_text
+    for claims, deterministic in ((direct, True), (inferred, False)):
+        if not claims:
+            continue
+        after = _correct_unevidenced_action_claims(checked, user_message, claims)
+        if checked == after:
+            continue
+        _append_turn_text_mutation(
+            trace,
+            stage="chat.what_her_record_refutes",
+            method="measured_sentence_excision" if deterministic else "inference_sentence_excision",
+            reasons=[getattr(claim, "code", "") or claim.said() for claim in claims],
+            before=checked,
+            after=after,
+            deterministic=deterministic,
+            authorship_effect="preserved",
+        )
+        checked = after
+    if checked != reply_text:
+        carry_the_record_to_the_next_turn()
     return checked
 
 

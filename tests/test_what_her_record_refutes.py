@@ -395,7 +395,7 @@ def test_terminal_action_check_retains_the_authored_remainder(monkeypatch):
     readings = []
     found = [refutes.Refuted(SENT, (RecordLine("notify_user", "not called"),))]
     retained = "I can see that the earlier reminder is still on your list."
-    draft = f"{SENT}\n\n{retained}"
+    draft = f"I will run the test suite.\n\n{SENT}\n\n{retained}"
 
     def read(reply, asked):
         readings.append((reply, asked))
@@ -407,7 +407,9 @@ def test_terminal_action_check_retains_the_authored_remainder(monkeypatch):
     assert asyncio.run(chat_reply_repair._what_her_record_leaves(NOTIFY, draft, trace)) == retained
     assert readings == [(draft, NOTIFY)]
     assert trace["text_mutations"][-1]["authorship_effect"] == "preserved"
-    assert trace["text_mutations"][-1]["deterministic"] is True
+    repairs = trace["text_mutations"]
+    assert [step["deterministic"] for step in repairs] == [True, False]
+    assert repairs[-1]["method"] == "inference_sentence_excision"
     assert asyncio.run(chat_reply_repair._what_her_record_leaves(NOTIFY, retained)) == retained
     assert asyncio.run(chat_reply_repair._what_her_record_leaves(NOTIFY, SENT)) == ""
 
