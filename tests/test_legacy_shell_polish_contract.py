@@ -173,9 +173,9 @@ def test_legacy_shell_neural_feed_receives_health_liveness_pulses():
     assert "HEALTH_POLL_REMINDER_MS = 5 * 60 * 1000" in js
     assert "function queueNeuralLivenessCard" in js
     assert "function publishHealthNeuralPulse" in js
-    assert "const interval = strictHealthy ? NEURAL_LIVENESS_PULSE_MS : HEALTH_POLL_REMINDER_MS;" in js
-    assert "warningReminderDue = !strictHealthy" in js
-    assert "if (!strictHealthy) state.lastHealthWarningPulseAt = now;" in js
+    assert "const interval = warning ? HEALTH_POLL_REMINDER_MS : NEURAL_LIVENESS_PULSE_MS;" in js
+    assert "warningReminderDue = warning" in js
+    assert "if (warning) state.lastHealthWarningPulseAt = now;" in js
     assert "function conversationPayloadReady" in js
     assert "conversationPayloadReady(payload, blockers)" in js
     assert "lane.conversation_ready === true || payload.conversation_ready === true" not in js
@@ -370,6 +370,50 @@ publishHealthNeuralPulse({
     assert "blockers: important:compute_orchestrator, important:unified_runtime_pressure" in output
     assert "proof integrity degraded: runtime_tainted:L" in output
     assert "blockers: healthy" not in output
+
+
+def test_proof_only_vault_failure_has_a_runtime_headline():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is needed to execute the shipped health-card projection")
+    js = (PROJECT_ROOT / "interface" / "static" / "aura.js").read_text(encoding="utf-8")
+    publish = js[js.index("function healthPulseFingerprint"):js.index("function syncNeuralFeedMode")]
+    script = """
+const state = {}, window = {};
+const NEURAL_LIVENESS_PULSE_MS = 30000, HEALTH_POLL_REMINDER_MS = 300000;
+const runtimeHealthBlockers = () => [];
+const payloadRuntimeHealthy = () => true;
+const conversationPayloadReady = () => true;
+const conversationPayloadBusy = () => false;
+const conversationLaneFromPayload = () => ({state: 'ready'});
+const bootSnapshotFromPayload = () => ({});
+let now = 10000000;
+Date.now = () => now;
+const queueNeuralLivenessCard = (headline, options) => {
+    state.lastNeuralPulseAt = now;
+    console.log(JSON.stringify({headline, ...options}));
+};
+""" + publish + """
+const integrity = {
+    proof_blockers: ['integrity:Encrypted memory vault is unavailable.'],
+    memory_vault: {state: 'unavailable', failure: 'key_unavailable'}
+};
+const payload = {status: 'ok', healthy: true, runtime_probe_healthy: true, proof_readiness_healthy: false, integrity};
+publishHealthNeuralPulse(payload);
+integrity.memory_vault.failure = 'existing_payload_unverified';
+publishHealthNeuralPulse(payload);
+now += NEURAL_LIVENESS_PULSE_MS + 1;
+publishHealthNeuralPulse(payload);
+now += HEALTH_POLL_REMINDER_MS;
+publishHealthNeuralPulse(payload);
+"""
+    output = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True).stdout
+    first, second, reminder = [json.loads(line) for line in output.splitlines()]
+    assert first["headline"] == "Chat is ready. Proof certification has open checks."
+    assert second["headline"] == "Chat is ready. Proof certification requires an authenticated memory vault."
+    assert second["source"] == "Aura.Runtime" and second["level"] == "warning"
+    assert "Encrypted memory vault is unavailable." in second["fullMessage"]
+    assert reminder["headline"] == second["headline"] and not reminder["force"]
 
 
 def test_nested_bootstrap_and_flat_health_use_the_same_reply_readiness():

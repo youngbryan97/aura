@@ -3809,6 +3809,7 @@ function healthPulseFingerprint(payload) {
     const integrity = payload && payload.integrity ? payload.integrity : {};
     const proofBlockers = Array.isArray(integrity.proof_blockers) ? integrity.proof_blockers : integrity.blockers;
     const integrityBlockers = Array.isArray(proofBlockers) ? proofBlockers.slice(0, 4).join(',') : '';
+    const vault = integrity.memory_vault || {};
     const blockerList = blockers ? blockers.split(',') : [];
     const conversationReady = conversationPayloadReady(payload, blockerList);
     const conversationBusy = conversationPayloadBusy(payload, blockerList);
@@ -3817,6 +3818,8 @@ function healthPulseFingerprint(payload) {
         payload && payload.healthy === true ? 'healthy' : 'unhealthy',
         payload && payload.proof_readiness_healthy === false ? 'proof_degraded' : 'proof_ready',
         integrityBlockers,
+        vault.state || '',
+        vault.failure || '',
         boot.boot_phase || boot.status || '',
         lane.state || '',
         conversationReady ? 'conversation_ready' : conversationBusy ? 'conversation_busy' : 'conversation_not_ready',
@@ -3831,9 +3834,12 @@ function publishHealthNeuralPulse(payload, source = 'health_poll') {
     const now = Date.now();
     const blockers = runtimeHealthBlockers(payload);
     const strictHealthy = payloadRuntimeHealthy(payload) && blockers.length === 0;
-    const interval = strictHealthy ? NEURAL_LIVENESS_PULSE_MS : HEALTH_POLL_REMINDER_MS;
+    const integrity = payload.integrity && typeof payload.integrity === 'object' ? payload.integrity : {};
+    const proofDegraded = payload.proof_readiness_healthy === false || integrity.proof_readiness === false;
+    const warning = !strictHealthy || proofDegraded;
+    const interval = warning ? HEALTH_POLL_REMINDER_MS : NEURAL_LIVENESS_PULSE_MS;
     const staleFeed = now - Math.max(Number(state.lastSemanticThoughtAt || 0), Number(state.lastNeuralPulseAt || 0)) > interval;
-    const warningReminderDue = !strictHealthy && now - Number(state.lastHealthWarningPulseAt || 0) >= HEALTH_POLL_REMINDER_MS;
+    const warningReminderDue = warning && now - Number(state.lastHealthWarningPulseAt || 0) >= HEALTH_POLL_REMINDER_MS;
     if (!changed && !staleFeed && !warningReminderDue) return;
     state.lastHealthSnapshotFingerprint = fingerprint;
 
@@ -3856,7 +3862,6 @@ function publishHealthNeuralPulse(payload, source = 'health_poll') {
     const blockerText = displayedBlockers.length
         ? ` | blockers: ${displayedBlockers.slice(0, 3).join(', ')}${remainder > 0 ? ` (+${remainder})` : ''}`
         : '';
-    const integrity = payload.integrity && typeof payload.integrity === 'object' ? payload.integrity : {};
     const integrityConcerns = Array.isArray(integrity.concerns) ? integrity.concerns : [];
     const proofBlockers = Array.isArray(integrity.proof_blockers) ? integrity.proof_blockers : [];
     const integrityAdvisory = Array.isArray(integrity.advisory) ? integrity.advisory : [];
@@ -3865,13 +3870,13 @@ function publishHealthNeuralPulse(payload, source = 'health_poll') {
         : integrityConcerns.length
         ? integrityConcerns
         : integrityAdvisory;
-    const proofText = payload.proof_readiness_healthy === false || integrity.proof_readiness === false
+    const proofText = proofDegraded
         ? `; proof integrity degraded${proofDetails.length ? `: ${proofDetails.slice(0, 2).join(' | ')}` : ''}`
         : '';
     const statusText = String(
         strictHealthy ? (payload.status || boot.status || 'healthy') : 'not_ready'
     ).replace(/_/g, ' ');
-    if (!strictHealthy) state.lastHealthWarningPulseAt = now;
+    if (warning) state.lastHealthWarningPulseAt = now;
     // This card sits in the THOUGHTS feed, where everything else reads as
     // Aura's inner life, so it used to put
     //   [websocket_heartbeat] health=not ready; probes blocked; conversation
@@ -3889,15 +3894,23 @@ function publishHealthNeuralPulse(payload, source = 'health_poll') {
     // "everything responding" — a warning that said all was well.
     const proofAdvisoryOnly = strictHealthy && !!proofText
         && proofBlockers.length === 0 && integrityConcerns.length === 0;
+    const vault = integrity.memory_vault || {};
+    const vaultAuthenticationBlocked = vault.state === 'unavailable'
+        && vault.failure === 'existing_payload_unverified';
     const headline = strictHealthy && !proofText
         ? 'Health check passed — ready to talk.'
         : proofAdvisoryOnly
         ? `Health check passed — ready to talk; still settling: ${proofDetails.slice(0, 2).join('; ')}.`
+        : strictHealthy && conversationReady && proofText
+        ? vaultAuthenticationBlocked
+            ? 'Chat is ready. Proof certification requires an authenticated memory vault.'
+            : 'Chat is ready. Proof certification has open checks.'
         : summary
         ? `${summary.title} — ${summary.meaning}`
         : technical;
 
     queueNeuralLivenessCard(headline, {
+        source: 'Aura.Runtime',
         level: (strictHealthy && !proofText) || proofAdvisoryOnly ? 'info' : 'warning',
         force: changed,
         fullMessage: technical
