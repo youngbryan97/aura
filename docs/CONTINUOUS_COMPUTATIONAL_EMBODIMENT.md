@@ -537,3 +537,9 @@ frame identities. A difference anywhere in the observed frame can split
 states in this mode. Hidden state and missing controls remain open.
 Completed browser control trials record this transition evidence alongside
 the motion reading. An interrupted experiment leaves the trace open.
+
+When observation intervals partly overlap, the grounding reader can nominate
+a coordinate even if some readings leave every candidate in play. It records
+the best and worst remaining counts and still requires an observed result to
+admit an identity. The grounding controls check three readings on that same
+axis, including one that leaves the state unresolved.

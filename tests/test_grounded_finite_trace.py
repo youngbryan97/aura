@@ -330,6 +330,35 @@ def test_grounding_selects_the_exact_read_with_the_smallest_worst_case_ambiguity
     assert "next_measurement" not in only_c["next_observation"]
 
 
+@pytest.mark.asyncio
+async def test_overlapping_anchors_can_still_yield_a_useful_observation():
+    anchors = {
+        "lower": {"signal": [0, 10], "static": [0, 15]},
+        "upper": {"signal": [5, 15], "static": [0, 15]},
+    }
+    spec = GroundedFiniteTrace(
+        anchors={name: StateAnchor(measurements=coords, reading=StateObservation(observation=name, terminal=1))
+                 for name, coords in anchors.items()},
+        starting_read=_measurement(0, [0, 15]).model_copy(update={"measurements": {"static": [1, 1]}}),
+        trials=[],
+    )
+    gap = ground_finite_trace(spec)["next_observation"]
+    assert gap["sample_axes"] == ["signal"]
+    assert gap["next_measurement"] == {
+        "axis": "signal", "max_compatible_anchors": 2, "min_compatible_anchors": 1,
+        "requires_exact_reading": True,
+    }
+    request = json.dumps({"schema": "aura.native_problem.v1", "backend": "grounded finite trace",
+                          "inputs": spec.model_dump(mode="json")})
+    result = await work_out_native_problem(request, within_s=8)
+    assert result is not None and not result.complete and "leave all 2" in result.text
+
+    for point, status in ((3, "proved"), (7, "unresolved"), (13, "proved")):
+        reading = spec.starting_read.model_copy(update={"measurements": {"static": [1, 1], "signal": [point, point]}})
+        checked = ground_finite_trace(spec.model_copy(update={"starting_read": reading}))
+        assert checked["status"] == status
+
+
 def test_scoped_pixel_trials_feed_the_transition_model_from_measured_pixels(monkeypatch):
     def frame(sequence, at, level):
         pixels = bytes([level]) * (24 * 24 * 3)

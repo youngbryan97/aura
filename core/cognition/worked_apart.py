@@ -963,8 +963,13 @@ def _grounded_finite_trace(given: Mapping[str, Any]) -> _EngineAnswer:
         for stage, measurement in recommended:
             if measurement is not None:
                 count = measurement['max_compatible_anchors']
-                detail += (f" An exact reading of {json.dumps(measurement['axis'])} {stage} would leave at most"
-                           f" {count} candidate {'state' if count == 1 else 'states'} under these anchors.")
+                label = json.dumps(measurement['axis'])
+                if (fewest := measurement.get("min_compatible_anchors")) is not None:
+                    detail += (f" An exact reading of {label} {stage} could leave as few as {fewest} candidate"
+                               f" {'state' if fewest == 1 else 'states'}. Overlapping values can still leave all {count}.")
+                else:
+                    detail += (f" An exact reading of {label} {stage} would leave at most"
+                               f" {count} candidate {'state' if count == 1 else 'states'} under these anchors.")
         if axes and not any(measurement for _, measurement in recommended):
             detail += " A fresh or more precise reading could distinguish the remaining anchors on " + ", ".join(
                 json.dumps(axis) for axis in axes

@@ -106,27 +106,35 @@ def distinguish_anchors(
             if possible is None or possible[0] < lo or hi < possible[1]:
                 separating.append(axis)
             continue
-        if len(intervals) < 2:
-            continue
-        # Sweep inclusive intervals. An anchor without this axis remains
-        # compatible with every measured value on it.
+        # Sweep inclusive intervals within the current reading. An anchor
+        # without this axis remains compatible throughout the sweep.
         events: dict[int, int] = defaultdict(int)
         for lo, hi in intervals:
             if possible is not None:
                 lo, hi = max(lo, possible[0]), min(hi, possible[1])
-            events[lo] += 1
-            events[hi + 1] -= 1
-        matching = worst = len(candidates) - len(intervals)
+            if lo <= hi:
+                events[lo] += 1
+                events[hi + 1] -= 1
+        if not events:
+            continue
+        left, right = possible if possible is not None else (min(events) - 1, max(events))
+        events[left] += 0
+        matching = len(candidates) - len(intervals)
+        surviving_counts = []
         for point in sorted(events):
             matching += events[point]
-            worst = max(worst, matching)
-        if worst < len(candidates):
+            if left <= point <= right and matching:
+                surviving_counts.append(matching)
+        if surviving_counts and min(surviving_counts) < len(candidates):
             separating.append(axis)
-            choices.append((worst, axis))
+            choices.append((max(surviving_counts), min(surviving_counts), axis))
     if not choices:
         return separating, None
-    worst, axis = min(choices)
-    return separating, {"axis": axis, "max_compatible_anchors": worst, "requires_exact_reading": True}
+    worst, best, axis = min(choices)
+    recommendation = {"axis": axis, "max_compatible_anchors": worst, "requires_exact_reading": True}
+    if worst == len(candidates):
+        recommendation["min_compatible_anchors"] = best
+    return separating, recommendation
 
 
 def _admit_recorded_trials(
