@@ -28,6 +28,7 @@ import pytest
 from core.conversation.arithmetic_check import requested_arithmetic_result
 from core.conversation.computable_math import (
     COMPUTABLE_FORMS,
+    complete_arithmetic_term,
     computable_answer,
     form_failures,
     is_prime_answer,
@@ -61,6 +62,19 @@ def test_every_form_declares_what_it_claims() -> None:
 def test_the_answer_is_the_computed_one(question: str, expected: int) -> None:
     """Expected values are recomputed here, not copied from the module."""
     assert computable_answer(question) == expected
+
+
+@pytest.mark.parametrize(("question", "expected"), [
+    ("Please calculate 157 times 43.", 6751),
+    ("Could you please compute 90 divided by 4 minus 2?", 20.5),
+    ("Would you add 3, 4, and 6?", 13),
+    ("Please do not calculate 157 times 43.", None),
+    ("Please calculate 157 times 43 and label the result.", None),
+    ('She said, "Please calculate 157 times 43."', None),
+])
+def test_polite_requests_keep_the_entire_exact_arithmetic_contract(question, expected):
+    term = complete_arithmetic_term(question)
+    assert (term[1] if term else None) == expected
 
 
 def test_the_named_forms_reach_the_arithmetic_channel() -> None:

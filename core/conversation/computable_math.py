@@ -218,6 +218,21 @@ _ASKS_TO_COMPUTE_RE = re.compile(
 )
 
 
+_POLITE_REQUEST_PREFIX = re.compile(
+    r"^(?:(?:can|could|will|would)\s+you\s+(?:please\s+)?|please\s+)",
+    re.IGNORECASE,
+)
+
+
+def _polite_math_body(text: str) -> str:
+    wrapper = _POLITE_REQUEST_PREFIX.match(text)
+    if wrapper is not None:
+        body = text[wrapper.end():]
+        if _ASKS_TO_COMPUTE_RE.match(body) or _ARITHMETIC_LIST_HEAD.match(body):
+            return body
+    return text
+
+
 #: How far an expression may sit from the words that ask for it.
 _MAX_WORDS_BEFORE_EXPRESSION = 3
 
@@ -293,7 +308,7 @@ def complete_arithmetic_term(question: str) -> tuple[str, Fraction] | None:
     """Read the full requested term together with its exact rational value."""
     if len(question) > 4096:
         return None
-    text = _normalize_notation(question).strip()
+    text = _polite_math_body(_normalize_notation(question).strip())
     if head := _ARITHMETIC_LIST_HEAD.match(text):
         # A single operator distributes over an explicit list of literals.
         # A unit, an unknown term or a condition leaves this reader open.
@@ -304,7 +319,7 @@ def complete_arithmetic_term(question: str) -> tuple[str, Fraction] | None:
             value = _exact_arithmetic(expression)
             if value is not None:
                 return expression, value
-    match = _ArithmeticPattern().search(question, entire_request=True)
+    match = _ArithmeticPattern().search(text, entire_request=True)
     if match is None:
         return None
     value = _exact_arithmetic(match[0])
@@ -315,7 +330,7 @@ def complete_arithmetic_terms(question: str) -> tuple[tuple[str, Fraction], ...]
     """Read coordinated closed terms under one direct mathematical request."""
     if len(question) > 4096:
         return ()
-    text = question.strip()
+    text = _polite_math_body(question.strip())
     asked = _ASKS_TO_COMPUTE_RE.search(text)
     if asked is None:
         return ()

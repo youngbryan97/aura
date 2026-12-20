@@ -20483,6 +20483,27 @@ async def test_owner_inventory_guarantee_completes_without_generation_when_every
 
 
 @pytest.mark.asyncio
+async def test_polite_exact_arithmetic_completes_on_owner_ingress_without_generation(monkeypatch):
+    from interface import server as server_module
+
+    async def forbidden(*_args, **_kwargs):
+        pytest.fail("A closed arithmetic request reached language generation.")
+
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", forbidden)
+    patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", forbidden)
+    response = await server_module.api_chat(
+        server_module.ChatRequest(message="Please calculate 157 times 43.", session_id="polite-calculation"),
+        SimpleNamespace(headers={"X-Aura-Surface": "desktop-ui"}, client=SimpleNamespace(host="test")),
+        None, None,
+    )
+    payload = json.loads(response.body)
+    assert payload["status"] == "verified_integer_arithmetic"
+    assert payload["response"].strip().rstrip(".").replace(",", "") == "6751"
+    assert payload["live_turn_contract"]["foreground_model_generation_count"] == 0
+    assert payload["live_turn_contract"]["response_authority_proven"] is True
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("question", "expected_status", "finding"), [
     ("Honestly. I want to see you model heat death", "native_problem_checked", "300 K"),
     ("Whats the largest number you can enumerate", "native_problem_checked", "513-digit example"),
