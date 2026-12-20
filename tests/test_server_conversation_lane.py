@@ -18195,8 +18195,10 @@ async def test_api_chat_returns_busy_reply_when_foreground_wait_budget_expires(
             chat_routes._foreground_chat_lock.release()
 
     assert response.status_code == 200
-    assert b"previous turn open" in response.body
-    assert b"\"status\":\"foreground_busy\"" in response.body
+    payload = json.loads(response.body)
+    assert payload["status"] == "foreground_busy"
+    assert payload["response"] == ""
+    assert "previous turn open" in payload["notice"]
 
 
 @pytest.mark.asyncio
@@ -18241,7 +18243,17 @@ async def test_api_chat_capability_inventory_bypasses_busy_foreground_lock(monke
 
 
 @pytest.mark.asyncio
-async def test_api_chat_preempts_stale_foreground_lock_and_clears_mlx_owner(monkeypatch):
+@pytest.mark.parametrize(("old_principal", "old_session", "desktop_active", "handoff"), [
+    ("owner:bryan", "conversation-a", False, True),
+    ("owner:bryan", "conversation-b", False, False),
+    ("owner:other", "conversation-a", False, False),
+    ("owner:bryan", "conversation-a", True, False),
+])
+async def test_api_chat_preempts_stale_foreground_only_in_the_same_conversation(
+    monkeypatch, old_principal, old_session, desktop_active, handoff,
+):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.runtime import work_somebody_asked_for
     from interface import server as server_module
     from interface.routes import chat as chat_routes
 
@@ -18282,6 +18294,7 @@ async def test_api_chat_preempts_stale_foreground_lock_and_clears_mlx_owner(monk
     patch_chat_lane(monkeypatch, "_restore_owner_session_from_request", lambda *_args, **_kwargs: None)
     patch_chat_lane(monkeypatch, "_notify_user_spoke", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(_chat_preflight, "_log_exchange", _fake_log_exchange)
+    monkeypatch.setattr(chat_routes._chat_delivery, "_chat_delivery_principal", lambda *_: "owner:bryan")
     monkeypatch.setattr(chat_routes.ServiceContainer, "get", staticmethod(_fake_get))
     patch_chat_lane(monkeypatch, "_collect_conversation_lane_status",
         lambda: {
@@ -18302,16 +18315,23 @@ async def test_api_chat_preempts_stale_foreground_lock_and_clears_mlx_owner(monk
     stale_owner_blocked = asyncio.Event()
 
     async def _stale_owner():
-        token = await chat_routes._foreground_chat_lock.acquire()
+        with bind_shared_past_scope(SharedPastScope(
+            session_id=old_session, principal_id=old_principal, principal_surface="owner",
+        )):
+            token = await chat_routes._foreground_chat_lock.acquire()
         chat_routes._foreground_chat_lock._acquired_at = (
             time.monotonic()
             - chat_routes._FOREGROUND_CHAT_LOCK_PREEMPT_AFTER_S
             - 1.0
         )
+        if desktop_active:
+            work_somebody_asked_for.begun("test-active-desktop-work")
         stale_owner_started.set()
         try:
             await stale_owner_blocked.wait()
         finally:
+            if desktop_active:
+                work_somebody_asked_for.ended("test-active-desktop-work")
             chat_routes._foreground_chat_lock.release(token)
 
     stale_owner_task = asyncio.create_task(_stale_owner())
@@ -18319,7 +18339,7 @@ async def test_api_chat_preempts_stale_foreground_lock_and_clears_mlx_owner(monk
     try:
         _force_full_mind_runtime(monkeypatch, chat_routes)
         response = await server_module.api_chat(
-            server_module.ChatRequest(message="Are you there?"),
+            server_module.ChatRequest(message="Are you there?", session_id="conversation-a"),
             SimpleNamespace(
                 headers={
                     "X-Aura-Surface": "desktop-ui",
@@ -18330,6 +18350,7 @@ async def test_api_chat_preempts_stale_foreground_lock_and_clears_mlx_owner(monk
             None,
             None,
         )
+        assert stale_owner_task.done() is handoff
     finally:
         if not stale_owner_task.done():
             stale_owner_task.cancel()
@@ -18339,6 +18360,10 @@ async def test_api_chat_preempts_stale_foreground_lock_and_clears_mlx_owner(monk
             chat_routes._foreground_chat_lock.release()
 
     assert response.status_code == 200
+    if not handoff:
+        assert clear_calls == []
+        assert json.loads(response.body)["status"] == "foreground_busy"
+        return
     assert clear_calls == [
         {
             "reason": "chat_lock_preemption",

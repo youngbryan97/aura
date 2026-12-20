@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from core.health.conversation_lane import (
     conversation_lane_is_available,
     conversation_lane_is_busy,
@@ -53,6 +55,27 @@ def test_background_generation_cannot_stand_in_for_a_chat_reply() -> None:
     assert conversation_lane_is_available(lane)
     assert not conversation_lane_is_available(lane | {"conversation_ready": False})
     assert conversation_lane_is_serving(lane | {"foreground_owned": True})
+
+
+@pytest.mark.asyncio
+async def test_health_counts_the_chat_reservation_before_any_model_generation(monkeypatch):
+    from interface.routes import chat, chat_preflight, system
+
+    lock = chat.PreemptibleChatLock()
+    monkeypatch.setattr(chat, "_foreground_chat_lock", lock)
+    monkeypatch.setattr(chat_preflight, "_collect_conversation_lane_status", lambda **_: {
+        "conversation_ready": True, "active_generations": 0, "state": "ready",
+    })
+
+    token = await lock.acquire()
+    try:
+        lane = system._collect_conversation_lane_status_resilient()
+        assert conversation_lane_is_busy(lane)
+        assert conversation_lane_is_available(lane)
+        assert lane["active_generations"] == 0
+    finally:
+        lock.release(token)
+    assert not conversation_lane_is_busy(system._collect_conversation_lane_status_resilient())
 
 
 def test_a_lane_still_warming_up_does_not() -> None:

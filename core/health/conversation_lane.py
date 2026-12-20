@@ -38,7 +38,7 @@ def conversation_lane_is_busy(lane: dict[str, Any] | None) -> bool:
     if not isinstance(lane, dict):
         return False
     state, blockers, reason = _lane_markers(lane)
-    if _foreground_activity(lane, blockers, reason):
+    if lane.get("foreground_chat_reserved") is True or _foreground_activity(lane, blockers, reason):
         return True
     if state in {"spawning", "handshaking"}:
         return True

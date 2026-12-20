@@ -221,6 +221,12 @@ class TurnEvidenceCustody:
                 self._claim_evidence_revision += 1
         return True
 
+    @property
+    def has_capability_dispatches(self) -> bool:
+        """Whether this turn holds a native dispatch claim."""
+        with self._lock:
+            return bool(self._capability_dispatches)
+
     def claim_capability_dispatch(self, capability: str, call_id: str) -> bool:
         """Admit one native invocation per capability under this turn's identity."""
         return self.claim_capability_dispatches(frozenset({capability}), call_id)

@@ -955,8 +955,31 @@ class PreemptibleChatLock:
         self._acquired_at = 0.0
         self._owner_token: object | None = None
         self._owner_task: asyncio.Task[Any] | None = None
+        self._owner_scope: tuple[str, str, str] | None = None
+        self._owner_custody = None
+
+    @staticmethod
+    def _conversation_scope() -> tuple[str, str, str] | None:
+        from core.conversation.our_shared_past import current_shared_past_scope
+
+        scope = current_shared_past_scope()
+        if scope is not None and scope.principal_id and scope.session_id:
+            return scope.principal_id, scope.principal_surface, scope.session_id
+        return None
+
+    def can_preempt_for_current_conversation(self) -> bool:
+        from core.runtime.work_somebody_asked_for import under_way
+
+        return (
+            self._owner_scope is not None
+            and self._owner_scope == self._conversation_scope()
+            and not under_way()
+            and not (self._owner_custody and self._owner_custody.has_capability_dispatches)
+        )
 
     async def acquire(self, *, owner_task: asyncio.Task[Any] | None = None):
+        from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+
         await self._lock.acquire()
         # asyncio.wait_for() owns a temporary task around this coroutine. The
         # caller must be able to bind custody to the HTTP turn that survives
@@ -970,6 +993,8 @@ class PreemptibleChatLock:
         self._acquired_at = time.monotonic()
         self._owner_token = object()
         self._owner_task = resolved_owner
+        self._owner_scope = self._conversation_scope()
+        self._owner_custody = current_turn_evidence_custody()
         return self._owner_token
 
     def locked(self):
@@ -996,6 +1021,8 @@ class PreemptibleChatLock:
         self._acquired_at = 0.0
         self._owner_token = None
         self._owner_task = None
+        self._owner_scope = None
+        self._owner_custody = None
         return True
 
     @property
@@ -7405,17 +7432,18 @@ def _api_chat_turn_start_turn_holding(_preflight, _semantic_user_message, chat_o
 
 async def _api_chat_turn_held(foreground_lock_token, foreground_owner_task, foreground_slot_acquired):
     held = getattr(_foreground_chat_lock, "held_duration", 0.0)
-    if held > _FOREGROUND_CHAT_LOCK_PREEMPT_AFTER_S:
-        logger.error(
+    if (
+        held > _FOREGROUND_CHAT_LOCK_PREEMPT_AFTER_S
+        and _foreground_chat_lock.can_preempt_for_current_conversation()
+    ):
+        logger.warning(
             "Cancelling stale foreground generation (held %.1fs) before "
             "exclusive handoff to the new user turn.",
             held,
         )
-        owner_cancelled = False
-        if hasattr(_foreground_chat_lock, "cancel_stale_owner"):
-            owner_cancelled = await _foreground_chat_lock.cancel_stale_owner(
-                reason=_FOREGROUND_CHAT_PREEMPT_CANCEL_REASON,
-            )
+        owner_cancelled = await _foreground_chat_lock.cancel_stale_owner(
+            reason=_FOREGROUND_CHAT_PREEMPT_CANCEL_REASON,
+        )
         if owner_cancelled:
             _force_clear_mlx_foreground_owner(
                 reason="chat_lock_preemption",
@@ -8282,16 +8310,13 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
 
             if not foreground_slot_acquired:
                 status = "benchmark_foreground_busy" if is_benchmark else "foreground_busy"
-                response_confidence = "failed" if is_benchmark else "degraded"
-                status_code = 503 if is_benchmark else 200
-                return JSONResponse(
-                    {
-                        "response": "I still have the previous turn open. I am not going to fake a new answer over it; the next clean reply should land from the active turn.",
-                        "status": status,
-                        "conversation_lane": _chat_preflight._collect_conversation_lane_status(),
-                        "response_confidence": response_confidence,
-                    },
-                    status_code=status_code,
+                return await _chat_no_reply.no_reply_response(
+                    why="Aura still has the previous turn open.",
+                    status=status,
+                    user_message=_semantic_user_message,
+                    pending_exchange_id=pending_exchange_id,
+                    conversation_lane=_chat_preflight._collect_conversation_lane_status(),
+                    status_code=503 if is_benchmark else 200,
                 )
 
         # A person is talking with her from here, not only once this turn reaches her model's gate. LIVE 20 November
