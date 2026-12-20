@@ -18597,7 +18597,8 @@ def test_aura_now_welfare_recovery_yields_to_explicit_owner_desktop_action():
 
 
 @pytest.mark.asyncio
-async def test_whole_arithmetic_delivers_the_exact_expression_without_a_draft(monkeypatch):
+@pytest.mark.parametrize("request_text", ["What is (37 × 19) − 4?", "Calculate `(37 × 19) − 4`."])
+async def test_whole_arithmetic_delivers_the_exact_expression_without_a_draft(monkeypatch, request_text):
     from interface import server as server_module
     from interface.routes import chat as chat_routes
 
@@ -18615,7 +18616,7 @@ async def test_whole_arithmetic_delivers_the_exact_expression_without_a_draft(mo
     _force_full_mind_runtime(monkeypatch, chat_routes)
 
     response = await server_module.api_chat(
-        server_module.ChatRequest(message="What is (37 × 19) − 4?", session_id="exact-arithmetic"),
+        server_module.ChatRequest(message=request_text, session_id="exact-arithmetic"),
         SimpleNamespace(
             headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
             client=SimpleNamespace(host="test"),

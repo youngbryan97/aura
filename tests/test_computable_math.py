@@ -66,6 +66,12 @@ def test_the_answer_is_the_computed_one(question: str, expected: int) -> None:
 
 @pytest.mark.parametrize(("question", "expected"), [
     ("Please calculate 157 times 43.", 6751),
+    ("Please calculate `157 times 43`.", 6751),
+    ("Could you compute `` 157 * 43 ``?", 6751),
+    ("Please calculate `157 times 43.", None),
+    ("Please calculate `157 times 43``.", None),
+    ("Please calculate `157 times 43` and label the result.", None),
+    ("What would you say if I asked you to calculate `157 times 43`?", None),
     ("Could you please compute 90 divided by 4 minus 2?", 20.5),
     ("Would you add 3, 4, and 6?", 13),
     ("Please do not calculate 157 times 43.", None),

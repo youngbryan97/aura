@@ -270,6 +270,12 @@ class _ArithmeticPattern:
             return None
         before = body[:found.start()].rstrip()
         after = body[found.end():].lstrip()
+        if before.endswith("`") or after.startswith("`"):
+            opening = len(before) - len(before.rstrip("`"))
+            closing = len(after) - len(after.lstrip("`"))
+            if opening != closing:
+                return None
+            before, after = before[:-opening].rstrip(), after[closing:].lstrip()
         if before.endswith("=") or _notation_touches(before[-1:]) or _notation_touches(after[:1]):
             return None
         if after and after[0] == "=":
@@ -301,7 +307,7 @@ class _ArithmeticPattern:
             return None
         # Embedded verbs can describe a hypothetical or a denied calculation.
         # A non-leading request has to be licensed by the clause that asks it.
-        if not _ASKS_TO_COMPUTE_RE.fullmatch(_polite_math_body(before.rstrip("` "))):
+        if not _ASKS_TO_COMPUTE_RE.fullmatch(_polite_math_body(before)):
             from core.language.english_grammar import parse
             from core.language.typography import quotation_spans
             from core.language.what_she_is_asked_to_do import requested_predicates
