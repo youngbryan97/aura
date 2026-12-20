@@ -1972,14 +1972,14 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                     )
                     look_s += monotonic_time() - look_began
 
-                def search_only(aside: list[Move], deepest: int = 0) -> Found:
+                def search_only(aside: list[Move], deepest: int = 0, at_least: int | None = None) -> Found:
                     left = min(max(0.2, thinks / 2), search_deadline - monotonic_time())
                     if left <= 0:
                         return Found(None, 0, 0, 0, [])
                     return search(family, game.believed, seconds=left, weights=weights,
                                   earlier=game.earlier, set_aside=list(dict.fromkeys([*set_aside, *aside])),
                                   threads=_cores_free(), wary=FIRST,
-                                  expected=expected, endings=endings, deepest=deepest)
+                                  expected=expected, endings=endings, deepest=deepest, at_least=at_least)
 
                 if ready is not None:
                     found = await _in_her_games_thread(_checked, ready, found, legal, search_only)
@@ -2541,6 +2541,16 @@ def _checked(hint: Any, now: Any, legal: list[Move], search_only: Callable[..., 
     half her share of the turn: 43 s, once or twice a turn. On one thread,
     on eight positions after 20 s main searches, it reached the main
     search's depth after 0 to 16.9 s, median 7.2.
+
+    It is asked only whether the move is worth as much as the main search's
+    within that change, not what it is worth. LIVE 19 December 2026, against
+    Stockfish, working the worth out took 29 of her 148 minutes over 44 turns
+    and changed the move on 13. MEASURED 20 December 2026 at 80 positions of
+    three such games where the two disagreed: asked, it looked at 99 million
+    positions for 480. It came to another verdict at 10. Stockfish held the
+    two moves level at 8 of those, and at the others 0.01 and 0.02 of a pawn
+    apart, one each way. The position keeps the worth the main search found,
+    since what comes back is a bound.
     """
     from dataclasses import replace
 
@@ -2549,14 +2559,15 @@ def _checked(hint: Any, now: Any, legal: list[Move], search_only: Callable[..., 
         return replace(hint, by=f"{origin}, not checked")
     if now.move == hint.move:
         return replace(now, by=f"{origin}, checked")
-    alone = search_only([m for m in legal if m != hint.move], deepest=int(now.depth))
+    mark = int(now.score) - max(0, int(now.unsteady))
+    alone = search_only([m for m in legal if m != hint.move], deepest=int(now.depth), at_least=mark)
     if alone.move != hint.move:
         return replace(now, by=f"{origin}, not checked at the same depth")
     comparable = alone.score_at_depth(now.depth)
     if comparable is None:
         return replace(now, by=f"{origin}, not checked at the same depth")
-    if now.score - comparable <= max(0, int(now.unsteady)):
-        return replace(alone, by=f"{origin}, checked")
+    if comparable >= mark:
+        return replace(alone, score=now.score, unsteady=now.unsteady, by=f"{origin}, checked")
     return replace(now, by=f"{origin}, and a look now found better")
 
 

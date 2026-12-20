@@ -129,10 +129,10 @@ def her_turn_with_nothing_to_see(game: Any, family: Any, rehearsing: Any, *, thi
                    threads=threads, wary=FIRST, soft=thinks if most > thinks else None, expected=expected,
                    endings=endings)
 
-    def search_only(aside: list[Any], deepest: int = 0) -> Any:
+    def search_only(aside: list[Any], deepest: int = 0, at_least: int | None = None) -> Any:
         return search(family, game.believed, seconds=max(0.2, thinks / 2), weights=weights, earlier=game.earlier,
                       set_aside=list(dict.fromkeys([*set_aside, *aside])), threads=threads, wary=FIRST,
-                      expected=expected, endings=endings, deepest=deepest)
+                      expected=expected, endings=endings, deepest=deepest, at_least=at_least)
 
     if ready is not None:
         found = _checked(ready, found, legal, search_only)

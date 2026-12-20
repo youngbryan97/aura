@@ -11310,6 +11310,16 @@ needs her 27B free (her app down, or her app's own influence trials).
     all by the one she asks first, "don’t email Sam", with the apostrophe a Mac types, was read as an order, and "never delete
     it" was an order to the one she asks last. Thirteen ways of saying not to, each with 40 acts, now read as refused in all
     three and as asked in none. On main the first grammar read 203 of those 520 as refused, and 76 as asked.
+  - 20 December. Where her time went in a game with no clock against Stockfish at full strength, 123 turns and 364 minutes:
+    249 on her look, 44 on the check of another move her small solver put forward, 67 on Stockfish's own thinking and 4 on
+    all else. The check now asks her search one thing, whether that move is worth as much as the one she has, and no
+    longer works out what it is worth. At 80 positions from three of her games it took 45 seconds for 218. Its verdict
+    differed at 10, where Stockfish held the moves level at 8 and 0.01 and 0.02 of a pawn apart at the others, one each
+    way. No better: the moves the check lets through are not better than her own. Of 19, Stockfish had 1 better, 16 level
+    and 2 worse.
+    A game she is asked to stop partway now keeps what it had shown her. On 20 December she stopped one at its 123rd move
+    when asked, and nothing it had taught her was kept: a game's learning was handed over only where the game came to its
+    end (`tests/test_a_board_session_resumes_after_a_stopped_turn.py`). Neither has been seen live yet.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act

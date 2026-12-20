@@ -37,7 +37,9 @@ async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatc
     monkeypatch.setattr(boards, "_SUSPENDED_GAMES", {})
     monkeypatch.setattr(boards, "_ACTIVE_GAMES", set())
     monkeypatch.setattr(boards, "_what_she_kept", lambda _app: {"rules": rules})
-    monkeypatch.setattr(boards, "_keep_what_she_learned", lambda *args: None)
+    kept: list[tuple] = []
+    monkeypatch.setattr(boards, "_keep_what_she_learned", lambda *args: kept.append(args))
+    monkeypatch.setattr(boards, "_KEPT_BY_HER_GAMES", {})
     monkeypatch.setattr(playing, "STILL_S", 0.02)
     monkeypatch.setattr(playing, "OFFERS_SHOW_S", 0.01)
     monkeypatch.setattr(playing, "WAITS_FOR_THE_FIRST_MOVE_S", 0.25)
@@ -127,6 +129,12 @@ async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatc
     assert boards._ACTIVE_GAMES == set()
     assert retained.made == 1 and len(retained.played) == 1 and retained.believed.turn == SECOND
     assert retained.did.as_record()["done"] == 1
+    # What it had shown her by then is kept, though it was stopped before any end.
+    [(world, _looks, learned, _rehearsal, went_wrong, they_answered, held_so)] = kept
+    assert world == window.owner and learned is retained.learned and held_so is retained.held
+    assert went_wrong is retained.went_wrong and they_answered is retained.they_answered
+    # And the keep went through to its end: what went wrong in it would not be seen here, the turn being a stopped one.
+    assert list(boards._KEPT_BY_HER_GAMES) == [boards._her_record(window.owner)]
     if restarted:
         assert checkpoints._path(window.owner.casefold()).is_file()
         boards._SUSPENDED_GAMES.clear()

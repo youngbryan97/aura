@@ -68,7 +68,7 @@ def test_in_her_game_her_answer_worked_out_on_their_time_is_her_hint_for_the_mov
     game.last_followed = Move((7, 4), (7, 3))
     assert _answer_worked_out_on_their_time(game, CHESS, moves(CHESS, now)) is None
     # Her look now agreeing on the move keeps where it came from.
-    agreed = _checked(hint, Found(answer, -190, 12, 1000, [answer]), moves(CHESS, now), lambda aside, deepest=0: None)
+    agreed = _checked(hint, Found(answer, -190, 12, 1000, [answer]), moves(CHESS, now), lambda aside, deepest=0, at_least=None: None)
     assert agreed.by == "worked out on their time, checked"
 
 
@@ -89,14 +89,14 @@ def test_a_choice_to_wait_is_her_hint_kept_where_her_look_finds_it_no_worse_and_
     areas = BoardReading(readings=(), whole=Whole(0.0, ()), choice=choice, threats=())
     game = _Game(learned=HowThePiecesMove.from_the_start(8, 8, dict(CHESS.start)), believed=position)
     found = Found(searched, 40, 12, 1000, [searched], unsteady=30)
-    held = _held_to_the_areas(game, areas, found, legal, lambda aside, deepest=0: Found(waiting, 20, 12, 1000, [waiting]))
+    held = _held_to_the_areas(game, areas, found, legal, lambda aside, deepest=0, at_least=None: Found(waiting, 20, 12, 1000, [waiting]))
     assert held.move == waiting and held.by == "worked out area by area, checked" and game.area_kind == "wait"
     # Her look finds the waiting move worse than its own unsteadiness: her look's move stands.
-    worse = _held_to_the_areas(game, areas, found, legal, lambda aside, deepest=0: Found(waiting, -100, 12, 1000, [waiting]))
+    worse = _held_to_the_areas(game, areas, found, legal, lambda aside, deepest=0, at_least=None: Found(waiting, -100, 12, 1000, [waiting]))
     assert worse.move == searched
     # A choice of another kind leaves her look's move as it is.
     acted = replace(areas, choice=replace(choice, kind="most good"))
-    assert _held_to_the_areas(game, acted, found, legal, lambda aside, deepest=0: None) is found
+    assert _held_to_the_areas(game, acted, found, legal, lambda aside, deepest=0, at_least=None: None) is found
 
 
 def test_small_solver_ranks_every_candidate_and_can_change_an_ordinary_move() -> None:
@@ -120,14 +120,15 @@ def test_small_solver_ranks_every_candidate_and_can_change_an_ordinary_move() ->
     game = _Game(learned=rules, believed=position)
     found = Found(primary, 40, 8, 1_000, [primary])
 
-    def check(aside, deepest=0):
+    def check(aside, deepest=0, at_least=None):
         assert set(aside) == set(legal) - {alternative}
         return Found(alternative, 40, 8, 200, [alternative])
 
     checked = _held_to_the_areas(game, areas, found, legal, check)
     assert checked.move == alternative and checked.by == "worked out by the small solver, checked"
     assert checked.accounting["small_solver"] == {"moves": len(legal), "depth": 2, "rank": 1}
-    rejected = _held_to_the_areas(game, areas, found, legal, lambda _, deepest=0: Found(alternative, 100, 7, 200, [alternative]))
+    rejected = _held_to_the_areas(game, areas, found, legal, lambda _, deepest=0, at_least=None: Found(
+        alternative, 100, 7, 200, [alternative]))
     assert rejected.move == primary and rejected.accounting["small_solver"]["rank"] == 2
     partial = replace(areas, played=(replace(rated, each=scores[:-1]), rated))
     assert _held_to_the_areas(game, partial, found, legal, check) is found

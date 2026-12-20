@@ -3594,6 +3594,9 @@ struct Searcher<'a> {
     /// The time a search means to take, where its hard limit (`seconds`) is longer: it stops between depths by how
     /// likely another depth is to change its answer (`Habits`). Nought: it searches until the hard limit.
     soft: f64,
+    /// Where given, the search is asked one thing at each depth, whether the score reaches this mark, and the score it
+    /// answers with is a bound: at the mark or above where it does, below where it does not.
+    asks: Option<i32>,
     acc: Accounting,
 }
 
@@ -5552,6 +5555,7 @@ impl<'a> Searcher<'a> {
             played: vec![Move::null(); MAX_PLY],
             counter: vec![Move::null(); if looks { g.size * g.size } else { 0 }],
             soft: 0.0,
+            asks: None,
             acc: Accounting::default(),
             judgements: vec![(0, 0); if looks { JUDGEMENTS_KEPT } else { 1 }],
             keyed: Vec::new(),
@@ -5608,7 +5612,9 @@ impl<'a> Searcher<'a> {
         let mut best_score = 0;
         let mut done = 0;
         let mut last_best: Option<Move> = None;
-        let mut window = (-INF, INF);
+        // Asked only whether the score reaches a mark, every depth is searched for that and no more.
+        let mark = self.asks.map(|m| (m.saturating_sub(1).max(-INF), m.min(INF)));
+        let mut window = mark.unwrap_or((-INF, INF));
         // How often the best move has changed between depths, fading, and how many depths it has held.
         let mut changes = 0.0f64;
         let mut held = 0;
@@ -5627,7 +5633,7 @@ impl<'a> Searcher<'a> {
             let mut score = self.search(depth, window.0, window.1, 0, false, false);
             // Outside the window, it is widened on that side, twice as far each time, until the score is inside.
             let mut widen = self.g.habits.window.max(1.0) as i32;
-            while !self.stop && (score <= window.0 || score >= window.1) {
+            while mark.is_none() && !self.stop && (score <= window.0 || score >= window.1) {
                 widen *= 2;
                 if score <= window.0 {
                     window.0 = if widen > 1600 { -INF } else { (score - widen).max(-INF) };
@@ -5700,7 +5706,8 @@ impl<'a> Searcher<'a> {
             best_score = score;
             done = depth;
             let half = self.g.habits.window.max(1.0) as i32;
-            window = if score.abs() < MATE - 1000 { (score - half, score + half) } else { (-INF, INF) };
+            window = mark.unwrap_or(
+                if score.abs() < MATE - 1000 { (score - half, score + half) } else { (-INF, INF) });
             if score.abs() > MATE - 1000 || legal.len() == 1 {
                 break;
             }
@@ -6247,9 +6254,10 @@ fn attach_ending_proofs(game: &mut Game, key: &str) {
 
 /// The best move found in ``seconds`` (or ``nodes``, when given): a dict with the move, its score for the side to move,
 /// the depth completed, the nodes looked at, and the line expected after it. ``hash_mb`` is the room for what it finds: the
-/// table kept is made as large or as small; where it is not said, the one kept stays as it is.
+/// table kept is made as large or as small; where it is not said, the one kept stays as it is. ``asks``, where given, is
+/// a mark: each depth answers only whether the score reaches it, and the score given back is a bound.
 #[pyfunction]
-#[pyo3(signature = (description, position, weights, seconds, deepest=64, hash_mb=None, nodes=0, excluded=vec![], threads=1, soft=0.0, endings=""))]
+#[pyo3(signature = (description, position, weights, seconds, deepest=64, hash_mb=None, nodes=0, excluded=vec![], threads=1, soft=0.0, endings="", asks=None))]
 #[allow(clippy::too_many_arguments)]
 fn search(
     py: Python<'_>,
@@ -6264,6 +6272,7 @@ fn search(
     threads: usize,
     soft: f64,
     endings: &str,
+    asks: Option<i32>,
 ) -> PyResult<PyObject> {
     let (mut g, b) = parse(description, position, weights)?;
     if !endings.is_empty() {
@@ -6282,6 +6291,7 @@ fn search(
             let started = Instant::now();
             let mut main = Searcher::fresh(&g, b.clone(), table, seconds, started, 0);
             main.soft = soft;
+            main.asks = asks;
             let all = main.b.legal(&g);
             let legal: Vec<Move> = all.iter().copied().filter(|m| !excluded.contains(&move_out(&g, m))).collect();
             if legal.is_empty() {
@@ -6299,6 +6309,7 @@ fn search(
                 .map(|n| {
                     let mut h = Searcher::fresh(&g, b.clone(), table, seconds, started, 0);
                     h.helper = n;
+                    h.asks = asks;
                     h.halt = Some(&halt);
                     h.excluded = main.excluded.clone();
                     h.history = main.history.clone();
@@ -6359,6 +6370,7 @@ fn search(
         };
         let mut s = Searcher::fresh(&g, b, &table, seconds, Instant::now(), nodes);
         s.soft = soft;
+        s.asks = asks;
         let all = s.b.legal(&g);
         let legal: Vec<Move> = all.into_iter().filter(|m| !excluded.contains(&move_out(&g, m))).collect();
         s.excluded = s.b.legal(&g).into_iter().filter(|m| !legal.contains(m)).collect();

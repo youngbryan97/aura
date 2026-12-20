@@ -688,8 +688,8 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         return await what_the_window_says_of_the_end(target_app, before=await began, as_it_went=went,
                                                      by_rules=by_rules, first_is_hers=first_is_hers)
 
-
     came: dict[str, Any] = {}
+    stopped = False
     try:
         playing.session.checkpoint = lambda: save(playing)
         if retained is None:
@@ -718,6 +718,9 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         if retained is not None:
             came["moves_before_resume"] = moves_before_resume
         came["the_window_when_it_began"] = (await began)[:WORDS_KEPT]
+    except asyncio.CancelledError:
+        stopped = True
+        raise
     finally:
         began.cancel()
         if reading is not None and not reading.done():
@@ -746,6 +749,9 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                         # is back, to see what came of it meanwhile.
                         await read_as_it_goes()
                     await save(playing)
+                if stopped and await _kept_of_a_stopped_game(target_app, seat.looks, playing.session):
+                    _SUSPENDED_GAMES.pop(app_key, None)
+                    await save(None)
         finally:
             _ACTIVE_GAMES.discard(app_key)
     input_record["outcome"] = came.get("ended", "")
@@ -1380,6 +1386,22 @@ def _against_how_they_last_held(target_app: str, learned: Any) -> Any:
 #: came to. Every other list in it is a table whose places are names (her looks, the worth of a kind square by square,
 #: the scores beside the names tried) or a set (the steps a kind was seen to take), and none is shortened to fit.
 _LISTS_THAT_AGE = (("worth", "lengths"), ("worth", "trials", "*"))
+
+
+async def _kept_of_a_stopped_game(target_app: str, looks: Any, session: Any) -> bool:
+    """What a game stopped partway had shown her by then, kept as it is at a game's end; True where her record was put back
+    as it last held, as there (``_keep_what_she_learned``). LIVE 20 December 2026 she was asked to stop a game after 123
+    moves and stopped, and nothing it had shown her was in her record: what she learned was handed over where a game came
+    to an end, and a stop ends the work before that."""
+    from core.runtime.what_she_learned import which_writing
+
+    game = session.game
+    if game is None or not session.in_progress:
+        return False
+    put_back = await asyncio.to_thread(_keep_what_she_learned, target_app, looks, game.learned, session.rehearsal,
+                                       game.went_wrong, game.they_answered, game.held)
+    _KEPT_BY_HER_GAMES[_her_record(target_app)] = await asyncio.to_thread(which_writing, _her_record(target_app))
+    return bool(put_back)
 
 
 def _keep_what_she_learned(target_app: str, looks: Any, learned: Any, rehearsal: Any, went_wrong: Any = None,

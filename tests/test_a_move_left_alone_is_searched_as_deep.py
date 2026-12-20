@@ -36,7 +36,7 @@ def test_a_hint_that_loses_a_piece_to_the_answer_is_not_kept_against_the_look() 
     now = search(CHESS, TAKEN_BACK, seconds=0.5, nodes=20_000, weights=WORTH)
     assert now.move != take
     hint = Found(take, now.score, 2, 0, [take], by="worked out on their time, to check")
-    held = _checked(hint, now, legal, lambda aside, deepest=0: search(CHESS, TAKEN_BACK, seconds=0.5, nodes=20_000,
+    held = _checked(hint, now, legal, lambda aside, deepest=0, at_least=None: search(CHESS, TAKEN_BACK, seconds=0.5, nodes=20_000,
                                                                       weights=WORTH, set_aside=aside, deepest=deepest))
     assert held.move == now.move and held.by == "worked out on their time, and a look now found better"
 
@@ -48,15 +48,15 @@ def test_unmatched_search_depth_does_not_certify_an_alternative() -> None:
     hint = Found(alternate, 140, 2, 0, [alternate], by="worked out ahead, to check")
     shallow = Found(alternate, 140, 8, 100, [alternate])
 
-    held = _checked(hint, main, legal, lambda aside, deepest=0: shallow)
+    held = _checked(hint, main, legal, lambda aside, deepest=0, at_least=None: shallow)
     assert held.move == primary and held.by.endswith("not checked at the same depth")
 
     deeper = Found(alternate, 120, 14, 2000, [alternate],
                    accounting={"iterations": [(12, 20, False, 13), (14, 120, False, 15)]})
-    held = _checked(hint, main, legal, lambda aside, deepest=0: deeper)
+    held = _checked(hint, main, legal, lambda aside, deepest=0, at_least=None: deeper)
     assert held.move == primary
     deeper.accounting["iterations"][0] = (12, 80, False, 13)
-    assert _checked(hint, main, legal, lambda aside, deepest=0: deeper).move == alternate
+    assert _checked(hint, main, legal, lambda aside, deepest=0, at_least=None: deeper).move == alternate
 
 
 def test_a_restricted_search_reports_depths_and_scores_from_the_original_position(monkeypatch) -> None:
@@ -82,7 +82,7 @@ def test_the_check_stops_at_the_depth_it_compares_and_finds_the_same_score_there
     others = [m for m in legal if m != take]
     asked = []
 
-    def search_only(aside, deepest=0):
+    def search_only(aside, deepest=0, at_least=None):
         asked.append(deepest)
         return search(CHESS, TAKEN_BACK, seconds=5.0, nodes=200_000, weights=WORTH, set_aside=aside, deepest=deepest)
 
