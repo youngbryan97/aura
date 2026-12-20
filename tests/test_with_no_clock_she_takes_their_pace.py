@@ -41,8 +41,9 @@ def test_a_game_with_no_clock_shown_gives_her_their_pace() -> None:
 
 
 def test_a_game_paced_only_by_her_own_share_is_looked_at_unhurried() -> None:
-    """Her pace makes her share of a turn count as on her clock, but no clock runs and nothing waits on her: her looks
-    are unhurried. A clock the game shows, or an end her task must meet, makes them hurried."""
+    """Her pace, or the end of the task she plays in, makes her share of a turn count as on her clock, but no clock the
+    game shows runs: her looks are unhurried, and give back what they do not need. A clock the game shows makes them
+    hurried."""
     async def no_clock_shown():
         return None
 
@@ -65,7 +66,7 @@ def test_a_game_paced_only_by_her_own_share_is_looked_at_unhurried() -> None:
     ending = _game([6.0])
     _share, on_clock = asyncio.run(playing._time_for_a_move(
         no_clock_shown, rehearsing, 3, 4.0, ending, ends_at=playing.monotonic_time() + 600.0, paced_s=3600.0))
-    assert on_clock and not playing._looks_unhurried(ending, on_clock)
+    assert on_clock and playing._looks_unhurried(ending, on_clock)
     alone = _game([6.0])
     _share, on_clock = asyncio.run(playing._time_for_a_move(None, rehearsing, 3, 4.0, alone))
     assert not on_clock and playing._looks_unhurried(alone, on_clock)
