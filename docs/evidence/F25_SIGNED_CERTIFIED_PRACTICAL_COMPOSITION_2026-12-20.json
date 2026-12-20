@@ -1,0 +1,20 @@
+{
+  "schema": "aura.signed_practical_composition_check.v1",
+  "revision": "06c8f5d7a5014e4ab7487d7e965ffe364c5664d2",
+  "observed_at": "2026-12-20T03:41:14.734419-08:00",
+  "source_verified": true,
+  "signature_verified": true,
+  "certification_ready": true,
+  "integrity_blockers": [],
+  "request": "In the workshop I have five rolls of ribbon, each between 4 and 7 metres long. If I use two of them, can I be sure at least 15 metres will remain? How should I package the remaining rolls for the next shift?",
+  "reply": "With 3 of the original 5 left, the total would be 12 to 21 metres. The total isn't guaranteed to be at least 15 metres. If each item measures 4 metres, any choice leaves 12 metres.\n\nPack the 3 remaining rolls so each can be taken out separately. Label each with its measured amount in metres. Choose packaging to fit the actual rolls.\n\nThis assumes the remaining items stay available within their stated ranges.",
+  "status": "checked_composite_calculation",
+  "elapsed_seconds": 0.232,
+  "http": 200,
+  "own_http": 200,
+  "other_http": 404,
+  "durable": true,
+  "complete": true,
+  "model_used": false,
+  "passed": true
+}

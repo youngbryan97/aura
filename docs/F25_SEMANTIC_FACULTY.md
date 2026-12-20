@@ -190,6 +190,13 @@ Conditional estimates keep the supplied intervals and compatible units.
 Python syntax findings identify parser acceptance or the reported location
 of a syntax error.
 
+A December 20 signed check at `06c8f5d7a` answered a practical inventory
+question with the exact range of 12 to 21 metres, a counterexample to a
+15-metre guarantee, and the requested packaging and labeling guidance.
+The reply took 0.232 seconds, required zero model generations, and replayed
+only in its original conversation. The runtime reported certification
+ready. [Signed composition](evidence/F25_SIGNED_CERTIFIED_PRACTICAL_COMPOSITION_2026-12-20.json)
+
 When a read and computation precede an independent question, the
 conversation uses the checked finding and continues from that question.
 The same source is read once across replay. Missing or invalid input leaves

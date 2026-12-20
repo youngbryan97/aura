@@ -1,0 +1,116 @@
+{
+  "schema": "aura.signed_window_open_coordinates.v1",
+  "revision": "06c8f5d7a5014e4ab7487d7e965ffe364c5664d2",
+  "signature_verified": true,
+  "source_verified": true,
+  "certification_ready": true,
+  "integrity_blockers": [],
+  "scope": "Local test window with one matching accessibility control and two unavailable control names.",
+  "passed": true,
+  "probes": [
+    {
+      "case": "two_open_and_one_checked",
+      "http": 200,
+      "seconds": 1.342,
+      "status": "window_grounding_open",
+      "response": "I measured \"signal\" = 33/8 in the nominated window. I could not uniquely measure \"balance\", \"reference\".",
+      "observation": {
+        "request_sha256": "962abbcc87a39e1a145af7c998351f82ab89d8ec37b952eb5da4990a082b7890",
+        "status": "measurement_partial",
+        "capture": {
+          "surface": "8949a33497bc2f347e638afd8b82c592ee0bf6a10b82499417935ebac43b75f0",
+          "epoch": "8ab1339d17df6a86403a63d428bba29aa084eb1ab1ee16965a98e209a9b748aa",
+          "sequence": 198215760679625,
+          "capture_sha256": "5697e67face03a9d65a68357bc530d0be82fee569c82abeaecffda653a0bbbf5",
+          "measurements": {
+            "signal": [
+              4125,
+              4125
+            ]
+          },
+          "controls": null
+        },
+        "anchor": null,
+        "candidates": [],
+        "next_axis": "balance",
+        "missing_axes": [
+          "balance",
+          "reference"
+        ],
+        "feature_scales": {
+          "signal": 1000
+        }
+      },
+      "model_used": false,
+      "complete": false,
+      "own_http": 200,
+      "other_http": 404,
+      "durable": true
+    },
+    {
+      "case": "state_checked_with_open_measurements",
+      "http": 200,
+      "seconds": 0.649,
+      "status": "window_grounded",
+      "response": "I measured \"signal\" = 4125 in the nominated window. The reading matches \"quiet\" under the supplied state definitions. I could not uniquely measure \"balance\", \"reference\".",
+      "observation": {
+        "request_sha256": "1a17d25156a88d3542c1308e1d769ba52aa3b5f055913c7871529d262b1ea14f",
+        "status": "grounded",
+        "capture": {
+          "surface": "8949a33497bc2f347e638afd8b82c592ee0bf6a10b82499417935ebac43b75f0",
+          "epoch": "8ab1339d17df6a86403a63d428bba29aa084eb1ab1ee16965a98e209a9b748aa",
+          "sequence": 198216580579458,
+          "capture_sha256": "67ffa43f5bac5e6cca933c1af72fed371061a3c4cbaa0e981d67afafde63c6bd",
+          "measurements": {
+            "signal": [
+              4125,
+              4125
+            ]
+          },
+          "controls": null
+        },
+        "anchor": "quiet",
+        "candidates": [
+          "quiet"
+        ],
+        "next_axis": null,
+        "missing_axes": [
+          "balance",
+          "reference"
+        ],
+        "feature_scales": {
+          "signal": 1000
+        }
+      },
+      "model_used": false,
+      "complete": false,
+      "own_http": 200,
+      "other_http": 404,
+      "durable": true
+    },
+    {
+      "case": "every_measurement_open",
+      "http": 200,
+      "seconds": 0.41,
+      "status": "window_grounding_open",
+      "response": "I could not uniquely measure \"balance\", \"reference\".",
+      "observation": {
+        "request_sha256": "b1d7a222058812873ae0ad9b0042eb83cfcbab5815ee1161b8ccb649147dd67a",
+        "status": "no_measurement",
+        "capture": null,
+        "anchor": null,
+        "candidates": [],
+        "next_axis": null,
+        "missing_axes": [
+          "balance",
+          "reference"
+        ]
+      },
+      "model_used": false,
+      "complete": false,
+      "own_http": 200,
+      "other_http": 404,
+      "durable": true
+    }
+  ]
+}

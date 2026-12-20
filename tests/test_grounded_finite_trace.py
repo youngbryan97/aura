@@ -605,8 +605,11 @@ async def test_chat_reports_relative_window_grounding_from_the_owned_capture(mon
     payload = json.loads(reply.body)
     if reference_visible:
         assert payload["status"] == "window_grounded", payload
-        assert '"offset" = 60' in payload["response"]
+        assert '"offset" = 3/5 (60 on the state comparison scale)' in payload["response"]
         assert '"aligned"' in payload["response"]
+        observed = payload["data"]["window_observation"]
+        assert observed["capture"]["measurements"] == {"offset": [60, 60]}
+        assert observed["feature_scales"] == {"offset": 100}
     else:
         assert payload["status"] == "window_grounding_open", payload
         assert '"aligned"' not in payload["response"]

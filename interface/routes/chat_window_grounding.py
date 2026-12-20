@@ -82,14 +82,17 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
     labels = result.feature_labels or {}
     if result.measurement is not None:
         next_label = labels.get(result.next_axis, result.next_axis) if result.next_axis is not None else None
-        # Anchor bounds use the declared integer coordinate system.
-        scales = {} if document.get("anchors") else result.feature_scales or {}
-        values = ", ".join(
-            f"{json.dumps(labels.get(axis, axis))} = {Fraction(lo, scales.get(axis, 1))}" if lo == hi
-            else f"{json.dumps(labels.get(axis, axis))} between {Fraction(lo, scales.get(axis, 1))} and {Fraction(hi, scales.get(axis, 1))}"
-            for axis, (lo, hi) in sorted(result.measurement.measurements.items())
-        )
-        text = f"I measured {values} in the nominated window."
+        scales = result.feature_scales or {}
+        values = []
+        for axis, (lo, hi) in sorted(result.measurement.measurements.items()):
+            scale = scales.get(axis, 1)
+            lower, upper = Fraction(lo, scale), Fraction(hi, scale)
+            value = f"= {lower}" if lo == hi else f"between {lower} and {upper}"
+            if scale != 1 and document.get("anchors"):
+                bounds = str(lo) if lo == hi else f"{lo} to {hi}"
+                value += f" ({bounds} on the state comparison scale)"
+            values.append(f"{json.dumps(labels.get(axis, axis))} {value}")
+        text = f"I measured {', '.join(values)} in the nominated window."
         if result.anchor is not None:
             text += f" The reading matches {json.dumps(result.anchor)} under the supplied state definitions."
         elif result.candidates:

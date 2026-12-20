@@ -294,6 +294,15 @@ certification ready. [Signed control context](evidence/F25_SIGNED_WINDOW_CONTROL
 An explicit measurement reports each missing axis. A reading can establish a
 state from the supplied definitions and still leave another requested axis
 open. [Partial reading tests](../tests/test_grounded_finite_trace.py)
+The signed run at `06c8f5d7a` exercised one checked and two missing axes,
+a uniquely matched state with two missing axes, and a completely absent
+reading. All three replies named the two unavailable axes, retained the
+checked evidence where available, and stayed incomplete. Certification
+was ready, with zero generation and scoped durable delivery.
+[Signed partial readings](evidence/F25_SIGNED_WINDOW_OPEN_COORDINATES_2026-12-20.json)
+Scaled observations now display the measured quantity as well as its
+integer comparison coordinate when checking supplied state definitions.
+[Relative geometry tests](../tests/test_grounded_finite_trace.py)
 
 Signed build `cf213cc43` discovered a slider at 4.125 and used the
 returned request to measure 8.375 in the same window and units. A new
