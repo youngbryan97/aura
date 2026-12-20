@@ -14,7 +14,7 @@ def _materialize_expression_path() -> dict[str, Any]:
     from interface.routes.chat_desktop_repair import _build_aura_expression_frame
 
     started = time.perf_counter()
-    frame = _build_aura_expression_frame("How are you doing right now?")
+    frame = _build_aura_expression_frame("How are you doing right now?", learn_from_routing=False)
     contract = frame.get("contract") if isinstance(frame, dict) else None
     if contract is None:
         raise RuntimeError("foreground chat expression contract is unavailable")

@@ -1392,6 +1392,7 @@ def build_response_contract(
     objective: str,
     *,
     is_user_facing: bool,
+    learn_from_routing: bool = True,
 ) -> ResponseContract:
     from core.runtime.turn_analysis import analyze_turn
 
@@ -1429,7 +1430,7 @@ def build_response_contract(
     try:
         from core.conversation.asks_about_the_world import wants_outside_evidence
 
-        asks_about_the_world = bool(wants_outside_evidence(search_trigger_text))
+        asks_about_the_world = bool(wants_outside_evidence(search_trigger_text, learn=learn_from_routing))
     # not a failure: the reader could not be asked, so nothing here claims it holds.
     except (ImportError, AttributeError, TypeError, ValueError):
         asks_about_the_world = False

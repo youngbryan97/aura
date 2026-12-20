@@ -3,6 +3,19 @@ from __future__ import annotations
 import pytest
 
 
+def test_expression_warmup_reads_without_teaching_a_synthetic_user_turn(monkeypatch):
+    from interface import chat_dependencies
+    from interface.routes import chat_desktop_repair
+
+    def prewarm(message, *, learn_from_routing):
+        assert message == "How are you doing right now?"
+        assert learn_from_routing is False
+        return {"contract": object()}
+
+    monkeypatch.setattr(chat_desktop_repair, "_build_aura_expression_frame", prewarm)
+    assert chat_dependencies._materialize_expression_path()["contract_type"] == "object"
+
+
 def test_foreground_chat_dependency_materializer_resolves_complete_read_path(
     monkeypatch,
 ) -> None:

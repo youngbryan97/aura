@@ -78,7 +78,7 @@ def test_a_name_is_recognised_by_shape_not_by_a_list():
     assert not asks_about_a_named_thing("who founded it?")
 
 
-def test_the_contract_now_requires_a_search_for_those_turns():
+def test_a_world_question_needs_evidence_before_the_binder_selects_a_source():
     from core.phases.response_contract import build_response_contract
     from core.state.aura_state import AuraState
 
@@ -89,7 +89,7 @@ def test_the_contract_now_requires_a_search_for_those_turns():
     ):
         contract = build_response_contract(state, message, is_user_facing=True)
         assert contract.requires_search is True, message
-        assert contract.required_skill == "web_search", message
+        assert contract.required_skill is None, message
 
     for message in (
         "how are you feeling today?",

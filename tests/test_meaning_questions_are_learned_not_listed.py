@@ -68,6 +68,13 @@ def test_the_floor_teaches_the_evidence_surface():
     assert after[1] > before[1]
 
 
+def test_a_routing_probe_does_not_change_the_evidence_examples():
+    before = _NEEDS_OUTSIDE.positives, _NEEDS_OUTSIDE.negatives
+    assert wants_outside_evidence("Who founded Zinnia Survey Group?", learn=False)
+    assert not wants_outside_evidence("How are you doing right now?", learn=False)
+    assert (_NEEDS_OUTSIDE.positives, _NEEDS_OUTSIDE.negatives) == before
+
+
 def test_both_surfaces_carry_their_own_declaration():
     """Declared examples, so the surface has something to be right about
     before anything has been observed."""

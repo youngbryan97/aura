@@ -320,7 +320,7 @@ def is_about_her(message: object) -> bool:
     return looks_like_a_question_about_recent_activity(text)
 
 
-def wants_outside_evidence(message: object) -> bool:
+def wants_outside_evidence(message: object, *, learn: bool = True) -> bool:
     """Whether this turn should not be answered from memory alone.
 
     The readers settle what they can and teach the surface as they go, so
@@ -331,22 +331,18 @@ def wants_outside_evidence(message: object) -> bool:
     if not text.strip():
         return False
     if asks_for_sources(text):
-        _teach(text, True)
-        return True
+        return _teach(text, True, learn=learn)
     if _EXPLICIT_EXTERNAL_LOOKUP.search(text):
-        _teach(text, True)
-        return True
+        return _teach(text, True, learn=learn)
     # A turn plainly about her, or about this machine, is settled the other
     # way and is worth teaching too. Asked her view of the world, it is about the world.
     if is_about_her(text):
-        _teach(text, False)
-        return False
+        return _teach(text, False, learn=learn)
     # A recency adjective says when, not where. It reaches outside unless what
     # it modifies is something this runtime keeps its own record of.
     if _RECENCY_ADJECTIVE.search(text):
         outside = not _HER_OWN_RECORDS.search(text)
-        _teach(text, outside)
-        return outside
+        return _teach(text, outside, learn=learn)
     # The prewarmed local evidence router distinguishes a question about a
     # named/current external fact from a timeless explanation about a concept.
     # It runs before the structural floor because capitalization and acronyms
@@ -361,8 +357,7 @@ def wants_outside_evidence(message: object) -> bool:
         if semantic_routing_ready():
             routed = wants_evidence(text, EXTERNAL_WORLD)
             if routed:
-                _teach(text, True)
-                return True
+                return _teach(text, True, learn=learn)
     except (ImportError, RuntimeError, TypeError, ValueError) as exc:
         logger.debug(
             "%s unavailable (%s: %s); semantic routing did not decide, so the patterns below do",
@@ -375,8 +370,7 @@ def wants_outside_evidence(message: object) -> bool:
     # floor for entity-specific relations, but do not make capitalization or
     # an acronym sufficient by itself.
     if asks_about_a_named_thing(text) and _ENTITY_RELATION.search(text):
-        _teach(text, True)
-        return True
+        return _teach(text, True, learn=learn)
     try:
         learned = _NEEDS_OUTSIDE.decide_without_waiting(text)
     except (RuntimeError, TypeError, ValueError) as exc:
@@ -390,13 +384,15 @@ def wants_outside_evidence(message: object) -> bool:
     return bool(learned)
 
 
-def _teach(text: str, holds: bool) -> None:
-    try:
-        _NEEDS_OUTSIDE.observe(text, holds=holds)
-    except (RuntimeError, TypeError, ValueError) as exc:
-        logger.debug(
-            "%s unavailable (%s: %s); this example was not taught to the surface",
-            "it",
-            type(exc).__name__,
-            exc,
-        )
+def _teach(text: str, holds: bool, *, learn: bool) -> bool:
+    if learn:
+        try:
+            _NEEDS_OUTSIDE.observe(text, holds=holds)
+        except (RuntimeError, TypeError, ValueError) as exc:
+            logger.debug(
+                "%s unavailable (%s: %s); this example was not taught to the surface",
+                "it",
+                type(exc).__name__,
+                exc,
+            )
+    return holds

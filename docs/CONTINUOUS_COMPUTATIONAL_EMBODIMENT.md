@@ -281,6 +281,12 @@ layout even when a control disappears or a new one appears. Missing values
 stay open, and a different window or process cannot supply the repeat.
 [Window read controls](../tests/test_grounded_finite_trace.py)
 
+Signed build `cf213cc43` discovered a slider at 4.125 and used the
+returned request to measure 8.375 in the same window and units. A new
+instance with the same title was refused. All three outcomes replayed
+only in the owning conversation and used zero model generations.
+[Signed remeasurement](evidence/F25_SIGNED_WINDOW_REMEASUREMENT_2026-12-20.json)
+
 The [intention controls](../tests/test_agency_comparator_wiring.py) keep
 predictions from parallel intentions and the executive distinct, even
 when their goals have identical text. Prediction scoring uses measured

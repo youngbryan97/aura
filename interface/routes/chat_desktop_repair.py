@@ -580,7 +580,7 @@ def _looks_symbolic_scene_leak(text: Any) -> bool:
     return environment_hits >= 2 and atmosphere_hits >= 1
 
 
-def _build_aura_expression_frame(user_message: str) -> dict[str, Any]:
+def _build_aura_expression_frame(user_message: str, *, learn_from_routing: bool = True) -> dict[str, Any]:
     frame: dict[str, Any] = {
         "mood": "",
         "tone": "",
@@ -604,7 +604,9 @@ def _build_aura_expression_frame(user_message: str) -> dict[str, Any]:
         if state:
             from core.phases.response_contract import build_response_contract
 
-            contract = build_response_contract(state, user_message, is_user_facing=True)
+            contract = build_response_contract(
+                state, user_message, is_user_facing=True, learn_from_routing=learn_from_routing,
+            )
             frame["contract"] = contract
             frame["contract_block"] = contract.to_prompt_block().strip()
             frame["needs_self_expression"] = bool(contract.requires_live_aura_voice())
