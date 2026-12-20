@@ -746,6 +746,7 @@ def _correct_unevidenced_action_claims(reply_text: object, user_message: object 
         return reply_text
     from core.brain.her_turn_as_asked import the_record_says
     from core.conversation.request_coverage import protected_reply_material
+    from core.conversation.unbacked_work_claims import UnbackedWorkClaim
     from core.utils.text_after_removal import without_spans
 
     text = str(reply_text or "")
@@ -756,9 +757,13 @@ def _correct_unevidenced_action_claims(reply_text: object, user_message: object 
         sentence = str(getattr(claim, "sentence", "") or "")
         if not sentence:
             continue
-        matches = [(match.start(), match.end())
-                   for match in re.finditer(re.escape(sentence), text)
-                   if not protected(match.start(), match.end())]
+        if isinstance(claim, UnbackedWorkClaim):
+            start, end = claim.start, claim.end
+            matches = [(start, end)] if text[start:end] == sentence and not protected(start, end) else []
+        else:
+            matches = [(match.start(), match.end())
+                       for match in re.finditer(re.escape(sentence), text)
+                       if not protected(match.start(), match.end())]
         if not matches:
             continue
         removed.extend(matches)

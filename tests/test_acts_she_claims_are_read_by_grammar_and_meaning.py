@@ -11,7 +11,7 @@ import pytest
 
 pytest.importorskip("spacy")
 
-from core.epistemics.acts_she_claims import ClaimedAct, acts_she_claims, claims_her_record_does_not_back  # noqa: E402
+from core.epistemics.acts_she_claims import ClaimedAct, acts_she_announces, acts_she_claims, claims_her_record_does_not_back  # noqa: E402
 
 if not acts_she_claims("I sent it."):
     pytest.skip("the English parser is not installed here", allow_module_level=True)
@@ -48,6 +48,21 @@ def test_a_finished_act_of_hers_is_found_whatever_its_verb(said, acts):
 ])
 def test_what_is_not_an_assertion_of_a_finished_act_of_hers_is_not_one(said):
     assert _acts(said) == []
+
+
+@pytest.mark.parametrize("reply", [
+    "The recorded speaker said, “I waited. I opened the cabinet. I'll inspect its contents.”",
+    "The recorded speaker said, ‘I waited. I opened the cabinet. I will inspect its contents.’",
+    "The transcript follows.\n\n```text\nI opened the cabinet. I will inspect its contents.\n```",
+])
+def test_reading_effects_respects_the_authorship_of_a_multi_sentence_example(reply):
+    assert not acts_she_claims(reply)
+    assert not acts_she_announces(reply)
+
+
+def test_a_finished_statement_outside_a_quote_keeps_its_own_speaker():
+    statement = "The note said, “There were four left.” I opened the cabinet."
+    assert _acts(statement) == ["opened the cabinet"]
 
 
 def _meant(act):

@@ -20599,6 +20599,8 @@ async def test_unbacked_action_prose_cannot_escape_when_the_other_claim_reader_i
     unchecked = "I'll execute `ls -l`. I'll calculate `53 * 296`. I'll execute ``printf 'Ready! Waiting.'``."
     advice = "You can run `ls -l`. I'll run `ls -l` after you choose the directory."
     assert await _what_her_record_leaves("Can you inspect the project?", f"{unchecked} {advice}") == advice
+    mention = "The template ends with the line I'll calculate `53 * 296`."
+    assert await _what_her_record_leaves("What does the template say?", f"{unchecked} {mention}") == mention
 
 
 def test_native_surface_admission_never_uses_order_to_choose_between_specialists(monkeypatch):

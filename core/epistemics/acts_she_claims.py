@@ -125,12 +125,6 @@ def _completed(verb: Any) -> bool:
                    for clause in (verb, *verb.ancestors) for child in clause.children)
 
 
-def _quoted(token: Any, sentence: Any) -> bool:
-    """Whether ``token`` stands between quotation marks in its sentence."""
-    before = sentence.doc[sentence.start:token.i].text
-    return sum(before.count(mark) for mark in ('"', "“", "”")) % 2 == 1
-
-
 def _the_act(verb: Any) -> str:
     """The verb with what it takes, in her words: its objects, particles, prepositions and complements."""
     # A passive's subject is what was acted on ("the file has been saved"), so it is part of the act.
@@ -145,9 +139,12 @@ def _the_act(verb: Any) -> str:
 
 def acts_she_claims(text: str) -> list[tuple[str, str]]:
     """Each act ``text`` asserts she did, as (sentence, act); [] when there is no parser."""
+    from core.conversation.request_coverage import protected_reply_material
+
     parse = _parser()
     if parse is None or not str(text or "").strip():
         return []
+    protected = protected_reply_material(text)
     found: list[tuple[str, str]] = []
     for sentence in parse(str(text)).sents:
         said = sentence.text.strip()
@@ -156,7 +153,7 @@ def acts_she_claims(text: str) -> list[tuple[str, str]]:
         for verb in sentence:
             if verb.pos_ not in ("VERB", "AUX") or _whose(verb) != "her":
                 continue
-            if _completed(verb) and not _said_by_another(verb) and not _quoted(verb, sentence):
+            if _completed(verb) and not _said_by_another(verb) and not protected(verb.idx, verb.idx + len(verb)):
                 found.append((said, _the_act(verb)))
     return found
 
@@ -184,16 +181,19 @@ def acts_she_announces(text: str) -> list[tuple[str, str]]:
     """Each act ``text`` puts as hers and about to happen, as (sentence, act); [] when there is no parser. A reply
     whose sentences are mostly these, in a turn where none of them can happen, says what she would do in place of an
     answer."""
+    from core.conversation.request_coverage import protected_reply_material
+
     parse = _parser()
     if parse is None or not str(text or "").strip():
         return []
+    protected = protected_reply_material(text)
     found: list[tuple[str, str]] = []
     for sentence in parse(str(text)).sents:
         said = sentence.text.strip()
         if said.endswith("?"):
             continue
         for verb in sentence:
-            if verb.pos_ == "VERB" and _announced(verb) and not _quoted(verb, sentence):
+            if verb.pos_ == "VERB" and _announced(verb) and not protected(verb.idx, verb.idx + len(verb)):
                 found.append((said, _the_act(verb)))
                 break
     return found
