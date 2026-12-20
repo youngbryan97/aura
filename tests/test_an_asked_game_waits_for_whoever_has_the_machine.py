@@ -48,6 +48,30 @@ async def test_an_asked_game_waits_while_someone_else_holds_the_front(monkeypatc
     assert came["moves"] >= 1, came
 
 
+@pytest.mark.asyncio
+async def test_board_focus_is_requested_only_after_recent_person_input_has_paused(monkeypatch):
+    window = _a_board(monkeypatch, [])
+    reads = 0
+    focus_requests = []
+
+    def seconds_since_someone_touched_it():
+        nonlocal reads
+        reads += 1
+        return 0.05 if reads <= 4 else 10_000.0
+
+    async def ensure(*_args):
+        focus_requests.append(reads)
+        return None  # Focus would have been taken even while the person was typing.
+
+    monkeypatch.setattr("core.capabilities.window_server.seconds_since_someone_touched_it",
+                        seconds_since_someone_touched_it)
+    monkeypatch.setattr("core.capabilities.host_automation.get_host_automation",
+                        lambda: SimpleNamespace(_ensure_input_target=ensure))
+    came = await boards.played_a_board_of_pieces(window.owner, time.monotonic() + 4, {})
+    assert came is not None and came["moves"] >= 1
+    assert focus_requests and min(focus_requests) > 4
+
+
 class _Provider(HostAutomationProvider):
     def __init__(self) -> None:
         self.raised: list[str] = []

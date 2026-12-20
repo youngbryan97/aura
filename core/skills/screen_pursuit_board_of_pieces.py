@@ -499,7 +499,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     # is there (core/executive/her_own_passes.py). Someone who touches it has the screen while they use it, and she goes
     # on once they have finished with it (core/cognition/when_someone_has_finished_with_it.py). Work somebody asked for
     # is not waited out: the game is left to it.
-    from core.cognition.when_someone_has_finished_with_it import TheirUse
+    from core.cognition.when_someone_has_finished_with_it import READS_EVERY_S, TheirUse
 
     from .screen_pursuit_a_setting import FOR_HER_PRACTICE
 
@@ -546,6 +546,15 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     # How long a person who takes the machine during a game somebody asked for has used it, kept for the game.
     asked_use = TheirUse()
 
+    async def wait_for_the_person() -> bool:
+        from core.runtime.a_word_in import the_work_here
+
+        work = the_work_here()
+        return await asked_use.finished(
+            window_server.seconds_since_someone_touched_it, until=game_ends_at,
+            given_up=(lambda: work.stopped) if work is not None else None,
+        )
+
     async def look() -> Any:
         current = await asyncio.to_thread(window_server.window_of, target_app)
         return None if current is None or (current.pid, current.number) != owner else await _the_pixels_of(current)
@@ -554,6 +563,11 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         # Her press waits while someone uses the machine, so it never lands in their work (screen_back, above).
         input_record["attempts"] += 1
         if still_hers is not None and not still_hers() and not (screen_back is not None and await screen_back()):
+            input_record["last_blocker"] = "The person was using the desktop."
+            return False
+        if (still_hers is None
+                and window_server.seconds_since_someone_touched_it() < max(READS_EVERY_S, asked_use.longest_pause_s)
+                and not await wait_for_the_person()):
             input_record["last_blocker"] = "The person was using the desktop."
             return False
         current = await asyncio.to_thread(window_server.window_of, target_app)
@@ -568,7 +582,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
             # for them to finish with it, as her own practice does, and brings the game forward once more.
             logger.info("could not bring the game window in %r forward (%s); she waits for whoever has the machine",
                         target_app, refusal.error)
-            if await asked_use.finished(window_server.seconds_since_someone_touched_it, until=game_ends_at):
+            if await wait_for_the_person():
                 refusal = await get_host_automation()._ensure_input_target(target_app, "click_at")
         if refusal is not None:
             input_record["last_blocker"] = "The observed window could not receive focused input."
