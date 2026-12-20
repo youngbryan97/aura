@@ -36,6 +36,25 @@ def test_transitions_expose_discrimination_and_invariance_without_a_label():
     assert features["action"] == "add"
 
 
+def test_exact_position_differences_reach_candidate_discovery():
+    from core.brain.ontology_discovery import Observation, candidate_predicates
+
+    origin = 10**400
+    small_change = transition_features({"position": origin}, {"position": origin + 1})
+    large_change = transition_features({"position": -origin}, {"position": origin})
+    assert small_change["delta:position"] == 1
+    assert large_change["delta:position"] == 2 * origin
+    mixed = transition_features({"position": float(2**54)}, {"position": 2**54 + 1})
+    assert mixed["delta:position"] == 1
+    assert SemanticCase("first", "trace", "moved", True, large_change).features == large_change
+
+    examples = [Observation({"position": origin + index}, bool(index)) for index in range(2)]
+    boundary = Predicate("position", ">=", origin + 1)
+    assert boundary in candidate_predicates(examples)
+    assert [boundary.holds(example.features) for example in examples] == [False, True]
+    assert boundary.describe() != Predicate("position", ">=", origin).describe()
+
+
 def test_source_disjoint_concept_is_measured_and_reused(tmp_path):
     engine = _engine(tmp_path)
     groups = _groups()

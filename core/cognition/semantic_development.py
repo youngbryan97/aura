@@ -19,6 +19,7 @@ from collections import (  # noqa: F401  (semantic_development_senses takes Coun
 )
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from fractions import Fraction
 from itertools import zip_longest
 from pathlib import Path
 from typing import Any
@@ -96,7 +97,16 @@ def transition_features(
         if key in before and key in after:
             features[f"invariant:{key}"] = old == new
         if type(old) in (int, float) and type(new) in (int, float):
-            features[f"delta:{key}"] = float(new) - float(old)
+            try:
+                if type(old) is type(new):
+                    difference = new - old
+                else:
+                    delta = Fraction(new) - Fraction(old)
+                    difference = delta.numerator if delta.denominator == 1 else float(delta)
+            except (OverflowError, ValueError):
+                continue
+            if type(difference) is int or math.isfinite(difference):
+                features[f"delta:{key}"] = difference
         if type(new) in (bool, str):
             features[f"value:{key}"] = new
     if action:
@@ -126,7 +136,7 @@ class SemanticCase:
                        type(value) not in (bool, int, float, str, type(None))
                        for key, value in self.features.items())):
             raise ValueError("semantic case needs identified, bounded observations")
-        if any(type(value) in (int, float) and not math.isfinite(value)
+        if any(type(value) is float and not math.isfinite(value)
                for value in self.features.values()):
             raise ValueError("semantic case has a nonfinite measurement")
 

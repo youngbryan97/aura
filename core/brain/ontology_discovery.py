@@ -76,6 +76,7 @@ MIN_HELDOUT_LIFT = 1.25
 #: fitted finely to the training split is the first thing the held-out check
 #: throws away.
 NUMERIC_QUANTILES = (0.25, 0.5, 0.75)
+_MAX_CONTIGUOUS_FLOAT_INTEGER = 2**53 - 1
 
 
 @dataclass(frozen=True)
@@ -101,22 +102,25 @@ class Predicate:
             return False
         actual = features[self.feature]
         try:
-            if self.op == ">=":
-                return float(actual) >= float(self.value)
-            if self.op == "<":
-                return float(actual) < float(self.value)
+            if self.op in (">=", "<"):
+                left = actual if isinstance(actual, (int, float)) else float(actual)
+                right = self.value if isinstance(self.value, (int, float)) else float(self.value)
+                return left >= right if self.op == ">=" else left < right
             if self.op == "==":
                 return actual == self.value
         # not a failure: two values that will not compare do not satisfy the condition,
         # and False is the refusing direction.
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return False
         return False
 
     def describe(self) -> str:
         if self.op == "==":
             return f"{self.feature} == {self.value!r}"
-        return f"{self.feature} {self.op} {self.value:g}"
+        value = self.value
+        if isinstance(value, int) and abs(value) > _MAX_CONTIGUOUS_FLOAT_INTEGER:
+            return f"{self.feature} {self.op} {value}"
+        return f"{self.feature} {self.op} {value:g}"
 
 
 @dataclass(frozen=True)
@@ -254,14 +258,14 @@ def candidate_predicates(observations: Sequence[Observation]) -> list[Predicate]
     constants, so a feature whose scale nobody anticipated still yields usable
     cut points, and a feature that never varies yields none.
     """
-    numeric: dict[str, list[float]] = {}
+    numeric: dict[str, list[int | float]] = {}
     categorical: dict[str, set[Any]] = {}
     for observation in observations:
         for key, value in observation.features.items():
             if isinstance(value, bool):
                 categorical.setdefault(key, set()).add(value)
-            elif isinstance(value, (int, float)):
-                numeric.setdefault(key, []).append(float(value))
+            elif isinstance(value, int) or (isinstance(value, float) and math.isfinite(value)):
+                numeric.setdefault(key, []).append(value)
             elif isinstance(value, str):
                 categorical.setdefault(key, set()).add(value)
 
@@ -270,9 +274,16 @@ def candidate_predicates(observations: Sequence[Observation]) -> list[Predicate]
         ordered = sorted(values)
         if ordered[0] == ordered[-1]:
             continue  # constant feature carries no information
-        seen: set[float] = set()
+        # An interpolated binary float can collapse adjacent integer readings.
+        # Keep an observed quantile boundary when the integer scale needs it.
+        exact_cuts = any(isinstance(value, int) and abs(value) > _MAX_CONTIGUOUS_FLOAT_INTEGER
+                         for value in ordered)
+        seen: set[int | float] = set()
         for q in NUMERIC_QUANTILES:
-            threshold = round(_quantile(ordered, q), 6)
+            if exact_cuts:
+                threshold = ordered[math.ceil(q * (len(ordered) - 1))]
+            else:
+                threshold = round(_quantile(ordered, q), 6)
             if threshold in seen or threshold <= ordered[0]:
                 continue
             seen.add(threshold)
@@ -423,7 +434,7 @@ class OntologyDiscovery:
         at_least_as_extreme = 0
         for _ in range(self.permutations):
             rng.shuffle(shuffled)
-            hits = sum(1 for fires, label in zip(firing, shuffled) if fires and label)
+            hits = sum(1 for fires, label in zip(firing, shuffled, strict=True) if fires and label)
             lift = (hits / support) / rate if rate > 0 else 0.0
             if lift >= observed:
                 at_least_as_extreme += 1
