@@ -10623,7 +10623,7 @@ needs her 27B free (her app down, or her app's own influence trials).
   taller"), opposites WordNet does not pair (happy and sad, quick and slow), and other answer-format sentences. Left
   of point 23: problems of other kinds, and putting ordering problems to this reader before
   `core/brain/executable_reasoning.py` hands them to her model.
-- [ ] F24 A goal of hers ends. Added 30 November, Bryan: "anything else she can do or clear should be cleared instead of
+- [x] F24 A goal of hers ends. Added 30 November, Bryan: "anything else she can do or clear should be cleared instead of
   hanging around or coming back. it's ok for her to be done with a goal. generally." Closed when, after a restart, what
   has ended is ended, what she holds is still there, and none of it has come back. As found that day, in her store and in
   the code, with no goal's words used here:
@@ -10711,6 +10711,12 @@ needs her 27B free (her app down, or her app's own influence trials).
     or dropped it and did no more was lost. Now dropping it makes a new state, and the end of a tick is held against
     what it read (`core/mind_tick.py`). Her idle loop, run in a test over a state held elsewhere, drops it once. Left: one
     start with her list clean.
+  - Closed 20 December 2026, live. That fix has run since her start at 02:40. Between 02:07 and 03:18 she was started
+    nine times. The 4,284 goals that had ended are all still ended, the six she held are all still there, and no goal was
+    made again. In the twenty minutes before the fix the ended initiative was dropped 44 times. With it, it was dropped
+    once, at 02:50:32, and not again in the three starts since. Of the 17 states of hers saved from 02:40 to 03:19, the
+    last to list it is from 02:45:46; her list had held it in every state sampled since 18 December
+    (`tests/test_a_goal_ends_and_does_not_come_back.py`).
 - [ ] F25 Her whole mind answers an open question, and her model comes last. Added 30 November. Bryan: "anything lookup
   related would use internet first if available. wikipedia corpus 2nd"; "lets extend memory to mean mind"; "figure out
   what part should consult where"; and, of proposing an answer to an open question, "maybe involve the imagination side
