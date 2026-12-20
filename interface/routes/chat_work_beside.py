@@ -19,7 +19,7 @@ import logging
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope, current_shared_past_scope
@@ -30,7 +30,10 @@ from core.utils.task_tracker import get_task_tracker
 
 logger = logging.getLogger("Aura.Chat")
 
-__all__ = ["HANDS_FULL", "UNDER_WAY", "carried_out", "end_if_asked", "under_way", "what_i_am_in_the_middle_of"]
+__all__ = [
+    "HANDS_FULL", "UNDER_WAY", "carried_out", "end_if_asked", "screen_is_occupied",
+    "under_way", "what_i_am_in_the_middle_of",
+]
 
 #: How a turn ends whose work goes on without it, and one that asked for work while her hands were full.
 UNDER_WAY, HANDS_FULL = "desktop_objective_under_way", "desktop_objective_hands_full"
@@ -63,9 +66,28 @@ class _Going:
 _NOW: list[_Going] = []
 
 
+def screen_is_occupied() -> bool:
+    """Across all sessions the same physical screen has only one active operator."""
+    return any(not one.task.done() for one in _NOW)
+
+
+def _in_this_conversation(going: _Going) -> bool:
+    here, there = current_shared_past_scope(), going.scope
+    return bool(
+        here and there and here.principal_surface == there.principal_surface == "owner"
+        and here.principal_id and here.principal_id == there.principal_id
+        and here.session_id == there.session_id
+    )
+
+
+def _work_in_this_conversation() -> _Going | None:
+    return next((one for one in _NOW if one.beside and not one.task.done() and _in_this_conversation(one)), None)
+
+
 def under_way() -> Work | None:
-    """The work that is going on beside the conversation, where any is."""
-    return next((one.work for one in _NOW if one.beside and not one.task.done()), None)
+    """Read ongoing screen work within the conversation that requested it."""
+    going = _work_in_this_conversation()
+    return going.work if going is not None else None
 
 
 def _title(asked: str) -> str:
@@ -139,7 +161,7 @@ async def _tells_what_it_came_to(going: _Going, what_it_came_to: Callable[[Any],
             if came_to is not None:
                 await came_to(executed)
             words = str(executed.get("response") or "").strip() or await _told_of(going, executed)
-            kept = await _said(words) if words else False
+            kept = await _said(words, going.scope) if words else False
         except _RECOVERABLE as exc:
             record_degradation("chat.work_beside", exc, severity="warning", action="what the work came to is in Work, and was not told")
             going.work.trouble(f"What this came to was not told in the conversation: {type(exc).__name__}")
@@ -209,8 +231,8 @@ async def end_if_asked(said: str) -> str:
     """Where ``said`` asks her to stop what she is in the middle of, it is stopped. Its title, or ""."""
     from core.language.what_she_is_asked_to_do import asks_to_end
 
-    going = next((one for one in _NOW if one.beside and not one.task.done()), None)
-    if going is None or not await asyncio.to_thread(asks_to_end, said, going.asked):
+    going = _work_in_this_conversation()
+    if going is None or not await asyncio.to_thread(asks_to_end, said, going.asked) or going.task.done():
         return ""
     await _ended(going)
     return going.work.title
@@ -228,29 +250,41 @@ async def _ended(going: _Going, *, at_once: bool = False) -> None:
         logger.warning("Work %s was told to stop and has not ended yet.", going.work.id)
 
 
-async def _said(words: str) -> bool:
-    """Say ``words`` in the conversation, once nobody is being answered, and keep them in it."""
-    from contextlib import nullcontext
-
+async def _said(words: str, scope: SharedPastScope | None) -> bool:
+    """Retain a completion under its asking exchange in the active owner conversation."""
     from core.conversation.said_unasked import new_remark_id, prepare_desk_remark, she_said_unasked
     from core.conversation.sitting import bind_desk_conversation, current_desk_conversation
     from core.runtime.foreground_guard import foreground_activity_reason
     from core.runtime.service_access import resolve_orchestrator
     from interface.routes.chat_desktop_repair import _apply_aura_voice_shaping
 
+    if scope is None or scope.desktop_host is None or not scope.principal_id or not scope.exchange_id:
+        return False
     began = time.monotonic()
-    while foreground_activity_reason(include_quiet=False) and time.monotonic() - began < WAITS_FOR_THE_FLOOR_S:  # noqa: ASYNC110 - the guard is a reading, with no event to wait on
+    while foreground_activity_reason(include_quiet=False):  # noqa: ASYNC110 - the guard exposes a reading
+        if time.monotonic() - began >= WAITS_FOR_THE_FLOOR_S:
+            return False
         await asyncio.sleep(0.5)
+    conversation = current_desk_conversation()
+    if (conversation is None or conversation.session_id != scope.session_id
+            or conversation.principal != scope.principal_id):
+        return False
     words = prepare_desk_remark(_apply_aura_voice_shaping(words))
     if not words:
         return False
-    conversation, remark_id = current_desk_conversation(), new_remark_id()
-    with bind_desk_conversation(conversation) if conversation is not None else nullcontext():
+    anchor = replace(conversation, exchange_id=scope.exchange_id, work_subject_id="", user_message="")
+    remark_id = new_remark_id()
+    with bind_desk_conversation(anchor):
         kept = await she_said_unasked(words, origin="desktop_ui", remark_id=remark_id)
+    if not kept:
+        return False
+    active = current_desk_conversation()
+    if (active is None or active.session_id != scope.session_id or active.principal != scope.principal_id
+            or foreground_activity_reason(include_quiet=False)):
+        return True  # The exact conversation will pick up its saved completion through history.
     orchestrator = resolve_orchestrator()
     publish = getattr(orchestrator, "_publish_telemetry", None) if orchestrator else None
     if publish is not None:
-        publish({"type": "aura_message", "message": words,
-                 "metadata": {"transcript_remark_id": remark_id,
-                              **({"transcript_exchange_id": conversation.exchange_id} if conversation is not None else {})}})
-    return kept or publish is not None
+        publish({"type": "aura_message", "message": words, "conversation_id": scope.session_id,
+                 "metadata": {"transcript_remark_id": remark_id, "transcript_exchange_id": scope.exchange_id}})
+    return True

@@ -6,9 +6,13 @@ touches a screen or a model: the work is a coroutine that waits to be told it is
 from __future__ import annotations
 
 import asyncio
+import time
+from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
+from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
 from core.language.what_she_is_asked_to_do import asks_to_end
 from core.runtime import work_somebody_asked_for
 from core.runtime.a_word_in import a_word_in, the_work_here
@@ -16,6 +20,8 @@ from interface.routes import chat_work_beside as beside
 from interface.routes.chat_delivery import FOREGROUND_PREEMPT_REASON
 
 ASKED = "Play a game of chess against Stockfish in En Croissant, as White."
+SAY_COMPLETION = beside._said
+OWNER_SCOPE = SharedPastScope("screen-conversation", "owner:one", "owner", exchange_id="first-exchange")
 
 
 @pytest.fixture(autouse=True)
@@ -26,14 +32,15 @@ def told(monkeypatch):
     async def her_words(asked, record, *, or_else):
         return f"mine: {record}"
 
-    async def say(words):
+    async def say(words, scope):
         said.append(words)
         return True
 
     monkeypatch.setattr(beside, "_her_words", her_words)
     monkeypatch.setattr(beside, "_said", say)
     beside._NOW.clear()
-    yield said
+    with bind_shared_past_scope(OWNER_SCOPE):
+        yield said
     beside._NOW.clear()
 
 
@@ -172,6 +179,87 @@ async def test_another_request_for_the_screen_does_not_take_her_off_it(told, mon
     assert beside.under_way() is not None
     ends.set()
     await _until(lambda: told)
+
+
+@pytest.mark.parametrize("other", [
+    SharedPastScope("another-conversation", OWNER_SCOPE.principal_id, "owner"),
+    SharedPastScope(OWNER_SCOPE.session_id, "owner:two", "owner"),
+    SharedPastScope(OWNER_SCOPE.session_id, OWNER_SCOPE.principal_id, "paired"),
+])
+async def test_other_conversations_cannot_read_or_stop_screen_work(other, told, monkeypatch):
+    from interface.routes import chat_carrying_out
+    from interface.routes.chat_desktop_objective_gates import _lifted_run_desktop_objective_tracked
+
+    ends, read = asyncio.Event(), []
+
+    async def game():
+        the_work_here().says("an owner-only observation")
+        await ends.wait()
+        return "It was a draw."
+
+    monkeypatch.setattr(chat_carrying_out, "read_from_her_record", lambda said, found: read.append(found))
+    await beside.carried_out(ASKED, game, _as_it_is, waits_s=0.05)
+    try:
+        with bind_shared_past_scope(other):
+            assert beside.screen_is_occupied()
+            assert beside.what_i_am_in_the_middle_of() == ""
+            assert await beside.end_if_asked("Stop playing") == ""
+            state = {}
+            answer = await _lifted_run_desktop_objective_tracked(
+                "Open Notes", cognitive_reply="", _desktop_exec_state=state, conversation_only_surface=False,
+                pending_exchange_id=None,
+            )
+            assert answer["status"] == beside.HANDS_FULL
+            assert answer["result"] == {"ok": False, "status": beside.HANDS_FULL}
+            assert read == [{"begun": False, "why": "the screen is already in use"}]
+        assert beside.under_way() is not None
+        assert "an owner-only observation" in beside.what_i_am_in_the_middle_of()
+    finally:
+        ends.set()
+        await _until(lambda: told)
+
+
+@pytest.mark.parametrize("case", ["same", "different-session", "different-principal", "write-failed", "changed-in-write"])
+async def test_detached_completion_stays_with_its_asking_exchange(case, monkeypatch):
+    from core.conversation import said_unasked, sitting
+    from core.runtime import foreground_guard, service_access
+
+    session_id = "127.0.0.1:1234abcd:5678efab"
+    scope = SharedPastScope(session_id, "owner:one", "owner", desktop_continuity=True, exchange_id="asking-exchange")
+    desk = sitting.DeskConversation(session_id, scope.principal_id, "newer-exchange", time.time())
+    foreign = replace(desk, session_id="other-session") if case != "different-principal" else replace(
+        desk, principal="owner:two",
+    )
+    active = foreign if case in {"different-session", "different-principal"} else desk
+    prompts, published = [], []
+
+    async def write(words, *, origin, remark_id):
+        nonlocal active
+        prompts.append(sitting.desk_context().conversation)
+        if case == "changed-in-write":
+            active = foreign
+        return case != "write-failed"
+
+    monkeypatch.setattr(sitting, "current_desk_conversation", lambda: active)
+    monkeypatch.setattr(said_unasked, "she_said_unasked", write)
+    monkeypatch.setattr(foreground_guard, "foreground_activity_reason", lambda **_: "")
+    monkeypatch.setattr(service_access, "resolve_orchestrator", lambda: SimpleNamespace(
+        _publish_telemetry=published.append,
+    ))
+
+    kept = await SAY_COMPLETION("It was a draw.", scope)
+
+    if case in {"different-session", "different-principal"}:
+        assert not kept and not prompts and not published
+        return
+    assert len(prompts) == 1
+    assert prompts[0].exchange_id == scope.exchange_id and prompts[0].session_id == scope.session_id
+    assert kept is (case != "write-failed")
+    if case == "same":
+        assert published[0]["metadata"]["transcript_exchange_id"] == scope.exchange_id
+        assert published[0]["conversation_id"] == scope.session_id
+    else:
+        assert published == []
 
 
 async def test_work_that_fails_after_the_turn_is_told_of(told):
