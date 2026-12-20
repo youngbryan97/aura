@@ -163,6 +163,7 @@ def test_verified_task_result_uses_checks_even_when_the_summary_mentions_failed_
     assert not counts(replace(checked, steps_completed=True))
     assert not counts(replace(checked, steps_completed=0))
     assert not counts(replace(checked, deferred_reason="receipt is pending"))
+    assert not counts(replace(checked, manual_reconciliation_required=True))
     assert not counts(replace(checked, completion_status=SkillStatus.PARTIAL_SUCCESS))
 
 
@@ -484,7 +485,14 @@ async def test_task_commitment_verifier_does_not_recreate_interrupted_task_from_
 
 
 @pytest.mark.asyncio
-async def test_task_commitment_verifier_does_not_duplicate_running_task_on_continue(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("status", "outcome", "reported"), [
+    ("running_async", DispatchOutcome.STARTED, "already working on"),
+    ("starting", DispatchOutcome.STARTED, "the run is preparing"),
+    ("waiting_for_approval", DispatchOutcome.DENIED, "paused pending approval"),
+])
+async def test_task_commitment_verifier_does_not_duplicate_running_task_on_continue(
+    monkeypatch, tmp_path, status, outcome, reported,
+):
     tracker = _GoalTracker()
     task_engine = _FastTaskEngine()
 
@@ -511,18 +519,66 @@ async def test_task_commitment_verifier_does_not_duplicate_running_task_on_conti
         {
             "task_id": "task-live",
             "objective": "Patch the task follow-up lane",
-            "status": "running_async",
-            "summary": "Background verification is still running.",
+            "status": status,
             "started_at": 10.0,
         },
     )
 
     acceptance = await verifier.verify_and_dispatch("keep going", state=None)
 
-    assert acceptance.outcome == DispatchOutcome.STARTED
+    assert acceptance.outcome == outcome
     assert acceptance.task_id == "task-live"
-    assert "already working on" in acceptance.summary.lower()
+    assert reported in acceptance.summary.lower()
     assert task_engine.goals == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("force_async", [False, True])
+async def test_unconfirmed_effect_is_preserved_after_reopening_task_ledger(monkeypatch, tmp_path, force_async):
+    path = tmp_path / "task_commitment_state.json"
+    executions = []
+    settlements = []
+    tracker = _GoalTracker()
+    goal_paused = asyncio.Event()
+
+    async def execute(goal, context):
+        executions.append(context)
+        return TaskResult(
+            "retained-plan", goal, False, "The previous write needs reconciliation.", "trace",
+            0, 1, manual_reconciliation_required=True,
+        )
+
+    async def track_pause(**lifecycle):
+        await _GoalTracker.update_task_lifecycle(tracker, **lifecycle)
+        goal_paused.set()
+
+    monkeypatch.setattr(tracker, "update_task_lifecycle", track_pause)
+    monkeypatch.setattr(TaskCommitmentVerifier, "_get_task_engine", lambda _: SimpleNamespace(execute=execute))
+    monkeypatch.setattr(TaskCommitmentVerifier, "_get_goal_engine", lambda _: tracker)
+    monkeypatch.setattr(TaskCommitmentVerifier, "_assess_capability", lambda *_: CapabilityAssessment(can_fulfil=True))
+    monkeypatch.setattr(TaskCommitmentVerifier, "_register_commitment", lambda *_: "active-commitment")
+    monkeypatch.setattr(TaskCommitmentVerifier, "_settle_commitment", lambda *args: settlements.append(args))
+    verifier = TaskCommitmentVerifier(kernel=None, persist_path=path)
+
+    initial = await verifier.verify_and_dispatch("Update the inventory", state=None, force_async=force_async)
+    await asyncio.wait_for(goal_paused.wait(), timeout=5)
+
+    assert initial.outcome is DispatchOutcome.DENIED
+    assert tracker.updates[-1]["status"] == "paused"
+    assert tracker.updates[-1]["error"] == "reconciliation_required"
+    reopened = TaskCommitmentVerifier(kernel=None, persist_path=path)
+    status = reopened.get_task_status(initial.task_id)
+    assert status["status"] == "interrupted"
+    assert status["manual_reconciliation_required"] is True
+    assert status["plan_id"] == "retained-plan"
+    assert status["trace_id"] == "trace"
+    followup = await reopened.verify_and_dispatch("Keep going", state=None)
+
+    assert followup.outcome is DispatchOutcome.DENIED
+    assert followup.task_id == initial.task_id
+    assert "effect remains unconfirmed" in followup.summary
+    assert len(executions) == 1
+    assert settlements == []
 
 
 @pytest.mark.parametrize(("said", "approved"), [

@@ -644,6 +644,13 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                 )
             outcome = DispatchOutcome.COMPLETED if succeeded else DispatchOutcome.FAILED
             tracking_updates, evidence = self._extract_result_tracking_fields(result)
+            if getattr(result, "manual_reconciliation_required", None) is True:
+                await self._record_unsettled_effect(task_id, summary, tracking_updates, evidence)
+                return TaskAcceptance(
+                    outcome=DispatchOutcome.DENIED, task_id=task_id, objective=objective,
+                    requested_objective=requested_objective, summary=summary, result_data=result,
+                    elapsed_ms=(time.monotonic() - t0) * 1000,
+                )
             if deferred:
                 outcome = DispatchOutcome.DEFERRED
             await self._update_task_entry_async(
@@ -838,7 +845,9 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                 summary = str(getattr(early, "summary", "") or deferral or (
                     "The background task completed." if succeeded else "The background task did not complete."
                 ))
-                if deferral:
+                if getattr(early, "manual_reconciliation_required", None) is True:
+                    outcome = DispatchOutcome.DENIED
+                elif deferral:
                     outcome = DispatchOutcome.DEFERRED
                     logger.info(
                         "TaskCommitmentVerifier: task %s never started (%s); "
@@ -1069,7 +1078,19 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                 and getattr(result, "succeeded", None) is True
                 and type(total) is int and type(completed) is int and total > 0 and completed == total
                 and isinstance(evidence, (tuple, list)) and any(isinstance(item, str) and item.strip() for item in evidence)
-                and not getattr(result, "deferred_reason", None))
+                and not getattr(result, "deferred_reason", None)
+                and getattr(result, "manual_reconciliation_required", None) is not True)
+
+    async def _record_unsettled_effect(
+        self, task_id: str, summary: str, tracking_updates: dict[str, Any], evidence: list[str],
+    ) -> None:
+        await self._update_task_entry_async(
+            task_id, status="interrupted", summary=summary, error="reconciliation_required",
+            manual_reconciliation_required=True, **tracking_updates,
+        )
+        await self._update_goal_dispatch(
+            task_id=task_id, status="paused", summary=summary, error="reconciliation_required", evidence=evidence,
+        )
 
     async def _track_goal_dispatch(
         self,
@@ -1161,6 +1182,9 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
             summary = getattr(result, "summary", str(result))
             deferred = "" if succeeded else self._deferral_reason(result)
             tracking_updates, evidence = self._extract_result_tracking_fields(result)
+            if getattr(result, "manual_reconciliation_required", None) is True:
+                await self._record_unsettled_effect(task_id, summary, tracking_updates, evidence)
+                return
             if deferred:
                 # Waiting, not broken. Recorded as its own state so a person
                 # asking is told the truth, and kept out of the failure count
@@ -1335,6 +1359,8 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                     "steps_total": int(item.get("steps_total", 0) or 0),
                     "updated_at": time.time(),
                 }
+            if item.get("manual_reconciliation_required") is True:
+                entry.update(status="interrupted", manual_reconciliation_required=True)
             if not self._is_evaluation_task(entry):
                 entries.append(entry)
         return entries
@@ -1351,7 +1377,9 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                 task_id = entry["task_id"]
                 ledger = records.get(task_id, {})
                 records[task_id] = {**ledger, **entry}
-                if ledger.get("status") == "interrupted" and entry.get("status") == "deferred":
+                if records[task_id].get("manual_reconciliation_required") is True:
+                    records[task_id].update(status="interrupted", summary=ledger.get("summary") or entry["summary"])
+                elif ledger.get("status") == "interrupted" and entry.get("status") == "deferred":
                     records[task_id].update(status="interrupted", summary=ledger["summary"])
         return records
 
@@ -1367,6 +1395,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
         records = [
             entry for entry in self._scoped_task_entries().values()
             if entry.get("status") in _RUNNING_TASK_STATUSES | {"completed", "starting", "waiting_for_approval"}
+            or entry.get("manual_reconciliation_required") is True
             or (entry.get("status") in {"interrupted", "deferred"}
                 and (entry.get("resume_plan_id") or entry.get("plan_id")))
         ]
@@ -1387,12 +1416,26 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
         summary = str(entry.get("summary", "") or entry.get("error", "") or "").strip()
         elapsed = (time.monotonic() - t0) * 1000
 
+        if entry.get("manual_reconciliation_required") is True:
+            return TaskAcceptance(
+                outcome=DispatchOutcome.DENIED, task_id=task_id, commitment_id=commitment_id,
+                objective=objective, requested_objective=objective,
+                summary=self._render_entry_status_reply(entry, ""), elapsed_ms=elapsed,
+            )
+
         if status in _RUNNING_TASK_STATUSES | {"starting", "waiting_for_approval"}:
-            msg = f"I'm already working on {objective}." if objective else "I'm already working on that."
-            if summary:
+            outcome = DispatchOutcome.STARTED
+            if status == "waiting_for_approval":
+                outcome = DispatchOutcome.DENIED
+                msg = self._render_entry_status_reply(entry, "")
+            elif status == "starting":
+                msg = f"The run is preparing: {objective}." if objective else "The run is preparing."
+            else:
+                msg = f"I'm already working on {objective}." if objective else "I'm already working on that."
+            if summary and status != "waiting_for_approval":
                 msg += f" Latest state: {summary}"
             return TaskAcceptance(
-                outcome=DispatchOutcome.STARTED,
+                outcome=outcome,
                 task_id=task_id,
                 commitment_id=commitment_id,
                 objective=objective,
@@ -1427,6 +1470,9 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
         steps_completed = int(entry.get("steps_completed", 0) or 0)
         if steps_total > 0:
             progress = f" ({steps_completed}/{steps_total} steps)"
+
+        if entry.get("manual_reconciliation_required") is True:
+            return f"The effect remains unconfirmed{progress}: {task_objective}. {summary}".strip()
 
         if status in _RUNNING_TASK_STATUSES:
             base = f"No. It's still running{progress}: {task_objective}."

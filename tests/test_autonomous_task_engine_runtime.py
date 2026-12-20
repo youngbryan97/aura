@@ -1080,6 +1080,10 @@ async def test_registered_operation_recovery_uses_its_sealed_invocation_scope(mo
     assert recovered.steps[0].status is (
         StepStatus.PENDING if resumable else StepStatus.RECONCILIATION_REQUIRED
     )
+    engine._active_plans = {recovered.plan_id: recovered}
+    saved, = engine.get_active_plans()
+    assert saved["resumable"] is resumable
+    assert saved["manual_reconciliation_required"] is (not resumable)
 
 
 @pytest.mark.asyncio

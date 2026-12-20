@@ -318,6 +318,10 @@ class TaskPlan:
         return bool(self.steps) and len(self.succeeded_steps) == len(self.steps)
 
     @property
+    def requires_reconciliation(self) -> bool:
+        return any(step.status == StepStatus.RECONCILIATION_REQUIRED for step in self.steps)
+
+    @property
     def any_failed(self) -> bool:
         return any(s.status == StepStatus.FAILED for s in self.steps)
 
@@ -1034,7 +1038,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 steps_completed=len(plan.succeeded_steps), steps_total=len(plan.steps),
                 deferred_reason="plan_already_active",
             )
-        if plan is not None and any(step.status == StepStatus.RECONCILIATION_REQUIRED for step in plan.steps):
+        if plan is not None and plan.requires_reconciliation:
             return self._reconciliation_result(plan, trace_id)
 
         if plan is None:
@@ -1224,7 +1228,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             await asyncio.to_thread(self._update_state_goals, plan)
             raise
 
-        if any(step.status == StepStatus.RECONCILIATION_REQUIRED for step in plan.steps):
+        if plan.requires_reconciliation:
             await asyncio.to_thread(self._update_state_goals, plan)
             return self._reconciliation_result(plan, trace_id)
         if plan.status == "deferred":
@@ -1354,8 +1358,10 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         snapshot = list(
             self._active_plans.values()
         )  # Issue ATE-006: Snapshot to avoid mutation race
-        return [
-            {
+        plans = []
+        for p in snapshot:
+            requires_reconciliation = p.requires_reconciliation
+            plans.append({
                 "plan_id": p.plan_id,
                 "goal": p.goal,
                 "steps": [s.to_dict() for s in p.steps],
@@ -1367,10 +1373,10 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 "trace_id": p.trace_id,
                 "steps_completed": len(p.succeeded_steps),
                 "steps_total": len(p.steps),
-                "resumable": p.status in {"interrupted", "deferred"},
-            }
-            for p in snapshot
-        ]
+                "resumable": p.status in {"interrupted", "deferred"} and not requires_reconciliation,
+                "manual_reconciliation_required": requires_reconciliation,
+            })
+        return plans
 
     # ── Decomposition ─────────────────────────────────────────────────────────
 
