@@ -169,6 +169,12 @@ practical question received commentary without the requested question.
 The follow-up needed no attribution repair and took 39.181 seconds.
 [Signed follow-up](evidence/F25_SIGNED_SPEAKER_CONTINUITY_2026-12-20.json)
 
+The first turn's delivery record showed that the draft included a proposed
+question. The shared-history check read the words inside the quotation as a
+claim about an earlier conversation and removed the question. The check now
+requires the reporting frame to be outside the quotation. It still tests
+earlier speech explicitly attributed to the person. [Delivery regression](../tests/test_a_flagged_sentence_is_dropped_not_the_answer.py)
+
 Voice acknowledgements now expire with the observed pause that admitted them.
 A resumed speaker, ended utterance or changed floor invalidates pending audio.
 The runtime publishes a backchannel event after transport accepts the audio.

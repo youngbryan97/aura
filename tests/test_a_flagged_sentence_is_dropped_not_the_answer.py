@@ -110,6 +110,21 @@ def test_multiline_attribution_is_removed_using_words_as_written():
     assert trace["text_mutations"][-1]["authorship_effect"] == "preserved"
 
 
+def test_a_proposed_question_cannot_be_judged_as_speech_the_user_already_said():
+    question = "I was uneasy when they changed my work assignment. What's one practical question I could ask?"
+    suggested = (
+        'To clarify the change, you could ask: "Could you explain how the revised assignments fit the project? '
+        'Is there a technical or scheduling reason?"'
+    )
+    historical = 'You said "The entire shipping committee already approved the international warehouse transfer."'
+    draft = f"{suggested} {historical}"
+    assert response_reliability.shared_history_violations(suggested, question) == []
+    assert response_reliability.shared_history_violations(draft, question) == [historical]
+    assert chat_reply_shaping._enforce_or_bind_terminal_output_contract(
+        {}, user_message=question, reply_text=draft,
+    ) == suggested
+
+
 def test_excision_reads_the_same_turn_bound_grounding():
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
 

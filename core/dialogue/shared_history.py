@@ -472,10 +472,16 @@ def fabricated_shared_history(
         # to the delivery boundary. Collapsing a paragraph break here used
         # to leave a false quotation in the published reply.
         sentence = " ".join(original.split())
+        # An utterance inside proposed dialogue cannot report what the user
+        # said. Keep the frame outside it so "You said '...'" still checks
+        # the quote as the object of that attribution.
+        reporting = sentence
+        for first, last in reversed(quotation_spans(sentence, include_unclosed=True)):
+            reporting = reporting[:first] + " " * (last - first) + reporting[last:]
         attribution = next(
             (
                 match
-                for match in (pattern.search(sentence) for pattern in _RELATIONAL_PAST_RES)
+                for match in (pattern.search(reporting) for pattern in _RELATIONAL_PAST_RES)
                 if match is not None
             ),
             None,
