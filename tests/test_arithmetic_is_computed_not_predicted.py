@@ -44,6 +44,9 @@ TRUE_PRODUCT = 50847899
         ("what's 15% of 240?", 36),
         ("what is 12 * 12?", 144),
         ("Calculate `53 * 296`.", 15688),
+        ("What is the result of `53 * 296`?", 15688),
+        ("What is the sum of 53 + 296?", 349),
+        ("Please calculate exactly 53 * 296.", 15688),
         ("Just curious, what is 53 * 296?", 15688),
         ("I need you to calculate 53 * 296.", 15688),
     ],
@@ -81,6 +84,8 @@ def test_ordinary_text_is_not_mistaken_for_a_sum(text):
     "What would you say if you were to calculate 53 * 296?",
     "Why did you say that you would compute 53 * 296?",
     "Don't calculate 53 * 296.",
+    "What is the syntax of `53 * 296`?",
+    "What is the role of `53 * 296`?",
 ])
 def test_a_mentioned_calculation_does_not_require_a_numeric_answer(question):
     assert requested_arithmetic_result(question) is None

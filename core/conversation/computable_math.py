@@ -210,10 +210,11 @@ def _arithmetic(match: re.Match[str]) -> int | float | None:
 #: "the 2015 - 2020 period" is -5, "call me at 555-1234" is -679, and "she
 #: scored 9/10" is 0.9. A form that answers those is worse than one that
 #: answers nothing, so the text has to ASK.
+_NUMERIC_RESULT_NOUN = r"(?:result|value|sum|product|total|difference|quotient)"
 _ASKS_TO_COMPUTE_RE = re.compile(
-    r"\b(?:what(?:'s|\s+is|\s+are|\s+does)|how\s+much(?:\s+is)?|"
-    r"calculate|compute|work\s+out|evaluate|solve|equals?|"
-    r"(?:the\s+)?(?:sum|product|total|difference|quotient)\s+of)\b",
+    rf"\b(?:what(?:'s|\s+is|\s+are)|how\s+much(?:\s+is)?)(?:\s+(?:the\s+)?{_NUMERIC_RESULT_NOUN}\s+of)?\b"
+    rf"|\b(?:what\s+does|calculate|compute|work\s+out|evaluate|solve|equals?|"
+    rf"(?:the\s+)?{_NUMERIC_RESULT_NOUN}\s+of)\b",
     re.IGNORECASE,
 )
 
@@ -315,8 +316,21 @@ class _ArithmeticPattern:
             if any(first <= asked.start() < last for first, last in quotation_spans(body, include_unclosed=True)):
                 return None
             document = parse(body)
-            if document is None or not any(
-                asked.start() <= document[index].idx < asked.end() for index in requested_predicates(document)
+            if document is None:
+                return None
+            predicates = tuple(
+                document[index] for index in requested_predicates(document)
+                if asked.start() <= document[index].idx < asked.end()
+            )
+            if not predicates:
+                return None
+            # In a copular question, an intervening subject like "the syntax
+            # of" names what the question is about. The term it describes is
+            # not the requested answer. Numeric result nouns belong to the
+            # question marker and have already been consumed.
+            if any(predicate.lemma_ == "be" for predicate in predicates) and any(
+                word.pos_ in {"NOUN", "PROPN"} and asked.end() <= word.idx < found.start()
+                for word in document
             ):
                 return None
         if operation_outside(body, *found.span()) is not None:
