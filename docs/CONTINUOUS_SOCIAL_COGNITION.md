@@ -179,6 +179,12 @@ no shared-history deletion, and replayed only in its original conversation.
 It took 36.841 seconds. Certification was ready once the foreground
 dependencies finished warming. [Signed question delivery](evidence/F25_SIGNED_PROPOSED_QUESTION_DELIVERY_2026-12-20.json)
 
+Signed build `a00f52d9f` delivered the suggested question and an optional
+alternative. In the next turn Aura attributed the statement and costume to
+the person and reproduced the sentence from their message. Both replies
+survived durable readback in that conversation. The follow-up took 26.227
+seconds. [Signed rehearsal](evidence/F25_SIGNED_REHEARSAL_ATTRIBUTION_2026-12-20.json)
+
 Voice acknowledgements now expire with the observed pause that admitted them.
 A resumed speaker, ended utterance or changed floor invalidates pending audio.
 The runtime publishes a backchannel event after transport accepts the audio.

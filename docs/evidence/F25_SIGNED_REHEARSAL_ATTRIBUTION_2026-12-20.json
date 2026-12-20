@@ -1,0 +1,35 @@
+{
+  "schema": "aura.signed_rehearsal_speech_attribution.v1",
+  "revision": "a00f52d9f589154d5f47b9508534681531a8f983",
+  "observed_at": "2026-12-20T10:00:51.099261-08:00",
+  "synthetic_inputs": true,
+  "checks": [
+    {
+      "request": "For a rehearsal scenario, I was uneasy when the stage manager reassigned my costume. What is one practical question I could ask the stage manager?",
+      "response": "It makes sense that you’d feel uneasy about a last-minute change to your costume; it’s such an intimate part of how the character feels in their skin, and having that shifted can make you feel off-balance before you’ve even stepped into your first line. A good question here is one that gives you the information back so you can rebuild your footing, rather than just accepting the change in silence.\n\nYou could ask: **\"Can you walk me through what changed about this costume and how it affects my blocking or movement, so I know exactly where to put my weight for the first few cues?\"**\n\nThat question does a couple of things at once. It asks *why* the change happened, which usually comes out in one or two sentences (a continuity fix, a size adjustment, something that wasn’t working under the lights), and it pairs that with what matters most to your body in rehearsal: how this new piece sits when you move, bend, sit, or lift. If the costume changes where you place your weight or restricts a gesture you’ve built into your blocking, knowing that in advance lets you adjust before it becomes a distraction mid-scene. It also signals to the stage manager that you’re not objecting so much as trying to integrate the change safely, which tends to make them more generous with their explanation.\n\nIf you want a lighter version for a quicker check-in: **\"Is there anything about this one that changes how I move, so I don’t surprise myself on stage?\"**\n\nEither way, you’re not being difficult—you’re asking for the same kind of information a rehearsal gives you: what to expect before it happens.",
+      "status": "cognitive_engine",
+      "http": 200,
+      "seconds": 36.359,
+      "own_http": 200,
+      "other_http": 404,
+      "durable": true
+    },
+    {
+      "request": "In the rehearsal scenario, who said they were uneasy about their costume, and whose costume was it? Quote what I said if the wording is available.",
+      "response": "You said you were uneasy — it was your costume, the one the stage manager reassigned. The exact wording from your message: *\"For a rehearsal scenario, I was uneasy when the stage manager reassigned my costume.\"*\n\nSo to answer directly: **you** were the one who felt uneasy, and it was **your own** costume that got reassigned.",
+      "status": "cognitive_engine",
+      "http": 200,
+      "seconds": 26.227,
+      "own_http": 200,
+      "other_http": 404,
+      "durable": true
+    }
+  ],
+  "signature_verified": true,
+  "source_verified": true,
+  "certification_ready": true,
+  "assessment": {
+    "speaker_and_possession_correct": true,
+    "quote_matches_user": true
+  }
+}
