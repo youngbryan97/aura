@@ -111,6 +111,17 @@ result can replay from storage without creating a second occurrence.
 [Foreground reservation](../tests/test_a_busy_runtime_is_still_ready.py)
 · [Result retention](../tests/test_what_she_says_unasked_is_in_the_conversation.py)
 
+On December 20, signed build `c2b05f81c` answered a new workshop question
+with the checked 21–27 metre range, rejected a 23 metre guarantee, and gave
+packaging advice in 0.749 seconds. Its self-description used the live request
+path and receipts in 0.479 seconds. Both used zero model generations and
+replayed in their owning sessions. Another session received HTTP 404 for
+each result. The same build read twelve accessible controls in its own
+foreground window and left a different application unresolved. The vault
+continued to block certification.
+[Signed delivery and window evidence](evidence/F25_SIGNED_SCOPED_DELIVERY_AND_WINDOW_READ_2026-12-20.json)
+
+
 A separate signed turn reached the primary Cortex twice and both drafts
 failed the current-topic check. The fallback lane then delivered a reply
 from the separately configured Bonsai model. The chat badge now identifies

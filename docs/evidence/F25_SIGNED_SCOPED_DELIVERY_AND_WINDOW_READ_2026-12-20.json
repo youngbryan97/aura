@@ -1,0 +1,64 @@
+{
+  "schema": "aura.signed_runtime_probe.v1",
+  "revision": "c2b05f81c9df3057abcee2ac78dc78688ed8da26",
+  "timestamp": "2026-12-20T02:12:16.335281-08:00",
+  "launch_verified": true,
+  "source_verified": true,
+  "certification_ready": false,
+  "integrity_blockers": [
+    "integrity:Encrypted memory vault is unavailable."
+  ],
+  "checks": [
+    {
+      "message": "In the workshop I have five rolls of ribbon, each between 7 and 9 metres long. If I use two of them, can I be sure at least 23 metres will remain? How should I package the remaining rolls for the next shift?",
+      "http_status": 200,
+      "same_session_http": 200,
+      "other_session_http": 404,
+      "delivery_state": "completed",
+      "status": "checked_composite_calculation",
+      "response": "With 3 of the original 5 left, the total would be 21 to 27 metres. The total isn't guaranteed to be at least 23 metres. If each item measures 7 metres, any choice leaves 21 metres.\n\nPack the 3 remaining rolls so each can be taken out separately. Label each with its measured amount in metres. Choose packaging to fit the actual rolls.\n\nThis assumes the remaining items stay available within their stated ranges.",
+      "seconds": 0.749,
+      "contract": {
+        "model_generation_used": false,
+        "semantic_completion_satisfied": true
+      },
+      "returned_same_text": true
+    },
+    {
+      "message": "When you understand a request, what does your code do before you answer?",
+      "http_status": 200,
+      "same_session_http": 200,
+      "other_session_http": 404,
+      "delivery_state": "completed",
+      "status": "operational_identity_observed",
+      "response": "I start with your message and the conversation it belongs to. For a registered action, I look for the action and inputs your words actually specify, then check them against the action's schema, available evidence, and permissions. A missing input or competing readings can leave the request open for clarification. When I run an action, its execution record is what lets me say it happened.\n\nI can answer some requests directly from my own records or a checked calculation. On a broader conversation turn, I can bring in relevant history and other available evidence before forming a reply. Language generation can put that evidence into words. A generated sentence saying I ran a command does not run it, and I can check actual execution against the receipts for that turn.",
+      "seconds": 0.479,
+      "contract": {
+        "model_generation_used": false,
+        "semantic_completion_satisfied": true
+      },
+      "returned_same_text": true
+    }
+  ],
+  "scope": "Read-only owner-ingress checks in isolated chat sessions on the signed Aura application.",
+  "window_checks": [
+    {
+      "http": 200,
+      "seconds": 1.434,
+      "status": "window_grounding_open",
+      "response": "The requested application is outside the foreground.",
+      "complete": false,
+      "model_generated": false,
+      "message": "Show me the visible controls in \"Nominated Absent Workbench\"."
+    },
+    {
+      "http": 200,
+      "seconds": 1.474,
+      "status": "window_controls_observed",
+      "response": "I found these visible, enabled controls in the nominated window.\n\n```text\n- +17 (button)\n- ● MUTE (button)\n- ● CAM OFF (button)\n- ↓ APK (button)\n- ◇ BRAIN (button)\n- ↓ SRC (button)\n- ↻ UPDATE (button)\n- ◈ SOUL (button)\n- ▸ TERM (button)\n- ◈ MEMORY (button)\n- ◇ CAMPAIGN (button)\n- ⏻ (button)\n```",
+      "complete": true,
+      "model_generated": false,
+      "message": "Show me the visible controls in \"Aura\"."
+    }
+  ]
+}
