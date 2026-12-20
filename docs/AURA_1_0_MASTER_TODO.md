@@ -102,6 +102,15 @@ for each move, which takes the keyboard from somebody typing to her, and no
 whole game has yet been played with a conversation beside it.
 [Work beside the conversation](../tests/test_work_at_the_screen_goes_on_beside_the_conversation.py)
 
+Foreground chat now reports its own reservation separately from model
+generation. An expired wait in another session or principal cannot cancel
+the original reservation. Desktop progress comes from the exact undertaking
+owned by the work. Acknowledged screen work saves a late result under the
+exchange that started it, even after the desk switches conversations. The
+result can replay from storage without creating a second occurrence.
+[Foreground reservation](../tests/test_a_busy_runtime_is_still_ready.py)
+· [Result retention](../tests/test_what_she_says_unasked_is_in_the_conversation.py)
+
 A separate signed turn reached the primary Cortex twice and both drafts
 failed the current-topic check. The fallback lane then delivered a reply
 from the separately configured Bonsai model. The chat badge now identifies

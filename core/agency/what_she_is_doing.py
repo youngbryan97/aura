@@ -63,6 +63,7 @@ class Undertaking:
     #: read the same from outside.
     how_far: str = ""
     reached: float = 0.0
+    work_id: str = ""
 
     def fresh(self) -> bool:
         return (time.time() - self.changed_at) < STALE_AFTER_S
@@ -103,10 +104,16 @@ _last: Undertaking | None = None
 
 def taking_on(goal: str, *, where: str = "") -> Undertaking:
     """She has started something."""
+    from core.runtime.a_word_in import the_work_here
+
     global _current, _last
     if _current is not None:
         _last = _current
-    _current = Undertaking(goal=" ".join(str(goal or "").split()), where=str(where or ""))
+    work = the_work_here()
+    _current = Undertaking(
+        goal=" ".join(str(goal or "").split()), where=str(where or ""),
+        work_id=str(getattr(work, "id", "")),
+    )
     _publish(f"Starting: {_current.goal}", priority=0.75)
     return _current
 
@@ -240,10 +247,12 @@ def work_begun_since(started_at: float) -> Undertaking | None:
     return max(mine, key=lambda record: record.steps)
 
 
-def as_lines() -> list[str]:
-    """Her present tense, for whoever has to answer for it."""
+def as_lines(*, work_id: str = "") -> list[str]:
+    """Read the present undertaking, optionally requiring its exact Work identity."""
     doing = right_now()
-    return doing.as_lines() if doing is not None else []
+    if doing is None or (work_id and doing.work_id != work_id):
+        return []
+    return doing.as_lines()
 
 
 def _remember(*, changing: bool, spine: Any, lived: bool) -> None:

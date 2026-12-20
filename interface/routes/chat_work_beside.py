@@ -19,10 +19,15 @@ import logging
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
+from hashlib import sha256
 from typing import Any
 
-from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope, current_shared_past_scope
+from core.conversation.our_shared_past import (
+    SharedPastScope,
+    bind_shared_past_scope,
+    current_shared_past_scope,
+)
 from core.runtime import work_somebody_asked_for
 from core.runtime.errors import record_degradation
 from core.understanding.workbench import AT_THE_SCREEN, Work, get_workbench, working_on
@@ -161,7 +166,9 @@ async def _tells_what_it_came_to(going: _Going, what_it_came_to: Callable[[Any],
             if came_to is not None:
                 await came_to(executed)
             words = str(executed.get("response") or "").strip() or await _told_of(going, executed)
-            kept = await _said(words, going.scope) if words else False
+            if words:
+                going.work.happened("completion", words=words[:2000], status=executed.get("status"))
+            kept = await _said(words, going.scope, going.work.id) if words else False
         except _RECOVERABLE as exc:
             record_degradation("chat.work_beside", exc, severity="warning", action="what the work came to is in Work, and was not told")
             going.work.trouble(f"What this came to was not told in the conversation: {type(exc).__name__}")
@@ -202,7 +209,7 @@ def _the_record(work: Work) -> str:
 
     minutes = (time.time() - work.began) / 60.0
     lines = [f"Asked for: {work.title}", f"Under way for {minutes:.0f} min." if minutes >= 1 else "Just begun."]
-    lines += [line for line in as_lines() if not line.startswith("Working on:")]
+    lines += [line for line in as_lines(work_id=work.id) if not line.startswith("Working on:")]
     if said := _said_at(work):
         lines.append("What I have said at it lately: " + " / ".join(said))
     return "\n".join(lines)
@@ -250,41 +257,45 @@ async def _ended(going: _Going, *, at_once: bool = False) -> None:
         logger.warning("Work %s was told to stop and has not ended yet.", going.work.id)
 
 
-async def _said(words: str, scope: SharedPastScope | None) -> bool:
-    """Retain a completion under its asking exchange in the active owner conversation."""
-    from core.conversation.said_unasked import new_remark_id, prepare_desk_remark, she_said_unasked
-    from core.conversation.sitting import bind_desk_conversation, current_desk_conversation
+async def _said(words: str, scope: SharedPastScope | None, work_id: str) -> bool:
+    """Keep a delayed result under the original acknowledged Work, even when the desk has moved on."""
+    from core.conversation.said_unasked import prepare_desk_remark
+    from core.conversation.sitting import current_desk_conversation
     from core.runtime.foreground_guard import foreground_activity_reason
     from core.runtime.service_access import resolve_orchestrator
+    from core.understanding.requests_of_her import WorkChatAnchor
     from interface.routes.chat_desktop_repair import _apply_aura_voice_shaping
+    from interface.routes.chat_unasked import keep_work_result
 
     if scope is None or scope.desktop_host is None or not scope.principal_id or not scope.exchange_id:
-        return False
-    began = time.monotonic()
-    while foreground_activity_reason(include_quiet=False):  # noqa: ASYNC110 - the guard exposes a reading
-        if time.monotonic() - began >= WAITS_FOR_THE_FLOOR_S:
-            return False
-        await asyncio.sleep(0.5)
-    conversation = current_desk_conversation()
-    if (conversation is None or conversation.session_id != scope.session_id
-            or conversation.principal != scope.principal_id):
         return False
     words = prepare_desk_remark(_apply_aura_voice_shaping(words))
     if not words:
         return False
-    anchor = replace(conversation, exchange_id=scope.exchange_id, work_subject_id="", user_message="")
-    remark_id = new_remark_id()
-    with bind_desk_conversation(anchor):
-        kept = await she_said_unasked(words, origin="desktop_ui", remark_id=remark_id)
-    if not kept:
+    principal_digest = sha256(" ".join(scope.principal_id.split()).encode()).hexdigest()
+    anchor = WorkChatAnchor(scope.session_id, principal_digest, scope.exchange_id)
+    remark_id = sha256(f"{work_id}:{scope.exchange_id}".encode()).hexdigest()[:32]
+    # The work may finish while the acknowledging turn is still being sealed.
+    for pause in (0.0, 0.25, 0.75):
+        if pause:
+            await asyncio.sleep(pause)
+        if await keep_work_result(anchor, work_id, words, remark_id):
+            break
+    else:
         return False
+
+    began = time.monotonic()
+    while foreground_activity_reason(include_quiet=False):  # noqa: ASYNC110 - the guard exposes a reading
+        if time.monotonic() - began >= WAITS_FOR_THE_FLOOR_S:
+            return True
+        await asyncio.sleep(0.5)
     active = current_desk_conversation()
-    if (active is None or active.session_id != scope.session_id or active.principal != scope.principal_id
-            or foreground_activity_reason(include_quiet=False)):
-        return True  # The exact conversation will pick up its saved completion through history.
+    if active is None or active.session_id != scope.session_id or active.principal != scope.principal_id:
+        return True
     orchestrator = resolve_orchestrator()
     publish = getattr(orchestrator, "_publish_telemetry", None) if orchestrator else None
     if publish is not None:
         publish({"type": "aura_message", "message": words, "conversation_id": scope.session_id,
-                 "metadata": {"transcript_remark_id": remark_id, "transcript_exchange_id": scope.exchange_id}})
+                 "metadata": {"transcript_remark_id": remark_id, "transcript_exchange_id": scope.exchange_id,
+                              "work_asked_for": work_id}})
     return True

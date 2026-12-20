@@ -8415,6 +8415,12 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
 
             if len(subjects := turn_work_subjects()) == 1:
                 metadata["work_subject_id"] = subjects[0]
+            from interface.routes.chat_work_beside import UNDER_WAY
+
+            screen_result = _desktop_exec_state.get("result")
+            if (response_path == UNDER_WAY and isinstance(screen_result, dict)
+                    and screen_result.get("status") == UNDER_WAY and screen_result.get("work_id")):
+                metadata["work_subject_id"] = screen_result["work_id"]
             episode = _desktop_exec_state.get("action_episode")
             if isinstance(episode, dict):
                 metadata["action_episode"] = dict(episode)

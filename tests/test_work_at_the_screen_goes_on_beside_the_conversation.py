@@ -32,7 +32,7 @@ def told(monkeypatch):
     async def her_words(asked, record, *, or_else):
         return f"mine: {record}"
 
-    async def say(words, scope):
+    async def say(words, scope, work_id):
         said.append(words)
         return True
 
@@ -86,6 +86,31 @@ async def test_work_that_outlives_the_turn_goes_on_and_what_it_came_to_is_told(t
     assert told == ["It was a draw."] == kept
     assert beside.under_way() is None and beside.what_i_am_in_the_middle_of() == ""
     assert not work_somebody_asked_for.under_way()
+
+
+async def test_screen_progress_uses_only_the_undertaking_that_owns_it(told, monkeypatch):
+    from core.agency import what_she_is_doing as doing
+
+    monkeypatch.setattr(doing, "_current", None)
+    monkeypatch.setattr(doing, "_last", None)
+    monkeypatch.setattr(doing, "_publish", lambda *args, **kwargs: None)
+    ends = asyncio.Event()
+
+    async def game():
+        doing.taking_on(ASKED, where="owner's game")
+        doing.getting_somewhere("the first move was confirmed")
+        await ends.wait()
+        return "It was a draw."
+
+    await beside.carried_out(ASKED, game, _as_it_is, waits_s=0.05)
+    try:
+        assert "the first move was confirmed" in beside.what_i_am_in_the_middle_of()
+        doing.taking_on("unrelated work", where="another surface")
+        doing.getting_somewhere("this observation belongs elsewhere")
+        assert "this observation belongs elsewhere" not in beside.what_i_am_in_the_middle_of()
+    finally:
+        ends.set()
+        await _until(lambda: told)
 
 
 async def test_a_newer_message_takes_the_turn_and_not_the_work(told):
@@ -221,8 +246,9 @@ async def test_other_conversations_cannot_read_or_stop_screen_work(other, told, 
 
 @pytest.mark.parametrize("case", ["same", "different-session", "different-principal", "write-failed", "changed-in-write"])
 async def test_detached_completion_stays_with_its_asking_exchange(case, monkeypatch):
-    from core.conversation import said_unasked, sitting
+    from core.conversation import sitting
     from core.runtime import foreground_guard, service_access
+    from interface.routes import chat_unasked
 
     session_id = "127.0.0.1:1234abcd:5678efab"
     scope = SharedPastScope(session_id, "owner:one", "owner", desktop_continuity=True, exchange_id="asking-exchange")
@@ -233,26 +259,25 @@ async def test_detached_completion_stays_with_its_asking_exchange(case, monkeypa
     active = foreign if case in {"different-session", "different-principal"} else desk
     prompts, published = [], []
 
-    async def write(words, *, origin, remark_id):
+    async def write(anchor, work_id, words, remark_id):
         nonlocal active
-        prompts.append(sitting.desk_context().conversation)
+        prompts.append(anchor)
+        assert work_id == "desktop:work"
+        assert anchor.belongs_to(scope.principal_id)
         if case == "changed-in-write":
             active = foreign
         return case != "write-failed"
 
     monkeypatch.setattr(sitting, "current_desk_conversation", lambda: active)
-    monkeypatch.setattr(said_unasked, "she_said_unasked", write)
+    monkeypatch.setattr(chat_unasked, "keep_work_result", write)
     monkeypatch.setattr(foreground_guard, "foreground_activity_reason", lambda **_: "")
     monkeypatch.setattr(service_access, "resolve_orchestrator", lambda: SimpleNamespace(
         _publish_telemetry=published.append,
     ))
 
-    kept = await SAY_COMPLETION("It was a draw.", scope)
+    kept = await SAY_COMPLETION("It was a draw.", scope, "desktop:work")
 
-    if case in {"different-session", "different-principal"}:
-        assert not kept and not prompts and not published
-        return
-    assert len(prompts) == 1
+    assert len(prompts) == (3 if case == "write-failed" else 1)
     assert prompts[0].exchange_id == scope.exchange_id and prompts[0].session_id == scope.session_id
     assert kept is (case != "write-failed")
     if case == "same":

@@ -544,3 +544,27 @@ async def test_work_notice_remains_visible_without_becoming_dialogue_after_resta
     finally:
         _CHAT_REQUEST_SURFACE.reset(surface)
         _CHAT_REQUEST_PRINCIPAL.reset(principal)
+
+
+@pytest.mark.asyncio
+async def test_screen_completion_is_idempotent_under_the_original_work_exchange(store, monkeypatch):
+    from core.conversation import sitting
+    from core.conversation.our_shared_past import SharedPastScope
+    from interface.routes.chat_work_beside import _said
+
+    initial = _exchange("screen-ask", "Read the instrument.", "The reading is in progress.")
+    work_id = "desktop:instrument"
+    session_id = initial["session_id"]
+    principal = initial["principal_id"]
+    metadata = {"work_subject_id": work_id}
+    store.record_exchange(initial["user"], initial["aura"], cid=initial["id"], session_id=session_id,
+                          principal_id=principal, principal_surface="owner", exchange_metadata=metadata)
+    monkeypatch.setattr(sitting, "current_desk_conversation", lambda: None)
+    scope = SharedPastScope(session_id, principal, "owner", desktop_continuity=True, exchange_id=initial["id"])
+    for _ in range(2):
+        assert await _said("The gauge settled at 4.", scope, work_id)
+
+    notices = [row for row in store.get_session_history(session_id) if ":after:" in row["cid"]]
+    assert len(notices) == 1 and notices[0]["cid"].startswith("screen-ask:after:")
+    assert notices[0]["content"] == "The gauge settled at 4."
+    assert len(store.get_session_history(session_id, include_work_notices=False)) == 2
