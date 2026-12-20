@@ -181,6 +181,12 @@ def _collect_governed_action_lane_status(status: str) -> dict[str, Any]:
     failed. Runtime heartbeat remains the authority for kernel/inference health.
     """
     lane = _chat_preflight._collect_conversation_lane_status()
+    from interface.routes.chat_work_beside import HANDS_FULL, UNDER_WAY
+
+    if status in (UNDER_WAY, HANDS_FULL):
+        lane["governed_action_status"] = status
+        lane["governed_action_in_progress"] = status == UNDER_WAY
+        return lane
     lane["governed_action_result"] = True
     lane["governed_action_status"] = str(status or "governed_action")
     lane["governed_action_completed_at"] = time.time()

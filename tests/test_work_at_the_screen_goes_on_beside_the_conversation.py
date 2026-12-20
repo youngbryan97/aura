@@ -279,6 +279,21 @@ async def test_work_that_fails_after_the_turn_is_told_of(told):
     assert "the window was closed" in told[0]
 
 
+@pytest.mark.parametrize("status", [beside.UNDER_WAY, beside.HANDS_FULL])
+def test_pending_screen_work_does_not_receive_a_completion_timestamp(status, monkeypatch):
+    from interface.routes import chat_desktop_evidence, chat_preflight
+
+    monkeypatch.setattr(chat_preflight, "_collect_conversation_lane_status", lambda: {
+        "conversation_ready": False,
+    })
+    lane = chat_desktop_evidence._collect_governed_action_lane_status(status)
+    assert lane["governed_action_status"] == status
+    assert lane["governed_action_in_progress"] is (status == beside.UNDER_WAY)
+    assert "governed_action_result" not in lane
+    assert "governed_action_completed_at" not in lane
+    assert not lane["conversation_ready"]
+
+
 async def test_a_turn_lets_go_before_a_newer_one_would_count_it_as_hung():
     from interface.routes import chat
 
