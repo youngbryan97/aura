@@ -200,7 +200,9 @@ def quoted_speech_attribution_conflicts(
     return tuple(found)
 
 
-def _role_sources(dialogue: Iterable[Mapping[str, str]], user_message: str):
+def _role_sources(
+    dialogue: Iterable[Mapping[str, str]], user_message: str,
+) -> tuple[list[tuple[str, str, tuple[str, ...]]], dict[str, list[tuple[str, ...]]]]:
     sources: list[tuple[str, str, tuple[str, ...]]] = []
     all_words: dict[str, list[tuple[str, ...]]] = {AURA: [], OWNER: []}
     for row in (*dialogue, {"role": "user", "content": user_message}):
