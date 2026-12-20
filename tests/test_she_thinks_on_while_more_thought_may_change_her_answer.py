@@ -201,14 +201,14 @@ QUIET = "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq -"
 ANOTHER_QUIET = "rnbqkb1r/ppp2ppp/4pn2/3p4/2PP4/2N5/PP2PPPP/R1BQKBNR w KQkq -"
 
 
-def _searched_for(habits: dict, at: str = QUIET) -> int:
+def _searched_for(habits: dict, at: str = QUIET, soft: float = 0.5, most: float = 2.0) -> int:
     from dataclasses import replace
 
     from core.agency.searching_by_kind import first_weights, search
     from tests.fixtures.a_game_of_pieces_to_learn import CHESS, from_fen
 
     weights = replace(first_weights(CHESS), habits=habits)
-    return search(CHESS, from_fen(at), seconds=2.0, soft=0.5, weights=weights).ms
+    return search(CHESS, from_fen(at), seconds=most, soft=soft, weights=weights).ms
 
 
 def test_the_compiled_search_spends_its_soft_time_by_the_chance_another_depth_changes_its_answer() -> None:
@@ -228,6 +228,92 @@ def test_the_compiled_search_stops_sooner_where_its_answer_took_nearly_all_of_it
             "flip_depth": 0.0}
     assert _searched_for({**flat, "flip_share": -60.0}, at=ANOTHER_QUIET) < 250
     assert _searched_for({**flat, "flip_share": 60.0}, at=ANOTHER_QUIET) > 1500
+
+
+def _given_time_where_the_share_decides(rng: random.Random, decisions: int, given: float = 30.0) -> list[tuple]:
+    """Decisions given ``given`` seconds, each pass changed by the next the likelier the less of its work went to it."""
+    timed = []
+    for _ in range(decisions):
+        passes, at, changes, held, changed = [], given / 500, 0.0, 0, False
+        for depth in range(2, 20):
+            share = rng.random()
+            changes, held = changes * 0.5 + changed, 0 if changed else held + 1
+            passes.append((changes, float(min(held, 6)), 0.0, float(depth), share, at))
+            changed, at = rng.random() < (0.4 if share < 0.4 else 0.02), at * 1.4
+        timed.append((given, passes))
+    return timed
+
+
+def test_passes_of_settled_decisions_do_not_put_what_she_learned_out_of_her_record() -> None:
+    """LIVE 19 December 2026: the end of a drawn game, 64 passes in a second, left 4 changes in 20,000 cases kept."""
+    settled = [(0.0, 6.0, 0.0, float(d % 64), 0.9, 0) for d in range(ENOUGH_CASES * 20)]
+    record = WhenMoreThoughtChanges(cases=list(settled))
+    assert not record.fit() and record.as_settled() == {}
+    record.timed = _given_time_where_the_share_decides(random.Random(8), 60)
+    assert record.fit() and record.by_time
+    assert record.chance(0.5, 2, 0, 8, share=0.1) > record.mean > record.chance(0.5, 2, 0, 8, share=0.9)
+    # Where nothing kept can be fitted any more, the curve there was stands, and is read back.
+    record.timed = []
+    assert not record.fit() and record.weights is not None
+    again = WhenMoreThoughtChanges.from_bytes(record.as_bytes())
+    assert again.as_settled() == pytest.approx(record.as_settled()) and again.as_settled()
+
+
+def test_a_curve_that_was_never_fitted_to_decisions_given_a_time_does_not_say_what_is_settled() -> None:
+    record = WhenMoreThoughtChanges(cases=_cases_where_the_share_decides(random.Random(7), ENOUGH_CASES * 4))
+    assert record.fit() and record.as_habits()
+    assert record.as_settled() == {}
+
+
+def test_a_decision_over_in_a_moment_is_not_kept_as_one_given_a_time() -> None:
+    record = WhenMoreThoughtChanges()
+    record.passed([(1, 0, False, 1), (2, 0, True, 2), (3, 0, False, 3)], 1.0, 60.0)
+    assert record.cases and not record.timed
+    record.passed([(1, 0, False, 1), (2, 0, True, 2), (3, 0, False, 9000)], 1.0, 60.0)
+    assert len(record.timed) == 1
+
+
+#: Each looked at by one test alone, as above.
+A_THIRD_QUIET = "r1bqkbnr/pp1ppppp/2n5/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq -"
+A_FOURTH_QUIET = "rnbqk2r/ppppppbp/5np1/8/2PP4/2N5/PP2PPPP/R1BQKBNR w KQkq -"
+
+
+def test_the_compiled_search_gives_its_time_back_once_no_depth_to_come_is_likely_to_change_its_answer() -> None:
+    engine = pytest.importorskip("aura_board_search")
+    if "flip_enough" not in json.loads(engine.habits_as_set()):
+        pytest.skip("a build of the compiled search from before it asked whether its answer is settled")
+    flat = {"flip_enough": 0.05, "flip_changes": 0.0, "flip_held": 0.0, "flip_fell": 0.0, "flip_depth": 0.0}
+    assert _searched_for({**flat, "flip_level": -12.0}, at=A_THIRD_QUIET) < 250
+    # One that may yet change its answer takes the time it was meant to take, as before.
+    assert _searched_for({**flat, "flip_level": 0.0}, at=A_FOURTH_QUIET) >= 450
+
+
+def test_only_a_look_no_clock_runs_on_is_ended_for_being_settled(monkeypatch) -> None:
+    from core.agency import searching_by_kind
+    from core.cognition import when_more_thought_changes_the_answer as thought
+    from tests.fixtures.a_game_of_pieces_to_learn import CHESS
+
+    record = WhenMoreThoughtChanges(timed=_given_time_where_the_share_decides(random.Random(8), 60))
+    assert record.fit()
+    monkeypatch.setitem(thought._KEPT, thought.BOARD_SEARCHES, record)
+    asked = []
+
+    class Engine:
+        @staticmethod
+        def search(_family, _position, weights, _seconds, **_how):
+            asked.append(json.loads(weights)["habits"])
+            raise RuntimeError("seen")
+
+    monkeypatch.setattr(searching_by_kind, "_compiled", lambda: Engine)
+    monkeypatch.setattr(searching_by_kind.Weights, "as_json",
+                        lambda self, held_by=None: json.dumps({"habits": self.habits}))
+    monkeypatch.setattr(searching_by_kind, "_used_so_far", lambda: 0)
+    for unhurried in (True, False):
+        with pytest.raises(RuntimeError, match="seen"):
+            searching_by_kind.search(CHESS, CHESS.the_start(), seconds=3.0, soft=1.0, unhurried=unhurried)
+    by_settled, by_clock = asked
+    assert by_settled["flip_enough"] > 0 and "flip_mean" not in by_settled
+    assert by_clock["flip_mean"] > 0 and "flip_enough" not in by_clock
 
 
 def test_every_board_search_adds_its_passes_to_her_record() -> None:
@@ -275,3 +361,19 @@ def test_a_look_ahead_in_a_world_whose_answer_has_held_gives_its_time_back(monke
     held, unlearned = looked
     assert len(held) == 2
     assert len(unlearned) > 2
+
+
+#: Looked at by the next test alone.
+MORE_QUIET = ("rnbqkbnr/pp2pppp/2p5/3p4/3PP3/8/PPP2PPP/RNBQKBNR w KQkq -", "rnbqkbnr/pppp1ppp/4p3/8/3PP3/8/PPP2PPP/RNBQKBNR b KQkq -",
+              "rnbqkb1r/pppppp1p/5np1/8/2PP4/8/PP2PPPP/RNBQKBNR w KQkq -", "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/2N5/PPPP1PPP/R1BQKBNR w KQkq -",
+              "rnbqkb1r/pppp1ppp/4pn2/8/2PP4/8/PP2PPPP/RNBQKBNR w KQkq -", "rnbqk1nr/ppp1bppp/4p3/3p4/2PP4/2N5/PP2PPPP/R1BQKBNR w KQkq -")
+
+
+def test_an_answer_still_likely_to_change_is_not_settled_because_the_next_depth_would_not_end_in_time() -> None:
+    """MEASURED 20 December 2026: the looks such a stop ended were the unsteady ones, at two thirds of their time."""
+    engine = pytest.importorskip("aura_board_search")
+    if "flip_enough" not in json.loads(engine.habits_as_set()):
+        pytest.skip("a build of the compiled search from before it asked whether its answer is settled")
+    likely = {"flip_enough": 0.05, "flip_level": 0.0, "flip_changes": 0.0, "flip_held": 0.0, "flip_fell": 0.0, "flip_depth": 0.0}
+    looks = [_searched_for(likely, at=at, soft=1.0, most=1.0) for at in MORE_QUIET]
+    assert min(looks) >= 950, looks

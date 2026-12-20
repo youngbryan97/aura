@@ -1969,6 +1969,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                         search, family, game.believed, seconds=most, weights=weights, earlier=game.earlier,
                         set_aside=set_aside, threads=_cores_free(), wary=FIRST,
                         soft=thinks if most > thinks else None, expected=expected, endings=endings,
+                        unhurried=not on_her_clock,
                     )
                     look_s += monotonic_time() - look_began
 

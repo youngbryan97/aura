@@ -36,6 +36,21 @@ curve with the share foretold passes it was not fitted on better than one withou
 and a pass whose answer took more of its work was more likely, not less, to be changed by the next. A score that falls
 has the answer looked at again inside the same pass, and that work is counted to it.
 
+A curve is fitted to the passes of decisions given a time, from the first that took a part of it worth counting
+(``COUNTS_FROM``), and to every pass only where there are too few of those. LIVE 19 December 2026 she took 80 seconds or
+more over nearly every move against Stockfish, 2.9 minutes a move: of the 20,000 passes kept, the latest, 4 had changed
+an answer. The end of a drawn game, searched 64 deep in a second or two a move, had put the rest out of the record, no
+curve could be fitted, and her searches went by the rule set by hand, which gives a settled answer all the time meant.
+A curve once fitted is kept until there is another, and a decision that came to the end of what it could look at in a
+moment is not kept as one given a time.
+
+With no clock running, time kept is worth nothing, and time spent on an answer that will not change is worth nothing
+either: there a decision takes the time meant, and ends sooner where the chance that any pass still to come would change
+it is under ``SETTLED_UNDER``. MEASURED 20 December 2026 on 138 of her searches against Stockfish, each judged by a curve
+fitted to the others: they take 37 of their 75 minutes, and 7 had gone on to change. On the 121 searches of her next
+game, which the curve had not seen: 88 of 249 minutes, and 2. Over 88 games from 44 openings against the rule set by
+hand, meant 3 seconds a move, it scored 0.483, give or take 0.032, in 3.5 seconds a move for 4.9.
+
 Nothing here knows what is decided: a pass is a depth, a judgement, whether the answer changed, and how its work was
 shared.
 """
@@ -50,8 +65,8 @@ from typing import Any
 
 logger = logging.getLogger("Aura.WhenMoreThoughtChanges")
 
-__all__ = ["BOARD_SEARCHES", "ENOUGH_CASES", "ENOUGH_TIMED", "FADES", "LOOKS_AHEAD", "WhenMoreThoughtChanges",
-           "cases_from", "how_far_apart", "kept", "noted", "settled", "signs_of", "timed_from"]
+__all__ = ["BOARD_SEARCHES", "COUNTS_FROM", "ENOUGH_CASES", "ENOUGH_TIMED", "FADES", "LOOKS_AHEAD", "SETTLED_UNDER",
+           "WhenMoreThoughtChanges", "cases_from", "how_far_apart", "kept", "noted", "settled", "signs_of", "timed_from"]
 
 #: Cases kept at most, the latest: a search adds one for each pass after its first but its last.
 KEPT_AT_MOST = 20_000
@@ -63,6 +78,11 @@ ENOUGH_CHANGES = 30
 TIMED_AT_MOST = 400
 ENOUGH_TIMED = 20
 TIMED_ASKED = 5 * ENOUGH_TIMED
+#: The part of the time given by which a pass has ended for the curve to count it: whether to go on past one that took
+#: next to nothing is never asked.
+COUNTS_FROM = 1 / 1000
+#: With no clock, the chance that any pass to come changes the answer under which it is settled.
+SETTLED_UNDER = 0.05
 #: How much of an earlier change still counts at each later pass: the compiled search's own (Habits.unsteady_kept).
 FADES = 0.5
 #: How far a judgement's fall counts, in the search's margins, either way.
@@ -175,6 +195,8 @@ class WhenMoreThoughtChanges:
     #: The decisions given a time to take: that time in seconds, and each pass but the first with when it ended
     #: (``timed_from``).
     timed: list[tuple[float, list[tuple[float, ...]]]] = field(default_factory=list)
+    #: Whether the curve was fitted to decisions given a time.
+    by_time: bool = False
 
     def passed(self, passes: Sequence[Sequence[Any]], margin: float, meant: float = 0.0) -> None:
         """One decision's passes, as its search recorded them, and the time it was given to take, where it was."""
@@ -184,7 +206,7 @@ class WhenMoreThoughtChanges:
             del self.cases[:-KEPT_AT_MOST]
             self.added += len(new)
         timed = timed_from(passes, margin) if meant > 0 else []
-        if timed:
+        if timed and timed[-1][-1] >= meant * COUNTS_FROM:
             self.timed.append((float(meant), timed))
             del self.timed[:-TIMED_AT_MOST]
 
@@ -193,13 +215,22 @@ class WhenMoreThoughtChanges:
         changed = int(cases[:, -1].sum())
         return len(cases) >= ENOUGH_CASES and changed >= ENOUGH_CHANGES and changed < len(cases)
 
+    def _given_a_time(self) -> list[tuple[float, ...]]:
+        """The passes of decisions given a time, as cases: those that ended once a part of it worth counting had gone,
+        with whether the next changed the answer, which is then one no pass has held."""
+        return [(*one[:SIGNS], int(after[1] == 0)) for given, passes in self.timed
+                for one, after in zip(passes, passes[1:], strict=False) if one[-1] >= given * COUNTS_FROM]
+
     def fit(self) -> bool:
         """The curve, by Newton's method on the log-likelihood with each sign scaled to its own spread; False where
-        there are too few cases, or too few that changed, to say anything. The share of the work is a sign only
+        there are too few cases, or too few that changed, to say anything, and the curve there was stands. Fitted to
+        decisions given a time where there are enough of those, else to every case. The share of the work is a sign only
         where enough cases counted it, and then the curve is fitted on those alone."""
         import numpy as np
 
-        cases = np.asarray([_as_case(c) for c in self.cases], dtype=float).reshape(-1, SIGNS + 1)
+        given = np.asarray(self._given_a_time(), dtype=float).reshape(-1, SIGNS + 1)
+        by_time = self._enough(given)
+        cases = given if by_time else np.asarray([_as_case(c) for c in self.cases], dtype=float).reshape(-1, SIGNS + 1)
         counted = cases[np.isfinite(cases[:, _SHARE])]
         with_share = self._enough(counted)
         if with_share:
@@ -230,6 +261,7 @@ class WhenMoreThoughtChanges:
         self.weights = (float(w[0]), *by, *([0.0] * (SIGNS - used)))
         self.mean = changed / len(cases)
         self.share_mean = float(cases[:, _SHARE].mean()) if with_share else 0.0
+        self.by_time = by_time
         return True
 
     def goes_on(self, passes: Sequence[Sequence[Any]], margin: float, spent: float, meant: float) -> bool | None:
@@ -307,6 +339,16 @@ class WhenMoreThoughtChanges:
             habits["flip_share"] = share[0]
         return habits
 
+    def as_settled(self) -> dict[str, float]:
+        """The curve as the compiled search reads it where no clock runs: the time meant is taken, and given back where the
+        answer is settled. Nothing where the curve was not fitted to decisions given a time, which says too little of
+        how late an answer changes."""
+        if self.weights is None or not self.by_time:
+            return {}
+        level, changes, held, fell, depth, share = (*self.weights, 0.0)[:SIGNS + 1]
+        return {"flip_enough": SETTLED_UNDER, "flip_level": level, "flip_changes": changes, "flip_held": held,
+                "flip_fell": fell, "flip_depth": depth, "flip_share": share}
+
     def as_bytes(self) -> bytes:
         def kept_as(c: tuple[float, ...]) -> list:
             share = c[_SHARE]
@@ -315,7 +357,10 @@ class WhenMoreThoughtChanges:
 
         return json.dumps({"cases": [kept_as(_as_case(c)) for c in self.cases],
                            "timed": [[round(given, 3), [kept_as(one) for one in passes]]
-                                     for given, passes in self.timed]}).encode()
+                                     for given, passes in self.timed],
+                           "curve": None if self.weights is None else {
+                               "weights": self.weights, "mean": self.mean, "share_mean": self.share_mean,
+                               "by_time": self.by_time}}).encode()
 
     @classmethod
     def from_bytes(cls, data: bytes) -> WhenMoreThoughtChanges:
@@ -325,6 +370,9 @@ class WhenMoreThoughtChanges:
                                                float(one[_SHARE]) if one[_SHARE] is not None else math.nan,
                                                float(one[-1])) for one in passes])
                               for given, passes in held.get("timed", [])][-TIMED_AT_MOST:])
+        if curve := held.get("curve"):
+            kept_now.weights, kept_now.by_time = tuple(map(float, curve["weights"])), bool(curve["by_time"])
+            kept_now.mean, kept_now.share_mean = float(curve["mean"]), float(curve["share_mean"])
         kept_now.fit()
         return kept_now
 

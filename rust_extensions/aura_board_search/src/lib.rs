@@ -220,6 +220,9 @@ struct Habits {
     flip_depth: f64,
     /// The curve's weight on the share of a depth's positions looked at under the move it chose.
     flip_share: f64,
+    /// A soft time is given back where the chance that any depth still to come changes the answer, by the same curve
+    /// (`Signs::chance_of_any_to_come`), is under this, whatever time it was meant to take. Nought never.
+    flip_enough: f64,
     /// How much history shortens a late move's look less, a ply for each so much of it (nought: history does not
     /// change how far a move is shortened). A quiet move that has often been best looks further; one that has often
     /// failed, less far.
@@ -417,6 +420,7 @@ impl Default for Habits {
             flip_fell: 0.0,
             flip_depth: 0.0,
             flip_share: 0.0,
+            flip_enough: 0.0,
             history_lengthens_by: 8192.0,
             passed_turn_margins: 1.0,
             singular_from: 0.0,
@@ -5682,18 +5686,19 @@ impl<'a> Searcher<'a> {
                 let unit = self.g.margin.load(Ordering::Relaxed).max(1);
                 let fell = score < best_score - unit;
                 let learned = h.flip_mean > 0.0;
+                let fell_by = ((best_score - score) as f64 / unit as f64).clamp(-4.0, 4.0);
+                let now = Signs { changes, held, fell_by, depth, share };
                 let wanted = if learned {
-                    let fell_by = ((best_score - score) as f64 / unit as f64).clamp(-4.0, 4.0);
-                    let z = h.flip_level + h.flip_changes * changes + h.flip_held * held.min(6) as f64
-                        + h.flip_fell * fell_by + h.flip_depth * depth as f64 + h.flip_share * share;
-                    let chance = 1.0 / (1.0 + (-z.clamp(-30.0, 30.0)).exp());
-                    self.soft * chance / h.flip_mean
+                    self.soft * now.chance(&h) / h.flip_mean
                 } else {
                     self.soft * (1.0 + h.unsteady_by * changes) * if fell { 1.0 + h.falling_by } else { 1.0 }
                 };
                 let elapsed = self.started.elapsed().as_secs_f64();
                 let meant = wanted.min(self.seconds);
+                let settled = h.flip_enough > 0.0
+                    && now.chance_of_any_to_come(&h, &self.acc.iterations, deepest, self.seconds) < h.flip_enough;
                 if elapsed >= meant
+                    || settled
                     || (!learned && held >= 3 && elapsed >= self.soft * h.steady_share)
                     || (h.predicts_the_next > 0.0 && next_depth_takes(&self.acc.iterations) >= 2.0 * (meant - elapsed))
                 {
@@ -7948,6 +7953,56 @@ fn aura_board_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
+
+/// What a finished depth shows of whether another would change its answer, as the curve reads it (`Habits`, the flip_
+/// ones): how often the answer has changed lately, how many depths it has held, how far the score just fell in margins,
+/// the depth, and the share of its positions looked at under the move it chose.
+#[derive(Clone, Copy)]
+struct Signs {
+    changes: f64,
+    held: i32,
+    fell_by: f64,
+    depth: i32,
+    share: f64,
+}
+
+impl Signs {
+    /// The chance that the next depth changes the answer.
+    fn chance(&self, h: &Habits) -> f64 {
+        let z = h.flip_level + h.flip_changes * self.changes + h.flip_held * self.held.min(6) as f64
+            + h.flip_fell * self.fell_by + h.flip_depth * self.depth as f64 + h.flip_share * self.share;
+        1.0 / (1.0 + (-z.clamp(-30.0, 30.0)).exp())
+    }
+
+    /// The chance that any depth still to come changes the answer, each taken to hold it: the next, whether or not it
+    /// would end in time, since one broken off partway may have changed it, and those after it that would end within
+    /// ``seconds``, up to ``deepest``. They are timed from those gone by (`next_depth_takes`); 1 where that cannot say.
+    /// Counting only depths foretold to end took an answer that had just changed for settled once the next would not
+    /// fit: of 17 looks so ended, 6 had a chance of 0.05 to 0.35 at the next depth alone, and over 40 games of hers
+    /// against herself the side that stopped so scored 0.40.
+    fn chance_of_any_to_come(&self, h: &Habits, iterations: &[(i32, i32, bool, u64, f64)], deepest: i32, seconds: f64) -> f64 {
+        let n = iterations.len();
+        let mut takes = next_depth_takes(iterations);
+        if takes <= 0.0 {
+            return 1.0;
+        }
+        let last = iterations[n - 1].3.saturating_sub(iterations[n - 2].3).max(1) as f64 / 1000.0;
+        let grows = (takes / last).max(1.05);
+        let mut at = iterations[n - 1].3 as f64 / 1000.0;
+        let (mut to_come, mut holds) = (*self, 1.0);
+        while to_come.depth < deepest {
+            at += takes;
+            if at > seconds && to_come.depth > self.depth {
+                break;
+            }
+            holds *= 1.0 - to_come.chance(h);
+            to_come = Signs { changes: to_come.changes * h.unsteady_kept, held: to_come.held + 1, fell_by: 0.0,
+                              depth: to_come.depth + 1, share: to_come.share };
+            takes *= grows;
+        }
+        1.0 - holds
+    }
+}
 
 /// What the next depth of a look will take, in seconds, foretold from the depths it has finished (each as the
 /// milliseconds since the look began at which it finished): the last depth's time, grown by the middle of the last

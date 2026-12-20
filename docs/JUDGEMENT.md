@@ -103,6 +103,11 @@ estimate is now read against the level at which her own timed searches take the 
 two games, given 4 seconds each, her searches took 1.9 by the old level and 4.4 by the new, steady ones 0.6 at the least
 and unsteady ones the 12 allowed.
 
+Since 20 December 2026 a decision no clock runs on also ends by that estimate. It works out the chance that
+any pass still to come changes the answer, and stops where that is under one in twenty. In its first form it left out a next pass that
+was not expected to end in time, and so took the least settled answers for settled. It lost a match to the way she
+played before by 9 games to 1 with 30 drawn. With that pass counted the match came to 17 and 14 with 57 drawn.
+
 **Noise is error too.** Kahneman, Sibony and Sunstein separate bias (wrong the same way) from noise (wrong by
 different amounts each time), measure noise by putting the same case twice, and reduce it by judging the parts of a
 case separately before the whole ([Noise](https://www.mckinsey.com/capabilities/strategy-and-corporate-finance/our-insights/sounding-the-alarm-on-system-noise)).

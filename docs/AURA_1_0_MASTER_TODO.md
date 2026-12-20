@@ -11320,6 +11320,17 @@ needs her 27B free (her app down, or her app's own influence trials).
     A game she is asked to stop partway now keeps what it had shown her. On 20 December she stopped one at its 123rd move
     when asked, and nothing it had taught her was kept: a game's learning was handed over only where the game came to its
     end (`tests/test_a_board_session_resumes_after_a_stopped_turn.py`). Neither has been seen live yet.
+  - 20 December. With no clock running, her look now ends once the chance that any depth still to come changes her answer
+    is under one in twenty, by a curve fitted to her own looks. Until now no curve could be fitted, because the end of a
+    long drawn game had put everything else out of the record, and she gave nearly every look all the time meant. On the
+    121 looks of her latest game, which the curve had not seen, it takes 88 minutes of 249, and 2 of the answers had gone
+    on to change. Three versions were matched against the way she played before. At one in ten it scored 0.404, give or
+    take 0.033, and at one in twenty 0.400, and neither went in. Looking for why found a fault: where the next depth was
+    not expected to end in time, the stop took the chance of a change for nothing, and cut the looks that were least
+    settled. Mended, and on openings not used before, it scored 0.483, give or take 0.032, over 88 games (14 won, 57
+    drawn, 17 lost) in 3.5 seconds a move for 4.9. That is no better, and a small loss of strength is not ruled out.
+    Those games were at 3 seconds a move on one thread. A look in a live game is far longer, and no match has been
+    played at that length.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act

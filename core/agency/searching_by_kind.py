@@ -356,7 +356,7 @@ def search(family: Family, position: Position, *, seconds: float, weights: Weigh
            earlier: list[Position] | None = None, nodes: int = 0, set_aside: list[Move] | None = None,
            threads: int = 1, wary: int | None = None, soft: float | None = None,
            expected: dict[tuple[Square, Square], float] | None = None, endings: dict | None = None,
-           deepest: int = 0, at_least: int | None = None) -> Found:
+           deepest: int = 0, at_least: int | None = None, unhurried: bool = False) -> Found:
     """The best move for the side to move, searched for ``seconds`` (or ``nodes``), leaving out ``set_aside``: moves
     the game has shown are not moves. With ``threads`` above one, that many searchers look at once, sharing what each
     finds (a count of nodes is searched by one). ``wary`` is the side that acts in the world: what its rules hold on
@@ -370,7 +370,8 @@ def search(family: Family, position: Position, *, seconds: float, weights: Weigh
     scored by what it comes to, as far into the look as it is met. ``deepest``, where given, is the last depth looked
     to: a look asked for one depth's score stops once it has it. ``at_least``, where given, asks only whether the score
     reaches it: the score that comes back is a bound, at it or above where it does and below it where it does not. A
-    build of the compiled search from before it could be asked that works the score out, which answers it too."""
+    build of the compiled search from before it could be asked that works the score out, which answers it too.
+    ``unhurried`` says no clock runs on this look: the ``soft`` time is taken, and given back once the answer is settled."""
     weights = weights or first_weights(family)
     aside = list(set_aside or [])
     if endings and tuple(sorted(position.cells.values())) in endings:
@@ -388,14 +389,15 @@ def search(family: Family, position: Position, *, seconds: float, weights: Weigh
         if len(left) == 1:
             return _the_one_left(family, position, left[0], seconds=seconds, weights=weights, earlier=earlier,
                                  nodes=nodes, threads=threads, wary=wary, soft=soft, expected=expected,
-                                 endings=endings, deepest=deepest, at_least=at_least)
+                                 endings=endings, deepest=deepest, at_least=at_least, unhurried=unhurried)
     engine = _compiled()
     if engine is not None:
         from core.cognition import when_more_thought_changes_the_answer as thought
 
         # How likely another depth is to change her answer, as her own searches have shown it: a soft time is spent
         # by it. Habits she has set herself are kept over it.
-        spends = thought.kept().as_habits(float(soft), float(seconds)) if soft else {}
+        spends = {} if not soft else (
+            thought.kept().as_settled() if unhurried else thought.kept().as_habits(float(soft), float(seconds)))
         if spends:
             weights = replace(weights, habits={**spends, **weights.habits})
         asked = (described(family), placed(position, earlier, wary, expected), weights.as_json(held_by=engine),
