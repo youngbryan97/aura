@@ -121,6 +121,25 @@ foreground window and left a different application unresolved. The vault
 continued to block certification.
 [Signed delivery and window evidence](evidence/F25_SIGNED_SCOPED_DELIVERY_AND_WINDOW_READ_2026-12-20.json)
 
+On `d598fada2`, “Please calculate 157 times 43” returned 6751 using
+the native computation authority, with zero model generations in 5.469
+seconds. The prior `e41afcbc1` turn used one generation and reached its
+terminal journal record in 39.348 seconds. These are individual observations
+under different runtime conditions. The same signed build answered both parts
+of the two-roll workshop question in 0.341 seconds, including advice for the
+single remaining roll. Both replies replayed byte-for-byte in their own
+sessions and returned HTTP 404 from another session.
+[Signed arithmetic and workshop reads](evidence/F25_SIGNED_NATIVE_POLITE_ARITHMETIC_2026-12-20.json)
+
+The static epistemic independence audit reproduced 37 findings at the
+starting revision against a baseline of 16. Three findings came from using
+the optimizer's computed separation in the tolerance for its contact
+verdict. The fixed tests keep near-contact observations unresolved while
+still checking separation and overlap beyond the numerical margin. The audit
+now reports 34 findings. This leaves 18 beyond its existing baseline.
+[Contact bounds](../tests/test_rigid_object_memory.py)
+
+
 
 A separate signed turn reached the primary Cortex twice and both drafts
 failed the current-topic check. The fallback lane then delivered a reply

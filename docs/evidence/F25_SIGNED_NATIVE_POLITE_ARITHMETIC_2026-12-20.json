@@ -1,0 +1,50 @@
+{
+  "revision": "d598fada270794edea2d965918a74418da2dd4c1",
+  "observed_at": "2026-12-20T02:26:16.905699-08:00",
+  "launch_verified": true,
+  "source_verified": true,
+  "certification_ready": false,
+  "integrity_blockers": [
+    "integrity:Encrypted memory vault is unavailable."
+  ],
+  "checks": [
+    {
+      "prompt": "Please calculate 157 times 43.",
+      "http": 200,
+      "same_session_http": 200,
+      "foreign_session_http": 404,
+      "same_text": true,
+      "reply": "6751",
+      "status": "verified_integer_arithmetic",
+      "seconds": 5.469,
+      "model_generation_used": null,
+      "model_generations": 0,
+      "completion": true,
+      "authority": true
+    },
+    {
+      "prompt": "In the workshop I have two rolls of ribbon, each between 5 and 7 metres long. If I use one of them, can I be sure at least 6 metres will remain? How should I package the remaining roll for the next shift?",
+      "http": 200,
+      "same_session_http": 200,
+      "foreign_session_http": 404,
+      "same_text": true,
+      "reply": "With 1 of the original 2 left, the total would be 5 to 7 metres. The total isn't guaranteed to be at least 6 metres. If each item measures 5 metres, any choice leaves 5 metres.\n\nPack the remaining roll and label it with its measured amount in metres. Choose packaging to fit the actual roll.\n\nThis assumes the remaining items stay available within their stated ranges.",
+      "status": "checked_composite_calculation",
+      "seconds": 0.341,
+      "model_generation_used": false,
+      "model_generations": null,
+      "completion": true,
+      "authority": true
+    }
+  ],
+  "earlier_matching_arithmetic_run": {
+    "revision": "e41afcbc162883d4b046d1f2a47d2cd7682fa50a",
+    "terminal_seconds": 39.348,
+    "foreground_model_generations": 1,
+    "status": "cognitive_engine",
+    "timing_source": "durable delivery journal",
+    "note": "The original HTTP client stopped waiting at 25 seconds. The journal kept the later terminal response."
+  },
+  "scope": "Two isolated, read-only owner-ingress turns and scoped delivery readback.",
+  "schema": "aura.signed_runtime_probe.v1"
+}
