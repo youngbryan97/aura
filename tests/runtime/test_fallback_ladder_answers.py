@@ -212,6 +212,34 @@ def test_the_ladder_answers_instead_of_describing_the_lane(monkeypatch) -> None:
     assert "Yes — I'm here." in reply
 
 
+@pytest.mark.parametrize("question", [
+    "How’d you feel about that gsame?",
+    "What’s something you’ve genuinely changed your mind about?",
+    "How are you feeling right now?",
+    "Are you conscious?",
+])
+def test_smaller_model_cannot_speak_for_aura_about_her_own_state(monkeypatch, question):
+    async def unexpected(*_args, **_kwargs):
+        pytest.fail("This request should stay with the primary or native evidence path")
+
+    monkeypatch.setattr(chat_module, "_readings_for", unexpected)
+    monkeypatch.setattr("core.brain.llm_health_router.get_llm_router", unexpected)
+
+    assert _run(chat_module._answer_from_fallback_ladder(question, reason="main_failed")) == ""
+
+
+def test_quoted_self_question_does_not_block_an_ordinary_response(monkeypatch):
+    router = _Router("The question asks about subjective experience.")
+    monkeypatch.setattr("core.brain.llm_health_router.get_llm_router", lambda: router)
+
+    reply = _run(chat_module._answer_from_fallback_ladder(
+        "Explain the wording of the line ‘Are you conscious?’", reason="main_failed",
+    ))
+
+    assert len(router.calls) == 1
+    assert reply == "The question asks about subjective experience."
+
+
 def test_it_uses_the_small_local_tier_and_never_the_cloud(monkeypatch) -> None:
     router = _Router()
     monkeypatch.setattr("core.brain.llm_health_router.get_llm_router", lambda: router)

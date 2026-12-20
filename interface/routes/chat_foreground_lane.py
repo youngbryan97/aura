@@ -346,28 +346,20 @@ async def _answer_from_fallback_ladder(
     a worse one, and the person is entitled to know which mind answered while
     the main one is still coming up.
 
-    It does NOT answer questions about what she IS. Live 2026-08-19, asked
-    what she had genuinely changed her mind about, the 9B replied that she has
-    no continuous narrative, no personal beliefs and no capacity for revision
-    over time — false of a runtime with a belief store, episodic memory, an
-    ontogeny organ and a self-model, none of which that model can read. The
-    disclosure line underneath says which mind answered; it does not retract
-    the claim. Waiting is the honest answer there.
+    Self-description and affect belong to the primary conversation and native
+    evidence paths. A general reading supplied to this ladder cannot confer
+    standing to speak for her about her identity or reaction to an event.
     """
-    from .chat import (
-        _FALLBACK_LADDER_TIMEOUT_S,
-        router,
-    )
+    from core.conversation.response_reliability import is_self_condition_turn
+    from core.runtime.self_state_intent import asks_about_her_own_nature
 
+    from .chat import _FALLBACK_LADDER_TIMEOUT_S, router
 
     text = str(user_message or "").strip()
     if not text:
         return ""
-    from core.runtime.self_state_intent import asks_about_her_own_nature, asks_about_her_own_reaction
-
-    if asks_about_her_own_reaction(text):
-        # The current feeling or earlier outcome alone cannot establish her reaction to an event.
-        logger.info("Fallback ladder withheld a personal reaction it cannot ground.")
+    if asks_about_her_own_nature(text) or is_self_condition_turn(text):
+        logger.info("Fallback ladder left self-description to the primary and native evidence paths.")
         return ""
     if budget_s is not None and (not math.isfinite(budget_s) or budget_s <= 0):
         return ""
@@ -381,27 +373,6 @@ async def _answer_from_fallback_ladder(
             readings = await _readings_for(text)
     except TimeoutError:
         return ""
-    try:
-        if asks_about_her_own_nature(text) and not readings:
-            # Declining is right when there is nothing to answer FROM. With a
-            # reading in hand the smaller model is not being asked what it
-            # believes about itself, it is being asked to say what the record
-            # says — and the alternative is a wait message, which answers
-            # nothing and is the thing this ladder exists to avoid.
-            logger.info(
-                "Fallback ladder declined a question about her own nature; "
-                "the smaller model cannot read her self-model and no reading "
-                "was available to stand in for it."
-            )
-            return ""
-    except _CHAT_RECOVERABLE_ERRORS as exc:
-        record_degradation(
-            "chat.fallback_ladder",
-            exc,
-            severity="debug",
-            action="let the ladder answer without the self-description guard",
-            enforce_failure_policy=False,
-        )
     try:
         from core.brain.llm_health_router import get_llm_router
 

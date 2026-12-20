@@ -398,12 +398,16 @@ def asks_about_her_own_nature(text: str) -> bool:
     Read by the fallback ladder, which must not let a model with no access to
     her self-model answer on its behalf.
     """
+    from core.language.typography import fold_typography, quotation_spans
+
     candidate = str(text or "")
     if not candidate.strip():
         return False
-    if _THIRD_PARTY_SUBJECT_RE.search(candidate) and not _SECOND_PERSON_RE.search(
-        candidate
-    ):
+    spoken = list(candidate)
+    for start, end in quotation_spans(candidate):
+        spoken[start:end] = " " * (end - start)
+    candidate = fold_typography("".join(spoken))
+    if _THIRD_PARTY_SUBJECT_RE.search(candidate) and not _SECOND_PERSON_RE.search(candidate):
         return False
     return bool(_OWN_NATURE_RE.search(candidate)) or asks_about_her_own_reaction(candidate)
 
