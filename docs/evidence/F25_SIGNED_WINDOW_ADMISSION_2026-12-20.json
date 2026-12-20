@@ -1,0 +1,55 @@
+{
+  "schema": "aura.signed_window_admission_probe.v1",
+  "revision": "07158b9b157824c982838ccadbcf8e02e5fa709c",
+  "observed_at": "2026-12-20T03:14:59.607596-08:00",
+  "signature_verified": true,
+  "source_verified": true,
+  "certification_ready": false,
+  "integrity_blockers": [
+    "integrity:Encrypted memory vault is unavailable."
+  ],
+  "scope": "Owner chat read a local test window. The fixture changed its own slider and relaunched under the same title.",
+  "integer_scale": 1000,
+  "cases": [
+    {
+      "case": "discovery",
+      "status": "discovered_values",
+      "seconds": 1.081,
+      "measurements": [
+        [
+          4125,
+          4125
+        ]
+      ],
+      "same_session_replay": true,
+      "other_session_http": 404,
+      "model_used": false,
+      "complete": true
+    },
+    {
+      "case": "same_window",
+      "status": "measurement_observed",
+      "seconds": 0.107,
+      "measurements": [
+        [
+          8375,
+          8375
+        ]
+      ],
+      "same_session_replay": true,
+      "other_session_http": 404,
+      "model_used": false,
+      "complete": true
+    },
+    {
+      "case": "new_process",
+      "status": "window_changed",
+      "seconds": 0.047,
+      "measurements": null,
+      "same_session_replay": true,
+      "other_session_http": 404,
+      "model_used": false,
+      "complete": false
+    }
+  ]
+}
