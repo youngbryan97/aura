@@ -1,0 +1,230 @@
+{
+  "schema": "aura.signed_native_delivery_and_outcome_inventory.v1",
+  "revision": "a00f52d9f589154d5f47b9508534681531a8f983",
+  "observed_at": "2026-12-20T09:59:49.957739-08:00",
+  "signature_verified": true,
+  "source_verified": true,
+  "certification_ready": true,
+  "integrity_blockers": [],
+  "native_conversation": [
+    {
+      "request": "Please calculate 53 times 296.",
+      "response": "15688",
+      "status": "verified_integer_arithmetic",
+      "http": 200,
+      "seconds": 0.03,
+      "own_http": 200,
+      "other_http": 404,
+      "model_used": false,
+      "generations": 0,
+      "complete": true,
+      "durable": true,
+      "timing": {
+        "duration_s": 0.0059,
+        "latency_s": {
+          "delivery": 0.0037,
+          "preparation": 0.0012,
+          "queue": 0.0001
+        },
+        "unattributed_s": 0.001,
+        "reached": {
+          "checked": 0.0023,
+          "delivered": 0.0058
+        },
+        "response_path": "verified_integer_arithmetic",
+        "model_generation": false
+      }
+    },
+    {
+      "request": "What is 20 divided by 17?",
+      "response": "20/17",
+      "status": "verified_rational_arithmetic",
+      "http": 200,
+      "seconds": 0.053,
+      "own_http": 200,
+      "other_http": 404,
+      "model_used": false,
+      "generations": 0,
+      "complete": true,
+      "durable": true,
+      "timing": {
+        "duration_s": 0.0119,
+        "latency_s": {
+          "delivery": 0.0074,
+          "preparation": 0.0025,
+          "queue": 0.0001
+        },
+        "unattributed_s": 0.0019,
+        "reached": {
+          "checked": 0.0046,
+          "delivered": 0.0118
+        },
+        "response_path": "verified_rational_arithmetic",
+        "model_generation": false
+      }
+    },
+    {
+      "request": "In the workshop I have five rolls of ribbon, each between 4 and 7 metres long. If I use two of them, can I be sure at least 15 metres will remain? How should I package the remaining rolls for the next shift?",
+      "response": "With 3 of the original 5 left, the total would be 12 to 21 metres. The total isn't guaranteed to be at least 15 metres. If each item measures 4 metres, any choice leaves 12 metres.\n\nPack the 3 remaining rolls so each can be taken out separately. Label each with its measured amount in metres. Choose packaging to fit the actual rolls.\n\nThis assumes the remaining items stay available within their stated ranges.",
+      "status": "checked_composite_calculation",
+      "http": 200,
+      "seconds": 1.178,
+      "own_http": 200,
+      "other_http": 404,
+      "model_used": false,
+      "generations": null,
+      "complete": true,
+      "durable": true,
+      "timing": {
+        "duration_s": 1.1299,
+        "latency_s": {
+          "binding": 0.1661,
+          "preparation": 0.1482
+        },
+        "unattributed_s": 0.8156,
+        "reached": {
+          "delivered": 1.1299
+        },
+        "response_path": "checked_composite_calculation",
+        "model_generation": false
+      }
+    }
+  ],
+  "grounded_synthetic_captures": {
+    "inputs": {
+      "anchors": {
+        "ready": {
+          "measurements": {
+            "indicator": [
+              0,
+              20
+            ]
+          },
+          "reading": {
+            "observation": "ready",
+            "legal_actions": [
+              "step"
+            ]
+          }
+        },
+        "finished": {
+          "measurements": {
+            "indicator": [
+              230,
+              255
+            ]
+          },
+          "reading": {
+            "observation": "finished",
+            "terminal": 1
+          }
+        }
+      },
+      "starting_read": {
+        "surface": "synthetic-workshop-control",
+        "epoch": "supplied-captures",
+        "sequence": 0,
+        "capture_sha256": "51bfb1436addfc33d35b9afc0fcd8e0d2c5f1b43fc9a36eb4709fe5bd5d0a4ab",
+        "measurements": {
+          "indicator": [
+            2,
+            6
+          ]
+        }
+      },
+      "require_outcome_inventories": true,
+      "trials": [
+        {
+          "before": {
+            "surface": "synthetic-workshop-control",
+            "epoch": "supplied-captures",
+            "sequence": 0,
+            "capture_sha256": "51bfb1436addfc33d35b9afc0fcd8e0d2c5f1b43fc9a36eb4709fe5bd5d0a4ab",
+            "measurements": {
+              "indicator": [
+                2,
+                6
+              ]
+            }
+          },
+          "after": {
+            "surface": "synthetic-workshop-control",
+            "epoch": "supplied-captures",
+            "sequence": 1,
+            "capture_sha256": "9a0721bea52fd9f20abdb6ff7483bc3520e3d74a4f8240cc636eb32e2448edde",
+            "measurements": {
+              "indicator": [
+                230,
+                232
+              ]
+            }
+          },
+          "action": "step"
+        },
+        {
+          "before": {
+            "surface": "synthetic-workshop-control",
+            "epoch": "supplied-captures",
+            "sequence": 2,
+            "capture_sha256": "5c3f790d9f6930c4e3beb408eb2963cccd67cf4be622e398eb2be9b999e2e93b",
+            "measurements": {
+              "indicator": [
+                4,
+                5
+              ]
+            }
+          },
+          "after": {
+            "surface": "synthetic-workshop-control",
+            "epoch": "supplied-captures",
+            "sequence": 3,
+            "capture_sha256": "85e5769553c5c4fb92a73cb65f9abc9fd3044a17f2282823ebd51c62ebb0d428",
+            "measurements": {
+              "indicator": [
+                240,
+                246
+              ]
+            }
+          },
+          "action": "step"
+        }
+      ]
+    },
+    "checks": [
+      {
+        "inventories_supplied": false,
+        "outcome_inventories": [],
+        "complete": false,
+        "model_used": false,
+        "status": "native_problem_unresolved",
+        "response": "Check a transition model from the supplied captures yielded the capture model remains open. The observations do not yet establish the requested scope. Obtain the full list of possible outcomes of 'step' at 'ready'.",
+        "http": 200,
+        "seconds": 0.721,
+        "own_http": 200,
+        "other_http": 404,
+        "durable": true
+      },
+      {
+        "inventories_supplied": true,
+        "outcome_inventories": [
+          {
+            "state": "ready",
+            "action": "step",
+            "successors": [
+              "finished"
+            ]
+          }
+        ],
+        "complete": true,
+        "model_used": false,
+        "status": "native_problem_checked",
+        "response": "Check a transition model from the supplied captures yielded a checked transition model. The repeated captures support 2 outcome classes under the supplied anchors and controls.",
+        "http": 200,
+        "seconds": 0.296,
+        "own_http": 200,
+        "other_http": 404,
+        "durable": true
+      }
+    ]
+  }
+}

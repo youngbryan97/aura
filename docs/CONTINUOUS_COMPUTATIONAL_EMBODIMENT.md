@@ -255,7 +255,11 @@ Repeated captures of a single result establish that it occurs. The stricter
 check leaves the policy unresolved until the full outcome inventory is
 supplied and each listed result has been observed. The native reply names
 the action whose inventory is missing.
-[Capture regression](../tests/test_grounded_finite_trace.py)
+The signed runtime left the policy unresolved after two supplied captures
+agreed, then checked the reachable model when given the matching outcome
+inventory. Both replies survived scoped readback with zero model generations.
+[Capture regression](../tests/test_grounded_finite_trace.py) ·
+[Signed replay](evidence/F25_SIGNED_NATIVE_DELIVERY_AND_OUTCOME_INVENTORY_2026-12-20.json)
 
 The [bounded acquisition tests](../tests/test_finite_state_abstraction.py)
 also exercise reset trials with variable outcomes and declared successor

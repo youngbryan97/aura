@@ -152,6 +152,15 @@ The binder audit and these cross-faculty trials answer different questions.
 
 ## Native results inside an open reply
 
+In signed build `a00f52d9f`, the ordinary chat route returned exact integer
+and rational answers in 0.030 and 0.053 seconds over HTTP. Both turn receipts
+recorded preparation, foreground queue and delivery separately. A workshop
+request took 1.178 seconds and delivered the checked remaining range, the
+guarantee verdict and the requested packing advice. All three replies used
+zero model generations and survived scoped readback. These timings are of
+individual requests on the warmed runtime.
+[Signed receipt](evidence/F25_SIGNED_NATIVE_DELIVERY_AND_OUTCOME_INVENTORY_2026-12-20.json)
+
 The turn can keep a checked result even when the request also needs
 interpretation or outside evidence. Supporting evidence records its producer,
 source, result and scope under the exact request. The conversation receives
