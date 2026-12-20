@@ -228,10 +228,10 @@ def test_no_words_of_hers_are_asked_for(asked):
     assert leaves_her_words_to_supply(asked) is False
 
 
-@pytest.mark.xfail(strict=True, reason="WordNet does not say these nouns are made of words")
 @pytest.mark.parametrize("asked", NOT_READ_YET)
 def test_kinds_of_writing_she_does_not_know_yet(asked):
-    assert leaves_her_words_to_supply(asked) is True
+    """Each of these is hers to write, and she reads that it is not. When one is read right, it moves to SHE_WRITES."""
+    assert leaves_her_words_to_supply(asked) is False
 
 
 @pytest.mark.parametrize("asked", ["Save the clipboard into a file", "Create a note from the clipboard.",
