@@ -150,6 +150,7 @@ class HumorAttempt:
     landed: bool | None = None
     reaction_digest: str = ""
     reaction_at: float | None = None
+    feedback_closed_at: float | None = None
     classification_confidence: float = 0.0
     evidence_source: str = "delivered_response"
 
@@ -199,6 +200,12 @@ class HumorAttempt:
             else None
         )
         receipt_id = _bounded_text(data.get("delivery_receipt_id"), limit=200)
+        session_digest = _digest_or_empty(data.get("session_digest"))
+        # An old snapshot did not retain whether the next output or input
+        # closed feedback. Only an explicitly recorded open window can resume.
+        closed_raw = data.get("feedback_closed_at", delivered_at)
+        closed_at = (_bounded_float(closed_raw, delivered_at, low=delivered_at, high=10**12)
+                     if closed_raw is not None or not receipt_id or not session_digest else None)
         raw_landed = data.get("landed")
         landed = (
             raw_landed
@@ -225,10 +232,11 @@ class HumorAttempt:
             topic_category=topic_category,
             context_register=_normalize_register(data.get("context_register")),
             delivery_receipt_id=receipt_id,
-            session_digest=_digest_or_empty(data.get("session_digest")),
+            session_digest=session_digest,
             landed=landed,
             reaction_digest=reaction_digest,
             reaction_at=reaction_at,
+            feedback_closed_at=reaction_at if closed_at is None else max(closed_at, reaction_at or 0.0),
             classification_confidence=_bounded_float(
                 data.get("classification_confidence"),
                 0.0,
@@ -365,12 +373,6 @@ class BanterState:
         return BanterState(**asdict(self))
 
 
-@dataclass(frozen=True)
-class PendingHumorAttempt:
-    attempt_id: str
-    expires_at: float
-
-
 class HumorEngine:
     """Owns delivered-attempt pairing and projects authority-backed humor guidance."""
 
@@ -399,7 +401,6 @@ class HumorEngine:
         self._attempts: dict[str, list[HumorAttempt]] = {}
         self._profiles: dict[str, HumorProfile] = {}
         self._banter_states: dict[tuple[str, str], BanterState] = {}
-        self._pending: dict[tuple[str, str], PendingHumorAttempt] = {}
         self._lock = threading.RLock()
         migrated = self._authority.quarantine_legacy_snapshot_file(
             self._legacy_path,
@@ -415,10 +416,9 @@ class HumorEngine:
         with self._lock:
             self._attempts.pop(user_id, None)
             self._profiles.pop(user_id, None)
-            for records in (self._banter_states, self._pending):
-                for key in tuple(records):
-                    if key[0] == user_id:
-                        records.pop(key, None)
+            for key in tuple(self._banter_states):
+                if key[0] == user_id:
+                    self._banter_states.pop(key, None)
 
     @staticmethod
     def _scope(user_id: str, session_id: str | None = None) -> tuple[str, str]:
@@ -434,7 +434,6 @@ class HumorEngine:
         keys = [key for key in self._banter_states if key[0] == scope[0]]
         for expired in keys[:-_MAX_ATTEMPTS_PER_USER]:
             self._banter_states.pop(expired, None)
-            self._pending.pop(expired, None)
         return state
 
     def _load_user(self, user_id: str, *, purpose: str) -> bool:
@@ -448,7 +447,9 @@ class HumorEngine:
                 kind=_SNAPSHOT_KIND,
                 purpose=purpose,
             )
-            if payload is not None:
+            if payload is None:
+                self._clear_user(user_id)
+            else:
                 raw_attempts = payload.get("attempts") or []
                 raw_profile = payload.get("profile") or {}
                 if isinstance(raw_attempts, list):
@@ -492,6 +493,13 @@ class HumorEngine:
                 record_degradation("humor_engine", exc)
                 logger.error("Humor authority save failed: %s", exc)
 
+    def _latest_attempt(self, scope: tuple[str, str]) -> HumorAttempt | None:
+        return max(
+            (attempt for attempt in self._attempts.get(scope[0], ()) if attempt.session_digest == scope[1]),
+            key=lambda attempt: (attempt.delivered_at, attempt.feedback_closed_at or 0.0),
+            default=None,
+        )
+
     def observe_delivered_response(
         self,
         user_id: str,
@@ -512,10 +520,13 @@ class HumorEngine:
                 return None
             descriptor = self._classify_delivered_humor(response, metadata or {})
             if descriptor is None:
-                state = self._banter_states.get(scope)
-                if state is not None and at > state._last_delivery_at:
-                    state._last_delivery_at = at
-                    self._pending.pop(scope, None)
+                if self._load_user(user_id, purpose="recall"):
+                    latest = self._latest_attempt(scope)
+                    if latest is not None and at > max(latest.delivered_at, latest.feedback_closed_at or 0.0):
+                        self._state_for(scope)._last_delivery_at = at
+                        if latest.feedback_closed_at is None or at <= latest.expires_at:
+                            latest.feedback_closed_at = at
+                            self._persist_user(user_id)
                 return None
             humor_type, topic, register, evidence_source = descriptor
             return self.record_attempt(
@@ -557,6 +568,20 @@ class HumorEngine:
             if previous is not None:
                 digest = hashlib.sha256(response.encode("utf-8", errors="replace")).hexdigest()
                 return previous if previous.session_digest == scope[1] and previous.response_digest == digest else None
+            state = self._state_for(scope)
+            latest = self._latest_attempt(scope)
+            last_delivery_at = state._last_delivery_at
+            last_closure_at = 0.0
+            if latest is not None:
+                last_delivery_at = max(last_delivery_at, latest.delivered_at)
+                last_closure_at = latest.feedback_closed_at or 0.0
+                if latest.reaction_at != latest.feedback_closed_at:
+                    last_delivery_at = max(last_delivery_at, last_closure_at)
+            open_window = at > last_delivery_at and at >= max(last_closure_at, state._last_observed_at)
+            if open_window:
+                state._last_delivery_at = at
+                if latest is not None and latest.feedback_closed_at is None:
+                    latest.feedback_closed_at = at
             attempt = HumorAttempt(
                 delivered_at=at,
                 expires_at=at + _FEEDBACK_WINDOW_SECONDS,
@@ -569,6 +594,7 @@ class HumorEngine:
                 context_register=_normalize_register(register),
                 delivery_receipt_id=receipt_id,
                 session_digest=scope[1],
+                feedback_closed_at=None if open_window else max(at, last_delivery_at, last_closure_at, state._last_observed_at),
                 evidence_source=_bounded_text(
                     evidence_source,
                     limit=80,
@@ -577,13 +603,6 @@ class HumorEngine:
             )
             attempts.append(attempt)
             self._attempts[user_id] = attempts[-_MAX_ATTEMPTS_PER_USER:]
-            state = self._state_for(scope)
-            if at > state._last_delivery_at and at >= state._last_observed_at:
-                state._last_delivery_at = at
-                self._pending[scope] = PendingHumorAttempt(
-                    attempt_id=attempt.id,
-                    expires_at=attempt.expires_at,
-                )
             self._persist_user(user_id)
             return attempt
 
@@ -604,26 +623,15 @@ class HumorEngine:
                 if at <= state._last_observed_at:
                     return None
                 state._last_observed_at = at
-            pending = self._pending.get(scope)
-            if pending is None or at > pending.expires_at:
-                self._pending.pop(scope, None)
-                return None
             if not self._load_user(user_id, purpose="recall"):
                 return None
-            attempt = next(
-                (
-                    item
-                    for item in reversed(self._attempts.get(user_id, []))
-                    if item.id == pending.attempt_id
-                ),
-                None,
-            )
-            if attempt is None or attempt.landed is not None or attempt.reaction_at is not None:
-                self._pending.pop(scope, None)
+            attempt = self._latest_attempt(scope)
+            if attempt is None or attempt.feedback_closed_at is not None or at <= attempt.delivered_at:
                 return None
-            if at <= attempt.delivered_at:
+            attempt.feedback_closed_at = at
+            if at > attempt.expires_at:
+                self._persist_user(user_id)
                 return None
-            self._pending.pop(scope, None)
             attempt.landed = landed
             attempt.reaction_digest = hashlib.sha256(
                 str(user_message or "").encode("utf-8", errors="replace")
@@ -916,10 +924,14 @@ class HumorEngine:
             if not self._authority.allows(user_id, _SNAPSHOT_KIND, "recall") or self._holds_nothing_for(user_id):
                 self._clear_user(user_id)
         with self._lock:
+            at = float(self._now())
             return {
                 "profiles": len(self._profiles),
                 "total_attempts": sum(len(items) for items in self._attempts.values()),
-                "pending_feedback_windows": len(self._pending),
+                "pending_feedback_windows": sum(
+                    attempt.feedback_closed_at is None and attempt.expires_at >= at
+                    for items in self._attempts.values() for attempt in items
+                ),
                 "active_banter_agents": len({agent for (agent, _), state in self._banter_states.items() if state.active}),
                 "canonical_owner": "relational_memory",
             }
@@ -928,7 +940,7 @@ class HumorEngine:
         """Nothing kept for this person (deleted, or not yet kept): a cached view of them would outlive a deletion."""
         return self._authority.load_snapshot(
             user_id, namespace=_SNAPSHOT_NAMESPACE, kind=_SNAPSHOT_KIND, purpose="recall"
-        ) is None and not any(key[0] == user_id for key in self._pending)
+        ) is None
 
     def get_profile(self, user_id: str) -> HumorProfile | None:
         if not self._load_user(user_id, purpose="recall"):

@@ -395,6 +395,53 @@ def test_replayed_or_late_delivery_cannot_open_a_new_humor_feedback_window(tmp_p
     assert engine.get_profile("bryan").scored_attempts == 2
 
 
+@pytest.mark.parametrize(("intervening", "expected"), [
+    ("none", True), ("other conversation", True), ("plain reply", None), ("neutral reaction", None), ("expired", None),
+])
+def test_only_current_scoped_feedback_survives_restart(tmp_path, intervening, expected):
+    from core.conversation.session_scope import conversation_session_scope
+
+    now = [100.0]
+    engine, _ = _engine(tmp_path, now)
+    with conversation_session_scope("project"):
+        first = _attempt(engine, now)
+    assert first is not None
+    now[0] = 101.0
+    if intervening == "neutral reaction":
+        assert engine.record_reaction("bryan", "continue", session_id="project") is None
+    if intervening == "expired":
+        now[0] = 1901.0
+
+    # Read the encrypted snapshot through a new authority instance.
+    reopened = HumorEngine(tmp_path / "humor_profiles.json", authority=_authority(tmp_path, now), now_fn=lambda: now[0])
+    if intervening in {"plain reply", "other conversation"}:
+        assert reopened.observe_delivered_response(
+            "bryan", "The current total is four.", delivery_receipt_id="plain",
+            session_id="project" if intervening == "plain reply" else "other",
+        ) is None
+    now[0] += 1
+    assert reopened.record_reaction("bryan", "lol, that landed", session_id="wrong") is None
+    assert reopened.record_reaction("bryan", "lol, that landed", session_id="project") is expected
+    assert reopened.get_profile("bryan").scored_attempts == int(expected is True)
+
+    again = HumorEngine(tmp_path / "humor_profiles.json", authority=_authority(tmp_path, now), now_fn=lambda: now[0])
+    now[0] += 1
+    assert again.record_reaction("bryan", "lol", session_id="project") is None
+    assert again.get_status()["pending_feedback_windows"] == 0
+
+
+def test_a_session_only_feedback_window_does_not_survive_restart(tmp_path):
+    now = [100.0]
+    engine, _ = _engine(tmp_path, now, durable=False)
+    assert _attempt(engine, now)
+    assert engine.get_status()["pending_feedback_windows"] == 1
+
+    now[0] = 102.0
+    reopened = HumorEngine(tmp_path / "humor_profiles.json", authority=_authority(tmp_path, now), now_fn=lambda: now[0])
+    assert reopened.record_reaction("bryan", "lol") is None
+    assert reopened.get_status()["pending_feedback_windows"] == 0
+
+
 def test_humor_callback_requires_prompt_permission_for_the_shared_memory(tmp_path, monkeypatch):
     from core.memory import shared_ground
 
