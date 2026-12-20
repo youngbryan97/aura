@@ -140,6 +140,7 @@ async def _serve_the_bounded_repair(
     lane: Any,
     pending_exchange_id: Any,
     by_the_smaller_model: bool = False,
+    fallback_generation: dict[str, str] | None = None,
 ) -> tuple[Any, Any, Any]:
     """Serve the bounded repair when the cognitive engine could not answer.
 
@@ -160,57 +161,65 @@ async def _serve_the_bounded_repair(
         nonlocal lane, pending_exchange_id
         if bounded_repair:
             confidence = "fallback" if by_the_smaller_model else "bounded"
+            response_path = "bounded_model_fallback" if by_the_smaller_model else "cognitive_engine_self_process_grounding"
+            exchange_metadata: dict[str, Any] = {"response_confidence": confidence}
+            if by_the_smaller_model:
+                exchange_metadata["fallback_generation"] = fallback_generation or {}
             _live_turn_trace.update(
                 {
                     "cognitive_engine_reply_accepted": False,
                     "cognitive_engine_reply_failed": True,
                     "bounded_contract_used": True,
-                    "legacy_fallback_used": False,
+                    "legacy_fallback_used": by_the_smaller_model,
                     "post_generation_repair_applied": True,
-                    "deterministic_repair_applied": True,
-                    "response_path": "cognitive_engine_self_process_grounding",
-                    "canonical_grounding_used": True,
+                    "deterministic_repair_applied": not by_the_smaller_model,
+                    "response_path": response_path,
+                    "canonical_grounding_used": not by_the_smaller_model,
                 }
             )
             lane = _mark_conversation_lane_state(
-                "cognitive_engine_self_process_grounding",
+                response_path,
                 state="recovering",
             )
             logger.warning(
-                "Desktop CognitiveEngine produced no acceptable reply; serving canonical "
-                "self-process grounding from live context instead of legacy fallback."
+                "Desktop CognitiveEngine produced no acceptable reply; serving %s.", response_path,
             )
             if pending_exchange_id:
                 await _chat_preflight._complete_logged_exchange(
                     pending_exchange_id,
                     _semantic_user_message,
                     bounded_repair,
-                    record_experience=True,
+                    record_experience=not by_the_smaller_model,
+                    exchange_metadata=exchange_metadata,
                 )
                 pending_exchange_id = None
             await _emit_chat_output_receipt(
                 bounded_repair,
                 cause="chat_response",
                 metadata={
-                    "response_confidence": confidence,
-                    "path": "cognitive_engine_self_process_grounding",
-                    "status": "cognitive_engine_self_process_grounding",
+                    **exchange_metadata,
+                    "path": response_path,
+                    "status": response_path,
                     "reason": "desktop_cognitive_engine_required_no_reply",
                 },
             )
             return JSONResponse(
                 {
                     "response": bounded_repair,
-                    "status": "cognitive_engine_self_process_grounding",
+                    "status": response_path,
                     "reason": "desktop_cognitive_engine_required_no_reply",
                     "conversation_lane": lane,
                     "response_confidence": confidence,
-                    "live_turn_contract": _live_turn_contract(
-                        lane_status=lane,
-                        response_confidence=confidence,
-                        status="cognitive_engine_self_process_grounding",
-                        reply_source="cognitive_engine_self_process_grounding",
-                    ),
+                    "live_turn_contract": {
+                        **_live_turn_contract(
+                            lane_status=lane,
+                            response_confidence=confidence,
+                            status=response_path,
+                            reply_source=response_path,
+                        ),
+                        **({"model_generation_used": True, "fallback_generation": fallback_generation or {}}
+                           if by_the_smaller_model else {}),
+                    },
                 }
             )
         return _SEAM_FELL_THROUGH

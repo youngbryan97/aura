@@ -1672,7 +1672,7 @@ const REPLY_CONFIDENCE_BADGES = {
     // Her main model could not finish the turn and the smaller one answered.
     // This said so in a parenthesis appended to the reply itself, a sentence
     // the person had to read past every time.
-    fallback: ['Smaller model', 'Her main model could not finish this turn, so her smaller one answered.', 'smaller-model'],
+    fallback: ['Fallback model', 'The primary conversation route did not produce an accepted reply. A fallback model wrote this response.', 'smaller-model'],
 };
 
 function replyConfidenceBadgeHtml(confidence) {

@@ -338,15 +338,20 @@ async def test_what_the_runtime_held_is_shown_as_its_own(monkeypatch):
 
 
 async def test_what_the_smaller_model_wrote_is_its_answer(monkeypatch):
+    from core.brain.generation_provenance import attributed_text
     from interface.routes import chat, chat_no_reply, chat_preflight
+
+    capture = {}
+    generation = {"endpoint": "Brainstem", "model": "/private/models/compact-lane"}
 
     async def receipt(text, **kwargs):
         return None
 
     async def ladder(message, *, reason, budget_s=None):
-        return "Kobe's 81."
+        return attributed_text("Kobe's 81.", generation)
 
     async def logged(*args, **kwargs):
+        capture.update(kwargs["exchange_metadata"])
         return "committed"
 
     monkeypatch.setattr(chat, "_known_answer_for_this_turn", lambda: "")
@@ -365,6 +370,10 @@ async def test_what_the_smaller_model_wrote_is_its_answer(monkeypatch):
     assert out["response"] == "Kobe's 81."
     assert out["response_confidence"] == "fallback"
     assert "notice" not in out
+    expected = {"endpoint": "Brainstem", "model": "compact-lane", "attribution": "router_configuration"}
+    assert capture == {"response_confidence": "fallback", "fallback_generation": expected}
+    assert out["live_turn_contract"]["fallback_generation"] == expected
+    assert out["live_turn_contract"]["model_generation_used"] is True
 
 
 @pytest.mark.parametrize("recovered", [True, False])

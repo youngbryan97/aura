@@ -10351,7 +10351,10 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                     _semantic_user_message, reason="the cognitive engine produced no acceptable reply",
                     already="", budget_s=_recovery_time_left(),
                 )
+            from .chat_foreground_lane import fallback_generation_metadata
+
             bounded_by_the_ladder = bool(bounded_repair)
+            fallback_generation = fallback_generation_metadata(bounded_repair) if bounded_by_the_ladder else {}
             if not bounded_repair and not skip_bounded_desktop_repair:
                 bounded_repair = await _build_grounded_self_process_repair_reply(
                     _semantic_user_message,
@@ -10399,6 +10402,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                         ))
                         if not _reply_assessment_requires_repair(minimal_assessment):
                             bounded_repair = minimal_repair
+                            bounded_by_the_ladder = False
+                            fallback_generation = {}
                     except _CHAT_RECOVERABLE_ERRORS as exc:
                         record_degradation("chat", exc)
                         logger.debug(
@@ -10418,6 +10423,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 lane=lane,
                 pending_exchange_id=pending_exchange_id,
                 by_the_smaller_model=bounded_by_the_ladder,
+                fallback_generation=fallback_generation,
             )
             if _seam_early_response is not _SEAM_FELL_THROUGH:
                 return _seam_early_response

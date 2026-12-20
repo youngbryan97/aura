@@ -317,6 +317,21 @@ def _mostly_an_earlier_reply(answer: str, dialogue: list[dict[str, str]]) -> boo
     return total > 0 and 2 * repeated > total
 
 
+def fallback_generation_metadata(reply: str) -> dict[str, str]:
+    """Project the local endpoint that supplied fallback prose for this request."""
+    from pathlib import PurePath
+
+    from core.brain.generation_provenance import generation_metadata_of
+
+    metadata = generation_metadata_of(reply)
+    endpoint = metadata.get("endpoint")
+    model = metadata.get("model")
+    if not isinstance(endpoint, str) or not endpoint or not isinstance(model, str) or not model:
+        return {}
+    return {"endpoint": endpoint[:80], "model": PurePath(model).name[:160],
+            "attribution": str(metadata.get("provider_attribution") or "router_configuration")[:40]}
+
+
 async def _answer_from_fallback_ladder(
     user_message: object, *, reason: str, budget_s: float | None = None
 ) -> str:
@@ -511,7 +526,9 @@ async def _answer_from_fallback_ladder(
                 if _has_unfounded_tool_execution_claim(draft, tool_receipts=turn_tool_receipts()):
                     logger.warning("Fallback endpoint %s claimed work this turn's receipts do not show.", endpoint)
                     continue
-                answer = draft
+                from core.brain.generation_provenance import attributed_text
+
+                answer = attributed_text(draft, generation_metadata)
                 break
             if answer or considered:
                 # Something answered, or something was tried and declined. Only

@@ -567,18 +567,21 @@ async def what_a_turn_with_no_reply_returns(
                 lane_status=lane, response_confidence="failed", status=status, reply_source=reply_source,
             ),
         )
+    from .chat_foreground_lane import fallback_generation_metadata
+
+    fallback_generation = fallback_generation_metadata(said)
+    exchange_metadata = {"response_confidence": "fallback", "fallback_generation": fallback_generation}
     if pending_exchange_id:
         await _chat_preflight._complete_logged_exchange(
-            pending_exchange_id, original_message, said, record_experience=False,
+            pending_exchange_id, original_message, said, record_experience=False, exchange_metadata=exchange_metadata,
         )
     else:
         await _chat_preflight._log_exchange(
-            original_message, said, record_experience=False, session_id=session_id,
+            original_message, said, record_experience=False, session_id=session_id, exchange_metadata=exchange_metadata,
         )
     await _chat._emit_chat_output_receipt(
         said, cause="chat_response",
-        metadata={"response_confidence": "fallback", "path": receipt_path or reply_source, "status": status,
-                  "reason": reason},
+        metadata={**exchange_metadata, "path": receipt_path or reply_source, "status": status, "reason": reason},
     )
     return JSONResponse(
         {
@@ -586,9 +589,13 @@ async def what_a_turn_with_no_reply_returns(
             "response_confidence": "fallback",
             "live_turn_contract": await asyncio.to_thread(
                 _fallback_delivery_contract,
-                live_turn_contract(
-                    lane_status=lane, response_confidence="fallback", status=status, reply_source=reply_source,
-                ),
+                {
+                    **live_turn_contract(
+                        lane_status=lane, response_confidence="fallback", status=status, reply_source=reply_source,
+                    ),
+                    "model_generation_used": True,
+                    "fallback_generation": fallback_generation,
+                },
                 original_message, said,
             ),
         },

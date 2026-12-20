@@ -89,6 +89,14 @@ runtime notice, with a terminal receipt that replays under the original key.
 Any unconfirmed effects remain unresolved.
 [Delivery handoff test](../tests/test_chat_delivery_cancellation.py)
 
+A separate signed turn reached the primary Cortex twice and both drafts
+failed the current-topic check. The fallback lane then delivered a reply
+from the separately configured Bonsai model. The chat badge now identifies
+fallback use without asserting parameter count. Both fallback exits retain
+the endpoint and model attribution with the delivered exchange, and a
+deterministic repair no longer inherits the label from a rejected fallback.
+
+
 
 The
 [embodiment](CONTINUOUS_COMPUTATIONAL_EMBODIMENT.md),
