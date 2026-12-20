@@ -405,12 +405,13 @@ class ForegroundInventory:
     status: str
     reason: str = ""
     inventory: ElementInventory | None = None
-    window_identity: tuple[int, int] | None = None
+    window_identity: tuple[int, int, float] | None = None
 
 
 def read_foreground_inventory(application: str, *, within_s: float) -> ForegroundInventory:
     """Read the named foreground window under the one-window capture policy."""
     from core.capabilities import window_server
+    from core.runtime.process_identity import capture_identity, identity_still_current
     from core.security.screen_capture_policy import evaluate_window_capture_admission
 
     def foreground() -> window_server.Window | None:
@@ -423,15 +424,20 @@ def read_foreground_inventory(application: str, *, within_s: float) -> Foregroun
     admission = evaluate_window_capture_admission(window.owner, window.title)
     if not admission.allowed:
         return ForegroundInventory("capture_refused", admission.public_error)
+    identity = capture_identity(window)
+    if identity is None or identity.create_time is None:
+        return ForegroundInventory("window_identity_unavailable", "I could not establish which process owns the window.")
     inventory = inventory_from_window(window, exact_window=True, within_s=within_s)
     if inventory is None:
         return ForegroundInventory("inventory_unavailable", "I could not establish the accessibility tree of the requested window.")
-    if foreground() != window:
+    if foreground() != window or not identity_still_current(identity, window):
         return ForegroundInventory("window_changed", "The foreground window changed while I was reading it.")
     admission = evaluate_window_capture_admission(window.owner, window.title)
     if not admission.allowed:
         return ForegroundInventory("capture_refused", admission.public_error)
-    return ForegroundInventory("observed", inventory=inventory, window_identity=(window.pid, window.number))
+    return ForegroundInventory(
+        "observed", inventory=inventory, window_identity=(identity.pid, window.number, identity.create_time),
+    )
 
 
 def build_inventory(app: str, *, reader: Any = None) -> ElementInventory:

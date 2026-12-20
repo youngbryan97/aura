@@ -408,12 +408,13 @@ def test_window_measurements_leave_aliased_or_ocr_only_controls_unmeasured():
     ).epoch
 
 
-@pytest.mark.parametrize("case", ["grounded", "ambiguous", "private", "changed", "elsewhere"])
+@pytest.mark.parametrize("case", ["grounded", "ambiguous", "private", "changed", "elsewhere", "reused", "unbound"])
 def test_window_grounding_uses_one_permitted_foreground_tree(monkeypatch, case):
     from core.agency.measure_window_transitions import WindowGroundingRequest, read_window_grounding
     from core.capabilities import window_server
     from core.perception import element_inventory
     from core.perception.element_inventory import ElementInventory, ScreenElement
+    from core.runtime import process_identity
     from core.security import screen_capture_policy
 
     window = window_server.Window(10, "Instrument", 42, "Control panel", 0, 0, 600, 400, 0, True)
@@ -430,6 +431,9 @@ def test_window_grounding_uses_one_permitted_foreground_tree(monkeypatch, case):
         return ElementInventory((knob,), app=window.owner, window=window.title)
 
     monkeypatch.setattr(window_server, "windows", windows)
+    monkeypatch.setattr(process_identity, "_create_time", lambda _pid: (
+        None if case == "unbound" else 222.0 if case == "reused" and scans else 111.0
+    ))
     monkeypatch.setattr(element_inventory, "inventory_from_window", read)
     monkeypatch.setattr(screen_capture_policy, "evaluate_window_capture_admission", lambda *_:
                         screen_capture_policy.ScreenCaptureAdmission(case != "private",
@@ -443,13 +447,14 @@ def test_window_grounding_uses_one_permitted_foreground_tree(monkeypatch, case):
     }))
     result = read_window_grounding(request)
     assert result.status == {"grounded": "grounded", "ambiguous": "anchor_unresolved", "private": "capture_refused",
-                             "changed": "window_changed", "elsewhere": "window_not_in_front"}[case]
-    assert scans == ([] if case in {"private", "elsewhere"} else [window.number])
+                             "changed": "window_changed", "elsewhere": "window_not_in_front",
+                             "reused": "window_changed", "unbound": "window_identity_unavailable"}[case]
+    assert scans == ([] if case in {"private", "elsewhere", "unbound"} else [window.number])
     assert result.anchor == ("active" if case == "grounded" else None)
     if case == "ambiguous":
         assert result.measurement is not None and result.measurement.measurements == {"gain": [4, 4]}
         assert result.candidates == ("active", "idle") and result.next_axis == "enabled"
-    if case in {"private", "changed", "elsewhere"}:
+    if case in {"private", "changed", "elsewhere", "reused", "unbound"}:
         assert result.measurement is None
 
 
@@ -515,7 +520,7 @@ def test_foreground_grounding_transfers_with_the_controls_across_display_origins
     def observe(elements):
         observed = replace(inventory, elements=elements)
         monkeypatch.setattr(instrument, "read_foreground_inventory", lambda *_, **__:
-                            ForegroundInventory("observed", inventory=observed, window_identity=(42, 25)))
+                            ForegroundInventory("observed", inventory=observed, window_identity=(42, 25, 123.0)))
         return instrument.read_window_grounding(request)
 
     result = observe(inventory.elements)
@@ -566,7 +571,7 @@ async def test_chat_reports_relative_window_grounding_from_the_owned_capture(mon
 
     def read(application, *, within_s):
         captures.append(application)
-        return ForegroundInventory("observed", inventory=inventory, window_identity=(11, 50))
+        return ForegroundInventory("observed", inventory=inventory, window_identity=(11, 50, 123.0))
 
     monkeypatch.setattr(instrument, "read_foreground_inventory", read)
 
@@ -649,7 +654,7 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
 
     def read(application, *, within_s):
         captures.append(application)
-        return ForegroundInventory("observed", inventory=inventory, window_identity=(11, 50))
+        return ForegroundInventory("observed", inventory=inventory, window_identity=(11, 50, 123.0))
 
     monkeypatch.setattr(instrument, "read_foreground_inventory", read)
     request = {"schema": "aura.window_grounding.v1", "application": "Audio workbench"}

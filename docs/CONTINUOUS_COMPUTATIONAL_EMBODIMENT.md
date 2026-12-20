@@ -438,7 +438,9 @@ calculation remains unresolved. These are isolated execution results.
 The owner can now ask to list visible controls in a named foreground
 application without providing the selectors in advance. The same governed
 window reader checks that the window stays in the foreground and projects
-only visible, enabled controls from its accessibility tree. Duplicate labels
+only visible, enabled controls from its accessibility tree. The read binds
+the window to its process creation time before capture, checks it afterward,
+and carries that identity into the measurement scope. Duplicate labels
 use enough of the observed surrounding text to identify a unique selector.
 The [window controls](../tests/test_grounded_finite_trace.py) feed a discovered
 selector back into the measurement reader and leave an indistinguishable
