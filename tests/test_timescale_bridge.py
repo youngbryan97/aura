@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from core.brain.what_instructs import instructing_sentences
 from core.runtime.timescale_bridge import (
     TimescaleBridge,
     render_timescale_prompt_block,
@@ -57,7 +58,7 @@ def test_timescale_bridge_reconciles_idle_without_inventing_events():
     assert data["foreground_anchor_required"] is True
     assert data["narrative_drift_risk"] >= 0.35
     assert "Chrome" in data["observed_apps"]
-    assert any("Do not invent events" in directive for directive in data["directives"])
+    assert "user returned after" in data["summary"] and "directives" not in data
 
 
 def test_timescale_bridge_prompt_block_is_compact_grounding():
@@ -69,8 +70,8 @@ def test_timescale_bridge_prompt_block_is_compact_grounding():
     block = render_timescale_prompt_block(reconciliation)
 
     assert "TIMESCALE RECONCILIATION" in block
-    assert "Do not invent events" in block
-    assert "do not recite it as telemetry" in block
+    assert "user returned after 100s idle" in block and "recent apps: Notes" in block
+    assert not instructing_sentences(block), "what the runtime read, and no order about it"
 
 
 def test_timescale_bridge_status_reports_observations_and_last_reconciliation():

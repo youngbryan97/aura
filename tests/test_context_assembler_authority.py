@@ -243,12 +243,3 @@ def test_oversized_prompt_preserves_the_referenced_task_only(monkeypatch, tmp_pa
     for assembled in (unrelated, cached, ambiguous):
         assert "TASK CONTINUITY" not in assembled
         assert "PRIVATE_RESTORE" not in assembled
-
-
-def test_json_instruction_does_not_request_internal_chain_of_thought():
-    instruction = ContextAssembler.build_json_schema_instruction()
-    lowered = instruction.lower()
-    assert "internal thought process" not in lowered
-    assert "step 1 of your" not in lowered
-    # A concise user-facing rationale is fine.
-    assert "rationale" in lowered

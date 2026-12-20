@@ -1824,26 +1824,3 @@ class ContextAssembler(_BuildsThePromptBlocks):
             _TOPIC_MEMORY_LIMIT, scored_memories, key=lambda x: x[0]
         )
         return [m[1] for m in top]
-
-    @staticmethod
-    def build_json_schema_instruction() -> str:
-        """Standard JSON output instruction for deep reasoning.
-
-        The optional ``rationale`` field is a SHORT user-facing justification
-        (a sentence or two), not a dump of internal chain-of-thought — asking
-        the model to emit its raw private reasoning both invites unfaithful
-        post-hoc rationalization and surfaces content that is not meant to be
-        part of the reply.
-        """
-        return (
-            "\n\nOUTPUT FORMAT STRICTLY REQUIRED:\n"
-            "You must respond with a fully valid JSON block containing the following fields:\n"
-            "{\n"
-            "  \"content\": \"Your conversational response spoken to the user\",\n"
-            "  \"rationale\": \"One or two sentences of user-facing justification for the response (not internal step-by-step reasoning)\",\n"
-            "  \"action\": {\n"
-            "    \"tool\": \"Name of the tool to use (optional)\",\n"
-            "    \"params\": {}\n"
-            "  }\n"
-            "}\n"
-        )

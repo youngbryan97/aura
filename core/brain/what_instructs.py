@@ -14,7 +14,7 @@ __all__ = ["INSTRUCTS", "ORDERS", "instructing_sentences"]
 
 #: Second person or the imperative, addressed to the model.
 ORDERS = re.compile(
-    r"\bYou are\b|\bYour task\b|\byou must\b|\byou should\b|\bDo not\b|\bDon't\b|\bNever\b|\bAlways\b"
+    r"\bYou are\b|\bYour task\b|\b[Yy]ou must\b|\b[Yy]ou should\b|\bDo not\b|\bDon't\b|\bNever\b|\bAlways\b"
     r"|\bRespond (?:with|only|in)\b|\bReturn only\b|\bOutput only\b|\bYou (?:speak|have|will|can)\b",
 )
 #: In source, a prompt's headed section as well.
@@ -25,6 +25,10 @@ _SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
 
 
 def instructing_sentences(text: object) -> list[str]:
-    """The sentences of ``text``, outside any fence, that address the model or order it."""
-    unfenced = _FENCED.sub(" ", str(text or ""))
+    """The sentences of ``text`` that address the model or order it. What is inside a fence, and what she remembers a
+    person saying, dated and in quotation marks, are somebody else's words."""
+    from core.brain.llm.prompt_envelope import what_the_runtime_wrote
+    from core.conversation.our_shared_past import DATED_QUOTATION
+
+    unfenced = DATED_QUOTATION.sub(" ", what_the_runtime_wrote(_FENCED.sub(" ", str(text or ""))))
     return [part.strip() for part in _SENTENCES.split(unfenced) if part.strip() and ORDERS.search(part)]

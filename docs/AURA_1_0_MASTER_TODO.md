@@ -11375,6 +11375,17 @@ needs her 27B free (her app down, or her app's own influence trials).
     drawn, 17 lost) in 3.5 seconds a move for 4.9. That is no better, and a small loss of strength is not ruled out.
     Those games were at 3 seconds a move on one thread. A look in a live game is far longer, and no match has been
     played at that length.
+  - 20 December: the census of her running (`tools/what_instructs_her.py`) counted other people's words. From 16 December
+    to 03:22 UTC on the 20th it read 841,915 characters of instruction from seven origins, 812,284 of them readings of
+    her own state sent with her practice problems, last on the 17th, and with her reimplementation lab, last on the 19th.
+    In the 15 hours after that it read 826 characters in six dispatches, and each one's first sentence was something
+    Bryan had said: an earlier message of the conversation, or a dated quotation of one. The turn's own record of what
+    was delivered now says which messages are a person's, and a dated quotation or a fenced block of outside text is
+    read as somebody else's. It also missed "You must" where that began a sentence. Reading that found an order for a
+    JSON answer that nothing called, now gone. One reading did give orders: what her timescale bridge says of the time
+    between turns came with up to six ("Do not invent events ...", "do not recite it as telemetry"). It says what it
+    measured and nothing else. The map is 71,368 characters in 168 files. Left: the background asks, and a day of her
+    running with none by the mended census (`tests/test_what_instructs_her.py`).
   - 20 December: what she does on the desktop is never taken from steps her model wrote. A desktop task read a plan out of
     her model's answer before it looked at her own, and a planning contract asked for one, with a schema and a list of
     actions. That is how 164 of her tasks in June and 224 in July were planned, and none since 1 August, when her own

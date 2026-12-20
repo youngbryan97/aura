@@ -37,6 +37,7 @@ does the instructing would be pointless.
 
 from __future__ import annotations
 
+import re
 import secrets
 from enum import StrEnum
 
@@ -44,6 +45,7 @@ __all__ = [
     "Trust",
     "PromptEnvelope",
     "new_envelope",
+    "what_the_runtime_wrote",
 ]
 
 #: Longest an enveloped block may be before it is cut. A block that arrives
@@ -122,6 +124,15 @@ class PromptEnvelope:
         opener = f"BEGIN-{label}-{self._nonce}"
         closer = f"END-{label}-{self._nonce}"
         return f"{opener} ({_HANDLING[trust]})\n{cleaned}\n{closer}\n"
+
+
+_WRAPPED = re.compile(r"^BEGIN-(?P<name>[\w-]+-[0-9A-F]{12}) \((?P<how>[^)\n]*)\)\n(?P<body>.*?)^END-(?P=name)$",
+                      re.DOTALL | re.MULTILINE)
+
+
+def what_the_runtime_wrote(text: str) -> str:
+    """``text`` without its blocks of outside words, and with the fence taken off its readings."""
+    return _WRAPPED.sub(lambda found: " " if found["how"] == _HANDLING[Trust.UNTRUSTED] else found["body"], text)
 
 
 def new_envelope() -> PromptEnvelope:

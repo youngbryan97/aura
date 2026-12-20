@@ -516,10 +516,6 @@
    "characters": 102,
    "strings": 1
   },
-  "core/runtime/timescale_bridge.py": {
-   "characters": 85,
-   "strings": 1
-  },
   "core/science/scientist.py": {
    "characters": 358,
    "strings": 2
@@ -677,5 +673,5 @@
    "strings": 1
   }
  },
- "total_characters": 71453
+ "total_characters": 71368
 }

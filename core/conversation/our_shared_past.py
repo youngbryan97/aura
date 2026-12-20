@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 import time
 from collections.abc import Iterator
@@ -151,6 +152,10 @@ def _what_they_said(scope: SharedPastScope, now: float, cue: str) -> tuple[list[
 
     passages = sorted(related, key=lambda turn: (turn.created_at, turn.turn_id))
     return [describe(turn, cite=False) for turn in dated], [describe(turn, cite=True) for turn in passages], coverage
+
+
+#: What ``describe`` writes for something the person said earlier: when, its turn where it is cited, and their words.
+DATED_QUOTATION = re.compile(r'\[\d{4}-\d\d-\d\dT[\d:+.]+(?: · turn [^\]\n]+)?\] "(?:[^"\\\n]|\\.)*"')
 
 
 def _what_they_watched() -> list[str]:

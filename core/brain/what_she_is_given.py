@@ -341,7 +341,11 @@ def what_instructs_her() -> dict[str, dict[str, int]]:
 
 def _census(given: Any, system_prompt: Any, origin: str, persons_words: str) -> None:
     from core.brain.what_instructs import instructing_sentences
+    from core.conversation.turn_evidence_custody import turn_transcript
 
+    # What the person said before, from the turn's own record of what was delivered: theirs, as this message is.
+    said = {" ".join(persons_words.split())} if persons_words.strip() else set()
+    said |= {" ".join(message["content"].split()) for message in turn_transcript() or () if message["role"] == "user"}
     told = [str(system_prompt or "")]
     for message in given if isinstance(given, list) else []:
         if not isinstance(message, dict):
@@ -349,7 +353,7 @@ def _census(given: Any, system_prompt: Any, origin: str, persons_words: str) -> 
         role, content = str(message.get("role") or "").lower(), str(message.get("content") or "")
         if role == "system":
             told.append(content)
-        elif role != "assistant" and not (persons_words and content.strip() == persons_words.strip()):
+        elif role != "assistant" and not (role == "user" and " ".join(content.split()) in said):
             told.extend(instructing_sentences(content))
     told = [text for text in told if text.strip()]
     counted = _INSTRUCTED.setdefault(origin, [0, 0])

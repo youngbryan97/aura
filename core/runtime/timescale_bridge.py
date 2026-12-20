@@ -89,7 +89,6 @@ class TimescaleReconciliation:
     ambient_summaries: tuple[str, ...] = ()
     ambient_repair_candidates: tuple[str, ...] = ()
     summary: str = ""
-    directives: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -97,7 +96,6 @@ class TimescaleReconciliation:
         data["observed_windows"] = list(self.observed_windows)
         data["ambient_summaries"] = list(self.ambient_summaries)
         data["ambient_repair_candidates"] = list(self.ambient_repair_candidates)
-        data["directives"] = list(self.directives)
         return data
 
 
@@ -273,19 +271,6 @@ class TimescaleBridge:
         if max_novelty >= 0.45:
             drift_risk = max(0.0, drift_risk - 0.15)
 
-        directives = [
-            "Anchor the reply to the user's current message and verified recent conversation.",
-            "Do not invent events, emotions, projects, or narrative developments during idle gaps.",
-        ]
-        if user_returned:
-            directives.append("Treat the user turn as a wake reconciliation after idle time.")
-        if max_memory >= 80.0 or max_threat >= 0.45:
-            directives.append("Prefer compact foreground reasoning and avoid discretionary background expansion.")
-        if low_observation_density:
-            directives.append("If sensory evidence is sparse, say less about the external world rather than filling gaps.")
-        if ambient_event_count:
-            directives.append("Use ambient developer stream facts only as verified background evidence, not as invented user intent.")
-
         apps = tuple(app for app, _ in app_counts.most_common(4))
         windows = tuple(title for title, _ in window_counts.most_common(3))
         summary_parts = []
@@ -297,6 +282,8 @@ class TimescaleBridge:
             summary_parts.append(f"peak load: cpu {max_cpu:.0f}%, memory {max_memory:.0f}%")
         if ambient_summaries:
             summary_parts.append("ambient: " + ambient_summaries[-1])
+        if low_observation_density:
+            summary_parts.append(f"sensory evidence is sparse: {len(recent)} observations")
         if not summary_parts:
             summary_parts.append("no significant idle bridge observations")
 
@@ -319,7 +306,6 @@ class TimescaleBridge:
             ambient_summaries=ambient_summaries,
             ambient_repair_candidates=ambient_repair_candidates,
             summary="; ".join(summary_parts),
-            directives=tuple(directives),
         )
         self._last_user_turn_at = current
         self._last_reconciliation = reconciliation
@@ -369,9 +355,6 @@ def render_timescale_prompt_block(reconciliation: dict[str, Any] | TimescaleReco
         f"risk={data.get('narrative_drift_risk', 0)}, "
         f"anchor_required={bool(data.get('foreground_anchor_required'))}"
     )
-    directives = data.get("directives") if isinstance(data.get("directives"), list) else []
-    for directive in directives[:4]:
-        lines.append(f"- {directive}")
     ambient_summaries = data.get("ambient_summaries") if isinstance(data.get("ambient_summaries"), list) else []
     if ambient_summaries:
         lines.append("- Ambient developer stream: " + "; ".join(str(item) for item in ambient_summaries[:2]))
@@ -382,10 +365,6 @@ def render_timescale_prompt_block(reconciliation: dict[str, Any] | TimescaleReco
     )
     if repair_candidates:
         lines.append("- Background repair candidates: " + ", ".join(str(item) for item in repair_candidates[:4]))
-    lines.append(
-        "Use this to reconcile continuous background state with the current user turn; "
-        "do not recite it as telemetry."
-    )
     return "\n".join(lines)
 
 
