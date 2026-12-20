@@ -10246,7 +10246,7 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
             if channel is not None:
                 if not hasattr(self, '_pending_reply_previews'):
                     self._pending_reply_previews = {}
-                self._pending_reply_previews[req_id] = ReplyPreviewDelivery(channel)
+                self._pending_reply_previews[req_id] = ReplyPreviewDelivery.for_current_turn(channel, req)
         self._current_gen_future = fut
         self._count_in(req_id)
         first_token_hard_ceiling = self._deadline_bound_first_token_hard_ceiling(

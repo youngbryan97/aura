@@ -26,7 +26,7 @@ from core.brain.llm.latent_cortex.output_quality import (
 from core.conversation.word_markers import names_any
 from core.runtime.errors import record_degradation
 from core.runtime.service_access import resolve_inference_gate
-from core.utils.text_after_removal import closed_up
+from core.utils.text_after_removal import closed_up, without_spans
 from interface.routes import chat_desktop_repair as _chat_desktop_repair  # noqa: E402
 from interface.routes import chat_memory_state as _chat_memory_state  # noqa: E402
 from interface.routes import chat_preflight as _chat_preflight  # noqa: E402
@@ -360,6 +360,40 @@ def _drop_sentences_that_put_words_in_his_mouth(
         return text
 
 
+def _hold_quoted_speech_to_transcript(
+    trace: dict[str, Any], *, user_message: str, reply_text: str,
+) -> str:
+    """Withhold a contradicted attribution using the admitted speakers' own words."""
+    from core.brain.her_turn_as_asked import carry_the_record_to_the_next_turn, the_record_says
+    from core.conversation.quoted_speech_attribution import quoted_speech_attribution_conflicts
+    from core.conversation.response_request_coverage import visible_user_request
+    from core.conversation.turn_evidence_custody import turn_transcript
+
+    text = str(reply_text or "")
+    dialogue = turn_transcript()
+    if not text or not dialogue:
+        return text
+    visible = visible_user_request(user_message)
+    if not visible:
+        return text
+    conflicts = quoted_speech_attribution_conflicts(text, dialogue, user_message=visible)
+    if not conflicts:
+        return text
+    kept = without_spans(text, ((claim.sentence_start, claim.sentence_end) for claim in conflicts))
+    for claim in conflicts:
+        the_record_says(
+            f"The claimed quotation {claim.quote[:512]!r} was not established for {claim.claimed_speaker}. "
+            f"The admitted {claim.evidence_role} record contains {claim.evidence[:1200]!r}."
+        )
+    carry_the_record_to_the_next_turn()
+    _append_turn_text_mutation(
+        trace, stage="chat.quoted_speech_attribution", method="measured_sentence_excision",
+        reasons=sorted({claim.reason for claim in conflicts}),
+        before=text, after=kept, deterministic=True, authorship_effect="preserved",
+    )
+    return kept
+
+
 def _enforce_final_requested_output_contract(
     trace: dict[str, Any],
     *,
@@ -392,6 +426,7 @@ def _enforce_final_requested_output_contract(
             requested_output_contract,
         )
 
+        reply_text = _hold_quoted_speech_to_transcript(trace, user_message=user_message, reply_text=reply_text)
         contract = requested_output_contract(user_message)
         # Derived here, not threaded. Three call sites sit in scopes that never
         # had this value, and a shape contract silently enforced against a
@@ -443,6 +478,7 @@ def _enforce_final_requested_output_contract(
             )
             return str(reply_text or "")
         repaired = repair_instruction_shape(user_message, reply_text)
+        repaired = _hold_quoted_speech_to_transcript(trace, user_message=user_message, reply_text=repaired)
         final_assessment = assess_user_facing_reply(user_message, repaired)
         if "fabricated_shared_history" in final_assessment.reasons:
             # The honest remedy for a sentence that puts words in his mouth

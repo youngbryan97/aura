@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from core.voice.duplex.clause_chunker import completed_sentence_prefix
@@ -118,6 +118,25 @@ class ReplyPreviewDelivery:
     channel: Any
     delivered: str = ''
     revised: bool = False
+    dialogue: tuple[dict[str, str], ...] = field(default=(), repr=False)
+    user_message: str = field(default='', repr=False)
+    withheld_prefix: str = field(default='', repr=False)
+
+    @classmethod
+    def for_current_turn(cls, channel: Any, request: dict[str, Any]) -> ReplyPreviewDelivery:
+        """Capture the requesting turn's admitted speech before entering the response listener."""
+        try:
+            from core.conversation.turn_evidence_custody import turn_transcript
+            from core.conversation.user_surface_contract import resolve_user_surface_prompt
+
+            prompt = resolve_user_surface_prompt(request)
+            if not prompt.valid:
+                return cls(channel)
+            # Use the same bounded, complete exchanges as terminal delivery.
+            return cls(channel, dialogue=turn_transcript() or (), user_message=prompt.prompt)
+        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            logger.debug("Preview speech record unavailable (%s).", type(exc).__name__)
+            return cls(channel)
 
     def publish(self, candidate: Any) -> None:
         if self.revised or not isinstance(candidate, str) or not candidate:
@@ -127,6 +146,28 @@ class ReplyPreviewDelivery:
             # onto the earlier branch as though it were the next sentence.
             self.revised = True
             return
+        # The listener runs outside the originating turn. Only the record
+        # captured when this request began can verify who said the words.
+        if self.withheld_prefix and candidate.startswith(self.withheld_prefix):
+            return
+        if self.user_message and any(mark in candidate for mark in ('"', "'", '“', '‘')):
+            try:
+                from core.conversation.quoted_speech_attribution import (
+                    quoted_speech_attribution_conflicts,
+                    unfinished_quoted_speech_attribution,
+                )
+
+                if unfinished_quoted_speech_attribution(candidate, user_message=self.user_message):
+                    return
+                if self.dialogue and quoted_speech_attribution_conflicts(
+                    candidate, self.dialogue, user_message=self.user_message,
+                ):
+                    # The terminal path can retain all independently supported
+                    # sentences. Do not publish the disputed quotation meanwhile.
+                    self.withheld_prefix = candidate
+                    return
+            except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
+                logger.debug("Preview speaker check unavailable (%s).", type(exc).__name__)
         delta = candidate[len(self.delivered):]
         if delta:
             self.channel.publish_threadsafe(delta)

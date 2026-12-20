@@ -143,6 +143,23 @@ exercise those boundaries. This establishes bounded feedback attribution.
 Whether humor itself develops and transfers in unscripted interaction
 requires separate observation.
 
+On December 20 a conversation reply had attributed to Aura a first-person
+quotation synthesised from her earlier descriptions of the other person.
+The quotation checker reads the authenticated dialogue with speaker roles
+intact, distinguishes an observed wrong speaker or reversed address from an
+unverified quotation with related counter-evidence, and leaves hypothetical
+speech and separately attributed quotations alone. A read-only replay of
+the reported incident read four preceding transcript rows and identified one
+unsupported quotation, retaining 9,133 characters of the original reply
+after removing the affected 103 characters. Terminal delivery
+withholds the affected sentence and records the applicable evidence for the
+next turn in that conversation. The preview check uses the same attribution
+rules before publishing a disputed quote. These are scoped checks of explicit
+reported speech. They leave unrestricted pragmatic role resolution open.
+[Quote tests](../tests/test_quoted_speech_attribution.py) ·
+[Terminal tests](../tests/test_a_flagged_sentence_is_dropped_not_the_answer.py) ·
+[Preview tests](../tests/test_speaker_attribution_previews.py)
+
 Voice acknowledgements now expire with the observed pause that admitted them.
 A resumed speaker, ended utterance or changed floor invalidates pending audio.
 The runtime publishes a backchannel event after transport accepts the audio.

@@ -119,3 +119,51 @@ def test_excision_reads_the_same_turn_bound_grounding():
     with bind_turn_evidence_custody(session_id="session", turn_id="turn") as custody:
         assert custody.append_grounding("The greenhouse irrigation timer stopped after the storm.")
         assert response_reliability.shared_history_violations(reply, user) == []
+
+
+def test_terminal_quote_check_preserves_speaker_and_the_rest_of_the_reply():
+    from core.brain.her_turn_as_asked import a_turn_is_asked, with_what_the_record_said
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.utils.injected_blocks import stamp_runtime_payload
+
+    spoken = "I was uneasy because the workshop supervisor reassigned my equipment."
+    previous = "You were uneasy because the workshop supervisor reassigned your equipment."
+    bad = f'If that assumption holds, then when I said “{spoken}” it was true.'
+    before = "We can evaluate the reasoning independently."
+    after = "We can revisit the original question tomorrow."
+    draft = f"{before} {bad} {after}"
+    question = "What did you make of that discussion?"
+    with a_turn_is_asked("workshop-session"), bind_turn_evidence_custody(
+        session_id="workshop-session", turn_id="quote-check",
+    ) as custody:
+        assert custody.record_transcript([stamp_runtime_payload({"user": spoken, "aura": previous})])
+        trace = {}
+        kept = chat_reply_shaping._enforce_or_bind_terminal_output_contract(
+            trace, user_message=question, reply_text=draft,
+        )
+        assert kept == f"{before} {after}"
+        attribution = [item for item in trace["text_mutations"] if item["stage"] == "chat.quoted_speech_attribution"]
+        assert len(attribution) == 1 and attribution[0]["authorship_effect"] == "preserved"
+        proper = f'When you said “{spoken}” I understood the situation.'
+        assert chat_reply_shaping._hold_quoted_speech_to_transcript(
+            {}, user_message=question, reply_text=proper,
+        ) == proper
+    with bind_turn_evidence_custody(session_id="another-conversation", turn_id="quote-check"):
+        assert custody.transcript() is None
+        assert chat_reply_shaping._hold_quoted_speech_to_transcript(
+            {}, user_message=question, reply_text=draft,
+        ) == draft
+    followup = [{"role": "user", "content": "What happened?"}]
+    with a_turn_is_asked("another-conversation"):
+        assert with_what_the_record_said(followup) == followup
+    with a_turn_is_asked("workshop-session"):
+        next_prompt = with_what_the_record_said(followup)[0]["content"]
+        assert "admitted owner record" in next_prompt and spoken in next_prompt
+        assert with_what_the_record_said(followup) == followup
+    with bind_turn_evidence_custody(session_id="perspective-session", turn_id="quote-check") as other:
+        assert other.record_transcript([stamp_runtime_payload({"user": "What do you make of this?", "aura": previous})])
+        trace = {}
+        assert chat_reply_shaping._hold_quoted_speech_to_transcript(
+            trace, user_message=question, reply_text=draft,
+        ) == f"{before} {after}"
+        assert trace["text_mutations"][-1]["reasons"] == ["opposite_perspective"]

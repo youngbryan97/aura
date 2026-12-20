@@ -39,6 +39,13 @@ class UnbackedWorkClaim:
         return self.reason
 
 
+def requests_authored_dialogue(user_message: str) -> bool:
+    """The request calls for a fictional or role-play response."""
+    return bool(re.search(
+        r"\b(?:roleplay|write (?:me )?(?:a story|a scene|a monologue|dialogue))\b", user_message, re.IGNORECASE,
+    ))
+
+
 def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[UnbackedWorkClaim, ...]:
     """Find explicit execution promises and a false system-wide numeric limit.
 
@@ -46,7 +53,7 @@ def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[Unbacke
     execution and pending work use their own typed results and delivery paths.
     This check only reads an authored draft. It never runs or queues anything.
     """
-    if re.search(r"\b(?:roleplay|write (?:me )?(?:a story|a scene|a monologue|dialogue))\b", user_message, re.IGNORECASE):
+    if requests_authored_dialogue(user_message):
         return ()
     protected = protected_reply_material(draft)
     spans = []
