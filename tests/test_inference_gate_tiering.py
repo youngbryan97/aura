@@ -3130,7 +3130,8 @@ async def test_ensure_foreground_ready_accepts_loaded_lane_after_marker_race(mon
 
 
 @pytest.mark.asyncio
-async def test_generate_attempts_ready_lane_that_only_lacks_visible_turn_proof():
+@pytest.mark.parametrize("busy", [False, True])
+async def test_generate_attempts_loaded_lane_even_when_readiness_is_pending(busy):
     gate = InferenceGate()
 
     class _ReadyButUnprovenVisibleGeneratingLane(_RecordingClient):
@@ -3141,8 +3142,9 @@ async def test_generate_attempts_ready_lane_that_only_lacks_visible_turn_proof()
             return {
                 "state": "ready",
                 "last_error": "",
-                "conversation_ready": True,
-                "readiness_blockers": [],
+                "conversation_ready": not busy,
+                "readiness_blockers": ["active_generation_in_flight"] if busy else [],
+                "active_generations": int(busy),
                 "last_ready_at": now,
                 "last_progress_at": now,
                 "last_visible_readiness_at": 0.0,
@@ -3179,6 +3181,7 @@ async def test_generate_attempts_ready_lane_that_only_lacks_visible_turn_proof()
 
     assert result == "I am serving this visible desktop turn through the loaded Cortex lane."
     assert len(client.kwargs) == 1
+    assert client.kwargs[0]["foreground_request"] is True
 
 
 @pytest.mark.asyncio
@@ -4122,7 +4125,7 @@ async def test_foreground_admission_sheds_background_workers_before_retry():
 
     assert snapshot["can_admit"] is True
     gate._shed_background_workers_for_memory_pressure.assert_awaited_once()
-    gc_collect.assert_called_once()
+    gc_collect.assert_not_called()
 
 
 def test_cleanup_closes_primary_and_registered_local_clients_once():

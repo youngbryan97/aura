@@ -41,7 +41,7 @@ async def _warm_the_foreground_lane_before_the_first_attempt(
         logger,
     )
 
-    if not lane_status.get("conversation_ready"):
+    if not lane_status.get("conversation_ready") and not self._lane_only_busy(lane_status):
         blockers = lane_status.get("readiness_blockers") or []
         blocker_text = ", ".join(str(item) for item in blockers[:3]) or "conversation probe"
         logger.info(
@@ -81,7 +81,7 @@ async def _warm_the_foreground_lane_before_the_first_attempt(
             if self._note_foreground_warmup_failure(warmup_exc):
                 primary_warmup_memory_deferred = True
             lane_status = self.get_conversation_status()
-        if not self._lane_can_attempt_visible_conversation_turn(lane_status):
+        if not (self._lane_can_attempt_visible_conversation_turn(lane_status) or self._lane_only_busy(lane_status)):
             skip_initial_primary_attempt = True
             logger.warning(
                 "%s is still not ready after foreground preflight warmup (state=%s, blocked by %s). Skipping the cold first attempt and waiting for recovery before retry.",

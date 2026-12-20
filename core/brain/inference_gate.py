@@ -10029,7 +10029,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                                 )
                                 return ""
                             lane_status = self.get_conversation_status()
-                            if not self._lane_can_attempt_visible_conversation_turn(lane_status):
+                            if not (self._lane_can_attempt_visible_conversation_turn(lane_status) or self._lane_only_busy(lane_status)):
                                 logger.warning(
                                     "%s is not ready after the failed attempt (state=%s); "
                                     "skipping same-lane retry %d.",
