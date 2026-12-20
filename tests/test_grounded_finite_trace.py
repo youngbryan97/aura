@@ -682,6 +682,7 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
         result = json.loads((await chat.api_chat(body, http, None, None)).body)
         assert result["status"] == "window_controls_observed"
         assert result["live_turn_contract"]["model_generation_used"] is False
+        assert result["live_turn_contract"]["semantic_completion_satisfied"] is False
         assert "Level (slider) under Input" in result["response"]
         assert "Level (slider) under Output" in result["response"]
         assert all(word not in result["response"] for word in ("private value", "Duplicated", "Hidden", "Disabled", "OCR only"))
@@ -706,6 +707,7 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
         result = json.loads((await chat.api_chat(body, http, None, None)).body)
         assert result["status"] == "window_measurement_observed"
         assert result["live_turn_contract"]["model_generation_used"] is False
+        assert result["live_turn_contract"]["semantic_completion_satisfied"] is False
         assert '"Input / Level (slider)" = 12' in result["response"]
         assert '"Output / Level (slider)" = 31' in result["response"]
         assert "could not be identified uniquely" in result["response"]
@@ -744,6 +746,7 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
     assert '"Input / Level (slider)" = 97/8' in reply["response"]
     assert '"Output / Level (slider)" = 63/2' in reply["response"]
     assert reply["live_turn_contract"]["model_generation_used"] is False
+    assert reply["live_turn_contract"]["semantic_completion_satisfied"] is True
 
     pinned_request = {**request, "discover_values": True, "value_scale": 1000}
     pinned = instrument.WindowGroundingRequest.model_validate(pinned_request)

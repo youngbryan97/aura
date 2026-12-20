@@ -327,6 +327,7 @@ def _read_discovered_values(
     reason = f"{unread} discovered numeric controls were outside the measurement limits." if unread else ""
     if discovery.omitted_controls or discovery.unresolved_controls:
         reason += (" " if reason else "") + "Some window controls were outside the report or could not be identified uniquely."
-    return WindowGrounding("discovered_values", reason, measurement=measurement,
+    status = "discovered_values_partial" if reason else "discovered_values"
+    return WindowGrounding(status, reason, measurement=measurement,
                            feature_labels={identity: labels[identity] for identity in measurement.measurements},
                            feature_scales={identity: selected[identity].scale or 1 for identity in measurement.measurements})

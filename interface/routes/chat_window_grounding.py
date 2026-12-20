@@ -97,7 +97,7 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
                 text += f" An exact reading of {json.dumps(result.next_axis)} could narrow it down."
         elif result.status == "measurement_partial":
             text += f" I could not uniquely measure {json.dumps(result.next_axis)}."
-        elif result.status == "discovered_values" and result.reason:
+        elif result.status == "discovered_values_partial":
             text += f" {result.reason}"
         elif result.status not in {"measurement_observed", "discovered_values"}:
             text += " The reading falls outside the supplied state definitions."
@@ -129,7 +129,7 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
     }, once=True)
     if discovery is not None:
         status = "window_controls_observed"
-    elif result.status in {"measurement_observed", "discovered_values"}:
+    elif result.status in {"measurement_observed", "discovered_values", "discovered_values_partial"}:
         status = "window_measurement_observed"
     else:
         status = "window_grounded" if result.anchor is not None else "window_grounding_open"
@@ -137,5 +137,9 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
 
     await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)
     record_response_path(status, model_generation=False)
-    complete = result.anchor is not None or discovery is not None or status == "window_measurement_observed"
+    complete = (
+        result.anchor is not None
+        or result.status in {"measurement_observed", "discovered_values"}
+        or (discovery is not None and not (discovery.unresolved_controls or discovery.omitted_controls))
+    )
     return observed_capability_response(said, text, status=status, complete=complete)
