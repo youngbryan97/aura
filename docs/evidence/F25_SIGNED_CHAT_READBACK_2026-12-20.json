@@ -1,0 +1,47 @@
+{
+  "revision": "d74ad935e64fb133fc026ebfaea82db2906d0cb9",
+  "observed_at": "2026-12-20T02:41:58.068967-08:00",
+  "signature_verified": true,
+  "source_verified": true,
+  "runtime_blockers": [],
+  "integrity": {
+    "certification_ready": false,
+    "integrity_blockers": [
+      "integrity:Encrypted memory vault is unavailable."
+    ]
+  },
+  "runs": [
+    {
+      "prompt": "Could you please calculate 631 times 27?",
+      "http": 200,
+      "seconds": 3.751,
+      "status": "verified_integer_arithmetic",
+      "response": "17037",
+      "own_session_http": 200,
+      "other_session_http": 404,
+      "same_response": true,
+      "expected_content": true,
+      "fg_generation_used": false,
+      "fg_generation_count": 0,
+      "authority": true,
+      "complete": true
+    },
+    {
+      "prompt": "In the workshop I have two rolls of ribbon, each between 5 and 7 metres long. If I use one of them, can I be sure at least 6 metres will remain? How should I package the remaining roll for the next shift?",
+      "http": 200,
+      "seconds": 0.293,
+      "status": "checked_composite_calculation",
+      "response": "With 1 of the original 2 left, the total would be 5 to 7 metres. The total isn't guaranteed to be at least 6 metres. If each item measures 5 metres, any choice leaves 5 metres.\n\nPack the remaining roll and label it with its measured amount in metres. Choose packaging to fit the actual roll.\n\nThis assumes the remaining items stay available within their stated ranges.",
+      "own_session_http": 200,
+      "other_session_http": 404,
+      "same_response": true,
+      "expected_content": true,
+      "fg_generation_used": null,
+      "fg_generation_count": null,
+      "authority": true,
+      "complete": true
+    }
+  ],
+  "schema": "aura.signed_runtime_probe.v1",
+  "scope": "Two signed owner-ingress read-only requests and cross-session delivery controls. Delayed screen Work retained by the targeted transcript regression."
+}

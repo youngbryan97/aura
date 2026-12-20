@@ -18,7 +18,7 @@ from typing import Any
 from fastapi.responses import JSONResponse
 
 from core.container import ServiceContainer
-from core.conversation.runtime_notice import NO_REPLY_FORMED, no_reply_fields
+from core.conversation.runtime_notice import NO_REPLY_FORMED, RUNTIME, is_no_reply, no_reply_fields
 from core.runtime.errors import record_degradation
 from core.runtime.executors import off_the_loop, run_interactive_cpu
 from interface.routes import chat_memory_state as _chat_memory_state
@@ -112,22 +112,29 @@ async def _persist_terminal_notice(
     return await _chat_preflight._await_durable_conversation_write(record)
 
 
-async def close_unanswered_exchanges(capture: Any, payload: dict[str, Any]) -> bool:
-    """The delivery boundary's close of a sealed turn that carried a notice and no reply."""
+def ongoing_screen_work_notice_id(payload: dict[str, Any]) -> str:
+    """Read the Work identity carried by a successful runtime progress notice."""
     from interface.routes.chat_work_beside import UNDER_WAY
 
+    if payload.get("status") != UNDER_WAY or payload.get("said_by") != RUNTIME or not is_no_reply(payload):
+        return ""
+    data = payload.get("data")
+    result = data.get("desktop_result") if isinstance(data, dict) else None
+    if not isinstance(result, dict) or result.get("status") != UNDER_WAY or result.get("ok") is not True:
+        return ""
+    work_id = result.get("work_id")
+    return work_id if isinstance(work_id, str) and re.fullmatch(r"desktop:[0-9a-f]{12}", work_id) else ""
+
+
+async def close_unanswered_exchanges(capture: Any, payload: dict[str, Any]) -> bool:
+    """The delivery boundary's close of a sealed turn that carried a notice and no reply."""
     notice = str(payload.get("notice") or "")
     key = payload.get("idempotency_key")
     continuation = payload.get("binding_continuation")
     reply_key = key if (payload.get("awaiting_input") is True and isinstance(continuation, dict)
                         and isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9._:-]{1,240}", key)) else ""
     history_exchange_id = payload.get("history_exchange_id")
-    data = payload.get("data")
-    result = data.get("desktop_result") if isinstance(data, dict) else None
-    work_id = result.get("work_id") if (payload.get("status") == UNDER_WAY
-                                        and isinstance(result, dict) and result.get("status") == UNDER_WAY) else None
-    if not isinstance(work_id, str) or not re.fullmatch(r"desktop:[0-9a-f]{12}", work_id):
-        work_id = ""
+    work_id = ongoing_screen_work_notice_id(payload)
     token = _chat_preflight._TERMINAL_EXCHANGES.set(None)
     committed = True
     try:
@@ -179,10 +186,11 @@ async def no_reply_response(
         except _CHAT_RECOVERABLE_ERRORS as exc:
             record_degradation("chat.unanswered_exchange", exc, action="served the notice without closing its exchange")
     response = no_reply_payload(why=why, held=held, status=status, status_code=status_code, headers=headers, **fields)
+    confidence = _notice_confidence({**fields, "status": status, **notice}, status_code)
     await _emit_chat_output_receipt(
         notice["notice"], cause="runtime_notice", origin="runtime", target="notice",
         metadata={"status": status, "reason": str(fields.get("reason") or ""), "path": path or status,
-                  "response_confidence": "awaiting_input" if fields.get("awaiting_input") is True else "failed"},
+                  "response_confidence": confidence},
     )
     return response
 
@@ -198,12 +206,21 @@ def no_reply_payload(
 ) -> JSONResponse:
     """The same response for an exit that cannot wait; the delivery boundary closes its exchange."""
     notice = no_reply_fields(why, held=held)
-    if fields.get("awaiting_input") is True:
-        notice["response_confidence"] = "awaiting_input"
+    payload = {**fields, "status": status, **notice}
+    payload["response_confidence"] = confidence = _notice_confidence(payload, status_code)
+    if confidence == "observed":
+        logger.info("Chat delivered a progress notice (%s).", status)
+    elif confidence == "awaiting_input":
         logger.info("Chat awaiting input (%s): %s", status, notice["notice"][:240])
     else:
         logger.warning("No reply of hers formed (%s): %s", status, notice["notice"][:240])
-    return JSONResponse({**fields, "status": status, **notice}, status_code=status_code, headers=headers)
+    return JSONResponse(payload, status_code=status_code, headers=headers)
+
+
+def _notice_confidence(payload: dict[str, Any], status_code: int) -> str:
+    if 200 <= status_code < 300 and ongoing_screen_work_notice_id(payload):
+        return "observed"
+    return "awaiting_input" if payload.get("awaiting_input") is True else "failed"
 
 
 async def recover_discarded_control_reply(

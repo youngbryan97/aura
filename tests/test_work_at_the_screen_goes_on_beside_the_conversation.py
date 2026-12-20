@@ -76,7 +76,7 @@ async def test_work_that_outlives_the_turn_goes_on_and_what_it_came_to_is_told(t
         kept.append(answer["response"])
 
     answer = await beside.carried_out(ASKED, game, _as_it_is, came_to=came_to, waits_s=0.05)
-    assert answer["status"] == beside.UNDER_WAY and "I go first." in answer["response"]
+    assert answer["status"] == beside.UNDER_WAY and answer["response"] == "I go first."
     assert beside.under_way() is not None and work_somebody_asked_for.under_way()
     assert "I go first." in beside.what_i_am_in_the_middle_of("How's it going?")
     assert told == []

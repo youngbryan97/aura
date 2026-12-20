@@ -200,7 +200,7 @@ async def test_unspoken_desktop_work_returns_an_open_runtime_notice(chat, monkey
     _read_as(chat, monkeypatch, "resume")
     monkeypatch.setattr(objective, "_retained_board_for", lambda *_: ("Fixture Board", object()))
     native = {"ok": True, "status": beside.UNDER_WAY, "response": "",
-              "result": {"status": beside.UNDER_WAY, "work_id": "desktop:fixture"}}
+              "result": {"ok": True, "status": beside.UNDER_WAY, "work_id": "desktop:abc123def456"}}
     execute = AsyncMock(return_value=native)
     monkeypatch.setattr(objective, "_execute_desktop_objective_from_chat", execute)
     payload = json.loads((await chat.api_chat(
@@ -210,6 +210,7 @@ async def test_unspoken_desktop_work_returns_an_open_runtime_notice(chat, monkey
     assert payload["status"] == beside.UNDER_WAY
     assert payload["response"] == ""
     assert payload["notice"] == "Screen work is in progress."
-    assert payload["data"]["desktop_result"]["work_id"] == "desktop:fixture"
+    assert payload["response_confidence"] == "observed"
+    assert payload["data"]["desktop_result"]["work_id"] == "desktop:abc123def456"
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
     execute.assert_awaited_once()

@@ -317,8 +317,13 @@ def _chat_delivery_state_for_response(
     if "cancel" in status or status in {"delivery_ambiguous", FOREGROUND_PREEMPT_REASON}:
         return DeliveryState.AMBIGUOUS
     if is_no_reply(payload):
-        if (payload.get("awaiting_input") is True or status == "operation_omitted") and 200 <= status_code < 300:
-            return DeliveryState.COMPLETED
+        from interface.routes.chat_no_reply import ongoing_screen_work_notice_id
+
+        if 200 <= status_code < 300:
+            if payload.get("awaiting_input") is True or status == "operation_omitted":
+                return DeliveryState.COMPLETED
+            if ongoing_screen_work_notice_id(payload):
+                return DeliveryState.COMPLETED
         return DeliveryState.FAILED
     # An answer was served. The ladder's reply and a computed result leave
     # through exits whose status still names what failed first —

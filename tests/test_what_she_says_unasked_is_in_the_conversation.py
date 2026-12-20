@@ -5,6 +5,7 @@ in her store, and asked "So what did you think of all three?", she chose Salad F
 """
 
 import asyncio
+import json
 
 import pytest
 
@@ -597,7 +598,8 @@ async def test_delayed_screen_completion_is_restored_after_a_terminal_notice(sto
 
     from core.conversation import sitting
     from core.conversation.our_shared_past import SharedPastScope
-    from interface.routes import chat_preflight
+    from core.runtime.chat_delivery_journal import DeliveryState
+    from interface.routes import chat_delivery, chat_no_reply, chat_preflight
     from interface.routes.chat_work_beside import UNDER_WAY, _said
 
     initial = _exchange("screen-notice", "Read the instrument.", "", status="pending")
@@ -612,8 +614,17 @@ async def test_delayed_screen_completion_is_restored_after_a_terminal_notice(sto
         exchange_id: {"session": session, "principal": principal, "surface": "owner", "user": initial["user"]},
     })
     notice = "Screen work is in progress."
-    payload = {"history_exchange_id": exchange_id, "notice": notice, "response": "", "status": UNDER_WAY,
-               "data": {"desktop_result": {"status": UNDER_WAY, "work_id": work_id}}}
+    data = {"desktop_result": {"status": UNDER_WAY, "work_id": work_id, "ok": True}}
+    response = chat_no_reply.no_reply_payload(
+        why=notice, status=UNDER_WAY, history_exchange_id=exchange_id, data=data,
+        live_turn_contract={"semantic_completion_satisfied": False},
+    )
+    payload = json.loads(response.body)
+    assert payload["response_confidence"] == "observed"
+    assert payload["response"] == "" and payload["live_turn_contract"]["semantic_completion_satisfied"] is False
+    assert chat_delivery._chat_delivery_state_for_response(payload, 200) == DeliveryState.COMPLETED
+    assert chat_delivery._chat_delivery_state_for_response(payload, 503) == DeliveryState.FAILED
+    assert chat_delivery._chat_delivery_state_for_response({**payload, "data": {}}, 200) == DeliveryState.FAILED
     assert await chat_preflight.finalize_terminal_exchanges(capture, payload)
     store.record_turn("user", "A different request.", cid="other:user", **identity)
     store.record_terminal_notice(exchange_id="other", user="A different request.", notice=notice, **identity)

@@ -136,7 +136,7 @@ async def carried_out(
         return await what_it_came_to(task.result())
     _goes_on_beside(going, what_it_came_to, came_to)
     logger.info("Work %s goes on beside the conversation: %s", work.id, work.title)
-    return {"ok": True, "status": UNDER_WAY, "response": await _told_as_it_goes(going),
+    return {"ok": True, "status": UNDER_WAY, "response": " ".join(_said_at(going.work)),
             "result": {"ok": True, "status": UNDER_WAY, "work_id": work.id}}
 
 
@@ -173,12 +173,6 @@ async def _tells_what_it_came_to(going: _Going, what_it_came_to: Callable[[Any],
             going.work.trouble(f"What this came to was not told in the conversation: {type(exc).__name__}")
             return
     logger.info("Work %s ended (%s) and was %s.", going.work.id, executed.get("status"), "told" if kept else "not told")
-
-
-async def _told_as_it_goes(going: _Going) -> str:
-    """Her word that it is under way, from what she has said and done at it."""
-    return await _her_words(going.asked, f"what she has begun and is doing now, as her record of it has it: {_the_record(going.work)}",
-                            or_else=" ".join(_said_at(going.work)))
 
 
 async def _told_of(going: _Going, executed: dict[str, Any]) -> str:
