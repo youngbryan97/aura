@@ -10,6 +10,7 @@ import hmac
 import json
 import logging
 import math
+import re
 import sqlite3
 import threading
 import time
@@ -83,7 +84,8 @@ CREATE INDEX IF NOT EXISTS idx_sessions_active ON sessions(last_active DESC);
 CREATE TABLE IF NOT EXISTS conversation_terminal_notices (
     user_turn_id TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,
     notice       TEXT NOT NULL,
-    binding_reply_to TEXT NOT NULL DEFAULT ''
+    binding_reply_to TEXT NOT NULL DEFAULT '',
+    work_subject_id TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS turn_revisions (
@@ -349,6 +351,8 @@ class ConversationPersistence:
             notice_columns = {str(row[1]) for row in con.execute("PRAGMA table_info(conversation_terminal_notices)")}
             if "binding_reply_to" not in notice_columns:
                 con.execute("ALTER TABLE conversation_terminal_notices ADD COLUMN binding_reply_to TEXT NOT NULL DEFAULT ''")
+            if "work_subject_id" not in notice_columns:
+                con.execute("ALTER TABLE conversation_terminal_notices ADD COLUMN work_subject_id TEXT NOT NULL DEFAULT ''")
             existing_columns = {
                 str(row[1])
                 for row in con.execute("PRAGMA table_info(conversation_memory_outbox)")
@@ -1419,7 +1423,7 @@ class ConversationPersistence:
     def record_terminal_notice(
         self, *, session_id: str, exchange_id: str, user: str, notice: str,
         principal_id: str, principal_surface: str,
-        binding_reply_to: str = "",
+        binding_reply_to: str = "", work_subject_id: str = "",
     ) -> None:
         """Attach a sealed runtime outcome to its exact authorized user turn."""
         principal, surface = _principal_binding(principal_id, principal_surface)
@@ -1427,6 +1431,8 @@ class ConversationPersistence:
         notice = _safe_text(notice, max_chars=MAX_TURN_METADATA_CHARS).strip()
         if not all((principal, surface, session_id, exchange_id, user, notice)):
             raise ValueError("a terminal notice needs an exact conversation and user turn")
+        if work_subject_id and (surface != "owner" or not re.fullmatch(r"desktop:[0-9a-f]{12}", work_subject_id)):
+            raise ValueError("a screen Work notice needs an exact owner and Work identity")
         with self._write_lock, connecting(self._connect()) as con:
             con.execute("BEGIN IMMEDIATE")
             session = con.execute("SELECT metadata FROM sessions WHERE id = ?", (session_id,)).fetchone()
@@ -1446,20 +1452,29 @@ class ConversationPersistence:
                 return
             turn_id = rows[0]["id"]
             existing = con.execute(
-                "SELECT notice, binding_reply_to FROM conversation_terminal_notices WHERE user_turn_id = ?", (turn_id,),
+                "SELECT notice, binding_reply_to, work_subject_id FROM conversation_terminal_notices WHERE user_turn_id = ?",
+                (turn_id,),
             ).fetchone()
             if existing is not None:
                 if existing["notice"] != notice:
                     raise ValueError("terminal notice differs from the original outcome")
-                if binding_reply_to:
-                    if existing["binding_reply_to"] and existing["binding_reply_to"] != binding_reply_to:
-                        raise ValueError("terminal notice belongs to a different binding")
-                    if not existing["binding_reply_to"]:
-                        con.execute("UPDATE conversation_terminal_notices SET binding_reply_to = ? WHERE user_turn_id = ?",
-                                    (binding_reply_to, turn_id))
-                        self._commit_history(con)
+                previous_binding, previous_work = existing["binding_reply_to"], existing["work_subject_id"]
+                if binding_reply_to and previous_binding and binding_reply_to != previous_binding:
+                    raise ValueError("terminal notice belongs to a different binding")
+                if work_subject_id and previous_work and work_subject_id != previous_work:
+                    raise ValueError("terminal notice belongs to different Work")
+                binding, work = previous_binding or binding_reply_to, previous_work or work_subject_id
+                if (binding, work) != (previous_binding, previous_work):
+                    con.execute(
+                        "UPDATE conversation_terminal_notices SET binding_reply_to = ?, work_subject_id = ? WHERE user_turn_id = ?",
+                        (binding, work, turn_id),
+                    )
+                    self._commit_history(con)
                 return
-            con.execute("INSERT INTO conversation_terminal_notices VALUES (?, ?, ?)", (turn_id, notice, binding_reply_to))
+            con.execute(
+                "INSERT INTO conversation_terminal_notices (user_turn_id, notice, binding_reply_to, work_subject_id) "
+                "VALUES (?, ?, ?, ?)", (turn_id, notice, binding_reply_to, work_subject_id),
+            )
             self._commit_history(con)
 
     def get_session_history(
@@ -1518,7 +1533,7 @@ class ConversationPersistence:
         self, *, session_id: str, exchange_id: str, principal_digest: str, work_id: str,
         occurrence_id: str, text: str, action_episode: dict[str, Any] | None = None,
     ) -> bool:
-        """Append a result under its exact owner acknowledgement, idempotently."""
+        """Append a result under its exact owner exchange, idempotently."""
         from core.conversation.said_unasked import is_remark_id
         from core.runtime.work_somebody_asked_for import WORK_ORIGIN
 
@@ -1591,9 +1606,16 @@ class ConversationPersistence:
             "WHERE s.id = ? AND u.rowid < a.rowid AND a.content <> '' LIMIT 2",
             (f"{exchange_id}:aura", f"{exchange_id}:user", session_id),
         ).fetchall()
-        if len(rows) != 1:
-            return None
-        if work_id is not None and _turn_metadata(rows[0]["answer_metadata"]).get("work_subject_id") != work_id:
+        if not rows and work_id is not None:
+            rows = con.execute(
+                "SELECT s.metadata AS session_metadata, NULL AS answer_metadata "
+                "FROM sessions s JOIN turns u ON u.session_id = s.id AND u.cid = ? AND u.role = 'user' "
+                "JOIN conversation_terminal_notices n ON n.user_turn_id = u.id "
+                "WHERE s.id = ? AND n.work_subject_id = ? LIMIT 2",
+                (f"{exchange_id}:user", session_id, work_id),
+            ).fetchall()
+        if (len(rows) != 1 or (work_id is not None and rows[0]["answer_metadata"] is not None
+                               and _turn_metadata(rows[0]["answer_metadata"]).get("work_subject_id") != work_id)):
             return None
         principal, surface = _metadata_principal_binding(rows[0]["session_metadata"])
         digest = hashlib.sha256(" ".join(principal.split()).encode()).hexdigest()
@@ -1835,7 +1857,8 @@ class ConversationPersistence:
             where += " AND t.created_at > 0 AND t.created_at >= ? AND COALESCE(r.updated_at, t.created_at) >= ?"
             parameters = (*parameters, since, since)
         direction = "ASC" if earliest else "DESC"
-        notice_column = ", n.notice AS terminal_notice, n.binding_reply_to " if include_terminal_notices else " "
+        notice_column = (", n.notice AS terminal_notice, n.binding_reply_to, n.work_subject_id AS terminal_work_subject_id "
+                         if include_terminal_notices else " ")
         notice_join = ("LEFT JOIN conversation_terminal_notices n ON n.user_turn_id = t.id "
                        if include_terminal_notices else "")
         revision_text = "r.content AS revision_content, " if before is not None else ""
@@ -1864,6 +1887,8 @@ class ConversationPersistence:
                 item.pop("terminal_notice", None)
             if not item.get("binding_reply_to"):
                 item.pop("binding_reply_to", None)
+            if not item.get("terminal_work_subject_id"):
+                item.pop("terminal_work_subject_id", None)
             item["metadata"] = _turn_metadata(item.pop("metadata_json", "{}"))
             revision_content = item.pop("revision_content", None)
             if revision_content is not None:

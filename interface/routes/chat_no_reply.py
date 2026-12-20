@@ -32,7 +32,9 @@ from interface.routes.chat_common import (
 logger = logging.getLogger("Aura.Server.Chat")
 
 
-async def close_unanswered(exchange_id: str | None, user_message: str, *, notice: str, binding_reply_to: str = "") -> str:
+async def close_unanswered(
+    exchange_id: str | None, user_message: str, *, notice: str, binding_reply_to: str = "", work_subject_id: str = "",
+) -> str:
     """Keep the person's message as an exchange with no reply of hers.
 
     Under the delivery boundary the exchange is held until the turn is
@@ -70,6 +72,8 @@ async def close_unanswered(exchange_id: str | None, user_message: str, *, notice
         metadata["runtime_notice"] = str(notice or "")
         if binding_reply_to:
             metadata["binding_reply_to"] = binding_reply_to
+        if work_subject_id:
+            metadata["work_subject_id"] = work_subject_id
         target.update({"aura": "", "status": "complete", "unanswered": True,
                        "completed_at": _chat_preflight._utc_now_iso(), "metadata": metadata})
         _chat_preflight._trim_conversation_log_locked()
@@ -87,7 +91,7 @@ async def close_unanswered(exchange_id: str | None, user_message: str, *, notice
 
 
 async def _persist_terminal_notice(
-    exchange_id: str, session: str, user: str, notice: str, *, binding_reply_to: str = "",
+    exchange_id: str, session: str, user: str, notice: str, *, binding_reply_to: str = "", work_subject_id: str = "",
 ) -> str:
     """Commit the UI record after its user turn settles."""
     scope = _chat_preflight._chat_principal_scope_kwargs()
@@ -100,6 +104,8 @@ async def _persist_terminal_notice(
     fields = {"exchange_id": exchange_id, "session_id": session, "user": user, "notice": notice, **scope}
     if binding_reply_to:
         fields["binding_reply_to"] = binding_reply_to
+    if work_subject_id:
+        fields["work_subject_id"] = work_subject_id
     record = _chat_preflight._start_durable_conversation_write(
         operation_id=f"{exchange_id}:terminal_notice", payload=fields, operation=lambda: write(**fields),
     )
@@ -108,11 +114,20 @@ async def _persist_terminal_notice(
 
 async def close_unanswered_exchanges(capture: Any, payload: dict[str, Any]) -> bool:
     """The delivery boundary's close of a sealed turn that carried a notice and no reply."""
+    from interface.routes.chat_work_beside import UNDER_WAY
+
     notice = str(payload.get("notice") or "")
     key = payload.get("idempotency_key")
     continuation = payload.get("binding_continuation")
     reply_key = key if (payload.get("awaiting_input") is True and isinstance(continuation, dict)
                         and isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9._:-]{1,240}", key)) else ""
+    history_exchange_id = payload.get("history_exchange_id")
+    data = payload.get("data")
+    result = data.get("desktop_result") if isinstance(data, dict) else None
+    work_id = result.get("work_id") if (payload.get("status") == UNDER_WAY
+                                        and isinstance(result, dict) and result.get("status") == UNDER_WAY) else None
+    if not isinstance(work_id, str) or not re.fullmatch(r"desktop:[0-9a-f]{12}", work_id):
+        work_id = ""
     token = _chat_preflight._TERMINAL_EXCHANGES.set(None)
     committed = True
     try:
@@ -123,11 +138,15 @@ async def close_unanswered_exchanges(capture: Any, payload: dict[str, Any]) -> b
             try:
                 user = str(entry["user"])
                 reply_to = reply_key if entry["surface"] == "owner" else ""
-                state = await close_unanswered(exchange_id, user, notice=notice, binding_reply_to=reply_to)
+                subject = work_id if exchange_id == history_exchange_id and entry["surface"] == "owner" else ""
+                fields = {"work_subject_id": subject} if subject else {}
+                state = await close_unanswered(exchange_id, user, notice=notice, binding_reply_to=reply_to, **fields)
                 if state == "committed":
                     state = await _persist_terminal_notice(
-                        exchange_id, str(entry["session"]), user, notice, binding_reply_to=reply_to,
+                        exchange_id, str(entry["session"]), user, notice, binding_reply_to=reply_to, **fields,
                     )
+                    if subject and state == "committed":
+                        entry["metadata"] = {**(entry.get("metadata") or {}), "work_subject_id": subject}
             finally:
                 _chat_preflight._CHAT_REQUEST_SESSION.reset(session_token)
                 _CHAT_REQUEST_SURFACE.reset(surface_token)

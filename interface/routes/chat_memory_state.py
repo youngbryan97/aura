@@ -2104,9 +2104,15 @@ def _load_durable_conversation_exchanges_sync(
         aura_row = state.get("aura")
         if state.get("ambiguous") or user_row is None:
             continue
+        legacy_remarks = [remark for _nth, remark in sorted(state.get("after", {}).items())]
+        identified_remarks = sorted(state.get("identified_remarks", {}).values(), key=lambda item: (item["at"], item["id"]))
+        remarks = [*legacy_remarks, *identified_remarks]
         if aura_row is None:
             notice = user_row.get("terminal_notice")
             if include_terminal_notices and isinstance(notice, str) and notice:
+                work_subject_id = user_row.get("terminal_work_subject_id")
+                work_results = [remark for remark in remarks if remark["from_work"] and work_subject_id
+                                and remark["work_subject_id"] == work_subject_id]
                 candidates.append((int(state.get("position") or 0), {
                     "exchange_id": str(state.get("exchange_id") or ""),
                     "user": str(user_row.get("content") or "").strip(),
@@ -2116,14 +2122,14 @@ def _load_durable_conversation_exchanges_sync(
                     "session_id": str(state.get("session_id") or "")[:64],
                     "unanswered": True,
                     "notice": notice,
+                    "said_after": [remark["words"] for remark in work_results],
+                    "said_after_ids": [remark["id"] for remark in work_results],
+                    "said_after_at": [remark["at"] for remark in work_results],
                     **({"binding_reply_to": user_row["binding_reply_to"]} if user_row.get("binding_reply_to") else {}),
                 }))
             continue
         metadata = delivered_history_metadata(aura_row.get("metadata"), original_answer=aura_row.get("revision", 1) == 1)
         work_subject_id = metadata.get("work_subject_id")
-        legacy_remarks = [remark for _nth, remark in sorted(state.get("after", {}).items())]
-        identified_remarks = sorted(state.get("identified_remarks", {}).values(), key=lambda item: (item["at"], item["id"]))
-        remarks = [*legacy_remarks, *identified_remarks]
         work_notices = [remark for remark in remarks if remark["from_work"]]
         dialogue = [remark for remark in remarks if not remark["from_work"]]
         candidates.append(

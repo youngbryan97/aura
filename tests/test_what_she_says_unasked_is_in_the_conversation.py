@@ -589,3 +589,63 @@ async def test_screen_completion_is_idempotent_under_the_original_work_exchange(
     finally:
         _CHAT_REQUEST_SURFACE.reset(surface_token)
         _CHAT_REQUEST_PRINCIPAL.reset(principal_token)
+
+
+@pytest.mark.asyncio
+async def test_delayed_screen_completion_is_restored_after_a_terminal_notice(store, monkeypatch):
+    from hashlib import sha256
+
+    from core.conversation import sitting
+    from core.conversation.our_shared_past import SharedPastScope
+    from interface.routes import chat_preflight
+    from interface.routes.chat_work_beside import UNDER_WAY, _said
+
+    initial = _exchange("screen-notice", "Read the instrument.", "", status="pending")
+    exchange_id, session = initial["id"], initial["session_id"]
+    principal = initial["principal_id"]
+    work_id = "desktop:abc123def456"
+    identity = {"session_id": session, "principal_id": principal, "principal_surface": "owner"}
+    store.record_turn("user", initial["user"], cid=f"{exchange_id}:user", **identity)
+    monkeypatch.setattr(chat_preflight, "_conversation_log", chat_memory_state._conversation_log)
+    chat_memory_state._conversation_log.append({**initial, "user_persisted": True})
+    capture = chat_preflight.TerminalExchangeCapture(exchanges={
+        exchange_id: {"session": session, "principal": principal, "surface": "owner", "user": initial["user"]},
+    })
+    notice = "Screen work is in progress."
+    payload = {"history_exchange_id": exchange_id, "notice": notice, "response": "", "status": UNDER_WAY,
+               "data": {"desktop_result": {"status": UNDER_WAY, "work_id": work_id}}}
+    assert await chat_preflight.finalize_terminal_exchanges(capture, payload)
+    store.record_turn("user", "A different request.", cid="other:user", **identity)
+    store.record_terminal_notice(exchange_id="other", user="A different request.", notice=notice, **identity)
+    for turn_id, wrong_work, owner in (
+        ("other", work_id, principal), (exchange_id, "desktop:123456abc789", principal),
+        (exchange_id, work_id, "another owner"),
+    ):
+        assert not store.record_work_notice(
+            session_id=session, exchange_id=turn_id,
+            principal_digest=sha256(owner.encode()).hexdigest(),
+            work_id=wrong_work, occurrence_id=said_unasked.new_remark_id(), text="Wrong result.",
+        )
+
+    monkeypatch.setattr(sitting, "current_desk_conversation", lambda: None)
+    scope = SharedPastScope(session, principal, "owner", desktop_continuity=True, exchange_id=exchange_id)
+    for _ in range(2):
+        assert await _said("The gauge settled at 4.", scope, work_id)
+    live = chat_memory_state._conversation_log[0]
+    assert live["unanswered"] and live["aura"] == ""
+    assert [remark["words"] for remark in live["said_after"]] == ["The gauge settled at 4."]
+    chat_memory_state._conversation_log.clear()
+    principal_token = _CHAT_REQUEST_PRINCIPAL.set(principal)
+    surface_token = _CHAT_REQUEST_SURFACE.set("owner")
+    try:
+        restored = chat_memory_state._load_durable_conversation_exchanges_sync(
+            limit=5, session_id=session, include_terminal_notices=True,
+        )
+        result = next(entry for entry in restored if entry["exchange_id"] == exchange_id)
+        assert result["unanswered"] and result["notice"] == notice and result["aura"] == ""
+        assert result["said_after"] == ["The gauge settled at 4."]
+        assert result["said_after_ids"] == [live["said_after"][0]["id"]]
+        assert not delivered_exchange_messages(restored)
+    finally:
+        _CHAT_REQUEST_SURFACE.reset(surface_token)
+        _CHAT_REQUEST_PRINCIPAL.reset(principal_token)

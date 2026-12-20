@@ -107,7 +107,9 @@ generation. An expired wait in another session or principal cannot cancel
 the original reservation. Desktop progress comes from the exact undertaking
 owned by the work. Acknowledged screen work saves a late result under the
 exchange that started it, even after the desk switches conversations. The
-result can replay from storage without creating a second occurrence.
+result can replay from storage without creating a second occurrence. The
+same retention applies when the original exchange held only a runtime
+progress notice. That notice stays separate from Aura's speech.
 [Foreground reservation](../tests/test_a_busy_runtime_is_still_ready.py)
 · [Result retention](../tests/test_what_she_says_unasked_is_in_the_conversation.py)
 
