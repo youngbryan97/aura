@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any
 
 from core.runtime.errors import record_degradation
-from core.runtime.service_access import resolve_inference_gate
 from interface.routes import chat_desktop_repair as _chat_desktop_repair  # noqa: E402
 from interface.routes import chat_memory_state as _chat_memory_state  # noqa: E402
 from interface.routes.chat_common import (  # noqa: E402  # noqa: E402  # noqa: E402  # noqa: E402  # noqa: E402  # noqa: E402  # noqa: E402
@@ -62,9 +61,7 @@ from .chat_desktop_evidence import (  # noqa: E402
 )
 from .chat_lane_bookkeeping import (  # noqa: E402
     _another_reader_owns_this_turn,
-    _apply_aura_voice_shaping_compat,
     _asks_to_read_a_named_file,
-    _bound_stabilizer_generation_budget,
     _canonical_runtime_model_label,
     _has_current_shown_source,
     _reply_claims_own_code,
@@ -72,8 +69,6 @@ from .chat_lane_bookkeeping import (  # noqa: E402
 from .chat_reply_repair import (
     _original_reply_is_safe_to_surface,  # noqa: F401
     _repair_final_degraded_reply,  # noqa: F401
-    _strip_unexpected_cjk_artifacts,
-    _strip_user_visible_context_leaks,
 )
 from .chat_reply_shaping import (  # noqa: E402
     _append_turn_text_mutation,
@@ -575,107 +570,6 @@ async def _build_grounded_self_process_repair_reply(
         )
 
     return " ".join(parts).strip()
-
-
-async def _attempt_generated_social_grounding_repair(
-    user_message: str,
-    rejected_reply: str = "",
-    *,
-    desktop_cognitive_engine_required: bool = False,
-    protected_foreground_lane: bool = False,
-) -> str:
-    """Use the live model once to repair invented people/routing claims.
-
-    The deterministic social floor is still useful when the model lane is down,
-    but normal chat should recover in Aura's own words when a bounded foreground
-    generation is available.
-    """
-    # Imported here rather than at module level: the module these
-    # came from imports this one. A call-time import also still
-    # sees a test's patch of the original.
-    from .chat import (
-        _desktop_secondary_model_repair_allowed,
-    )
-
-
-    allowed, admission_reason = _desktop_secondary_model_repair_allowed(
-        reason="social_grounding_repair",
-        default_enabled=True,
-    )
-    if not allowed:
-        logger.debug("Generated social grounding repair not admitted: %s", admission_reason)
-        return ""
-    try:
-        inference_gate = resolve_inference_gate()
-    except _CHAT_RECOVERABLE_ERRORS as exc:
-        record_degradation("chat", exc)
-        return ""
-    if inference_gate is None or not hasattr(inference_gate, "think"):
-        return ""
-
-    system_prompt = (
-        "You are Aura. Repair the current user-facing reply because the draft invented "
-        "a person, deployment route, demo slot, or server tier. Answer only the user's "
-        "actual prompt in first person as Aura. Do not mention James, server tiers, "
-        "demo slots, live path slots, routing, policies, receipts, or this repair step "
-        "unless the user explicitly supplied those facts. Keep it brief and natural."
-    )
-    correction_prompt = (
-        "## USER PROMPT\n"
-        f"{_chat_memory_state._clip_conversation_text(user_message, limit=900)}\n\n"
-        "## REJECTED DRAFT\n"
-        f"{_chat_memory_state._clip_conversation_text(rejected_reply, limit=900)}\n\n"
-        "Write the corrected reply now."
-    )
-    max_tokens, memory_block = _bound_stabilizer_generation_budget(96)
-    if memory_block:
-        logger.debug(
-            "Generated social grounding repair skipped under memory pressure: %s", memory_block
-        )
-        return ""
-    try:
-        repaired = await asyncio.wait_for(
-            inference_gate.think(
-                correction_prompt,
-                system_prompt=system_prompt,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": correction_prompt},
-                ],
-                prefer_tier="primary",
-                origin="api_social_grounding_repair",
-                foreground_request=True,
-                is_background=False,
-                protected_foreground_lane=bool(
-                    protected_foreground_lane or desktop_cognitive_engine_required
-                ),
-                cognitive_engine_required=bool(desktop_cognitive_engine_required),
-                desktop_cognitive_engine_required=bool(desktop_cognitive_engine_required),
-                deep_handoff=False,
-                allow_deep_handoff=False,
-                allow_cloud_fallback=False,
-                skip_runtime_payload=True,
-                disable_prompt_cache=True,
-                clear_prompt_cache=True,
-                max_tokens=max_tokens,
-            ),
-            timeout=18.0 if desktop_cognitive_engine_required else 8.0,
-        )
-    except TimeoutError:
-        logger.warning("Generated social grounding repair timed out; using bounded social floor.")
-        return ""
-    except _CHAT_RECOVERABLE_ERRORS as exc:
-        record_degradation("chat", exc)
-        logger.debug("Generated social grounding repair failed: %s", exc)
-        return ""
-
-    cleaned = _apply_aura_voice_shaping_compat(
-        _strip_user_visible_context_leaks(
-            _strip_unexpected_cjk_artifacts(user_message, str(repaired or "").strip())
-        ),
-        user_message,
-    ).strip()
-    return cleaned if len(cleaned) >= 4 else ""
 
 
 #: A follow-up about where code came from. "What python module is that

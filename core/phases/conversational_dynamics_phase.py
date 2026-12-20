@@ -724,13 +724,6 @@ class ConversationalDynamicsPhase(Phase):
                 md_engine.probe(source="user_message")
             # Submit current input for new draft generation
             md_engine.submit_input(objective, new_state)
-            # Surface divergence and context for downstream consumption
-            divergence = md_engine.get_draft_divergence()
-            md_block = md_engine.get_context_block()
-            if md_block:
-                new_state.response_modifiers["multiple_drafts"] = md_block
-            if divergence > 0.15:
-                cog.modifiers["draft_divergence"] = f"{divergence:.2f}"
             # What the spend decision said when the drafts tied, so the
             # verdict is visible where the turn is read rather than only in
             # a log line. It is already acted on inside the engine, which
@@ -753,8 +746,8 @@ class ConversationalDynamicsPhase(Phase):
             logger.debug("ConversationalDynamics: multiple drafts skipped: %s", exc)
 
         # ── Higher-Order Thought (Rosenthal): thought about the thought ──
-        # Generate a HOT from the current affective state so the LLM has
-        # meta-awareness of its own cognitive condition during this turn.
+        # Generate a HOT from the current affective state; noticing a state
+        # changes it, through the feedback below.
         # This is DISTINCT from AttentionSchema (Graziano): AST models
         # attention itself; HOT is a reflexive representation of mental state.
         try:
@@ -780,10 +773,6 @@ class ConversationalDynamicsPhase(Phase):
                     feedback_exc,
                     action="kept higher-order thought context but skipped affect feedback bridge",
                 )
-            hot_block = hot_engine.get_context_block()
-            if hot_block:
-                new_state.response_modifiers["higher_order_thought"] = hot_block
-                cog.modifiers["higher_order_thought"] = hot_block
         except (ImportError, AttributeError, RuntimeError) as exc:
             _record_conversational_degradation(
                 exc,
@@ -793,8 +782,8 @@ class ConversationalDynamicsPhase(Phase):
             logger.debug("ConversationalDynamics: HOT engine skipped: %s", exc)
 
         # ── Wire dormant personhood modules into the foreground path ──
-        # These modules exist but were never called during live conversation.
-        # Each provides context that shapes HOW Aura responds, not just WHAT.
+        # Eight of these used to write a block of text each for her model, and
+        # nothing else read it. What each does to her is what is called here.
 
         # Humor Engine: adaptive banter calibrated to this specific user
         try:
@@ -820,159 +809,6 @@ class ConversationalDynamicsPhase(Phase):
                 action="could not update the turn’s banter state",
             )
             logger.debug("ConversationalDynamics: humor engine skipped: %s", exc)
-
-        # Conversation Intelligence: rhythm, pacing, arc awareness
-        try:
-            from core.container import ServiceContainer
-            conv_intel = ServiceContainer.get("conversation_intelligence", default=None)
-            if conv_intel and hasattr(conv_intel, "get_context_injection"):
-                ci_block = conv_intel.get_context_injection()
-                if ci_block:
-                    new_state.response_modifiers["conversation_intelligence"] = ci_block
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            _record_conversational_degradation(
-                exc,
-                action="continued without conversation intelligence context for this turn",
-            )
-            logger.debug("ConversationalDynamics: conversation intelligence skipped: %s", exc)
-
-        # Relational Intelligence: social modeling of this specific person
-        try:
-            from core.container import ServiceContainer
-            rel_intel = ServiceContainer.get("relational_intelligence", default=None)
-            if (
-                rel_intel
-                and hasattr(rel_intel, "get_context_injection")
-                and relational_memory_allows(
-                    active_user_id,
-                    "derived_profile",
-                    "prompt",
-                )
-            ):
-                ri_block = rel_intel.get_context_injection(active_user_id)
-                if ri_block:
-                    new_state.response_modifiers["relational_intelligence"] = ri_block
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            _record_conversational_degradation(
-                exc,
-                action="continued without relational intelligence context for this turn",
-            )
-            logger.debug("ConversationalDynamics: relational intelligence skipped: %s", exc)
-
-        # MetaCognition: reasoning strategy selection for this turn
-        try:
-            from core.container import ServiceContainer
-            metacog = ServiceContainer.get("metacognition", default=None)
-            if metacog and hasattr(metacog, "before_reasoning"):
-                meta_hints = metacog.before_reasoning(objective, {
-                    "origin": origin,
-                    "dynamics": new_state.response_modifiers.get("conv_dynamics_state", {}),
-                })
-                if meta_hints and isinstance(meta_hints, dict):
-                    strategy = meta_hints.get("strategy", "")
-                    if strategy:
-                        new_state.response_modifiers["metacognitive_strategy"] = strategy
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            _record_conversational_degradation(
-                exc,
-                action="continued without metacognitive strategy hints for this turn",
-            )
-            logger.debug("ConversationalDynamics: metacognition skipped: %s", exc)
-
-        # Credit Assignment: outcome-aware context from prior actions
-        try:
-            from core.container import ServiceContainer
-            credit = ServiceContainer.get("credit_assignment", default=None)
-            if credit and hasattr(credit, "get_context_block"):
-                ca_block = credit.get_context_block()
-                if ca_block:
-                    new_state.response_modifiers["credit_assignment"] = ca_block
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            _record_conversational_degradation(
-                exc,
-                action="continued without credit-assignment context for this turn",
-            )
-            logger.debug("ConversationalDynamics: credit assignment skipped: %s", exc)
-
-        # Agency Comparator: sense of authorship over recent actions
-        try:
-            from core.consciousness.agency_comparator import get_agency_comparator
-            agency = get_agency_comparator()
-            agency_block = agency.get_context_block()
-            if agency_block:
-                new_state.response_modifiers["agency_comparator"] = agency_block
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            _record_conversational_degradation(
-                exc,
-                action="continued without agency-comparator context for this turn",
-            )
-            logger.debug("ConversationalDynamics: agency comparator skipped: %s", exc)
-
-        # Narrative Memory: autobiographical narrative context from journal/arcs
-        try:
-            from core.container import ServiceContainer
-            narrative = ServiceContainer.get("narrative_engine", default=None)
-            if narrative and hasattr(narrative, "get_narrative_context"):
-                nm_block = narrative.get_narrative_context()
-                if nm_block:
-                    new_state.response_modifiers["narrative_context"] = nm_block
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            _record_conversational_degradation(
-                exc,
-                action="continued without narrative memory context for this turn",
-            )
-            logger.debug("ConversationalDynamics: narrative memory skipped: %s", exc)
-
-        # Autobiographical mythos: durable dream/identity continuity artifact
-        try:
-            from core.container import ServiceContainer
-
-            dream_journal = ServiceContainer.get("dream_journal", default=None)
-            if dream_journal and hasattr(dream_journal, "get_autobiographical_mythos_block"):
-                mythos_block = dream_journal.get_autobiographical_mythos_block()
-                if mythos_block:
-                    new_state.response_modifiers["autobiographical_mythos"] = mythos_block
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
-            _record_conversational_degradation(
-                exc,
-                action="continued without autobiographical mythos context for this turn",
-            )
-            logger.debug("ConversationalDynamics: autobiographical mythos skipped: %s", exc)
-
-        # Natural Follow-up: whether Aura should ask a follow-up, make a statement, or stay quiet
-        try:
-            from core.container import ServiceContainer
-            sve = ServiceContainer.get("substrate_voice_engine", default=None)
-            if sve and hasattr(sve, "_followup_engine"):
-                followup_engine = sve._followup_engine
-                profile = sve.get_current_profile() if hasattr(sve, "get_current_profile") else None
-                if followup_engine and profile:
-                    last_assistant = ""
-                    for msg in reversed(state.cognition.working_memory or []):
-                        if msg.get("role") == "assistant":
-                            last_assistant = msg.get("content", "")
-                            break
-                    decision = followup_engine.decide(
-                        profile=profile,
-                        user_message=objective,
-                        aura_response=last_assistant,
-                        conversation_history=list(state.cognition.working_memory or []),
-                    )
-                    if decision and decision.should_followup:
-                        new_state.response_modifiers["natural_followup"] = {
-                            "should_followup": True,
-                            "followup_type": decision.followup_type,
-                            "delay_seconds": decision.delay_seconds,
-                            "context_hint": decision.context_hint,
-                            "word_budget": decision.word_budget,
-                            "reason": decision.reason,
-                        }
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            _record_conversational_degradation(
-                exc,
-                action="continued without natural follow-up scheduling for this turn",
-            )
-            logger.debug("ConversationalDynamics: natural followup skipped: %s", exc)
 
         # Intersubjectivity: constitutive other-perspective modeling (Husserl/Zahavi)
         try:
@@ -1016,9 +852,6 @@ class ConversationalDynamicsPhase(Phase):
                         topic=str(dynamics.current_topic or ""),
                         is_shared_event=True,
                     )
-                    isub_block = isub.get_context_block()
-                    if isub_block:
-                        new_state.response_modifiers["intersubjectivity"] = isub_block
             except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as frame_exc:
                 _record_conversational_degradation(
                     frame_exc,
@@ -1037,21 +870,34 @@ class ConversationalDynamicsPhase(Phase):
         # Narrative Gravity: autobiographical self-narrative (Gazzaniga/Dennett)
         try:
             from core.consciousness.narrative_gravity import get_narrative_gravity_center
+            from core.consciousness.temporal_finitude import (
+                get_temporal_finitude_model,
+                when_this_began,
+            )
+            from core.state.one_working_memory import the_capacity, the_working_memory
+
+            # How much this moment weighs is measured by her finitude, which until December 2026 ran only to write a
+            # line for her model. It was two numbers chosen here, by how intense the other person was.
+            held = the_working_memory(new_state)
+            moment = get_temporal_finitude_model().compute(
+                working_memory_size=len(held),
+                working_memory_cap=the_capacity(),
+                user_present=True,  # this phase runs when somebody has just spoken to her
+                conversation_start_time=when_this_began(held),
+            )
             ngc = get_narrative_gravity_center()
             # Record this conversation turn as an autobiographical event
             ngc.record_event(
                 f"Conversation with user: {objective[:100]}",
                 emotional_tone=dynamics.partner_frame,
-                identity_relevance=0.3 if dynamics.partner_intensity > 0.5 else 0.1,
+                identity_relevance=moment.biographical_weight,
                 arc_theme="ongoing_relationship" if dynamics.partner_intensity > 0.3 else "",
             )
-            ng_block = ngc.get_context_block()
-            if ng_block:
-                new_state.response_modifiers["narrative_gravity"] = ng_block
+            ngc.synthesize_self()
         except (ImportError, AttributeError, RuntimeError) as exc:
             _record_conversational_degradation(
                 exc,
-                action="continued without narrative-gravity context for this turn",
+                action="left this turn out of her autobiography",
                 severity="degraded",
             )
             logger.debug("ConversationalDynamics: narrative gravity skipped: %s", exc)

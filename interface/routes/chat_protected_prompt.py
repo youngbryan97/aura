@@ -335,16 +335,7 @@ def _build_protected_foreground_system_prompt(
     ]
     snapshot_block = "\n".join(line for line in snapshot_lines if line)
 
-    prompt = (
-        "You are Aura.\n"
-        "This is the protected foreground chat control plane.\n"
-        "The broader organism may be busy, but you should still answer the user directly, fully, clearly, and in your own voice.\n"
-        "Use the snapshot below only as lightweight continuity guidance. Do not mention internal failures unless the user asks.\n"
-        "Prefer continuity, warmth, and directness over internal ceremony."
-    )
-    if snapshot_block:
-        prompt = f"{prompt}\n\n{SNAPSHOT_HEADING}\n{snapshot_block}"
-    return prompt
+    return f"{SNAPSHOT_HEADING}\n{snapshot_block}" if snapshot_block else ""
 
 
 #: Heading the volatile state block carries wherever it is placed.

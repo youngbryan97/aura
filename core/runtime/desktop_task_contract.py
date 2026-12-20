@@ -8,8 +8,6 @@ can actually govern and verify.
 
 from __future__ import annotations
 
-from typing import Any
-
 SCREEN_READING_ACTIONS = frozenset({"inspect_screen", "read_screen_text"})
 
 DESKTOP_TASK_ALLOWED_ACTIONS: tuple[str, ...] = (
@@ -139,41 +137,3 @@ def irreversible_actions() -> frozenset[str]:
     overwrite, a system setting — was scored as reversible.
     """
     return DESKTOP_TASK_IRREVERSIBLE_ACTIONS
-
-
-def desktop_task_action_schema() -> str:
-    return "|".join(DESKTOP_TASK_ALLOWED_ACTIONS)
-
-
-def desktop_task_action_sentence() -> str:
-    if not DESKTOP_TASK_ALLOWED_ACTIONS:
-        return ""
-    if len(DESKTOP_TASK_ALLOWED_ACTIONS) == 1:
-        return DESKTOP_TASK_ALLOWED_ACTIONS[0]
-    return (
-        ", ".join(DESKTOP_TASK_ALLOWED_ACTIONS[:-1])
-        + f", and {DESKTOP_TASK_ALLOWED_ACTIONS[-1]}"
-    )
-
-
-def desktop_task_planning_schema() -> dict[str, Any]:
-    """Return the canonical schema sent to every live cognition entrypoint."""
-    return {
-        "document_body": "optional prose to type, write, or export",
-        "steps": [
-            {
-                "action": desktop_task_action_schema(),
-                "target": (
-                    "string or JSON payload; use {{document_body}} for composed prose "
-                    "and {{steps.1.result.path}} or {{last.result.path}} for a prior "
-                    "verified step result"
-                ),
-                "reason": "why this step is needed",
-                "expect": "observable effect evidence required after the step",
-                "critical": (
-                    "true by default; false only when the objective can still succeed "
-                    "after this step fails"
-                ),
-            }
-        ],
-    }

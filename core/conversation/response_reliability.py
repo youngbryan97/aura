@@ -48,7 +48,6 @@ from typing import Any
 
 from core.brain.llm.latent_cortex.output_quality import (
     evaluate_facet_coverage,  # noqa: F401  (read at call time by the lifted module)
-    request_facets,
 )
 from core.conversation.arithmetic_check import (
     ARITHMETIC_NUMBER_RE,
@@ -7748,111 +7747,6 @@ def assess_conversation_learning_admission(
                 retryable=False,
             )
     return assessment
-
-
-def conversation_reliability_system_block(user_message: Any = "") -> str:
-    extra = ""
-    if is_reliability_concern(user_message):
-        extra = (
-            "\n- The user is explicitly checking whether the chat/reasoning lane is reliable. "
-            "Give a grounded status and continue the thread; never answer with only 'I'm fine', "
-            "'Don't worry', or another short reassurance."
-        )
-    elif is_operational_status_turn(user_message):
-        extra = (
-            "\n- The user is asking about the live runtime, model lane, or tool availability. "
-            "Answer from bounded operational evidence. Do not claim full capacity, peak efficiency, "
-            "zero delay, zero uncertainty, guaranteed tool execution, or direct OS control unless "
-            "permissions, app state, governance, receipts, and effect verification have actually passed."
-        )
-    elif is_live_self_reflection_turn(user_message) or is_self_process_question(user_message):
-        extra = (
-            "\n- The user is asking for Aura's live inner state or current thought. "
-            "Answer from the present turn with concrete attention, feeling, and continuity details. "
-            "Do not give a status-page answer, raw metrics, a place" "holder, a generic reassurance, or invented pseudo-neural jargon."
-        )
-    elif is_status_check_turn(user_message):
-        extra = (
-            "\n- The user is checking in on Aura's state. "
-            "Give a brief but substantive first-person answer with what feels steady or strained, "
-            "then continue the conversation naturally."
-        )
-    instruction_notes: list[str] = []
-    requested_paragraphs = _requested_count(_PARAGRAPH_REQUEST_RE, user_message)
-    if requested_paragraphs and requested_paragraphs > 1:
-        instruction_notes.append(
-            f"Use at least {requested_paragraphs} separate paragraphs because the user explicitly requested that structure."
-        )
-    requested_list_items = _requested_list_item_count(user_message)
-    if requested_list_items > 1:
-        instruction_notes.append(
-            f"Use at least {requested_list_items} explicit list items because the user requested that structure."
-        )
-    requested_word_range = _requested_word_count_range(user_message)
-    if requested_word_range:
-        minimum_words, maximum_words = requested_word_range
-        if minimum_words == maximum_words:
-            instruction_notes.append(
-                f"Use exactly {minimum_words} words because the user explicitly requested that length."
-            )
-        else:
-            instruction_notes.append(
-                f"Use between {minimum_words} and {maximum_words} words because the user explicitly requested that length."
-            )
-    requested_sentences = _requested_sentence_count(user_message)
-    if requested_sentences is not None:
-        instruction_notes.append(
-            f"Use exactly {requested_sentences} sentence{'s' if requested_sentences != 1 else ''} because the user explicitly requested that structure."
-        )
-    for label, value in _requested_reference_values(user_message):
-        instruction_notes.append(
-            f"Include the requested {label} value {value} in the reply."
-        )
-    required_phrases = _requested_required_phrases(user_message)
-    for phrase in required_phrases:
-        instruction_notes.append(
-            f"Include the exact requested phrase: {phrase}."
-        )
-    if _FOLLOWUP_QUESTION_REQUEST_RE.search(str(user_message or "")):
-        instruction_notes.append("End with a real follow-up question because the user requested one.")
-    requested_reasoning_facets = request_facets(user_message)
-    if len(requested_reasoning_facets) >= 2:
-        instruction_notes.append(
-            "Satisfy every explicit reasoning facet in this same answer: "
-            + ", ".join(requested_reasoning_facets)
-            + ". Do not substitute a related topic or a follow-up question for any facet."
-        )
-    continuation_match = _NAMED_CONTINUATION_ANCHOR_RE.search(str(user_message or ""))
-    if continuation_match:
-        topic = " ".join(str(continuation_match.group("topic") or "").split())
-        if topic:
-            instruction_notes.append(
-                f"Keep the named continuation topic visible in the reply: {topic[:80]}."
-            )
-    if instruction_notes:
-        extra = f"{extra}\n- " + "\n- ".join(instruction_notes)
-    # Five rules, and a gate for each of them.
-    #
-    # "Coherent, complete, on-topic English" is what assess_user_facing_reply
-    # measures. "Preserve turn identity" is the staleness check. "Never claim to
-    # be Claude or ChatGPT" is _RAW_MODEL_IDENTITY_LEAK_RE, which catches all
-    # three phrasings and lets "I am Aura" through. "No prompt artifacts, role
-    # labels, corrupted words" is contains_prompt_artifact and _KNOWN_CORRUPT_RE.
-    # "No filler while the lane recovers" is _BROKEN_LANE_BOILERPLATE_RE. Every
-    # one of them runs on every user-facing reply, in this file.
-    #
-    # Reciting them at the model as well cost 2,780 characters of a 5,393
-    # character prompt, in front of a 213-character question — and a rule stated
-    # in the prompt AND enforced at the gate is the same judgement twice, where
-    # only the gate's copy can be measured.
-    #
-    # What remains is the per-turn part: the facets this particular request
-    # asked for, and the topic it named. Those are things about THIS turn that
-    # the model cannot work out from a standing rule.
-    body = str(extra or "").strip()
-    if not body:
-        return ""
-    return "## USER-FACING CONVERSATION RELIABILITY CONTRACT\n" + body.lstrip("\n")
 
 
 #: Calling evidence in hand hypothetical.

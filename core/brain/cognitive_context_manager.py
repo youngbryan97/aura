@@ -277,13 +277,8 @@ class CognitiveContextManager:
         return await _invoke(service.get_status)
 
     async def _read_identity(self, service: Any) -> dict[str, Any]:
-        getter = getattr(service, "get_full_system_prompt_injection", None)
-        if getter is None:
-            getter = getattr(service, "get_full_system_prompt", None)
-        if not callable(getter):
-            raise AttributeError("identity service has no bounded prompt surface")
-        text, changed = _bounded_text(await _invoke(getter), 1_500)
-        return {"self_description": text, "redacted_or_truncated": changed}
+        text, changed = _bounded_text(json.dumps(await _invoke(service.who_she_is), ensure_ascii=False), 1_500)
+        return {"who_she_is": text, "redacted_or_truncated": changed}
 
     async def _read_personality(self, service: Any) -> dict[str, Any]:
         from .aura_persona import AURA_BIG_FIVE
@@ -438,14 +433,7 @@ class CognitiveContextManager:
             ),
             self._collect(
                 "identity",
-                # A resolver already knows where the identity prompt surface
-                # lives — including constructing it when no service is
-                # registered. Looking up two service names directly found
-                # SOMETHING without the surface and then raised
-                # "identity service has no bounded prompt surface" on every
-                # turn, which is a live AttributeError for a question the
-                # runtime can answer.
-                lambda: service_access.resolve_identity_prompt_surface(default=None),
+                lambda: service_access.resolve_who_she_is(default=None),
                 self._read_identity,
             ),
             self._collect(

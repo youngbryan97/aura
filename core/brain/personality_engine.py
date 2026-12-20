@@ -1037,12 +1037,6 @@ class PersonalityEngine:
 
     uses_live_identity = True
 
-    def get_personality_prompt(self) -> str:
-        """Return the evidence contract used by legacy callers."""
-        from .aura_persona import AURA_IDENTITY
-
-        return AURA_IDENTITY
-
     def get_emotional_context_for_response(self) -> dict[str, Any]:
         """Get current emotional context to influence response generation.
         
@@ -1276,7 +1270,6 @@ _IDENTITY_MUTATING_ACTIONS = frozenset({
 # rejected PersonalityEngine itself — the check is only sound if it describes
 # the real object.
 _PERSONALITY_ENGINE_METHODS = (
-    "get_personality_prompt",
     "filter_response",
 )
 _PERSONALITY_ENGINE_ATTRIBUTES = (

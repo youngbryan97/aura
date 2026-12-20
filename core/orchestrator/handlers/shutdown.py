@@ -350,22 +350,6 @@ async def _orchestrator_shutdown_impl(orch: RobustOrchestrator) -> None:
             )
             capture_and_log(exc, {"module": __name__})
 
-    if hasattr(orch, "conversation_loop") and orch.conversation_loop:
-        try:
-            await asyncio.wait_for(orch.conversation_loop.stop(), timeout=5.0)
-        except TimeoutError as _exc:
-            _record_shutdown_degradation(
-                _exc,
-                action="continued shutdown after conversation loop stop timed out",
-            )
-            logger.debug("Suppressed asyncio.TimeoutError: %s", _exc)
-        except (RuntimeError, asyncio.CancelledError, AttributeError) as exc:
-            _record_shutdown_degradation(
-                exc,
-                action="continued shutdown after conversation loop stop failed",
-            )
-            logger.debug("Conversation loop stop error: %s", exc)
-
     if orch.kernel_interface and hasattr(orch.kernel_interface, "shutdown"):
         try:
             await asyncio.wait_for(

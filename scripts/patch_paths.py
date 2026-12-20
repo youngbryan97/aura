@@ -11,7 +11,6 @@ files_to_patch = [
     "core/world_model/acg.py",
     "core/world_model/belief_graph.py",
     "core/meta/cognitive_trace.py",
-    "core/identity/biography.py",
     "core/memory/knowledge_ledger.py",
     "core/memory/learning/tool_learning.py",
     "core/memory/knowledge_graph.py",

@@ -82,7 +82,6 @@ from .chat_own_source import (
     _SELF_METRIC_CORRECTION_MARK,  # noqa: F401
     _SELF_PROCESS_ABOUT_HER_RE,  # noqa: F401
     _SELF_PROCESS_HYPOTHETICAL_RE,  # noqa: F401
-    _attempt_generated_social_grounding_repair,  # noqa: F401
     _correct_unsourced_self_metrics,
     _explains_the_finding,  # noqa: F401
     _serve_repo_diagnosis,

@@ -15,41 +15,14 @@ stayed untouched. The router writes its matched skills onto the state and
 nothing downstream read them, so the desktop planning contract never rendered
 and she answered from identity text instead of planning.
 
-This is connective tissue, not a special case: a decision one phase has already
-made must be readable by the phases that depend on it.
+Her steps have come from the request, read by her own systems, since 20 December
+2026, so there is no planning contract to render. What is held here is the
+router's half: what it matched is written where the rest of the turn reads it.
 """
 
 from __future__ import annotations
 
 import inspect
-
-from core.phases import response_generation
-from tests.source_contract import function_with_its_helpers, in_order
-
-
-def _generation_execute() -> str:
-    """`execute` and the helpers the method-size sweep lifted out of it.
-
-    The desktop planning contract moved into
-    `_execute_derived_merely_read`, so reading `execute` alone stopped
-    finding any of this while the seam was untouched.
-    """
-
-    return function_with_its_helpers(
-        response_generation, "ResponseGenerationPhase.execute"
-    )
-
-
-def test_generation_reads_the_routers_matched_skills():
-    source = _generation_execute()
-    assert 'state.response_modifiers.get("matched_skills")' in source, (
-        "the router's own decision must be consumed, not re-derived from text"
-    )
-    in_order(
-        source,
-        'state.response_modifiers.get("matched_skills")',
-        "LIVE DESKTOP EXECUTION PLANNING CONTRACT",
-    )
 
 
 def test_the_router_writes_the_decision_it_makes():
@@ -72,8 +45,3 @@ def test_a_desktop_skill_match_is_recognised():
         assert not any(
             "desktop" in str(s).lower() or "computer_use" in str(s).lower() for s in matched
         ), matched
-
-
-def test_the_text_detector_remains_as_a_fallback():
-    """A lane that never reached the router must still plan, not deny."""
-    assert "looks_like_desktop_objective" in _generation_execute()

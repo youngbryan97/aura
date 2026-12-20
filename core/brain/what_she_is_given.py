@@ -106,7 +106,6 @@ STILL_WORDED: tuple[str, ...] = (
     "proof_run",
     "benchmark_run",
     "proof_answer_run",
-    "desktop_execution_contract",
     "output_shape",
     "choose_from",
     "strict_answer_contract",

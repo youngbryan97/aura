@@ -7,10 +7,6 @@ from typing import Any
 from core.container import ServiceContainer
 from core.event_bus import get_event_bus
 from core.runtime.desktop_objective_intent import looks_like_desktop_objective
-from core.runtime.desktop_task_contract import (
-    DESKTOP_TASK_ALLOWED_ACTIONS,
-    desktop_task_planning_schema,
-)
 from core.runtime.errors import record_degradation
 from core.utils.task_tracker import get_task_tracker
 
@@ -82,8 +78,6 @@ class VoiceConversationBridge:
                     {
                         "desktop_execution_contract": True,
                         "allow_heuristic_desktop_plan": True,
-                        "desktop_task_planning_schema": desktop_task_planning_schema(),
-                        "desktop_task_allowed_actions": DESKTOP_TASK_ALLOWED_ACTIONS,
                         "max_tokens": 1024,
                         "num_predict": 1024,
                         "deep_handoff": False,

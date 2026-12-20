@@ -722,27 +722,6 @@ class BootCognitiveMixin:
 
         ServiceContainer.register_instance("homeostasis", HomeostasisEngine())
 
-    async def _init_language_services(self):
-        """Initialize the Language Center (Narrator) and Prompt Compiler."""
-        try:
-            from core.brain.narrator import register_narrator_service
-
-            register_narrator_service()
-            logger.info("✓ NarratorService (The Language Center) registered")
-
-            # Phase 39: JIT Prompt Compiler (The Body)
-            from core.brain.llm.compiler import register_prompt_compiler
-
-            register_prompt_compiler()
-            logger.info("✓ PromptCompiler (The Body) registered")
-        except (ImportError, AttributeError, RuntimeError) as e:
-            _record_boot_cognitive_degradation(
-                e,
-                action="continued boot without narrator or prompt compiler services",
-                severity="error",
-            )
-            logger.error("Failed to register Language/Identity/Compiler services: %s", e)
-
     def _init_strategic_planning(self):
         """Initialize the hierarchical Strategic Planner (Phase 17)."""
         try:

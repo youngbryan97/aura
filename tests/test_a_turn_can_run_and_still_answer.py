@@ -5,7 +5,8 @@ tools and five turns. It spent one on a path that was denied, one on an
 execution that was refused, and three on reads that worked — and the person got
 a list of what ran instead of an answer.
 
-Two separate faults met in that turn, and both are here.
+Two separate faults met in that turn. The loop itself went on 2 December 2026, when her own dispatch took its place. The
+other is here.
 """
 
 from __future__ import annotations
@@ -14,15 +15,6 @@ from pathlib import Path
 from tests.source_contract import family_text_at
 
 _GATE = Path("core/brain/inference_gate.py")
-
-
-def test_the_last_turn_is_free_to_write() -> None:
-    """One more than the calls, so answering is not itself a call."""
-
-    body = family_text_at(_GATE)
-    assert "max_turns=max(4, 2 * len(tools) + 2)" in body
-    # Two tools now leave a turn spare rather than exactly none.
-    assert max(4, 2 * 2 + 2) > max(3, 2 * 2 + 1)
 
 
 def test_the_self_service_ceiling_carries_its_own_authority() -> None:

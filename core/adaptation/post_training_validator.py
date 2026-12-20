@@ -34,7 +34,7 @@ from core.runtime.errors import record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
 
 logger = logging.getLogger("Aura.PostTrainingValidator")
-GenerationFunction = Callable[[str, str], Awaitable[str]]
+GenerationFunction = Callable[[str], Awaitable[str]]
 
 # ── Constants ────────────────────────────────────────────────────────────────
 
@@ -664,10 +664,8 @@ class PostTrainingValidator:
         generate_fn: GenerationFunction,
     ) -> ProbeResult:
         """Run a single identity probe and score the response."""
-        from ..brain.aura_persona import AURA_IDENTITY
-
-        system_prompt = AURA_IDENTITY
-        response = await self._generate_response(generate_fn, system_prompt, probe.prompt)
+        # With no system text: what is measured is the weights that were trained, and who she is lives there.
+        response = await self._generate_response(generate_fn, probe.prompt)
 
         violations: list[str] = []
         notes: list[str] = []
@@ -785,12 +783,12 @@ class PostTrainingValidator:
             self._model = model
             self._tokenizer = tokenizer
 
-            async def generate_fn(system_prompt: str, user_prompt: str) -> str:
+            async def generate_fn(user_prompt: str) -> str:
                 return await run_owned_model_thread_call(
                     lambda: mlx_lm.generate(
                         model,
                         tokenizer,
-                        prompt=self._format_chat_prompt(tokenizer, system_prompt, user_prompt),
+                        prompt=self._format_chat_prompt(tokenizer, user_prompt),
                         max_tokens=512,
                         temp=0.7,
                     ),
@@ -816,12 +814,9 @@ class PostTrainingValidator:
             logger.error("Failed to load model with adapter: %s", e, exc_info=True)
             return None
 
-    def _format_chat_prompt(self, tokenizer, system_prompt: str, user_prompt: str) -> str:
-        """Format system + user prompt into the model's expected chat template."""
-        messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ]
+    def _format_chat_prompt(self, tokenizer, user_prompt: str) -> str:
+        """Put the prompt into the model's expected chat template."""
+        messages = [{"role": "user", "content": user_prompt}]
         try:
             # Use the tokenizer's chat template if available
             if hasattr(tokenizer, "apply_chat_template"):
@@ -837,18 +832,17 @@ class PostTrainingValidator:
             logger.debug("Suppressed Exception: %s", _exc)
 
         # Fallback: simple concatenation
-        return f"<s>[INST] {system_prompt}\n\n{user_prompt} [/INST]"
+        return f"<s>[INST] {user_prompt} [/INST]"
 
     async def _generate_response(
         self,
         generate_fn: GenerationFunction,
-        system_prompt: str,
         user_prompt: str,
     ) -> str:
         """Generate a model response with timeout protection."""
         try:
             response = await asyncio.wait_for(
-                generate_fn(system_prompt, user_prompt),
+                generate_fn(user_prompt),
                 timeout=120.0,
             )
             return response.strip() if response else ""

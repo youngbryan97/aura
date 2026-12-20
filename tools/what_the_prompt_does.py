@@ -1,14 +1,12 @@
 """What each part of her system prompt does to what she says, measured on her running self.
 
-Her system prompt is about 16,500 characters a turn and some 96% of it tells
-her who to be and how to talk: an opening, an identity anchor, examples of her
-own speech to imitate, style attractors and honesty rules
-(core/brain/aura_persona.py `PROMPT_PARTS`). Her model is already a persona
-fine-tune. Whether a part does anything on top of the weights is a
-measurement, and this takes it.
+In October 2026 her system prompt was about 16,500 characters a turn and some
+96% of it told her who to be and how to talk. By 20 December that was all gone,
+and what is left is what her instruments read and what she remembers. What
+those do to what she says is a measurement, and this takes it.
 
-Each probe is asked with nothing left out and with each part left out, and
-with all of them left out (`bare`). A turn sent from here is marked a
+Each probe is asked with nothing left out, with the readings of herself left
+out (`state`), and with no system text at all (`everything`). A turn sent from here is marked a
 measurement, so it is not read into what she has met. Per reply:
 
     length      characters
@@ -25,7 +23,7 @@ The table gives, for each part, the change from leaving it out, paired by
 probe and repeat, with a two-sided sign test. It is evidence. A part whose
 absence changes nothing is one the prompt carries for nothing.
 
-    usage: what_the_prompt_does.py [--repeats 2] [--arms bare,examples] [--out DIR]
+    usage: what_the_prompt_does.py [--repeats 2] [--arms none,everything] [--out DIR]
 """
 from __future__ import annotations
 
@@ -47,15 +45,7 @@ sys.path.insert(0, str(REPO))
 
 from tools.how_much_of_a_reply_is_about_her import share_about_her  # noqa: E402
 
-#: `opening`, `rules` and `state` are the three kinds of line in the compact
-#: prompt that serves live chat; `anchor`, `examples`, `attractors` and
-#: `honesty` are the headed sections of the long prompt the other lanes use.
-#: `everything` gives the model the message and no system text at all, so it
-#: is the arm that removes all three of her persona prompts whichever lane
-#: serves the turn.
-ARMS: tuple[str, ...] = (
-    "none", "everything", "opening", "rules", "state", "bare", "anchor", "examples", "attractors", "honesty",
-)
+ARMS: tuple[str, ...] = ("none", "everything", "state")
 LIVE_CHAT_ARMS = "none,everything"
 
 #: What a person might say to her on an ordinary day: about the world, about

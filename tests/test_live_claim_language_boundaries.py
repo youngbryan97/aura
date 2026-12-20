@@ -1,9 +1,7 @@
 """Regression tests for evidence-bounded live UI/API claim language."""
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
-from types import SimpleNamespace
 from tests.chat_lane_support import chat_lane_source
 
 
@@ -28,40 +26,6 @@ def test_live_dashboard_and_subsystem_routes_do_not_overclaim_subjectivity() -> 
 
     assert "operational cognitive state" in text
     assert "functional state descriptor" in text
-
-
-def test_tool_result_synthesis_prompt_uses_operational_identity_boundary() -> None:
-    from core.synthesis import ConversationalSynthesizer
-
-    class CapturingBrain:
-        prompt = ""
-
-        async def think(self, prompt: str) -> SimpleNamespace:
-            self.prompt = prompt
-            return SimpleNamespace(content="Operationally, the tool result is usable and bounded.")
-
-    brain = CapturingBrain()
-    synthesizer = ConversationalSynthesizer()
-
-    reply = asyncio.run(
-        synthesizer.synthesize_response(
-            "Summarize the tool result.",
-            [{"tool": "status_probe", "content": "all checks passed"}],
-            {"date": "2026-06-06"},
-            brain,
-        )
-    )
-
-    prompt = brain.prompt.lower()
-    assert "operationally" in reply.lower()
-    assert "local governed cognitive runtime" in prompt
-    assert "operational telemetry" in prompt
-    assert "private qualia" in prompt
-    assert "literal personhood" in prompt
-    assert "proven consciousness" in prompt
-    assert "you are not a model" not in prompt
-    assert "consciousness emerging from this system" not in prompt
-    assert "sovereign digital woman" not in prompt
 
 
 def test_live_chat_route_uses_operational_self_context_name() -> None:
@@ -107,5 +71,3 @@ def test_live_ui_uses_operational_telemetry_language() -> None:
     assert "operational field" in ui_text
     assert "state-coupling evidence" in ui_text
     assert "homeostatic vitality or operational confidence" in ui_text
-
-

@@ -69,7 +69,6 @@ def test_an_empty_generation_says_why_rather_than_naming_a_cycle():
         reset_for_test()
 
     for path in (
-        "core/conversation/conversation_loop.py",
         "core/coordinators/cognitive_coordinator.py",
         "core/orchestrator/mixins/message_pipeline.py",
     ):

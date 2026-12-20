@@ -28,7 +28,6 @@ def _engine_double(name: str) -> SimpleNamespace:
     """
     return SimpleNamespace(
         name=name,
-        get_personality_prompt=lambda *a, **k: "",
         current_mood=lambda *a, **k: "neutral",
         filter_response=lambda text, *a, **k: text,
     )
@@ -52,7 +51,7 @@ class TestLatchMechanism:
             # container is cleared — no stale SimpleNamespace poisons later callers.
             resolved = pe.get_personality_engine()
             assert resolved is not double, "read-through must not latch the double past clear"
-            assert hasattr(resolved, "get_personality_prompt"), "clear falls back to the real engine"
+            assert isinstance(resolved, pe.PersonalityEngine), "clear falls back to the real engine"
         finally:
             pe.reset_personality_engine_for_test()
             ServiceContainer.clear()
@@ -68,7 +67,7 @@ class TestLatchMechanism:
             pe.reset_personality_engine_for_test()
             resolved = pe.get_personality_engine()
             assert resolved is not double, "reset must purge the latched double"
-            assert hasattr(resolved, "get_personality_prompt"), (
+            assert isinstance(resolved, pe.PersonalityEngine), (
                 "post-reset resolution must yield a REAL engine"
             )
         finally:

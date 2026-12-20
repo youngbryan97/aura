@@ -218,7 +218,7 @@ def test_memory_pin_recall_reads_bounded_tail(tmp_path, monkeypatch):
     from core.memory.session_pin_ledger import SESSION_PIN_LEDGER_MAX_BYTES
 
     cipher = SessionPinCipher(b"k" * 32)
-    monkeypatch.setattr(_chat_memory_state, "_session_memory_pin_cipher", lambda: cipher)
+    monkeypatch.setattr(_chat_memory_state, "_session_memory_pin_cipher", lambda **_: cipher)
 
     # 3. The ledger pins its own filename (a governed write-scope
     #    constraint), so the fixture has to use the real one.

@@ -61,10 +61,10 @@ def test_ordinary_text_is_shaped_and_records_nothing(engine) -> None:
     assert not rec.called
 
 
-def test_assistant_voice_is_still_cured(engine) -> None:
-    """The shaping this guards must keep working."""
-    result = _shape(engine, "As an AI assistant, I can help.")
-    assert "AI assistant" not in result
+def test_shaping_takes_out_scaffold_and_leaves_her_words(engine) -> None:
+    """Until 12 December 2026 it rewrote a phrase it took for an assistant's, in her words and in words she quoted."""
+    said = "The leaflet read: As an AI assistant, I can help."
+    assert _shape(engine, said) == said
 
 
 def test_text_genuinely_lost_by_shaping_is_still_recorded(engine) -> None:

@@ -103,7 +103,6 @@ def test_the_outside_sourced_blocks_go_through_the_envelope():
     for name in (
         "RELATIONAL_MEMORY",
         "WORLD_MODEL",
-        "NARRATIVE_IDENTITY",
         "CONVERSATION_SUPPORT_",
     ):
         assert f'"{name}' in source or f'f"{name}' in source, name

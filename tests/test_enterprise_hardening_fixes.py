@@ -1343,9 +1343,8 @@ def test_mlx_worker_proof_evaluation_prompt_prevents_fragment_acceptance():
         "fallback",
     )
 
-    assert "Complete answer:" in prompt
-    assert "Do not emit role labels" in prompt
-    assert "Do not use a numbered list" in prompt
+    assert prompt.endswith("<|im_start|>assistant\nComplete answer:\n")
+    assert "System contract." in prompt
     assert "Godel and computation limits" in prompt
     assert _proof_evaluation_fragment_incomplete("Godel's incompleteness theorems apply to any")
     formal_system_text, role_hit = _truncate_role_continuation(
@@ -1985,7 +1984,6 @@ def test_strict_answer_contract_is_deterministic_and_cache_isolated():
     assert "and not benchmark_request" in gate_source
     assert "phi_val < 0.8" in gate_source
     assert 'max_tokens = max(1, min(max_tokens, strict_max_token_cap))' in gate_source
-    assert '"Do not copy instructions, role labels, or explanatory text."' in gate_source
     assert 'fallback_client = None' in gate_source
     assert 'def _ensure_fallback_client():' in gate_source
     assert 'fallback_client = _ensure_fallback_client()' in gate_source
@@ -2998,11 +2996,6 @@ def test_strict_proof_live_lane_stays_exact_and_prompt_derived():
     assert "provided_messages = merged_messages" in inference_gate_source
     assert "context_system_prompt = str(context.get(\"system_prompt\", \"\") or \"\").strip()" in inference_gate_source
     assert "def _append_unique_system_part" in inference_gate_source
-    assert "def _strict_contract_procedure_hints" in inference_gate_source
-    assert "Keeping this gateway hint-free" in inference_gate_source
-    assert "strict_system_prompt += self._strict_contract_procedure_hints(strict_user_prompt)" in inference_gate_source
-    assert "strict_system_prompt = f\"{strict_system_prompt}\\n\\n{preserved_system}\"" in inference_gate_source
-    assert "strict_value_system_prompt = f\"{strict_value_system_prompt}\\n\\n{preserved_system}\"" in inference_gate_source
     assert "return self._commit_response(new_state, strict_envelope)" in unitary_source
     assert "and not strict_proof_answer_request" in unitary_source
     assert unitary_source.index("if strict_proof_answer_request:") < unitary_source.index(
@@ -3036,13 +3029,6 @@ def test_strict_proof_live_lane_stays_exact_and_prompt_derived():
     from tools.agi.run_dnu_agi_proof_battery import normalize_answer
 
     assert 30.0 <= UnitaryResponsePhase._strict_proof_timeout_cap() <= 120.0
-    from core.brain.inference_gate import InferenceGate
-
-    gate_calendar_hint = InferenceGate._strict_contract_procedure_hints(
-        "If today is Thursday, what day of the week will it be in 100 days?"
-    )
-    assert gate_calendar_hint == ""
-    assert "Saturday" not in gate_calendar_hint
     assert UnitaryResponsePhase._coerce_strict_answer_envelope("<answer>42 \\n \\n \\</answer>") == "<answer>42</answer>"
     assert normalize_answer("42 \\n \\n \\") == "42"
     assert not UnitaryResponsePhase._strict_answer_value_allowed(

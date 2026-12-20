@@ -197,71 +197,6 @@ def test_a_non_string_capture_is_not_treated_as_a_perception():
     assert "RAW CAPTURED TEXT" not in out
 
 
-# ----------------------------------------------------- the OTHER live lane
-#
-# Measured live 2026-08-08, a THIRD time — after the injector above was
-# fixed and Aura was restarted onto the new code. The turn never touched the
-# injector. It went through core.synthesis._render_tool_results, which
-# rendered every result as `repr(result)`:
-#
-#     chunk = f"[{index}] {result!r}"
-#
-# so {'ok': True, 'text': <the whole accessibility tree>} arrived at the
-# model as dict syntax wrapped around a wall of unlabelled text, and the
-# model continued it. Fixing one lane while a second renders the same thing
-# its own way is not a fix; it is a coin flip on which lane a turn takes.
-
-
-def test_the_synthesis_lane_does_not_hand_the_model_a_repr():
-    from core.synthesis import _render_tool_results
-
-    rendered, _dropped = _render_tool_results(
-        [_capture(app="Google Chrome")], REQUEST
-    )
-
-    assert "{'ok': True" not in rendered, (
-        "the result reached the model as repr(); this is the lane the live "
-        "turn used, and it is why fixing the injector changed nothing"
-    )
-    assert "RAW CAPTURED TEXT" in rendered
-    assert "Google Chrome" in rendered
-
-
-def test_the_synthesis_lane_carries_the_question_that_was_asked():
-    from core.synthesis import _render_tool_results
-
-    rendered, _ = _render_tool_results([_capture()], REQUEST)
-
-    assert "What was asked:" in rendered
-    assert REQUEST in rendered.split("What was asked:", 1)[1]
-
-
-def test_the_synthesis_lane_leaves_ordinary_results_alone():
-    from core.synthesis import _render_tool_results
-
-    rendered, _ = _render_tool_results(
-        [{"ok": True, "summary": "Sent the email to Bryan.", "receipt": "r-1"}], REQUEST
-    )
-
-    assert "Sent the email to Bryan." in rendered
-    assert "RAW CAPTURED TEXT" not in rendered
-
-
-def test_a_mixed_batch_frames_only_the_perception():
-    from core.synthesis import _render_tool_results
-
-    rendered, _ = _render_tool_results(
-        [
-            {"ok": True, "summary": "Opened Chrome."},
-            _capture(),
-        ],
-        REQUEST,
-    )
-
-    assert "Opened Chrome." in rendered
-    assert rendered.count("RAW CAPTURED TEXT") == 1
-
-
 # ------------------------------------------------------- the history lane
 
 
@@ -298,7 +233,6 @@ def test_every_lane_frames_a_capture_the_same_way():
     A lane is covered when it is CALLED here, with the real result shape.
     """
     from core.coordinators.context_coordinator import ContextCoordinator
-    from core.synthesis import _render_tool_results
 
     result = _capture(app="Google Chrome")
 
@@ -315,7 +249,6 @@ def test_every_lane_frames_a_capture_the_same_way():
 
     lanes = {
         "shortcut_injector": _inject(result.copy()),
-        "synthesis": _render_tool_results([result.copy()], REQUEST)[0],
         "conversation_history": orch.conversation_history[0]["content"],
         "coordinator_injector": coordinator.inject_shortcut_results(
             REQUEST, result.copy()

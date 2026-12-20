@@ -36,7 +36,7 @@ from core.runtime.proposal_governance import (
     propose_governed_initiative_to_state,
     queue_governed_initiative,
 )
-from core.runtime.service_access import resolve_identity_prompt_surface
+from core.runtime.service_access import resolve_who_she_is
 from core.senses.sensory_client import SensoryLocalClient
 from core.senses.sensory_instincts import SensoryInstincts
 from core.skills.base_skill import BaseSkill
@@ -1048,14 +1048,14 @@ def test_core_self_package_self_model_is_compatibility_shim():
     assert self_package.SelfModel is RootSelfModel
 
 
-def test_identity_prompt_surface_prefers_package_identity_over_promptless_legacy_identity():
+def test_a_registered_identity_that_cannot_say_who_she_is_is_passed_over():
     _reset_authority_runtime()
     ServiceContainer.register_instance("identity", type("LegacyIdentity", (), {"name": "legacy"})(), required=False)
 
-    surface = resolve_identity_prompt_surface(default=None)
+    surface = resolve_who_she_is(default=None)
 
     assert surface is not None
-    assert hasattr(surface, "get_full_system_prompt")
+    assert surface.who_she_is()["name"] == "Aura Luna"
 
 
 @pytest.mark.asyncio

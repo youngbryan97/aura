@@ -128,10 +128,3 @@ def test_analyze_returns_window_density_not_a_spot_score():
     density, _ = monitor.analyze_response("Sure, here it is.")
     # 1 hit across 2 responses in the window.
     assert density == 0.5
-
-
-def test_context_health_is_measured_not_acted_on():
-    monitor = IdentityDriftMonitor()
-    assert monitor.get_context_health(0, 100) == 1.0
-    assert monitor.needs_context_refresh(10_000, 100) is True
-    assert monitor.needs_context_refresh(100, 100) is False

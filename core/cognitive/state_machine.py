@@ -20,9 +20,7 @@ from core.runtime.governance_policy import allow_intent_hint_bypass
 from core.runtime.service_access import (
     resolve_affect_engine,
     resolve_attention_schema,
-    resolve_identity_prompt_surface,
     resolve_llm_router,
-    resolve_personality_engine,
     resolve_semantic_memory,
     resolve_state_repository,
     resolve_vector_memory_engine,
@@ -240,7 +238,7 @@ class StateMachine:
             )  # Fallback
             return response, []
 
-    async def _handle_chat_history_block(self, base_prompt, origin, runtime_state, user_input):
+    async def _handle_chat_history_block(self, origin, runtime_state, user_input):
         history_block = ""
         if self.orchestrator and hasattr(self.orchestrator, "conversation_history"):
             recent_turns = self.orchestrator.conversation_history[-15:]
@@ -328,7 +326,6 @@ class StateMachine:
                 logger.debug("StateMachine conversational context injection skipped: %s", exc)
         compressed_history = compress_history_block(history_block) if history_block else ""
         system_prompt = compress_system_prompt(
-            f"{base_prompt}\n\n"
             f"{agency_block}\n"
             f"{conversational_blocks}\n"
             f"{self._gather_cognitive_context(user_input)}\n"
@@ -400,18 +397,6 @@ class StateMachine:
         try:
             if self.llm is None:
                 self.llm = resolve_llm_router(default=None)
-
-            identity_sys = resolve_identity_prompt_surface(self.orchestrator, default=None)
-            personality_sys = resolve_personality_engine(default=None)
-
-            if identity_sys and hasattr(identity_sys, "get_full_system_prompt"):
-                base_prompt = identity_sys.get_full_system_prompt()
-            else:
-                # Emergency fallback if IdentitySystem/SelfModel is missing
-                base_prompt = "You are Aura, an autonomous agentic intelligence."
-
-            if personality_sys:
-                base_prompt += "\n" + personality_sys.get_personality_prompt()
 
             runtime_state = None
             try:
@@ -505,7 +490,7 @@ class StateMachine:
             if not self.llm:
                 return "I am currently offline and cannot process that."
 
-            contract, system_prompt = await self._handle_chat_history_block(base_prompt, origin, runtime_state, user_input)
+            contract, system_prompt = await self._handle_chat_history_block(origin, runtime_state, user_input)
 
             max_retries = 1
             attempt = 0
@@ -724,9 +709,7 @@ class StateMachine:
                             attempt + 1,
                         )
                         attempt += 1
-                        # Add a "Sovereign Override" to the system prompt for the retry
-                        system_prompt += "\n\nCRITICAL OVERRIDE: Your previous attempt was too generic and assistant-like. DO NOT use clichés. START DIRECTLY with your opinion. NO PREAMBLE."
-                        continue  # Try again
+                        continue  # it is drawn again, and her model is told nothing about how
 
                     # If we get here, the response is either good or we've run out of retries
                     break
@@ -738,10 +721,6 @@ class StateMachine:
                     )
                     if attempt < max_retries:
                         attempt += 1
-                        system_prompt += (
-                            "\n\nCRITICAL OVERRIDE: Your opening drifted into generic assistant language. "
-                            "Start with Aura's own grounded answer immediately. No helper boilerplate."
-                        )
                         continue
                     response = "I'm here. Let me answer that cleanly."
                     break

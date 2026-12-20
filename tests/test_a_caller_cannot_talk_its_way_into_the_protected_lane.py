@@ -162,40 +162,6 @@ def test_an_explicit_protected_contract_is_not_rate_limited():
     raise AssertionError("the heuristic-promotion guard was not found")
 
 
-# ─────────────────────────────── trust is bound to its request
-
-
-def test_an_elevated_trust_level_without_a_binding_is_not_elevated():
-    """A level in shared state with no timestamp is a classification granted
-    to somebody else that this turn inherited."""
-    from core.brain.llm.context_assembler import _TRUST_BINDING_MAX_AGE_S
-
-    assert _TRUST_BINDING_MAX_AGE_S > 0
-
-
-def test_the_gate_writes_who_and_when_with_the_trust_level():
-    import inspect
-
-    import core.brain.inference_gate as gate_mod
-
-    source = family_text(gate_mod)
-
-    assert 'modifiers["trust_level_binding"]' in source
-    assert '"recognized_at"' in source
-    assert '"session_id"' in source
-
-
-def test_the_assembler_requires_a_fresh_binding_before_elevating():
-    import inspect
-
-    import core.brain.llm.context_assembler as assembler_mod
-
-    source = family_text(assembler_mod)
-
-    assert "trust_level_binding" in source
-    assert "_TRUST_BINDING_MAX_AGE_S" in source
-
-
 def test_guest_recognition_does_not_reverse_a_safety_downgrade():
     import inspect
 

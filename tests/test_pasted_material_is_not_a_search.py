@@ -165,7 +165,6 @@ def test_genuine_lookups_still_require_search(message, expected_reason):
     contract = build_response_contract(_state_with_prior_search_evidence(), message, is_user_facing=True)
 
     assert contract.requires_search is True, contract.reason
-    assert contract.required_skill == "web_search"
     assert expected_reason in contract.reason
 
 

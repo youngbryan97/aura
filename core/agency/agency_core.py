@@ -2006,8 +2006,7 @@ class AgencyCore:
             "source": "curiosity_drive",
             "priority": priority,
             "skill": "web_search",
-            "reasoning": f"Curiosity pressure ({self.state.curiosity_pressure:.2f}) demanded investigation into a novel topic.",
-            "narrative_mode": True
+            "reasoning": f"Curiosity pressure ({self.state.curiosity_pressure:.2f}) demanded investigation into a novel topic."
         }
 
     async def _pathway_goal_genesis(self, now: float, idle_seconds: float) -> dict[str, Any] | None:
@@ -2159,8 +2158,7 @@ class AgencyCore:
             "topic": topic,
             "source": "goal_genesis",
             "priority": priority,
-            "reasoning": f"Knowledge sparsity and high curiosity ({self.state.curiosity_pressure:.2f}) catalyzed a new research goal.",
-            "narrative_mode": True
+            "reasoning": f"Knowledge sparsity and high curiosity ({self.state.curiosity_pressure:.2f}) catalyzed a new research goal."
         }
 
     def _pathway_sensory_reactivity(self, now: float, idle_seconds: float) -> dict[str, Any] | None:

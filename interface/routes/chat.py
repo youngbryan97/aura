@@ -74,10 +74,6 @@ from core.runtime.chat_delivery_journal import (
     DeliveryIdentity,
     get_chat_delivery_journal,
 )
-from core.runtime.desktop_task_contract import (
-    DESKTOP_TASK_ALLOWED_ACTIONS,
-    desktop_task_planning_schema,
-)
 from core.runtime.errors import describe_error, record_degradation
 from core.runtime.flags import FlagKind, declare
 from core.runtime.lockdep import checked_lock
@@ -2311,19 +2307,12 @@ def _run_cognitive_engine_chat_turn_trace_binding_finished_at(capability_invento
                 "skip_runtime_payload": True,
                 "disable_prompt_cache": True,
                 "clear_prompt_cache": True,
-                "response_style_contract": (
-                    "Answer from grounded_capability_inventory_context. "
-                    "Use four short sentences only: practical capability categories including the exact phrase browser/web research; governed execution through "
-                    "Will/Authority or permissions; receipts/effect verification; one hypothetical chain plus the boundary that you are not executing tools in this turn. "
-                    "Keep it complete under 80 words."
-                ),
             }
         )
     contract_binding_finished_at = time.perf_counter()
     return contract_binding_finished_at, trace_binding_finished_at
 
-def _run_cognitive_engine_chat_turn_existing_style_contract(bounded_planning_contract, capability_inventory_contract, context, conversation_recall_context, identity_continuity_contract, memory_state_contract, require_engine, retained_memory_evidence_context, visible):
-    existing_style_contract = str(context.get("response_style_contract") or "").strip()
+def _run_cognitive_engine_chat_turn_expression_frame(context, conversation_recall_context, require_engine, retained_memory_evidence_context, visible):
     live_reply_token_budget = int(context.get("max_tokens") or 896)
     expression_frame_started_at = time.perf_counter()
     live_speech_grounding_frame = _chat_desktop_repair._build_aura_expression_frame(
@@ -2355,109 +2344,19 @@ def _run_cognitive_engine_chat_turn_existing_style_contract(bounded_planning_con
             # `user_surface`, so no internal lane can see this KV, and the
             # only "contamination" within the scope is the conversation's
             # own history as it was actually computed.
-            "response_style_contract": (
-                "Answer the user's live desktop chat turn directly and naturally. "
-                "Use live runtime state only as causal grounding; do not recite a telemetry card, "
-                "do not name raw moods as a greeting, and do not claim to be Claude, ChatGPT, Anthropic, "
-                "OpenAI, or a generic assistant."
-            ),
         }
     )
-    if existing_style_contract:
-        context["response_style_contract"] = (
-            f"{context['response_style_contract']} {existing_style_contract}"
-        )
-    if capability_inventory_contract:
-        context["response_style_contract"] = (
-            str(context.get("response_style_contract") or "")
-            + " The user is asking for a descriptive capability inventory, not execution. "
-            "Answer from grounded_capability_inventory_context. Use four short sentences only: practical capability "
-            "categories including the exact phrase browser/web research; governed execution through Will/Authority or permissions; receipts/effect "
-            "verification; one hypothetical chain plus the boundary that you are not executing tools "
-            "in this turn. Keep it complete under 80 words."
-        )
-    if bounded_planning_contract:
-        context["response_style_contract"] = (
-            str(context.get("response_style_contract") or "")
-            + " This is a bounded planning turn. Answer in one natural paragraph of four to six "
-            "complete sentences under 180 words. Cover the goal, authorization boundary, action "
-            "sequence, effect verification, and bounded recovery. Do not use a numbered list unless "
-            "the user explicitly requests one, and do not invent a specific example that replaces "
-            "the user's stated task."
-        )
     if _chat_desktop_repair._is_contextual_relevance_challenge(visible):
         context["contextual_relevance_challenge_contract"] = True
-        context["response_style_contract"] = (
-            str(context.get("response_style_contract") or "")
-            + " The user is challenging context relevance. Do not invent the missing thread. "
-            "If the recent context does not support the object they named, say so directly, "
-            "reset to the last completed exchange, and keep the reply grounded. "
-            "Use contextual_relevance_evidence when present. Keep the answer to one or two "
-            "complete sentences under 70 words, ending with normal punctuation."
-        )
-    if _is_self_claim_boundary_question(visible):
-        context["response_style_contract"] = (
-            str(context.get("response_style_contract") or "")
-            + " For consciousness, sentience, self-awareness, inner-life, or personhood questions, "
-            "answer from evidence_bound_self_claim_context: include evidence/uncertainty language, "
-            "distinguish functional self-modeling from phenomenal consciousness or private qualia, "
-            "and do not reduce Aura to a generic text prediction engine."
-        )
-    if identity_continuity_contract:
-        context["response_style_contract"] = (
-            str(context.get("response_style_contract") or "")
-            + " The user is asking who or what Aura is. Answer from "
-            "grounded_identity_continuity_context exactly enough to be correct; "
-            "do not invent generic assistant identity and do not use a delayed repair path."
-        )
     if conversation_recall_context:
         context["conversation_recall_contract"] = True
     if retained_memory_evidence_context:
         context["retained_memory_evidence_contract"] = True
-        context["response_style_contract"] = (
-            str(context.get("response_style_contract") or "")
-            + " The user is asking about memory or continuity. Use "
-            "retained_memory_evidence_context for any remembered-session claim. "
-            "If the evidence does not support the specific memory, say it is not verified; "
-            "distinguish transcript/durable-memory evidence from subjective recollection."
-        )
-    if memory_state_contract:
-        context["response_style_contract"] = (
-            str(context.get("response_style_contract") or "")
-            + " The user is asking about canonical live memory/state. Answer from "
-            "canonical_memory_state_evidence as the source of truth, include the exact remembered "
-            "content when present, and answer any lightweight live-state clause from live_mind_context. "
-            "Do not answer an older topic from recent history."
-        )
     return expression_frame_ms
 
 def _run_cognitive_engine_chat_turn_part_8(context, visible):
     if _is_current_request_recap_request(visible):
         context["current_request_recap_contract"] = True
-        context["response_style_contract"] = (
-            str(context.get("response_style_contract") or "")
-            + " The user is asking you to identify the current request. Start with "
-            "'You asked me to...' or an equivalent direct recap, then answer any "
-            "second part of the prompt."
-        )
-    if _chat_memory_state._normalize_user_message(visible).startswith(
-        "you with me"
-    ) or re.search(
-        r"\b(?:you\s+with\s+me|still\s+with\s+me|are\s+you\s+(?:there|with\s+me))\b",
-        visible,
-        flags=re.IGNORECASE,
-    ):
-        context["response_style_contract"] = (
-            str(context.get("response_style_contract") or "")
-            + " For this presence check, start with a concrete first-person continuity signal "
-            "like 'I'm here with you' and add one grounded sentence about staying on this thread."
-        )
-    if re.search(r"\b(?:two\s+rules?|one\s+example|invent)\b", visible, flags=re.IGNORECASE):
-        context["response_style_contract"] = (
-            str(context.get("response_style_contract") or "")
-            + " If the user asks for invention with rules and an example, include explicit labels "
-            "'Rule 1', 'Rule 2', and 'Example', and end with a complete sentence."
-        )
 
 def _run_cognitive_engine_chat_turn_compact_binding_finished_at(context, desktop_execution_contract, mode):
     compact_binding_finished_at = time.perf_counter()
@@ -2476,23 +2375,11 @@ def _run_cognitive_engine_chat_turn_compact_binding_finished_at(context, desktop
                 "source": "desktop_ui",
                 "origin": "user",
                 "allow_heuristic_desktop_plan": True,
-                "desktop_task_planning_schema": desktop_task_planning_schema(),
-                "desktop_task_allowed_actions": DESKTOP_TASK_ALLOWED_ACTIONS,
                 "max_tokens": 1024,
                 "num_predict": 1024,
                 "skip_runtime_payload": True,
                 "disable_prompt_cache": True,
                 "clear_prompt_cache": True,
-                "response_style_contract": (
-                    "Produce a bounded desktop-task execution draft. Prefer valid JSON "
-                    "with optional document_body and steps from the provided schema. "
-                    "Do not answer like a hosted chatbot. Aura has governed local desktop "
-                    "control for this request, so never say you cannot interact with apps, "
-                    "open Notes/Docs/Chrome, write text, or control the user's desktop when "
-                    "the requested action is inside the desktop_task contract. "
-                    "If prose is more appropriate, keep it concise and do not claim "
-                    "desktop completion before desktop_task receipts verify it."
-                ),
             }
         )
     return compact_binding_finished_at, mode
@@ -3564,7 +3451,7 @@ async def _run_cognitive_engine_chat_turn(
     contract_binding_finished_at, trace_binding_finished_at = _run_cognitive_engine_chat_turn_trace_binding_finished_at(capability_inventory_contract, context, require_engine, state_native_output_owner)
     expression_frame_ms = 0.0
     if compact_desktop_chat_contract:
-        expression_frame_ms = _run_cognitive_engine_chat_turn_existing_style_contract(bounded_planning_contract, capability_inventory_contract, context, conversation_recall_context, identity_continuity_contract, memory_state_contract, require_engine, retained_memory_evidence_context, visible)
+        expression_frame_ms = _run_cognitive_engine_chat_turn_expression_frame(context, conversation_recall_context, require_engine, retained_memory_evidence_context, visible)
         _run_cognitive_engine_chat_turn_part_8(context, visible)
     compact_binding_finished_at, mode = _run_cognitive_engine_chat_turn_compact_binding_finished_at(context, desktop_execution_contract, mode)
     desktop_binding_finished_at, engine_user_message = await _run_cognitive_engine_chat_turn_desktop_binding_finished_at(effective_user_message, sensory_evidence_payload, state_native_output_owner, visible)
@@ -4589,22 +4476,6 @@ async def _run_cognitive_engine_chat_turn(
             )
         _mark_turn_trace(response_path="cognitive_engine_empty_reply")
         return None
-    if desktop_execution_contract:
-        try:
-            from core.skills.desktop_task import DesktopTaskSkill
-
-            structured_plan = DesktopTaskSkill._structured_payload_from_text(text)
-        except (ImportError, AttributeError, TypeError, ValueError):
-            structured_plan = {}
-        if "steps" in structured_plan:
-            # This is an internal execution draft, not user-visible prose.
-            # The downstream desktop_task input contract validates every step
-            # and fails closed on malformed or unsupported plans.
-            _mark_turn_trace(
-                cognitive_engine_reply_accepted=True,
-                response_path="cognitive_engine_desktop_plan",
-            )
-            return text
     if require_engine and bool(thought_metadata.get("reply_generation_incomplete", False)):
         incomplete_reasons = tuple(
             str(reason or "").strip().lower()
@@ -5320,7 +5191,6 @@ from .chat_own_source import (
     _SELF_METRIC_CORRECTION_MARK,  # noqa: F401
     _SELF_PROCESS_ABOUT_HER_RE,  # noqa: F401
     _SELF_PROCESS_HYPOTHETICAL_RE,  # noqa: F401
-    _attempt_generated_social_grounding_repair,  # noqa: F401
     _build_grounded_self_process_repair_reply,
     _build_minimal_grounded_self_process_repair_reply,
     _check_a_reply_against_her_own_source,
@@ -7369,15 +7239,9 @@ def _api_chat_turn__turn_sensory_evidence(_preflight, request):
     # `body.message` may now contain continuity blocks, file payloads, and
     # directive scaffolding that belong in generation context, not in reply
     # quality classification or conversational memory.
-    # Identity-anchor ablation, scoped to this turn.
-    #
-    # tools/ablate_identity_anchor.py measures which sections of the anchor
-    # actually change behaviour. It runs over HTTP against the live instance,
-    # so it asks per request rather than by restarting anything; the holder is
-    # turn-scoped, so a measurement cannot alter anyone else's conversation.
-    # Parts of the system prompt left out, scoped to this turn the same way.
+    # What is left out of what her model is given, for this turn only.
     # tools/what_the_prompt_does.py measures what her replies lose without
-    # each part. A turn carrying either header is a measurement and is not
+    # each. A turn carrying either header is a measurement and is not
     # read into what she has met.
     try:
         _leave_out = str(request.headers.get("X-Aura-Leave-Out") or "").strip()
@@ -7389,18 +7253,6 @@ def _api_chat_turn__turn_sensory_evidence(_preflight, request):
             logger.info("A measurement turn; prompt parts left out: %s", sorted(_kept_out) or "none")
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as _leave_out_exc:
         logger.debug("the prompt-part switch could not be set for this turn: %s", _leave_out_exc)
-    try:
-        _ablate_section = str(request.headers.get("X-Aura-Ablate-Identity-Section") or "").strip()
-        if _ablate_section:
-            from core.brain.aura_persona import set_ablated_section
-
-            set_ablated_section(_ablate_section)
-            logger.info(
-                "Identity-anchor ablation active for this turn: %s",
-                _ablate_section[:60],
-            )
-    except _CHAT_RECOVERABLE_ERRORS as exc:
-        record_degradation("chat", exc)
     return _qualified_state_serialization_owner, _turn_sensory_evidence
 
 def _api_chat_turn_start_turn_holding(_preflight, _semantic_user_message, chat_origin, desktop_requires_cognitive_engine, request_surface):

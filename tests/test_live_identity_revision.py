@@ -112,7 +112,7 @@ def test_authored_revision_goes_through_will_and_the_existing_identity_core(stor
     assert len(decisions) == 1 and decisions[0]["source"] == "identity_reflection"
     assert _REFLECTION not in decisions[0]["content"]
     assert store.snapshot.reflection == _REFLECTION
-    assert _REFLECTION in identity.get_full_system_prompt()
+    assert identity.who_she_is() == {"name": "Aura Luna", "reflection": _REFLECTION, "revision": store.snapshot.revision_id}
     assert get_self().snapshot().identity_revision["revision_id"] == store.snapshot.revision_id
 
     head = store.snapshot

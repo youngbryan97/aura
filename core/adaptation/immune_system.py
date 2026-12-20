@@ -26,7 +26,7 @@ CRITICAL_SERVICES = [
 ]
 
 IMPORTANT_SERVICES = [
-    ("personality_engine", ["get_personality_prompt"]),
+    ("personality_engine", ["filter_response"]),
     ("cognitive_integration", ["process_turn"]),
     ("voice_engine", ["synthesize_speech"]),
     ("continuity", ["save", "load"]),

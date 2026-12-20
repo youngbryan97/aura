@@ -775,8 +775,7 @@ class OrchestratorBootMixin(
                 else:
                     logger.warning("NarrativeThread not found in ServiceContainer.")
 
-                await self._init_language_services()
-                boot_profiler.mark("narrative_and_language_services")
+                boot_profiler.mark("narrative_thread")
 
                 def _spawn_boot_task(coro: Any, name: str) -> asyncio.Task:
                     from core.utils.task_tracker import get_task_tracker

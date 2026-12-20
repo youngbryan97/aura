@@ -129,8 +129,6 @@ def test_voice_self_report_surfaces_a_live_degradation() -> None:
 
     assert "latent_cortex" in blob
     assert "decode_bridge_unapplied" in blob
-    # And it must forbid the answer that started this investigation.
-    assert "never describe" in blob
 
 
 def test_clean_runtime_makes_no_degradation_claim() -> None:

@@ -71,9 +71,7 @@ class TestPersonalityDeepening(unittest.IsolatedAsyncioTestCase):
         )
         ServiceContainer.register_instance("personality_engine", personality)
         
-        identity = SimpleNamespace(
-            get_full_system_prompt=CallRecorder("System: Hello. INTERNAL MONOLOGUE: Reflection")
-        )
+        identity = SimpleNamespace(who_she_is=CallRecorder({"name": "Aura Luna"}))
         ServiceContainer.register_instance("identity", identity)
 
     async def asyncTearDown(self):

@@ -4425,7 +4425,6 @@ async def test_desktop_cognitive_engine_receives_retained_memory_evidence_contex
     assert context["retained_memory_evidence_contract"] is True
     assert "retained_memory_evidence_context" in context
     assert "behavioral reuse with receipts" in context["retained_memory_evidence_context"]
-    assert "retained_memory_evidence_context" in context["response_style_contract"]
 
 
 def test_live_self_reflection_is_not_explicit_capability_inventory():
@@ -15962,8 +15961,6 @@ async def test_desktop_required_bounded_planning_uses_foreground_cognitive_engin
     expected_floor = chat_routes.answer_surface_token_floor(user_message)
     assert calls[0]["context"]["max_tokens"] == max(1536, expected_floor)
     assert calls[0]["context"]["user_surface_completion_floor"] == expected_floor
-    assert "one natural paragraph" in calls[0]["context"]["response_style_contract"]
-    assert "do not invent a specific example" in calls[0]["context"]["response_style_contract"]
     assert reply
     assert "browser" in reply.lower()
     assert "document" in reply.lower()
@@ -16126,8 +16123,6 @@ async def test_desktop_execution_contract_uses_bounded_planning_context(monkeypa
     assert calls[0]["context"]["skip_runtime_payload"] is True
     assert calls[0]["context"]["disable_prompt_cache"] is True
     assert calls[0]["context"]["clear_prompt_cache"] is True
-    assert "never say you cannot interact with apps" in calls[0]["context"]["response_style_contract"]
-    assert calls[0]["context"]["desktop_task_planning_schema"]["steps"]
 
 
 @pytest.mark.asyncio

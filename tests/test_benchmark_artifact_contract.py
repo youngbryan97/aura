@@ -51,9 +51,9 @@ def test_proof_prompt_preserves_artifact_contracts():
         "",
     )
 
-    assert "sealed artifact-generation task" in prompt
-    assert "3-6 complete sentences" not in prompt
-    assert "complete fenced block" in prompt
+    assert prompt.endswith("<|im_start|>assistant\n")
+    assert "Fix rulescript.py and return ONLY the complete fixed Python code" in prompt
+    assert "<|im_start|>system" not in prompt
 
 
 def test_proof_retry_prompt_avoids_chat_control_tokens_for_artifacts():
@@ -69,7 +69,6 @@ def test_proof_retry_prompt_avoids_chat_control_tokens_for_artifacts():
 
     assert "<|im_start|>" not in prompt
     assert "FINAL ARTIFACT" in prompt
-    assert "exactly one complete fenced block" in prompt
 
 
 def test_proof_fragment_detector_accepts_complete_artifacts():

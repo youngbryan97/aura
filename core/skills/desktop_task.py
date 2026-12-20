@@ -421,6 +421,12 @@ def _a_program_here_named(text: str) -> str:
     return program_it_names(text, [*names, *installed_program_names()])
 
 
+#: Where a caller that has settled the steps puts them.
+_GIVEN_PLANS = ("desktop_task_steps", "desktop_task_plan")
+#: Where the words she answered with travel. They may be what a document says; they are never its steps.
+_HER_WORDS = ("desktop_task_document_body", "cognitive_reply", "draft_response", "response")
+
+
 class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill):
     #: What a caller gets back. The shared part only: every skill
     #: here returns `ok`, and a schema claiming to be complete
@@ -1012,9 +1018,11 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
         return {}
 
     @classmethod
-    def _structured_payload_from_context(cls, context: dict[str, Any] | None) -> dict[str, Any]:
+    def _structured_payload_from_context(
+        cls, context: dict[str, Any] | None, keys: tuple[str, ...] = (*_GIVEN_PLANS, *_HER_WORDS)
+    ) -> dict[str, Any]:
         context = context or {}
-        for key in ("desktop_task_plan", "desktop_task_steps", "desktop_task_document_body", "cognitive_reply", "draft_response", "response"):
+        for key in keys:
             value = context.get(key)
             if isinstance(value, dict):
                 return dict(value)
@@ -2046,6 +2054,8 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
                             return usable[:9000]
         for key in ("desktop_task_document_body", "draft_response", "cognitive_reply", "response"):
             value = str(context.get(key) or "").strip()
+            if "steps" in cls._structured_payload_from_text(value):
+                continue  # steps in an answer are neither a plan nor what the document is to say
             declared_content = cls._extract_declared_document_content(value)
             if declared_content:
                 usable = cls._usable_freeform_document_body(objective, declared_content)
@@ -2202,22 +2212,20 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
         context: dict[str, Any] | None,
     ) -> tuple[list[DesktopTaskStep], str]:
         context = context or {}
-        for key in ("desktop_task_steps", "desktop_task_plan"):
+        for key in _GIVEN_PLANS:
             steps = cls._steps_from_payload(context.get(key))
             if steps:
                 return steps, key
             steps = cls._steps_from_plan_text(str(context.get(key) or ""))
             if steps:
                 return steps, key
-        for key in ("cognitive_reply", "draft_response", "response"):
-            steps = cls._steps_from_plan_text(str(context.get(key) or ""))
-            if steps:
-                return steps, f"{key}_structured"
+        # What her model answered is words. Until 20 December 2026 a plan written in them was carried out before her own was
+        # looked at: 388 of her desktop tasks in June and July, and none of the 282 since 1 August.
         return [], ""
 
     @classmethod
     def _declared_plan_validation_error(cls, context: dict[str, Any] | None) -> str:
-        payload = cls._structured_payload_from_context(context)
+        payload = cls._structured_payload_from_context(context, _GIVEN_PLANS)
         if "steps" not in payload:
             return ""
         raw_steps = payload.get("steps")
@@ -5457,15 +5465,15 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
                 "ok": False,
                 "status": "desktop_task_plan_required",
                 "error": (
-                    "The live CognitiveEngine response did not contain a valid structured "
-                    "desktop plan, so no desktop action was attempted."
+                    "No steps were given, and this caller did not allow them to be worked out from "
+                    "the request, so no desktop action was attempted."
                 ),
                 "objective": objective,
                 "steps_requested": 0,
                 "steps_completed": 0,
                 "receipts": [],
                 "failures": [],
-                "planner": "required_cognitive_plan_missing",
+                "planner": "required_plan_missing",
             }
 
         research_context = await self._collect_research_context(

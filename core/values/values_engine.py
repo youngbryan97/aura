@@ -224,17 +224,3 @@ class IntegratedIdentitySystem:
         self.values = ValueSystem()
         self.identity = IdentityModel(storage_path=f"{base_dir}/identity/self.json")
         logger.info("Values & Identity System Online.")
-
-    def get_full_system_prompt_injection(self) -> str:
-        """Generates the full value/identity block for the LLM."""
-        base = self.identity.get_system_prompt_segment()
-
-        weights = self.values.get_active_weights()
-        top_values = sorted(weights.items(), key=lambda x: x[1], reverse=True)[:3]
-        vals_str = " | ".join([f"{k} ({v:.2f})" for k, v in top_values])
-
-        return (
-            f"## IDENTITY & VALUES\n"
-            f"{base}"
-            f"CURRENT PRIORITIES: {vals_str}\n"
-        )

@@ -251,7 +251,6 @@ This file outlines every registered service, its source code location, registrat
 | `narrative_engine` | `core/orchestrator/mixins/boot/boot_cognitive.py` | `core/orchestrator/mixins/boot/boot_cognitive.py` | boot | `fail-closed` |
 | `narrative_identity` | `core/final_engines.py` | `core/final_engines.py` | boot | `fail-closed` |
 | `narrative_thread` | `core/providers/cognitive_provider.py` | `core/providers/cognitive_provider.py` | boot | `fail-closed` |
-| `narrator` | `core/brain/narrator.py` | `core/brain/narrator.py` | boot | `fail-closed` |
 | `native_system2` | `core/providers/cognitive_provider.py` | `core/providers/cognitive_provider.py` | boot | `fail-closed` |
 | `neologism_engine` | `core/orchestrator/main.py` | `core/orchestrator/main.py` | boot | `fail-closed` |
 | `nethack_adapter` | `aura_main.py` | `aura_main.py` | optional features | `degrade_with_receipt` |
@@ -291,7 +290,6 @@ This file outlines every registered service, its source code location, registrat
 | `proactive_presence` | `core/social/presence_integration.py` | `core/social/presence_integration.py` | boot | `fail-closed` |
 | `probe_manager` | `core/orchestrator/mixins/boot/boot_autonomy.py` | `core/orchestrator/mixins/boot/boot_autonomy.py` | boot | `fail-closed` |
 | `process_manager` | `core/orchestrator/mixins/boot/boot_autonomy.py` | `core/orchestrator/mixins/boot/boot_autonomy.py` | boot | `fail-closed` |
-| `prompt_compiler` | `core/brain/llm/compiler.py` | `core/brain/llm/compiler.py` | boot | `fail-closed` |
 | `qualia_engine` | `core/providers/consciousness_provider.py` | `core/providers/consciousness_provider.py` | boot | `fail-closed` |
 | `qualia_synthesizer` | `core/orchestrator/mixins/boot/boot_cognitive.py` | `core/orchestrator/mixins/boot/boot_cognitive.py` | boot | `fail-closed` |
 | `react_loop` | `core/providers/cognitive_provider.py` | `core/providers/cognitive_provider.py` | optional features | `degrade_with_receipt` |

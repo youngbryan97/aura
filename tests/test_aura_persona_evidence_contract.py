@@ -11,47 +11,9 @@ from core.coordinators import cognitive_coordinator
 from core.orchestrator.mixins import autonomy
 
 
-def test_identity_does_not_hardcode_tools_host_or_private_relationships():
-    identity = persona.AURA_IDENTITY.casefold()
-
-    for forbidden in (
-        "you have web search",
-        "sovereign_browser",
-        "bryan's mac",
-        "~/desktop/aura",
-        "bryan and tatiana",
-    ):
-        assert forbidden not in identity
-    assert "current runtime capability block" in identity
-    assert "trusted runtime context" in identity
-
-
-def test_identity_restricts_claims_to_evidence_without_assigning_a_voice():
-    identity = persona.AURA_IDENTITY.casefold()
-
-    assert "effect receipt or direct verification" in identity
-    assert "does not attest an event" in identity
-    assert "never infer aliveness" in identity
-
-
-def test_self_model_is_a_live_evidence_contract_not_a_static_inventory():
-    model = persona.AURA_SELF_MODEL.casefold()
-
-    for forbidden in (
-        "17 phases",
-        "~47 skills",
-        "godmodetoolphase",
-        "bryan's mac",
-        "~/desktop/aura",
-        "64-neuron",
-        "orch-or",
-        "lived experience",
-    ):
-        assert forbidden not in model
-    assert "trusted live" in model
-    assert "context in this turn" in model
-    assert "effect-receipt claim" in model
-    assert "unmeasured" in model
+def test_the_module_holds_no_text_that_tells_her_model_who_to_be():
+    for gone in ("AURA_IDENTITY", "AURA_SELF_MODEL", "identity_text", "set_ablated_section"):
+        assert not hasattr(persona, gone)
 
 
 def test_reflection_prompt_is_bounded_and_cannot_close_its_data_envelope():

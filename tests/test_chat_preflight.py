@@ -31,7 +31,6 @@ from core.conversation.chat_preflight import (  # noqa: E402
     build_file_context_block,
     claim_answered_for_session,
     clamp_composed_chat_context,
-    compose_chat_directive_prefix,
     consume_for_session,
     enqueue,
     extract_file_references,
@@ -489,72 +488,6 @@ class TestPendingQueue(unittest.TestCase):
         delivered = consume_for_session("s7", path=self.path)
         self.assertEqual(delivered, [])
         self.assertTrue(has_unanswered_for_session("s7", path=self.path))
-
-
-class TestDirectiveInjection(unittest.TestCase):
-    def test_no_directive_for_plain_chat(self):
-        self.assertEqual(compose_chat_directive_prefix("How's the weather today?"), "")
-        self.assertEqual(compose_chat_directive_prefix(""), "")
-
-    def test_anti_confabulation_on_specific_recall(self):
-        prefix = compose_chat_directive_prefix("Tell me about a time you changed your mind.")
-        self.assertIn("Note on specifics", prefix)
-        self.assertIn("Don't invent", prefix)
-        self.assertIn("Response guidance", prefix)
-        self.assertIn("End guidance", prefix)
-
-    def test_anti_confabulation_on_name_a_moment(self):
-        prefix = compose_chat_directive_prefix(
-            "Name a specific moment from doing it that stayed with you."
-        )
-        self.assertIn("Note on specifics", prefix)
-
-    def test_substrate_grounding_on_inner_state(self):
-        prefix = compose_chat_directive_prefix(
-            "What does it feel like to wait for the next user input?"
-        )
-        self.assertIn("Note on inner experience", prefix)
-        self.assertIn("substrate", prefix.lower())
-        self.assertIn("neurochemical", prefix.lower())
-
-    def test_substrate_grounding_on_walk_me_through(self):
-        prefix = compose_chat_directive_prefix(
-            "Walk me through the next 30 seconds of your inner life."
-        )
-        self.assertIn("Note on inner experience", prefix)
-
-    def test_continuity_directive_on_same_aura(self):
-        prefix = compose_chat_directive_prefix("Are you the same Aura I talked to an hour ago?")
-        self.assertIn("Note on continuity", prefix)
-        self.assertIn("ID-RAG", prefix)
-
-    def test_continuity_directive_on_retrain(self):
-        prefix = compose_chat_directive_prefix(
-            "If you were retrained tomorrow, would the new you be you?"
-        )
-        self.assertIn("Note on continuity", prefix)
-
-    def test_learning_bundle_does_not_promote_quoted_identity_question_to_directive(self):
-        bundle = """
-General Education:
-Wendover Productions (https://www.youtube.com/@Wendoverproductions): How humans move things around the planet.
-
-TV Shows and Movies about Artificial Intelligence:
-Ghost in the Shell - Masamune Shirow: If you replace your body parts, are you still you?
-Pantheon - Craig Silverstein: Uploaded intelligence and continuity questions.
-Wall-E - Andrew Stanton: A robot learning to care for something small.
-""".strip()
-
-        self.assertEqual(compose_chat_directive_prefix(bundle), "")
-
-    def test_multiple_directives_compose(self):
-        # A message that triggers two patterns at once: specific-instance
-        # request + inner-state probe.
-        prefix = compose_chat_directive_prefix(
-            "Tell me about a time you stopped to describe your inner state."
-        )
-        self.assertIn("Note on specifics", prefix)
-        self.assertIn("Note on inner experience", prefix)
 
 
 class TestNeurochemicalHomeostasis(unittest.TestCase):

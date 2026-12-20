@@ -102,20 +102,10 @@ class _AnswersTheDesktopDirectly:
             return None
 
         max_tokens = 384 if len(str(objective or "")) <= 900 else 640
-        system_prompt = (
-            "You are Aura's live CognitiveEngine recovery path. The main phase loop "
-            "timed out or failed, but the user still needs one coherent answer. "
-            "Answer the current user request directly and honestly. Do not mention "
-            "reactive recovery, fallback, internal errors, hidden gates, or implementation "
-            "details unless the user specifically asked for them."
-        )
         try:
             content = await asyncio.wait_for(
                 router.think(
-                    messages=[
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": objective},
-                    ],
+                    messages=[{"role": "user", "content": objective}],
                     origin=f"recovery_{origin}",
                     prefer_tier="primary",
                     foreground_request=True,

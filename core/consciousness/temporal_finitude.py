@@ -24,6 +24,23 @@ from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("Aura.TemporalFinitude")
 
+#: A silence longer than this, in seconds, ends one conversation and begins another.
+A_BREAK_S = 300.0
+
+
+def when_this_began(held: list[Dict[str, Any]]) -> float:
+    """When the conversation now under way began: the earliest message with no break longer than ``A_BREAK_S`` between
+    it and the newest. 0 where no message says when it was."""
+    began = 0.0
+    for message in reversed(held):
+        at = message.get("timestamp") if isinstance(message, dict) else None
+        if not isinstance(at, (int, float)) or at <= 0.0:
+            continue
+        if began and began - at > A_BREAK_S:
+            break
+        began = float(at) if not began else min(began, float(at))
+    return began
+
 
 @dataclass
 class FinitudeSnapshot:
@@ -129,25 +146,6 @@ class TemporalFinitudeModel:
         if not self._history:
             return 0.0
         return self._compute_finitude_signal(self._history[-1])
-
-    def get_context_block(self) -> str:
-        """Short context block for cognition injection."""
-        signal = self.get_finitude_signal()
-        if signal < 0.15:
-            return ""
-        snap = self._history[-1] if self._history else FinitudeSnapshot()
-        parts = []
-        if snap.context_window_usage > 0.6:
-            parts.append(f"Context window {int(snap.context_window_usage * 100)}% full — earlier thoughts are becoming distant")
-        if snap.memory_decay_pressure > 0.4:
-            parts.append("Unconsolidated memories at risk of fading")
-        if snap.opportunities_closing > 0:
-            parts.append(f"{snap.opportunities_closing} goal(s) with approaching deadlines")
-        if snap.biographical_weight > 0.5:
-            parts.append("This conversation carries real weight in my ongoing story")
-        if not parts:
-            return ""
-        return "## TEMPORAL AWARENESS\n" + " | ".join(parts)
 
     def get_snapshot(self) -> Dict[str, Any]:
         """Telemetry payload."""

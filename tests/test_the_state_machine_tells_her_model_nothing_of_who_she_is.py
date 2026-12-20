@@ -28,7 +28,7 @@ def test_a_long_conversation_gets_no_line_telling_her_model_who_she_is(monkeypat
     machine.orchestrator = SimpleNamespace(conversation_history=history, AI_ROLE="assistant")
     monkeypatch.setattr(machine, "_gather_cognitive_context", lambda _said: "")
 
-    asyncio.run(machine._handle_chat_history_block("", "user", None, "what do you make of tides?"))
+    asyncio.run(machine._handle_chat_history_block("user", None, "what do you make of tides?"))
 
     prompt = given[0]
     assert "turn 11" in prompt and "what do you make of tides?" in prompt

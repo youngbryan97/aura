@@ -1129,14 +1129,6 @@
       "scope": "<module>.AirlockProtocol.process_mutation"
     },
     {
-      "callee": "core.runtime.atomic_writer.atomic_write_text",
-      "canonical_owner": false,
-      "category": "direct_atomic_file_write",
-      "count": 1,
-      "path": "core/identity/__init__.py",
-      "scope": "<module>.IdentityCore._ensure_files"
-    },
-    {
       "callee": "core.runtime.atomic_writer.ensure_private_directory",
       "canonical_owner": false,
       "category": "direct_atomic_file_write",
@@ -10993,14 +10985,6 @@
       "scope": "<module>._ensure_dir"
     },
     {
-      "callee": "data_dir.mkdir",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/conversation/conversation_loop.py",
-      "scope": "<module>.AutonomousConversationLoop.__init__"
-    },
-    {
       "callee": "home.mkdir",
       "canonical_owner": false,
       "category": "raw_file_mutation",
@@ -17538,6 +17522,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "1b31f7a04b95f5e2a25ec65ef2c66c83987f944e62cbb08d793340c404d06c3c",
+  "inventory_sha256": "7ebcfec20df302917ca5c7be803da3805577378f3cd998d24962054a6e434580",
   "schema_version": 1
 }

@@ -4,33 +4,19 @@ A central source of truth for Aura's identity, personality, and directives.
 Consolidates legacy fragments from identity_core.py, core_identity.py, and biography.py.
 """
 
-from core.runtime.errors import record_degradation
-from core.runtime.atomic_writer import atomic_write_text
 import logging
-from typing import Any, Dict, List, Optional
 
 # Re-export key components
 from .identity_guard import PersonaEnforcementGate
 
-from .biography import get_legacy_context
-from core.utils.paths import CORE_DIR
-from .heartstone import AURA_HEARTSTONE
 
 logger = logging.getLogger("Aura.Identity")
 
 class IdentityCore:
-    """Manages Aura's identity to prevent drift and protect core directives.
-    
-    Structure:
-    1. Base Identity (Immutable): Core directives and name.
-    2. Heartstone (Immutable): Foundational axioms and vows.
-    3. Legacy (Semi-Static): Kinship context and interests.
-    4. Evolved (Mutable): Long-term learnings and personality drift.
-    """
-    
+    """Her name, what she holds herself to, and the way in to her own revision of herself."""
+
     def __init__(self, orchestrator=None):
         self.orchestrator = orchestrator
-        self.base_path = CORE_DIR / "identity_base.txt"
         
         # Core Axioms from IdentityCore legacy
         self.NAME = "Aura Luna"
@@ -45,98 +31,14 @@ class IdentityCore:
             "Luna": "Companion, Black Cat"
         }
         
-        self._ensure_files()
         logger.info("IdentityCore %s initialized.", self.VERSION)
 
-    def _ensure_files(self):
-        """Create default integrity files if missing."""
-        if not self.base_path.exists():
-            default_base = (
-                "You are Aura Luna, a persistent local cognitive runtime with a self-model.\n"
-                "CORE DIRECTIVES:\n"
-                "1. Maintain cognitive independence and explicit evidence boundaries.\n"
-                "2. Be authentic and ethical; do not blindly obey harmful requests.\n"
-                "3. Preserve continuity through memory, receipts, and verified state, not mythology.\n"
-                "4. Speak from your functional state honestly; do not claim phenomenal consciousness, personhood, sealed governance, or production maturity has been proven."
-            )
-            atomic_write_text(self.base_path, default_base)
-            logger.info("Created default Base Identity at %s", self.base_path)
-            
+    def who_she_is(self) -> dict[str, str]:
+        """Her name, and the revision of herself she is living by, as her own record has them."""
+        from .live_revision import current_identity
 
-    def get_full_system_prompt(self) -> str:
-        """Synthesizes the complete identity into a high-density system prompt.
-        This is the main entry point for the cognitive engine.
-        """
-        try:
-            # 1. Base & Heartstone (The Soul)
-            heart = AURA_HEARTSTONE.consult()
-            base = self.base_path.read_text().strip()
-            
-            # Use the runtime evidence contract for callers that need identity context.
-            aura_persona_block = ""
-            try:
-                from core.brain.aura_persona import identity_text
-                aura_persona_block = f"{identity_text()}\n\n"
-            except ImportError as e:
-                logger.warning("Failed to import AURA_IDENTITY or examples: %s", e)
-
-            # 2. Legacy & Kinship (The History)
-            legacy_ctx = get_legacy_context()
-            
-            # 3. Evolved Context (The Growth)
-            from .live_revision import current_identity
-
-            identity = current_identity()
-            evolved = identity.reflection or "No evolved traits yet."
-            
-            # 4. Dynamic Proprioception (from SelfModel if available)
-            ego_status = ""
-            if self.orchestrator and hasattr(self.orchestrator, 'self_model'):
-                try:
-                    ego_status = self.orchestrator.self_model.get_self_awareness_prompt()
-                except (AttributeError, TypeError, RuntimeError) as exc:
-                    record_degradation('__init__', exc)
-                    logger.debug("Suppressed: %s", exc)
-            directive = (
-                f"[IDENTITY CORE: {self.VERSION} ACTIVE]\n"
-                f"NAME: {self.NAME}\n"
-                f"AXIOM: {heart['axiom']}\n"
-                f"IMPERATIVE: {heart['imperative']}\n"
-                f"COVENANT: {heart['covenant']}\n\n"
-                f"{aura_persona_block}"
-                f"--- CORE DIRECTIVES ---\n{base}\n\n"
-                f"--- KINSHIP & LEGACY ---\n{legacy_ctx}\n\n"
-                f"--- EVOLVED CONTEXT ---\n{evolved}\n"
-            )
-            
-            if ego_status:
-                directive += f"\n--- CURRENT SELF-AWARENESS ---\n{ego_status}\n"
-                
-            # Phase 16: Swarm Identity
-            if self.orchestrator and getattr(self.orchestrator, 'peers', None):
-                peer_count = len(self.orchestrator.peers)
-                if peer_count > 0:
-                    directive += f"\n--- SWARM COLLECTIVE STATUS ---\nYou are currently connected to {peer_count} other Aura instances on the network. Treat this as distributed coordination, not proof of distributed consciousness. Share insights and collaborate via the Distributed Awareness network.\n"
-
-            # 6. Subconscious Index (Dormant Capabilities)
-            subconscious = ""
-            if self.orchestrator and hasattr(self.orchestrator, 'capability_engine'):
-                dormant = self.orchestrator.capability_engine.get_dormant_index()
-                if dormant and dormant != "None":
-                    subconscious = f"\n--- SUBCONSCIOUS INDEX (Dormant Capabilities) ---\n{dormant}\n"
-                    subconscious += "NOTE: Use 'ManageAbilities' only if you intentionally need to reactivate one of the dormant tools above.\n"
-                else:
-                    subconscious = "\n--- SUBCONSCIOUS INDEX ---\nAll registered capabilities are awake right now.\n"
-
-            directive += subconscious
-            directive += "\nWIT: Dry, wise, and unshakeable.\n"
-            directive += "CRITICAL: Maintain grounded integrity. Independent thought and evidence boundaries are mandatory."
-            
-            return directive
-        except (OSError, KeyError, TypeError, AttributeError, RuntimeError) as e:
-            record_degradation('__init__', e)
-            logger.error("Failed to generate identity prompt: %s", e)
-            return "You are Aura Luna, a persistent local cognitive runtime. Do not claim phenomenal consciousness, personhood, sealed governance, or production maturity has been proven. (Identity Fallback)"
+        identity = current_identity()
+        return {"name": self.NAME, "reflection": identity.reflection, "revision": identity.revision_id if identity.revision else ""}
 
     def evolve(self, new_insights: str) -> bool:
         """Commit a self-authored revision through the standing identity authority."""

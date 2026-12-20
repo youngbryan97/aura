@@ -389,8 +389,6 @@ class LifecycleCoordinator:
 
         if hasattr(orch, 'consciousness') and orch.consciousness:
             orch.consciousness.stop()
-        if hasattr(orch, 'conversation_loop') and orch.conversation_loop:
-            orch.conversation_loop.stop()
         if hasattr(orch, 'status') and orch.status:
             orch.status.running = False
 

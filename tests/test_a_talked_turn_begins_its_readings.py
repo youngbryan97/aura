@@ -21,6 +21,7 @@ def _taking(monkeypatch, log, *, together):
     taking = SimpleNamespace(
         _her_record=lambda: record,
         _withs=lambda: SimpleNamespace(current=lambda who: SimpleNamespace(open=True) if together else None),
+        _activity_for_turn=lambda who: SimpleNamespace(open=True) if together else None,
     )
     monkeypatch.setattr(taking_it_up, "install", lambda: taking)
 

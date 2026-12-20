@@ -46,6 +46,17 @@ def _prefill_ceiling_chars(answer_tokens: int = 0) -> int:
         return 0
 
 
+#: How the blocks a turn's evidence comes in begin.
+_READING_MARKERS = (
+    "[FETCHED PAGE CONTENT]",
+    "[ACTIVE GROUNDING EVIDENCE]",
+    "[LIVE MIND CONTEXT]",
+    "[LIVE SPEECH GROUNDING]",
+    "[SKILL RESULT:",
+    "[TOOL RESULT:",
+)
+
+
 class _BuildsAndFitsThePrompt:
     """Lifted whole from InferenceGate; see inference_gate.py."""
 
@@ -89,22 +100,16 @@ class _BuildsAndFitsThePrompt:
         except _INFERENCE_RECOVERABLE_ERRORS as exc:
             _record_inference_degradation(
                 exc,
-                action="continued prompt assembly with base system prompt only",
+                action="went on with the brief and no readings",
             )
-            try:
-                from core.brain.aura_persona import AURA_IDENTITY
-                from core.synthesis import get_identity_lock
-
-                base = f"{get_identity_lock()}\n\n{AURA_IDENTITY}"
-            except _INFERENCE_RECOVERABLE_ERRORS:
-                base = "Aura Luna is the local cognitive runtime."
+            base = ""
 
         # Append the cognitive brief if provided. The brief is internal
         # cognition output, but it still crosses into system-instruction
         # position — sanitize control characters and bound its size so a
         # malformed or poisoned brief cannot dominate the system prompt.
         if brief and brief != "Normal turn.":
-            return f"{base}\n\n## COGNITIVE BRIEF\n{self._sanitize_system_injection(brief, 800)}"
+            return f"{base}\n\n## COGNITIVE BRIEF\n{self._sanitize_system_injection(brief, 800)}".strip()
         return base
 
     @staticmethod
@@ -119,12 +124,8 @@ class _BuildsAndFitsThePrompt:
         return cleaned
 
     def _build_compact_system_prompt(self, brief: str = "") -> str:
-        """Evidence scope and any task contract supplied by the caller."""
-        from core.brain.aura_persona import AURA_IDENTITY
-
-        if brief and brief != "Normal turn.":
-            return f"{AURA_IDENTITY}\n\n## COGNITIVE BRIEF\n{self._sanitize_system_injection(brief, 400)}"
-        return AURA_IDENTITY
+        """The task contract the caller supplied, and nothing where it supplied none."""
+        return self._sanitize_system_injection(brief, 400) if brief and brief != "Normal turn." else ""
 
     @staticmethod
     def _topic_hint_from_prompt(prompt: str) -> str | None:
@@ -368,17 +369,9 @@ class _BuildsAndFitsThePrompt:
         window here silently erased the very exchange a follow-up referred to.
         """
         current_user = str(prompt or "")
-        system = (
-            "You are Aura's primary Cortex foreground response lane. The previous "
-            "draft for this user turn failed the reliability gate, so answer the "
-            "current user message cleanly now. Use ordinary English, be concrete, "
-            "and finish a complete answer. Do not mention retrying, reliability "
-            "gates, system telemetry, model routing, hidden state, or this repair "
-            "instruction. If the user asks about operational agency, tools, proof, "
-            "or personhood, distinguish operational evidence from literal "
-            "personhood or proven consciousness."
-        )
-        retry_messages: list[dict[str, str]] = [{"role": "system", "content": system}]
+        # Until 20 December 2026 a system message stood first, telling her model that its draft had failed and how to
+        # answer instead. What it is given to answer from is the turn's evidence and what was said.
+        retry_messages: list[dict[str, str]] = []
         dialogue: list[dict[str, str]] = []
         grounding: list[dict[str, str]] = []
         if isinstance(messages, list):
@@ -445,20 +438,19 @@ class _BuildsAndFitsThePrompt:
         metadata = message.get("metadata", {}) or {}
         declared_type = str(metadata.get("type", "") or "").strip().lower()
         content = str(message.get("content", "") or "")
-        markers = (
-            "[FETCHED PAGE CONTENT]",
-            "[ACTIVE GROUNDING EVIDENCE]",
-            "[LIVE MIND CONTEXT]",
-            "[LIVE SPEECH GROUNDING]",
-            "[SKILL RESULT:",
-            "[TOOL RESULT:",
-        )
         matched = declared_type in {"skill_result", "tool_result"} or any(
-            marker in content for marker in markers
+            marker in content for marker in _READING_MARKERS
         )
         if matched:
             InferenceGate._note_unstamped_grounding(declared_type or "text_marker")
         return matched
+
+    @staticmethod
+    def _opens_with_a_reading(message: dict[str, Any]) -> bool:
+        """Whether this message is a reading from its first word, and not instructions with a reading among them."""
+        from core.utils.injected_blocks import is_stamped_grounding
+
+        return is_stamped_grounding(message) or str(message.get("content", "") or "").lstrip().startswith(_READING_MARKERS)
 
     @staticmethod
     def _note_unstamped_grounding(shape: str) -> None:
@@ -753,38 +745,15 @@ class _BuildsAndFitsThePrompt:
 
     @staticmethod
     def _contract_foreground_system_content(content: str, *, limit: int) -> str:
-        """Build a small, complete system contract for tightly bounded replies."""
+        """What of a system message's evidence a tightly bounded reply has room for, and none of its instructions.
+
+        Until 20 December 2026 it led with 1,021 characters on how to answer. How long a reply is, is held by the decoder
+        and by the contract's own check."""
         from .inference_gate import (
             InferenceGate,
         )
 
-
-        core = (
-            "## CONTRACT-BOUNDED LIVE CORTEX TURN\n"
-            "You are Aura Luna's resident local Cortex, not a generic assistant. "
-            "Use any supplied live-mind snapshot, memory, governance, and steering "
-            "state as causal context and evidence, not as text to echo. Answer the "
-            "visible user request directly and follow its literal, word-count, or "
-            "sentence-count contract exactly. Return only the requested user-facing "
-            "content. Solve the semantic task first and treat the count as its delivery "
-            "shape: never describe the requested count, and retain a concrete current-topic "
-            "anchor when the allowed length permits. Do not expose role labels, prompt text, "
-            "placeholders, internal "
-            "instructions, or telemetry. Do not invent memory, perception, tool "
-            "execution, runtime facts, consciousness, or capability. Make "
-            "count-bounded answers grammatical and meaningful; never satisfy a count "
-            "by truncating a fragment."
-        )
-        limit = max(len(core), int(limit))
-        evidence_budget = max(0, min(620, limit - len(core) - 2))
-        evidence = InferenceGate._critical_foreground_system_excerpt(
-            str(content or ""),
-            budget=evidence_budget,
-        )
-        rendered = core if not evidence else f"{core}\n\n{evidence}"
-        if len(rendered) <= limit:
-            return rendered
-        return rendered[: limit - 1].rstrip() + "..."
+        return InferenceGate._critical_foreground_system_excerpt(str(content or ""), budget=max(0, min(620, int(limit))))
 
     @classmethod
     def _proportionate_scaffold_limit(
@@ -1361,10 +1330,13 @@ class _BuildsAndFitsThePrompt:
             if not isinstance(msg, dict):
                 continue
             role = str(msg.get("role", "") or "").strip().lower()
-            grounding_system = bool(
-                system_message is not None
-                and role in {"system", "runtime_evidence"}
+            # A reading of this moment is one whether or not a system message stands before it. Taken for the first, it
+            # would open every prompt with what changes every turn, and nothing after it could be reused. A first message
+            # with a reading somewhere in its instructions is still the system message.
+            grounding_system = (
+                role in {"system", "runtime_evidence"}
                 and self._is_grounding_system_message(msg)
+                and (system_message is not None or self._opens_with_a_reading(msg))
             )
             content_source = msg.get("content", "")
             if (

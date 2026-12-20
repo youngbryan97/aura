@@ -108,8 +108,7 @@ def test_casual_reply_does_not_treat_style_and_model_guesses_as_authority():
     })
     prompt = ContextAssembler.build_system_prompt(state)
 
-    assert "VOICE MODE: The response goes to text-to-speech" in prompt
-    assert "Describe an action as completed only when its effect was verified" in prompt
+    assert "VOICE MODE" not in prompt
     assert "speculative" not in prompt
     assert "model-selected topic" not in prompt
     assert "be genuine, a bit playful" not in prompt
@@ -145,9 +144,8 @@ def test_build_system_prompt_uses_compact_turn_specific_tool_affordances(monkeyp
     prompt = ContextAssembler.build_system_prompt(state)
 
     assert "## LIVE TOOL OPTIONS" in prompt
-    assert "action affordances of your current body" in prompt
-    assert "no magic phrase is required" in prompt
-    assert "hypothetical, quotation, negation, memory" in prompt
+    assert "- clock: Check time and date." in prompt
+    assert "no magic phrase is required" not in prompt
     assert "If you need facts, USE web_search/search_web/free_search." not in prompt
     assert engine.calls == 1
     assert engine.kwargs[0]["objective"] == "What time is it right now?"

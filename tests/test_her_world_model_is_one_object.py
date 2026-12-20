@@ -82,7 +82,6 @@ async def test_a_dream_writes_its_patterns_as_beliefs(service_container) -> None
 
     dreamer = DreamingProcess(SimpleNamespace(_last_user_interaction_time=0), interval=0.1)
     dreamer._identity = SimpleNamespace(record_evolution=lambda **kwargs: None)
-    dreamer._narrator = object()
 
     async def _recent_summary():
         return (

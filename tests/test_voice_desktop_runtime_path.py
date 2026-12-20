@@ -849,8 +849,6 @@ async def test_voice_bridge_executes_spoken_desktop_objective_after_cognition(mo
     )
     assert calls[0]["context"]["desktop_execution_contract"] is True
     assert calls[0]["context"]["allow_heuristic_desktop_plan"] is True
-    assert calls[0]["context"]["desktop_task_allowed_actions"]
-    assert calls[0]["context"]["desktop_task_planning_schema"]["steps"]
     assert calls[0]["mode"].name == "SLOW"
     assert calls[1]["engine"] == "capability"
     assert calls[1]["skill_name"] == "desktop_task"

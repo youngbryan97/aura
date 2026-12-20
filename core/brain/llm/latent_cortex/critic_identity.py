@@ -94,6 +94,10 @@ _ALLOWED_INTERNAL_IMPORTS = {
     # A pure checker being added to the grader is the intended direction of
     # travel; the declaration is what has to keep up with it.
     "core.reasoning.symbolic_bridge",
+    # What `output_quality` leaves out of a reply before judging it: quotes and fenced code. It reads text with patterns
+    # and loads nothing neural. From 14 to 20 December 2026 it was imported and not named here, so the critic was refused
+    # and the task verifier attached on no turn.
+    "core.conversation.request_coverage",
 }
 _FORBIDDEN_IMPORT_ROOTS = {
     "jax",

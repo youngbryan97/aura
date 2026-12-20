@@ -11,6 +11,7 @@ the model reads instead of the question.
 
 from __future__ import annotations
 
+from core.brain.what_instructs import INSTRUCTS
 from core.conversation.response_reliability import (
     _BROKEN_LANE_BOILERPLATE_RE,
     _KNOWN_CORRUPT_RE,
@@ -41,34 +42,6 @@ def test_every_rule_that_was_removed_still_has_a_gate() -> None:
     assert _KNOWN_CORRUPT_RE is not None
 
 
-def test_the_standing_rules_are_no_longer_recited() -> None:
-    from core.conversation.response_reliability import (
-        conversation_reliability_system_block as contract,
-    )
-
-    block = contract("What is 17 times 23?")
-    assert "never claim to be Claude" not in block
-    assert "Do not emit prompt artifacts" not in block
-    assert "coherent, complete, on-topic ordinary English" not in block
-
-
-def test_what_is_about_THIS_turn_still_reaches_the_model() -> None:
-    """Facets and named topics are facts about one request, not standing rules."""
-
-    from core.conversation.response_reliability import (
-        conversation_reliability_system_block as contract,
-    )
-
-    asked = (
-        "Explain why the ledger balances, then give me the trial balance, "
-        "and say whether it is consistent."
-    )
-    block = contract(asked)
-    if block:
-        assert block.startswith("## USER-FACING CONVERSATION RELIABILITY CONTRACT")
-        assert len(block) < 900, "a per-turn note, not a standing contract"
-
-
 def test_the_response_contract_keeps_only_facts() -> None:
     from core.phases.response_contract import build_response_contract
 
@@ -82,9 +55,6 @@ def test_the_response_contract_keeps_only_facts() -> None:
         is_user_facing=True,
     )
     facts = contract.to_prompt_block()
-    rules = contract.to_rule_block()
     assert "Never default to generic assistant" not in facts
     assert "Answer every distinct part" not in facts
-    # The rules still exist, unrecited, so one without a gate can be found.
-    assert rules.strip()
-    assert len(facts) < len(rules)
+    assert not INSTRUCTS.search(facts.split("\n", 1)[1])

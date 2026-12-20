@@ -8108,6 +8108,19 @@ needs her 27B free (her app down, or her app's own influence trials).
     left. How something was meant (`## PRAGMATIC EVIDENCE`) was joined
     to a lane no turn could reach; it goes with the turn now. Not measured: how these lanes score against before, since
     no such lane ran in her logs of 6 to 18 December. The map is 92,192 characters in 310 strings across 191 files.
+  - 20 December: the long system prompt her runtime built for a turn is readings and nothing else. It held who she is, how
+    to talk, what not to say, response styles, rules for a strict answer, reliability rules and a voice-mode order, and
+    the last step before her model already threw most of that away (`core/brain/what_she_is_given.py`). The text and the
+    seven modules behind it are gone: her prompt compiler, builder, registry and scaffold, her narrator, her biography
+    and a second conversation loop. Over 13 requests run before and after,
+    what was built went from 174,396 characters to 63,453, and what reached her model stayed within 230 characters a
+    request. The map is 71,453 characters in 251 strings across 169 files. Three faults came to light. Her dream cycle
+    refused to run without the narrator and never used it, so taking that away would have stopped her dreaming. Her live
+    reading, once it came first, would have gone to her model as a system message. And on main since 14 December the
+    critic that checks her deliberate answers refused its own source list, so its check was attached on no turn
+    (`core/brain/llm/latent_cortex/critic_identity.py`). Her learned profile of how she and a person talk has no reader
+    now. Left: the background asks, of which the largest are her program study, her talks with other assistants, and
+    working an answer out by program; and a day of her running with none.
 - [ ] F07 Digital organism. Repair by selection has fitness and heredity (best
   parent, child patch, lineage). Left: variants of her that reproduce, inherit
   and are selected over generations, with fitness measured. Lane: no, for the
@@ -11339,6 +11352,14 @@ needs her 27B free (her app down, or her app's own influence trials).
     drawn, 17 lost) in 3.5 seconds a move for 4.9. That is no better, and a small loss of strength is not ruled out.
     Those games were at 3 seconds a move on one thread. A look in a live game is far longer, and no match has been
     played at that length.
+  - 20 December: what she does on the desktop is never taken from steps her model wrote. A desktop task read a plan out of
+    her model's answer before it looked at her own, and a planning contract asked for one, with a schema and a list of
+    actions. That is how 164 of her tasks in June and 224 in July were planned, and none since 1 August, when her own
+    reading of the request took over: 142 in August, 28 in September, 1 in October, 65 in November and 42 so far in
+    December. The contract and the reading of a plan from her words are gone; steps a caller settled are still taken as
+    they are (`core/skills/desktop_task.py`, `tests/test_desktop_task_skill.py`). Found beside it and not mended yet: a
+    request for a folder and nothing in it is read as a request for writing, by patterns of words, and with no writer
+    free it makes no folder.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act

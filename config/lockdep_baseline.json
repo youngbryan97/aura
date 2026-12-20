@@ -80,7 +80,6 @@
   "core/brain/llm/autonomous_brain_integration.py::AutonomousCognitiveEngine._build_lane_semaphores::asyncio.Semaphore",
   "core/brain/llm/autonomous_brain_integration.py::AutonomousCognitiveEngine._lane::asyncio.Semaphore",
   "core/brain/llm/autonomous_brain_integration.py::AutonomousCognitiveEngine::threading.RLock",
-  "core/brain/llm/compiler.py::PromptCompiler.__init__::threading.RLock",
   "core/brain/llm/contrastive_decoding.py::::threading.Lock",
   "core/brain/llm/contrastive_decoding.py::MLXAmateurModel.__init__::threading.RLock",
   "core/brain/llm/emergency_override.py::::threading.Lock",

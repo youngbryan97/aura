@@ -1279,7 +1279,6 @@ async def test_prebuilt_short_output_contract_uses_contract_prompt_profile(monke
     # about her (core/brain/what_she_is_given.py).
     assert all(message["role"] != "system" for message in rendered_messages)
     sent = " ".join(str(message["content"]) for message in rendered_messages)
-    assert "CONTRACT-BOUNDED LIVE CORTEX TURN" not in sent
     assert "INTRINSIC IDENTITY ANCHOR" not in sent
     assert "[LIVE MIND CONTEXT]" not in sent
     assert rendered_messages[-1] == {"role": "user", "content": prompt}
@@ -1354,8 +1353,9 @@ async def test_user_facing_primary_retry_uses_clean_cortex_repair_lane(monkeypat
     assert retry_kwargs["skip_runtime_payload"] is True
     assert retry_kwargs["top_p"] <= 0.85
     assert retry_kwargs["repetition_context_size"] >= 96
-    assert "previous draft" in cortex.prompts[1].lower()
-    assert retry_kwargs["messages"][0]["role"] == "system"
+    # It is asked again from what the turn holds, and is told nothing of its draft or of how to answer.
+    assert all(message["role"] != "system" for message in retry_kwargs["messages"])
+    assert "draft" not in cortex.prompts[1].lower()
     assert retry_kwargs["messages"][-1]["role"] == "user"
     assert brainstem.kwargs == []
 
@@ -1651,10 +1651,6 @@ def test_short_output_contract_profile_keeps_live_evidence_in_small_complete_pro
     total_chars = sum(len(msg["content"]) for msg in compact)
 
     assert total_chars <= 2_800
-    assert compact[0]["content"].startswith("## CONTRACT-BOUNDED LIVE CORTEX TURN")
-    assert "Aura Luna's resident local Cortex" in compact[0]["content"]
-    assert "grammatical and meaningful" in compact[0]["content"]
-    assert "concrete current-topic anchor" in compact[0]["content"]
     assert "[LIVE MIND CONTEXT]" in compact[0]["content"]
     assert "must_answer_from_full_mind_path" in compact[0]["content"]
     assert compact[-1] == {"role": "user", "content": current_user}
@@ -1836,7 +1832,6 @@ def test_short_output_contract_does_not_truncate_long_current_user_evidence(monk
     assert compact[-1] == {"role": "user", "content": current_user}
     assert critical_fact in compact[-1]["content"]
     assert "middle omitted for foreground context budget" not in compact[-1]["content"]
-    assert sum(len(msg["content"]) for msg in compact) > 2_800
 
 
 def test_required_desktop_total_budget_preserves_middle_live_mind_context(monkeypatch):

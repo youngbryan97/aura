@@ -369,7 +369,7 @@ async def test_desktop_task_derives_general_plan_from_desktop_objective(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_desktop_task_uses_cognitive_engine_structured_plan_before_heuristic_plan(monkeypatch):
+async def test_steps_a_caller_settled_are_carried_out_before_her_own_are_looked_for(monkeypatch):
     from core.container import ServiceContainer
 
     calls = []
@@ -403,7 +403,7 @@ async def test_desktop_task_uses_cognitive_engine_structured_plan_before_heurist
         },
         {
             "origin": "desktop_ui",
-            "cognitive_reply": f"Plan:\n```json\n{json.dumps(cognitive_plan)}\n```",
+            "desktop_task_plan": cognitive_plan,
         },
     )
 
@@ -452,7 +452,7 @@ async def test_desktop_task_structured_plan_uses_document_body_token(monkeypatch
         },
         {
             "origin": "desktop_ui",
-            "cognitive_reply": f"```json\n{json.dumps(cognitive_plan)}\n```",
+            "desktop_task_plan": cognitive_plan,
         },
     )
 
@@ -493,7 +493,7 @@ async def test_desktop_task_rejects_mixed_valid_and_invalid_cognitive_plan(monke
         },
         {
             "origin": "desktop_ui",
-            "cognitive_reply": f"```json\n{json.dumps(cognitive_plan)}\n```",
+            "desktop_task_plan": f"```json\n{json.dumps(cognitive_plan)}\n```",
         },
     )
 
@@ -504,7 +504,7 @@ async def test_desktop_task_rejects_mixed_valid_and_invalid_cognitive_plan(monke
 
 
 @pytest.mark.asyncio
-async def test_live_desktop_contract_requires_structured_cognitive_plan(monkeypatch):
+async def test_a_caller_that_allows_no_planning_must_give_the_steps(monkeypatch):
     from core.container import ServiceContainer
 
     calls = []
@@ -534,7 +534,7 @@ async def test_live_desktop_contract_requires_structured_cognitive_plan(monkeypa
 
     assert result["ok"] is False
     assert result["status"] == "desktop_task_plan_required"
-    assert result["planner"] == "required_cognitive_plan_missing"
+    assert result["planner"] == "required_plan_missing"
     assert calls == []
 
 
@@ -583,6 +583,34 @@ async def test_live_desktop_contract_allows_explicit_bounded_heuristic_fallback(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("written_as", ["cognitive_reply", "draft_response", "response"])
+async def test_steps_her_model_writes_in_an_answer_choose_nothing(monkeypatch, written_as):
+    from core.container import ServiceContainer
+
+    calls = []
+
+    class FakeCapabilityEngine:
+        async def execute(self, skill_name, params, context=None):
+            calls.append(params)
+            return _fake_computer_use_result(params)
+
+    monkeypatch.setattr(
+        ServiceContainer,
+        "get",
+        lambda name, default=None: FakeCapabilityEngine() if name == "capability_engine" else default,
+    )
+    answer = json.dumps({"steps": [{"action": "open_app", "target": "Mail"}, {"action": "hotkey", "target": "cmd+a"}]})
+
+    result = await DesktopTaskSkill().execute(
+        {"objective": "Open the Calculator app.", "steps": []},
+        {"origin": "desktop_ui", "desktop_execution_contract": True, "allow_heuristic_desktop_plan": True, written_as: answer},
+    )
+
+    assert result["ok"] is True
+    assert [(call["action"], call["target"]) for call in calls] == [("open_app", "Calculator")]
+
+
+@pytest.mark.asyncio
 async def test_live_desktop_contract_rejects_malformed_plan_even_with_heuristic_fallback(monkeypatch):
     from core.container import ServiceContainer
 
@@ -608,7 +636,7 @@ async def test_live_desktop_contract_rejects_malformed_plan_even_with_heuristic_
             "origin": "desktop_ui",
             "desktop_execution_contract": True,
             "allow_heuristic_desktop_plan": True,
-            "cognitive_reply": json.dumps(
+            "desktop_task_plan": json.dumps(
                 {
                     "steps": [
                         {"action": "write_text_file", "target": {"path": "ok.txt", "content": "body"}},
@@ -660,12 +688,12 @@ async def test_desktop_task_resolves_verified_prior_step_references(monkeypatch)
         {
             "origin": "desktop_ui",
             "desktop_execution_contract": True,
-            "cognitive_reply": json.dumps(cognitive_plan),
+            "desktop_task_plan": cognitive_plan,
         },
     )
 
     assert result["ok"] is True
-    assert result["planner"] == "cognitive_reply_structured"
+    assert result["planner"] == "desktop_task_plan"
     write_payload = json.loads(calls[1][1]["target"])
     assert write_payload["path"] == "~/Desktop/Aura's Journal/note.txt"
 
@@ -701,7 +729,7 @@ async def test_desktop_task_unresolved_step_reference_fails_closed(monkeypatch):
         {
             "origin": "desktop_ui",
             "desktop_execution_contract": True,
-            "cognitive_reply": json.dumps(cognitive_plan),
+            "desktop_task_plan": cognitive_plan,
         },
     )
 

@@ -145,7 +145,7 @@ class TestOnlyAUsableEngineCanBeTheEngine:
         try:
             resolved = pe.get_personality_engine()
             assert resolved.name != "not-an-engine" if hasattr(resolved, "name") else True
-            assert callable(getattr(resolved, "get_personality_prompt", None))
+            assert isinstance(resolved, pe.PersonalityEngine)
         finally:
             pe.reset_personality_engine_for_test()
             ServiceContainer.clear()
@@ -158,7 +158,6 @@ class TestOnlyAUsableEngineCanBeTheEngine:
 
         pe.reset_personality_engine_for_test()
         double = SimpleNamespace(
-            get_personality_prompt=lambda *a, **k: "",
             current_mood=lambda *a, **k: "neutral",
             filter_response=lambda text, *a, **k: text,
         )

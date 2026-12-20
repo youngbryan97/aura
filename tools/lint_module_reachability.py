@@ -314,14 +314,8 @@ def scan() -> dict[str, object]:
     # Reached by tests and by nothing else. Not orphans — something imports
     # them — and not safe either, which is why they get their own number.
     #
-    # `core/brain/prompt_builder.py` is the case that motivated this. It
-    # builds the system prompt, withholds PERSON MODEL and INTERNAL SUBJECTIVE
-    # STATE when the prompt may leave the host (the CP126 e18ed993 fix), and
-    # emits a provenance manifest recording which components were injected.
-    # Its only importer in the repository is its own test file. The live
-    # prompt comes from `ContextAssembler.build_system_prompt`, which has none
-    # of that — so a privacy protection and a provenance channel both read as
-    # present, with twenty green tests behind them, while neither is in force.
+    # `core/brain/prompt_builder.py` is the case that motivated this: a privacy protection and a provenance manifest
+    # with twenty green tests behind them and no caller. It was deleted on 20 December 2026.
     #
     # A test-only module is not automatically wrong: some are fixtures or
     # staged work. What is wrong is not being able to tell, and the count only
@@ -517,9 +511,7 @@ def main() -> int:
             print(f"   {name}")
         print(
             "\nA module whose only importer is its own test is not exercised by "
-            "anything that runs. core/brain/prompt_builder.py sat like this with "
-            "a privacy protection and a provenance manifest that were never in "
-            "force, behind twenty passing tests."
+            "anything that runs: what it protects is not in force."
         )
         return 1
 

@@ -160,7 +160,6 @@ core/brain/llm/batch_candidates.py
 core/brain/llm/chat_format.py
 core/brain/llm/code_generator.py
 core/brain/llm/cognitive_code.py
-core/brain/llm/compiler.py
 core/brain/llm/context_assembler.py
 core/brain/llm/context_gate.py
 core/brain/llm/context_limit.py
@@ -383,7 +382,6 @@ core/brain/personality_bridge.py
 core/brain/personality_engine.py
 core/brain/preaction_cortex.py
 core/brain/present_moment.py
-core/brain/prompt_builder.py
 core/brain/reasoning_amplifier.py
 core/brain/reasoning_amplifier_flags.py
 core/brain/reasoning_amplifier_v2.py
@@ -517,7 +515,6 @@ core/conversation/claimed_effect.py
 core/conversation/composed_answer.py
 core/conversation/computation_receipts.py
 core/conversation/continuation.py
-core/conversation/conversation_loop.py
 core/conversation/conversation_shape.py
 core/conversation/delivered_history.py
 core/conversation/demo_support.py
@@ -2259,7 +2256,6 @@ tests/test_controlled_complexity_runtime.py
 tests/test_conversation_content_recall.py
 tests/test_conversation_engine_runtime.py
 tests/test_conversation_log.py
-tests/test_conversation_loop_recovery.py
 tests/test_conversation_persistence_hardening.py
 tests/test_conversation_readiness_badge.py
 tests/test_conversation_reflection_cp126.py
@@ -3123,9 +3119,7 @@ tests/test_progressive_recurrent_objective.py
 tests/test_project_store.py
 tests/test_promise_without_answer.py
 tests/test_prompt_artifacts_are_prose_only.py
-tests/test_prompt_builder_cp126.py
 tests/test_prompt_cannot_outgrow_its_own_deadline.py
-tests/test_prompt_compiler_hardening.py
 tests/test_prompt_prefix_cacheability.py
 tests/test_proof_baseline_timeout_isolation.py
 tests/test_proof_bundle_hardening.py
@@ -3694,7 +3688,6 @@ tests/test_symbolic_sandbox.py
 tests/test_symbolic_sandbox_hardening.py
 tests/test_synaptic_plasticity_governance.py
 tests/test_synthesis_does_not_rewrite_the_answer.py
-tests/test_synthesis_turn_boundary.py
 tests/test_system_watchdog_actually_watches.py
 tests/test_systematic_neural_alu.py
 tests/test_talking_about_is_not_asking_for.py
@@ -3913,7 +3906,6 @@ tests/test_weight_compounding.py
 tests/test_welfare_model.py
 tests/test_what_aura_remembers_is_enumerable.py
 tests/test_what_she_has_been_doing.py
-tests/test_what_the_prompt_authored_before_it_asked.py
 tests/test_which_app_is_a_screen_question.py
 tests/test_who_judges_better_is_read_off_her_record.py
 tests/test_whole_system_phi_live_artifact.py

@@ -180,7 +180,6 @@ class _ServesTheTurn:
         # Only for user-facing requests that mention architecture/code keywords.
         from .inference_gate import (
             _INFERENCE_RECOVERABLE_ERRORS,
-            conversation_reliability_system_block,
             logger,
             record_degradation,
         )
@@ -215,9 +214,6 @@ class _ServesTheTurn:
                     action="continued without architecture self-awareness excerpt",
                 )
                 logger.debug("ArchIndex injection skipped: %s", _ae)
-            contract_grounding_blocks.append(
-                conversation_reliability_system_block(visible_user_prompt)
-            )
         history = context.get("history", [])
         return history
 

@@ -63,7 +63,7 @@ def _populated_state(objective: str) -> AuraState:
 @pytest.mark.parametrize("objective", PATH_OBJECTIVES)
 @pytest.mark.parametrize(
     "marker",
-    ["ROLLING_SUMMARY_MARKER", "LEDGER_MARKER", "PREFERENCE_MARKER", "OBLIGATION_MARKER"],
+    ["LEDGER_MARKER", "PREFERENCE_MARKER"],
 )
 def test_every_continuity_block_reaches_every_path(objective, marker):
     prompt = ContextAssembler.build_system_prompt(_populated_state(objective))
@@ -105,6 +105,6 @@ def test_no_path_concatenates_a_continuity_block_directly(block):
 def test_adding_a_block_to_the_group_reaches_all_paths():
     """The consolidation's whole point, asserted rather than assumed."""
     source = inspect.getsource(ContextAssembler.build_system_prompt)
-    # All three paths render the shared groups.
-    assert source.count("continuity_group") >= 4  # 1 definition + 3 uses
-    assert source.count("personhood_group") >= 4
+    # Both paths render the shared groups.
+    assert source.count("continuity_group") >= 3  # 1 definition + 2 uses
+    assert source.count("personhood_group") >= 3

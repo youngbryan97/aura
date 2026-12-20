@@ -80,7 +80,6 @@ async def test_dream_cycle_avoids_brain_think_on_event_loop(service_container):
     dreamer._identity = SimpleNamespace(
         record_evolution=lambda **kwargs: recorded_growth.append(kwargs)
     )
-    dreamer._narrator = object()
 
     async def _recent_summary():
         return (
@@ -123,7 +122,6 @@ async def test_dream_cycle_continues_when_downstream_services_fail(service_conta
     dreamer._identity = SimpleNamespace(
         record_evolution=lambda **kwargs: recorded_growth.append(kwargs)
     )
-    dreamer._narrator = object()
 
     async def _recent_summary():
         return (

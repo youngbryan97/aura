@@ -1395,7 +1395,6 @@ class _CallsTheEndpoint:
                                 "desktop_quick_reply_contract",
                                 "capability_inventory_contract",
                                 "desktop_execution_contract",
-                                "response_style_contract",
                                 "live_speech_grounding_frame",
                                 "allow_mesh_cognition",
                                 "allow_cloud_fallback",

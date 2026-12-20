@@ -82,28 +82,3 @@ def test_unrecognised_input_gets_the_full_prompt():
         "現在の状態を教えてください",
     ):
         assert ContextAssembler._is_casual_interaction(text) is False, text
-
-
-def test_the_tool_block_says_what_available_was_checked_against():
-    """The list read as a guarantee. The catalog verifies the skill is enabled,
-    validated, dependency-ready and past preflight; it never calls the tool, so
-    nothing there proves a credential is current or a target answers."""
-    from core.brain.llm.context_assembler import ContextAssembler
-    from core.container import ServiceContainer
-    from core.state.aura_state import AuraState
-
-    class Engine:
-        @staticmethod
-        def build_tool_affordance_block(**_kwargs):
-            return "## LIVE TOOL OPTIONS\n- clock: Check time and date."
-
-    ServiceContainer.clear()
-    ServiceContainer.register_instance("capability_engine", Engine(), required=False)
-    try:
-        prompt = ContextAssembler.build_system_prompt(AuraState.default())
-    finally:
-        ServiceContainer.clear()
-
-    assert "registered, validated and past preflight" in prompt
-    assert "not proof the tool works right now" in prompt
-    assert "Treat the first use in a turn as the test" in prompt

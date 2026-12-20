@@ -28,14 +28,9 @@ import logging
 import math
 import os
 import re
-import time
 from collections.abc import Callable
 from typing import Any
 
-from core.brain.aura_persona import (  # noqa: F401  (read at call time by the lifted module)
-    AURA_BIG_FIVE,
-    AURA_IDENTITY,
-)
 from core.brain.llm.continuity_ledger import env_int
 from core.brain.llm.prompt_envelope import Trust, new_envelope
 from core.brain.llm.token_budget_evidence import (
@@ -51,7 +46,6 @@ from core.runtime.errors import (
     record_degradation,  # noqa: F401  (read at call time by the lifted module)
 )
 from core.state.aura_state import AuraState  # noqa: F401  (read at call time by the lifted module)
-from core.synthesis import get_identity_lock
 
 from .context_assembler_blocks import _BuildsThePromptBlocks
 
@@ -59,12 +53,6 @@ logger = logging.getLogger("Brain.Context")
 
 #: A message that addresses her: the second person, or her name.
 _ADDRESSES_HER = re.compile(r"\b(you|your|yours|yourself|aura)\b", re.IGNORECASE)
-
-#: Longest a recognized trust level may be inherited by a later assembly. The
-#: inference gate caps a request at _MAX_REQUEST_TIMEOUT_S, so a binding older
-#: than that cannot belong to the request being assembled now.
-_TRUST_BINDING_MAX_AGE_S = 900.0
-
 
 # Reserve the tail for the latest context, which includes active commitments
 # and running tasks when those owners have records to report.
@@ -102,12 +90,6 @@ _USER_FACING_ORIGINS = frozenset({
     "direct", "test", "benchmark",
 })
 
-#: How recently the newest human message must have arrived for the person to
-#: count as still here. Matches the felt-thought recency window's intent: long
-#: enough to cover thinking time, short enough that an abandoned session stops
-#: claiming an audience.
-_USER_PRESENCE_WINDOW_S = 300.0
-
 #: How many topic-matched memories reach the prompt. Unchanged from the value
 #: this filter has always used; what changed is that five is now a ceiling on
 #: matches rather than a quota filled with non-matches.
@@ -120,24 +102,6 @@ _TOPIC_MEMORY_LIMIT = 5
 _FREE_ENERGY_MAX = 100.0
 
 _BLACK_BOX_RECEIPT_SCHEMA = "aura.context_assembler.black_box_receipt.v1"
-_PERSONHOOD_RECEIPT_SCHEMA = "aura.context_assembler.personhood_authoring_receipt.v1"
-
-#: Section headings that put a personhood construct in front of the model. Kept
-#: in one place so the receipt and the assembly cannot drift apart; a test
-#: asserts every label here is one the module actually writes.
-_PERSONHOOD_PROMPT_LABELS = (
-    "AUTOBIOGRAPHICAL MYTHOS",
-    "AUTOBIOGRAPHICAL NARRATIVE",
-    "HIGHER-ORDER AWARENESS",
-    "INTERPRETIVE AMBIGUITY",
-    "INTERSUBJECTIVE AWARENESS",
-    "META-AWARENESS",
-    "NARRATIVE SELF",
-    "OUTCOME AWARENESS",
-    "PERIPHERAL AWARENESS",
-    "REASONING STRATEGY",
-    "SENSE OF AGENCY",
-)
 
 #: Section titles that carry textual state — the exact thing the black-box
 #: condition exists to keep out of the prompt. Checked against the assembled
@@ -152,11 +116,9 @@ _PERSONHOOD_PROMPT_LABELS = (
 #: this receipt exists to prevent.
 _BLACK_BOX_STATE_MARKERS = (
     "## AURA NOW",
-    "## CURRENT VIBE",
     "## CURRENT STATE",
     "## COGNITIVE TELEMETRY",
     "## FELT THOUGHT",
-    "## META-AWARENESS",
     "## BODY AWARENESS (PROPRIOCEPTION)",
     "[CURRENT FUNCTIONAL STATE]",
 )
@@ -218,20 +180,6 @@ def _place_system_note(messages: list[dict[str, Any]], content: str) -> None:
             break
         where += 1
     messages.insert(where, {"role": "system", "content": content})
-
-
-def _reply_requirements(*, is_voice: bool) -> str:
-    """Carry evidence requirements and the serving format into expression."""
-    requirements = (
-        "## SELF-HONESTY REQUIREMENTS\n"
-        "- Describe hardware or latency only with a current trusted measurement.\n"
-        "- Describe an action as completed only when its effect was verified.\n"
-        "- Ground shared history in actual conversation or retrieved memories. Say when the specific recollection is unavailable.\n"
-        "- Attribute personal facts to their actual source, and distinguish observed facts from beliefs and guesses.\n"
-    )
-    if is_voice:
-        requirements += "- VOICE MODE: The response goes to text-to-speech. Use a plain-text format.\n"
-    return requirements
 
 
 def _fit_the_request(
@@ -338,37 +286,6 @@ class ContextAssembler(_BuildsThePromptBlocks):
             )
         return os.environ.get("AURA_BLACK_BOX_STEERING", "").strip().lower() in {
             "1", "true", "yes", "on"
-        }
-
-    @classmethod
-    def personhood_authoring_receipt(cls, prompt: str) -> dict[str, Any]:
-        """Which personhood content this prompt put in front of the model.
-
-        Higher-order awareness, sense of agency, narrative self,
-        autobiographical mythos, meta-awareness and the rest are assembled here
-        as labelled sections. That is deliberate and stays: they are how she
-        holds a self across turns, and removing them to protect an experiment
-        would be lobotomising the subject to make the measurement easier.
-
-        What was missing is the other half. An experiment that reads
-        self-recognition or mirror-test behaviour out of a reply cannot tell
-        whether the reply reflected the model's own state or repeated a heading
-        the prompt handed it, because nothing recorded which headings were
-        there. This enumerates them against the assembled prompt, so a
-        spontaneity claim can be scored against what was authored instead of
-        assumed to be zero.
-        """
-        text = str(prompt or "")
-        present = sorted(
-            label for label in _PERSONHOOD_PROMPT_LABELS if f"## {label}" in text
-        )
-        return {
-            "schema": _PERSONHOOD_RECEIPT_SCHEMA,
-            "authored_labels": present,
-            "authored_count": len(present),
-            "checked_labels": list(_PERSONHOOD_PROMPT_LABELS),
-            "spontaneity_inference_available": not present,
-            "prompt_sha256": cls._content_digest(text),
         }
 
     @classmethod
@@ -653,38 +570,6 @@ class ContextAssembler(_BuildsThePromptBlocks):
         return depth
 
     @staticmethod
-    def _user_is_present(state: AuraState) -> bool:
-        """Whether somebody is on the other end of this turn.
-
-        Two observations the assembler already holds: the origin this turn
-        arrived under, and how long ago the newest user message was written. A
-        background tick is not a person, and a session whose last human message
-        is older than the window is not one either.
-        """
-        cognition = getattr(state, "cognition", None)
-        origin = str(getattr(cognition, "current_origin", "") or "").strip().lower()
-        if origin not in _USER_FACING_ORIGINS:
-            return False
-
-        newest = 0.0
-        for message in reversed(list(getattr(cognition, "working_memory", None) or [])):
-            if not isinstance(message, dict):
-                continue
-            if str(message.get("role", "")).strip().lower() != "user":
-                continue
-            try:
-                newest = float(message.get("timestamp", 0.0) or 0.0)
-            # not a failure: a value that is not a number is not one this can read.
-            except (TypeError, ValueError):
-                newest = 0.0
-            break
-        if newest <= 0.0:
-            # A user-facing origin with no timestamped human message is the
-            # first turn of a session, which is presence.
-            return True
-        return (time.time() - newest) <= _USER_PRESENCE_WINDOW_S
-
-    @staticmethod
     def _transcript_pressure(state: AuraState) -> float:
         """How full the window already is, as a fraction of it.
 
@@ -933,6 +818,8 @@ class ContextAssembler(_BuildsThePromptBlocks):
         aura_now_sample: tuple[Any, Any] | None = None,
         turn_text: str = "",
     ) -> str:
+        from core.container import ServiceContainer
+
         is_casual, objective = ContextAssembler._build_system_prompt_part_1(state)
         depth = ContextAssembler._conversation_depth(state)
         black_box_steering = ContextAssembler._black_box_steering_enabled(state)
@@ -947,9 +834,6 @@ class ContextAssembler(_BuildsThePromptBlocks):
             )
         affect = state.affect
         
-        # 1. Runtime identity and evidence scope
-        identity_block = f"{get_identity_lock()}\n\n[GROUNDED CORE PROTOCOL]\n{AURA_IDENTITY}\n"
-
         # Everything below this line that came from outside this repository —
         # a person's text, a fetched page, another agent, stored memory of any
         # of those — is fenced with a nonce drawn for this assembly, and the
@@ -957,7 +841,7 @@ class ContextAssembler(_BuildsThePromptBlocks):
         # A block boundary the content can predict is a boundary the content
         # can close.
         envelope = new_envelope()
-        identity_block += f"\n{envelope.preamble()}\n"
+        fences = f"{envelope.preamble()}\n"
 
         # Existential stakes are deliberately absent from this prompt: they
         # affect runtime policy and inference parameters, not conversational
@@ -967,64 +851,10 @@ class ContextAssembler(_BuildsThePromptBlocks):
         # whatever accounting or caching get_context_block does ran on the
         # foreground prompt path while contributing nothing to the prompt.
 
-        # Temporal Continuity context injection
-        try:
-            from core.container import ServiceContainer
-            tc = ServiceContainer.get("temporal_continuity", default=None)
-            if tc:
-                tc_block = tc.get_context_block()
-                if tc_block:
-                    identity_block += f"\n{tc_block}\n"
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as _e:
-            record_degradation("context_assembler.temporal_continuity", _e)
-
-        # Synaptic Plasticity context injection
-        try:
-            from core.container import ServiceContainer
-            sp = ServiceContainer.get("synaptic_plasticity", default=None)
-            if sp:
-                sp_block = sp.get_context_block()
-                if sp_block:
-                    identity_block += f"\n{sp_block}\n"
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as _e:
-            record_degradation("context_assembler.synaptic_plasticity", _e)
-
-        # Somatic Qualia context injection
-        try:
-            from core.container import ServiceContainer
-            sq = ServiceContainer.get("somatic_qualia", default=None)
-            if sq:
-                sq_block = sq.get_context_block()
-                if sq_block:
-                    identity_block += f"\n{sq_block}\n"
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as _e:
-            record_degradation("context_assembler.somatic_qualia", _e)
-
-        # 2. Affective State — SUBSTRATE-DRIVEN HARD CONSTRAINTS
-        # The old approach: prose hints like "You're carrying friction."
-        # The new approach: the SubstrateVoiceEngine compiles hard constraints
-        # that the LLM MUST obey, enforced post-generation by ResponseShaper.
         mods = getattr(state.cognition, 'modifiers', {}) or {}
         response_mods = getattr(state, "response_modifiers", {}) or {}
 
         mood_hint = ContextAssembler._build_system_prompt_mood_reading(affect, black_box_steering)
-
-        homeo_hint = ""
-        if not black_box_steering and mods.get('mood_prefix'):
-            homeo_hint = f"AFFECTIVE TONE: {mods['mood_prefix']}"
-
-        # 2.5 Dynamic Personality (Phase 6)
-        growth = state.identity.personality_growth
-        personality_notes = []
-        for trait, base in AURA_BIG_FIVE.items():
-            offset = growth.get(trait, 0.0)
-            if abs(offset) > 0.02:
-                direction = "increased" if offset > 0 else "decreased"
-                personality_notes.append(f"- {trait}: {direction} ({base+offset:.2f})")
-        
-        personality_block = ""
-        if personality_notes:
-            personality_block = "## PERSONALITY EVOLUTION\n" + "\n".join(personality_notes) + "\n\n"
 
         # 3. Context Layers (Only if NOT casual or if relevant)
         # Pruned aggressively at higher elasticity to save context for conversation.
@@ -1049,32 +879,7 @@ class ContextAssembler(_BuildsThePromptBlocks):
         system_failure = mods.get("system_failure_state", {}) or {}
         continuity_block = ContextAssembler._render_temporal_continuity(continuity_obligations, elasticity)
 
-        # 3.7 Temporal Finitude & Meta-Qualia (Research additions)
-        # Skip at elasticity >= 1 — these are nice but not essential for conversation.
-        temporal_finitude_block = ""
-        meta_qualia_block = ""
-        if elasticity < 1 and not black_box_steering:
-            temporal_finitude_block = ContextAssembler._build_system_prompt_part_5(state, temporal_finitude_block)
-
-            try:
-                from core.container import ServiceContainer
-
-                qs = ServiceContainer.get("qualia_synthesizer", default=None)
-                if qs and hasattr(qs, "compute_meta_qualia"):
-                    mq = qs.compute_meta_qualia()
-                    if mq.get("dissonance", 0.0) > 0.1 or mq.get("novelty", 0.0) > 0.6:
-                        meta_qualia_block = (
-                            "## META-AWARENESS\n"
-                            f"Self-observation: confidence={ContextAssembler._self_state_number(mq.get('confidence'), low=0.0, high=1.0)} "
-                            f"coherence={ContextAssembler._self_state_number(mq.get('coherence'), low=0.0, high=1.0)} "
-                            f"novelty={ContextAssembler._self_state_number(mq.get('novelty'), low=0.0, high=1.0)} "
-                            f"dissonance={ContextAssembler._self_state_number(mq.get('dissonance'), low=0.0, high=1.0)}\n\n"
-                        )
-            except (ImportError, AttributeError, RuntimeError) as _e:
-                record_degradation('context_assembler', _e)
-                logger.debug("MetaQualia context skipped: %s", _e)
-
-        entity_memory_context, personhood_context = ContextAssembler._build_system_prompt_personhood_module_context(black_box_steering, elasticity, is_casual, mods, response_mods)
+        entity_memory_context = ContextAssembler._build_entity_memory_context(black_box_steering, elasticity, is_casual, mods, response_mods)
 
         imagination_context = ""
         if not black_box_steering:
@@ -1140,21 +945,15 @@ class ContextAssembler(_BuildsThePromptBlocks):
         if not is_casual and elasticity < 1 and not black_box_steering:
              somatic_context = ContextAssembler.build_somatic_context(state)
 
-        requirements = _reply_requirements(
-            is_voice=getattr(state.cognition, "current_origin", "") == "voice",
-        )
-
         identity_rag_context = ContextAssembler._build_identity_rag_context(state, objective)
         state_section = "" if black_box_steering else (
             f"## CURRENT STATE\n"
             f"{mood_hint}\n"
-            f"{cognitive_metrics}"
-            f"{homeo_hint}\n"
+            f"{cognitive_metrics}\n"
         )
 
-        continuity_sections, elevated_trust = ContextAssembler._build_system_prompt_stability_v58_zenith(continuity_block, ledger_block, mods, self_preference_block)
+        continuity_sections = (ledger_block, self_preference_block, continuity_block)
         personhood_sections = (
-            personhood_context,
             entity_memory_context,
             imagination_context,
             bicameral_context,
@@ -1169,47 +968,20 @@ class ContextAssembler(_BuildsThePromptBlocks):
         inward = ContextAssembler._attention_turns_inward(objective, continuity_obligations)
         of_herself = {
             "state_section": len(state_section),
-            "temporal_finitude_block": len(temporal_finitude_block),
-            "meta_qualia_block": len(meta_qualia_block),
             "aura_now_block": len(aura_now_block),
             "somatic_context": len(somatic_context),
         }
         if not inward:
-            state_section = temporal_finitude_block = meta_qualia_block = ""
-            aura_now_block = somatic_context = ""
+            state_section = aura_now_block = somatic_context = ""
 
-        if is_casual and elevated_trust:
-            # 1. Identity + Requirements
-            base = f"{identity_block}\n{requirements}\n"
-            if aura_now_block:
-                base += aura_now_block
-            # 2. Vital continuity only
-            base += continuity_group
-            # 3. Social/Humor strategy
-            base += personhood_group
-        elif is_casual:
-            # 1. Identity + Requirements
-            base = f"{identity_block}\n{requirements}\n"
-            # 2. Minimal affect for Guests
-            if inward and not black_box_steering:
-                tone = "positive" if affect.valence > 0.1 else "negative" if affect.valence < -0.1 else "balanced"
-                energy = "high" if affect.arousal > 0.7 else "mellow" if affect.arousal < 0.3 else "steady"
-                base += f"## CURRENT VIBE\nFunctional affect is {tone}; activation is {energy}. Self-report must stay grounded in telemetry.\n\n"
-                base += aura_now_block
-            # 3. Continuity + Personhood
-            base += continuity_group
-            base += personhood_group
+        if is_casual:
+            base = f"{fences}{continuity_group}{personhood_group}{aura_now_block}"
         else:
-            # Standard path for non-casual/deliberate turns (Research/Complex tasks)
             base = (
-                f"{identity_block}\n"
+                f"{fences}"
                 f"{identity_rag_context}"
-                f"{requirements}\n"
                 f"{state_section}"
-                f"{personality_block}"
                 f"{continuity_group}"
-                f"{temporal_finitude_block}"
-                f"{meta_qualia_block}"
                 f"{personhood_group}"
                 f"{aura_now_block}"
                 f"{world_context}"
@@ -1324,29 +1096,6 @@ class ContextAssembler(_BuildsThePromptBlocks):
             record_degradation('context_assembler', _e)
             logger.debug("OpinionEngine injection failed (non-critical): %s", _e)
 
-        # 3. Discourse State: topic thread, energy, user emotional trend
-        try:
-            discourse_topic = getattr(state.cognition, "discourse_topic", None)
-            discourse_depth = getattr(state.cognition, "discourse_depth", 0)
-            user_trend = getattr(state.cognition, "user_emotional_trend", "neutral")
-            conv_energy = getattr(state.cognition, "conversation_energy", 0.5)
-            branches = getattr(state.cognition, "discourse_branches", [])
-            if discourse_topic or discourse_depth > 0 or user_trend != "neutral":
-                discourse_block = "\n## CONVERSATION FLOW\n"
-                if discourse_topic:
-                    discourse_block += f"- Current thread: {discourse_topic}"
-                    if discourse_depth > 2:
-                        discourse_block += f" ({discourse_depth} turns deep)"
-                    discourse_block += "\n"
-                if branches:
-                    discourse_block += f"- Natural branches available: {', '.join(branches[:3])}\n"
-                discourse_block += f"- User energy trend: {user_trend}\n"
-                discourse_block += f"- Conversation momentum: {'high' if conv_energy > 0.7 else 'building' if conv_energy > 0.4 else 'low'}\n"
-                base += discourse_block
-        except (RuntimeError, AttributeError, TypeError) as _e:
-            record_degradation('context_assembler', _e)
-            logger.debug("DiscourseState injection failed (non-critical): %s", _e)
-
         # Without a current utterance there is no request to bind work to.
         for index, block in enumerate(
             build_conversational_context_blocks(state, objective=turn_text)
@@ -1373,23 +1122,6 @@ class ContextAssembler(_BuildsThePromptBlocks):
                 action="continued prompt assembly without optional world-model context",
             )
 
-        # Narrative Identity Stability
-        try:
-            narrative_id = ServiceContainer.get("narrative_identity", default=None)
-            if narrative_id and not is_casual:
-                base += "\n" + envelope.wrap(
-                    "NARRATIVE_IDENTITY",
-                    str(narrative_id.get_system_prompt_injection() or ""),
-                    trust=Trust.UNTRUSTED,
-                )
-        except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
-            record_degradation(
-                "context_assembler.narrative_identity",
-                exc,
-                severity="warning",
-                action="continued prompt assembly without optional narrative context",
-            )
-
         # 6. Skill & Task Awareness — catalog so Aura knows what she can do
         #    CRITICAL: Only claim capability for skills that are actually registered.
         #    Do NOT say "I can do X" unless X appears in this list.
@@ -1405,7 +1137,7 @@ class ContextAssembler(_BuildsThePromptBlocks):
                     compact=True,
                 )
                 if skills_summary:
-                    base = ContextAssembler._build_system_prompt_skills_summary(base, skills_summary)
+                    base += f"\n{skills_summary}\n"
         except (ImportError, AttributeError, RuntimeError) as _e:
             record_degradation('context_assembler', _e)
             logger.debug("Skill catalog injection failed (non-critical): %s", _e)
@@ -1468,7 +1200,7 @@ class ContextAssembler(_BuildsThePromptBlocks):
             )
 
         logger.debug("[BRAIN-PROMPT] Assembled System Prompt (len=%d)", len(base))
-        return ContextAssembler._less_what_is_left_out(base)
+        return base
 
     @staticmethod
     def _is_casual_interaction(objective: str) -> bool:

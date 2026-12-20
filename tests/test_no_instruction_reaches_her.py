@@ -33,7 +33,6 @@ SHAPES = {
     "runtime_status": {"runtime_fact_status_contract": True, "grounded_runtime_status_context": "lane: primary"},
     "recall": {"conversation_recall_evidence": "Bryan said the trip is on Friday."},
     "deep_memory": {"deep_memory_context": "A memory from last week about a bridge."},
-    "with_a_style_contract": {"response_style_contract": "Answer in exactly two sentences."},
     # What interface/routes/chat.py puts beside a live-mind turn.
     "with_the_live_mind": {
         "mind_context_contract": "Use live_mind_context as causal grounding for this reply.",

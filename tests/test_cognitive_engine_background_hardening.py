@@ -478,44 +478,6 @@ def test_cognitive_engine_uses_canonical_context_assembler():
 
 
 @pytest.mark.asyncio
-async def test_cognitive_engine_skips_identity_refresh_for_background_origin(monkeypatch):
-    engine = CognitiveEngine()
-    state = AuraState.default()
-    repo = StateRepositoryFixture(state)
-    captured = {}
-
-    async def _fake_run(state, objective, mode, origin, context=None, **kwargs):
-        captured["objective"] = objective
-        return Thought(id="bg-thought", content="ok", mode=mode)
-
-    monitor = SimpleNamespace(needs_context_refresh=lambda *_args, **_kwargs: True)
-
-    monkeypatch.setattr(
-        "core.brain.cognitive_engine.get_container",
-        lambda: SimpleNamespace(get=lambda name, default=None: repo if name == "state_repository" else default),
-    )
-    monkeypatch.setattr(
-        "core.container.ServiceContainer.get",
-        lambda name, default=None: monitor if name == "drift_monitor" else default,
-    )
-    monkeypatch.setattr(
-        "core.brain.cognitive_engine.ContextAssembler.build_system_prompt",
-        staticmethod(lambda _state: "context" * 500),
-    )
-    monkeypatch.setattr(engine, "_run_thinking_loop", _fake_run)
-
-    thought = await engine.think(
-        "Summarize internal maintenance state.",
-        mode=ThinkingMode.FAST,
-        origin="autonomous",
-        is_background=True,
-    )
-
-    assert thought.content == "ok"
-    assert captured["objective"] == "Summarize internal maintenance state."
-
-
-@pytest.mark.asyncio
 async def test_cognitive_engine_suppresses_background_thoughts_when_background_policy_blocks(monkeypatch):
     engine = CognitiveEngine()
     state = AuraState.default()
@@ -1131,7 +1093,6 @@ async def test_a_capability_turn_is_answered_by_her_model_with_the_catalogue_as_
                 "terminal/code; memory; repair. Governed by Will and Authority with "
                 "receipts and effect verification."
             ),
-            "response_style_contract": "This duplicate style contract should not bloat capability turns.",
             "live_speech_grounding_frame": {
                 "mood": "curiosity",
                 "dominant_emotions": ["curiosity"],

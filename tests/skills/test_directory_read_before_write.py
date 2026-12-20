@@ -344,9 +344,9 @@ def test_a_partial_task_still_reports_what_it_verified() -> None:
     """
     import inspect
 
-    from interface.routes import chat
+    from interface.routes import chat_desktop_objective
 
-    source = inspect.getsource(chat._execute_desktop_objective_from_chat)
+    source = inspect.getsource(chat_desktop_objective)
     # The failure's own wording changed ("This did not complete:", "The rest did not complete:", 3ed4138b7); what is
     # protected is that the verified part is read from the receipts and leads the reply.
     marker = "partial = _desktop_deliverable_text(result)"

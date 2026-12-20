@@ -26,7 +26,6 @@ from core.brain.request_contract import (
 from core.container import ServiceContainer
 from core.conversation.response_reliability import (
     assess_user_facing_reply,
-    conversation_reliability_system_block,
     repair_generic_assistant_language,
     repair_instruction_shape,
     requested_output_contract,
@@ -42,9 +41,6 @@ from core.runtime import background_policy, response_policy
 from core.runtime.connectivity import render_connectivity_prompt_block
 from core.runtime.conversation_support import (
     schedule_conversation_support_updates,  # noqa: F401  (read at call time by the lifted module)
-)
-from core.runtime.desktop_task_contract import (
-    desktop_task_action_sentence,  # noqa: F401  (read at call time by the lifted module)
 )
 from core.runtime.errors import record_degradation
 from core.runtime.flags import env_present
@@ -1510,17 +1506,7 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
                 )
             )
             if proof_answer_run:
-                messages = [
-                    {
-                        "role": "system",
-                        "content": (
-                            "You are Aura's governed proof-answer lane. Solve the user's task. "
-                            "Output the final answer strictly inside <answer>...</answer> tags. "
-                            "Keep the tag content minimal and do not include chat filler."
-                        ),
-                    },
-                    {"role": "user", "content": objective},
-                ]
+                messages = [{"role": "user", "content": objective}]
             else:
                 from core.brain.cognitive_context_manager import (
                     bind_unified_context_to_state,
@@ -1606,15 +1592,10 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
             if connectivity_block and messages and messages[0].get("role") == "system":
                 messages[0]["content"] = f"{messages[0]['content']}\n\n{connectivity_block}"
             if not is_background and not is_test_run:
-                reliability_block = conversation_reliability_system_block(objective)
                 runtime_context = kwargs.get("context")
                 if not isinstance(runtime_context, dict):
                     runtime_context = {}
-                if messages and messages[0].get("role") == "system":
-                    messages[0]["content"] = f"{messages[0]['content']}\n\n{reliability_block}"
-                else:
-                    messages.insert(0, {"role": "system", "content": reliability_block})
-                self._execute_derived_merely_read(messages, objective, runtime_context, state)
+                self._inject_live_runtime_grounding(messages, runtime_context)
 
             router, runtime_context = self._execute_causal_world_model(kwargs, messages, proof_answer_run, state)
             incoming_continuation_contract = bool(

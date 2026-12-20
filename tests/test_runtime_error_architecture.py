@@ -1344,7 +1344,6 @@ def test_runtime_registry_batch_three_live_path_service_seams():
     import core.agency.desktop_planner as desktop_planner
     import core.brain.composer_node as composer_node
     import core.brain.llm.substrate_token_generator as substrate_token_generator
-    import core.brain.narrator as narrator
     import core.self_modification.code_refiner as code_refiner
     import core.collective.swarm_protocol as swarm_protocol
     import core.guardians.user_advocate as user_advocate
@@ -1576,11 +1575,6 @@ def test_runtime_registry_batch_three_live_path_service_seams():
         asyncio.run(desktop_planner.DesktopAdapter().open_app("Notes"))
         assert skill.calls[-1]["action"] == "open_app"
 
-        narrator.register_narrator_service()
-        assert any(item[0] == "narrator" for item in factories)
-        n = narrator.NarratorService()
-        assert n.llm_router is services["llm_router"]
-
         memory_payload = asyncio.run(memory_ui.get_vault_stats())
         assert memory_payload["status"] == "online"
         assert memory_payload["total_nodes"] == 1
@@ -1621,7 +1615,6 @@ def test_runtime_registry_batch_three_live_path_service_seams():
         dream_coordinator,
         swarm_protocol,
         desktop_planner,
-        narrator,
         memory_ui,
         live_mind_snapshot,
         reflex_engine,
@@ -2022,7 +2015,6 @@ def test_runtime_registry_batch_six_large_scc_service_seams(monkeypatch, tmp_pat
     import core.agency.self_play as self_play
     import core.brain.deliberation as deliberation
     import core.brain.inference_feedback as inference_feedback
-    import core.brain.llm.compiler as compiler
     import core.collective.strategic_synthesis as strategic_synthesis
     import core.consciousness.predictive_engine as predictive_engine
     import core.embodiment.voice_presence as voice_presence
@@ -2141,9 +2133,7 @@ def test_runtime_registry_batch_six_large_scc_service_seams(monkeypatch, tmp_pat
     try:
         assert reliability_engine.get_reliability_engine() is reliability
 
-        compiler.register_prompt_compiler()
         state_authority.register_state_authority()
-        assert any(item[0] == "prompt_compiler" for item in factories)
         assert any(item[0] == "state_authority" for item in factories)
 
         authority = state_authority.StateAuthority()
@@ -2226,7 +2216,6 @@ def test_runtime_registry_batch_six_large_scc_service_seams(monkeypatch, tmp_pat
         self_play,
         deliberation,
         inference_feedback,
-        compiler,
         strategic_synthesis,
         predictive_engine,
         voice_presence,

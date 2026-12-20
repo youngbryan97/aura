@@ -1285,12 +1285,7 @@ def _build_strict_answer_retry_prompt(messages: Any, fallback_prompt: Any) -> st
     if not task_parts and fallback_prompt is not None:
         task_parts.append(str(fallback_prompt))
     task_text = "\n\n".join(task_parts).strip()
-    return (
-        "Solve the task below and output only the final answer value. "
-        "Do not explain. Do not include role labels. If the task asks for "
-        "<answer> tags, provide the value that belongs inside the tags.\n\n"
-        f"Task:\n{task_text}\n\nFinal answer:"
-    )
+    return f"Task:\n{task_text}\n\nFinal answer:"
 
 
 def _build_proof_evaluation_prompt(messages: Any, fallback_prompt: Any) -> str:
@@ -1325,42 +1320,14 @@ def _build_proof_evaluation_prompt(messages: Any, fallback_prompt: Any) -> str:
     if not user_parts and fallback_prompt is not None:
         user_parts.append(str(fallback_prompt))
 
-    system_text = "\n".join(system_parts).strip() or (
-        "Answer the sealed proof/evaluation task directly and completely."
-    )
+    system_text = "\n".join(system_parts).strip()
     user_text = "\n".join(user_parts).strip()
-    if _proof_prompt_expects_artifact(user_text):
-        return (
-            f"<|im_start|>system\n{system_text}\n"
-            "This is a sealed artifact-generation task. Output exactly the artifact format "
-            "requested by the user. If the user asks for a fenced code block, return one "
-            "complete fenced block in the requested language. Do not add prose, role labels, "
-            "analysis, caveats, or follow-up questions. The artifact must be syntactically "
-            "valid and complete.\n<|im_end|>\n"
-            f"<|im_start|>user\n{user_text}\n<|im_end|>\n"
-            "<|im_start|>assistant\n"
-        )
-    if _proof_prompt_declares_format(user_text):
-        # The task states its OWN output format (exact counts, tables,
-        # lists, single values). Imposing the 3-6 sentence default here
-        # directly contradicted the contract being evaluated.
-        return (
-            f"<|im_start|>system\n{system_text}\n"
-            "Follow the task's explicit output-format instructions exactly — "
-            "exact counts, structure, and length take precedence. Do not emit "
-            "role labels or start a new user turn. Finish after the final "
-            "required content.\n<|im_end|>\n"
-            f"<|im_start|>user\n{user_text}\n<|im_end|>\n"
-            "<|im_start|>assistant\n"
-        )
+    # An answer in prose opens on its own first words, so the decode does not drift into the next role after a fragment.
+    # A task that names an artifact or its own format opens on neither.
+    opening = "" if _proof_prompt_expects_artifact(user_text) or _proof_prompt_declares_format(user_text) else "Complete answer:\n"
     return (
-        f"<|im_start|>system\n{system_text}\n"
-        "The assistant response must be a complete final answer in 3-6 complete sentences "
-        "for explanatory, planning, or analysis tasks. Do not emit role labels or start a "
-        "new user turn. Do not use a numbered list unless the task explicitly "
-        "requires ordered steps. Finish after the final sentence.\n<|im_end|>\n"
-        f"<|im_start|>user\n{user_text}\n<|im_end|>\n"
-        "<|im_start|>assistant\nComplete answer:\n"
+        (f"<|im_start|>system\n{system_text}\n<|im_end|>\n" if system_text else "")
+        + f"<|im_start|>user\n{user_text}\n<|im_end|>\n<|im_start|>assistant\n{opening}"
     )
 
 
@@ -1378,20 +1345,8 @@ def _build_proof_evaluation_retry_prompt(messages: Any, fallback_prompt: Any) ->
     if not task_parts and fallback_prompt is not None:
         task_parts.append(str(fallback_prompt))
     task_text = "\n\n".join(task_parts).strip()
-    if _proof_prompt_expects_artifact(task_text):
-        return (
-            "Complete the task below. Return only the requested artifact. "
-            "If a fenced code block is requested, output exactly one complete fenced block "
-            "in the requested language. Do not add prose, questions, role labels, or analysis.\n\n"
-            f"TASK:\n{task_text}\n\n"
-            "FINAL ARTIFACT:\n"
-        )
-    return (
-        "Complete the proof/evaluation task below. Return a direct final answer in "
-        "complete sentences. Do not add role labels or mention this retry instruction.\n\n"
-        f"TASK:\n{task_text}\n\n"
-        "FINAL ANSWER:\n"
-    )
+    asked_for = "ARTIFACT" if _proof_prompt_expects_artifact(task_text) else "ANSWER"
+    return f"TASK:\n{task_text}\n\nFINAL {asked_for}:\n"
 
 
 def _extract_message_parts(messages: Any, fallback_prompt: Any) -> tuple[list[str], list[str]]:
@@ -1857,12 +1812,7 @@ def _extract_expected_strict_value(messages: Any, fallback_prompt: Any) -> str:
 
 
 def _build_exact_strict_value_prompt(expected_value: str) -> str:
-    expected = _clean_expected_strict_value(expected_value)
-    return (
-        "Output exactly this value and nothing else. "
-        "Do not add tags, explanation, role labels, punctuation, or whitespace.\n\n"
-        f"Value:\n{expected}\n\nFinal answer:"
-    )
+    return f"Value:\n{_clean_expected_strict_value(expected_value)}\n\nFinal answer:"
 
 
 def _matches_expected_strict_value_prefix(cleaned: str, expected_value: str) -> bool:

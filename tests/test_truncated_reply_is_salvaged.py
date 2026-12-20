@@ -119,11 +119,11 @@ _THE_TABLE = """Here are the results from actually running an AST walk over ever
 _HER_WORDS = {"engine_authored_the_text": True, "final_requested_output_contract_proven": True}
 
 
-def test_her_right_table_stands_at_the_last_exit():
+def test_nothing_stands_against_her_right_table():
     """LIVE 18 November 2026: she ran the code and wrote this table, and it was held back for cue words it did not use."""
-    from interface.routes.chat_lane_bookkeeping import _only_cue_words_stand_against_her
+    from core.conversation.response_reliability import assess_user_facing_reply
 
-    assert _only_cue_words_stand_against_her(_HER_WORDS, _ASKED, _THE_TABLE)
+    assert not assess_user_facing_reply(_ASKED, _THE_TABLE).reasons
 
 
 def test_words_that_are_not_hers_do_not_stand():

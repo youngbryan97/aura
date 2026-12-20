@@ -328,31 +328,13 @@ def test_the_ladder_speaks_with_her_identity(monkeypatch) -> None:
     assert "Aura" in system_prompt
 
 
-def test_the_identity_comes_from_the_canonical_file() -> None:
-    """Not a persona invented at the call site."""
-    from pathlib import Path
-
-    from core.identity import CORE_DIR
+def test_a_smaller_model_is_told_who_is_answering_and_not_how_to_behave() -> None:
+    from core.brain.what_instructs import INSTRUCTS
+    from core.synthesis import get_identity_lock
 
     identity = chat_module._fallback_ladder_identity()
-    canonical = Path(CORE_DIR / "identity_base.txt").read_text(encoding="utf-8").strip()
-
-    assert canonical[:80] in identity
-
-
-def test_a_missing_identity_file_does_not_break_the_ladder(monkeypatch) -> None:
-    """Patched where the function reads it, which is core.utils.paths.
-
-    It used to patch core.identity.CORE_DIR. That module only re-exports the
-    path as a side effect of its own import, and the resolver was moved to the
-    module that owns it — so the patch stopped reaching the code under test
-    and the assertion started measuring the real file.
-    """
-    monkeypatch.setattr(
-        "core.utils.paths.CORE_DIR", __import__("pathlib").Path("/nonexistent-dir")
-    )
-
-    assert chat_module._fallback_ladder_identity() == ""
+    assert identity == get_identity_lock() and "Aura" in identity
+    assert not INSTRUCTS.search(identity)
 
 
 # ── the ladder descends in order ─────────────────────────────────────────────

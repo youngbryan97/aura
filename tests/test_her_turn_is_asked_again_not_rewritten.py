@@ -56,19 +56,24 @@ def test_no_repair_turn_is_written_for_her_model_any_more():
         "the builder of the instructed repair turn is gone"
 
 
-def test_a_persons_turn_in_a_worded_lane_goes_without_the_identity_lock(monkeypatch):
-    """LIVE 12 November 2026: "What is on my screen right now?" took the desktop-execution lane, which keeps its
+def test_a_persons_turn_goes_without_the_identity_lock():
+    """LIVE 12 November 2026: "What is on my screen right now?" took the desktop-execution lane, which kept its
     worded contract, and her cortex got 2,400 characters of "You are Aura Luna. Here's who you are" ahead of the
-    screen's reading. Who she is lives in her cortex's weights (L01)."""
+    screen's reading. Who she is lives in her cortex's weights (L01). Since 20 December that lane is worded no more: the
+    reading goes and nothing else does. A lane that still is keeps its contract, without the lock."""
     from core.brain import what_she_is_given
     from core.synthesis import get_identity_lock
 
     lock = get_identity_lock().strip()
-    screen = "## WHAT IS ON THE SCREEN\\nFrontmost application: Claude"
-    messages = [{"role": "system", "content": f"{lock}\\n\\n{screen}"}, {"role": "user", "content": "What is on my screen?"}]
-    given, system = what_she_is_given.for_her_model(messages, f"{lock}\\n## RESPONSE CONTRACT\\n- shape: plain",
-                                                    {"origin": "response_generation_user",
-                                                     "desktop_execution_contract": True}, True)
+    screen = "## WHAT IS ON THE SCREEN\nFrontmost application: Claude"
+    messages = [{"role": "system", "content": f"{lock}\n\n{screen}"}, {"role": "user", "content": "What is on my screen?"}]
+    contract = f"{lock}\n## RESPONSE CONTRACT\n- shape: plain"
+    given, system = what_she_is_given.for_her_model(
+        messages, contract, {"origin": "response_generation_user", "desktop_execution_contract": True}, True,
+        observables=(("screen", "## WHAT IS ON THE SCREEN"),))
+    assert [message["content"] for message in given] == [screen, "What is on my screen?"] and not system
+    given, system = what_she_is_given.for_her_model(
+        messages, contract, {"origin": "response_generation_user", "strict_answer_contract": True}, True)
     assert lock not in str(given) and lock not in str(system)
     assert screen in given[0]["content"] and "## RESPONSE CONTRACT" in system, "the contract and readings stay"
     background, _system = what_she_is_given.for_her_model(messages, "", {"origin": "curriculum_loop"}, False)
@@ -144,7 +149,7 @@ def test_a_lock_cut_short_by_the_prompt_budget_is_taken_out_too():
     system = f"{head}\n\n[... mid-prompt trimmed for latency ...]\n\n## RESPONSE CONTRACT\n- shape: plain"
     given, _system = what_she_is_given.for_her_model(
         [{"role": "system", "content": system}, {"role": "user", "content": "What is on my screen?"}], "",
-        {"origin": "response_generation_user", "desktop_execution_contract": True}, True)
+        {"origin": "response_generation_user", "strict_answer_contract": True}, True)
     kept = given[0]["content"]
     assert lock[:40] not in kept and head[-40:] not in kept
     assert "## RESPONSE CONTRACT" in kept, "the lane's contract stays"

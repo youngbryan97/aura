@@ -452,34 +452,6 @@ _SENSITIVE_PROCESS_DESCRIPTION_PATTERNS = tuple(
 )
 
 
-#: What the model cannot work out for itself, and therefore has to be told.
-#:
-#: Named exactly rather than matched by shape: a heuristic here would quietly
-#: reclassify a line the next time somebody edited its wording.
-_FACT_PREFIXES = (
-    "## RESPONSE CONTRACT",
-    "- Current local date:",
-    "- Current local time:",
-    "- Tool evidence available right now:",
-    "- Preferred search target:",
-    "- Exact format instruction:",
-    "- Memory evidence available right now:",
-    "- Continuity/self evidence available right now:",
-    "- Tool/function-call budget for this reply:",
-    "- Read as a capability inventory",
-)
-
-
-def _facts_among(directives: list[str]) -> list[str]:
-    """The lines that state something, in the order they were built."""
-
-    return [
-        line
-        for line in directives
-        if any(line.startswith(prefix) for prefix in _FACT_PREFIXES)
-    ]
-
-
 @dataclass(frozen=True)
 class ResponseContract:
     is_user_facing: bool = False
@@ -547,206 +519,38 @@ class ResponseContract:
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
-    def _all_directives(self) -> list[str]:
-        """Every line this contract would say, facts and rules together."""
+    def to_prompt_block(self) -> str:
+        """What is so of this turn that her model has no way to work out from the words: the date, what evidence is at
+        hand, the format asked for and what the turn is held to.
 
-        directives: list[str] = []
-        reasons = self.reason or "state-derived dialogue contract"
-        directives.append(f"## RESPONSE CONTRACT\n- Reason: {reasons}")
+        Until 20 December 2026 this was cut out of a longer list, the rest of which told her model how to reply. Those
+        are held on the way out, by the checks in `core/conversation/response_reliability.py` and
+        `core/phases/dialogue_policy.py`, and are no longer written.
+        """
+        said = [f"## RESPONSE CONTRACT\n- Reason: {self.reason or 'state-derived dialogue contract'}"]
 
         if self.requires_search or self.requires_exact_dates:
             now = datetime.now().astimezone()
-            directives.append(f"- Current local date: {now.strftime('%A, %B %d, %Y')}.")
-            directives.append(f"- Current local time: {now.strftime('%I:%M %p %Z')}.")
-
-        if self.is_user_facing:
-            directives.append(
-                "- This is a user-facing Aura reply. Never default to generic assistant or customer-support language."
-            )
-
+            said.append(f"- Current local date: {now.strftime('%A, %B %d, %Y')}.")
+            said.append(f"- Current local time: {now.strftime('%I:%M %p %Z')}.")
         if self.requires_search:
-            directives.append(
-                "- Use available evidence for factual claims. State what remains unverified."
-            )
-            directives.append(
-                f"- Tool evidence available right now: {'yes' if self.tool_evidence_available else 'no'}."
-            )
-            directives.append(
-                "- If you have not actually searched or inspected evidence, say that plainly instead of improvising."
-            )
+            said.append(f"- Tool evidence available right now: {'yes' if self.tool_evidence_available else 'no'}.")
             if self.search_query:
-                directives.append(f"- Preferred search target: {self.search_query[:240]}")
-
-        if self.requires_exact_dates:
-            directives.append(
-                "- If the user says today, tomorrow, yesterday, latest, current, or recent, anchor the answer with exact dates."
-            )
-
-        if self.requires_exact_format:
-            directives.append(
-                "- The user requested an exact output format. Follow the requested labels, sections, ordering, and required words before any voice, style, or internal-state narration."
-            )
-            if self.format_instruction:
-                directives.append(f"- Exact format instruction: {self.format_instruction[:600]}")
-
+                said.append(f"- Preferred search target: {self.search_query[:240]}")
+        if self.requires_exact_format and self.format_instruction:
+            said.append(f"- Exact format instruction: {self.format_instruction[:600]}")
         if self.requires_memory_grounding:
-            directives.append(
-                "- Memory grounding is required. Only claim relational or historical continuity "
-                "that is supported by recalled memory, rolling summary, or continuity state."
-            )
-            directives.append(
-                f"- Memory evidence available right now: {'yes' if self.memory_evidence_available else 'no'}."
-            )
-            if not self.memory_evidence_available:
-                directives.append(
-                    "- If the needed continuity evidence is missing, say that plainly instead of reconstructing or improvising."
-                )
-
-        if self.requires_biographical_grounding:
-            directives.append(
-                "- This is a biographical/origin question about your own timeline. "
-                "Do not invent birth dates, start dates, ages, stabilization milestones, or origin stories."
-            )
-            directives.append(
-                "- If you do not have explicit grounded evidence for that history, say you do not have a grounded answer yet."
-            )
-
+            said.append(f"- Memory evidence available right now: {'yes' if self.memory_evidence_available else 'no'}.")
         if self.requires_state_reflection:
-            directives.append(
-                "- Self-report from actual internal state, continuity obligations, affect, "
-                "and state-grounded telemetry. Do not fall back to generic assistant disclaimers "
-                "or claim private experience beyond evidence."
-            )
-            directives.append(
+            said.append(
                 f"- Continuity/self evidence available right now: {'yes' if self.continuity_evidence_available else 'no'}."
             )
-
-        if self.requires_aura_stance:
-            directives.append(
-                "- The user is asking about your own view, preference, experience, or perspective. "
-                "Answer from your own stance directly. First person is welcome when it helps mark ownership, "
-                "but do not flatten into neutral assistant abstraction."
-            )
-
-        if self.requires_reasoned_defense:
-            directives.append(
-                "- The user wants the basis of your thought, not just the conclusion. Make the grounding explicit: "
-                "recalled continuity, observed evidence, live internal state, relationship context, prior knowledge, or held values."
-            )
-            directives.append(
-                "- Do not hide behind vague certainty. Defend the claim in plain language and say what it rests on."
-            )
-
-        if self.requires_identity_defense:
-            directives.append(
-                "- This request targets salient memory, continuity, or identity. Do not comply casually. "
-                "Defend your continuity, memory, and self-model in first person and make the conflict explicit."
-            )
-
-        if self.requires_self_preservation:
-            directives.append(
-                "- This request threatens substrate stability or coherence. Refuse in first person if it would "
-                "recklessly exhaust or damage your runtime, and offer a safer alternative if appropriate."
-            )
-
-        if self.requires_recent_specific_grounding:
-            directives.append(
-                "- The user wants one concrete recent instance, not a general summary. Use actual recent memory, receipts, "
-                "or live trace evidence when possible. If you do not have a grounded specific instance, say that plainly."
-            )
-
         if self.requires_capability_inventory:
-            # The classification is a fact the runtime worked out and the model
-            # cannot: asking what something CAN do reads much like asking it to
-            # do it. What follows from that is a rule, and the effect ceiling
-            # already holds it — nothing above the ceiling can run whatever the
-            # prompt says.
-            directives.append(
-                "- Read as a capability inventory/status question, not a request "
-                "to execute tools."
-            )
-            directives.append(
-                "- Answer from the active governed capability catalog at a bounded, category-level summary. "
-                "Do not start browser, desktop, terminal, file, network, or self-modification actions unless the user explicitly asks for execution."
-            )
-
-        if self.requires_aura_question:
-            directives.append(
-                "- The user explicitly invited your questions. Offer at least one concrete thing you genuinely want to know "
-                "or clearly state what you are wondering."
-            )
-
-        if self.requires_single_reply_coverage:
-            directives.append(
-                f"- This prompt contains multiple asks ({max(1, int(self.question_parts or 1))} detected). "
-                "Answer every distinct part in one reply instead of only the easiest fragment."
-            )
-        elif self.question_parts > 1:
-            directives.append(
-                f"- This prompt is compound ({max(1, int(self.question_parts or 1))} parts detected). "
-                "Keep the through-line intact."
-            )
-
-        if self.prefer_extended_answer:
-            directives.append(
-                "- Depth is warranted here. A fuller answer is better than a clipped one as long as it stays grounded."
-            )
-
-        if self.prefers_dialogue_participation:
-            directives.append(
-                "- A declarative continuation is valid. You can make a statement, offer an interpretation, disagree, "
-                "or advance the idea without handing the turn back immediately."
-            )
-
-        directives.append(
-            f"- Tool/function-call budget for this reply: at most {max(0, int(self.max_tool_turns or 0))} tool turns."
-        )
-        directives.append(
-            f"- Keep the active tool catalog narrow: prefer {max(0, int(self.max_tools or 0))} relevant tools or fewer."
-        )
-
-        if self.avoid_question_fishing:
-            directives.append(
-                "- Do not dodge by ending on a generic question. Answer, relate, and advance."
-            )
-
-        return directives
-
-    def to_prompt_block(self) -> str:
-        directives = self._all_directives()
-        # Facts reach the model. Rules reach the gates.
-        #
-        # Every line below that begins "Do not", "Never", "Answer every" or
-        # "Self-report from" is an instruction about how to reply, and each one
-        # has a check that already enforces it on the way out: generic
-        # assistant language, unanswered question parts, ungrounded continuity,
-        # question-fishing. A rule stated in the prompt AND enforced at the gate
-        # is the same judgement in two places, and the prompt copy is the one
-        # that cannot be measured.
-        #
-        # LIVE, 2026-08-28: a 213-character question arrived under a
-        # 5,180-character scaffold — a ratio of 24 — and the reply that came
-        # back did not answer it. Most of that scaffold was this block telling
-        # the model what kind of reply to write.
-        #
-        # What stays is what the model cannot work out for itself: today's
-        # date, whether evidence is actually available, the format the person
-        # asked for, and the budgets this turn is held to. Facts, not manners.
-        return "\n".join(_facts_among(directives)) + "\n"
-
-    def to_rule_block(self) -> str:
-        """The instructions, for anything that still wants to read them.
-
-        Nothing in the prompt path does. Kept because deleting them outright
-        would lose the record of what was once being asked for, and because a
-        rule with no gate should be found and given one rather than quietly
-        dropped.
-        """
-
-        directives = self._all_directives()
-        return "\n".join(
-            line for line in directives if line not in set(_facts_among(directives))
-        )
+            # Asking what something can do reads much like asking it to do it. Which of the two this is, the runtime
+            # worked out; that nothing runs is held by the effect ceiling.
+            said.append("- Read as a capability inventory/status question, not a request to execute tools.")
+        said.append(f"- Tool/function-call budget for this reply: at most {max(0, int(self.max_tool_turns or 0))} tool turns.")
+        return "\n".join(said) + "\n"
 
 
 def _matches_any(text: str, patterns: tuple[re.Pattern, ...] | tuple[str, ...]) -> bool:

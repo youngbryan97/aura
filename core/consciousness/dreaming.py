@@ -81,7 +81,6 @@ class DreamingProcess:
 
         # Dependencies (Lazy)
         self._identity = None
-        self._narrator = None
 
         # Dream journal — capped at 50 entries
         self._dream_journal: list[dict[str, Any]] = []
@@ -101,20 +100,6 @@ class DreamingProcess:
                 )
                 logger.debug("Failed to resolve identity service: %s", exc)
         return self._identity
-
-    @property
-    def narrator(self):
-        if not self._narrator:
-            try:
-                self._narrator = ServiceContainer.get("narrator", default=None)
-            except _DREAMING_RECOVERABLE_ERRORS as exc:
-                _record_dreaming_degradation(
-                    exc,
-                    action="continued dream cycle without cached narrator service",
-                    severity="warning",
-                )
-                logger.debug("Failed to resolve narrator service: %s", exc)
-        return self._narrator
 
     async def start(self):
         """Start the background dreaming loop."""
@@ -321,8 +306,8 @@ class DreamingProcess:
         """Perform a single cycle of cognitive integration."""
         logger.info("Initiating Dream Cycle...")
 
-        if not self.identity or not self.narrator:
-            logger.warning("Missing identity or narrator service. Postponing dream.")
+        if not self.identity:
+            logger.warning("No identity service yet. Postponing dream.")
             return
 
         # 1. Gather recent memories/logs

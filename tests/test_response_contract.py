@@ -135,7 +135,6 @@ def test_response_contract_treats_external_tool_inventory_as_bounded_self_report
     assert "capability inventory" in prompt_block
     assert "at most 0 tool turns" in prompt_block
     assert "Do not start browser" not in prompt_block
-    assert "Do not start browser" in contract.to_rule_block()
 
 
 def test_response_contract_does_not_treat_desktop_execution_as_tool_inventory():

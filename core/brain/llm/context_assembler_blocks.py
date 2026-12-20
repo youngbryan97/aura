@@ -167,30 +167,6 @@ class _BuildsThePromptBlocks:
 
 
     @staticmethod
-    def _less_what_is_left_out(whole: str) -> str:
-        """A finished system prompt, less whatever parts are left out of this turn.
-
-        See `left_out` in core/brain/aura_persona.py.
-        """
-
-        from core.brain.aura_persona import left_out, without_parts
-
-        from .context_assembler import ContextAssembler
-
-        parts = left_out()
-        if not parts:
-            return whole
-        less = without_parts(whole, parts)
-        ContextAssembler.LAST_COMPOSITION = {
-            **ContextAssembler.LAST_COMPOSITION,
-            "left_out": sorted(parts),
-            "prompt": len(less),
-            "whole_prompt": len(whole),
-        }
-        return less
-
-
-    @staticmethod
     def _build_aura_now_prompt_block(
         state: AuraState,
         objective: str,
@@ -481,120 +457,17 @@ class _BuildsThePromptBlocks:
         )
 
     @staticmethod
-    def _build_system_prompt_part_5(state: AuraState, temporal_finitude_block: Any) -> Any:
-        from .context_assembler import (
-            ContextAssembler,
-            logger,
-            record_degradation,
-        )
-
-        try:
-            from core.consciousness.temporal_finitude import get_temporal_finitude_model
-            tf = get_temporal_finitude_model()
-            # Both from the one accessor. The cap was the literal 40
-            # against an enforced capacity of 150, so context_usage read
-            # 1.0 from the fortieth exchange on — a constant in the block
-            # where the runtime describes its own situation, which is the
-            # same defect as the user_present literal noted below.
-            from core.state.one_working_memory import (
-                the_capacity,
-                the_working_memory,
-            )
-
-            wm_size = len(the_working_memory(state))
-            tf.compute(
-                working_memory_size=wm_size,
-                working_memory_cap=the_capacity(),
-                # Was the literal True. This block feeds live self-report
-                # and any causal experiment reading it, so a constant here
-                # is a fabricated observation in the one place the runtime
-                # is describing its own situation. Derived from the two
-                # things the assembler can actually see.
-                user_present=ContextAssembler._user_is_present(state),
-                conversation_start_time=float(getattr(state.cognition, "session_start_time", 0.0) or 0.0),
-            )
-            temporal_finitude_block = tf.get_context_block()
-            if temporal_finitude_block:
-                temporal_finitude_block += "\n\n"
-        except (ImportError, AttributeError, RuntimeError) as _e:
-            record_degradation('context_assembler', _e)
-            logger.debug("TemporalFinitude context skipped: %s", _e)
-        return temporal_finitude_block
-
-    @staticmethod
-    def _build_system_prompt_personhood_module_context(
+    def _build_entity_memory_context(
         black_box_steering: Any,
         elasticity: Any,
         is_casual: Any,
         mods: dict[str, Any],
         response_mods: dict[str, Any],
-    ) -> tuple[Any, Any]:
-        # 3.9 Personhood module context injections
-        # These come from modules wired into ConversationalDynamicsPhase.
-        # Skip at elasticity >= 2 to save context for conversation history.
+    ) -> str:
         from .context_assembler import (
-            ContextAssembler,
             logger,
             record_degradation,
         )
-
-        personhood_blocks: list[str] = []
-        _personhood_modules = (
-            () if elasticity >= 2 or black_box_steering else (
-                ("conversation_intelligence", "CONVERSATIONAL AWARENESS"),
-                ("relational_intelligence", "SOCIAL MODEL"),
-                ("metacognitive_strategy", "REASONING STRATEGY"),
-                ("credit_assignment", "OUTCOME AWARENESS"),
-                ("narrative_context", "AUTOBIOGRAPHICAL NARRATIVE"),
-                ("autobiographical_mythos", "AUTOBIOGRAPHICAL MYTHOS"),
-                ("agency_comparator", "SENSE OF AGENCY"),
-                ("higher_order_thought", "HIGHER-ORDER AWARENESS"),
-                ("intersubjectivity", "INTERSUBJECTIVE AWARENESS"),
-                ("narrative_gravity", "NARRATIVE SELF"),
-                ("peripheral_awareness", "PERIPHERAL AWARENESS"),
-                ("multiple_drafts", "INTERPRETIVE AMBIGUITY"),
-            )
-        )
-        for mod_key, header in _personhood_modules:
-            block = str(mods.get(mod_key, "") or "").strip()
-            if block:
-                personhood_blocks.append(f"## {header}\n{block}")
-        # Natural followup: structured decision about whether to ask a question
-        followup = mods.get("natural_followup")
-        if isinstance(followup, dict) and followup.get("should_followup"):
-            fu_type = followup.get("followup_type", "question")
-            fu_hint = followup.get("context_hint", "")
-            fu_reason = followup.get("reason", "")
-            personhood_blocks.append(
-                f"## CONVERSATIONAL INTENT\n"
-                f"Follow-up type: {fu_type} | Reason: {fu_reason}"
-                + (f" | Hint: {fu_hint}" if fu_hint else "")
-            )
-        # Multiple Drafts: inject divergence signal when interpretive ambiguity is notable
-        draft_div = mods.get("draft_divergence")
-        if draft_div:
-            try:
-                div_val = float(draft_div)
-                if div_val > 0.3:
-                    personhood_blocks.append(
-                        f"## INTERPRETIVE DIVERGENCE\n"
-                        f"Draft divergence: {ContextAssembler._self_state_number(div_val, low=0.0, high=1.0)} -- competing interpretations of this input "
-                        f"pulled in different directions. Consider acknowledging ambiguity."
-                    )
-                elif div_val > 0.15:
-                    personhood_blocks.append(
-                        f"## INTERPRETIVE DIVERGENCE\n"
-                        f"Mild divergence ({ContextAssembler._self_state_number(div_val, low=0.0, high=1.0)}) -- dominant interpretation exists "
-                        f"but alternative readings are available."
-                    )
-            except (ValueError, TypeError) as exc:
-                logger.debug(
-                    "%s unavailable (%s: %s); no interpretive-divergence block reaches the prompt",
-                    "it",
-                    type(exc).__name__,
-                    exc,
-                )
-        personhood_context = "\n\n".join(personhood_blocks) + "\n\n" if personhood_blocks else ""
 
         # What Aura knows and feels about the people/places/things in play.
         # This is a REPORT of state that is already causal (the bridge has
@@ -615,7 +488,7 @@ class _BuildsThePromptBlocks:
                 except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as _e:
                     record_degradation('context_assembler', _e)
                     logger.debug("Entity memory context injection skipped: %s", _e)
-        return entity_memory_context, personhood_context
+        return entity_memory_context
 
     @staticmethod
     def _build_system_prompt_bicameral_context(
@@ -666,110 +539,6 @@ class _BuildsThePromptBlocks:
         return bicameral_context, cognitive_situation_context
 
     @staticmethod
-    def _build_system_prompt_stability_v58_zenith(
-        continuity_block: str,
-        ledger_block: Any,
-        mods: dict[str, Any],
-        self_preference_block: Any,
-    ) -> tuple[tuple[Any, ...], bool]:
-        # [STABILITY v58] ZENITH PERSONA RELIANCE
-        # For Sovereign and Trusted users, we trust the fine-tuning.
-        # We strictly silence internal telemetry/vibes but PRESERVE tools and constraints.
-        from .context_assembler import (
-            _TRUST_BINDING_MAX_AGE_S,
-            record_degradation,
-        )
-
-        elevated_trust = False
-        try:
-            from core.security.trust_engine import TrustLevel
-
-            _trust_level = mods.get("trust_level", TrustLevel.GUEST)
-            # A trust level in shared state belongs to the request that
-            # recognized it. Without a binding it is a classification granted
-            # to somebody else that this turn inherited — the inference gate
-            # writes when and for which origin it was recognized, and a level
-            # older than the longest a request can live cannot be this one's.
-            binding = mods.get("trust_level_binding")
-            recognized_at = 0.0
-            if isinstance(binding, dict):
-                try:
-                    recognized_at = float(binding.get("recognized_at", 0.0) or 0.0)
-                # not a failure: a value that is not a number is not one this can read.
-                except (TypeError, ValueError):
-                    recognized_at = 0.0
-            fresh = bool(
-                recognized_at > 0.0
-                and (time.time() - recognized_at) <= _TRUST_BINDING_MAX_AGE_S
-            )
-            # Freshness alone only stops a level being INHERITED. Anything that
-            # can write response modifiers can write a recent timestamp too, so
-            # the binding also has to name the principal recognition was granted
-            # to, and that name has to match the principal this request is
-            # actually running under — a context variable, not shared state.
-            # State construction can fabricate the modifier; it cannot arrange
-            # to be executing inside the right principal scope.
-            from core.runtime.principal_context import (
-                current_relational_principal,
-                relational_principal_scope_is_bound,
-            )
-
-            bound_principal = ""
-            if isinstance(binding, dict):
-                bound_principal = str(binding.get("principal", "") or "")
-            live_principal = current_relational_principal()
-            principal_matches = bool(
-                relational_principal_scope_is_bound()
-                and live_principal
-                and bound_principal == live_principal
-            )
-            elevated_trust = (
-                fresh
-                and principal_matches
-                and _trust_level in (TrustLevel.SOVEREIGN, TrustLevel.TRUSTED)
-            )
-            if not elevated_trust and _trust_level in (
-                TrustLevel.SOVEREIGN,
-                TrustLevel.TRUSTED,
-            ):
-                reason = (
-                    "no fresh request binding"
-                    if not fresh
-                    else "binding principal does not match this request's principal"
-                )
-                record_degradation(
-                    "context_assembler.trust",
-                    RuntimeError(f"elevated trust level refused: {reason}"),
-                    severity="warning",
-                    action="used guest prompt policy for an unverified elevated trust level",
-                )
-        except (ImportError, AttributeError, TypeError, ValueError) as exc:
-            record_degradation(
-                "context_assembler.trust",
-                exc,
-                severity="warning",
-                action="used guest prompt policy because trust context was unavailable",
-            )
-
-        # ONE definition of the continuity and personhood groups, shared by
-        # every path below.
-        #
-        # These were written out three times, once per path, and each new
-        # block had to be added to all three by hand. Landing a rule at one of
-        # several sites is the defect shape this repo keeps rediscovering, and
-        # this function was manufacturing fresh instances of it: the ledger
-        # and the self-preference block each needed three separate edits, and
-        # nothing would have failed if one had been missed on the casual-guest
-        # path — a guest would simply have lost the thread with no test to say
-        # so. Adding a continuity block is now a single edit here.
-        continuity_sections = (
-            ledger_block,
-            self_preference_block,
-            continuity_block,
-        )
-        return continuity_sections, elevated_trust
-
-    @staticmethod
     def _build_system_prompt_agent_id(
         bound_agent: Any,
         hinted_agent: Any,
@@ -800,35 +569,6 @@ class _BuildsThePromptBlocks:
         elif bound_agent:
             _WITHHELD_FROM.discard(str(request_origin or "unknown"))
         return agent_id, relational_block
-
-    @staticmethod
-    def _build_system_prompt_skills_summary(base: Any, skills_summary: Any) -> Any:
-        skills_summary += (
-            "\n- These available tools are action affordances of your current body. "
-            "You may choose them from the meaning and context of a request, an active "
-            "commitment, or a self-chosen governed objective; no magic phrase is required.\n"
-            "- A hypothetical, quotation, negation, memory, or passive observation that "
-            "mentions a tool is not by itself an instruction to execute it.\n"
-            "\n- If a task is genuinely multi-step, execute it instead of only describing a plan.\n"
-            "- If a needed tool is unavailable, say so plainly instead of pretending.\n"
-            # What "available" was checked against, stated, because
-            # the list read as a guarantee and is not one. The
-            # catalog verifies the skill is enabled, not in an error
-            # state, validated, dependency-ready, and past preflight.
-            # It does not call the tool: nothing here proves the
-            # network is up, the credential is current, the target
-            # answers, or that the last real attempt worked. Telling
-            # her the difference is what lets her say "I have a
-            # search tool, let me try it" instead of "I can search",
-            # and the second sentence is the one that turns a dead
-            # credential into a confident wrong answer.
-            "- \"Available\" means registered, validated and past preflight. "
-            "It is not proof the tool works right now: no credential, network "
-            "path or remote target has been contacted. Treat the first use in a "
-            "turn as the test, and say what happened if it fails.\n"
-        )
-        base += f"\n{skills_summary}\n"
-        return base
 
     @staticmethod
     def _build_identity_rag_context(state: AuraState, objective: str) -> str:

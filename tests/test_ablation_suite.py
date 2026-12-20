@@ -369,9 +369,6 @@ class TestNarrativeGravityAblation:
 
         ng = NarrativeGravityCenter()
 
-        # Baseline
-        baseline_block = ng.get_context_block()
-
         # Enabled: record several events that build a narrative
         ng.record_event(
             "User greeted me warmly",
@@ -395,7 +392,7 @@ class TestNarrativeGravityAblation:
             arc_theme="growth",
         )
 
-        warm_block = ng.get_context_block()
+        told = ng.synthesize_self()
         snapshot = ng.get_snapshot()
 
         assert snapshot["autobiography_depth"] > 0, "Must have autobiography entries"
@@ -403,10 +400,10 @@ class TestNarrativeGravityAblation:
 
         # Ablated: fresh center has no narrative
         ng_ablated = NarrativeGravityCenter()
-        ablated_block = ng_ablated.get_context_block()
+        ablated_told = ng_ablated.synthesize_self()
         ablated_snapshot = ng_ablated.get_snapshot()
 
-        assert warm_block != ablated_block or snapshot != ablated_snapshot, (
+        assert told != ablated_told and snapshot != ablated_snapshot, (
             "Narrative gravity must produce different output when populated vs ablated"
         )
         assert ablated_snapshot["autobiography_depth"] == 0
@@ -538,29 +535,6 @@ class TestTemporalFinitudeAblation:
         signal_ablated = tf_ablated.get_finitude_signal()
         assert signal_ablated != signal_pressured, (
             "Ablated finitude model must differ from pressured one"
-        )
-
-    def test_context_block_appears_under_pressure(self):
-        from core.consciousness.temporal_finitude import TemporalFinitudeModel
-
-        tf = TemporalFinitudeModel()
-        empty_block = tf.get_context_block()
-
-        tf.compute(
-            working_memory_size=38,
-            working_memory_cap=40,
-            unconsolidated_episodes=18,
-            active_goals_with_deadlines=4,
-            user_present=True,
-            conversation_start_time=time.time() - 3600,
-        )
-        pressure_block = tf.get_context_block()
-
-        assert pressure_block != empty_block, (
-            "Context block must appear when finitude pressure is high"
-        )
-        assert "TEMPORAL" in pressure_block, (
-            "Pressure block must contain temporal awareness header"
         )
 
 

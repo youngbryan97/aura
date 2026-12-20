@@ -116,44 +116,19 @@ def resolve_identity_model(*, default: Any = None) -> Any:
     return optional_service("self_model", "identity", default=default)
 
 
-def resolve_identity_prompt_surface(orchestrator: Any = None, *, default: Any = None) -> Any:
-    """The identity surface that can render a bounded system prompt.
-
-    ``identity_system`` is checked alongside ``identity``: that is the name the
-    cognitive context manager registered under, and the resolver not knowing it
-    is why that call site looked the services up itself — and then raised
-    "identity service has no bounded prompt surface" on every turn. Either
-    name, and either getter, resolves here.
-    """
+def resolve_who_she_is(*, default: Any = None) -> Any:
+    """What can say who she is, by her own record (``who_she_is``): a registered service, else her identity core."""
     for service_name in ("identity", "identity_system"):
         identity = optional_service(service_name, default=None)
-        if identity is not None and (
-            hasattr(identity, "get_full_system_prompt")
-            or hasattr(identity, "get_full_system_prompt_injection")
-        ):
+        if identity is not None and hasattr(identity, "who_she_is"):
             return identity
     try:
         from core.identity import get_identity_system
 
-        prompt_surface = get_identity_system(orchestrator)
+        return get_identity_system()
     except (ImportError, AttributeError, RuntimeError) as exc:
-        # Without a prompt surface she answers with no system prompt at all,
-        # which is a different Aura rather than a quieter one.
-        logger.warning(
-            "identity system unavailable (%s: %s); no prompt surface resolved",
-            type(exc).__name__,
-            exc,
-        )
-        prompt_surface = None
-    if prompt_surface is not None and (
-        hasattr(prompt_surface, "get_full_system_prompt")
-        or hasattr(prompt_surface, "get_full_system_prompt_injection")
-    ):
-        return prompt_surface
-    fallback = resolve_identity_model(default=None)
-    if fallback is not None and hasattr(fallback, "get_full_system_prompt"):
-        return fallback
-    return default
+        logger.warning("identity core unavailable (%s: %s)", type(exc).__name__, exc)
+        return default
 
 
 def resolve_identity_ego_surface(*, default: Any = None) -> Any:

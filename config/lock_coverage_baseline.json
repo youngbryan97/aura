@@ -1,7 +1,7 @@
 {
-  "raw_lock_calls": 637,
-  "files_with_raw_locks": 402,
-  "files_using_checked_locks": 406,
+  "raw_lock_calls": 636,
+  "files_with_raw_locks": 401,
+  "files_using_checked_locks": 410,
   "raw_by_file": {
     "core/actuators/actuator_registry.py": 3,
     "core/actuators/actuator_synthesis.py": 2,
@@ -59,7 +59,6 @@
     "core/brain/inference_gate.py": 1,
     "core/brain/lane_admission.py": 2,
     "core/brain/llm/autonomous_brain_integration.py": 3,
-    "core/brain/llm/compiler.py": 1,
     "core/brain/llm/contrastive_decoding.py": 2,
     "core/brain/llm/emergency_override.py": 1,
     "core/brain/llm/expert_adapter_applier.py": 1,

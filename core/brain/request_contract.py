@@ -254,7 +254,6 @@ REQUEST_FIELDS: dict[str, Field_] = {
     "self_condition_contract": Field_(Kind.BOOL, policy=True),
     "clean_user_surface_contract": Field_(Kind.BOOL, policy=True),
     "canonical_memory_state_evidence": Field_(Kind.OPAQUE),
-    "response_style_contract": Field_(Kind.OPAQUE),
     "live_speech_grounding_frame": Field_(Kind.OPAQUE),
     "user_surface_completion_retry": Field_(Kind.BOOL),
     "user_surface_continuation_contract": Field_(Kind.BOOL),

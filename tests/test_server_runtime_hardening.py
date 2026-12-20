@@ -23,7 +23,6 @@ from core.autonomy.sleep_trigger import AutonomousSleepTrigger
 from core.bus.actor_bus import ActorBus
 from core.bus.local_pipe_bus import LocalPipeBus
 from core.bus.shared_mem_bus import SharedMemoryTransport
-from core.conversation.conversation_loop import AutonomousConversationLoop
 from core.coordinators.cognitive_coordinator import CognitiveCoordinator
 from core.coordinators.lifecycle_coordinator import LifecycleCoordinator
 from core.coordinators.message_coordinator import MessageCoordinator
@@ -4037,90 +4036,6 @@ async def test_system_governor_health_loop_is_task_tracked(monkeypatch):
         created["task"].cancel()
         with pytest.raises(asyncio.CancelledError):
             await created["task"]
-
-
-@pytest.mark.asyncio
-async def test_conversation_loop_start_is_task_tracked(monkeypatch):
-    import core.conversation.conversation_loop as conversation_loop_module
-
-    created = {}
-    loop = AutonomousConversationLoop(
-        planner=SimpleNamespace(),
-        executor=SimpleNamespace(),
-        drive_system=SimpleNamespace(),
-        memory=SimpleNamespace(),
-        brain=SimpleNamespace(),
-    )
-
-    class _Tracker:
-        def create_task(self, coro, name=None):
-            task = asyncio.create_task(coro, name=name)
-            created["name"] = name
-            created["task"] = task
-            return task
-
-    monkeypatch.setattr(conversation_loop_module, "get_task_tracker", lambda: _Tracker())
-
-    loop.start()
-    try:
-        assert created["name"] == "AuraAutonomousLoop"
-        assert loop.background_thread is created["task"]
-    finally:
-        loop.stop()
-        with pytest.raises(asyncio.CancelledError):
-            await loop.background_thread
-
-
-@pytest.mark.asyncio
-async def test_conversation_loop_reflection_task_is_tracked(monkeypatch):
-    import core.conversation.conversation_loop as conversation_loop_module
-
-    created = {}
-    release = asyncio.Event()
-
-    class _Tracker:
-        def create_task(self, coro, name=None):
-            task = asyncio.create_task(coro, name=name)
-            created["name"] = name
-            created["task"] = task
-            return task
-
-    class _Transcript:
-        def add(self, *_args, **_kwargs):
-            return None
-
-        def get_context_window(self, n=50):
-            return []
-
-    async def _reflect():
-        await release.wait()
-
-    brain = SimpleNamespace(generate=_AsyncCallRecorder(return_value="ok"))
-    loop = AutonomousConversationLoop(
-        planner=SimpleNamespace(),
-        executor=SimpleNamespace(),
-        drive_system=SimpleNamespace(satisfy=lambda *_args, **_kwargs: None),
-        memory=SimpleNamespace(),
-        brain=brain,
-    )
-    loop.hierarchical_orch = SimpleNamespace(maybe_compact=_AsyncCallRecorder(return_value=None))
-    loop.conversation_reflector = SimpleNamespace(
-        maybe_reflect=lambda *_args, **_kwargs: _reflect()
-    )
-
-    monkeypatch.setattr(conversation_loop_module, "get_task_tracker", lambda: _Tracker())
-    monkeypatch.setattr(conversation_loop_module, "get_transcript", lambda: _Transcript())
-
-    try:
-        result = await loop.process_user_input("hello there")
-        assert result["ok"] is True
-        assert created["name"] == "conversation_loop_reflection"
-    finally:
-        task = created.get("task")
-        if task is not None and not task.done():
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
 
 
 @pytest.mark.asyncio

@@ -56,7 +56,6 @@ _UNBUILT_ORGAN = (
 )
 DORMANT: dict[str, str] = {
     "conversation_intelligence": _PROMPT_TEXT,
-    "humor_engine": _PROMPT_TEXT,
     "relational_intelligence": _PROMPT_TEXT,
     "conversational_profiler": _PROMPT_TEXT,
 }

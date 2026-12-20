@@ -145,35 +145,6 @@ def test_the_closure_vector_still_moves_past_twenty_exchanges():
     assert at_twenty_one < at_a_hundred < 1.0
 
 
-def test_the_finitude_model_is_asked_for_the_real_capacity(monkeypatch, service_container):
-    """The assembler's call, made by assembling a prompt.
-
-    The capacity is moved to a number nothing else uses, so a literal in the
-    argument, or a second source of the number, gives itself away.
-    """
-    import core.consciousness.temporal_finitude as temporal_finitude
-    import core.state.one_working_memory as one_working_memory
-    from core.brain.llm.context_assembler import ContextAssembler
-
-    asked: list[dict] = []
-
-    class _Finitude:
-        def compute(self, **kwargs):
-            asked.append(kwargs)
-
-        def get_context_block(self):
-            return ""
-
-    monkeypatch.setattr(temporal_finitude, "get_temporal_finitude_model", lambda: _Finitude())
-    monkeypatch.setattr(one_working_memory, "the_capacity", lambda: 173)
-    state = AuraState.default()
-    state.cognition.current_origin = "gui"
-    ContextAssembler.build_system_prompt(state)
-
-    assert asked, "the prompt was assembled without asking the finitude model"
-    assert asked[0]["working_memory_cap"] == 173
-
-
 @pytest.mark.parametrize("size", [0, 1, 40, 149, 150, 151, 5000])
 def test_occupancy_is_monotonic_in_the_number_of_exchanges(size):
     state = AuraState()

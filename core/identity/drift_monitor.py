@@ -245,24 +245,6 @@ class IdentityDriftMonitor:
             return ""
         return max(totals, key=lambda k: totals[k])
 
-    # -------------------------------------------------------------- context
-
-    def get_context_health(self, context_length: int, system_prompt_length: int) -> float:
-        if context_length == 0:
-            return 1.0
-        return min(1.0, (system_prompt_length / context_length) * 5)
-
-    def needs_context_refresh(self, context_length: int, system_prompt_length: int) -> bool:
-        health = self.get_context_health(context_length, system_prompt_length)
-        if health < 0.3:
-            logger.info(
-                "[DriftMonitor] context health %.2f — identity anchor is a small "
-                "fraction of the window",
-                health,
-            )
-            return True
-        return False
-
     # --------------------------------------------------------------- report
 
     def status(self) -> dict[str, Any]:

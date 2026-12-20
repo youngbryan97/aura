@@ -105,15 +105,11 @@
    "strings": 2
   },
   "core/brain/aura_persona.py": {
-   "characters": 3126,
-   "strings": 3
+   "characters": 956,
+   "strings": 1
   },
   "core/brain/cognitive_context_manager.py": {
    "characters": 269,
-   "strings": 1
-  },
-  "core/brain/cognitive_engine_quick_reply.py": {
-   "characters": 338,
    "strings": 1
   },
   "core/brain/cognitive_patch.py": {
@@ -140,33 +136,17 @@
    "characters": 117,
    "strings": 1
   },
-  "core/brain/inference_gate.py": {
-   "characters": 420,
-   "strings": 2
-  },
-  "core/brain/inference_gate_prompt.py": {
-   "characters": 1375,
-   "strings": 2
-  },
   "core/brain/initiative_engine.py": {
    "characters": 159,
    "strings": 1
   },
-  "core/brain/llm/autonomous_brain_integration.py": {
-   "characters": 332,
-   "strings": 2
-  },
-  "core/brain/llm/compiler.py": {
-   "characters": 907,
-   "strings": 2
-  },
   "core/brain/llm/context_assembler.py": {
-   "characters": 798,
-   "strings": 4
+   "characters": 217,
+   "strings": 1
   },
   "core/brain/llm/context_assembler_blocks.py": {
-   "characters": 455,
-   "strings": 3
+   "characters": 182,
+   "strings": 1
   },
   "core/brain/llm/latent_cortex/capability_canaries.py": {
    "characters": 112,
@@ -204,10 +184,6 @@
    "characters": 996,
    "strings": 5
   },
-  "core/brain/llm/mlx_worker.py": {
-   "characters": 1861,
-   "strings": 7
-  },
   "core/brain/llm/nucleus_manager.py": {
    "characters": 231,
    "strings": 1
@@ -222,10 +198,6 @@
   },
   "core/brain/narrative_memory.py": {
    "characters": 667,
-   "strings": 1
-  },
-  "core/brain/narrator.py": {
-   "characters": 810,
    "strings": 1
   },
   "core/brain/persona_adapter.py": {
@@ -277,7 +249,7 @@
    "strings": 1
   },
   "core/cognitive/state_machine.py": {
-   "characters": 204,
+   "characters": 202,
    "strings": 2
   },
   "core/cognitive/strange_loop.py": {
@@ -324,10 +296,6 @@
    "characters": 386,
    "strings": 2
   },
-  "core/consciousness/metacognition.py": {
-   "characters": 508,
-   "strings": 1
-  },
   "core/consciousness/neologism_engine.py": {
    "characters": 593,
    "strings": 1
@@ -368,14 +336,6 @@
    "characters": 242,
    "strings": 1
   },
-  "core/conversation/chat_preflight.py": {
-   "characters": 1334,
-   "strings": 3
-  },
-  "core/conversation/conversation_loop.py": {
-   "characters": 206,
-   "strings": 1
-  },
   "core/conversation/delivered_history.py": {
    "characters": 118,
    "strings": 1
@@ -387,10 +347,6 @@
   "core/conversation/reply_stream.py": {
    "characters": 324,
    "strings": 1
-  },
-  "core/conversation/response_reliability.py": {
-   "characters": 825,
-   "strings": 3
   },
   "core/conversation/unanswered_question.py": {
    "characters": 141,
@@ -446,14 +402,6 @@
   },
   "core/guardians/threat_watch.py": {
    "characters": 88,
-   "strings": 1
-  },
-  "core/identity/__init__.py": {
-   "characters": 905,
-   "strings": 3
-  },
-  "core/identity/biography.py": {
-   "characters": 391,
    "strings": 1
   },
   "core/introspection/inner_monologue.py": {
@@ -552,26 +500,6 @@
    "characters": 356,
    "strings": 1
   },
-  "core/phases/response_contract.py": {
-   "characters": 1118,
-   "strings": 7
-  },
-  "core/phases/response_generation.py": {
-   "characters": 193,
-   "strings": 1
-  },
-  "core/phases/response_generation_steps.py": {
-   "characters": 1150,
-   "strings": 1
-  },
-  "core/pipeline/prompt_scaffold.py": {
-   "characters": 661,
-   "strings": 1
-  },
-  "core/planning/strategic_planner.py": {
-   "characters": 800,
-   "strings": 2
-  },
   "core/reasoning/written_as_constraints.py": {
    "characters": 590,
    "strings": 1
@@ -618,10 +546,6 @@
   },
   "core/self_modification/evaluation_harness.py": {
    "characters": 639,
-   "strings": 1
-  },
-  "core/self_modification/growth_ladder.py": {
-   "characters": 358,
    "strings": 1
   },
   "core/self_modification/kernel_refiner.py": {
@@ -684,10 +608,6 @@
    "characters": 603,
    "strings": 1
   },
-  "core/social/dialogue_cognition.py": {
-   "characters": 925,
-   "strings": 4
-  },
   "core/social/other_agent_model.py": {
    "characters": 203,
    "strings": 1
@@ -710,10 +630,6 @@
   },
   "core/subject/self_prediction.py": {
    "characters": 81,
-   "strings": 1
-  },
-  "core/synthesis.py": {
-   "characters": 96,
    "strings": 1
   },
   "core/tools/tool_forge.py": {
@@ -741,8 +657,8 @@
    "strings": 2
   },
   "interface/routes/chat.py": {
-   "characters": 1618,
-   "strings": 5
+   "characters": 80,
+   "strings": 1
   },
   "interface/routes/chat_capability_inventory.py": {
    "characters": 660,
@@ -752,12 +668,8 @@
    "characters": 187,
    "strings": 1
   },
-  "interface/routes/chat_own_source.py": {
-   "characters": 384,
-   "strings": 1
-  },
-  "interface/routes/chat_protected_prompt.py": {
-   "characters": 371,
+  "interface/routes/chat_work_beside.py": {
+   "characters": 93,
    "strings": 1
   },
   "skills/social_media.py": {
@@ -765,5 +677,5 @@
    "strings": 1
   }
  },
- "total_characters": 92192
+ "total_characters": 71453
 }

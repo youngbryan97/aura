@@ -9,7 +9,7 @@ identity, continuity and personhood blocks the prompt exposes.
 from __future__ import annotations
 
 import ast
-import time
+import re
 from pathlib import Path
 
 from core.brain.llm.context_assembler import (
@@ -92,72 +92,18 @@ def test_the_receipt_binds_to_the_prompt_it_checked():
     assert a["prompt_sha256"] != b["prompt_sha256"]
 
 
-def _elevated_state(principal: str, *, age_s: float = 0.0) -> AuraState:
+def test_a_trust_level_written_into_her_state_changes_nothing_she_is_given():
+    """Until 20 December 2026 a level in her state raised what her prompt said of whoever was there, and a guard told a
+    forged one from a real one. Nothing in her prompt goes by it now, so there is nothing to forge."""
     state = AuraState.default()
-    # The gate writes both of these into cognition.modifiers, which is where
-    # build_system_prompt reads them.
+    plain = ContextAssembler.build_system_prompt(state)
     state.cognition.modifiers["trust_level"] = TrustLevel.SOVEREIGN
-    state.cognition.modifiers["trust_level_binding"] = {
-        "session_id": "s1",
-        "origin": "gui",
-        "recognized_at": time.time() - age_s,
-        "level": "SOVEREIGN",
-        "principal": principal,
-        "principal_scope_bound": True,
-    }
-    return state
 
+    # Her fences are marked with a nonce of their own for every prompt, and the clock moves.
+    def same(prompt: str) -> str:
+        return re.sub(r"[0-9A-F]{12}|\d+", "", prompt)
 
-def _refusals_during(build) -> list[str]:
-    """The refusal is the observable: it names why elevation was declined."""
-    from core.runtime.errors import recent_degradations
-
-    before = len(recent_degradations(limit=500, subsystem_prefixes=("context_assembler.trust",)))
-    build()
-    after = recent_degradations(limit=500, subsystem_prefixes=("context_assembler.trust",))
-    return [str(r.get("message", "") or r.get("error", "")) for r in after[before:]]
-
-
-def test_a_forged_binding_without_a_principal_scope_does_not_elevate():
-    """State construction can write the modifier and a fresh timestamp. It
-    cannot arrange to be running inside the right principal scope."""
-    state = _elevated_state("bryan")
-
-    refusals = _refusals_during(lambda: ContextAssembler.build_system_prompt(state))
-
-    assert any("elevated trust level refused" in r for r in refusals), refusals
-
-
-def test_a_binding_for_someone_else_does_not_elevate():
-    state = _elevated_state("someone-else")
-
-    def _build():
-        with relational_principal_scope("bryan"):
-            ContextAssembler.build_system_prompt(state)
-
-    refusals = _refusals_during(_build)
-
-    assert any("principal does not match" in r for r in refusals), refusals
-
-
-def test_a_matching_principal_still_elevates():
-    """The guard has to refuse forgeries without refusing the real case."""
-    state = _elevated_state("bryan")
-
-    def _build():
-        with relational_principal_scope("bryan"):
-            ContextAssembler.build_system_prompt(state)
-
-    assert _refusals_during(_build) == []
-
-
-def test_the_binding_carries_the_principal_the_gate_recognised():
-    gate = (ROOT / "core" / "brain" / "inference_gate.py").read_text("utf-8")
-    marker = gate.index('"trust_level_binding"')
-    block = gate[marker : marker + 1400]
-
-    assert '"principal": current_relational_principal()' in block
-    assert '"principal_scope_bound": relational_principal_scope_is_bound()' in block
+    assert same(ContextAssembler.build_system_prompt(state)) == same(plain)
 
 
 class _Estimator:

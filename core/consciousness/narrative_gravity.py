@@ -20,7 +20,7 @@ This module maintains:
 
 Integration:
 - Reads from agency_comparator (authorship traces → narrative material)
-- Reads from temporal_finitude (biographical weight of moments)
+- Weighs a conversation by temporal_finitude (biographical weight of the moment)
 - Reads from episodic_memory (raw events to narrativize)
 - Writes to context_assembler (autobiographical prior for LLM)
 - Writes to unified_field (narrative self as a field dimension)
@@ -265,26 +265,6 @@ class NarrativeGravityCenter:
         self._identity_keywords = sorted(word_freq, key=word_freq.get, reverse=True)[:10]
 
         return self._narrative_self_summary
-
-    def get_context_block(self) -> str:
-        """Context block for cognition injection.
-
-        Provides the LLM with the autobiographical prior: who am I,
-        what stories am I in the middle of, what matters to me.
-        """
-        summary = self.synthesize_self()
-        if not summary or summary == "I exist, but my story hasn't begun yet.":
-            return ""
-
-        block = f"## NARRATIVE SELF\n{summary}"
-
-        # Add highest-tension arc if notable
-        active_arcs = [a for a in self._arcs.values() if not a.resolved and a.tension > 0.3]
-        if active_arcs:
-            top_arc = max(active_arcs, key=lambda a: a.tension)
-            block += f"\nOpen thread: {top_arc.theme} (tension={top_arc.tension:.2f})"
-
-        return block
 
     def get_snapshot(self) -> Dict[str, Any]:
         """Telemetry payload."""

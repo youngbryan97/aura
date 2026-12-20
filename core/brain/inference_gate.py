@@ -60,7 +60,6 @@ from core.brain.request_contract import REQUEST_FIELDS, validate_request_context
 from core.conversation.response_reliability import (
     assess_model_text_integrity,
     assess_user_facing_reply,
-    conversation_reliability_system_block,  # noqa: F401  (read at call time by the lifted module)
     has_requested_word_count_contract,
     is_live_self_reflection_turn,
     is_self_process_question,
@@ -1301,40 +1300,8 @@ async def _apply_strict_proof_answer_contract(
                         requested_tier,
                     )
 
-            # Trust belongs to THIS request, not to whatever reads the
-            # state next.
-            #
-            # It used to be written to state.cognition.modifiers with no
-            # session, principal or timestamp, so a later turn — or another
-            # interlocutor sharing the same state — assembled context under
-            # a trust classification recognition had granted to somebody
-            # else. The value stays for ContextAssembler, and it now says
-            # whose it is and when, so a stale one is identifiable rather
-            # than inherited.
+            # Trust belongs to THIS request, and is not kept in her state.
             context["trust_level"] = getattr(_trust_level, "name", str(_trust_level))
-            if hasattr(state, "cognition") and hasattr(state.cognition, "modifiers"):
-                state.cognition.modifiers["trust_level"] = _trust_level
-                from core.runtime.principal_context import (
-                    current_relational_principal,
-                    relational_principal_scope_is_bound,
-                )
-
-                state.cognition.modifiers["trust_level_binding"] = {
-                    "session_id": str(context.get("session_id", "") or ""),
-                    "origin": str(origin or ""),
-                    "recognized_at": time.time(),
-                    "level": getattr(_trust_level, "name", str(_trust_level)),
-                    # Whose recognition this was, taken from the
-                    # request-scoped principal rather than from anything in
-                    # the shared state. The assembler re-reads the same
-                    # context var and refuses elevation when the two
-                    # disagree, so a fabricated modifier has to also be
-                    # running inside the right principal scope, which state
-                    # construction cannot arrange.
-                    "principal": current_relational_principal(),
-                    "principal_scope_bound": relational_principal_scope_is_bound(),
-                }
-
             # Block tool use for untrusted sessions
             if _trust_level in (TrustLevel.SUSPICIOUS, TrustLevel.HOSTILE):
                 context["allow_tools"] = False
@@ -7422,17 +7389,6 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         return preserved
 
     @staticmethod
-    def _strict_contract_procedure_hints(prompt: Any) -> str:
-        """Low-level strict contracts do not inject task-shape hints.
-
-        Exact symbolic proof work belongs to the governed System2 proof
-        reasoner. Keeping this gateway hint-free avoids making model-only
-        diagnostics depend on fragile prompt nudges.
-        """
-
-        return ""
-
-    @staticmethod
     def _foreground_retry_schedule(
         primary_attempt_elapsed: float,
         primary_timeout: float,
@@ -9192,12 +9148,6 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         if strict_answer_contract:
             provided_system_parts: list[str] = []
             _append_unique_system_part(provided_system_parts, context_system_prompt)
-            strict_system_prompt = (
-                "You are Aura's local reasoning lane, a persistent local cognitive runtime. "
-                "Follow the user's exact output contract. "
-                "When the user requests <answer>...</answer>, return only that final answer envelope. "
-                "Do not copy instructions, role labels, or explanatory text."
-            )
             strict_user_prompt = str(prompt or "")
             if provided_messages is not None:
                 # Collect EVERY system message in original order — a reverse
@@ -9218,24 +9168,15 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                     if str(msg.get("role", "") or "").strip().lower() == "user":
                         strict_user_prompt = str(msg.get("content", "") or strict_user_prompt)
                         break
-            if provided_system_parts:
-                preserved_system = "\n\n".join(provided_system_parts).strip()
-                if preserved_system:
-                    strict_system_prompt = f"{strict_system_prompt}\n\n{preserved_system}"
-            strict_system_prompt += self._strict_contract_procedure_hints(strict_user_prompt)
+            # What the caller gave it, and nothing of ours: the shape of the answer is held by the worker's strict lane.
             provided_messages = [
-                {"role": "system", "content": strict_system_prompt},
+                *({"role": "system", "content": part} for part in ("\n\n".join(provided_system_parts).strip(),) if part),
                 *self._strict_contract_grounding_turns(provided_messages),
                 {"role": "user", "content": strict_user_prompt},
             ]
         elif strict_value_contract:
             provided_system_parts = []
             _append_unique_system_part(provided_system_parts, context_system_prompt)
-            strict_value_system_prompt = (
-                "You are Aura's local reasoning lane. Solve the task and return only "
-                "the final answer value. Do not explain, do not add role labels, and "
-                "do not include XML tags."
-            )
             strict_value_user_prompt = str(prompt or "")
             if provided_messages is not None:
                 # Same ordering contract as the strict-answer branch: keep
@@ -9254,15 +9195,8 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                     if str(msg.get("role", "") or "").strip().lower() == "user":
                         strict_value_user_prompt = str(msg.get("content", "") or strict_value_user_prompt)
                         break
-            if provided_system_parts:
-                preserved_system = "\n\n".join(provided_system_parts).strip()
-                if preserved_system:
-                    strict_value_system_prompt = f"{strict_value_system_prompt}\n\n{preserved_system}"
-            strict_value_system_prompt += self._strict_contract_procedure_hints(
-                strict_value_user_prompt
-            )
             provided_messages = [
-                {"role": "system", "content": strict_value_system_prompt},
+                *({"role": "system", "content": part} for part in ("\n\n".join(provided_system_parts).strip(),) if part),
                 *self._strict_contract_grounding_turns(provided_messages),
                 {"role": "user", "content": strict_value_user_prompt},
             ]
@@ -10081,7 +10015,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                                     visible_user_prompt,
                                     messages,
                                 )
-                                retry_system_prompt = retry_messages[0]["content"]
+                                retry_system_prompt = ""
                             retry_morpho_kwargs, retry_temperature = self._generate_with_metadata_sink_retry_morpho_kwargs(morpho_kwargs, retry_attempt, somatic_temperature)
                             async with self._resource_context(
                                 enabled=True,

@@ -196,18 +196,13 @@ def test_the_user_may_introduce_the_subject():
 # --- the two runtime warnings from the same session ---------------------
 
 
-def test_the_identity_prompt_surface_resolves():
-    """LIVE, 2026-08-03 19:50: "AttributeError in
-    cognitive_context_manager.identity — identity service has no bounded prompt
-    surface", every turn. The context manager looked up two service names
-    directly instead of using the resolver that knows how to find (and build)
-    the surface."""
+def test_what_can_say_who_she_is_resolves_with_nothing_registered():
+    """LIVE, 2026-08-03 19:50: "AttributeError in cognitive_context_manager.identity — identity service has no bounded
+    prompt surface", every turn. The context manager looked up two service names directly instead of using the resolver
+    that knows how to find her identity core."""
     from core.runtime import service_access
 
-    surface = service_access.resolve_identity_prompt_surface(default=None)
-
-    assert surface is not None
-    assert hasattr(surface, "get_full_system_prompt")
+    assert service_access.resolve_who_she_is(default=None).who_she_is()["name"] == "Aura Luna"
 
 
 def test_the_context_manager_uses_the_resolver():
@@ -220,7 +215,7 @@ def test_the_context_manager_uses_the_resolver():
         line for line in source.splitlines() if not line.strip().startswith("#")
     )
 
-    assert "resolve_identity_prompt_surface" in code
+    assert "resolve_who_she_is" in code
     assert 'optional_service("identity_system", "identity"' not in code
 
 

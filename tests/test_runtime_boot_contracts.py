@@ -354,16 +354,13 @@ def test_world_model_confidence_is_finite_and_bounded(tmp_path):
     assert world.beliefs["negative confidence is bounded"].confidence == 0.0
 
 
-def test_scaffolds_and_null_telemetry_are_operational():
-    from core.pipeline.prompt_scaffold import PromptScaffold
+def test_null_telemetry_is_operational():
     from core.runtime.telemetry_exporter import MetricSample, NullExporter
 
-    prompt = PromptScaffold().build_structured_prompt("solve it", context="ctx")
     exporter = NullExporter()
     exporter.emit_metric(MetricSample(name="boot.contract", value=1.0))
     exporter.flush()
 
-    assert "solve it" in prompt
     assert exporter.metrics[0].name == "boot.contract"
 
 

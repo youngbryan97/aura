@@ -3,7 +3,6 @@
 import pytest
 import asyncio
 import inspect
-from pathlib import Path
 from collections import OrderedDict
 
 def test_heartstone_import():
@@ -15,16 +14,6 @@ def test_heartstone_import():
         pytest.fail(f"core/identity/heartstone.py still has a SyntaxError: {e}")
     except ImportError as e:
         pytest.fail(f"core.identity.heartstone import failed: {e}")
-
-def test_conversation_loop_imports():
-    """Verify no duplicate imports in conversation_loop.py."""
-    path = Path("core/conversation/conversation_loop.py")
-    with open(path, "r") as f:
-        content = f.read()
-    
-    # Check for duplicate 'import asyncio'
-    import_count = content.count("import asyncio")
-    assert import_count == 1, f"Found {import_count} instances of 'import asyncio' in conversation_loop.py"
 
 def test_plancache_lru():
     """Verify PlanCache uses OrderedDict and has O(1) LRU behavior."""

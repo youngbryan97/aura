@@ -620,10 +620,10 @@ def test_a_slow_augmentor_does_not_hold_the_turn():
 
 
 def test_a_caller_contract_cannot_forge_prompt_structure():
-    """response_style_contract and mind_context_contract are concatenated into
+    """mind_context_contract is concatenated into
     the system message. A line break turns the rest into a sibling
     instruction; a leading "#" opens a sibling section. The inference gate
-    already neutralized these two strings — this path did not, so the same
+    already neutralized this string — this path did not, so the same
     value was safe through one door and privileged through the other."""
     from core.brain.cognitive_engine import CognitiveEngine
 

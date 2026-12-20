@@ -595,34 +595,6 @@ class _UnderstandsThePage(_AnswersWhatThePageAsks, _PlacesHerself):
         except _BROWSER_DECISION_ERRORS as exc:
             record_degradation("sovereign_browser.learn", exc, severity="debug")
 
-    async def _her_identity_only(self) -> str:
-        """Her identity core, without the live moment.
-
-        The whole assembled mind carries the moment she is in — the affect, the
-        workspace winner, what just happened — and that changes between one
-        call and the next, so the prompt cache diverges a few hundred tokens in
-        and every per-item pass re-prefills four thousand tokens. Measured on
-        the live worker: prefill 4736 tokens at 200/s and decode at 8/s, about
-        a minute an item, which is half an hour for a page of thirty-two.
-
-        The identity core is the same on every item of a screen, so the prefill
-        is paid once and the rest of the page is decode alone. What she needs
-        about herself for a self-report is not the moment; it is in the record
-        she is handed with the question.
-        """
-        try:
-            from core.brain.llm.context_assembler import AURA_IDENTITY, get_identity_lock
-
-            return f"{get_identity_lock()}\n\n[GROUNDED CORE PROTOCOL]\n{AURA_IDENTITY}\n"
-        except _BROWSER_DECISION_ERRORS as exc:
-            record_degradation(
-                "sovereign_browser.identity",
-                exc,
-                severity="debug",
-                action="answered without her identity core",
-            )
-            return ""
-
     async def _assembled_mind(self) -> str:
         """Her whole mind, built once for the pursuit rather than per round.
 

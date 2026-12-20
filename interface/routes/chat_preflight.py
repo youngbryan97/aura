@@ -2538,7 +2538,6 @@ async def _run_chat_preflight(
         from core.conversation.chat_preflight import (
             build_file_context_block,
             clamp_composed_chat_context,
-            compose_chat_directive_prefix,
             extract_file_references,
         )
 
@@ -2695,20 +2694,16 @@ async def _run_chat_preflight(
                 record_degradation("chat", _attach_exc, action="answered without the attached files")
         _finish_timing("file_context")
 
-        # 2) Directive injection
+        # 2) What the surface it came in by says of itself
         if not is_benchmark and not _state_native_owner:
             try:
-                _directive_prefix = compose_chat_directive_prefix(_original_user_message)
-                if _directive_prefix:
-                    body.message = f"{_directive_prefix}{body.message}"
-                    logger.info("Chat preflight: injected response directives.")
                 _surface_context = _INTERNAL_SURFACE_CONTEXT.get().strip()
                 if _surface_context:
                     body.message = f"{_surface_context}\n\n{body.message}"
                     logger.info("Chat preflight: injected internal surface context.")
             except _CHAT_RECOVERABLE_ERRORS as _dir_exc:
                 record_degradation("chat", _dir_exc)
-                logger.debug("Chat directive preflight skipped: %s", _dir_exc)
+                logger.debug("Chat surface context skipped: %s", _dir_exc)
             _finish_timing("directive_context")
 
             # Media. "Play Kind of Blue" resolves against what is actually on
@@ -2735,8 +2730,7 @@ async def _run_chat_preflight(
                         f"[you are already playing {_media.item.title!r} "
                         f"({_media.item.kind}) from this machine, in the chat, "
                         "right now — the card is on screen and the audio has "
-                        "started. Say what you put on the way a person would; "
-                        "do not describe a file or offer to play it.]\n\n"
+                        "started.]\n\n"
                         f"{body.message}"
                     )
                 elif _media is not None and _media.status == "needs_network":

@@ -29,7 +29,6 @@ def build_app():
         "--windowed", # No console window (macOS .app)
         "--icon=aura_icon.icns", # Use the correct icon file in project root
         "--add-data=interface/static:interface/static", # Include UI assets
-        "--add-data=core/identity_base.txt:core", # Include Base Identity
         "--add-data=data:data", # Include all default data/db folders
         "--collect-all=core", # Force collect all internal modules
         "--collect-all=skills",

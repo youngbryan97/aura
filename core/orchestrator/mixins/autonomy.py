@@ -449,23 +449,6 @@ class AutonomyMixin:
                     await agency.settle_expression(raw_action, decision)
                 return
 
-            # Language Center Narration
-            if action.get("narrative_mode"):
-                narrator = ServiceContainer.get("narrator", default=None)
-                if narrator:
-                    self._emit_thought_stream(
-                        f"Agency: Narrating {action_type} via Language Center..."
-                    )
-                    # Narrate using the rich action context (reasoning, source, etc)
-                    message = await narrator.narrate_action(action)
-                else:
-                    # Fallback to tagged raw message if narrator is missing
-                    message = f"[Agency:{action.get('source', 'unknown')}] {message}"
-            else:
-                # Standard tagged message for non-narrated legacy actions
-                if message:
-                    message = f"[Agency:{action.get('source', 'unknown')}] {message}"
-
             if action_type == "autonomous_research":
                 # Trigger a web search skill
                 query = action.get("query")

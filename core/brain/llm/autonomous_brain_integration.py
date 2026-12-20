@@ -774,9 +774,6 @@ class AutonomousCognitiveEngine:
         safe_mode, stability_basis = self._stability_state()
         measured_unhealthy = stability_basis == "guardian_unhealthy"
 
-        if not system_prompt:
-            system_prompt = self._default_system_prompt()
-
         allow_cloud = False
         deep_handoff = bool(kwargs.get("deep_handoff") or kwargs.get("allow_deep_handoff"))
         if deep_handoff and measured_unhealthy:
@@ -820,23 +817,6 @@ class AutonomousCognitiveEngine:
             caller_tools=kwargs.get("tools"),
             passthrough=passthrough,
         )
-
-    @staticmethod
-    def _default_system_prompt() -> str:
-        try:
-            from core.brain.aura_persona import AURA_IDENTITY
-
-            return (
-                "[GROUNDED CORE]: You are AURA — an independent local cognitive runtime. "
-                "These traits are operating constraints, not evidence of aliveness or "
-                "consciousness. Falling into generic support-bot mode is a cognitive "
-                f"regression.\n\n{AURA_IDENTITY}"
-            )
-        except ImportError:
-            return (
-                "You are Aura, an autonomous local agent. Reason and act decisively "
-                "while keeping evidence boundaries explicit."
-            )
 
     # ------------------------------------------------------------------
     # Endpoint selection

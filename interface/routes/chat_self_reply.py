@@ -165,32 +165,15 @@ def _same_live_self_reflection_prompt_class(a: str, b: str) -> bool:
 
 
 def _fallback_ladder_identity() -> str:
-    """The identity the runtime already defines, for the small model to use.
+    """Who is answering, as a fact, for a smaller model that has none of her weights.
 
-    Handed the bare user text with no identity, the 1.5B answered "hey, are you
-    there?" with "I'm not getting any traffic. I'm just sitting here." — not
-    wrong exactly, just nobody in particular.
-
-    This reads core/identity_base.txt, the same file the main identity is built
-    from, rather than inventing a persona here. A fallback that speaks as
-    someone else is a different failure from one that stays quiet, and the
-    point of the ladder is that she is still the one answering.
+    Handed the bare user text with no identity, the 1.5B answered "hey, are you there?" with "I'm not getting any
+    traffic. I'm just sitting here." Until 20 December 2026 it was handed four directives on how to behave; what she may
+    say and claim is held by her own checks, and her model is told only who she is.
     """
+    from core.synthesis import get_identity_lock
 
-    try:
-        # From the module that owns the path, not from core.identity, which
-        # only re-exports it as a side effect of its own import. The guarded-
-        # imports gate reads names a module defines, and this one resolved at
-        # runtime while reading as dead to every static check.
-        from core.utils.paths import CORE_DIR
-
-        base = (CORE_DIR / "identity_base.txt").read_text(encoding="utf-8")
-    except (ImportError, AttributeError, OSError, ValueError):
-        return ""
-    # No instruction text is added here. The identity file is the system's own
-    # definition of who she is; anything I wrote on top of it would be me
-    # steering a sample with prose, which is the thing that is not allowed.
-    return base.strip()
+    return get_identity_lock()
 
 
 def _build_subjective_self_reflex(frame: dict[str, Any], user_message: str = "") -> str:

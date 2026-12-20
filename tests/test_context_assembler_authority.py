@@ -237,7 +237,6 @@ def test_oversized_prompt_preserves_the_referenced_task_only(monkeypatch, tmp_pa
         ambiguous = ContextAssembler.build_system_prompt(state, turn_text="Did you finish?")
 
     assert "[... mid-prompt trimmed for latency ...]" in prompt
-    assert "Aura Luna is the local cognitive runtime." in prompt
     assert "Recorded its first observation" in prompt
     assert "PRIVATE_RESTORE" not in prompt
     assert "[lighthouse]" not in prompt
