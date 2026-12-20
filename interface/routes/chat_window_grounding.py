@@ -27,7 +27,8 @@ from interface.routes.chat_inquiry_clarification import _active_owner
 
 _WINDOW_CONTROLS = re.compile(
     r"(?:(?:show me|list|what are)\s+(?:the\s+)?visible controls"
-    r"|(?P<measure>measure\s+(?:the\s+)?visible numeric controls))\s+(?:in|on)\s+"
+    r"|(?P<measure>measure\s+(?:the\s+)?visible numeric controls)"
+    r"|(?P<positions>measure\s+(?:the\s+)?positions of (?:the\s+)?visible controls))\s+(?:in|on)\s+"
     r'(?:"(?P<quoted>[^"\r\n]{1,128})"|(?P<unquoted>[\w][\w &+_()-]{0,127}?))[.!?]?',
     re.IGNORECASE,
 )
@@ -49,6 +50,8 @@ def _window_request(said: str) -> dict | None:
     result = {"schema": "aura.window_grounding.v1", "application": application}
     if match["measure"]:
         result["discover_values"] = True
+    if match["positions"]:
+        result["discover_positions"] = True
     return result
 
 
@@ -93,6 +96,8 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
                 value += f" ({bounds} on the state comparison scale)"
             values.append(f"{json.dumps(labels.get(axis, axis))} {value}")
         text = f"I measured {', '.join(values)} in the nominated window."
+        if document.get("discover_positions"):
+            text += " These are screen coordinates."
         if result.anchor is not None:
             text += f" The reading matches {json.dumps(result.anchor)} under the supplied state definitions."
         elif result.candidates:

@@ -912,6 +912,32 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
         assert observation["capture"]["epoch"] == original.measurement.epoch
         assert observation["capture"]["measurements"] == {offset_axis: [3000, 3000]}
 
+    input_control = replace(elements[0], x=-23.125, y=4.5)
+    output_control = replace(elements[1], x=-2.25, y=11)
+    inventory = ElementInventory((input_control, output_control, elements[4]), app="Audio workbench", window="Mixer")
+
+    body = chat.ChatRequest(message="Measure positions of the visible controls in Audio workbench.",
+                            session_id="chat-window-positions")
+    reply = json.loads((await chat.api_chat(body, http, None, None)).body)
+    assert reply["status"] == "window_measurement_observed"
+    assert reply["live_turn_contract"]["model_generation_used"] is False
+    assert reply["live_turn_contract"]["semantic_completion_satisfied"] is True
+    assert '"Input / Level (slider) x" = -185/8' in reply["response"]
+    assert '"Output / Level (slider) y" = 11' in reply["response"]
+    assert "Hidden" not in reply["response"]
+    observed = reply["data"]["window_observation"]
+    axes = {label: axis for axis, label in observed["feature_labels"].items()}
+    assert len(axes) == 4
+
+    position_replay = instrument.WindowGroundingRequest.model_validate_json(json.dumps(observed["repeat_request"]))
+    inventory = ElementInventory((output_control, replace(input_control, x=-23.0625)),
+                                 app="Audio workbench", window="Mixer")
+    changed = instrument.read_window_grounding(position_replay)
+    assert changed.measurement.surface == observed["capture"]["surface"]
+    assert changed.measurement.epoch == observed["capture"]["epoch"]
+    assert changed.measurement.measurements[axes["Input / Level (slider) x"]] == [-185, -184]
+    assert changed.measurement.measurements[axes["Output / Level (slider) y"]] == [11, 11]
+
     inventory = ElementInventory((
         element("p", "Precision", value="4.1234"),
     ), app="Audio workbench", window="Mixer")

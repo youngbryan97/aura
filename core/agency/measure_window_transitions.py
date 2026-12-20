@@ -82,13 +82,16 @@ class WindowGroundingRequest(BaseModel):
     features: dict[_Label, WindowMeasurement] | None = Field(default=None, min_length=1, max_length=16)
     anchors: dict[_Label, MeasurementIntervals] | None = Field(default=None, min_length=1, max_length=128)
     discover_values: bool = False
+    discover_positions: bool = False
     value_scale: Annotated[int, Field(ge=1, le=10**16)] | None = None
     expected_surface: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @model_validator(mode="after")
     def _validate_axes(self) -> WindowGroundingRequest:
-        if self.discover_values and (self.features is not None or self.anchors is not None):
-            raise ValueError("Choose automatic value discovery or supply explicit measurement features.")
+        if self.discover_values and self.discover_positions:
+            raise ValueError("Choose numeric or positional discovery for this reading.")
+        if (self.discover_values or self.discover_positions) and (self.features is not None or self.anchors is not None):
+            raise ValueError("Choose automatic discovery or supply explicit measurement features.")
         if self.value_scale is not None and not self.discover_values:
             raise ValueError("A discovery scale needs automatic value discovery.")
         if self.anchors is not None and self.features is None:
@@ -161,7 +164,10 @@ def _visible_control_context(element: ScreenElement) -> str:
 
 
 def _control_label(selector: WindowControlSelector | WindowMeasurement) -> str:
-    return " / ".join((*selector.under, selector.name)) + f" ({selector.role})"
+    label = " / ".join((*selector.under, selector.name)) + f" ({selector.role})"
+    if isinstance(selector, WindowMeasurement) and selector.property in ("x", "y"):
+        return f"{label} {selector.property}"
+    return label
 
 
 def measure_window(
@@ -239,7 +245,7 @@ def measure_window(
 
 
 def discover_window_controls(
-    inventory: ElementInventory, *, window_scope: str, numeric_only: bool = False,
+    inventory: ElementInventory, *, window_scope: str, numeric_only: bool = False, positions_only: bool = False,
 ) -> WindowControls | None:
     """Find reusable selectors and measurable properties without testing an action."""
     if not inventory.is_fresh() or not 0 < inventory.captured_at <= time.time() or not window_scope:
@@ -260,6 +266,10 @@ def discover_window_controls(
         if element.in_view is not True:
             unresolved += 1
             continue
+        position_known = _screen_coordinate(element, "x") is not None
+        if positions_only and not position_known:
+            unresolved += 1
+            continue
         if not all(text.strip() and len(text) <= 128 and text.isprintable() for text in (element.name, element.role)):
             unresolved += 1
             continue
@@ -273,7 +283,7 @@ def discover_window_controls(
             unresolved += 1
             continue
         properties = ["visible"]
-        if _screen_coordinate(element, "x") is not None:
+        if position_known:
             properties.extend((*_POSITION_OFFSETS, "width", "height"))
         if numeric:
             properties.append("value")
@@ -310,11 +320,12 @@ def read_window_grounding(request: WindowGroundingRequest) -> WindowGrounding:
     if request.features is None:
         discovery = discover_window_controls(
             reading.inventory, window_scope=window_scope, numeric_only=request.discover_values,
+            positions_only=request.discover_positions,
         )
         if discovery is None:
             return WindowGrounding("inventory_unavailable", "The window did not supply a fresh control reading.")
-        if request.discover_values:
-            return _read_discovered_values(reading.inventory, discovery, window_scope, request)
+        if request.discover_values or request.discover_positions:
+            return _read_discovered_features(reading.inventory, discovery, window_scope, request)
         return WindowGrounding("controls_observed", discovery=discovery)
     labels = ({axis: _control_label(feature) for axis, feature in request.features.items()}
               if request.expected_surface is not None else None)
@@ -339,42 +350,57 @@ def read_window_grounding(request: WindowGroundingRequest) -> WindowGrounding:
                            missing_axes=missing, feature_scales=scales, feature_labels=labels)
 
 
-def _read_discovered_values(
+def _read_discovered_features(
     inventory: ElementInventory, discovery: WindowControls, window_scope: str, request: WindowGroundingRequest,
 ) -> WindowGrounding:
-    features = {}
-    labels = {}
+    properties = ("x", "y") if request.discover_positions else ("value",)
+    required_properties = set(properties)
+    features_by_control = {}
     for control in discovery.controls:
-        if "value" not in control.properties:
+        if not required_properties.issubset(control.properties):
             continue
         selector = control.selector
         element = _unique_control(inventory.elements, selector)
-        if element is None or not _DECIMAL.fullmatch(element.value.strip()):
+        if element is None:
             continue
         context = _visible_control_context(element)
         identity = canonical_request_hash({**asdict(selector), "visible_control_context": context})
-        # An unpinned reading uses the smallest exact scale. Pin the scale
-        # across trials to compare readings that have different denominators.
-        denominator = Fraction(element.value.strip()).denominator
-        features[identity] = WindowMeasurement(
-            role=selector.role, name=selector.name, under=selector.under,
-            scale=request.value_scale if request.value_scale is not None else (denominator if denominator > 1 else None),
-            visible_control_context=context,
-        )
-        labels[identity] = _control_label(selector)
-    selected = dict(sorted(features.items())[:16])
+        features = {}
+        for prop in properties:
+            value = _screen_coordinate(element, prop) if request.discover_positions else Fraction(element.value.strip())
+            if value is None:
+                break
+            # Keep a pair together. The same selectors, units and scales are
+            # preserved on the repeat request when the window is observed again.
+            scale = request.value_scale if request.value_scale is not None else value.denominator
+            axis = identity
+            if request.discover_positions:
+                magnitude = max(1, math.ceil(abs(value)))
+                scale = max(1, min(scale, 10**16, ((1 << 63) - 1) // magnitude))
+                axis = canonical_request_hash({"control": identity, "property": prop})
+            features[axis] = WindowMeasurement(
+                role=selector.role, name=selector.name, under=selector.under, property=prop,
+                scale=scale if scale > 1 or request.value_scale is not None else None,
+                visible_control_context=context,
+            )
+        if len(features) == len(properties):
+            features_by_control[identity] = features
+    selected = {}
+    for identity in sorted(features_by_control)[:16 // len(properties)]:
+        selected.update(features_by_control[identity])
+    description = "control coordinates" if request.discover_positions else "numeric controls"
     if not selected:
-        return WindowGrounding("no_measurement", "The window supplied no uniquely identifiable numeric controls.")
+        return WindowGrounding("no_measurement", f"The window supplied no uniquely identifiable {description}.")
     measurement = measure_window(inventory, selected, sequence=time.monotonic_ns(), window_scope=window_scope)
     if measurement is None:
-        return WindowGrounding("no_measurement", "The discovered controls supplied no exact reading within the supported bounds.")
-    unread = len(features) - len(measurement.measurements)
-    reason = f"{unread} discovered numeric controls were outside the measurement limits." if unread else ""
+        return WindowGrounding("no_measurement", "The discovered controls supplied no readings within the supported bounds.")
+    unread = sum(len(features) for features in features_by_control.values()) - len(measurement.measurements)
+    reason = f"{unread} discovered measurements were outside the measurement limits." if unread else ""
     if discovery.omitted_controls or discovery.unresolved_controls:
         reason += (" " if reason else "") + "Some controls were outside the report, had unverified visibility, or could not be identified uniquely."
     status = "discovered_values_partial" if reason else "discovered_values"
     return WindowGrounding(status, reason, measurement=measurement,
-                           feature_labels={identity: labels[identity] for identity in measurement.measurements},
+                           feature_labels={axis: _control_label(selected[axis]) for axis in measurement.measurements},
                            feature_scales={identity: selected[identity].scale or 1 for identity in measurement.measurements},
                            repeat_request=WindowGroundingRequest(
                                schema=request.version, application=request.application,
