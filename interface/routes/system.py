@@ -991,10 +991,15 @@ def _collect_conversation_lane_status_resilient() -> dict[str, Any]:
     try:
         from interface.routes.chat import _foreground_chat_lock
         from interface.routes.chat_preflight import _collect_conversation_lane_status as _impl
+        from interface.routes.chat_work_beside import screen_is_occupied
 
         lane = _impl(observe_only=True)
         if isinstance(lane, dict):
-            return {**lane, "foreground_chat_reserved": _foreground_chat_lock.locked()}
+            return {
+                **lane,
+                "foreground_chat_reserved": _foreground_chat_lock.locked(),
+                "desktop_work_active": screen_is_occupied(),
+            }
         raise TypeError(f"conversation lane collector returned {type(lane).__name__}")
     except _SYSTEM_RECOVERABLE_ERRORS as exc:
         record_degradation("system", exc)

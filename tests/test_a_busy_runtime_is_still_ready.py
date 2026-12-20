@@ -78,6 +78,21 @@ async def test_health_counts_the_chat_reservation_before_any_model_generation(mo
     assert not conversation_lane_is_busy(system._collect_conversation_lane_status_resilient())
 
 
+def test_health_reports_desktop_work_independently_of_chat(monkeypatch):
+    from interface.routes import chat, chat_preflight, chat_work_beside, system
+
+    monkeypatch.setattr(chat, "_foreground_chat_lock", chat.PreemptibleChatLock())
+    monkeypatch.setattr(chat_preflight, "_collect_conversation_lane_status", lambda **_: {
+        "conversation_ready": True, "active_generations": 0, "state": "ready",
+    })
+    monkeypatch.setattr(chat_work_beside, "screen_is_occupied", lambda: True)
+    lane = system._collect_conversation_lane_status_resilient()
+    assert lane["desktop_work_active"] is True
+    assert lane["foreground_chat_reserved"] is False
+    assert not conversation_lane_is_busy(lane)
+    assert conversation_lane_is_available(lane)
+
+
 def test_a_lane_still_warming_up_does_not() -> None:
     """Habituating busy to ready must not swallow a lane that cannot serve."""
     assert conversation_lane_is_serving(_WARMING) is False
