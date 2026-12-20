@@ -122,10 +122,15 @@ for different work or a different conversation cannot release it.
 
 On December 20, all five December state archives passed their manifest hash
 check. Aura's read-only vault verifier could not authenticate the vault in
-any of them with the available key custody. The newest archived payload
-matches the live encrypted payload byte for byte. Proof certification still
-requires matching recovery material. An unreadable vault status also blocks
-certification while chat can remain available.
+any of them with the original code and available key custody. The newest
+archived payload matched the live encrypted payload byte for byte. With
+the recovery fix, a read-only verification authenticated the current payload.
+Signed build `dc6afe535` then opened the vault during an app restart and
+reported certification ready with zero integrity blockers. All 11
+quarantined archives remained unchanged. A machine reboot still needs a
+live check. An unreadable vault status blocks certification while chat can
+remain available.
+[Signed vault authentication](evidence/F18_SIGNED_VAULT_AUTHENTICATION_2026-12-20.json)
 [Vault recovery runbook](runbooks/state-vault-unavailable.md)
 · [Integrity status controls](../tests/test_integrity_audit.py)
 
@@ -10150,7 +10155,9 @@ needs her 27B free (her app down, or her app's own influence trials).
     back and added, and those files are left as they are (`core/memory/vaults_set_aside.py`). On a private copy of her
     vault it opened in 0.1 seconds, and 2,093 records became 2,977. Eight older ones, of 8 June to 1 October, open with
     nothing this machine has. Her emergency snapshots had the same fault and the same mend
-    (`tests/test_her_memory_opens_after_a_restart.py`). Left: seen live, and across the next restart of the machine.
+    (`tests/test_her_memory_opens_after_a_restart.py`). Signed build `dc6afe535` opened the current vault and
+    restored certification readiness. The archive merge remains a separate operation. The device seed is kept in
+    Keychain. A live machine reboot remains open. [Signed vault authentication](evidence/F18_SIGNED_VAULT_AUTHENTICATION_2026-12-20.json)
 - [ ] F19 She acts without being prompted, and F20 she decides for herself and gets better at deciding and wanting.
     Added 24 November, Bryan. Measured 24 November, 11:15 to 18:05: 205 of about 220 choices she made by herself were one
     string, "Acting on curiosity: explore_knowledge", which nothing carried out. Her own time (`core/agency/her_own_time.py`)

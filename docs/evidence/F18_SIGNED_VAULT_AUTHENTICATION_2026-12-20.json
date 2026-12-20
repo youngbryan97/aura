@@ -1,0 +1,21 @@
+{
+  "schema": "aura.signed_vault_authentication_probe.v1",
+  "observed_at": "2026-12-20T03:26:20.705568-08:00",
+  "prior_revision": "07158b9b157824c982838ccadbcf8e02e5fa709c",
+  "prior_vault": {
+    "state": "unavailable",
+    "failure": "existing_payload_unverified"
+  },
+  "prior_certification_ready": false,
+  "revision": "dc6afe5359be68ee1a0408e97ce6b10965741902",
+  "signature_verified": true,
+  "source_verified": true,
+  "live_vault": {
+    "state": "ready"
+  },
+  "certification_ready": true,
+  "integrity_blockers": [],
+  "quarantined_archives_checked": 11,
+  "quarantined_archives_unchanged": true,
+  "archive_index_presence_unchanged": true
+}
