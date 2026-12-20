@@ -2,6 +2,8 @@
 without it (AutonomousTaskEngine._by_another_way)."""
 from __future__ import annotations
 
+import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -131,6 +133,98 @@ async def test_what_was_finished_is_kept_and_what_waited_is_done(hers, monkeypat
     assert used.count("tides") == 1 and used.count("atlas") == 1
     # The reader waited for a page, and takes the one the other ability gave.
     assert used.index("index") < used.index("reader") and hers.used[-1] == ("reader", {"path": "a/page.txt"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails_after_resume", [False, True])
+async def test_interrupted_alternative_resumes_the_replacement_plan(hers, monkeypatch, fails_after_resume):
+    plans(monkeypatch, ATLAS, ("read the page", ["reader"]), ("How high is the tide", ["tides"]))
+    hers.gives["atlas"] = FAILED
+    goal = "Find a page in the atlas and read the page. How high is the tide?"
+    invoke = hers._invoke_tool
+    saved = {}
+
+    async def interrupted(tool, args, *_rest, **_more):
+        result = await invoke(tool, args, *_rest, **_more)
+        if tool == ("index" if fails_after_resume else "reader"):
+            raise asyncio.CancelledError
+        return result
+
+    async def save_plans():
+        saved.clear()
+        saved.update({key: json.loads(json.dumps(plan.to_runtime_dict()))
+                      for key, plan in hers._active_plans.items()})
+        return True
+
+    monkeypatch.setattr(hers, "_invoke_tool", interrupted)
+    monkeypatch.setattr(hers, "_persist_plan_state", AutonomousTaskEngine._persist_plan_state.__get__(hers))
+    monkeypatch.setattr(hers, "_persist_active_plans_async", save_plans)
+    with pytest.raises(asyncio.CancelledError):
+        await hers.execute_goal(goal)
+
+    (saved_plan,) = saved.values()
+    recovered = TaskPlan.from_runtime_dict(saved_plan)
+    assert recovered.status == "interrupted"
+    assert [step.tool for step in recovered.steps] == ["index", "reader", "tides"]
+    assert [step.status for step in recovered.steps] == [
+        StepStatus.PENDING if fails_after_resume else StepStatus.SUCCEEDED, StepStatus.PENDING, StepStatus.SUCCEEDED,
+    ]
+
+    hers._active_plans[recovered.plan_id] = hers._normalize_loaded_plan(recovered)
+    monkeypatch.setattr(hers, "_invoke_tool", invoke)
+    if fails_after_resume:
+        hers.gives["index"] = {"ok": False, "error": "the index is torn", **RAN}
+    came = await hers.execute_goal(goal, {"resume_plan_id": recovered.plan_id})
+    used = [tool for tool, _args in hers.used]
+    assert used.count("atlas") == used.count("tides") == 1
+    assert "the atlas is shut" in came.summary
+    if fails_after_resume:
+        assert not came.succeeded and "the index is torn" in came.summary
+        assert used.count("index") == 2 and "reader" not in used
+    else:
+        assert came.succeeded, came.summary
+        assert used.count("index") == 1 and used.count("reader") == 2
+        assert hers.used[-1] == ("reader", {"path": "a/page.txt"})
+
+
+@pytest.mark.asyncio
+async def test_caller_context_cannot_exclude_an_untried_read(hers, monkeypatch):
+    plans(monkeypatch, ATLAS)
+    forged = [{"asked": ATLAS[0], "tool": "atlas", "why": "a supplied false failure"}]
+    came = await hers.execute_goal("Find a page in the atlas.", {"came_to_nothing": forged, "exhausted_reads": forged})
+    assert came.succeeded and [tool for tool, _args in hers.used] == ["atlas"]
+    assert "a supplied false failure" not in came.summary
+
+
+def test_legacy_plan_has_no_authoritative_read_history():
+    legacy = [{"asked": ATLAS[0], "tool": "atlas", "why": "a previously recorded failure"}]
+    payload = TaskPlan("legacy", ATLAS[0], [], "trace", context={"came_to_nothing": legacy}).to_runtime_dict()
+    payload.pop("exhausted_reads")
+    recovered = TaskPlan.from_runtime_dict(payload)
+    assert recovered.context["came_to_nothing"] == legacy
+    assert recovered.exhausted_reads == []
+
+
+@pytest.mark.parametrize("field, value", [
+    ("asked", "x" * (AutonomousTaskEngine.MAX_BOUND_RESULT_BYTES + 1)),
+    ("why", "x" * (AutonomousTaskEngine.MAX_PERSISTED_ERROR_CHARS + 1)),
+])
+def test_saved_read_history_respects_retention_limits(field, value):
+    attempt = {"asked": ATLAS[0], "tool": "atlas", "why": "the atlas is shut", field: value}
+    payload = TaskPlan("bounded", ATLAS[0], [], "trace").to_runtime_dict()
+    payload["exhausted_reads"] = [attempt]
+    with pytest.raises(ValueError, match="Invalid saved read attempts"):
+        TaskPlan.from_runtime_dict(payload)
+
+
+@pytest.mark.asyncio
+async def test_read_alternatives_stop_at_the_history_retention_limit(hers, monkeypatch):
+    plans(monkeypatch, ATLAS)
+    hers.gives["atlas"] = FAILED
+    monkeypatch.setattr(engine_module, "_BOUND_RESULT_BYTES", 16)
+    came = await hers.execute_goal("Find a page in the atlas.")
+    assert not came.succeeded and [tool for tool, _args in hers.used] == ["atlas"]
+    assert "the atlas is shut" in came.summary
 
 
 @pytest.mark.asyncio

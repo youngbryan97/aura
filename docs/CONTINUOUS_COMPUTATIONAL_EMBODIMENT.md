@@ -442,6 +442,13 @@ incompatible result leaves the plan open. The [chat group controls](../tests/tes
 remove an operation after the group starts. The changed member and its
 dependent work stay open while the remaining independent read completes.
 
+An interrupted read-only alternative now retains the replacement plan, the
+verified steps it carried forward, and the attempted reads for each clause.
+Resumption continues that plan and skips previously exhausted alternatives.
+The regression reopens the saved plan with a pending dependency and with a
+second unavailable source. In both cases the independent read runs only once.
+[Plan recovery tests](../tests/test_what_comes_to_nothing_is_done_another_way.py)
+
 The owner can inspect a bounded export at `GET /api/health/operational-evidence`.
 It includes ordered transformation observations from completed background
 ticks that started in the runtime pipeline outside a user turn. Validation

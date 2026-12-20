@@ -57,6 +57,8 @@ from core.skills.action_scope import within_scope
 
 logger = logging.getLogger("Aura.TaskEngine")
 _ADVISORY_TASK_TOOLS = frozenset({"think"})
+_BOUND_RESULT_BYTES = 64 * 1024
+_PERSISTED_ERROR_CHARS = 1200
 
 # ── Data structures ──────────────────────────────────────────────────────────
 
@@ -127,6 +129,11 @@ def _persistable_context(context: Any) -> dict[str, Any]:
             continue
         persistable[name] = value
     return persistable
+
+
+def _read_history_fits(attempts: list[dict[str, str]]) -> bool:
+    """Give the retained read history the same size budget as a bound result."""
+    return len(json.dumps(attempts, separators=(",", ":"))) <= _BOUND_RESULT_BYTES
 
 
 @dataclass
@@ -265,6 +272,7 @@ class TaskPlan:
     completed_at: float | None = None
     status: str = "pending"
     final_result: str | None = None
+    exhausted_reads: list[dict[str, str]] = field(default_factory=list)
     _read_only_schedule: bool = field(default=False, init=False, repr=False, compare=False)
 
     def _dependency_order(self) -> TheOrder:
@@ -327,10 +335,19 @@ class TaskPlan:
             "completed_at": self.completed_at,
             "status": self.status,
             "final_result": self.final_result,
+            "exhausted_reads": [dict(attempt) for attempt in self.exhausted_reads],
         }
 
     @classmethod
     def from_runtime_dict(cls, payload: dict[str, Any]) -> TaskPlan:
+        exhausted_reads = payload.get("exhausted_reads", [])
+        if not isinstance(exhausted_reads, list) or any(
+            not isinstance(attempt, dict) or attempt.keys() != {"asked", "tool", "why"}
+            or any(not isinstance(value, str) or not value for value in attempt.values())
+            or len(attempt["why"]) > _PERSISTED_ERROR_CHARS
+            for attempt in exhausted_reads
+        ) or not _read_history_fits(exhausted_reads):
+            raise ValueError("Invalid saved read attempts")
         return cls(
             plan_id=str(payload.get("plan_id", "") or ""),
             goal=str(payload.get("goal", "") or ""),
@@ -348,6 +365,7 @@ class TaskPlan:
             completed_at=payload.get("completed_at"),
             status=str(payload.get("status", "pending") or "pending"),
             final_result=str(payload.get("final_result", "") or "") or None,
+            exhausted_reads=[dict(attempt) for attempt in exhausted_reads],
         )
 
 
@@ -461,8 +479,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
     APPROVAL_TIMEOUT = 300.0  # 5 minutes to approve before auto-reject
     MAX_PARALLEL_STEPS = 4
     MAX_RESULT_CHARS = 1200
-    MAX_BOUND_RESULT_BYTES = 64 * 1024
-    MAX_PERSISTED_ERROR_CHARS = 1200
+    MAX_BOUND_RESULT_BYTES = _BOUND_RESULT_BYTES
+    MAX_PERSISTED_ERROR_CHARS = _PERSISTED_ERROR_CHARS
     TERMINAL_PLAN_STATUSES = frozenset({"succeeded", "failed", "partial", "rejected"})
     NON_EXECUTING_TOOLS = _ADVISORY_TASK_TOOLS
     TECHNICAL_FACT_HINTS = (
@@ -1198,6 +1216,9 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             await self._execute_plan(plan, on_progress)
             plan = await self._by_another_way(plan, on_progress)
         except asyncio.CancelledError:
+            # A replacement plan can already own the active slot while its
+            # execution is awaiting completion. Preserve its verified work.
+            plan = self._active_plans.get(plan.plan_id, plan)
             plan.status = "interrupted"
             await self._persist_plan_state(plan)
             await asyncio.to_thread(self._update_state_goals, plan)
@@ -1666,7 +1687,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         with no internet, what her own library holds was not looked up there. Only a plan that reads is gone on with, so
         nothing is done twice, and only where no step was refused. What was finished is kept. It ends by itself: each time
         round, an ability is left out for good. Of all the ways tried, the one that came to most is told."""
-        best, tried, over = plan, [], {"deferred", "interrupted"}
+        best, tried, over = plan, list(plan.exhausted_reads), {"deferred", "interrupted"}
+        exhausted = {(one["asked"], one["tool"]) for one in tried}
 
         def came_to(one: TaskPlan) -> tuple[int, int]:
             done = one.succeeded_steps
@@ -1676,12 +1698,20 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             if (not plan._read_only_schedule or plan.is_shadow or plan.requires_approval
                     or any(step.status == StepStatus.FAILED and not step.came_to_nothing for step in plan.steps)):
                 break
+            recorded = list(tried)
             for step in short:
                 # A plan of one step is for all that was asked, whichever planner made it.
                 asked = step.asked or (plan.goal if len(plan.steps) == 1 else "")
-                tried.append({"asked": asked, "tool": step.tool, "why": step.error or step.result_summary or "it found nothing"})
-            if not all(one["asked"] for one in tried):
+                if (asked, step.tool) not in exhausted:
+                    reason = step.error or step.result_summary or "it found nothing"
+                    recorded.append({"asked": asked, "tool": step.tool, "why": reason[:self.MAX_PERSISTED_ERROR_CHARS]})
+                    exhausted.add((asked, step.tool))
+            if len(recorded) == len(tried) or not all(one["asked"] for one in recorded):
                 break
+            if not _read_history_fits(recorded):
+                logger.info("TaskEngine: read alternative history reached its retention budget.")
+                break
+            tried = recorded
             again = await asyncio.to_thread(self._build_worked_out_plan, plan.goal, plan.plan_id, plan.context,
                                             [(one["asked"], one["tool"]) for one in tried])
             if again is None or not again.steps:
@@ -1696,6 +1726,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     kept[step.step_id] = was
             again.steps = [kept.get(step.step_id, step) for step in again.steps]
             again.trace_id, again.created_at = plan.trace_id, plan.created_at
+            again.exhausted_reads = list(tried)
             again.token_id = self._capability_manager.generate_token([step.tool for step in again.steps]).token_id
             self._record_coding_execution("record_execution_repair", step_description=short[0].asked or plan.goal,
                                           reason=f"{short[0].tool} came to nothing: {tried[-1]['why']}"[:400],
@@ -1708,9 +1739,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             await self._execute_plan(plan, on_progress)
             if plan.status in over or came_to(plan) > came_to(best):
                 best = plan
-        used = {step.tool for step in best.steps}
-        if others := [one for one in tried if one["tool"] not in used]:
-            best.context["came_to_nothing"] = others
+        # Only clause-addressed attempts can guide another reading on resume.
+        best.exhausted_reads = [one for one in tried if one["asked"]]
         self._active_plans[best.plan_id] = best
         return best
 
@@ -2683,7 +2713,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         if plan.status != "succeeded":
             reason = lost_dependency or next((step.error for step in plan.steps if step.error), None)
             summary = f"{summary} {reason or f'The goal ended with status {plan.status}.'}"
-        if others := plan.context.get("came_to_nothing"):
+        used = {(step.asked or (plan.goal if total == 1 else ""), step.tool) for step in plan.steps}
+        if others := [one for one in plan.exhausted_reads if (one["asked"], one["tool"]) not in used]:
             summary = f"{summary} Tried and came to nothing: " + "; ".join(f"{one['tool']} ({str(one['why'])[:160]})" for one in others) + "."
         plan.final_result = summary
         succeeded = plan.status == "succeeded"
