@@ -101,6 +101,28 @@ async def test_her_time_running_out_puts_away_a_practice_game_on_a_clock_and_kee
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("practice", [True, False])
+async def test_a_finished_game_on_the_users_board_leaves_the_application_open(monkeypatch, tmp_path, practice):
+    closed: list[str] = []
+    window = _a_board(monkeypatch, closed, tmp_path)
+
+    async def finish(*_args, **_kwargs):
+        return {"ended": "drawn", "moves": 12, "theirs": 12, "read_from_the_window": "Draw"}
+
+    monkeypatch.setattr(playing, "play_pieces_by_kind", finish)
+    marked = FOR_HER_PRACTICE.set(practice)
+    try:
+        came = await boards.played_a_board_of_pieces(window.owner, time.monotonic() + 3, {})
+    finally:
+        FOR_HER_PRACTICE.reset(marked)
+
+    assert came is not None and came["ended"] == "drawn"
+    assert checkpoints.kept_for(window.owner.casefold()) is None
+    assert closed == ([window.owner] if practice else [])
+    assert (came.get("closed") is True) is practice
+
+
+@pytest.mark.asyncio
 async def test_a_practice_game_with_no_clock_is_kept_at_the_end_of_her_time_to_go_on_with(monkeypatch,
                                                                                           tmp_path) -> None:
     """LIVE 7 December 2026 a practice game against Stockfish, level after 35 moves, was hurried to the end of her 14

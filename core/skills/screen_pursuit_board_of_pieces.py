@@ -806,14 +806,15 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         _SUSPENDED_GAMES.pop(app_key, None)
     elif came.get("ended") not in GAME_OVER and playing.session.in_progress and not came.get("her_record_put_back"):
         came["resume_target"] = target_app
-    if came.get("ended") in GAME_OVER or put_away:
-        # Finished, she closes what she opened for it, as a person puts a game away.
+    finished_game = came.get("ended") in GAME_OVER
+    if FOR_HER_PRACTICE.get() and (finished_game or put_away):
+        # Closing belongs to the setup and cleanup of her own practice. A requested game leaves the board available.
         from core.capabilities.host_automation import get_host_automation
 
         receipt = await get_host_automation().close_app(target_app)
         came["closed"] = bool(getattr(receipt, "success", False))
-        if not put_away:
-            _tell(f"That's the game. I've closed {target_app}." if came["closed"] else "That's the game.", news=True)
+    if finished_game:
+        _tell(f"That's the game. I've closed {target_app}." if came.get("closed") else "That's the game.", news=True)
     return came
 
 

@@ -73,6 +73,9 @@ condition already met before play, since the board player had finished
 inside its first observation. The replay test now carries that result
 through the normal computer-use and desktop effect checks.
 [Board receipt regression](../tests/test_a_game_a_run_played_is_what_its_later_looks_see.py)
+The board player now leaves the application open after a requested game.
+It still puts away its own finished practice games, and clears finished
+resume checkpoints in both cases.
 
 The
 [embodiment](CONTINUOUS_COMPUTATIONAL_EMBODIMENT.md),
