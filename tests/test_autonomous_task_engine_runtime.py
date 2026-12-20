@@ -983,6 +983,53 @@ async def test_registered_reads_keep_the_requested_dependency_in_an_executable_p
 
 
 @pytest.mark.asyncio
+async def test_registered_read_plan_keeps_independent_work_when_one_input_is_open(monkeypatch):
+    from core.cognition import invoking_herself
+    from core.skills.http_request import HttpRequestSkill
+
+    name, form = HttpRequestSkill.name, HttpRequestSkill.input_model
+    registration = SimpleNamespace(name=name, enabled=True, skill_class=HttpRequestSkill,
+                                   input_model=form, schema_def=form.model_json_schema(), effect_scope="external_io")
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {name: registration})
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    engine._invoke_tool = AsyncCallRecorder(return_value={"ok": True, "effect_verified": True, "status_code": 200})
+    goal = (
+        "Send a HEAD request. Then send a GET request to https://example.com/dependent. "
+        "Send a GET request to https://example.com/independent."
+    )
+
+    plan = await engine._decompose_goal(goal, "registered-open-read", {})
+    unbound, dependent, independent = plan.steps
+    assert unbound.status == StepStatus.SKIPPED and unbound.attempts == 0
+    assert "URL" in unbound.error
+    assert dependent.depends_on == [unbound.step_id]
+    assert independent.depends_on == []
+    all_blocked = await engine._decompose_goal(
+        goal.rsplit("Send a GET request", 1)[0].strip(), "all-blocked", {},
+    )
+    assert not all_blocked.steps and "URL" in all_blocked.context["unbound_result"]
+    proposed_mutation = await engine._decompose_goal(
+        goal.replace("GET request to https://example.com/independent", "DELETE request to https://example.com/independent"),
+        "mixed-effects", {},
+    )
+    assert not proposed_mutation.steps and "needs its own operation" in proposed_mutation.context["unbound_result"]
+
+    saved = json.loads(json.dumps(plan.to_runtime_dict()))
+    plan = engine._normalize_loaded_plan(TaskPlan.from_runtime_dict(saved))
+    monkeypatch.setattr(engine, "_decompose_goal", AsyncCallRecorder(return_value=plan))
+    result = await engine.execute_goal(goal, context={})
+
+    assert not result.succeeded and result.completion_status == SkillStatus.PARTIAL_SUCCESS
+    assert (result.steps_completed, result.steps_total) == (1, 3)
+    assert "URL" in result.summary
+    assert plan.steps[1].status == StepStatus.SKIPPED and plan.steps[1].attempts == 0
+    assert plan.steps[2].status == StepStatus.SUCCEEDED
+    ((tool, arguments, *_), _context), = engine._invoke_tool.await_args_list
+    assert tool == name and arguments["url"] == "https://example.com/independent"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("changed", ["arguments", "registration", "executor"])
 async def test_a_recovered_operation_rechecks_its_contract_before_dispatch(monkeypatch, changed):
     from core.cognition import invoking_herself

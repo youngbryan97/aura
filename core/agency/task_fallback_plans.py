@@ -809,7 +809,7 @@ class _BuildsAPlanWithoutTheModel:
         from core.cognition.operation_requests import operation_clauses, read_operations, registered_operation_contract
         from core.cognition.what_each_input_is import share_held_observations
 
-        from .autonomous_task_engine import TaskPlan, TaskStep
+        from .autonomous_task_engine import StepStatus, TaskPlan, TaskStep
 
         with share_registered_argument_schemas(), share_held_observations():
             catalog = dict(discoverable_skills())
@@ -832,14 +832,25 @@ class _BuildsAPlanWithoutTheModel:
         if not groups:
             return open_plan("This request exceeds the plan's operation limit.")
         steps = []
+        open_steps = set()
         current = discoverable_skills()
         for index, group in enumerate(groups):
             if len(group) != 1:
                 return open_plan("Which operation should run?")
+            step_id = f"{plan_id}_s{index}"
+            dependencies = [steps[prior].step_id for prior in clauses.dependencies(index)] if clauses is not None else []
             reading, = group
             if reading.arguments is None or reading.effect_scope is None or reading.pending is not None:
                 detail = reading.pending.question if reading.pending is not None else reading.gap
-                return open_plan(detail or "The registered operation still needs an observed input.")
+                detail = detail or "The registered operation still needs an observed input."
+                if len(groups) == 1 or reading.pending is None:
+                    return open_plan(detail)
+                steps.append(TaskStep(
+                    step_id, f"Clarify the {reading.operation} operation", "", {}, "",
+                    depends_on=dependencies, asked=parts[index], status=StepStatus.SKIPPED, error=detail,
+                ))
+                open_steps.add(step_id)
+                continue
             if reading.name in self._tool_registry or current.get(reading.name) is not reading.registration:
                 return open_plan("The operation's registered implementation could not be established.")
             try:
@@ -848,10 +859,13 @@ class _BuildsAPlanWithoutTheModel:
                 return open_plan("The operation inputs could not be retained for execution.")
             if len(groups) > 1 and contract.effect_scope not in {"read_only", "pure_compute"}:
                 return open_plan("This set includes an effect that needs its own operation.")
-            dependency = [steps[prior].step_id for prior in clauses.dependencies(index)] if clauses is not None else []
             steps.append(TaskStep(
-                f"{plan_id}_s{index}", f"Perform the observed {reading.operation} operation", reading.name,
+                step_id, f"Perform the observed {reading.operation} operation", reading.name,
                 reading.arguments, _what_it_has_to_come_to(contract.effect_scope),
-                depends_on=dependency, bound_operation_digest=contract.digest, asked=parts[index],
+                depends_on=dependencies, bound_operation_digest=contract.digest, asked=parts[index],
             ))
+            if open_steps.intersection(dependencies):
+                open_steps.add(step_id)
+        if len(open_steps) == len(steps):
+            return open_plan(next(step.error for step in steps if step.error))
         return TaskPlan(plan_id, goal, steps, "", context=admitted)

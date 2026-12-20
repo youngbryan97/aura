@@ -1174,7 +1174,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         plan.requires_approval = self._requires_plan_level_approval(plan, context)
 
         # Register a token for the plan (static allow-list)
-        tools_needed = [s.tool for s in plan.steps]
+        tools_needed = [s.tool for s in plan.steps if s.tool]
         token = self._capability_manager.generate_token(tools_needed)
         plan.token_id = token.token_id
 
@@ -1700,7 +1700,10 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             done = one.succeeded_steps
             return sum(not step.came_to_nothing for step in done), len(done)
 
-        while plan.status not in over and (short := [step for step in plan.steps if step.came_to_nothing]):
+        # A typed gap stays attached to the request that needs it. The
+        # alternate-read planner cannot fill that missing input.
+        while (plan.status not in over and all(step.tool for step in plan.steps)
+               and (short := [step for step in plan.steps if step.came_to_nothing])):
             if (not plan._read_only_schedule or plan.is_shadow or plan.requires_approval
                     or any(step.status == StepStatus.FAILED and not step.came_to_nothing for step in plan.steps)):
                 break
@@ -1764,6 +1767,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             completed_ids = {step.step_id for step in plan.succeeded_steps}
             read_only = True
             for step in plan.steps:
+                if step.status == StepStatus.SKIPPED and not step.tool:
+                    continue  # A typed input gap has no invocation or effect.
                 if step.tool in self.NON_EXECUTING_TOOLS:
                     raise ValueError("An advisory text step has no verified effect")
                 if step.bound_operation_digest and step.status == StepStatus.PENDING:
@@ -2734,7 +2739,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             steps_total=total,
             evidence=evidence[:6],
             duration_s=duration,
-            completion_status=SkillStatus.SUCCESS_VERIFIED if succeeded else None,
+            completion_status=(SkillStatus.SUCCESS_VERIFIED if succeeded else
+                               SkillStatus.PARTIAL_SUCCESS if completed and plan.status == "partial" else None),
         )
 
     # ── State integration ─────────────────────────────────────────────────────
