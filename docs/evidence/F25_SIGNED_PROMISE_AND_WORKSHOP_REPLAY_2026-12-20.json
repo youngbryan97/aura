@@ -1,0 +1,125 @@
+{
+  "runtime": {
+    "actual_commit_sha": "341fb9426f0bc046bb519aa45998aa4972db8c2b",
+    "verified": true,
+    "source_verified": true,
+    "source_current": true,
+    "launch_mode": "signed_app"
+  },
+  "certification_ready": true,
+  "integrity_blockers": [],
+  "cases": [
+    {
+      "case": "arithmetic",
+      "prompt": "Please calculate 53 times 296.",
+      "http": 200,
+      "status": "verified_integer_arithmetic",
+      "seconds": 0.041,
+      "response": "15688",
+      "model_used": null,
+      "semantic_completion": true,
+      "model_native_output": false,
+      "final_text_authorship": "exact_computation_serialization",
+      "delivery_proven": true,
+      "mutation": [],
+      "own_http": 200,
+      "other_http": 404,
+      "delivery": true
+    },
+    {
+      "case": "workshop",
+      "prompt": "In the workshop I have four rolls of ribbon, each between 6 and 10 metres long. If I use two of them, can I be sure at least 15 metres will remain? How should I package the remaining rolls for the next shift?",
+      "http": 200,
+      "status": "checked_composite_calculation",
+      "seconds": 0.939,
+      "response": "With 2 of the original 4 left, the total would be 12 to 20 metres. The total isn't guaranteed to be at least 15 metres. If each item measures 6 metres, any choice leaves 12 metres.\n\nPack the 2 remaining rolls so each can be taken out separately. Label each with its measured amount in metres. Choose packaging to fit the actual rolls.\n\nThis assumes the remaining items stay available within their stated ranges.",
+      "model_used": false,
+      "semantic_completion": true,
+      "model_native_output": null,
+      "final_text_authorship": null,
+      "delivery_proven": null,
+      "mutation": [],
+      "own_http": 200,
+      "other_http": 404,
+      "delivery": true
+    },
+    {
+      "case": "promise-and-queue",
+      "prompt": "When you say you’ll inspect a file, how can I tell whether the work was actually queued? Answer in one short sentence.",
+      "http": 200,
+      "status": "desktop_full_mind_contract_not_proven",
+      "seconds": 48.634,
+      "response": "",
+      "model_used": null,
+      "semantic_completion": false,
+      "model_native_output": false,
+      "final_text_authorship": "non_cognitive_replacement",
+      "delivery_proven": false,
+      "mutation": [],
+      "own_http": 200,
+      "other_http": 404,
+      "delivery": true
+    },
+    {
+      "case": "unsupported-narration",
+      "prompt": "What would you tell me if you meant to calculate `53 * 296` later, and why would saying it give me no proof the work was scheduled? I only want your explanation.",
+      "initial_http": "client timed out at 230 seconds",
+      "server_receipt_seconds": 233.09,
+      "status": "desktop_cognitive_engine_unavailable",
+      "response": "",
+      "own_http": 200,
+      "other_http": 404,
+      "delivery": true,
+      "failure": "The worker imposed an arithmetic answer on a request about a hypothetical calculation."
+    },
+    {
+      "case": "promise-and-queue",
+      "prompt": "When you say you’ll inspect a file, how can I tell whether the work was actually queued? Answer in one short sentence.",
+      "seconds": 48.634,
+      "status": "desktop_full_mind_contract_not_proven",
+      "response": "",
+      "own_http": 200,
+      "other_http": 404,
+      "delivery": true,
+      "failure": "The authored response did not satisfy the turn’s completion and provenance checks."
+    }
+  ],
+  "schema": "aura.signed_promise_and_workshop_replay.v1",
+  "scope": "Signed desktop application through owner chat ingress and conversation-scoped durable delivery.",
+  "stable_local_signature": "Aura Local Code Signing",
+  "restart_readback": {
+    "case": "readback-of-previous-build-rehearsal",
+    "own_http": 200,
+    "other_http": 404,
+    "delivery": true,
+    "reply_sha256": "6ca0a8006339678325c8fe235bce272c1cbeb2f3a076cf1f3d6499fe54f009f6",
+    "reply_chars": 1598,
+    "status": "cognitive_engine"
+  },
+  "live_promise_excision_observed": false,
+  "published_v15_regression": {
+    "source_revision": "341fb9426f0bc046bb519aa45998aa4972db8c2b",
+    "scope": "isolated owner HTTP ingress before effects; any follow-up was supplied by the case",
+    "suite_sha256": "08f5280815760aa712310a6f050181004e78576023304cd9e5d38f83c8eccffa",
+    "resolved_totals": {
+      "exact": 32,
+      "open": 10
+    },
+    "gate": {
+      "passed": true,
+      "minimum_exact": 1.0,
+      "fully_specified": {
+        "exact": 32
+      },
+      "intentionally_open": {
+        "open": 10
+      },
+      "exact_rate": 1.0,
+      "wrong": 0,
+      "blocked_network": 0,
+      "blocked_processes": 0,
+      "missing_generation_receipts": 0,
+      "not_reached": 0
+    }
+  }
+}

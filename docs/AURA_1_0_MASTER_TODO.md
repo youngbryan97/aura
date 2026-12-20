@@ -68,6 +68,23 @@ count advanced from 1,041 to 1,065. Its primary estimate was marked
 non-citable. The retained En Croissant checkpoint was readable and belonged
 to a different process from the one with the current window. The check
 left the game untouched. [Signed readback](evidence/F25_SIGNED_DESKTOP_READBACK_2026-12-19.json)
+Signed build `341fb9426` recovered the rehearsal reply from the preceding
+run within its original conversation. It returned 15,688 for the exact
+arithmetic request and completed the two-roll workshop handoff in 0.939 seconds.
+The published v15 suite replayed with 32 exact specified stages, 10 typed open
+stages, and zero wrong dispatches. Two authored questions about pending work
+remained unanswered. The runtime rejected a hypothetical mention of a
+calculation as missing its numerical answer and exhausted reply checks on the
+other question. Neither produced an observed promise excision.
+[Signed delivery and failure receipts](evidence/F25_SIGNED_PROMISE_AND_WORKSHOP_REPLAY_2026-12-20.json)
+
+The chat recovery regression reproduces an unsupported promise reaching
+both the outgoing reply and stored exchange. The deterministic claim check
+now removes it before response evaluation and persistence on that path.
+Separate tests cover voice previews, final voice delivery, punctuation inside
+literal operands, and arithmetic mentioned in conditional or denied clauses.
+The recovery and arithmetic changes were tested offline.
+
 The owner-ingress regression now exercises a named retained game whose
 application window belongs to a different process, with and without a
 recorded interruption. Both cases report unavailable before governed
