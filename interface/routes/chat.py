@@ -99,7 +99,7 @@ from core.utils.completed_capability import make_completed_capability_evidence
 from core.utils.injected_blocks import is_stamped_runtime_payload, stamp_runtime_payload
 from core.utils.intent_normalization import normalize_memory_intent_text
 from core.utils.task_tracker import get_task_tracker
-from core.verify.turn_receipt import record_reached
+from core.verify.turn_receipt import record_answer_ready, record_reached
 from interface.auth import (
     CHEAT_CODE_COOKIE_NAME,
     CHEAT_CODE_COOKIE_TTL_SECS,
@@ -8126,6 +8126,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
     )
     if _preflight.early_response is not None:
         return _preflight.early_response
+    admission_started_at = time.monotonic()
     if _preflight.chat_session_id is not _UNSET:
         _chat_session_id = _preflight.chat_session_id
     if _preflight.grounded_recall_context is not _UNSET:
@@ -8287,6 +8288,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 status_code=200,
             )
 
+        waiting_for_turn_at = time.monotonic()
+        if _preflight.native_answer is not None:
+            record_latency("preparation", waiting_for_turn_at - admission_started_at)
         try:
             # A person's typed turn outranks whatever is holding the lane for
             # background reasons; it never outranks another person's turn,
@@ -8321,6 +8325,10 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                     conversation_lane=_chat_preflight._collect_conversation_lane_status(),
                     status_code=503 if is_benchmark else 200,
                 )
+        finally:
+            if _preflight.native_answer is not None:
+                record_latency("queue", time.monotonic() - waiting_for_turn_at)
+        foreground_reserved_at = time.monotonic()
 
         # A person is talking with her from here, not only once this turn reaches her model's gate. LIVE 20 November
         # 2026 a typed turn prepared for 17 s with nobody counted as waiting; her goal pass began a 5,270-token
@@ -9271,6 +9279,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                     status="requested_output_contract_not_proven",
                     reason="requested_output_contract_not_proven",
                 )
+            if keep_text:
+                record_reached("checked")
 
             protected_foreground_origin = bool(
                 _live_turn_trace.get("response_path") == "protected_foreground"
@@ -9426,6 +9436,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             )
 
         if native_answer := _preflight.native_answer:
+            record_latency("preparation", time.monotonic() - foreground_reserved_at)
+            record_answer_ready()
             return await _finalize_fastpath(native_answer.text, status=native_answer.status, native_answer=native_answer)
 
         if not _qualified_state_serialization_owner:

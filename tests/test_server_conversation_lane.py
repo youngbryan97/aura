@@ -20484,6 +20484,7 @@ async def test_owner_inventory_guarantee_completes_without_generation_when_every
 
 @pytest.mark.asyncio
 async def test_polite_exact_arithmetic_completes_on_owner_ingress_without_generation(monkeypatch):
+    from core.verify.turn_receipt import recent_receipts
     from interface import server as server_module
 
     async def forbidden(*_args, **_kwargs):
@@ -20506,6 +20507,10 @@ async def test_polite_exact_arithmetic_completes_on_owner_ingress_without_genera
     assert payload["response"].strip().rstrip(".").replace(",", "") == "6751"
     assert payload["live_turn_contract"]["foreground_model_generation_count"] == 0
     assert payload["live_turn_contract"]["response_authority_proven"] is True
+    receipt = next(receipt for receipt in recent_receipts() if receipt["turn_id"] == payload["turn_id"])
+    assert not receipt["model_generation"]
+    assert {"preparation", "queue", "delivery"} <= receipt["latency_s"].keys()
+    assert receipt["reached"]["checked"] <= receipt["reached"]["delivered"]
 
 
 @pytest.mark.asyncio

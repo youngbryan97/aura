@@ -56,6 +56,7 @@ __all__ = [
     "recent_floor_class_completion",
     "recent_floor_problem_completion",
     "record_model_generation",
+    "record_answer_ready",
     "record_reached",
     "record_stopped",
     "current_receipt",
@@ -376,6 +377,13 @@ def record_response_path(path: str, *, model_generation: bool) -> None:
     if receipt is not None:
         receipt.response_path = str(path)
         receipt.model_generation |= bool(model_generation)
+
+
+def record_answer_ready() -> None:
+    """Start delivery timing for an answer that did not use an inner turn."""
+    receipt = _CURRENT.get()
+    if receipt is not None and receipt.answered_at is None:
+        receipt.answered_at = time.time()
 
 
 #: The components a turn's latency is split into. A name outside this set is
