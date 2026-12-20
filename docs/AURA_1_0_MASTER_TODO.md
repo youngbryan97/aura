@@ -109,9 +109,18 @@ owned by the work. Acknowledged screen work saves a late result under the
 exchange that started it, even after the desk switches conversations. The
 result can replay from storage without creating a second occurrence. The
 same retention applies when the original exchange held only a runtime
-progress notice. That notice stays separate from Aura's speech.
+progress notice. That notice stays separate from Aura's speech. A later
+question about the outcome can read the retained action evidence after
+restart from the original conversation. The test also checks a different
+principal's view and verifies that the notice adds no dialogue.
 [Foreground reservation](../tests/test_a_busy_runtime_is_still_ready.py)
 · [Result retention](../tests/test_what_she_says_unasked_is_in_the_conversation.py)
+
+The startup expression check exercises the reply contract without teaching
+the language matcher a simulated user turn. The tests check that the same
+routing reads leave the training examples intact in that mode.
+[Startup controls](../tests/test_chat_dependencies.py)
+· [Language routing controls](../tests/test_meaning_questions_are_learned_not_listed.py)
 
 On December 20, signed build `c2b05f81c` answered a new workshop question
 with the checked 21–27 metre range, rejected a 23 metre guarantee, and gave
