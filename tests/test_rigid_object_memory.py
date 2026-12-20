@@ -69,6 +69,19 @@ def test_long_extent_still_contacts_tree_when_observer_sees_only_an_endpoint():
     assert swept_capsule_contact(uncertain, tree, (-.5, 0., 0.))["status"] == "possible_contact"
 
 
+@pytest.mark.parametrize(("separation", "expected"), [
+    (2. - 0.001, "contact"),
+    (2., "possible_contact"),
+    (2. + 1e-10, "possible_contact"),
+    (2. + 0.001, "clear"),
+])
+def test_rounded_separation_does_not_certify_contact(separation, expected):
+    first = body("first")
+    second = body("second", pose=RigidPose((separation, 0., 0.)))
+    assert swept_capsule_contact(first, second, (0., 0., 0.))["status"] == expected
+    assert swept_rigid_contact(first, second, first.pose, intervals=1)["status"] == expected
+
+
 def test_snapshot_and_track_eviction_do_not_erase_measured_dimensions(tmp_path):
     tracks = TrackStore()
     identity = tracks.update([Observation(1., geometry=(0., 0., 0.))])[0].track_id

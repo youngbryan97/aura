@@ -170,23 +170,26 @@ def swept_capsule_contact(body: RigidObjectBelief, obstacle: RigidObjectBelief, 
     result = lsq_linear(matrix, c - a, bounds=(0., 1.), tol=1e-12, max_iter=200)
     if not result.success or not np.isfinite(result.x).all():
         raise RuntimeError("swept rigid contact solve did not converge")
-    distance = float(np.linalg.norm(matrix @ result.x - (c - a)))
+    witness = np.clip(result.x, 0., 1.)
     # A feasible iterate bounds contact from above. Convexity bounds clearance
     # from below even when optimizer tolerances leave an unresolved gap.
-    residual = matrix @ result.x - (c - a)
+    residual = matrix @ witness - (c - a)
+    distance = float(np.linalg.norm(residual))
     gradient = matrix.T @ residual
-    gap = float(np.maximum(gradient * result.x, gradient * (result.x - 1.)).sum())
-    rounding = 64. * np.finfo(float).eps * (1. + np.linalg.norm(matrix) + np.linalg.norm(c - a)) ** 2
+    gap = float(np.maximum(gradient * witness, gradient * (witness - 1.)).sum())
+    scale = 1. + np.linalg.norm(matrix) + np.linalg.norm(c - a)
+    rounding = 64. * np.finfo(float).eps * scale ** 2
     lower_distance = math.sqrt(max(0., distance ** 2 - 2. * max(0., gap) - rounding))
     radius = body.geometry.radius + obstacle.geometry.radius
     uncertainty = body.pose_uncertainty + obstacle.pose_uncertainty
-    tolerance = 1e-9 * (1. + radius + distance)
-    status = ("contact" if distance + uncertainty <= radius + tolerance else
-              "clear" if lower_distance - uncertainty > radius + tolerance else "possible_contact")
-    return {"status": status, "minimum_axis_separation": distance,
+    margin = float(1e-9 * (scale + radius))
+    # Roundoff widens the unresolved region on both sides of contact.
+    status = ("contact" if distance + uncertainty + margin <= radius else
+              "clear" if lower_distance - uncertainty > radius + margin else "possible_contact")
+    return {"status": status, "minimum_axis_separation": distance, "numeric_margin": margin,
             "axis_separation_lower_bound": lower_distance, "optimality_gap_upper_bound": max(0., gap),
             "combined_radius": radius, "pose_uncertainty": uncertainty,
-            "nearest_time_fraction": float(result.x[2]), "scope": "declared_rigid_translation",
+            "nearest_time_fraction": float(witness[2]), "scope": "declared_rigid_translation",
             "current_poses_observed": (body.visible and obstacle.visible
                 and body.pose_prediction_source is None and obstacle.pose_prediction_source is None),
             "pose_sources": (body.pose_prediction_source or body.source,
@@ -227,16 +230,16 @@ def swept_rigid_contact(body: RigidObjectBelief, obstacle: RigidObjectBelief, en
                for index in range(intervals + 1)]
     best_index = min(range(len(samples)), key=lambda index: samples[index]["minimum_axis_separation"])
     distance = samples[best_index]["minimum_axis_separation"]
-    lower_distance = min(sample["axis_separation_lower_bound"] for sample in samples)
+    lower_distance = min(sample["axis_separation_lower_bound"] - sample["numeric_margin"] for sample in samples)
     interpolation_bound = (body_speed + obstacle_speed) / (2. * intervals)
     uncertainty = body.pose_uncertainty + obstacle.pose_uncertainty
     radius = body.geometry.radius + obstacle.geometry.radius
-    tolerance = 1e-9 * (1. + radius + distance)
-    status = ("contact" if distance + uncertainty <= radius + tolerance else
-              "clear" if lower_distance - interpolation_bound - uncertainty > radius + tolerance else "possible_contact")
+    continuous_lower = max(0., lower_distance - interpolation_bound - uncertainty)
+    status = ("contact" if any(sample["status"] == "contact" for sample in samples) else
+              "clear" if continuous_lower > radius else "possible_contact")
     return {"status": status, "scope": "declared_rigid_slerp_and_linear_translation",
             "sampled_minimum_axis_separation": distance, "distance_interpolation_bound": interpolation_bound,
-            "continuous_separation_lower_bound": max(0., lower_distance - interpolation_bound - uncertainty),
+            "continuous_separation_lower_bound": continuous_lower,
             "combined_radius": radius, "pose_uncertainty": uncertainty, "intervals": intervals,
             "nearest_sample_time_fraction": best_index / intervals,
             "trajectory_is_observation": False}
