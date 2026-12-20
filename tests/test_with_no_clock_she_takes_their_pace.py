@@ -40,6 +40,37 @@ def test_a_game_with_no_clock_shown_gives_her_their_pace() -> None:
     assert (share, on_clock) == (6.0, False)
 
 
+def test_a_game_paced_only_by_her_own_share_is_looked_at_unhurried() -> None:
+    """Her pace makes her share of a turn count as on her clock, but no clock runs and nothing waits on her: her looks
+    are unhurried. A clock the game shows, or an end her task must meet, makes them hurried."""
+    async def no_clock_shown():
+        return None
+
+    async def a_minute_shown():
+        return 60.0
+
+    class _Expecting:
+        """A rehearsal whose games have run 120 moves."""
+
+        def moves_left(self, made: int) -> int:
+            return 60 - made
+
+    rehearsing = _Expecting()
+    paced = _game([6.0])
+    share, on_clock = asyncio.run(playing._time_for_a_move(no_clock_shown, rehearsing, 3, 4.0, paced, paced_s=3600.0))
+    assert on_clock and playing._looks_unhurried(paced, on_clock)
+    shown = _game([6.0])
+    _share, on_clock = asyncio.run(playing._time_for_a_move(a_minute_shown, rehearsing, 3, 4.0, shown, paced_s=3600.0))
+    assert on_clock and not playing._looks_unhurried(shown, on_clock)
+    ending = _game([6.0])
+    _share, on_clock = asyncio.run(playing._time_for_a_move(
+        no_clock_shown, rehearsing, 3, 4.0, ending, ends_at=playing.monotonic_time() + 600.0, paced_s=3600.0))
+    assert on_clock and not playing._looks_unhurried(ending, on_clock)
+    alone = _game([6.0])
+    _share, on_clock = asyncio.run(playing._time_for_a_move(None, rehearsing, 3, 4.0, alone))
+    assert not on_clock and playing._looks_unhurried(alone, on_clock)
+
+
 def test_a_side_that_answers_fast_does_not_hurry_her() -> None:
     """Without a clock a slow turn costs her nothing: their quick answers leave her her own time to think."""
     assert playing._their_pace(_game([1.2, 1.6, 1.4]), 4.0) == 4.0

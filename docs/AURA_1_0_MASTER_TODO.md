@@ -11428,6 +11428,11 @@ needs her 27B free (her app down, or her app's own influence trials).
     drawn, 17 lost) in 3.5 seconds a move for 4.9. That is no better, and a small loss of strength is not ruled out.
     Those games were at 3 seconds a move on one thread. A look in a live game is far longer, and no match has been
     played at that length.
+    Live, it was not used. A game with no clock is paced by her own share of the time she expects it to take, and that
+    share was counted as a clock, so her looks went by the rule for one. That rule could now be fitted to her record,
+    and in the rehearsal of 20 December her first four looks each ran to three times her share, 3.7 minutes a move. A
+    look is now taken as unhurried unless the game shows a clock or the task has an end to meet
+    (`tests/test_with_no_clock_she_takes_their_pace.py`).
   - 20 December: the census of her running (`tools/what_instructs_her.py`) counted other people's words. From 16 December
     to 03:22 UTC on the 20th it read 841,915 characters of instruction from seven origins, 812,284 of them readings of
     her own state sent with her practice problems, last on the 17th, and with her reimplementation lab, last on the 19th.

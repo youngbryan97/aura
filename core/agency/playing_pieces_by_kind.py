@@ -964,6 +964,9 @@ class _Game:
     handling_s: list[float] = field(default_factory=list)
     #: The moves she expected the game to take when her first turn was timed: what a paced game's time is shared over.
     expected_moves: int = 0
+    #: Whether her turn's time is owed to something: a clock the game shows, or an end the task must meet. Where it is
+    #: only her own pace, the time a look keeps is worth nothing to her (``_looks_unhurried``).
+    time_owed: bool = False
 
     def start_still_unconfirmed(self, now: float) -> bool:
         """Whether a board that has never answered has exhausted its start wait."""
@@ -1969,7 +1972,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                         search, family, game.believed, seconds=most, weights=weights, earlier=game.earlier,
                         set_aside=set_aside, threads=_cores_free(), wary=FIRST,
                         soft=thinks if most > thinks else None, expected=expected, endings=endings,
-                        unhurried=not on_her_clock,
+                        unhurried=_looks_unhurried(game, on_her_clock),
                     )
                     look_s += monotonic_time() - look_began
 
@@ -2913,6 +2916,8 @@ async def _time_for_a_move(clock: Callable[[], Awaitable[float | None]] | None, 
 
     read = await _time_on_her_clock(clock, rehearsing, made, otherwise, game, clock_began)
     moves_left = rehearsing.moves_left(made)
+    if game is not None:
+        game.time_owed = read[1] or ends_at is not None
     if (ends_at is None and paced_s is None) or game is None or moves_left <= 0:
         return read
     before_the_end = (None if ends_at is None else
@@ -2926,6 +2931,15 @@ async def _time_for_a_move(clock: Callable[[], Awaitable[float | None]] | None, 
     if before_the_end is not None and (not read[1] or before_the_end < read[0]):
         return before_the_end, True
     return read
+
+
+def _looks_unhurried(game: _Game, on_her_clock: bool) -> bool:
+    """Whether a look of hers this turn is unhurried: no clock runs on it, and nothing waits on its end. A game paced
+    only by her own share of the time she expects it to take is not on a clock, though her share is counted as one.
+    LIVE 20 December 2026, against Stockfish with no clock shown, the four looks of her rehearsal each ran to three
+    times her share, by the rule for a look on a clock: the stop for a look no clock runs on, matched against the way
+    she played the night before, was never reached."""
+    return not on_her_clock or not game.time_owed
 
 
 async def _time_on_her_clock(clock: Callable[[], Awaitable[float | None]] | None, rehearsing: _Rehearsing, made: int,
