@@ -408,13 +408,16 @@ def test_window_measurements_leave_aliased_or_ocr_only_controls_unmeasured():
     ).epoch
 
 
-@pytest.mark.parametrize("case", ["grounded", "ambiguous", "private", "changed", "elsewhere", "reused", "unbound"])
+@pytest.mark.parametrize("case", [
+    "grounded", "ambiguous", "private", "changed", "elsewhere", "reused", "unbound", "different_expected",
+])
 def test_window_grounding_uses_one_permitted_foreground_tree(monkeypatch, case):
     from core.agency.measure_window_transitions import WindowGroundingRequest, read_window_grounding
     from core.capabilities import window_server
     from core.perception import element_inventory
     from core.perception.element_inventory import ElementInventory, ScreenElement
     from core.runtime import process_identity
+    from core.runtime.chat_delivery_journal import canonical_request_hash
     from core.security import screen_capture_policy
 
     window = window_server.Window(10, "Instrument", 42, "Control panel", 0, 0, 600, 400, 0, True)
@@ -439,22 +442,27 @@ def test_window_grounding_uses_one_permitted_foreground_tree(monkeypatch, case):
                         screen_capture_policy.ScreenCaptureAdmission(case != "private",
                             screen_capture_policy.ScreenCaptureDenial.PRIVATE_VISIBLE if case == "private"
                             else screen_capture_policy.ScreenCaptureDenial.NONE, context_known=True))
+    expected = canonical_request_hash({
+        "scope": canonical_request_hash((42, 10, 222.0)), "app": window.owner, "window": window.title,
+    })
     request = WindowGroundingRequest.model_validate_json(json.dumps({
         "schema": "aura.window_grounding.v1", "application": "Elsewhere" if case == "elsewhere" else "Instrument",
         "features": {"gain": {"role": "slider", "name": "Gain"}, "enabled": {"role": "checkbox", "name": "Power"}},
         "anchors": {"active": {"gain": [4, 4], **({"enabled": [1, 1]} if case == "ambiguous" else {})},
                     "idle": {"gain": [4, 4], "enabled": [0, 0]} if case == "ambiguous" else {"gain": [0, 3]}},
+        **({"expected_surface": expected} if case == "different_expected" else {}),
     }))
     result = read_window_grounding(request)
     assert result.status == {"grounded": "grounded", "ambiguous": "anchor_unresolved", "private": "capture_refused",
                              "changed": "window_changed", "elsewhere": "window_not_in_front",
-                             "reused": "window_changed", "unbound": "window_identity_unavailable"}[case]
-    assert scans == ([] if case in {"private", "elsewhere", "unbound"} else [window.number])
+                             "reused": "window_changed", "unbound": "window_identity_unavailable",
+                             "different_expected": "window_changed"}[case]
+    assert scans == ([] if case in {"private", "elsewhere", "unbound", "different_expected"} else [window.number])
     assert result.anchor == ("active" if case == "grounded" else None)
     if case == "ambiguous":
         assert result.measurement is not None and result.measurement.measurements == {"gain": [4, 4]}
         assert result.candidates == ("active", "idle") and result.next_axis == "enabled"
-    if case in {"private", "changed", "elsewhere", "reused", "unbound"}:
+    if case in {"private", "changed", "elsewhere", "reused", "unbound", "different_expected"}:
         assert result.measurement is None
 
 
@@ -653,8 +661,10 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
     inventory = ElementInventory(elements, app="Audio workbench", window="Mixer")
     captures = []
 
-    def read(application, *, within_s):
+    def read(application, *, within_s, admit_window=None):
         captures.append(application)
+        if admit_window is not None and not admit_window((11, 50, 123.0), inventory.app, inventory.window):
+            return ForegroundInventory("window_changed")
         return ForegroundInventory("observed", inventory=inventory, window_identity=(11, 50, 123.0))
 
     monkeypatch.setattr(instrument, "read_foreground_inventory", read)

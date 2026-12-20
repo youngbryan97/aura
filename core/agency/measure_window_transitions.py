@@ -149,8 +149,8 @@ def _screen_coordinate(element: ScreenElement, name: str) -> Fraction | None:
     return Fraction(str(getattr(element, name)))
 
 
-def _measured_surface(inventory: ElementInventory, window_scope: str) -> str:
-    return canonical_request_hash({"scope": window_scope, "app": inventory.app, "window": inventory.window})
+def _measured_surface(app: str, title: str, window_scope: str) -> str:
+    return canonical_request_hash({"scope": window_scope, "app": app, "window": title})
 
 
 def _control_label(selector: WindowControlSelector | WindowMeasurement) -> str:
@@ -211,7 +211,7 @@ def measure_window(
     if not readings:
         return None
     return CapturedMeasurement(
-        surface=_measured_surface(inventory, window_scope),
+        surface=_measured_surface(inventory.app, inventory.window, window_scope),
         epoch=canonical_request_hash({axis: {"role": f.role, "name": f.name, "under": f.under, "property": f.property,
                                              **({"scale": f.scale} if f.scale is not None else {}),
                                              **({"normalize_by_reference": True} if f.normalize_by_reference else {}),
@@ -278,12 +278,20 @@ def discover_window_controls(
 
 def read_window_grounding(request: WindowGroundingRequest) -> WindowGrounding:
     """Use the accessibility tree of the named foreground window under screen policy."""
-    reading = read_foreground_inventory(request.application, within_s=0.75)
+    expected_surface = request.expected_surface
+    if expected_surface is None:
+        reading = read_foreground_inventory(request.application, within_s=0.75)
+    else:
+        reading = read_foreground_inventory(
+            request.application, within_s=0.75,
+            admit_window=lambda identity, app, title:
+            _measured_surface(app, title, canonical_request_hash(identity)) == expected_surface,
+        )
     if reading.inventory is None or reading.window_identity is None:
         return WindowGrounding(reading.status, reading.reason)
     window_scope = canonical_request_hash(reading.window_identity)
-    if (request.expected_surface is not None
-            and _measured_surface(reading.inventory, window_scope) != request.expected_surface):
+    if (expected_surface is not None
+            and _measured_surface(reading.inventory.app, reading.inventory.window, window_scope) != expected_surface):
         return WindowGrounding("window_changed", "The current window does not match the earlier reading.")
     if request.features is None:
         discovery = discover_window_controls(

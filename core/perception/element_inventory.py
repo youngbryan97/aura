@@ -40,7 +40,7 @@ import hashlib
 import logging
 import re
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -408,7 +408,10 @@ class ForegroundInventory:
     window_identity: tuple[int, int, float] | None = None
 
 
-def read_foreground_inventory(application: str, *, within_s: float) -> ForegroundInventory:
+def read_foreground_inventory(
+    application: str, *, within_s: float,
+    admit_window: Callable[[tuple[int, int, float], str, str], bool] | None = None,
+) -> ForegroundInventory:
     """Read the named foreground window under the one-window capture policy."""
     from core.capabilities import window_server
     from core.runtime.process_identity import capture_identity, identity_still_current
@@ -427,6 +430,9 @@ def read_foreground_inventory(application: str, *, within_s: float) -> Foregroun
     identity = capture_identity(window)
     if identity is None or identity.create_time is None:
         return ForegroundInventory("window_identity_unavailable", "I could not establish which process owns the window.")
+    window_identity = (identity.pid, window.number, identity.create_time)
+    if admit_window is not None and not admit_window(window_identity, window.owner, str(window.title or "")):
+        return ForegroundInventory("window_changed", "The current window does not match the earlier reading.")
     inventory = inventory_from_window(window, exact_window=True, within_s=within_s)
     if inventory is None:
         return ForegroundInventory("inventory_unavailable", "I could not establish the accessibility tree of the requested window.")
@@ -436,7 +442,7 @@ def read_foreground_inventory(application: str, *, within_s: float) -> Foregroun
     if not admission.allowed:
         return ForegroundInventory("capture_refused", admission.public_error)
     return ForegroundInventory(
-        "observed", inventory=inventory, window_identity=(identity.pid, window.number, identity.create_time),
+        "observed", inventory=inventory, window_identity=window_identity,
     )
 
 
