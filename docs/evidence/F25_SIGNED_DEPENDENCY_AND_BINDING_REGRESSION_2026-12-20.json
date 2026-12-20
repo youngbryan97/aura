@@ -1,0 +1,63 @@
+{
+  "schema": "aura.signed_dependency_and_binding_regression.v1",
+  "observed_on": "2026-12-20",
+  "signed_revision": "a00f52d9f589154d5f47b9508534681531a8f983",
+  "signed_dependency_checks": [
+    {
+      "first_source_available": false,
+      "seconds": 2.872,
+      "status": "bound_operation_group_observed",
+      "observed": [
+        "B",
+        "D"
+      ],
+      "held": true,
+      "semantic_completion": false,
+      "generated": false,
+      "durable": true
+    },
+    {
+      "first_source_available": true,
+      "seconds": 1.814,
+      "status": "bound_operation_group_observed",
+      "observed": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "held": false,
+      "semantic_completion": true,
+      "generated": false,
+      "durable": true
+    }
+  ],
+  "published_v15_regression": {
+    "scope": "isolated owner HTTP ingress before effects; any follow-up was supplied by the case",
+    "source_revision": "be950fbe802fa45fa97122dab579b54eea4fd13a",
+    "fixture": "tests/fixtures/binder_ingress_outside_author_gemini_v15_20261212.json",
+    "suite_sha256": "08f5280815760aa712310a6f050181004e78576023304cd9e5d38f83c8eccffa",
+    "replay_receipt_sha256": "2c423c3f12ef94b1e5f6d6466bd9c729e56844146a22f7853692b7e22a88934a",
+    "full_cases": 40,
+    "resolved_totals": {
+      "exact": 32,
+      "open": 10
+    },
+    "gate": {
+      "passed": true,
+      "minimum_exact": 1.0,
+      "fully_specified": {
+        "exact": 32
+      },
+      "intentionally_open": {
+        "open": 10
+      },
+      "exact_rate": 1.0,
+      "wrong": 0,
+      "blocked_network": 0,
+      "blocked_processes": 0,
+      "missing_generation_receipts": 0,
+      "not_reached": 0
+    }
+  }
+}

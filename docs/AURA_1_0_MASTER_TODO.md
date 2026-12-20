@@ -45,6 +45,14 @@ answered the original question about how Aura handles a request in 1.366 seconds
 from operational state with zero model generations. The known v15 binder suite
 replayed with 32 exact specified stages, 10 typed open stages, and zero wrong dispatches.
 
+On December 20 signed build `a00f52d9f` preserved both independent file
+reads when a preceding read failed. The dependent read stayed open. All
+four reads completed when the source was available. Both replies replayed
+from durable history with zero model generation. An isolated regression
+using the published v15 suite passed 32 exact specified stages and 10 typed
+open stages with zero wrong dispatches.
+[Dependency and binding checks](evidence/F25_SIGNED_DEPENDENCY_AND_BINDING_REGRESSION_2026-12-20.json)
+
 The signed build `f10a64ff0` recovered the same terminal turn and reply from
 the preceding build `3d22026c3` after a clean restart. The earlier reply's
 packaging error remained in the historical record. New turns completed both
