@@ -5,6 +5,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.conversation.unbacked_work_claims import unbacked_work_claims
 from core.voice.duplex.clause_chunker import completed_sentence_prefix
 
 
@@ -146,10 +147,15 @@ class ReplyPreviewDelivery:
             # onto the earlier branch as though it were the next sentence.
             self.revised = True
             return
-        # The listener runs outside the originating turn. Only the record
-        # captured when this request began can verify who said the words.
         if self.withheld_prefix and candidate.startswith(self.withheld_prefix):
             return
+        # Provisional speech has no operation admission or execution receipt.
+        # Hold it for terminal delivery if the same claim check would cut it.
+        if unbacked_work_claims(candidate, user_message=self.user_message):
+            self.withheld_prefix = candidate
+            return
+        # The listener runs outside the originating turn. Only the record
+        # captured when this request began can verify who said the words.
         if self.user_message and any(mark in candidate for mark in ('"', "'", '“', '‘')):
             try:
                 from core.conversation.quoted_speech_attribution import (

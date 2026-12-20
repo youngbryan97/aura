@@ -75,6 +75,35 @@ def test_cumulative_previews_emit_only_the_new_prefix_and_stop_at_a_revision():
     assert delivery.revised
 
 
+@pytest.mark.parametrize('claim', [
+    "I'll execute `ls -l`. ",
+    "I'll calculate `53 * 296`. ",
+    "I will save the document. ",
+])
+def test_a_work_promise_stays_buffered_until_terminal_delivery(claim):
+    spoken = []
+    prefix = "The project has an index. "
+    delivery = ReplyPreviewDelivery.for_current_turn(SimpleNamespace(publish_threadsafe=spoken.append), {
+        'user_surface_validation_prompt': "Can you inspect the project?",
+    })
+
+    delivery.publish(prefix)
+    delivery.publish(prefix + claim)
+    delivery.publish(prefix + claim + "There is also a README. ")
+    delivery.publish(prefix + "You can run `ls -l` in the project directory. ")
+
+    assert spoken == [prefix, "You can run `ls -l` in the project directory. "]
+
+
+def test_a_requested_monologue_can_stream_its_characters_promise():
+    spoken = []
+    delivery = ReplyPreviewDelivery.for_current_turn(SimpleNamespace(publish_threadsafe=spoken.append), {
+        'user_surface_validation_prompt': "Write a monologue for a cartographer.",
+    })
+    delivery.publish("I'll calculate `53 * 296`. ")
+    assert spoken == ["I'll calculate `53 * 296`. "]
+
+
 def test_stale_and_foreign_frames_never_reach_another_requests_channel():
     spoken = []
     delivery = ReplyPreviewDelivery(SimpleNamespace(publish_threadsafe=spoken.append))

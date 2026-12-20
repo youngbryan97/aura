@@ -22,7 +22,9 @@ import logging
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
+from core.conversation.unbacked_work_claims import unbacked_work_claims
 from core.runtime.wall_clock import monotonic_time
+from core.utils.text_after_removal import without_spans
 
 logger = logging.getLogger("Aura.Voice.LiveContext")
 
@@ -280,10 +282,12 @@ class HerLiveContext:
                                          timeout_s=timeout_s)
         finally:
             self._opening, self._reading, self._speaking = "", None, False
+        if reply and (claims := unbacked_work_claims(reply, user_message=words)):
+            reply = without_spans(reply, ((claim.start, claim.end) for claim in claims))
         if not reply or not reply.strip():
             self._said_into = ""
             return None
-        # What she said goes in as she said it, so the next turn's prompt begins with exactly what her model holds.
+        # Keep the same checked words for delivery, durable history, and the next prompt.
         self.text, self._replied = prompt + reply + _TURN_ENDS, reply
         if self._record is not None:
             await self._record(words, reply.strip())

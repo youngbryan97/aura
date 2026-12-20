@@ -35,6 +35,8 @@ _LITERAL_OPERAND = re.compile(r"\s+(?P<fence>`+)(?!`)[^\n]*?[^`\s](?P=fence)(?!`
 class UnbackedWorkClaim:
     sentence: str
     reason: str
+    start: int
+    end: int
 
     def said(self) -> str:
         return self.reason
@@ -89,10 +91,12 @@ def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[Unbacke
                     )):
                 claims.append(UnbackedWorkClaim(
                     sentence, "An authored execution promise does not establish an admitted operation or a pending job.",
+                    start, offset,
                 ))
             elif (_SELF_COMPUTATION.search(spoken) and _BINARY64.search(spoken)
                   and not re.search(r"\b(?:if|does not|doesn['’]t|is not|isn['’]t|is limited to the)\b", spoken, re.IGNORECASE)):
                 claims.append(UnbackedWorkClaim(
                     sentence, "The exact arithmetic backend uses integers and rationals. A binary64 limit only describes that floating-point format.",
+                    start, offset,
                 ))
     return tuple(claims)

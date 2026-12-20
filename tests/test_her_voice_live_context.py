@@ -67,6 +67,28 @@ def test_the_conversation_is_read_once_and_each_turn_only_adds_to_it(monkeypatch
     asyncio.run(scenario())
 
 
+def test_only_checked_words_are_played_and_retained_after_a_live_voice_reply(monkeypatch):
+    monkeypatch.setattr(lc, "the_turns_evidence", lambda **_k: "")
+
+    async def scenario():
+        claim = "I'll execute `ls -l`."
+        checked = "Directory listings show the file names. The long format includes sizes."
+        live, _, generated, recorded = _a_context(replies=(
+            f"Directory listings show the file names. {claim} The long format includes sizes.", claim, "Yes.",
+        ))
+        await live.open([])
+        question = "What information is available about a directory?"
+        assert await live.answer(question) == checked
+        assert recorded == [(question, checked)]
+        assert claim not in live.text
+        assert await live.answer("Anything else?") is None
+        assert recorded == [(question, checked)]
+        assert await live.answer("Are sizes shown?") == "Yes."
+        assert claim not in generated[-1][0]
+
+    asyncio.run(scenario())
+
+
 def test_until_the_conversation_is_read_every_turn_takes_her_governed_route():
     live, _read, _generated, _recorded = _a_context()
     assert live.answers("What's two plus two?") is False
