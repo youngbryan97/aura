@@ -348,6 +348,12 @@ async def _answer_from_fallback_ladder(
     text = str(user_message or "").strip()
     if not text:
         return ""
+    from core.runtime.self_state_intent import asks_about_her_own_nature, asks_about_her_own_reaction
+
+    if asks_about_her_own_reaction(text):
+        # The current feeling or earlier outcome alone cannot establish her reaction to an event.
+        logger.info("Fallback ladder withheld a personal reaction it cannot ground.")
+        return ""
     if budget_s is not None and (not math.isfinite(budget_s) or budget_s <= 0):
         return ""
     hard_deadline = monotonic_time() + budget_s if budget_s is not None else None
@@ -361,8 +367,6 @@ async def _answer_from_fallback_ladder(
     except TimeoutError:
         return ""
     try:
-        from core.runtime.self_state_intent import asks_about_her_own_nature
-
         if asks_about_her_own_nature(text) and not readings:
             # Declining is right when there is nothing to answer FROM. With a
             # reading in hand the smaller model is not being asked what it

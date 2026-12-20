@@ -372,6 +372,26 @@ _OWN_NATURE_RE = re.compile(
 )
 
 
+_OWN_REACTION_RE = re.compile(
+    r"\bhow(?:['’]d|\s+(?:do|did|would|are|were))\s+you\s+feel(?:ing)?\s+(?:about|after|during|when|if)\b"
+    r"|\bhow\s+(?:does|did|would)\s+[^.!?]{1,80}\s+make\s+you\s+feel\b"
+    r"|\bwhat\s+(?:was|is)\s+your\s+(?:emotional\s+)?reaction\s+to\b",
+    re.IGNORECASE,
+)
+
+
+def asks_about_her_own_reaction(text: str) -> bool:
+    """Recognize an addressed question about her response to an event or subject."""
+    from core.language.typography import quotation_spans
+
+    candidate = str(text or "")
+    quoted = quotation_spans(candidate)
+    return any(
+        not any(start <= match.start() < end for start, end in quoted)
+        for match in _OWN_REACTION_RE.finditer(candidate)
+    )
+
+
 def asks_about_her_own_nature(text: str) -> bool:
     """True when the turn asks what she is, rather than what she can do.
 
@@ -385,7 +405,7 @@ def asks_about_her_own_nature(text: str) -> bool:
         candidate
     ):
         return False
-    return bool(_OWN_NATURE_RE.search(candidate))
+    return bool(_OWN_NATURE_RE.search(candidate)) or asks_about_her_own_reaction(candidate)
 
 
 def asks_about_own_runtime(text: str) -> bool:

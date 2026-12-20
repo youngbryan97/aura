@@ -23,6 +23,7 @@ worse than no reply, and waiting is the honest answer.
 from __future__ import annotations
 
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -41,6 +42,10 @@ from core.runtime.self_state_intent import asks_about_her_own_nature
         "do you actually feel anything",
         "do you have preferences",
         "have you changed your mind about anything",
+        "How’d you feel about that gsame?",
+        "How were you feeling during the rehearsal?",
+        "How did the rehearsal make you feel?",
+        "What was your reaction to the news?",
     ],
 )
 def test_a_question_about_what_she_is_is_recognised(question: str):
@@ -57,6 +62,8 @@ def test_a_question_about_what_she_is_is_recognised(question: str):
         "how long have you been running?",
         # About models in general, not about her.
         "can a language model be conscious",
+        "How did she feel about the draw?",
+        "Translate “How’d you feel about the match?” into Spanish.",
     ],
 )
 def test_everything_else_is_left_to_the_ladder(question: str):
@@ -85,3 +92,16 @@ def test_the_ladder_still_serves_an_ordinary_question():
     from core.runtime.self_state_intent import asks_about_her_own_nature as guard
 
     assert not guard("what is the capital of France?")
+
+
+@pytest.mark.asyncio
+async def test_ladder_cannot_infer_a_reaction_from_an_unrelated_reading(monkeypatch):
+    from interface.routes import chat_foreground_lane
+
+    readings = AsyncMock(return_value=["Current affect reading: calm."])
+    monkeypatch.setattr(chat_foreground_lane, "_readings_for", readings)
+    reply = await chat_foreground_lane._answer_from_fallback_ladder(
+        "How’d you feel about that gsame?", reason="the cognitive engine could not serve this turn"
+    )
+    assert reply == ""
+    readings.assert_not_awaited()
