@@ -124,6 +124,7 @@ class WindowGrounding:
     anchor: str | None = None
     candidates: tuple[str, ...] = ()
     next_axis: str | None = None
+    missing_axes: tuple[str, ...] = ()
     discovery: WindowControls | None = None
     feature_labels: dict[str, str] | None = None
     feature_scales: dict[str, int] | None = None
@@ -315,27 +316,27 @@ def read_window_grounding(request: WindowGroundingRequest) -> WindowGrounding:
         if request.discover_values:
             return _read_discovered_values(reading.inventory, discovery, window_scope, request)
         return WindowGrounding("controls_observed", discovery=discovery)
-    measurement = measure_window(reading.inventory, request.features, sequence=time.monotonic_ns(), window_scope=window_scope)
-    if measurement is None:
-        return WindowGrounding("no_measurement", "I could not uniquely measure the requested controls.")
-    scales = {axis: request.features[axis].scale or 1 for axis in measurement.measurements}
     labels = ({axis: _control_label(feature) for axis, feature in request.features.items()}
               if request.expected_surface is not None else None)
+    measurement = measure_window(reading.inventory, request.features, sequence=time.monotonic_ns(), window_scope=window_scope)
+    if measurement is None:
+        return WindowGrounding("no_measurement", missing_axes=tuple(sorted(request.features)), feature_labels=labels)
+    scales = {axis: request.features[axis].scale or 1 for axis in measurement.measurements}
+    missing = tuple(sorted(request.features.keys() - measurement.measurements.keys()))
     if request.anchors is None:
-        missing = sorted(request.features.keys() - measurement.measurements.keys())
         if missing:
             return WindowGrounding("measurement_partial", measurement=measurement, next_axis=missing[0],
-                                   feature_scales=scales, feature_labels=labels)
+                                   missing_axes=missing, feature_scales=scales, feature_labels=labels)
         return WindowGrounding("measurement_observed", measurement=measurement,
                                feature_scales=scales, feature_labels=labels)
     anchor, candidates = match_measured_anchors(request.anchors, measurement.measurements)
     if anchor is not None:
         return WindowGrounding("grounded", measurement=measurement, anchor=anchor, candidates=(anchor,),
-                               feature_scales=scales, feature_labels=labels)
+                               missing_axes=missing, feature_scales=scales, feature_labels=labels)
     axes, next_measurement = distinguish_anchors(request.anchors, measurement.measurements, candidates)
     return WindowGrounding("anchor_unresolved", measurement=measurement, candidates=tuple(candidates),
                            next_axis=next_measurement["axis"] if next_measurement else next(iter(axes), None),
-                           feature_scales=scales, feature_labels=labels)
+                           missing_axes=missing, feature_scales=scales, feature_labels=labels)
 
 
 def _read_discovered_values(

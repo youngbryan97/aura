@@ -704,6 +704,7 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
     requested_features = {"input": {"role": first.selector.role, "name": first.selector.name, "under": first.selector.under}}
     for index, features in enumerate((requested_features, {
         **requested_features, "output": {"role": "slider", "name": "Level"},
+        "reference": {"role": "slider", "name": "Absent reference"},
     })):
         asked = json.dumps({**request, "features": features})
         body = chat.ChatRequest(message=asked, session_id=f"chat-window-measurement-{index}")
@@ -712,6 +713,25 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
         assert result["live_turn_contract"]["model_generation_used"] is False
         assert '"input" = 12' in result["response"]
         assert ('could not uniquely measure "output"' in result["response"]) is bool(index)
+        assert ('"reference"' in result["response"]) is bool(index)
+        assert result["data"]["window_observation"].get("missing_axes", []) == (
+            ["output", "reference"] if index else []
+        )
+        assert result["live_turn_contract"]["semantic_completion_satisfied"] is (not index)
+
+    for anchors in (None, {"active": {"input": [12, 12]}}):
+        features = {"reference": {"role": "slider", "name": "Absent reference"}}
+        if anchors:
+            features.update(requested_features)
+        body = chat.ChatRequest(message=json.dumps({**request, "features": features, "anchors": anchors}),
+                                session_id=f"chat-window-missing-{bool(anchors)}")
+        result = json.loads((await chat.api_chat(body, http, None, None)).body)
+        observation = result["data"]["window_observation"]
+        assert observation["anchor"] == ("active" if anchors else None)
+        assert bool(observation["capture"]) is bool(anchors)
+        assert observation["missing_axes"] == ["reference"]
+        assert 'could not uniquely measure "reference"' in result["response"]
+        assert result["live_turn_contract"]["semantic_completion_satisfied"] is False
 
     for index, asked in enumerate((
         json.dumps({**request, "discover_values": True}),
@@ -726,7 +746,7 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
         assert '"Output / Level (slider)" = 31' in result["response"]
         assert "could not be identified uniquely" in result["response"]
         assert "Account display" not in result["response"]
-    assert captures == ["Audio workbench"] * 7
+    assert captures == ["Audio workbench"] * 9
 
     automatic = instrument.WindowGroundingRequest.model_validate({**request, "discover_values": True})
     before = instrument.read_window_grounding(automatic).measurement

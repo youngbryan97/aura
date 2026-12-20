@@ -285,6 +285,16 @@ control is hidden or disabled, its coordinate stays open. Other controls in
 the window still supply their independently checked measurements.
 [Window read controls](../tests/test_grounded_finite_trace.py)
 
+Signed build `53fceea8e` read two sliders and repeated both measurements.
+After the test window changed the context of one slider while keeping its
+name, Aura withheld that value and delivered the other. All three replies
+replayed only in the owning conversation, with zero model generations and
+certification ready. [Signed control context](evidence/F25_SIGNED_WINDOW_CONTROL_CONTEXT_2026-12-20.json)
+
+An explicit measurement reports each missing axis. A reading can establish a
+state from the supplied definitions and still leave another requested axis
+open. [Partial reading tests](../tests/test_grounded_finite_trace.py)
+
 Signed build `cf213cc43` discovered a slider at 4.125 and used the
 returned request to measure 8.375 in the same window and units. A new
 instance with the same title was refused. All three outcomes replayed

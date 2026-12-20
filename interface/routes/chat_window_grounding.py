@@ -79,8 +79,8 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
                 result = WindowGrounding("inventory_unavailable", "The window could not supply a checked reading.")
 
     text = result.reason
+    labels = result.feature_labels or {}
     if result.measurement is not None:
-        labels = result.feature_labels or {}
         next_label = labels.get(result.next_axis, result.next_axis) if result.next_axis is not None else None
         # Anchor bounds use the declared integer coordinate system.
         scales = {} if document.get("anchors") else result.feature_scales or {}
@@ -96,12 +96,13 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
             text += " The reading leaves the state unresolved."
             if next_label is not None:
                 text += f" An exact reading of {json.dumps(next_label)} could narrow it down."
-        elif result.status == "measurement_partial":
-            text += f" I could not uniquely measure {json.dumps(next_label)}."
         elif result.status == "discovered_values_partial":
             text += f" {result.reason}"
-        elif result.status not in {"measurement_observed", "discovered_values"}:
+        elif result.status == "anchor_unresolved":
             text += " The reading falls outside the supplied state definitions."
+    if result.missing_axes:
+        missing = ", ".join(json.dumps(labels.get(axis, axis)) for axis in result.missing_axes)
+        text = f"{text} I could not uniquely measure {missing}.".strip()
     if (discovery := result.discovery) is not None:
         if discovery.controls:
             lines = [
@@ -121,6 +122,7 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
         "request_sha256": canonical_request_hash(document), "status": result.status,
         "capture": result.measurement.model_dump(mode="json") if result.measurement else None,
         "anchor": result.anchor, "candidates": result.candidates, "next_axis": result.next_axis,
+        **({"missing_axes": result.missing_axes} if result.missing_axes else {}),
         **({"feature_labels": result.feature_labels} if result.feature_labels else {}),
         **({"feature_scales": result.feature_scales} if result.feature_scales else {}),
         **({"repeat_request": result.repeat_request.model_dump(mode="json", by_alias=True, exclude_defaults=True)}
@@ -142,7 +144,7 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
     await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)
     record_response_path(status, model_generation=False)
     complete = (
-        result.anchor is not None
+        (result.anchor is not None and not result.missing_axes)
         or result.status in {"measurement_observed", "discovered_values"}
         or (discovery is not None and not (discovery.unresolved_controls or discovery.omitted_controls))
     )
