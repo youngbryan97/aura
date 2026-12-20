@@ -32,6 +32,7 @@ PLAYING = "core/agency/playing_pieces_by_kind.py"
 KNOWN = {
     (MIND, "_one"): "it passes on what a faculty said, and adds nothing",
     ("core/agency/bettering_herself.py", "_told_what_came_of_it"): "it reads back what was said, to tell how it came out",
+    ("core/making/which_kind.py", "_as_named"): "the request names the kind as what it asks to be made",
     (PLAYING, "_the_window"): "the window shows how the game ended",
     (PLAYING, "_the_offers"): "the game offers a move, so it has not ended",
 }

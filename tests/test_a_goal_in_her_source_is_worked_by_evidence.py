@@ -350,6 +350,9 @@ async def test_change_milestones_distinguish_observation_draft_and_landing(monke
     assert not repeat.advanced and repeat.put_down
 
     record.status = goals.MERGED
-    assert doers.stands("change", record.slug) == (objectives.DONE, "commit draft-revision")
+    assert doers.stands("change", record.slug) == (objectives.WAITS, ""), "nothing shows yet that it landed"
+    landed = "a" * 40
+    record.offer = {"commit": landed, "gates_commit": landed, "on_disk": True, "gates": {"test": {"passed": True}}}
+    assert doers.stands("change", record.slug) == (objectives.DONE, f"commit {landed}")
     record.offer["undone"] = True
     assert doers.stands("change", record.slug) == (objectives.WAITS, "")

@@ -83,6 +83,57 @@ def test_it_is_the_one_with_the_most_written_there_and_neither_of_two_with_as_mu
     assert _said("the shed could not be opened", **{"b.py": "def f(:"}) == ("Shed.opens", _line('"the shed could not be opened"'))
 
 
+def test_words_a_line_compares_with_are_not_said_by_it():
+    asks = textwrap.dedent('''
+        def reads(why):
+            if why == "the shed could not be opened" or why in ("no key was tried", "the door was shut again"):
+                return why.startswith("the shed could not be opened")
+            match why:
+                case "the shed could not be opened":
+                    return why.count("the shed could not be opened")
+    ''')
+    assert who_said("the shed could not be opened", {"b.py": asks}) is None
+    assert _said("the shed could not be opened", **{"b.py": asks}) == ("Shed.opens", _line('"the shed could not be opened"'))
+    assert _said("no key was tried", **{"b.py": asks}) == ("Shed.opens", _line("no key was tried"))
+
+
+def test_words_kept_under_a_name_are_said_where_the_name_is_used():
+    source = textwrap.dedent('''
+        LOCKED = "the gate was locked by "
+        TURNED = "the {what} turned {who} away at the door"
+        NEVER = "nobody ever says this one"
+
+        def by_name(who):
+            return LOCKED + who
+
+        def in_a_line(who):
+            return f"{who} said {LOCKED}the keeper"
+
+        def filled_in(who):
+            return TURNED.format(what="guard", who=who)
+
+        def there(who):
+            return "{} came back for the {}".format(who, "ladder")
+
+        def asks(why):
+            return why == LOCKED
+    ''')
+    def by(said):
+        found = who_said(said, {"gate.py": source})
+        return found.qualname if found is not None else None
+
+    assert by("the gate was locked by Ada") == "by_name"
+    assert by("Ada said the gate was locked by the keeper") == "in_a_line"
+    assert by("the guard turned Ada away at the door") == "filled_in"
+    assert by("Ada came back for the ladder") == "there"
+    assert by("the guard turned Ada in at the door") is None
+    assert by("nobody ever says this one") == ""  # it is kept, and no line uses it
+
+
+def test_a_text_that_only_looks_like_one_to_fill_in_is_read_as_nothing():
+    assert who_said("a set of } braces here", {"a.py": 'def f():\n    return "a set of } braces here".format()\n'}) is None
+
+
 def test_words_too_few_to_tell_a_line_by_are_not_taken_to_say_it():
     source = 'def f(x):\n    return f"{x} it broke"\n\n\ndef g(x):\n    return f"{x} it broke off"\n'
     assert who_said("here it broke", {"a.py": source}) is None

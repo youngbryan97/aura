@@ -10,13 +10,14 @@ import platform
 import re
 import secrets
 import time
-import uuid as uuidlib
 from collections.abc import Awaitable, Callable
 from itertools import combinations, product
 from pathlib import Path
+from typing import Any
 
 from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.errors import record_degradation
+from core.security import this_machine
 from core.security.zenith_secrets import get_secret, set_secret
 from core.runtime.state_ownership import state_root
 
@@ -191,25 +192,40 @@ def _load_or_create_local_hardware_seed(*, read_only: bool = False) -> bytes:
     return hashlib.sha256(seed).digest()
 
 
-def get_hardware_seed(*, read_only: bool = False):
-    """Derive a deterministic seed from native host signals without shelling out."""
+def _write_private(path: Path, text: str) -> None:
+    """Keep what only this user may read."""
+    atomic_write_text(path, text)
+    os.chmod(path, 0o600)
+
+
+def _seed_of(machine_id: str, node: str, address: int) -> bytes:
+    """The seed made of a machine's signals, b"" where it gives none."""
     signals = []
-    machine_id = _read_machine_id()
     if machine_id:
         signals.append(f"machine_id:{machine_id}")
-    node = platform.node()
     if node:
         signals.append(f"node:{node}")
     uname = platform.uname()
     if uname.system or uname.machine:
         signals.append(f"platform:{uname.system}:{uname.machine}:{uname.processor}")
-    mac_int = uuidlib.getnode()
-    if mac_int:
-        signals.append(f"uuid_getnode:{mac_int:012x}")
+    if address:
+        signals.append(f"uuid_getnode:{address:012x}")
+    return hashlib.sha256("|".join(signals).encode()).digest() if signals else b""
 
-    if signals:
-        return hashlib.sha256("|".join(signals).encode()).digest()
-    return _load_or_create_local_hardware_seed(read_only=read_only)
+
+def hardware_seeds() -> tuple[bytes, ...]:
+    """Every seed this machine's signals give now, the one made of those read first leading. They differ in which of its
+    names and addresses the system lists first, so one sealed before a restart may be any of them."""
+    machine_id = _read_machine_id()
+    made = (_seed_of(machine_id, node, address)
+            for node in this_machine.names() or ("",) for address in this_machine.addresses() or (0,))
+    return tuple(dict.fromkeys(seed for seed in made if seed))
+
+
+def get_hardware_seed(*, read_only: bool = False):
+    """The seed of this machine's signals as they are read now, without shelling out."""
+    seeds = hardware_seeds()
+    return seeds[0] if seeds else _load_or_create_local_hardware_seed(read_only=read_only)
 
 
 def _keychain_secret_name(service: str) -> str:
@@ -255,6 +271,8 @@ class HorcruxManager:
             os.makedirs(self.aura_dir, exist_ok=True)
         self.hardware_base = get_hardware_seed(read_only=True) if read_only else get_hardware_seed()
         self.derived_key = None
+        #: Whether something sealed shows that ``hardware_base`` is the seed this store was made with.
+        self._base_is_shown = False
         self._shard_cache_path = os.path.join(self.aura_dir, "shard_cache.enc")
         self._secret_getter = secret_getter or get_secret
         self._secret_setter = secret_setter or set_secret
@@ -288,6 +306,92 @@ class HorcruxManager:
 
     async def _load_keychain(self, service="AuraHorcrux"):
         return await asyncio.to_thread(self._load_keychain_sync, service)
+
+    # --- Which seed this store was made with ---
+    @property
+    def _kept_seed_path(self) -> Path:
+        return Path(self.aura_dir) / "device_seed.enc"
+
+    @staticmethod
+    def _sealed_by_device() -> Any:
+        """What seals the seed to this machine's own id, or None where it gives no id."""
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        device = this_machine.device_id()
+        return AESGCM(hashlib.sha256(b"aura-horcrux-device-seed-v1\x00" + device).digest()) if device else None
+
+    def _kept_seed(self) -> bytes:
+        """The seed this store was made with, as it was kept when the store was last opened; b"" where it was not, or
+        another machine kept it."""
+        try:
+            kept = json.loads(self._kept_seed_path.read_text(encoding="utf-8"))
+            seal = self._sealed_by_device()
+            if seal is None:
+                return b""
+            seed = seal.decrypt(base64.b64decode(kept["nonce"]), base64.b64decode(kept["ciphertext"]), b"horcrux-device-seed")
+            return seed if len(seed) == 32 else b""
+        except FileNotFoundError:
+            return b""
+        except _HORCRUX_RECOVERABLE_ERRORS as exc:
+            record_degradation("horcrux", exc, severity="warning", action="looked for the seed among this machine's signals")
+            return b""
+
+    def _keep_seed(self) -> None:
+        """Keep the seed this store was opened with, sealed to this machine, for when its names and addresses change."""
+        if self._kept_seed_path.exists() and self._kept_seed() == self.hardware_base:
+            return
+        try:
+            seal = self._sealed_by_device()
+            if seal is None:
+                return
+            nonce = secrets.token_bytes(12)
+            sealed = seal.encrypt(nonce, self.hardware_base, b"horcrux-device-seed")
+            _write_private(self._kept_seed_path, json.dumps({
+                "version": 1, "nonce": base64.b64encode(nonce).decode(), "ciphertext": base64.b64encode(sealed).decode(),
+            }, sort_keys=True))
+        except _HORCRUX_RECOVERABLE_ERRORS as exc:
+            record_degradation("horcrux", exc, severity="warning", action="left the seed to be found among this machine's signals")
+
+    def _seeds(self) -> tuple[bytes, ...]:
+        """Each seed this store may have been made with: the one it has, the one kept, and the rest this machine gives."""
+        return tuple(dict.fromkeys(seed for seed in (self.hardware_base, self._kept_seed(), *hardware_seeds()) if seed))
+
+    def _find_seed(self) -> None:
+        """Take the seed that opens what is sealed here, where one does. The seal is authenticated, so one that does not
+        belong to it opens nothing."""
+        try:
+            cache = Path(self._shard_cache_path).read_bytes()
+            envelope = json.loads(cache.decode())
+        except (OSError, ValueError):  # none is kept, or it is of the kind made before it was authenticated
+            envelope = None
+        if isinstance(envelope, dict) and envelope.get("version") == 2:
+            for seed in self._seeds():
+                try:
+                    self._open_shard_cache(envelope, seed)
+                # not a failure: this is asking which one it is.
+                except _HORCRUX_RECOVERABLE_ERRORS:
+                    continue
+                self._take_seed(seed)
+                return
+        kept = self._kept_seed()
+        if kept:
+            self._take_seed(kept)
+
+    def other_keys(self) -> tuple[bytes, ...]:
+        """The keys this store has had if its machine's names and addresses were read in another order, for what was
+        sealed under one of them. () until the store is open."""
+        shares = dict(list(self._load_shard_cache().items())[:self.threshold]) if self.derived_key else {}
+        if len(shares) < self.threshold:
+            return ()
+        secret = reconstruct_secret(shares)
+        made = (hashlib.sha256(secret + seed).digest() for seed in self._seeds())
+        return tuple(dict.fromkeys(key for key in made if key != self.derived_key))
+
+    def _take_seed(self, seed: bytes) -> None:
+        if seed != self.hardware_base:
+            logger.info("This machine's names or addresses are read in another order than when this store was made; "
+                        "it opens with the seed it was made with.")
+        self.hardware_base, self._base_is_shown = seed, True
 
     # --- Shard Cache (Zenith Resilience) ---
     def _save_shard_cache(self, shards: dict[int, bytes]):
@@ -333,9 +437,13 @@ class HorcruxManager:
             return self._decode_legacy_shard_cache(cache_bytes)
         if not isinstance(envelope, dict) or envelope.get("version") != 2:
             return self._decode_legacy_shard_cache(cache_bytes)
+        return self._open_shard_cache(envelope, self.hardware_base)
+
+    @staticmethod
+    def _open_shard_cache(envelope: dict[str, Any], seed: bytes) -> bytes:
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-        key = hashlib.sha256(self.hardware_base + b"aura-horcrux-shard-cache-v2").digest()
+        key = hashlib.sha256(seed + b"aura-horcrux-shard-cache-v2").digest()
         nonce = base64.b64decode(str(envelope["nonce"]))
         ciphertext = base64.b64decode(str(envelope["ciphertext"]))
         return AESGCM(key).decrypt(nonce, ciphertext, b"horcrux-shard-cache")
@@ -382,9 +490,7 @@ class HorcruxManager:
 
     def _save_file_sync(self, x, shard):
         b64 = base64.b64encode(self._pack(x, shard)).decode()
-        path = Path(self.aura_dir) / ".core_seed"
-        atomic_write_text(path, b64)
-        os.chmod(path, 0o600)
+        _write_private(Path(self.aura_dir) / ".core_seed", b64)
 
     async def _load_file(self):
         return await asyncio.to_thread(self._load_file_sync)
@@ -438,6 +544,7 @@ class HorcruxManager:
         verify_only = verify_only or self._read_only
         if verify_only and (allow_provision or admit_key is None):
             raise ValueError("snapshot verification needs an existing payload admission check")
+        await asyncio.to_thread(self._find_seed)
         tasks = [
             self._load_keychain(),
             self._load_zshrc(),
@@ -496,6 +603,7 @@ class HorcruxManager:
             # Background healing and cache update
             await self.heal(basis, primary_shards)
             self._save_shard_cache({index: _share_at(basis, index) for index in shards.keys() | basis.keys()})
+            await asyncio.to_thread(self._keep_seed)
             return True
 
         if verify_only:
@@ -532,20 +640,31 @@ class HorcruxManager:
             return None
         if await admit_key(candidate):
             return first, candidate
+        # Nothing sealed here showed which seed it was, so the payload is asked of each.
+        checked = {candidate}
+        seeds = (self.hardware_base,) if self._base_is_shown else await asyncio.to_thread(self._seeds)
+        for seed in seeds[1:]:
+            candidate = hashlib.sha256(reconstruct_secret(first) + seed).digest()
+            checked.add(candidate)
+            if await admit_key(candidate):
+                self._take_seed(seed)
+                return first, candidate
 
         # Only an authenticated retained artifact can resolve conflicting
         # shares. A primary and its cached value are alternatives at one
         # coordinate, never independent votes toward the threshold.
-        checked = {candidate}
         alternates = self._load_shard_cache() if cached is None else cached
         alternates = {index: shard for index, shard in alternates.items() if 1 <= index <= self.num_shares and shard}
         for basis in _recovery_bases(shares, alternates, self.threshold):
-            candidate = hashlib.sha256(reconstruct_secret(basis) + self.hardware_base).digest()
-            if candidate in checked:
-                continue
-            checked.add(candidate)
-            if await admit_key(candidate):
-                return basis, candidate
+            secret = reconstruct_secret(basis)
+            for seed in seeds:
+                candidate = hashlib.sha256(secret + seed).digest()
+                if candidate in checked:
+                    continue
+                checked.add(candidate)
+                if await admit_key(candidate):
+                    self._take_seed(seed)
+                    return basis, candidate
         return None
 
     async def shatter_new(self, hint_answer=None):
@@ -561,7 +680,8 @@ class HorcruxManager:
             self._save_file(3, shares[3])
         )
         self._save_shard_cache({1: shares[1], 2: shares[2], 3: shares[3]})
-        
+        await asyncio.to_thread(self._keep_seed)
+
         # Sync parts remain sync.
         self._save_hint_sync(shares[4], hint_answer)
         
@@ -585,9 +705,7 @@ class HorcruxManager:
         packed = self._pack(4, shard) # Fixed index
         mask = (h * (len(packed)//32 + 1))[:len(packed)]
         enc = bytearray(a ^ b for a, b in zip(packed, mask, strict=True))
-        path = Path(self.aura_dir) / ".hint_seed"
-        atomic_write_text(path, base64.b64encode(enc).decode())
-        os.chmod(path, 0o600)
+        _write_private(Path(self.aura_dir) / ".hint_seed", base64.b64encode(enc).decode())
 
     def _generate_mnemonic(self, x, shard):
         packed = self._pack(x, shard)

@@ -8494,6 +8494,9 @@ needs her 27B free (her app down, or her app's own influence trials).
     commit before each was heard, which may be later than the code she was running. Open: the 10, whose tests carry
     what the call was given and not what the function read beyond it; and a test that never returns, as her
     hypervisor's watch loop does, holds her repair cycle until its 40 minutes run out.
+  - 20 December 2026. Her locked memory vault (see F18) raised one fault 70 times between 17 and 20 December. Her own
+    cycle heard it and stalled on "its test did not raise what she raised": the cause was in the machine's list
+    of addresses, which the call it kept does not hold. It was found and mended by hand, so it counts for nothing here.
 - [ ] F16 She is her own senior engineer. Added 16 November, Bryan: "senior
   engineering level. literally as capable as you can possibly make it ... a
   time where i dont really have to physically maintain aura ... if she
@@ -10136,6 +10139,18 @@ needs her 27B free (her app down, or her app's own influence trials).
     by its "Yes, please", and a turn that asks to be told of a work and not to change it is not yet read apart from one
     that asks to change it; her reply at 11:58 said she read its code and did not, and described two example programs
     and a fault in its jump that it does not have.
+  - 20 December 2026. Her memory vault has not opened since the machine started again on 17 December at 20:33, so for
+    three days she has searched none of its 2,093 records and kept no new one in it. Its key is made with a network
+    address of the machine, the one the system lists first, and macOS lists them in another order after it starts again.
+    The address the key was made with was still there. The same thing happened on 8 October, 23 October and 8 November,
+    and each time the vault was set aside as damaged and an empty one begun. Now she tries each address and name the
+    machine has, and takes the one that opens something sealed; a key that opens nothing is refused as before. The seed
+    that opened it is then kept, sealed to the machine's own hardware id, so a new name or a new network card does not
+    lock it either (`core/security/this_machine.py`, `core/memory/horcrux.py`). What the three set aside held is read
+    back and added, and those files are left as they are (`core/memory/vaults_set_aside.py`). On a private copy of her
+    vault it opened in 0.1 seconds, and 2,093 records became 2,977. Eight older ones, of 8 June to 1 October, open with
+    nothing this machine has. Her emergency snapshots had the same fault and the same mend
+    (`tests/test_her_memory_opens_after_a_restart.py`). Left: seen live, and across the next restart of the machine.
 - [ ] F19 She acts without being prompted, and F20 she decides for herself and gets better at deciding and wanting.
     Added 24 November, Bryan. Measured 24 November, 11:15 to 18:05: 205 of about 220 choices she made by herself were one
     string, "Acting on curiosity: explore_knowledge", which nothing carried out. Her own time (`core/agency/her_own_time.py`)
@@ -10343,6 +10358,14 @@ needs her 27B free (her app down, or her app's own influence trials).
     1.6 days, and practising, 18 of 22 and about 1.7 days; the one that waits needs 8.6 days more. Which she takes is
     her whole mind's choice (`tests/test_she_sets_out_to_better_what_she_measured.py`). Left: seen live, an objective
     of hers worked across two days.
+
+  - 20 December 2026. Every objective she formed since 30 November ended because its change step stalled, and a change
+    step begins by finding the line of her code that said the reason. Her finder took a word her code compares with for
+    one it says, read a template with its gaps as one sentence, and lost words kept under a name in another part of the
+    file. It now reads these as they are written (`core/self_modification/where_her_code_says_it.py`,
+    `tests/test_the_line_of_her_code_that_said_something_is_found.py`). Of the 56 different reasons on her own record it
+    places 40, where it placed 37, and none it placed before was lost; counted by how often each was given, 131 of 168,
+    where it was 117. Left: a change step of hers that lands.
 
 - [ ] F23 One mind across everything she does. Added 29 November: Bryan passed on a review of her code by ChatGPT, in 42
     points, and asked for as much of it as holds up. It read 8e155e00b and says it did not look at everything. Its

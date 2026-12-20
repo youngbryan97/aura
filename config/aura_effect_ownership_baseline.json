@@ -1830,23 +1830,15 @@
       "category": "direct_atomic_file_write",
       "count": 1,
       "path": "core/memory/horcrux.py",
-      "scope": "<module>.HorcruxManager._save_file_sync"
-    },
-    {
-      "callee": "core.runtime.atomic_writer.atomic_write_text",
-      "canonical_owner": false,
-      "category": "direct_atomic_file_write",
-      "count": 1,
-      "path": "core/memory/horcrux.py",
-      "scope": "<module>.HorcruxManager._save_hint_sync"
-    },
-    {
-      "callee": "core.runtime.atomic_writer.atomic_write_text",
-      "canonical_owner": false,
-      "category": "direct_atomic_file_write",
-      "count": 1,
-      "path": "core/memory/horcrux.py",
       "scope": "<module>.HorcruxManager._save_shard_cache"
+    },
+    {
+      "callee": "core.runtime.atomic_writer.atomic_write_text",
+      "canonical_owner": false,
+      "category": "direct_atomic_file_write",
+      "count": 1,
+      "path": "core/memory/horcrux.py",
+      "scope": "<module>._write_private"
     },
     {
       "callee": "core.runtime.atomic_writer.atomic_write_text",
@@ -12246,22 +12238,6 @@
       "category": "raw_file_mutation",
       "count": 1,
       "path": "core/memory/horcrux.py",
-      "scope": "<module>.HorcruxManager._save_file_sync"
-    },
-    {
-      "callee": "os.chmod",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/memory/horcrux.py",
-      "scope": "<module>.HorcruxManager._save_hint_sync"
-    },
-    {
-      "callee": "os.chmod",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/memory/horcrux.py",
       "scope": "<module>.HorcruxManager._save_shard_cache"
     },
     {
@@ -12271,6 +12247,14 @@
       "count": 1,
       "path": "core/memory/horcrux.py",
       "scope": "<module>._load_or_create_local_hardware_seed"
+    },
+    {
+      "callee": "os.chmod",
+      "canonical_owner": false,
+      "category": "raw_file_mutation",
+      "count": 1,
+      "path": "core/memory/horcrux.py",
+      "scope": "<module>._write_private"
     },
     {
       "callee": "self.storage_dir.mkdir",
@@ -17554,6 +17538,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "9c8e8008fa52877b43bd90f34e466271aa8cec1e1d185099a65695374f00caf7",
+  "inventory_sha256": "1b31f7a04b95f5e2a25ec65ef2c66c83987f944e62cbb08d793340c404d06c3c",
   "schema_version": 1
 }

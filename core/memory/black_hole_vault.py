@@ -15,7 +15,7 @@ from types import MappingProxyType
 from typing import Any, Dict, List, Optional
 
 from core.governance_context import local_internal_governed_scope
-from core.memory import embedding_model
+from core.memory import embedding_model, vaults_set_aside
 from core.memory.black_hole import BlackHoleDecodeError, decode_payload, encode_payload
 from core.memory.horcrux import HorcruxManager
 from core.memory.retention_policy import MemoryRetentionPolicy, black_hole_retention_policy
@@ -91,6 +91,7 @@ class BlackHoleVault(_LetsMemoriesGo):
         self._collection = self  # Compatibility surface, not a Chroma collection.
         self._mutation_lock = checked_lock("black_hole_vault.mutation.mutation", reentrant=True)
         self._initialization_lock = checked_lock("black_hole_vault.initialization")
+        self._bringing_back: Future[int] | None = None
         self._initialization: Future[bool] | None = None
         self._next_passive_open = 0.0
         self._passive_reopen_interval = _VAULT_REOPEN_INTERVAL_S
@@ -163,7 +164,55 @@ class BlackHoleVault(_LetsMemoriesGo):
                     self._passive_reopen_interval = min(2 * interval, _VAULT_MAX_REOPEN_INTERVAL_S)
                 self._initialization = None
             flight.set_result(available)
+        if available:
+            self._begin_bringing_back()
         return available
+
+    def _begin_bringing_back(self) -> None:
+        """Have what earlier vaults of hers held read again, away from whoever waits for this one to open."""
+        if any(Path(self.data_dir).glob("event_horizon.json.quarantine-*")):
+            submit_blocking_io(self.bring_back_what_was_set_aside, label="black_hole_vault.set_aside")
+
+    def bring_back_what_was_set_aside(self) -> int:
+        """Add the records of vaults that were set aside and can be opened now; how many came back."""
+        with self._initialization_lock:
+            pending = self._bringing_back
+            if pending is None:
+                flight = self._bringing_back = Future()
+        if pending is not None:  # two at once would each add what the other had not added yet
+            return pending.result()
+        came_back = 0
+        try:
+            came_back = self._bring_back()
+        finally:
+            with self._initialization_lock:
+                self._bringing_back = None
+            flight.set_result(came_back)
+        return came_back
+
+    def _bring_back(self) -> int:
+        directory = Path(self.data_dir)
+        try:
+            keys = (*self.horcrux.other_keys(), base64.b64decode(self.key))
+            if not self.is_ready() or not vaults_set_aside.to_read(directory, keys):
+                return 0
+            back, made = vaults_set_aside.what_they_hold(directory, keys, self._snapshot())
+            if back:
+                with self._mutation_guard():
+                    self.memories[:0] = back
+                    self._ensure_memory_ids_locked()
+                    self._enforce_retention_cap()
+                    self._dirty = True
+                self._save_vault()
+            # Kept after they are saved: cut short between the two, they are read again and only what is missing is added.
+            self._persist_encoded_vault(json.dumps(made, indent=1), directory / vaults_set_aside.KEPT)
+        except _VAULT_LOAD_ERRORS as exc:
+            record_degradation("black_hole_vault.set_aside", exc, severity="warning",
+                               action="left the vaults set aside to be read when this one is next opened")
+            return 0
+        if back:
+            logger.info("%d memories came back from vaults set aside when they could not be read.", len(back))
+        return len(back)
 
     def _ensure_ready(self, *, join_in_flight: bool = True) -> bool:
         if self.is_ready():
@@ -284,14 +333,15 @@ class BlackHoleVault(_LetsMemoriesGo):
         with self._mutation_guard():
             return self.memories.copy()
 
-    def _persist_encoded_vault(self, encoded_payload: str) -> None:
+    def _persist_encoded_vault(self, encoded_payload: str, path: Path | None = None) -> None:
+        """Write the vault, or ``path``, which is kept beside it."""
         with local_internal_governed_scope(
             "black_hole_vault.save_vault",
             domain="memory_write",
             receipt_prefix="black-hole-vault-save",
         ):
             get_file_write_gateway().write_text(
-                self.memories_file,
+                path or self.memories_file,
                 encoded_payload,
                 source="black_hole_vault.save_vault",
             )

@@ -130,8 +130,10 @@ async def test_protected_storage_prevents_provisioning_or_healing_without_key_ad
     async def unexpected_write(*_args):
         pytest.fail("rejected storage recovery must leave key custody unchanged")
 
+    asked = []
+
     async def reject(key):
-        assert key == hashlib.sha256(b"m" * 32 + manager.hardware_base).digest()
+        asked.append(key)
         return False
 
     monkeypatch.setattr(manager, "_load_keychain", reader(1))
@@ -140,6 +142,8 @@ async def test_protected_storage_prevents_provisioning_or_healing_without_key_ad
     monkeypatch.setattr(manager, "heal", unexpected_write)
     monkeypatch.setattr(manager, "shatter_new", unexpected_write)
     assert not await manager.initialize(allow_provision=False, admit_key=reject)
+    assert asked[:1] == ([hashlib.sha256(b"m" * 32 + manager.hardware_base).digest()] if recoverable_shards else [])
+    assert len(asked) == len(set(asked))
     assert manager.derived_key is None
     assert not (tmp_path / "shard_cache.enc").exists()
 

@@ -67,6 +67,7 @@ from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.errors import record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.state_ownership import state_root
+from core.security import this_machine
 
 logger = logging.getLogger("Aura.EmergencyProtocol")
 try:
@@ -496,13 +497,13 @@ class EmergencyProtocol:
         vault_dir = state_root() / "vault" / identity_hash[:16]
         return vault_dir
 
-    def _derive_encryption_key(self) -> bytes:
+    def _derive_encryption_key(self, machine_id: str = "") -> bytes:
         """
         Derive encryption key from machine identity + Aura's identity.
         Deterministic: she can always recompute it to read her own snapshots.
         Never stored anywhere — recomputed on demand.
         """
-        machine_id = self._get_machine_id()
+        machine_id = machine_id or self._get_machine_id()
         identity_seed = "aura-sovereign-self"
         try:
             from core.identity.heartstone import HeartstoneDirective
@@ -573,16 +574,24 @@ class EmergencyProtocol:
             snapshot_path = snapshots[0]
 
         try:
-            encrypted = snapshot_path.read_bytes()
-            key = self._derive_encryption_key()
-            decrypted = self._decrypt(encrypted, key)
-            state = json.loads(decrypted.decode())
+            state = self._open_snapshot(snapshot_path.read_bytes())
             logger.info("EmergencyProtocol: recovered snapshot from %s", snapshot_path)
             return state
         except _EMERGENCY_RECOVERABLE_ERRORS as exc:
             record_degradation("emergency_protocol", exc)
             logger.error("EmergencyProtocol: recovery failed: %s", exc)
             return None
+
+    def _open_snapshot(self, encrypted: bytes) -> Any:
+        """What a snapshot holds, opened with the id this machine had when it was taken. It is made of whichever name and address the
+        system listed first then, which a restart changes."""
+        failed: Exception | None = None
+        for machine_id in self._machine_ids():
+            try:
+                return json.loads(self._decrypt(encrypted, self._derive_encryption_key(machine_id)).decode())
+            except _EMERGENCY_RECOVERABLE_ERRORS as exc:
+                failed = failed or exc
+        raise failed or ValueError("this machine gives no id to open a snapshot with")
 
     # ── Degraded Modes ─────────────────────────────────────────────────────
 
@@ -622,9 +631,15 @@ class EmergencyProtocol:
 
     # ── Utilities ──────────────────────────────────────────────────────────
 
+    def _machine_ids(self) -> tuple[str, ...]:
+        """Each id this machine's signals make now, the one read first leading."""
+        made = (hashlib.sha256((f"{node}:{address:012x}" if address else node).encode()).hexdigest()
+                for node in this_machine.names() or ("",) for address in (*this_machine.addresses(), 0))
+        return tuple(dict.fromkeys((self._get_machine_id(), *made)))
+
     @staticmethod
     def _get_machine_id() -> str:
-        """Get a stable machine identifier."""
+        """The machine identifier as its signals are read now."""
         for candidate in (Path("/etc/machine-id"), Path("/var/lib/dbus/machine-id")):
             try:
                 if candidate.exists():

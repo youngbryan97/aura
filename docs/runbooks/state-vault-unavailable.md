@@ -46,6 +46,17 @@ to the running signed revision.
 | `record_collection_invalid` | Authentication succeeded and the decoded record collection failed validation. |
 | `initialization_failed` | Recovery failed outside the recorded stages. Check the attributed runtime error. |
 
+The key is made from the stored shares and from a seed of this machine's names
+and network addresses. macOS can list its addresses in another order after a
+restart. Recovery tries the seed kept in `device_seed.enc`, then each seed the
+machine gives now, and takes one only when it opens something sealed. If the
+vault stays at `existing_payload_unverified` after that, the shares or the
+machine have changed.
+
+A vault that an earlier version set aside (`event_horizon.json.quarantine-*`)
+is read again when the current one opens. Its records are added, the file is
+left as it is, and `set_aside.json` states what was made of each.
+
 Preserve the existing encrypted file during diagnosis. Backups must include
 the affected store and be tested with matching authorized key material.
 An unavailable vault blocks proof certification even when conversation can
