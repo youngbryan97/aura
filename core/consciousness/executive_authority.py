@@ -408,20 +408,25 @@ class ExecutiveAuthority:
             await repo.commit(new_state, f"executive_authority:{source}")
         return decision
 
-    async def _without_what_has_ended(self, state: Any) -> list[Any]:
-        """Her pending initiatives, less each whose goal her store has ended since it was asked for (F24).
+    async def _without_what_has_ended(self, state: Any) -> Any:
+        """Her state, less each pending initiative whose goal her store has ended since it was asked for (F24).
 
         An initiative makes a goal when it is taken up, and it is over when that goal is. Nothing took it off her list:
         a kernel tick works on the kernel's own state and saves that one, where it was still pending. LIVE one asked for
         once, on 17 December 2026 at 02:38, was still listed on 18 December, and each time its goal was put down it made
         another. Asked for again after the goal ended, it is a new one and is kept. What a restart put back by its words
         (core/continuity.py) has no time of its own, so any ending of them counts.
+
+        Where one is dropped, what comes back is a new state, for the caller to save. Dropped only from the copies in
+        memory, it was back at the next tick: on the desktop her state is held by another process, and each reading
+        replaces the copy here with what that one has. LIVE 18 and 19 December 2026 one ended initiative was dropped
+        1,213 times in a day, every ten seconds.
         """
         pending = list(getattr(state.cognition, "pending_initiatives", []) or [])
         engine = ServiceContainer.get("goal_engine", default=None)
         timed = [(item, since) for item in pending if (since := _asked_for_at(item)) is not None]
         if not timed or engine is None or not hasattr(engine, "ended_and_open_nowhere"):
-            return pending
+            return state
 
         def over_now() -> list[tuple[dict[str, Any], str]]:
             found = []
@@ -432,12 +437,13 @@ class ExecutiveAuthority:
 
         over = await asyncio.to_thread(over_now)
         if not over:
-            return pending
+            return state
         for item, goal_id in over:
             logger.info("Not taken up again: goal %s has ended, and nothing of hers holds it open (%d characters).",
                         goal_id, len(str(item.get("goal") or "")))
-        self._take_off_her_list([item for item, _ in over], state)
-        return list(state.cognition.pending_initiatives)
+        less = state.derive("executive_authority_ended", origin="executive_authority")
+        self._take_off_her_list([item for item, _ in over], less)
+        return less
 
     def _take_off_her_list(self, items: list[dict[str, Any]], state: Any) -> None:
         """Take these off the list in ``state`` and in each state that is saved over it: the kernel's and her store's."""
@@ -472,8 +478,8 @@ class ExecutiveAuthority:
                 goal=str(state.cognition.current_objective or ""),
             )
 
-        pending = await self._without_what_has_ended(state)
-        if not pending:
+        state = await self._without_what_has_ended(state)
+        if not list(getattr(state.cognition, "pending_initiatives", []) or []):
             return state, None, self._record("rejected", "no_pending_initiatives", source=source)
 
         try:

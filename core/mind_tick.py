@@ -657,6 +657,10 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                         )
                         self._last_missing_state_log = now
                     continue
+                # What is read here is what the end of the tick is held against. It was held against the state as
+                # arbitration left it, so a tick that took something up, or dropped something, and did no more was never
+                # saved, and the next one read her list as it had been.
+                state_as_read = state
                 await self._run_loop_health_pause()
 
                 # ── BINDING ENGINE: Run coherence tick before phases ──
@@ -1179,7 +1183,7 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                     await self._immune_pulse_audit()
 
                 # 7. If state changed, commit it
-                if current_state and state and current_state.state_id != state.state_id:
+                if current_state and current_state.state_id != state_as_read.state_id:
                     from .state.state_repository import StateVersionConflictError
                     if not self._running or is_shutdown_requested():
                         logger.debug("MindTick: Skipping final commit during shutdown.")

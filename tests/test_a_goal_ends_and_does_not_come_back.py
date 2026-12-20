@@ -671,11 +671,11 @@ def test_an_initiative_a_restart_put_back_is_not_taken_up_where_its_goal_has_end
     monkeypatch.setattr("core.consciousness.executive_authority.ServiceContainer.get",
                         staticmethod(lambda name, default=None: engine if name == "goal_engine" else default))
 
-    kept = asyncio.run(ExecutiveAuthority(None)._without_what_has_ended(state))
+    left = asyncio.run(ExecutiveAuthority(None)._without_what_has_ended(state))
 
     # The one a restart put back for an ended goal is gone; the one still open, and the one formed now, are taken up.
-    assert kept == [restored[1], formed_now]
-    assert state.cognition.pending_initiatives == kept
+    assert left.cognition.pending_initiatives == [restored[1], formed_now]
+    assert left.state_id != state.state_id, "it is a new state, so whoever asked saves it"
 
 
 def test_an_initiative_is_over_when_the_goal_it_made_is_and_leaves_the_state_that_is_saved(her, monkeypatch) -> None:
@@ -707,12 +707,71 @@ def test_an_initiative_is_over_when_the_goal_it_made_is_and_leaves_the_state_tha
     authority = ExecutiveAuthority(None)
     monkeypatch.setattr(authority, "_get_state_repository", lambda: SimpleNamespace(_current=stored))
 
-    kept = asyncio.run(authority._without_what_has_ended(state))
+    left = asyncio.run(authority._without_what_has_ended(state))
 
     # What is open is gone on with, and what was asked for again after its goal ended is a new one.
-    assert kept == [still_open, again]
-    for holder in (state, kernel.state, stored):
+    assert left.cognition.pending_initiatives == [still_open, again]
+    for holder in (left, kernel.state, stored):
         assert [item["goal"] for item in holder.cognition.pending_initiatives] == ["Oil the hinges", "Label the jam jars"]
+
+
+def test_an_initiative_that_is_over_is_dropped_once_where_another_process_holds_her_state(her, monkeypatch) -> None:
+    """LIVE 18 and 19 December 2026: each reading of her state is a new copy of what her vault has, so what was dropped
+    from the last copy was back ten seconds later, 1,213 times. Her own idle loop runs here, for three ticks."""
+    import copy
+
+    from core.consciousness import executive_authority
+    from core.mind_tick import MindTick
+
+    engine = her.begins()
+    _made(engine, "Sweep the porch", status="abandoned", days_ago=1.0)
+    vault = AuraState()
+    vault.cognition.pending_initiatives = [{"goal": "Sweep the porch", "source": "executive_closure", "metadata": {},
+                                            "type": "executive_closure", "timestamp": time.time() - 2 * DAY}]
+    saved: list[str] = []
+
+    class HerVault:
+        _current = None
+
+        async def get_current(self) -> AuraState:
+            self._current = copy.deepcopy(vault)
+            return self._current
+
+        async def commit(self, state: AuraState, cause: str) -> AuraState:
+            nonlocal vault
+            saved.append(cause)
+            vault = copy.deepcopy(state)
+            return state
+
+    asked: list[list[str]] = []
+    ended = engine.ended_and_open_nowhere
+    monkeypatch.setattr(engine, "ended_and_open_nowhere", lambda words, **how: asked.append(words) or ended(words, **how))
+    services = {"goal_engine": engine}
+    monkeypatch.setattr("core.consciousness.executive_authority.ServiceContainer.get",
+                        staticmethod(lambda name, default=None: services.get(name, default)))
+    monkeypatch.setattr("core.runtime.background_policy.background_activity_reason", lambda *_, **__: "")
+    monkeypatch.setattr("infrastructure.watchdog.get_watchdog",
+                        lambda: SimpleNamespace(register_component=lambda *_, **__: None, heartbeat=lambda *_, **__: None))
+    repo = HerVault()
+    tick = MindTick(SimpleNamespace(state_repo=repo, status=SimpleNamespace(cycle_count=0)))
+    authority = executive_authority.ExecutiveAuthority(tick.orchestrator)
+    monkeypatch.setattr(authority, "_get_state_repository", lambda: repo)
+    monkeypatch.setattr(executive_authority, "get_executive_authority", lambda _orchestrator=None: authority)
+    ticks: list[float] = []
+
+    async def no_wait(delay: float = 0.0, *_: object) -> None:
+        if delay:
+            ticks.append(delay)
+            tick._running = len(ticks) < 3
+
+    monkeypatch.setattr("core.mind_tick.asyncio.sleep", no_wait)
+    tick._running = True
+
+    asyncio.run(asyncio.wait_for(tick._run_loop(), timeout=60.0))
+
+    assert vault.cognition.pending_initiatives == []
+    assert asked == [["Sweep the porch"]], "it was listed again on a later tick"
+    assert saved, "what the first tick dropped was never saved"
 
 
 def test_a_goal_whose_setter_no_longer_holds_it_is_brought_out_and_no_other(her) -> None:

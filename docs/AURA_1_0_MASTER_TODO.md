@@ -10656,6 +10656,14 @@ needs her 27B free (her app down, or her app's own influence trials).
     without what chooses for her own time, and are gone: the projection of her goals made the first her objective
     whenever hers was not a goal, every tenth idle tick put one among her initiatives, and each of 108 boots since 10
     December put five there. Left: a restart live, with none of it back.
+  - 20 December. Live over thirteen starts, from 17:57 on 18 December to 01:43 on 20 December: the 4,283 goals that had
+    ended are all still ended, the six she held are all still there, and no goal was made again. Her own time chose 81
+    acts on 19 December, 50 of them different, and put none down. One fault was left. The initiative that had ended was
+    dropped 1,213 times, every ten seconds, for her desktop holds her state in another process and each reading brought
+    the entry back. A tick was also saved only where something changed after arbitration, so one that took something up
+    or dropped it and did no more was lost. Now dropping it makes a new state, and the end of a tick is held against
+    what it read (`core/mind_tick.py`). Her idle loop, run in a test over a state held elsewhere, drops it once. Left: one
+    start with her list clean.
 - [ ] F25 Her whole mind answers an open question, and her model comes last. Added 30 November. Bryan: "anything lookup
   related would use internet first if available. wikipedia corpus 2nd"; "lets extend memory to mean mind"; "figure out
   what part should consult where"; and, of proposing an answer to an open question, "maybe involve the imagination side
