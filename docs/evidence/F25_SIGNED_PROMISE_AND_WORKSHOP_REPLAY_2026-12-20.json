@@ -138,5 +138,44 @@
       "missing_generation_receipts": 0,
       "not_reached": 0
     }
+  },
+  "installed_source_replay": {
+    "source_revision": "341fb9426f0bc046bb519aa45998aa4972db8c2b",
+    "scope": "Exact installed source in an isolated test process. No second app, model, or tool operation ran.",
+    "draft": "I'll execute `ls -l`. I'll calculate `53 * 296`. The longer listing includes file sizes.",
+    "terminal_reply": "The longer listing includes file sizes.",
+    "preview_published": false,
+    "trace": {
+      "stage": "chat.what_her_record_refutes",
+      "method": "measured_sentence_excision",
+      "deterministic": true,
+      "authorship_effect": "preserved",
+      "before_sha256": "53836999de12e3696c9e4c09550bd5553fb5de0151314cfff300cd31de002de4",
+      "after_sha256": "1eb491d78efa64cab1dc3928a1bdd92a09e71526aa48cb2f50310d20852217d4"
+    }
+  },
+  "signed_dependency_replay": {
+    "first_source_absent": {
+      "observed": [
+        "B",
+        "D"
+      ],
+      "dependent_withheld": true,
+      "seconds": 1.902,
+      "model_generation": false,
+      "durable": true
+    },
+    "first_source_present": {
+      "observed": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "dependent_withheld": false,
+      "seconds": 2.25,
+      "model_generation": false,
+      "durable": true
+    }
   }
 }
