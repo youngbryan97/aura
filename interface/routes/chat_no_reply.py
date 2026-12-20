@@ -556,6 +556,30 @@ async def what_a_turn_with_no_reply_returns(
         semantic_message, reason="the cognitive engine could not serve this turn", already="", budget_s=budget_s,
     )
     status_code = 503 if is_benchmark else 200
+    fallback_contract = None
+    fallback_generation: dict[str, str] = {}
+    rejected_fallback = {}
+    if said:
+        from .chat_foreground_lane import fallback_generation_metadata
+
+        fallback_generation = fallback_generation_metadata(said)
+        fallback_contract = await off_the_loop(
+            _fallback_delivery_contract,
+            {
+                **live_turn_contract(
+                    lane_status=lane, response_confidence="fallback", status=status, reply_source=reply_source,
+                ),
+                "model_generation_used": True,
+                "fallback_generation": fallback_generation,
+            },
+            original_message, said,
+        )
+        if fallback_contract.get("final_requested_output_contract_proven") is not True:
+            rejected_fallback = {
+                "model_generation_used": True,
+                "rejected_fallback_output_contract": fallback_contract["final_requested_output_contract_reasons"],
+            }
+            said = ""
     if not said:
         if not held:
             held = await off_the_loop(_remaining_evidence, semantic_message)
@@ -563,13 +587,13 @@ async def what_a_turn_with_no_reply_returns(
             why=why, held=held, status=status, user_message=original_message,
             pending_exchange_id=pending_exchange_id,
             status_code=status_code, reason=reason, path=receipt_path or reply_source,
-            conversation_lane=lane, live_turn_contract=live_turn_contract(
-                lane_status=lane, response_confidence="failed", status=status, reply_source=reply_source,
-            ),
+            conversation_lane=lane, live_turn_contract={
+                **live_turn_contract(
+                    lane_status=lane, response_confidence="failed", status=status, reply_source=reply_source,
+                ),
+                **rejected_fallback,
+            },
         )
-    from .chat_foreground_lane import fallback_generation_metadata
-
-    fallback_generation = fallback_generation_metadata(said)
     exchange_metadata = {"response_confidence": "fallback", "fallback_generation": fallback_generation}
     if pending_exchange_id:
         await _chat_preflight._complete_logged_exchange(
@@ -587,17 +611,7 @@ async def what_a_turn_with_no_reply_returns(
         {
             "response": said, "status": status, "reason": reason, "conversation_lane": lane,
             "response_confidence": "fallback",
-            "live_turn_contract": await asyncio.to_thread(
-                _fallback_delivery_contract,
-                {
-                    **live_turn_contract(
-                        lane_status=lane, response_confidence="fallback", status=status, reply_source=reply_source,
-                    ),
-                    "model_generation_used": True,
-                    "fallback_generation": fallback_generation,
-                },
-                original_message, said,
-            ),
+            "live_turn_contract": fallback_contract,
         },
         status_code=status_code,
     )

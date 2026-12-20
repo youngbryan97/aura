@@ -376,6 +376,36 @@ async def test_what_the_smaller_model_wrote_is_its_answer(monkeypatch):
     assert out["live_turn_contract"]["model_generation_used"] is True
 
 
+async def test_a_fallback_that_misses_the_requested_output_is_not_saved_as_a_reply(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from interface.routes import chat, chat_no_reply, chat_preflight
+
+    question = "In exactly two sentences, explain why listening to rain from indoors feels calming."
+    monkeypatch.setattr(chat_no_reply, "read_what_the_runtime_held", AsyncMock(return_value=""))
+    monkeypatch.setattr(chat_no_reply, "_remaining_evidence", lambda _text: "")
+    monkeypatch.setattr(chat, "_answer_from_fallback_ladder", AsyncMock(return_value="Rain sounds soothing."))
+    monkeypatch.setattr(chat, "_emit_chat_output_receipt", AsyncMock())
+    monkeypatch.setattr(chat_no_reply, "close_unanswered", AsyncMock())
+    log_exchange = AsyncMock()
+    monkeypatch.setattr(chat_preflight, "_log_exchange", log_exchange)
+
+    response = await chat_no_reply.what_a_turn_with_no_reply_returns(
+        semantic_message=question, original_message=question, session_id="s",
+        pending_exchange_id=None, status="desktop_cognitive_engine_unavailable", reason="engine",
+        lane={}, reply_source="engine", is_benchmark=False, budget_s=1.0,
+        live_turn_contract=lambda **kwargs: kwargs,
+    )
+
+    payload = json.loads(response.body)
+    assert not payload["response"] and payload["said_by"] == "runtime"
+    assert payload["live_turn_contract"]["model_generation_used"] is True
+    assert payload["live_turn_contract"]["rejected_fallback_output_contract"] == [
+        "missing_requested_sentence_count",
+    ]
+    log_exchange.assert_not_awaited()
+
+
 @pytest.mark.parametrize("recovered", [True, False])
 async def test_unanswered_tool_observations_leave_local_language_recovery_available(monkeypatch, recovered):
     from interface.routes import chat, chat_no_reply, chat_preflight
