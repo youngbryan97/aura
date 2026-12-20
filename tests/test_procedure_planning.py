@@ -310,10 +310,17 @@ def test_false_can_be_a_required_and_observed_boolean():
 
 def test_cycles_terminate_and_resource_exhaustion_is_distinct_from_no_plan():
     registry = ProcedureRegistry()
-    _register(registry, "a from b", (Precondition("b", "integer"),), (Effect("a", "integer"),))
-    _register(registry, "b from a", (Precondition("a", "integer"),), (Effect("b", "integer"),))
+    from_b = _register(registry, "a from b", (Precondition("b", "integer"),), (Effect("a", "integer"),))
+    from_a = _register(registry, "b from a", (Precondition("a", "integer"),), (Effect("b", "integer"),))
     goal = (Precondition("a", "integer"),)
-    assert _plan(registry, {}, goal).reason == "no_dependency_plan"
+    blocked = _plan(registry, {}, goal)
+    assert blocked.reason == "no_dependency_plan"
+    loop, = blocked.frontier
+    assert loop.reason == "circular_predecessor"
+    assert loop.procedure_ids == (from_a.procedure_id, from_b.procedure_id)
+    assert loop.obstructions[0].requirement == goal[0]
+    assert blocked.shared_provider_gaps() == ()
+    assert _plan(registry, {"b": 4}, goal).procedure_ids == (from_b.procedure_id,)
     assert _plan(registry, {}, goal, max_steps=1).reason == "depth_limit"
     assert _plan(registry, {}, goal, max_expansions=1).reason == "expansion_limit"
 

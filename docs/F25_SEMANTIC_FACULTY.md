@@ -320,6 +320,12 @@ pending learner-store refresh, an expired inventory, or a registration change
 during search leaves absence unknown. Known procedures can still yield a
 positive plan while coverage is incomplete.
 
+When a shortest-plan search returns to identical prerequisites and
+verification obligations, it retains the cycle and the inputs that would
+allow planning to leave it. The recorded contracts identify the circular
+providers. The regression also supplies an observed seed and finds an
+acyclic plan.
+
 Use existing memory and evidence to search for a candidate. Use G09 for
 procedures, the Universal Floor for supported proofs and counterexamples, and
 Making for isolated prototypes. Represent prerequisite acquisitions as a

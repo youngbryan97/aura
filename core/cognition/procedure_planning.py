@@ -139,6 +139,9 @@ class ProcedureObstruction:
     excluded_providers: tuple[str, ...] = ()
 
 
+type _FrontierReason = Literal["no_predecessor", "depth_limit", "expansion_limit", "circular_predecessor"]
+
+
 @dataclass(frozen=True, slots=True)
 class ProcedureFrontier:
     """A partial dependency path and the obligations still keeping it open."""
@@ -147,7 +150,7 @@ class ProcedureFrontier:
     execution_bindings: tuple[tuple, ...]
     obstructions: tuple[ProcedureObstruction, ...]
     value_obligations: tuple[tuple[str, Precondition], ...]
-    reason: Literal["no_predecessor", "depth_limit", "expansion_limit"]
+    reason: _FrontierReason
 
 
 def _without_provider(frontier: Sequence[ProcedureFrontier]) -> tuple[Precondition, ...]:
@@ -398,8 +401,9 @@ def _search_procedure_plans(
         return _minimum_producer_steps(groups)
 
     sequence = count()
-    frontier = [(0 if distinct_paths else lower_bound(initial), (), next(sequence), initial, (), ())]
     initial_key = (tuple(key for key, _ in initial), ())
+    ancestry = frozenset() if distinct_paths else frozenset({initial_key})
+    frontier = [(0 if distinct_paths else lower_bound(initial), (), next(sequence), initial, (), (), ancestry)]
     seen = {(initial_key, ()) if distinct_paths else initial_key: (0, ())}
     plans = []
     blocked: list[ProcedureFrontier] = []
@@ -413,7 +417,7 @@ def _search_procedure_plans(
 
     def keep_blocked(
         needed: tuple[tuple[str, Precondition], ...], path: tuple[str, ...],
-        observations: tuple[tuple[str, Precondition], ...], reason: Literal["no_predecessor", "depth_limit", "expansion_limit"],
+        observations: tuple[tuple[str, Precondition], ...], reason: _FrontierReason,
     ) -> None:
         nonlocal truncated, excluded_indexed, common_gaps, stale_evidence
         bindings = tuple(registry.plan_binding(identity) for identity in path)
@@ -478,7 +482,7 @@ def _search_procedure_plans(
         return (key, path) if distinct_paths else key
 
     while frontier:
-        _, ranks, _order, needed, suffix, obligations = heappop(frontier)
+        _, ranks, _order, needed, suffix, obligations, ancestry = heappop(frontier)
         if seen[search_key(needed, obligations, suffix)] != (len(suffix), ranks):
             continue
         if len(suffix) >= max_steps:
@@ -517,6 +521,11 @@ def _search_procedure_plans(
                     return result(False, "plan_limit")
                 continue
             key = search_key(canonical, pending_observations, path)
+            if key in ancestry:
+                # The shortest-plan search already prunes this repetition.
+                # Keep the required seed and the contracts of the closed loop.
+                keep_blocked(canonical, path, pending_observations, "circular_predecessor")
+                continue
             order = len(path), (*ranks, index)
             prior = seen.get(key)
             if prior is not None and prior <= order:
@@ -526,7 +535,9 @@ def _search_procedure_plans(
             # ordinary shortest-plan query can skip permutations that are
             # provably unable to lead to a shorter plan.
             expected = len(path) + (0 if distinct_paths else lower_bound(canonical))
-            heappush(frontier, (expected, order[1], next(sequence), canonical, path, pending_observations))
+            next_ancestry = ancestry if distinct_paths else ancestry | {key}
+            heappush(frontier, (expected, order[1], next(sequence), canonical, path,
+                                pending_observations, next_ancestry))
         if not has_predecessor:
             keep_blocked(needed, suffix, obligations, "no_predecessor")
     return result(not depth_limited, "depth_limit" if depth_limited else "frontier_exhausted" if plans else "no_dependency_plan")
