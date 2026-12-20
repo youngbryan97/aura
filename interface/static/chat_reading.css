@@ -21,7 +21,7 @@
 :is(.msg-content, .message-reading) li::marker { color: var(--text-dim, var(--subtle)); }
 :is(.msg-content, .message-reading) :is(h1, h2, h3, h4, h5, h6, ul, ol):first-child { margin-block-start: 0; }
 :is(.msg-content, .message-reading) :is(ul, ol):last-child { margin-block-end: 0; }
-:is(.msg-content, .message-reading) :is(h1, h2, h3, h4, h5, h6) :is(strong, b, em, i) {
+:is(.msg.aura .msg-content, .message-reading) :is(strong, b, em, i) {
     color: inherit;
     opacity: 1;
 }

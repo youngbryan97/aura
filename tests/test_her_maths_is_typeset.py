@@ -124,7 +124,15 @@ async def test_a_wide_equation_can_be_read_on_a_narrow_screen(engine: str) -> No
                 const reading = globalThis.AuraChatReading;
                 document.addEventListener('keydown', reading.scrollRegion);
                 document.querySelector('.msg-content').innerHTML = reading.render(text);
-            }""", value)
+            }""", "A **checked** identity follows with *one assumption*.\n\n" + value)
+            assert await page.locator(".msg-content").evaluate("""p => {
+                const bold = getComputedStyle(p.querySelector('strong'));
+                const italic = getComputedStyle(p.querySelector('em'));
+                const body = getComputedStyle(p);
+                return bold.color === body.color && italic.color === body.color
+                    && Number(bold.fontWeight) > Number(body.fontWeight)
+                    && italic.fontStyle === 'italic' && italic.opacity === '1';
+            }""")
             equation = page.get_by_role("region", name="Equation")
             assert await equation.evaluate("node => node.scrollWidth > node.clientWidth")
             assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
