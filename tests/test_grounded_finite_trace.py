@@ -751,6 +751,25 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
     assert '"Output / Level (slider)" = 63/2' in reply["response"]
     assert reply["live_turn_contract"]["model_generation_used"] is False
     assert reply["live_turn_contract"]["semantic_completion_satisfied"] is True
+    observed = reply["data"]["window_observation"]
+    assert observed["capture"]["surface"] == observed["repeat_request"]["expected_surface"]
+    replay = instrument.WindowGroundingRequest.model_validate_json(json.dumps(observed["repeat_request"]))
+    inventory = ElementInventory((
+        element("a", "Level", under=("Input",), value="13.125"),
+        element("k", "New control", value="9"),
+    ), app="Audio workbench", window="Mixer")
+    repeated = instrument.read_window_grounding(replay)
+    input_axis = next(axis for axis, label in observed["feature_labels"].items() if label == "Input / Level (slider)")
+    assert repeated.status == "measurement_partial"
+    assert repeated.measurement.epoch == observed["capture"]["epoch"]
+    assert repeated.measurement.measurements == {input_axis: [105, 105]}
+    assert repeated.feature_labels[input_axis] == "Input / Level (slider)"
+    reading = instrument.read_foreground_inventory
+    with monkeypatch.context() as replacement:
+        replacement.setattr(instrument, "read_foreground_inventory", lambda *args, **kwargs:
+                            replace(reading(*args, **kwargs), window_identity=(42, 25, 999.0)))
+        rejected = instrument.read_window_grounding(replay)
+    assert rejected.status == "window_changed" and rejected.measurement is None
 
     pinned_request = {**request, "discover_values": True, "value_scale": 1000}
     pinned = instrument.WindowGroundingRequest.model_validate(pinned_request)

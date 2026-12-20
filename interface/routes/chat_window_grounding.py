@@ -81,6 +81,7 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
     text = result.reason
     if result.measurement is not None:
         labels = result.feature_labels or {}
+        next_label = labels.get(result.next_axis, result.next_axis) if result.next_axis is not None else None
         # Anchor bounds use the declared integer coordinate system.
         scales = {} if document.get("anchors") else result.feature_scales or {}
         values = ", ".join(
@@ -93,10 +94,10 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
             text += f" The reading matches {json.dumps(result.anchor)} under the supplied state definitions."
         elif result.candidates:
             text += " The reading leaves the state unresolved."
-            if result.next_axis is not None:
-                text += f" An exact reading of {json.dumps(result.next_axis)} could narrow it down."
+            if next_label is not None:
+                text += f" An exact reading of {json.dumps(next_label)} could narrow it down."
         elif result.status == "measurement_partial":
-            text += f" I could not uniquely measure {json.dumps(result.next_axis)}."
+            text += f" I could not uniquely measure {json.dumps(next_label)}."
         elif result.status == "discovered_values_partial":
             text += f" {result.reason}"
         elif result.status not in {"measurement_observed", "discovered_values"}:
@@ -116,17 +117,20 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
             text += f"\n\nI could not verify visibility or a unique selector for {discovery.unresolved_controls} controls."
         if discovery.omitted_controls:
             text += f"\n\n{discovery.omitted_controls} more controls were outside this report's limit."
-    turn.record_receipt("window_grounding", {
+    observation = {
         "request_sha256": canonical_request_hash(document), "status": result.status,
         "capture": result.measurement.model_dump(mode="json") if result.measurement else None,
         "anchor": result.anchor, "candidates": result.candidates, "next_axis": result.next_axis,
         **({"feature_labels": result.feature_labels} if result.feature_labels else {}),
         **({"feature_scales": result.feature_scales} if result.feature_scales else {}),
+        **({"repeat_request": result.repeat_request.model_dump(mode="json", by_alias=True, exclude_defaults=True)}
+           if result.repeat_request is not None else {}),
         **({"discovery": {
             "capture_sha256": discovery.capture_sha256, "controls": len(discovery.controls),
             "unresolved_controls": discovery.unresolved_controls, "omitted_controls": discovery.omitted_controls,
         }} if discovery is not None else {}),
-    }, once=True)
+    }
+    turn.record_receipt("window_grounding", observation, once=True)
     if discovery is not None:
         status = "window_controls_observed"
     elif result.status in {"measurement_observed", "discovered_values", "discovered_values_partial"}:
@@ -142,4 +146,6 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
         or result.status in {"measurement_observed", "discovered_values"}
         or (discovery is not None and not (discovery.unresolved_controls or discovery.omitted_controls))
     )
-    return observed_capability_response(said, text, status=status, complete=complete)
+    return observed_capability_response(
+        said, text, status=status, complete=complete, data={"window_observation": observation},
+    )

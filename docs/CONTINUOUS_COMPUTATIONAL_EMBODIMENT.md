@@ -275,6 +275,12 @@ height also survives a common scale change. Missing, hidden and ambiguous
 references leave the affected coordinate open. The request supplies the
 selectors and state definitions.
 
+An automatic numeric reading now returns a typed repeat request with the
+discovered selectors, scales, and source window. A later read can reuse that
+layout even when a control disappears or a new one appears. Missing values
+stay open, and a different window or process cannot supply the repeat.
+[Window read controls](../tests/test_grounded_finite_trace.py)
+
 The [intention controls](../tests/test_agency_comparator_wiring.py) keep
 predictions from parallel intentions and the executive distinct, even
 when their goals have identical text. Prediction scoring uses measured

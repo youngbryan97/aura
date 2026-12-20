@@ -60,7 +60,7 @@ def record_observed_response(said: str, text: str, *, status: str, complete: boo
 
 def observed_capability_response(
     said: str, text: str, *, status: str, complete: bool, terminal_view: dict[str, Any] | None = None,
-    approval: dict[str, Any] | None = None,
+    approval: dict[str, Any] | None = None, data: dict[str, Any] | None = None,
 ) -> JSONResponse:
     """Keep the exact reply composed by a governed capability reader."""
     record_observed_response(said, text, status=status, complete=complete)
@@ -68,6 +68,7 @@ def observed_capability_response(
         "response": text, "status": status, "response_confidence": "observed",
         **({"terminal_view": terminal_view} if terminal_view is not None else {}),
         **({"approval": approval} if approval is not None else {}),
+        **({"data": data} if data is not None else {}),
         "live_turn_contract": {
             "response_authority_kind": "verified_action_receipt_serialization",
             "response_authority_proven": True,
