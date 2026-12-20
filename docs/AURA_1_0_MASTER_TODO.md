@@ -10149,15 +10149,14 @@ needs her 27B free (her app down, or her app's own influence trials).
     address of the machine, the one the system lists first, and macOS lists them in another order after it starts again.
     The address the key was made with was still there. The same thing happened on 8 October, 23 October and 8 November,
     and each time the vault was set aside as damaged and an empty one begun. Now she tries each address and name the
-    machine has, and takes the one that opens something sealed; a key that opens nothing is refused as before. The seed
-    that opened it is then kept, sealed to the machine's own hardware id, so a new name or a new network card does not
-    lock it either (`core/security/this_machine.py`, `core/memory/horcrux.py`). What the three set aside held is read
-    back and added, and those files are left as they are (`core/memory/vaults_set_aside.py`). On a private copy of her
-    vault it opened in 0.1 seconds, and 2,093 records became 2,977. Eight older ones, of 8 June to 1 October, open with
-    nothing this machine has. Her emergency snapshots had the same fault and the same mend
-    (`tests/test_her_memory_opens_after_a_restart.py`). Signed build `dc6afe535` opened the current vault and
-    restored certification readiness. The archive merge remains a separate operation. The device seed is kept in
-    Keychain. A live machine reboot remains open. [Signed vault authentication](evidence/F18_SIGNED_VAULT_AUTHENTICATION_2026-12-20.json)
+    machine has, and takes the one that opens something sealed; a key that opens nothing is refused as before
+    (`core/security/this_machine.py`, `core/memory/horcrux.py`). The seed that opened it is kept in the macOS Keychain, so
+    a new name or a new network card does not lock it either. Her emergency snapshots had the same fault and the same
+    mend (`tests/test_her_memory_opens_after_a_restart.py`). Live at 03:25 that day: the vault opened, and she wrote to it
+    within the minute. The three set aside hold 884 records she has nowhere else, of 1 October to 8 November. They open
+    now and opening the current vault does not add them; `BlackHoleVault.bring_back_what_was_set_aside` does, and on a
+    private copy 2,093 records became 2,977. Eight older ones, of 8 June to 1 October, open with nothing this machine
+    has. Left: those 884, and the next restart of the machine.
 - [ ] F19 She acts without being prompted, and F20 she decides for herself and gets better at deciding and wanting.
     Added 24 November, Bryan. Measured 24 November, 11:15 to 18:05: 205 of about 220 choices she made by herself were one
     string, "Acting on curiosity: explore_knowledge", which nothing carried out. Her own time (`core/agency/her_own_time.py`)
