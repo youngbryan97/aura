@@ -498,11 +498,14 @@ async def test_work_search_time_budget_includes_reading_what_was_requested(monke
         finally:
             reader_finished.set()
 
-    monkeypatch.setattr(finding, "WITHIN_S", 0.05)
     monkeypatch.setattr(finding, "_local_reference_work", lambda *_args: None)
     monkeypatch.setattr(finding, "wanted_by", stalled_reader)
+    wanted = _request("Find reference entries on estuaries.")
+    # Looked over once before the clock is set: loading its modules for the first time took longer than the budget.
+    assert await finding._registered_source_work(wanted) is None
+    monkeypatch.setattr(finding, "WITHIN_S", 0.05)
 
-    result = await asyncio.wait_for(find(_request("Find reference entries on estuaries."), lambda _words: None), 2)
+    result = await asyncio.wait_for(find(wanted, lambda _words: None), 2)
     assert reader_finished.is_set()
     assert [part.stands for part in result.parts] == ["unmet"]
     assert "time budget" in result.made["told"] and result.made["links"] == []
