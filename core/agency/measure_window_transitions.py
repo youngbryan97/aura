@@ -8,7 +8,7 @@ from collections import Counter
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from fractions import Fraction
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.dataclasses import dataclass as validated_dataclass
@@ -127,6 +127,7 @@ class WindowGrounding:
     anchor: str | None = None
     candidates: tuple[str, ...] = ()
     next_axis: str | None = None
+    next_measurement: dict[str, Any] | None = None
     missing_axes: tuple[str, ...] = ()
     discovery: WindowControls | None = None
     feature_labels: dict[str, str] | None = None
@@ -347,7 +348,8 @@ def read_window_grounding(request: WindowGroundingRequest) -> WindowGrounding:
     axes, next_measurement = distinguish_anchors(request.anchors, measurement.measurements, candidates)
     return WindowGrounding("anchor_unresolved", measurement=measurement, candidates=tuple(candidates),
                            next_axis=next_measurement["axis"] if next_measurement else next(iter(axes), None),
-                           missing_axes=missing, feature_scales=scales, feature_labels=labels)
+                           next_measurement=next_measurement, missing_axes=missing,
+                           feature_scales=scales, feature_labels=labels)
 
 
 def _read_discovered_features(

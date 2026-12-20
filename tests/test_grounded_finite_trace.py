@@ -359,6 +359,34 @@ async def test_overlapping_anchors_can_still_yield_a_useful_observation():
         assert checked["status"] == status
 
 
+def test_joint_reading_can_distinguish_states_that_either_axis_alone_leaves_ambiguous():
+    from core.cognition.grounded_finite_trace import distinguish_anchors, match_measured_anchors
+
+    anchors = {
+        f"state-{x}-{y}": {"x": [x, x], "y": [y, y]}
+        for x in (-5, 5) for y in (-7, 7)
+    }
+    ranges = {"x": [-5, 5], "y": [-7, 7]}
+    chosen, candidates = match_measured_anchors(anchors, ranges)
+    assert chosen is None and len(candidates) == 4
+    axes, recommendation = distinguish_anchors(anchors, ranges, candidates)
+    assert axes == ["x", "y"]
+    assert recommendation["max_compatible_anchors"] == 2
+    assert recommendation["joint_measurement"] == {
+        "axes": ["x", "y"], "max_compatible_anchors": 1, "min_compatible_anchors": 1,
+        "requires_same_capture": True,
+    }
+    assert match_measured_anchors(anchors, {"x": [-5, -5]}) == (None, ["state--5--7", "state--5-7"])
+    assert match_measured_anchors(anchors, {"x": [-5, -5], "y": [-7, -7]}) == ("state--5--7", ["state--5--7"])
+
+    # A state without an axis does not disappear merely because it could not
+    # be measured there. This state could match along with every corner.
+    anchors["unrestricted"] = {"constant": [3, 3]}
+    _, candidates = match_measured_anchors(anchors, ranges)
+    _, recommendation = distinguish_anchors(anchors, ranges, candidates)
+    assert recommendation["joint_measurement"]["max_compatible_anchors"] == 2
+
+
 def test_scoped_pixel_trials_feed_the_transition_model_from_measured_pixels(monkeypatch):
     def frame(sequence, at, level):
         pixels = bytes([level]) * (24 * 24 * 3)
@@ -937,6 +965,20 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
     assert changed.measurement.epoch == observed["capture"]["epoch"]
     assert changed.measurement.measurements[axes["Input / Level (slider) x"]] == [-185, -184]
     assert changed.measurement.measurements[axes["Output / Level (slider) y"]] == [11, 11]
+
+    marker = replace(element("crossing", "Crossing"), x=-0.5, y=0.5)
+    inventory = ElementInventory((marker,), app="Audio workbench", window="Mixer")
+    anchor_request = {
+        **request,
+        "features": {axis: {"role": "slider", "name": "Crossing", "property": axis} for axis in ("x", "y")},
+        "anchors": {f"zone-{x}-{y}": {"x": [x, x], "y": [y, y]}
+                    for x in (-1, 0) for y in (0, 1)},
+    }
+    body = chat.ChatRequest(message=json.dumps(anchor_request), session_id="chat-window-joint-reading")
+    reply = json.loads((await chat.api_chat(body, http, None, None)).body)
+    assert reply["status"] == "window_grounding_open"
+    assert 'Exact readings of "x" and "y" from one capture' in reply["response"]
+    assert reply["data"]["window_observation"]["next_measurement"]["joint_measurement"]["max_compatible_anchors"] == 1
 
     inventory = ElementInventory((
         element("p", "Precision", value="4.1234"),

@@ -102,7 +102,11 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
             text += f" The reading matches {json.dumps(result.anchor)} under the supplied state definitions."
         elif result.candidates:
             text += " The reading leaves the state unresolved."
-            if next_label is not None:
+            joint = (result.next_measurement or {}).get("joint_measurement")
+            if joint:
+                pair = " and ".join(json.dumps(labels.get(axis, axis)) for axis in joint["axes"])
+                text += f" Exact readings of {pair} from one capture could narrow it down."
+            elif next_label is not None:
                 text += f" An exact reading of {json.dumps(next_label)} could narrow it down."
         elif result.status == "discovered_values_partial":
             text += f" {result.reason}"
@@ -130,6 +134,7 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
         "request_sha256": canonical_request_hash(document), "status": result.status,
         "capture": result.measurement.model_dump(mode="json") if result.measurement else None,
         "anchor": result.anchor, "candidates": result.candidates, "next_axis": result.next_axis,
+        **({"next_measurement": result.next_measurement} if result.next_measurement else {}),
         **({"missing_axes": result.missing_axes} if result.missing_axes else {}),
         **({"feature_labels": result.feature_labels} if result.feature_labels else {}),
         **({"feature_scales": result.feature_scales} if result.feature_scales else {}),

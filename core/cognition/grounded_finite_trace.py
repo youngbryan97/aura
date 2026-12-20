@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping
+from itertools import combinations
 from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -92,49 +93,70 @@ def match_measured_anchors(
 def distinguish_anchors(
     anchors: Mapping[str, Mapping[str, list[int]]], measurements: Mapping[str, list[int]], candidates: list[str],
 ) -> tuple[list[str], dict[str, Any] | None]:
-    """Find the exact reading with the lowest remaining worst-case ambiguity."""
-    envelopes: dict[str, list[list[int]]] = defaultdict(list)
-    for name in candidates:
-        for axis, interval in anchors[name].items():
-            envelopes[axis].append(interval)
-    separating = []
-    choices = []
-    for axis, intervals in sorted(envelopes.items()):
-        possible = measurements.get(axis)
-        if len(candidates) == 1:
-            lo, hi = intervals[0]
-            if possible is None or possible[0] < lo or hi < possible[1]:
-                separating.append(axis)
-            continue
-        # Sweep inclusive intervals within the current reading. An anchor
-        # without this axis remains compatible throughout the sweep.
-        events: dict[int, int] = defaultdict(int)
-        for lo, hi in intervals:
-            if possible is not None:
-                lo, hi = max(lo, possible[0]), min(hi, possible[1])
-            if lo <= hi:
-                events[lo] += 1
-                events[hi + 1] -= 1
-        if not events:
-            continue
-        left, right = possible if possible is not None else (min(events) - 1, max(events))
-        events[left] += 0
-        matching = len(candidates) - len(intervals)
-        surviving_counts = []
-        for point in sorted(events):
-            matching += events[point]
-            if left <= point <= right and matching:
-                surviving_counts.append(matching)
-        if surviving_counts and min(surviving_counts) < len(candidates):
-            separating.append(axis)
-            choices.append((max(surviving_counts), min(surviving_counts), axis))
-    if not choices:
+    """Find a singleton or pair of coordinates that narrows the compatible states."""
+    if not candidates:
+        return [], None
+    if len(candidates) == 1:
+        separating = [
+            axis for axis, (lo, hi) in sorted(anchors[candidates[0]].items())
+            if axis not in measurements or measurements[axis][0] < lo or hi < measurements[axis][1]
+        ]
         return separating, None
+
+    axes = sorted({axis for name in candidates for axis in anchors[name]})
+    survivors = {}
+    choices = []
+    for axis in axes:
+        left, right = measurements.get(axis, [-(1 << 63), (1 << 63) - 1])
+        # Record membership changes only at interval endpoints, so the
+        # possible readings need no enumeration over the coordinate range.
+        events: dict[int, int] = defaultdict(int)
+        events[left] = 0
+        matching = 0
+        for index, name in enumerate(candidates):
+            flag = 1 << index
+            if axis not in anchors[name]:
+                matching |= flag
+                continue
+            lo, hi = anchors[name][axis]
+            lo, hi = max(lo, left), min(hi, right)
+            if lo <= hi:
+                events[lo] ^= flag
+                events[hi + 1] ^= flag
+        masks = set()
+        for point in sorted(events):
+            if point > right:
+                break
+            matching ^= events[point]
+            if matching:
+                masks.add(matching)
+        counts = [mask.bit_count() for mask in masks]
+        if counts and min(counts) < len(candidates):
+            survivors[axis] = masks
+            choices.append((max(counts), min(counts), axis))
+    if not choices:
+        return [], None
     worst, best, axis = min(choices)
     recommendation = {"axis": axis, "max_compatible_anchors": worst, "requires_exact_reading": True}
     if worst == len(candidates):
         recommendation["min_compatible_anchors"] = best
-    return separating, recommendation
+
+    # Distinct features must be read in one capture. Counts are compatible
+    # boxes under the recorded bounds, without assuming independence in the
+    # world or assigning a probability to any particular reading.
+    if worst > 1:
+        improving_pairs = []
+        for first, second in combinations(survivors, 2):
+            sizes = [(a & b).bit_count() for a in survivors[first] for b in survivors[second] if a & b]
+            if sizes and max(sizes) < worst:
+                improving_pairs.append((max(sizes), min(sizes), first, second))
+        if improving_pairs:
+            joint_worst, joint_best, first, second = min(improving_pairs)
+            recommendation["joint_measurement"] = {
+                "axes": [first, second], "max_compatible_anchors": joint_worst, "min_compatible_anchors": joint_best,
+                "requires_same_capture": True,
+            }
+    return list(survivors), recommendation
 
 
 def _admit_recorded_trials(
