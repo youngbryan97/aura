@@ -40,6 +40,8 @@ HALF_AS_NEAR_S = 600.0
 #: and how long work of her own that is put down then is given to keep the best of it. Both are within what an act is
 #: given (core/agency/her_own_time.py AN_ACT_S).
 CARRIED_S, PUT_DOWN_S, DRAIN_S = 1700.0, 80.0, 10.0
+#: How many results a search of hers is asked for, to pick from them the pages that can settle what she asks.
+RESULTS = 12
 
 
 async def _while_under_way(request: Any, for_s: float, *, yield_when: Callable[[], bool] | None = None) -> bool:
@@ -148,7 +150,7 @@ async def _search(words: str) -> dict[str, Any]:
     engine = live_capability_engine()
     if engine is None:
         return {"ok": False, "error": "there is no capability engine to search through"}
-    result = await engine.execute("web_search", {"query": words},
+    result = await engine.execute("web_search", {"query": words, "num_results": RESULTS},
                                   context={"origin": "curiosity", "source": ORIGIN, "objective": f"find out about {words}",
                                            "autonomous": True, "source_candidates_only": True})
     return result if isinstance(result, dict) else {"ok": False, "error": "no answer"}
@@ -157,14 +159,15 @@ async def _search(words: str) -> dict[str, Any]:
 async def _pages(words: str) -> list[Any]:
     """The pages her search finds for some words, each read when it is come to."""
     from core.agency.her_inquiries import NotNowError, Page, page_from_her_library
-    from core.epistemics.what_she_has_verified import source_text_digest
+    from core.cognition.asking_her_sources import WEB, WITHIN_S
+    from core.epistemics.what_she_has_verified import best_to_read_first, source_text_digest
     from core.search.pages_read_whole import pages_from_browser_results
 
     result = await _search(words)
     if result.get("ok") is not True:
         raise NotNowError("the source search did not complete")
     held = next((result[name] for name in ("citations", "results", "sources") if isinstance(result.get(name), list) and result[name]), [])
-    found = list(dict.fromkeys(str(c.get("url") or "") for c in held if isinstance(c, dict) and c.get("url")))
+    found = best_to_read_first(list(dict.fromkeys(str(c.get("url") or "") for c in held if isinstance(c, dict) and c.get("url"))))
     # What her search answered from her library has no address on the web: it is read from her library.
     kept = {
         (c["doc_id"], c["document_digest"]): str(c.get("title") or "") for c in held
@@ -174,7 +177,8 @@ async def _pages(words: str) -> list[Any]:
 
     async def read(url: str) -> Page | None:
         try:
-            found = await pages_from_browser_results([(url, "", "")])
+            # She is in no hurry on her own time, and a host that says when to come back is taken at its word.
+            found = await pages_from_browser_results([(url, "", "")], patience_s=WITHIN_S[WEB] / 2)
         except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
             record_degradation(ORIGIN, exc, severity="info", action="the source page could not be read")
             return None

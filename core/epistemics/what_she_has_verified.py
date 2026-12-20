@@ -96,6 +96,19 @@ def counts(tier: str) -> bool:
     return tier in _COUNTED
 
 
+def best_to_read_first(urls: Sequence[str]) -> list[str]:
+    """Pages a search found, in the order to read them for something two independent sources have to say: one page of
+    each publisher that counts, the best standing first; then each one's other pages; then what does not count. Within
+    that, the search's own order."""
+    seen: Counter[str] = Counter()
+    ranked = []
+    for place, url in enumerate(urls):
+        owner, tier = publisher(url), tier_of(url)
+        ranked.append((not counts(tier), seen[owner], -_STANDING.get(tier, 0), place, url))
+        seen[owner] += 1
+    return [url for *_rank, url in sorted(ranked)]
+
+
 PassageScope = Literal["read_day", "timeless"]
 
 

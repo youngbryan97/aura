@@ -10393,6 +10393,19 @@ needs her 27B free (her app down, or her app's own influence trials).
     `tests/test_the_line_of_her_code_that_said_something_is_found.py`). Of the 56 different reasons on her own record it
     places 40, where it placed 37, and none it placed before was lost; counted by how often each was given, 131 of 168,
     where it was 117. Left: a change step of hers that lands.
+  - 20 December 2026. None of the 64 inquiries she had kept was ever answered, and an objective that sets out to know
+    something waits on them. 63 of the 64 are bare names, which are settled only when two counted sources say one thing
+    of them. Five things stood in the way. Of 288 results for 24 everyday topics, 51 were Bing's own redirects, which
+    nothing could open, and 14 were Wikipedia asking her to come back in ten seconds. She read the first four results,
+    whatever they were. Line breaks in a page's source cut its sentences in two, and an aside in brackets hid what a
+    sentence says. And two sources agreed only where they used the same word, so "mollusc" and "mollusk" did not.
+    Now a redirect is read for where it goes (`core/utils/where_a_link_goes.py`, one reader for what seven places did),
+    a host that says when to come back is asked again then, the six results of best standing are read, one publisher at
+    a time, and WordNet says whether one class is a kind of another (`core/epistemics/what_a_thing_is.py`). On the 24
+    topics it was built on she settles 15, where she settled 2; on 30 written down before and scored once, 15, where she
+    settled 7. All 30 answers were true, and one rests on a quotation that does not bear it out. What is left on those 30
+    is 12 whose pages could have settled them and 3 whose pages could not. Left: seen live, an inquiry of hers answered
+    and the objective that waited on it going on (`tests/test_the_best_pages_a_search_finds_are_read.py`).
 
 - [ ] F23 One mind across everything she does. Added 29 November: Bryan passed on a review of her code by ChatGPT, in 42
     points, and asked for as much of it as holds up. It read 8e155e00b and says it did not look at everything. Its

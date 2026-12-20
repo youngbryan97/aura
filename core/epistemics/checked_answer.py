@@ -21,8 +21,28 @@ _SPECIALIST_ADDRESS = "program:registered-specialist/"
 _PASSAGE_LIMIT = 9_000
 
 
+#: What stands in brackets inside a sentence: how a name is said, its plural, a footnote's number.
+_ASIDE = re.compile(r"\([^()\[\]]*\)|\[[^()\[\]]*\]")
+
+
+def _past_asides(text: str) -> tuple[str, list[int]]:
+    """``text`` without its asides in brackets, and where each character left stood in it."""
+    while (blanked := _ASIDE.sub(lambda aside: " " * len(aside.group()), text)) != text:
+        text = blanked
+    places = [at for at, char in enumerate(text) if not char.isspace() or at == 0 or not text[at - 1].isspace()]
+    return "".join(" " if text[at].isspace() else text[at] for at in places), places
+
+
 def publication_assertions(text: str, *, exact: str = "", containing: str = "") -> Iterator[Any]:
     """Read source assertions while preserving quotation boundaries."""
+    return (sentence for sentence, _published in published_assertions(text, exact=exact, containing=containing))
+
+
+def published_assertions(
+    text: str, *, exact: str = "", containing: str = "", past_asides: bool = False,
+) -> Iterator[tuple[Any, str]]:
+    """Each assertion of a source, parsed, and its words as published. ``past_asides`` parses a sentence without what it
+    has in brackets: "Granite (/ˈɡræn.ɪt/, GRAN-it) is a rock" was cut in two at the full stop inside them."""
     from core.language.english_grammar import parse
     from core.language.typography import quotation_spans
 
@@ -36,7 +56,8 @@ def publication_assertions(text: str, *, exact: str = "", containing: str = "") 
         offset, start = start, start + len(block)
         if not block.strip() or (exact and exact not in " ".join(block.split())) or (containing and containing not in block):
             continue
-        document = parse(block)
+        read, places = _past_asides(block) if past_asides else (block, None)
+        document = parse(read)
         if document is None:
             continue
         truncated_end = (
@@ -44,14 +65,17 @@ def publication_assertions(text: str, *, exact: str = "", containing: str = "") 
             if start == _PASSAGE_LIMIT and len(material) > start and not block.endswith(("\n", "\r")) else None
         )
         for sentence in document.sents:
-            begins, ends = offset + sentence.start_char, offset + sentence.end_char
+            begins, ends = sentence.start_char, sentence.end_char
+            if places is not None:
+                begins, ends = places[begins], places[ends - 1] + 1
+            begins, ends = offset + begins, offset + ends
             if truncated_end is not None and ends >= truncated_end:
                 continue
             if any(low < ends and begins < high for low, high in quotations):
                 continue
             if exact and " ".join(sentence.text.split()) != exact:
                 continue
-            yield sentence
+            yield sentence, " ".join(material[begins:ends].split())
 
 
 @dataclass(frozen=True, slots=True)
@@ -452,9 +476,9 @@ def checked_passage_answer(question: str, readings: Sequence[SourceReading]) -> 
         return None
     if not _asserted_proposition(question):
         # A bare name asks what the thing is (core/epistemics/what_a_thing_is.py).
-        from core.epistemics.what_a_thing_is import what_it_is
+        from core.epistemics.what_a_thing_is import what_they_say_of_it
 
-        return what_it_is(question, readings)
+        return what_they_say_of_it(question, readings)
     today = time.strftime("%Y-%m-%d")
     observed: list[Attestation] = []
     timeless: list[Attestation] = []

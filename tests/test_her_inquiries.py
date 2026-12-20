@@ -597,7 +597,7 @@ def test_her_search_on_her_own_time_goes_through_her_capability_engine(monkeypat
     monkeypatch.setattr(capability_engine, "live_capability_engine", lambda: Engine())
     assert asyncio.run(route._search("limpets"))["ok"] is True
     ((name, params, context),) = asked
-    assert name == "web_search" and params == {"query": "limpets"}
+    assert name == "web_search" and params == {"query": "limpets", "num_results": route.RESULTS}
     assert context["source"] == route.ORIGIN and context["autonomous"] is True
     assert context["source_candidates_only"] is True
 

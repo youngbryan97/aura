@@ -10,7 +10,6 @@ before summarization, producing clean ArticleExtract objects.
 from __future__ import annotations
 
 import asyncio
-import base64
 import hashlib
 import html as html_module
 import json
@@ -19,12 +18,13 @@ import re
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
-from urllib.parse import parse_qs, quote, quote_plus, unquote, urlparse, urlsplit, urlunsplit
+from urllib.parse import quote, quote_plus, urlparse, urlsplit, urlunsplit
 
 from core.container import ServiceContainer
 from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
 from core.runtime.public_http_transport import request_public_http
+from core.utils.where_a_link_goes import where_a_link_goes
 
 if TYPE_CHECKING:
     from core.capabilities.host_automation import AutomationReceipt
@@ -196,8 +196,6 @@ class _RefusedAdmission:
 
 #: A result link on DuckDuckGo Lite, and the words under it.
 _RESULT_ANCHOR_RE = re.compile(r'<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>', re.IGNORECASE | re.DOTALL)
-#: The real destination, wrapped in the engine's own redirect.
-_REDIRECT_TARGET_RE = re.compile(r"[?&]uddg=([^&\"']+)", re.IGNORECASE)
 #: Tags inside a result title.
 _MARKUP_RE = re.compile(r"<[^>]+>")
 #: The engine's own pages, and the ad redirector.
@@ -219,12 +217,7 @@ def _unwrapped(href: str) -> str:
     raw = str(href or "").strip()
     if not raw:
         return ""
-    wrapped = _REDIRECT_TARGET_RE.search(raw)
-    if wrapped:
-        raw = unquote(wrapped.group(1))
-    raw = html_module.unescape(raw)
-    if raw.startswith("//"):
-        raw = "https:" + raw
+    raw = where_a_link_goes(raw)
     return raw if raw.startswith(("http://", "https://")) else ""
 
 
@@ -272,22 +265,6 @@ def _looks_like_a_challenge(status: int, html: str) -> bool:
     return len(body) < 2000 and "result" not in body.lower()
 
 
-def _bing_destination(href: str) -> str:
-    """The real page behind a Bing redirect link."""
-    raw = html_module.unescape(str(href or ""))
-    query = parse_qs(urlparse(raw).query)
-    wrapped = (query.get("u") or [""])[0]
-    if not wrapped:
-        return raw
-    # Bing prefixes the base64 with a short marker.
-    if wrapped[:2] in {"a1", "a2", "a3"}:
-        wrapped = wrapped[2:]
-    try:
-        return base64.urlsafe_b64decode(wrapped + "=" * (-len(wrapped) % 4)).decode("utf-8", "replace")
-    except (ValueError, UnicodeDecodeError):
-        return ""
-
-
 _BING_RESULT_RE = re.compile(r'<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>', re.IGNORECASE | re.DOTALL)
 
 
@@ -295,7 +272,7 @@ def _bing_results_in(html: str, count: int) -> list[dict[str, str]]:
     results: list[dict[str, str]] = []
     seen: set[str] = set()
     for match in _BING_RESULT_RE.finditer(str(html or "")):
-        url = _bing_destination(match.group(1))
+        url = where_a_link_goes(match.group(1))
         if not url.startswith(("http://", "https://")) or "bing.com" in url or url in seen:
             continue
         title = " ".join(html_module.unescape(_MARKUP_RE.sub(" ", match.group(2))).split()).strip()

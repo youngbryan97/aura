@@ -21,7 +21,7 @@ logger = logging.getLogger("Aura.HerInquiries")
 
 #: How often a question is taken up before it is let go, and how many inquiries are kept.
 LET_GO_AFTER, KEPT = 2, 64
-PAGES, PAGE_ROOM = 4, 9000
+PAGES, PAGE_ROOM = 6, 9000
 
 ANSWERED, PARTLY, OPEN, LET_GO = "answered", "partly", "open", "let go"
 

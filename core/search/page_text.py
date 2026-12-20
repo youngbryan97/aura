@@ -31,18 +31,36 @@ def _set_as_shown(match: re.Match[str]) -> str:
     return f" {inner} "
 
 
+#: The elements a browser starts a new line for (the HTML standard, 15.3), a table's cells, and an option.
+_ON_ITS_OWN_LINE = re.compile(
+    r"(?i)</?(?:address|article|aside|blockquote|body|br|caption|center|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption"
+    r"|figure|footer|form|h[1-6]|head|header|hgroup|hr|html|legend|li|listing|main|menu|nav|ol|optgroup|option|p|plaintext"
+    r"|pre|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|ul|xmp)\b[^>]*>")
+#: Text whose own line breaks are shown: it is set as it was written.
+_AS_WRITTEN = re.compile(r"(?is)(<(pre|textarea|listing|xmp|plaintext)\b[^>]*>.*?</\2\s*>)")
+
+
+def _on_one_line(markup: str) -> str:
+    """A page's markup with the breaks between its source's lines as the spaces a browser shows them as. They were read as
+    the ends of lines, and a sentence whose markup ran on to the next line of the file was two pieces and no sentence:
+    MEASURED 20 December 2026, "Beekeeping (or apiculture, from Latin: apis + culture" and ") is the maintenance of bee
+    colonies". Text that is no markup keeps its lines."""
+    if _ON_ITS_OWN_LINE.search(markup) is None:
+        return markup
+    pieces = _AS_WRITTEN.split(markup)
+    # split() gives the text between, then the whole element, then its name, over and over.
+    return "".join(piece if at % 3 == 1 else re.sub(r"\s+", " ", piece) for at, piece in enumerate(pieces) if at % 3 != 2)
+
+
 def _html_to_text(raw_html: str) -> str:
     text = re.sub(
         r"(?is)<(script|style|noscript|svg|iframe|canvas).*?>.*?</\1>",
         " ",
         raw_html,
     )
+    text = _on_one_line(text)
     text = re.sub(r"(?is)<(sup|sub)\b[^>]*>(.*?)</\1\s*>", _set_as_shown, text)
-    text = re.sub(
-        r"(?i)</?(article|section|div|p|li|ul|ol|table|tr|td|th|h[1-6]|blockquote|br)[^>]*>",
-        "\n",
-        text,
-    )
+    text = _ON_ITS_OWN_LINE.sub("\n", text)
     text = re.sub(r"(?is)<[^>]+>", " ", text)
     text = html.unescape(text)
     lines = [

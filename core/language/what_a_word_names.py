@@ -347,6 +347,17 @@ def _has_ancestor(nouns: _Nouns, offset: int, roots: frozenset[int]) -> bool:
     return False
 
 
+@functools.lru_cache(maxsize=16384)
+def names_a_kind_of(narrow: str, broad: str) -> bool:
+    """Whether a sense of ``narrow`` is a sense of ``broad`` or a kind of one: an operation is a process. False where
+    WordNet has not both."""
+    nouns = _nouns()
+    if nouns is None:
+        return False
+    roots = frozenset(nouns.senses("_".join(broad.lower().split())))
+    return bool(roots) and any(_has_ancestor(nouns, at, roots) for at in nouns.senses("_".join(narrow.lower().split())))
+
+
 @functools.lru_cache(maxsize=4096)
 def noun_senses_of_kind(noun: str, kind: str) -> tuple[int, int] | None:
     """Count noun senses with a stated WordNet ancestor, when both terms exist."""

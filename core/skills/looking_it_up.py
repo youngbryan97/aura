@@ -22,6 +22,8 @@ import time
 import urllib.parse
 from collections.abc import Callable
 
+from core.utils.where_a_link_goes import where_a_link_goes
+
 __all__ = ["ENGINES", "search_and_read"]
 
 logger = logging.getLogger("Skills.LookingItUp")
@@ -46,9 +48,7 @@ def _yahoo(text: str) -> list[tuple[str, str]]:
         heading = re.search(r"<h3[^>]*>(.*?)</h3>", match.group(2), re.S)
         if heading is None:
             continue
-        href = html.unescape(match.group(1))
-        wrapped = re.search(r"/RU=([^/]+)/", href)
-        url = urllib.parse.unquote(wrapped.group(1)) if wrapped else href
+        url = where_a_link_goes(match.group(1))
         title = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", heading.group(1))).split())
         if url.startswith("http") and "yahoo." not in url and title:
             found.append((title, url))
@@ -59,8 +59,7 @@ def _duckduckgo(text: str) -> list[tuple[str, str]]:
     """Each result of the page made for browsers without scripts: its heading, and where its link goes."""
     found: list[tuple[str, str]] = []
     for href, heading in re.findall(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', text, re.S):
-        href = html.unescape(href)
-        url = urllib.parse.parse_qs(urllib.parse.urlparse(href).query).get("uddg", [href])[0]
+        url = where_a_link_goes(href)
         title = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", heading)).split())
         if url.startswith("http") and "duckduckgo.com" not in url and title:
             found.append((title, url))

@@ -9,7 +9,6 @@ that puts one up gives nothing and the next is asked.
 from __future__ import annotations
 
 import logging
-import re
 import time
 import urllib.parse
 from collections.abc import Sequence
@@ -20,6 +19,7 @@ from core.runtime.page_gateway import get_page_gateway, page_script
 from core.search.how_near import mostly_about_something_else
 from core.search.recent_pages import ddg_within, startpage_within
 from core.security.search_query_privacy import has_private_search_address
+from core.utils.where_a_link_goes import where_a_link_goes
 
 logger = logging.getLogger("Aura.Search.Browser")
 
@@ -40,26 +40,12 @@ _LINKS = page_script("""() => [...document.querySelectorAll('a[href^="http"]')].
   around: ((a.closest('li, article, [class*=result], [class*=algo]') || {}).innerText || '').trim().slice(0, 600)}))""")
 
 
-def _where_it_goes(href: str) -> str:
-    """The page a result's link goes to, past the engine's own redirect."""
-    parts = urllib.parse.urlsplit(href)
-    found = re.search(r"/RU=([^/]+)/R[KS]=", href)
-    if found:
-        return urllib.parse.unquote(found.group(1))
-    query = urllib.parse.parse_qs(parts.query)
-    for key in ("uddg", "u", "url"):
-        value = (query.get(key) or [""])[0]
-        if value.startswith("http"):
-            return value
-    return href
-
-
 def result_links(rows: Sequence[dict[str, Any]], *, engine: str, at_most: int) -> list[tuple[str, str, str]]:
     """The results on a page of them: (address, title, words around it), the engine's own links left out."""
     own = ".".join(urllib.parse.urlsplit(engine).netloc.split(".")[-2:])
     found: dict[str, tuple[str, str, str]] = {}
     for row in rows:
-        address = _where_it_goes(str(row.get("href") or ""))
+        address = where_a_link_goes(str(row.get("href") or ""))
         host = urllib.parse.urlsplit(address).netloc
         title = " ".join(str(row.get("heading") or row.get("words") or "").split())
         around = " ".join(str(row.get("around") or "").split())

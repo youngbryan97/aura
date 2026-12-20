@@ -10,21 +10,22 @@ is the thing and whose verb is "be" with a noun after it: "Subtraction is an ope
 objects from a collection." The noun is the class the page puts the thing in, its genus in Aristotle's sense of a
 definition. Where the noun only counts ("Blue is one of the three primary colours"), the class is what it is one of.
 Two sources agree on what a thing is when they put it in the same class: the same word as spaCy's English vocabulary
-spells it, so "colour" and "color" are one word. Whether they are two sources at all is her rule for every fact she
+spells it, so "colour" and "color" are one word, or one that WordNet says is a kind of the other, so a page that calls
+an octopus a mollusk bears out one that calls it an animal, and the more particular of two classes both bear out is the
+answer. Where no two say what it is, they may say one thing it does or that is done with it. Whether they are two sources at all is her rule for every fact she
 verifies (what_she_has_verified._assess): two publishers, different material, one of them of reference standing.
 
 A name with a qualifier in brackets is that sense of the name. A page that never uses the qualifier's words is about
 another sense and is not read for it: sync.com is not "Sync (Unix)".
 
-Measured beside her checker on pages she read and pages kept for names she wants: ``MEASURED`` below. It answers
-seldom and has not answered wrongly.
+What it does on pages of her own search: ``MEASURED`` below.
 """
 from __future__ import annotations
 
 import re
 import time
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 from unicodedata import normalize
 
@@ -32,21 +33,16 @@ if TYPE_CHECKING:
     from core.epistemics.checked_answer import AnswerEvidence
     from core.epistemics.what_she_has_verified import SourceReading
 
-__all__ = ["MEASURED", "definitions_in", "thing_named", "what_it_is"]
+__all__ = ["MEASURED", "Said", "definitions_in", "said_of_it", "thing_named", "what_they_say_of_it"]
 
-#: What the reader did on 8 December 2026, beside her checker, which answers no bare name. What a person would accept
-#: for each name was written down before its pages were read (~/.aura/claude-workbench/answer-keys).
-#:   the pages she had read for 14 of her own inquiries, which it was built on: 1 answered (Resonance, "a phenomenon",
-#:   Wikipedia and Georgia Tech), right; before the page was read a line at a time, 0
-#:   25 topics she wants and had not looked into, the first four results of a search for each: 2 answered and right
-#:   (Memory, Pain) before a subject's own words were read and then 1; this set was seen, so it is not the number
-#:   13 more, drawn after the reader was settled and run once: 0 answered
-#: Nothing it answered was wrong. Where it is silent the pages say what the thing is and no two counted publishers put
-#: it in one class: one publisher twice (Wikipedia at two addresses, a forum copying it), an unranked site beside one
-#: of reference standing, or two that word the class apart ("Construction is the field of ..." beside "... the
-#: process ...") or speak about the thing rather than say what it is ("Person is a concept that has been addressed
-#: ..."). Its answering more waits on more independent sources being read, not on reading these differently.
-MEASURED = "dev 1/14, held out 2/25 then 1/25 (seen), fresh 0/13; 0 wrong; her checker 0 of all"
+#: Measured 20 December 2026 on 54 everyday things looked up through her own search, each with its results' pages read:
+#: how many two counted sources answered. 24 topics it was built on, then 30 written down before and scored once.
+#:   the same class word, the first four results in the search's order (what she had): 2 of 24 built on; 7 of 30 held back
+#:   this reader, her six best results by standing, Bing's links opened and a host that asks her to wait asked again:
+#:   15 of 24; 15 of 30
+#: The pages could have settled 19 and 27. All 30 answers were true. In one the second quotation does not bear the first
+#: out, though WordNet says it may ("Falconry is also an icon of Arabian culture" for "an art": an icon can be a picture).
+MEASURED = "built on 15/24, held back 15/30, 0 wrong, 1 on a poor quotation; before: 2/24, 7/30"
 
 #: The most of a page read, as her checker reads it.
 _READ = 9_000
@@ -123,29 +119,71 @@ def _class_of(predicate: Any) -> Any | None:
     return None
 
 
-def definitions_in(text: str, head: Any, words: Sequence[Any], qualifier: Sequence[Any] = ()) -> list[tuple[str, str]]:
-    """Each sentence of a page that says what the thing is, with the class it puts it in: (class, sentence), in the
-    page's order."""
-    from core.epistemics.checked_answer import publication_assertions
+@dataclass(frozen=True)
+class Said:
+    """One thing a sentence says of its subject: that it is a ``noun``, that it does something to one, or that it is
+    used for one. ``link`` is the preposition the noun hangs from, where it hangs from one."""
+
+    verb: str
+    noun: str
+    link: str = ""
+
+    def bears_out(self, other: Said) -> bool:
+        """Whether a page that says this says that too: the same of the same noun, or of one that is a kind of it."""
+        from core.language.what_a_word_names import names_a_kind_of
+
+        return (self.verb, self.link) == (other.verb, other.link) and (
+            self.noun == other.noun or names_a_kind_of(self.noun, other.noun))
+
+
+def _word(noun: Any) -> str:
+    return str(noun.vocab[noun.lemma_.lower()].norm_)
+
+
+def _said_by(root: Any, head: Any) -> list[Said]:
+    if root.lemma_ == "be":
+        for predicate in (c for c in root.children if c.dep_ == "attr"):
+            class_ = _class_of(predicate)
+            if class_ is not None and not _keys(class_) & _keys(head):
+                return [Said("be", _word(class_))]
+        return []
+    if root.pos_ != "VERB":
+        return []
+    passive = any(c.dep_ == "auxpass" for c in root.children)
+    verb = f"be {root.text.lower()}" if passive else root.lemma_.lower()
+    found = [Said(verb, _word(c)) for c in root.children if c.dep_ == "dobj" and c.pos_ in {"NOUN", "PROPN"}]
+    for link in (c for c in root.children if c.dep_ == "prep"):
+        found += [Said(verb, _word(c), link.lemma_.lower()) for c in link.children
+                  if c.dep_ == "pobj" and c.pos_ in {"NOUN", "PROPN"}]
+    return found
+
+
+def said_of_it(text: str, head: Any, words: Sequence[Any], qualifier: Sequence[Any] = ()) -> list[tuple[Said, str]]:
+    """What each sentence of a page whose subject is the thing says of it, in the present and as so, with the sentence,
+    in the page's order."""
+    from core.epistemics.checked_answer import published_assertions
 
     # A page is read a line at a time, as her page reader keeps it: a title or a table's cell has no full stop, and
     # read on into the next line it became the subject of the first sentence ("Medical condition Pain Pain is ...").
     found = []
-    for sentence in publication_assertions(text):
+    for sentence, published in published_assertions(text, past_asides=True):
         root = sentence.root
-        if root.lemma_ != "be" or sentence.text.rstrip().endswith("?") or "Pres" not in root.morph.get("Tense"):
+        tensed = next((c for c in root.children if c.dep_ in {"aux", "auxpass"} and "Fin" in c.morph.get("VerbForm")), root)
+        if sentence.text.rstrip().endswith("?") or "Pres" not in tensed.morph.get("Tense"):
             continue
-        if any(c.dep_ == "neg" or c.tag_ == "MD" for c in root.children):
+        if any(c.dep_ in {"neg", "mark"} or c.tag_ == "MD" for c in root.children):
             continue
-        subjects = [c for c in root.children if c.dep_ == "nsubj"]
+        subjects = [c for c in root.children if c.dep_ in {"nsubj", "nsubjpass"}]
         if len(subjects) != 1 or subjects[0].i > root.i or not _is_the_thing(subjects[0], head, words, qualifier):
             continue
-        for predicate in (c for c in root.children if c.dep_ == "attr"):
-            class_ = _class_of(predicate)
-            if class_ is not None and not _keys(class_) & _keys(head):
-                found.append((class_.vocab[class_.lemma_.lower()].norm_, " ".join(sentence.text.split())))
-                break
+        found += [(said, published) for said in _said_by(root, head)]
     return found
+
+
+def definitions_in(text: str, head: Any, words: Sequence[Any], qualifier: Sequence[Any] = ()) -> list[tuple[str, str]]:
+    """Each sentence of a page that says what the thing is, with the class it puts it in: (class, sentence), in the
+    page's order."""
+    return [(said.noun, sentence) for said, sentence in said_of_it(text, head, words, qualifier) if said.verb == "be"]
 
 
 def _says_the_qualifier(text: str, qualifier: Sequence[Any]) -> bool:
@@ -169,9 +207,9 @@ def _reading_day(raw: str, today: str) -> bool:
         return False
 
 
-def what_it_is(question: str, readings: Sequence[SourceReading]) -> AnswerEvidence | None:
-    """What the thing a bare name asks about is, where two independent sources put it in the same class; None where
-    the question is not a bare name, or no two do."""
+def what_they_say_of_it(question: str, readings: Sequence[SourceReading]) -> AnswerEvidence | None:
+    """What two independent sources both say of the thing a bare name asks about: what it is, and failing that what it
+    does or what is done with it. None where the question is not a bare name, or no two say one thing."""
     from core.epistemics.checked_answer import AnswerEvidence, Reading
     from core.epistemics.what_she_has_verified import (
         INCONCLUSIVE,
@@ -187,7 +225,7 @@ def what_it_is(question: str, readings: Sequence[SourceReading]) -> AnswerEviden
         return None
     head, words, qualifier = thing
     today = time.strftime("%Y-%m-%d")
-    said: list[tuple[SourceReading, list[tuple[str, str]]]] = []
+    pages: list[tuple[SourceReading, list[tuple[Said, str]]]] = []
     for reading in readings:
         if (reading.scope not in ("read_day", "timeless") or not _reading_day(reading.read_at, today)
                 or not isinstance(reading.material_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", reading.material_digest)
@@ -195,17 +233,21 @@ def what_it_is(question: str, readings: Sequence[SourceReading]) -> AnswerEviden
             continue
         if not (reading.scope == "timeless" or reading.read_at == today) or not _says_the_qualifier(reading.excerpt, qualifier):
             continue
-        said.append((reading, definitions_in(reading.excerpt, head, words, qualifier)))
-    classes: dict[str, int] = {}
-    for _reading, found in said:
-        for position, (class_, _sentence) in enumerate(found):
-            classes.setdefault(class_, position)
-    # The class the most sources give first, and of those the one given earliest.
-    ranked = sorted(classes, key=lambda c: (-sum(any(k == c for k, _ in found) for _, found in said), classes[c]))
-    for class_ in ranked:
+        pages.append((reading, said_of_it(reading.excerpt, head, words, qualifier)))
+    first: dict[Said, int] = {}
+    for _reading, found in pages:
+        for position, (said, _sentence) in enumerate(found):
+            first[said] = min(position, first.get(said, position))
+
+    def bearing_out(claim: Said) -> list[tuple[SourceReading, str]]:
+        return [(reading, next((sentence for said, sentence in found if said.bears_out(claim)), "")) for reading, found in pages]
+
+    # What it is comes before what it does. Of those, what the most sources bear out, and then what is said soonest.
+    ranked = sorted(first, key=lambda claim: (claim.verb != "be", -sum(bool(q) for _, q in bearing_out(claim)), first[claim]))
+    settled: list[tuple[Said, AnswerEvidence]] = []
+    for claim in ranked:
         observed, timeless = [], []
-        for reading, found in said:
-            quote = next((sentence for k, sentence in found if k == class_), "")
+        for reading, quote in bearing_out(claim):
             row = Attestation(reading.url, SUPPORTED if quote else INCONCLUSIVE, quote, reading.read_at,
                               reading.material_digest, canonical_url=reading.canonical_url, related_urls=reading.related_urls)
             observed.append(row)
@@ -217,5 +259,10 @@ def what_it_is(question: str, readings: Sequence[SourceReading]) -> AnswerEviden
         valid_on = "" if lasting.status == VERIFIED else today
         basis = lasting.basis if lasting.status == VERIFIED else assessment.basis
         evidence = tuple(Reading(row.url, row.source_digest, row.quote, row.read_at) for row in basis)
-        return AnswerEvidence(question, evidence[0].excerpt, evidence, valid_on, candidate=class_)
+        said = claim.noun if claim.verb == "be" else " ".join(part for part in (claim.verb, claim.link, claim.noun) if part)
+        settled.append((claim, AnswerEvidence(question, evidence[0].excerpt, evidence, valid_on, candidate=said)))
+    # Every source that says it is a bird bears out that it is a vertebrate, and one more may say only that. The most
+    # particular thing two of them say is the answer. Two names of one thing (mollusc, mollusk) bear each other out.
+    return next((answer for claim, answer in settled
+                 if not any(other.bears_out(claim) and not claim.bears_out(other) for other, _ in settled)), None)
     return None

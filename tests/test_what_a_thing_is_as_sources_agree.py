@@ -7,7 +7,7 @@ import pytest
 
 from core.epistemics import what_she_has_verified as verified
 from core.epistemics.checked_answer import checked_passage_answer
-from core.epistemics.what_a_thing_is import definitions_in, thing_named, what_it_is
+from core.epistemics.what_a_thing_is import definitions_in, thing_named, what_they_say_of_it
 
 TODAY = time.strftime("%Y-%m-%d")
 REFERENCE = "https://en.wikipedia.org/wiki/Subtraction"
@@ -77,7 +77,7 @@ def test_a_quoted_definition_spanning_lines_supplies_no_publication_claim(open_q
     misleading = (reading(page, REFERENCE), reading(
         f"A misconception follows. {open_quote}\nSubtraction is an addition.\n{close_quote}", OTHER_REFERENCE,
     ))
-    assert what_it_is("Subtraction", misleading) is None
+    assert what_they_say_of_it("Subtraction", misleading) is None
     assert checked_passage_answer("Subtraction is an addition.", misleading) is None
 
 
@@ -91,8 +91,8 @@ def test_a_checked_assertion_can_span_a_line_wrap():
     assert answer is not None and answer.claim_value == "holds"
 
 
-def test_two_independent_sources_that_agree_answer_what_it_is():
-    answer = what_it_is("Subtraction", (
+def test_two_independent_sources_that_agree_answer_what_they_say_of_it():
+    answer = what_they_say_of_it("Subtraction", (
         reading("Subtraction is an operation that represents removal of objects from a collection.", REFERENCE),
         reading("Subtraction is an arithmetic operation that finds the difference between two numbers.", OTHER_REFERENCE),
     ))
@@ -101,7 +101,7 @@ def test_two_independent_sources_that_agree_answer_what_it_is():
     assert {row.address for row in answer.readings} == {REFERENCE, OTHER_REFERENCE}
 
 
-def test_her_checker_answers_a_bare_name_by_what_it_is():
+def test_her_checker_answers_a_bare_name_by_what_they_say_of_it():
     answer = checked_passage_answer("Subtraction", (
         reading("Subtraction is an operation that represents removal of objects from a collection.", REFERENCE),
         reading("Subtraction is an arithmetic operation that finds the difference between two numbers.", OTHER_REFERENCE),
@@ -110,22 +110,62 @@ def test_her_checker_answers_a_bare_name_by_what_it_is():
 
 
 @pytest.mark.parametrize("second", [
-    reading("Subtraction is a process of taking one number away from another.", OTHER_REFERENCE),   # another class
+    reading("Subtraction is a district of the old town.", OTHER_REFERENCE),                          # another class
     reading("Subtraction is an operation used to find the difference.", UNRANKED),                  # does not count
     reading("Subtraction is an operation used to find the difference.", "https://simple.wikipedia.org/wiki/Subtraction"),  # one publisher
 ])
 def test_no_answer_without_two_counted_publishers_putting_it_in_one_class(second):
     first = reading("Subtraction is an operation that represents removal of objects from a collection.", REFERENCE)
-    assert what_it_is("Subtraction", (first, second)) is None
+    assert what_they_say_of_it("Subtraction", (first, second)) is None
 
 
 def test_a_page_about_another_sense_is_not_read_for_a_qualified_name():
     sync = "Sync is a command that writes buffered data to disk."
-    assert what_it_is("Sync (Unix)", (
+    assert what_they_say_of_it("Sync (Unix)", (
         reading(sync + " It is part of Unix.", "https://en.wikipedia.org/wiki/Sync_(Unix)"),
         reading(sync + " Our cloud keeps teams together.", "https://www.britannica.com/technology/sync"),
     )) is None
-    assert what_it_is("Sync (Unix)", (
+    assert what_they_say_of_it("Sync (Unix)", (
         reading(sync + " It is part of Unix.", "https://en.wikipedia.org/wiki/Sync_(Unix)"),
         reading(sync + " Every Unix system has it.", "https://www.britannica.com/technology/sync"),
     )) is not None
+
+
+def test_a_page_that_names_a_kind_bears_out_one_that_names_what_it_is_a_kind_of():
+    """MEASURED 20 December 2026: Wikipedia and Britannica each said what an octopus is, one in each spelling, and an
+    inquiry of hers into the octopus ended with nothing."""
+    answer = what_they_say_of_it("Octopus", (
+        reading("An octopus is a soft-bodied, eight-limbed mollusc of the order Octopoda.", REFERENCE),
+        reading("An octopus is a soft-bodied, eight-armed cephalopod mollusk.", OTHER_REFERENCE),
+    ))
+    assert answer is not None and answer.candidate in ("mollusc", "mollusk")
+    answer = what_they_say_of_it("Subtraction", (
+        reading("Subtraction is a process of taking one number away from another.", REFERENCE),
+        reading("Subtraction is an operation that finds a difference.", OTHER_REFERENCE),
+    ))
+    assert answer is not None and answer.candidate == "process", "only one of them says it is an operation"
+
+
+def test_the_more_particular_of_two_things_both_say_is_the_answer():
+    animal = "https://www.si.edu/hummingbirds"
+    answer = what_they_say_of_it("Hummingbird", (
+        reading("Hummingbirds are the only vertebrates that hover.", animal),
+        reading("Hummingbirds are birds native to the Americas.", REFERENCE),
+        reading("Hummingbirds are small, vibrant birds.", OTHER_REFERENCE),
+    ))
+    assert answer is not None and answer.candidate == "bird"
+
+
+def test_what_it_does_is_said_where_no_two_say_what_it_is():
+    answer = what_they_say_of_it("Photosynthesis", (
+        reading("Photosynthesis releases oxygen.", REFERENCE),
+        reading("Photosynthesis is a system. Photosynthesis releases oxygen into the air.", OTHER_REFERENCE),
+    ))
+    assert answer is not None and answer.candidate == "release oxygen"
+
+
+def test_a_sentence_is_read_past_its_brackets_and_quoted_with_them():
+    page = "Granite (/ˈɡræn.ɪt/, GRAN-it) is a coarse-grained (phaneritic) rock [1]."
+    assert classes(page, "Granite") == ["rock"]
+    head, words, qualifier = thing_named("Granite")
+    assert definitions_in(page, head, words, qualifier) == [("rock", page)]

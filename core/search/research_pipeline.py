@@ -32,6 +32,7 @@ from core.search.what_pages_agree_on import borne_out
 from core.security.search_query_privacy import LOCAL_ADDRESS_ERROR, has_private_search_address
 from core.thought_stream import get_emitter
 from core.utils.readable_text import source_text_digest
+from core.utils.where_a_link_goes import where_a_link_goes
 
 logger = logging.getLogger("Aura.SearchPipeline")
 
@@ -948,7 +949,7 @@ class ResearchSearchPipeline:
         results: list[SearchHit] = []
         snippets = [match.group(1) for match in snippet_re.finditer(raw_html)]
         for index, (href, title) in enumerate(title_re.findall(raw_html)[:limit], start=1):
-            real_url = self._extract_ddg_url(href)
+            real_url = where_a_link_goes(href)
             clean_title = _normalize_text(re.sub(r"<[^>]+>", "", title))
             clean_snippet = ""
             if index - 1 < len(snippets):
@@ -971,7 +972,7 @@ class ResearchSearchPipeline:
         snippet_nodes = soup.select(".result__snippet") or soup.select(".result-snippet")
         for index, anchor in enumerate(anchors[:limit], start=1):
             href = anchor.get("href") or ""
-            real_url = self._extract_ddg_url(href)
+            real_url = where_a_link_goes(href)
             clean_title = _normalize_text(anchor.get_text(" ", strip=True))
             clean_snippet = ""
             if index - 1 < len(snippet_nodes):
@@ -1003,7 +1004,7 @@ class ResearchSearchPipeline:
             if len(results) >= limit:
                 break
             href = anchor.get("href") or ""
-            real_url = self._extract_ddg_url(href)
+            real_url = where_a_link_goes(href)
             clean_title = _normalize_text(anchor.get_text(" ", strip=True))
             if not real_url or not clean_title:
                 continue
@@ -1040,7 +1041,7 @@ class ResearchSearchPipeline:
             anchor = item.select_one("h2 a")
             if anchor is None:
                 continue
-            real_url = _normalize_text(anchor.get("href") or "", limit=500)
+            real_url = _normalize_text(where_a_link_goes(anchor.get("href") or ""), limit=500)
             clean_title = _normalize_text(anchor.get_text(" ", strip=True))
             snippet_node = item.select_one(".b_caption p") or item.select_one(".b_snippet")
             snippet = _normalize_text(
@@ -1991,16 +1992,3 @@ class ResearchSearchPipeline:
             _SEARCH_HIT_CACHE[key] = entry
             if len(_SEARCH_HIT_CACHE) > _MAX_CACHED_QUERIES:
                 _SEARCH_HIT_CACHE.pop(next(iter(_SEARCH_HIT_CACHE)))
-
-    @staticmethod
-    def _extract_ddg_url(href: str) -> str:
-        if href.startswith("http"):
-            return href
-        match = re.search(r"uddg=([^&]+)", href)
-        if match:
-            from urllib.parse import unquote
-
-            return unquote(match.group(1))
-        if href.startswith("//"):
-            return "https:" + href
-        return href

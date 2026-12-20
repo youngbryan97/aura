@@ -108,12 +108,18 @@ def test_there_is_more_than_one_place_to_look():
 
 
 def test_a_wrapped_destination_is_unwrapped_to_where_it_goes():
-    from core.capabilities.browser_controller import _bing_destination
+    from core.utils.where_a_link_goes import where_a_link_goes
 
-    assert _bing_destination(
-        "https://www.bing.com/ck/a?!&amp;&amp;p=1&amp;u=a1aHR0cHM6Ly9wbGF5MjA0OC5jby8"
-    ) == "https://play2048.co/"
-    assert _bing_destination("https://play2048.co/") == "https://play2048.co/"
+    bing = "https://www.bing.com/ck/a?!&amp;&amp;p=1&amp;u=a1aHR0cHM6Ly9wbGF5MjA0OC5jby8"
+    assert where_a_link_goes(bing) == "https://play2048.co/"
+    assert where_a_link_goes("https://play2048.co/") == "https://play2048.co/"
+    # Yahoo's results come from Bing, and some of its links are its own round Bing's.
+    from urllib.parse import quote
+
+    within = quote(bing.replace("&amp;", "&"), safe="")
+    assert where_a_link_goes(f"https://r.search.yahoo.com/_ylt=A/RV=2/RU={within}/RK=2/RS=x-") == "https://play2048.co/"
+    # A page that has an address of its own in its query, which goes nowhere else, stays what it is.
+    assert where_a_link_goes("https://example.org/read?u=a1-not-an-address") == "https://example.org/read?u=a1-not-an-address"
 
 
 def test_the_second_source_reads_results_and_titles_too():
