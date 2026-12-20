@@ -174,6 +174,27 @@ def test_the_guard_never_invents_a_claim() -> None:
     assert verify_grounded_claims(reply, now=MORNING).text == reply
 
 
+def test_a_live_clock_correction_does_not_change_quoted_speech_or_code() -> None:
+    quote = 'You said, “It’s early morning. It is 06:15. The light sensors report  low levels.”'
+    code = '~~~text\nIt is 02:00. The sky is cloudy.\n    aligned  text\n~~~'
+    reply = f"{quote}\n\n{code}\n\nMy clock reads 06:15."
+    checked = verify_grounded_claims(reply, now=MORNING)
+    assert checked.text == f"{quote}\n\n{code}\n\nMy clock reads 10:52."
+    assert len(checked.corrections) == 1
+
+
+def test_an_entirely_refuted_claim_cannot_reappear_at_delivery() -> None:
+    from interface.routes.chat_turn_steps import _check_the_grounded_claims
+
+    trace = {}
+    assert _check_the_grounded_claims(
+        _final_reply="The sky is cloudy.",
+        _live_turn_trace=trace,
+        _qualified_exact_delivery=False,
+    ) == ""
+    assert trace["text_mutations"][-1]["after_chars"] == 0
+
+
 def test_it_runs_on_the_text_about_to_be_spoken() -> None:
 
     src = chat_lane_source()

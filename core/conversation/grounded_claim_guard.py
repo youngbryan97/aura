@@ -37,8 +37,9 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 
+from core.conversation.request_coverage import protected_reply_material
 from core.runtime.errors import record_degradation
-from core.utils.text_after_removal import closed_up
+from core.utils.text_after_removal import without_spans
 
 logger = logging.getLogger(__name__)
 
@@ -241,36 +242,6 @@ def _part_matches_clock(part: str, hour: int) -> bool:
     return hour >= start or hour < end  # wraps midnight
 
 
-_UNBUILT_ARTIFACT_NOTE = (
-    "I didn't actually get that built, so I can't tell you how it behaves — "
-    "I'd only be describing something that isn't there."
-)
-
-
-def _repair_sentences(text: str, offending: tuple[str, ...], note: str) -> str:
-    """Swap the sentences that overreached, and keep everything else she said.
-
-    The whole reply used to be thrown away and replaced by the note. That made
-    every false positive maximally expensive: on 2026-07-30 a warm, correct
-    answer became a bare confession about an action the person had not asked
-    about, with no trace of what she had actually said. A guard that cannot be
-    wrong cheaply will eventually be wrong expensively.
-    """
-    unwanted = set(offending)
-    kept: list[str] = []
-    placed = False
-    for sentence in _sentences(text):
-        if sentence in unwanted:
-            if not placed:
-                kept.append(note)
-                placed = True
-            continue
-        kept.append(sentence)
-    if not placed:
-        return text
-    return " ".join(part.strip() for part in kept).strip()
-
-
 def verify_grounded_claims(reply: str, *, now: datetime | None = None) -> GroundedReply:
     """Reconcile a user-facing reply with what this runtime can measure.
 
@@ -295,7 +266,11 @@ def verify_grounded_claims(reply: str, *, now: datetime | None = None) -> Ground
 
     corrections: list[str] = []
 
+    protected = protected_reply_material(text, quote_overlap=True)
+
     def _fix_time(match: re.Match[str]) -> str:
+        if protected(*match.span()):
+            return match[0]
         stated = match.group("time")
         apart = _minutes_apart(stated, stamp)
         if apart is None or apart <= _CLOCK_TOLERANCE_MINUTES:
@@ -305,8 +280,11 @@ def verify_grounded_claims(reply: str, *, now: datetime | None = None) -> Ground
         return f"{match.group('lead')}{corrected}"
 
     text = _STATED_TIME_RE.sub(_fix_time, text)
+    protected = protected_reply_material(text, quote_overlap=True)
 
     def _fix_part(match: re.Match[str]) -> str:
+        if protected(*match.span()):
+            return match[0]
         part = match.group("part")
         if _part_matches_clock(part, stamp.hour):
             return match.group(0)
@@ -317,24 +295,29 @@ def verify_grounded_claims(reply: str, *, now: datetime | None = None) -> Ground
     text = _STATED_PART_RE.sub(_fix_part, text)
 
     for pattern, reason in _PHANTOM_PERCEPTION_PATTERNS:
-        repaired, count = pattern.subn("", text)
-        if count:
+        protected = protected_reply_material(text, quote_overlap=True)
+        spans = [match.span() for match in pattern.finditer(text) if not protected(*match.span())]
+        if spans:
             corrections.append(reason)
-            text = repaired
+            text = without_spans(text, spans)
 
-    behaviour_sentences = tuple(
-        sentence for sentence in _sentences(text) if _ARTIFACT_BEHAVIOUR_RE.search(sentence)
-    )
+    protected = protected_reply_material(text, quote_overlap=True)
+    behaviour_sentences = []
+    start = 0
+    for sentence in _sentences(text):
+        begin = text.index(sentence, start)
+        start = begin + len(sentence)
+        if _ARTIFACT_BEHAVIOUR_RE.search(sentence) and not protected(begin, start):
+            behaviour_sentences.append((begin, start))
     if behaviour_sentences:
         failed, what = _last_build_failed()
         if failed:
             corrections.append(
                 f"described how an artifact behaves after {what or 'the build'} did not succeed"
             )
-            text = _repair_sentences(text, behaviour_sentences, _UNBUILT_ARTIFACT_NOTE)
+            text = without_spans(text, behaviour_sentences)
 
     if corrections:
-        text = closed_up(text)  # the gaps closed, a line's indentation and fenced code kept
         try:
             record_degradation(
                 "grounded_claim_guard",

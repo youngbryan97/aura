@@ -755,8 +755,14 @@ def markdown_fences(text: Any) -> tuple[MarkdownFence, ...]:
     return tuple(fences)
 
 
-def protected_reply_material(text: str) -> Callable[[int, int], bool]:
-    """Return a span check for supplied code or complete quotations."""
+def protected_reply_material(
+    text: str, *, quote_overlap: bool = False,
+) -> Callable[[int, int], bool]:
+    """Return a span check for supplied code or complete quotations.
+
+    A whole claim can contain a quotation. An edit must preserve every byte
+    inside it, including when the quotation is only part of the matched span.
+    """
     from core.language.typography import quotation_spans
 
     fences = markdown_fences(text)
@@ -767,7 +773,8 @@ def protected_reply_material(text: str) -> Callable[[int, int], bool]:
 
     def protected(start: int, end: int) -> bool:
         return (any(fence.start < end and start < fence.end for fence in fences)
-                or any(low <= start and end <= high for low, high in quotes))
+                or any((low < end and start < high) if quote_overlap else (low <= start and end <= high)
+                       for low, high in quotes))
 
     return protected
 

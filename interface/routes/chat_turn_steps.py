@@ -212,7 +212,7 @@ def _check_the_grounded_claims(
                 "[GROUNDING] reconciled a spoken claim against a real reading: %s",
                 "; ".join(_grounded.corrections)[:240],
             )
-            _final_reply = _grounded.text or _final_reply
+            _final_reply = _grounded.text
     except _CHAT_RECOVERABLE_ERRORS as _exc:
         record_degradation("chat.grounded_claim_guard", _exc)
     return _final_reply

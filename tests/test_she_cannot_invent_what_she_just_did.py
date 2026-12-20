@@ -232,9 +232,16 @@ def _attempt(*, succeeded: bool, intention: str = "build 2048 onto the Desktop")
 
 def test_describing_an_artifact_that_was_never_built_is_corrected() -> None:
     result = _guard(MINESWEEPER, [_attempt(succeeded=False)])
-    assert "didn't actually get that built" in result.text
+    assert "didn't actually get that built" not in result.text
     assert "mine" not in result.text
     assert result.corrections
+
+
+def test_a_failed_build_guard_keeps_other_authored_paragraphs_in_place() -> None:
+    quoted = "The guide says, “When you open the game, you will see the tutorial.”"
+    authored = "The code review is available."
+    draft = f"{quoted}\n\nWhen you open it, the demo loads.\n\n{authored}"
+    assert _guard(draft, [_attempt(succeeded=False)]).text == f"{quoted}\n\n{authored}"
 
 
 def test_describing_an_artifact_that_was_built_is_left_alone() -> None:
