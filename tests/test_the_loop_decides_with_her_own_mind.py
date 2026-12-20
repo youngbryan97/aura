@@ -44,6 +44,11 @@ class _Store:
         self.outcomes.append((action, outcome, success))
 
 
+# A pursuit here ends when its looks are used up. Run alone, loading her modules for the first time used the ten seconds
+# these had before, and five of them failed (19 December 2026).
+LONG_ENOUGH_S = 120.0
+
+
 @pytest.fixture
 def screen(monkeypatch):
     """A screen that changes only when a move is one that works."""
@@ -164,7 +169,7 @@ async def test_every_move_carries_a_prediction_that_is_then_graded(screen):
         success_when="never happens",
         think=_thinks("up"),
         max_cycles=4,
-        max_seconds=10.0,
+        max_seconds=LONG_ENOUGH_S,
         narrate=False,
         lived=False,
         spine=_Store(),
@@ -185,7 +190,7 @@ async def test_a_move_that_changes_nothing_is_recorded_as_not_having_worked(scre
         success_when="never happens",
         think=_thinks("down"),
         max_cycles=4,
-        max_seconds=10.0,
+        max_seconds=LONG_ENOUGH_S,
         narrate=False,
         lived=False,
         spine=_Store(),
@@ -208,7 +213,7 @@ async def test_what_broke_is_carried_into_the_next_decision(screen):
         # the point of asking again: language is consulted where it counts,
         # and being stuck is exactly there.
         max_cycles=6,
-        max_seconds=10.0,
+        max_seconds=LONG_ENOUGH_S,
         narrate=False,
         lived=False,
         spine=_Store(),
@@ -237,7 +242,7 @@ async def test_language_being_gone_does_not_stop_her_from_playing(screen):
         success_when="never happens",
         think=unreachable,
         max_cycles=4,
-        max_seconds=10.0,
+        max_seconds=LONG_ENOUGH_S,
         narrate=False,
         lived=False,
         spine=_Store(),
@@ -262,7 +267,7 @@ async def test_an_injected_policy_still_wins(screen):
         policy=policy,
         think=think,
         max_cycles=2,
-        max_seconds=10.0,
+        max_seconds=LONG_ENOUGH_S,
         narrate=False,
         lived=False,
         spine=_Store(),
@@ -286,7 +291,7 @@ async def test_the_moves_offered_are_the_ones_the_caller_named(screen):
         think=think,
         move_keys=("tab", "return"),
         max_cycles=6,
-        max_seconds=10.0,
+        max_seconds=LONG_ENOUGH_S,
         narrate=False,
         lived=False,
         spine=_Store(),
@@ -329,7 +334,7 @@ async def test_a_mind_that_comes_back_is_used_again(screen):
         success_when="never happens",
         think=slow_to_wake,
         max_cycles=10,
-        max_seconds=10.0,
+        max_seconds=LONG_ENOUGH_S,
         narrate=False,
         lived=False,
         spine=_Store(),
@@ -354,7 +359,7 @@ async def test_the_loop_itself_says_nothing(screen):
         success_when="never happens",
         think=_thinks("up"),
         max_cycles=2,
-        max_seconds=10.0,
+        max_seconds=LONG_ENOUGH_S,
         narrate=False,
         lived=False,
         spine=_Store(),
@@ -390,7 +395,7 @@ async def test_the_pursuit_finds_out_how_the_task_is_done(screen, monkeypatch):
         success_when="never happens",
         think=think,
         max_cycles=8,
-        max_seconds=10.0,
+        max_seconds=LONG_ENOUGH_S,
         narrate=False,
         lived=False,
         spine=_Store(),
@@ -421,7 +426,7 @@ async def test_being_stuck_sends_her_back_to_find_out_more(screen, monkeypatch):
         success_when="never happens",
         think=_thinks("up"),
         max_cycles=6,
-        max_seconds=10.0,
+        max_seconds=LONG_ENOUGH_S,
         narrate=False,
         lived=False,
         spine=_Store(),
@@ -449,7 +454,7 @@ async def test_research_can_be_switched_off_for_a_run(screen, monkeypatch):
         think=_thinks("up"),
         research=False,
         max_cycles=8,
-        max_seconds=10.0,
+        max_seconds=LONG_ENOUGH_S,
         narrate=False,
         lived=False,
         spine=_Store(),
