@@ -27,18 +27,24 @@ if TYPE_CHECKING:
 __all__ = ["_keep_what_she_said_unasked", "_last_said_at", "_said_after"]
 
 
-async def keep_work_result(anchor: WorkChatAnchor, work_id: str, words: str, remark_id: str) -> bool:
+async def keep_work_result(
+    anchor: WorkChatAnchor, work_id: str, words: str, remark_id: str, *, action_episode: dict[str, Any] | None = None,
+) -> bool:
     """Save delayed Work without inserting it into the conversation on screen."""
     from interface.routes import chat_memory_state as state
 
     record = getattr(ServiceContainer.get("persistence", default=None), "record_work_notice", None)
     if not callable(record):
         return False
+    from core.conversation.action_episode import ActionEpisode
+
+    episode = ActionEpisode.from_dict(action_episode)
+    evidence = {"action_episode": episode.to_dict()} if episode and episode.authority_proven else {}
     try:
         kept = await run_durable_receipt_io(
             record, session_id=anchor.session_id, principal_digest=anchor.principal_digest,
             exchange_id=anchor.exchange_id, work_id=work_id, occurrence_id=remark_id, text=words,
-            label="work_result_notice",
+            label="work_result_notice", **evidence,
         )
     except (*_CHAT_RECOVERABLE_ERRORS, sqlite3.Error) as exc:
         record_degradation("chat.conversation_persistence", exc, action="the Work result remains available in Work")
@@ -55,7 +61,7 @@ async def keep_work_result(anchor: WorkChatAnchor, work_id: str, words: str, rem
                 remarks = entry.setdefault("said_after", [])
                 if not any(isinstance(remark, dict) and remark.get("id") == remark_id for remark in remarks):
                     remarks.append({"words": words, "at": time.time(), "origin": WORK_ORIGIN,
-                                    "work_subject_id": work_id, "id": remark_id})
+                                    "work_subject_id": work_id, "id": remark_id, **evidence})
                 break
     return True
 

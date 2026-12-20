@@ -102,7 +102,7 @@ def _title(asked: str) -> str:
 
 async def carried_out(
     asked: str, at_the_screen: Callable[[], Awaitable[Any]], what_it_came_to: Callable[[Any], Awaitable[dict[str, Any]]],
-    *, came_to: Callable[[dict[str, Any]], Awaitable[None]] | None = None, waits_s: float | None = None,
+    *, came_to: Callable[[dict[str, Any]], Awaitable[dict[str, Any] | None]] | None = None, waits_s: float | None = None,
 ) -> dict[str, Any]:
     """Do ``at_the_screen`` as work of its own and answer with ``what_it_came_to`` makes of its result, or with what is
     under way where it goes on past the turn; ``came_to`` is then given the answer when there is one."""
@@ -141,7 +141,7 @@ async def carried_out(
 
 
 def _goes_on_beside(going: _Going, what_it_came_to: Callable[[Any], Awaitable[dict[str, Any]]],
-                    came_to: Callable[[dict[str, Any]], Awaitable[None]] | None) -> None:
+                    came_to: Callable[[dict[str, Any]], Awaitable[dict[str, Any] | None]] | None) -> None:
     """The work is the conversation's from here. What it comes to is told with nothing the turn bound: its clock and its
     question were the turn's, and the turn is over (core/skills/watching_together.py, start_watching_in_a_with)."""
     going.beside = True
@@ -153,7 +153,7 @@ def _goes_on_beside(going: _Going, what_it_came_to: Callable[[Any], Awaitable[di
 
 
 async def _tells_what_it_came_to(going: _Going, what_it_came_to: Callable[[Any], Awaitable[dict[str, Any]]],
-                                 came_to: Callable[[dict[str, Any]], Awaitable[None]] | None) -> None:
+                                 came_to: Callable[[dict[str, Any]], Awaitable[dict[str, Any] | None]] | None) -> None:
     from contextlib import nullcontext
 
     await asyncio.wait({going.task})
@@ -163,12 +163,11 @@ async def _tells_what_it_came_to(going: _Going, what_it_came_to: Callable[[Any],
     with bind_shared_past_scope(going.scope) if going.scope is not None else nullcontext():
         try:
             executed = await what_it_came_to(going.task.result())
-            if came_to is not None:
-                await came_to(executed)
+            episode = await came_to(executed) if came_to is not None else None
             words = str(executed.get("response") or "").strip() or await _told_of(going, executed)
             if words:
                 going.work.happened("completion", words=words[:2000], status=executed.get("status"))
-            kept = await _said(words, going.scope, going.work.id) if words else False
+            kept = await _said(words, going.scope, going.work.id, action_episode=episode) if words else False
         except _RECOVERABLE as exc:
             record_degradation("chat.work_beside", exc, severity="warning", action="what the work came to is in Work, and was not told")
             going.work.trouble(f"What this came to was not told in the conversation: {type(exc).__name__}")
@@ -257,7 +256,9 @@ async def _ended(going: _Going, *, at_once: bool = False) -> None:
         logger.warning("Work %s was told to stop and has not ended yet.", going.work.id)
 
 
-async def _said(words: str, scope: SharedPastScope | None, work_id: str) -> bool:
+async def _said(
+    words: str, scope: SharedPastScope | None, work_id: str, *, action_episode: dict[str, Any] | None = None,
+) -> bool:
     """Keep a delayed result under the original acknowledged Work, even when the desk has moved on."""
     from core.conversation.said_unasked import prepare_desk_remark
     from core.conversation.sitting import current_desk_conversation
@@ -279,7 +280,7 @@ async def _said(words: str, scope: SharedPastScope | None, work_id: str) -> bool
     for pause in (0.0, 0.25, 0.75):
         if pause:
             await asyncio.sleep(pause)
-        if await keep_work_result(anchor, work_id, words, remark_id):
+        if await keep_work_result(anchor, work_id, words, remark_id, action_episode=action_episode):
             break
     else:
         return False

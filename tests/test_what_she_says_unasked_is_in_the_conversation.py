@@ -549,6 +549,7 @@ async def test_work_notice_remains_visible_without_becoming_dialogue_after_resta
 @pytest.mark.asyncio
 async def test_screen_completion_is_idempotent_under_the_original_work_exchange(store, monkeypatch):
     from core.conversation import sitting
+    from core.conversation.action_episode import ActionEpisode
     from core.conversation.our_shared_past import SharedPastScope
     from interface.routes.chat_work_beside import _said
 
@@ -561,10 +562,30 @@ async def test_screen_completion_is_idempotent_under_the_original_work_exchange(
                           principal_id=principal, principal_surface="owner", exchange_metadata=metadata)
     monkeypatch.setattr(sitting, "current_desk_conversation", lambda: None)
     scope = SharedPastScope(session_id, principal, "owner", desktop_continuity=True, exchange_id=initial["id"])
+    episode = ActionEpisode(
+        objective=initial["user"], capability="desktop_task", status="desktop_objective_completed", succeeded=True,
+        summary="The gauge settled at 4.", authority_kind="governed_action_episode", authority_proven=True,
+    )
+    chat_memory_state._conversation_log.append({**initial, "metadata": metadata})
     for _ in range(2):
-        assert await _said("The gauge settled at 4.", scope, work_id)
+        assert await _said("The gauge settled at 4.", scope, work_id, action_episode=episode.to_dict())
 
     notices = [row for row in store.get_session_history(session_id) if ":after:" in row["cid"]]
     assert len(notices) == 1 and notices[0]["cid"].startswith("screen-ask:after:")
     assert notices[0]["content"] == "The gauge settled at 4."
     assert len(store.get_session_history(session_id, include_work_notices=False)) == 2
+
+    principal_token = _CHAT_REQUEST_PRINCIPAL.set(principal)
+    surface_token = _CHAT_REQUEST_SURFACE.set("owner")
+    try:
+        for restored in (False, True):
+            if restored:
+                chat_memory_state._conversation_log.clear()
+            exchanges = await chat_memory_state._recent_completed_conversation_exchanges(
+                current_user_message="What was the reading?", session_id=session_id, allow_cross_session=False,
+            )
+            assert ActionEpisode.from_dict(exchanges[-1]["action_episode"]) == episode
+            assert "The gauge settled at 4." not in delivered_exchange_messages(exchanges)[-1]["content"]
+    finally:
+        _CHAT_REQUEST_SURFACE.reset(surface_token)
+        _CHAT_REQUEST_PRINCIPAL.reset(principal_token)

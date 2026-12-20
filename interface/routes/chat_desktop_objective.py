@@ -554,7 +554,7 @@ async def _execute_desktop_objective_from_chat(
     her_reply_first: bool = False,
     her_reply_stands: bool = False,
     retained_board: WatchedGoal | None = None,
-    came_to: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    came_to: Callable[[dict[str, Any]], Awaitable[dict[str, Any] | None]] | None = None,
 ) -> dict[str, Any] | None:
     """Execute a desktop objective through the generic desktop_task skill.
 

@@ -1671,6 +1671,23 @@ from interface.routes.chat_unasked import (  # noqa: E402 - moved out; registere
 _keep_with(_keep_what_she_said_unasked)
 
 
+def _work_episode(remarks: Sequence[dict[str, Any]], work_subject_id: str | None) -> dict[str, Any]:
+    """Project the single verified result bound to this acknowledged Work."""
+    if not work_subject_id:
+        return {}
+    from core.conversation.action_episode import ActionEpisode
+    from core.runtime.work_somebody_asked_for import WORK_ORIGIN
+
+    episodes = [
+        episode for row in remarks
+        if isinstance(row, dict) and row.get("work_subject_id") == work_subject_id
+        and (row.get("origin") == WORK_ORIGIN or row.get("from_work") is True)
+        and (episode := ActionEpisode.from_dict(row.get("action_episode"))) is not None
+        and episode.authority_proven
+    ]
+    return {"action_episode": episodes[0].to_dict()} if len(episodes) == 1 else {}
+
+
 async def _recent_completed_conversation_exchanges(
     *,
     current_user_message: str,
@@ -1758,6 +1775,7 @@ async def _recent_completed_conversation_exchanges(
         aura_text = str(entry.get("aura") or "").strip()
         if not user_text and not aura_text:
             continue
+        metadata = delivered_history_metadata(entry.get("metadata"), original_answer=not entry.get("regenerated"))
         exchanges.append(
             # Stamped per entry: the cognitive engine promotes these straight
             # into chat roles, so a forged entry mixed into a real list would
@@ -1770,7 +1788,8 @@ async def _recent_completed_conversation_exchanges(
                     "timestamp": str(entry.get("completed_at") or entry.get("timestamp") or ""),
                     "opened_at": str(entry.get("timestamp") or ""),
                     "session_id": str(entry.get("session_id") or "")[:64],
-                    **delivered_history_metadata(entry.get("metadata"), original_answer=not entry.get("regenerated")),
+                    **metadata,
+                    **_work_episode(entry.get("said_after") or (), metadata.get("work_subject_id")),
                     # Only where she said something after it: an exchange's shape is otherwise unchanged.
                     **(
                         {"said_after": _said_after(entry), "last_said_at": _last_said_at(entry)}
@@ -2014,7 +2033,8 @@ def _load_durable_conversation_exchanges_sync(
                 continue
             remark = {"id": nth if valid_remark_id else "", "words": content, "at": at,
                       "from_work": row.get("origin") == WORK_ORIGIN,
-                      "work_subject_id": metadata.get("work_subject_id") if isinstance(metadata, dict) else None}
+                      "work_subject_id": metadata.get("work_subject_id") if isinstance(metadata, dict) else None,
+                      "action_episode": metadata.get("action_episode") if isinstance(metadata, dict) else None}
             if valid_remark_id:
                 state.setdefault("identified_remarks", {})[nth] = remark
             else:
@@ -2119,6 +2139,7 @@ def _load_durable_conversation_exchanges_sync(
                     "opened_at": str(user_row.get("created_at") or ""),
                     "session_id": str(state.get("session_id") or "")[:64],
                     **metadata,
+                    **_work_episode(work_notices, work_subject_id),
                     **(
                         {
                             "said_after": [remark["words"] for remark in remarks],

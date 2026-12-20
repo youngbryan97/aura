@@ -1516,7 +1516,7 @@ class ConversationPersistence:
 
     def record_work_notice(
         self, *, session_id: str, exchange_id: str, principal_digest: str, work_id: str,
-        occurrence_id: str, text: str,
+        occurrence_id: str, text: str, action_episode: dict[str, Any] | None = None,
     ) -> bool:
         """Append a result under its exact owner acknowledgement, idempotently."""
         from core.conversation.said_unasked import is_remark_id
@@ -1530,7 +1530,8 @@ class ConversationPersistence:
             return False
         return bool(self.record_turn(
             "aura", text, WORK_ORIGIN, f"{exchange_id}:after:{occurrence_id}", session_id,
-            metadata={"unasked": True, "work_subject_id": work_id, _WORK_RESULT_NOTICE: True},
+            metadata={"unasked": True, "work_subject_id": work_id, _WORK_RESULT_NOTICE: True,
+                      **({"action_episode": action_episode} if action_episode else {})},
             _exchange_anchor=(exchange_id, principal_digest, work_id),
         ))
 

@@ -99,8 +99,8 @@ async def _lifted_run_desktop_objective_tracked(
         read_from_her_record(message, record)
         return full
 
-    async def came_to(answer: dict[str, Any]) -> None:
-        await _kept_with_its_exchange(message, answer, pending_exchange_id)
+    async def came_to(answer: dict[str, Any]) -> dict[str, Any] | None:
+        return await _kept_with_its_exchange(message, answer, None)
 
     options = {"retained_board": retained_board} if retained_board is not None else {}
     executed = await _chat_desktop_objective._execute_desktop_objective_from_chat(

@@ -32,7 +32,7 @@ def told(monkeypatch):
     async def her_words(asked, record, *, or_else):
         return f"mine: {record}"
 
-    async def say(words, scope, work_id):
+    async def say(words, scope, work_id, *, action_episode=None):
         said.append(words)
         return True
 
@@ -259,7 +259,7 @@ async def test_detached_completion_stays_with_its_asking_exchange(case, monkeypa
     active = foreign if case in {"different-session", "different-principal"} else desk
     prompts, published = [], []
 
-    async def write(anchor, work_id, words, remark_id):
+    async def write(anchor, work_id, words, remark_id, *, action_episode=None):
         nonlocal active
         prompts.append(anchor)
         assert work_id == "desktop:work"
