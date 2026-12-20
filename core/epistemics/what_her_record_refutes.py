@@ -138,14 +138,17 @@ class Refuted:
 
 
 def _effect_status(receipt: Mapping[str, Any]) -> Literal["done", "failed", "unconfirmed"]:
-    from core.runtime.tool_result_contracts import tool_receipt_is_unconfirmed
+    from core.runtime.tool_result_contracts import tool_execution_outcome, tool_receipt_is_unconfirmed
 
     if tool_receipt_is_unconfirmed(receipt):
         return "unconfirmed"
     if receipt.get("input_dispatched") is False:
         return "failed"
-    if receipt.get("ok") is True:
+    outcome = tool_execution_outcome(receipt)
+    if outcome == "ok":
         return "unconfirmed" if receipt.get("effect_observed") is False else "done"
+    if outcome.startswith("unknown"):
+        return "unconfirmed"
     return "failed"
 
 

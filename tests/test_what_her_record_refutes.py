@@ -459,6 +459,13 @@ def test_a_desktop_step_carries_the_object_and_unconfirmed_effect_into_reply_rev
     assert receipt["input_dispatched"] is True and not receipt["effect_observed"]
 
 
+@pytest.mark.parametrize("status", ["pending", "running", "success_unverified", "partial_success"])
+def test_transport_success_is_not_a_completed_effect_while_work_is_open(status):
+    receipt = {"tool": "desktop_task", "ok": True, "status": status, "input_dispatched": True}
+    line, = lines_of_the_turn([receipt])
+    assert line.outcome == "unconfirmed"
+
+
 def test_a_confirmed_failure_cannot_settle_a_later_attempt_that_still_needs_reconciliation():
     failed = {"tool": "desktop_task", "action": "open_app", "object_ref": "Notes", "ok": False}
     uncertain = {**failed, "verification": "unconfirmed", "input_dispatched": True}
