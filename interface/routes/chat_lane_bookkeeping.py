@@ -544,6 +544,7 @@ async def _resolve_action_episode(user_message: str, *, session_id: str='') -> A
         session_id=session_id,
         limit=12,
         allow_cross_session=host is not None,
+        include_unanswered_work=True,
     )
     episodes = []
     for exchange in recent_exchanges:

@@ -597,9 +597,10 @@ async def test_delayed_screen_completion_is_restored_after_a_terminal_notice(sto
     from hashlib import sha256
 
     from core.conversation import sitting
+    from core.conversation.action_episode import ActionEpisode
     from core.conversation.our_shared_past import SharedPastScope
     from core.runtime.chat_delivery_journal import DeliveryState
-    from interface.routes import chat_delivery, chat_no_reply, chat_preflight
+    from interface.routes import chat_delivery, chat_lane_bookkeeping, chat_no_reply, chat_preflight
     from interface.routes.chat_work_beside import UNDER_WAY, _said
 
     initial = _exchange("screen-notice", "Read the instrument.", "", status="pending")
@@ -640,8 +641,13 @@ async def test_delayed_screen_completion_is_restored_after_a_terminal_notice(sto
 
     monkeypatch.setattr(sitting, "current_desk_conversation", lambda: None)
     scope = SharedPastScope(session, principal, "owner", desktop_continuity=True, exchange_id=exchange_id)
+    episode = ActionEpisode(
+        objective=initial["user"], capability="desktop_task", status="desktop_objective_completed",
+        succeeded=True, summary="The gauge settled at 4.", authority_kind="governed_action_episode",
+        authority_proven=True,
+    )
     for _ in range(2):
-        assert await _said("The gauge settled at 4.", scope, work_id)
+        assert await _said("The gauge settled at 4.", scope, work_id, action_episode=episode.to_dict())
     live = chat_memory_state._conversation_log[0]
     assert live["unanswered"] and live["aura"] == ""
     assert [remark["words"] for remark in live["said_after"]] == ["The gauge settled at 4."]
@@ -657,6 +663,23 @@ async def test_delayed_screen_completion_is_restored_after_a_terminal_notice(sto
         assert result["said_after"] == ["The gauge settled at 4."]
         assert result["said_after_ids"] == [live["said_after"][0]["id"]]
         assert not delivered_exchange_messages(restored)
+        evidence = await chat_memory_state._recent_completed_conversation_exchanges(
+            current_user_message="What did you observe?", session_id=session, allow_cross_session=False,
+            include_unanswered_work=True,
+        )
+        assert [ActionEpisode.from_dict(entry["action_episode"]) for entry in evidence] == [episode]
+        assert not delivered_exchange_messages(evidence)
+        assert "notice" not in evidence[0]
+        assert await chat_lane_bookkeeping._resolve_action_episode("Did it work?", session_id=session) == episode
+        other = _CHAT_REQUEST_PRINCIPAL.set("another owner")
+        try:
+            outside = await chat_memory_state._recent_completed_conversation_exchanges(
+                current_user_message="What did you observe?", session_id=session, allow_cross_session=False,
+                include_unanswered_work=True,
+            )
+            assert outside == []
+        finally:
+            _CHAT_REQUEST_PRINCIPAL.reset(other)
     finally:
         _CHAT_REQUEST_SURFACE.reset(surface_token)
         _CHAT_REQUEST_PRINCIPAL.reset(principal_token)

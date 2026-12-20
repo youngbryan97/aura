@@ -1696,6 +1696,7 @@ async def _recent_completed_conversation_exchanges(
     allow_cross_session: bool = True,
     desktop_host: str | None = None,
     before: float | None = None,
+    include_unanswered_work: bool = False,
 ) -> list[dict[str, Any]]:
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.transcript_scope import (
@@ -1812,6 +1813,7 @@ async def _recent_completed_conversation_exchanges(
         **({"desktop_host": desktop_host} if desktop_host is not None else {}),
         **({"before": before} if before is not None else {}),
         **({"since": since} if since is not None else {}),
+        **({"include_unanswered_work": True} if include_unanswered_work else {}),
     )
     in_memory_ids = {
         str(entry.get("exchange_id") or "").strip()
@@ -1871,6 +1873,7 @@ def _load_durable_conversation_exchanges_sync(
     allow_cross_session: bool = True,
     desktop_host: str | None = None,
     include_terminal_notices: bool = False,
+    include_unanswered_work: bool = False,
     before: float | None = None,
     since: float | None = None,
     persistence: Any = _UNBOUND_TRANSCRIPT_STORE,
@@ -1897,7 +1900,9 @@ def _load_durable_conversation_exchanges_sync(
         if principal_id and principal_surface
         else {}
     )
-    history_kwargs = {**scope_kwargs, "include_terminal_notices": True} if include_terminal_notices else scope_kwargs
+    history_kwargs = dict(scope_kwargs)
+    if include_terminal_notices or include_unanswered_work:
+        history_kwargs["include_terminal_notices"] = True
     if before is not None:
         history_kwargs = {**history_kwargs, "before": before}
     if since is not None:
@@ -2109,10 +2114,13 @@ def _load_durable_conversation_exchanges_sync(
         remarks = [*legacy_remarks, *identified_remarks]
         if aura_row is None:
             notice = user_row.get("terminal_notice")
-            if include_terminal_notices and isinstance(notice, str) and notice:
+            if isinstance(notice, str) and notice:
                 work_subject_id = user_row.get("terminal_work_subject_id")
                 work_results = [remark for remark in remarks if remark["from_work"] and work_subject_id
                                 and remark["work_subject_id"] == work_subject_id]
+                work_episode = _work_episode(work_results, work_subject_id) if include_unanswered_work else {}
+                if not include_terminal_notices and not work_episode:
+                    continue
                 candidates.append((int(state.get("position") or 0), {
                     "exchange_id": str(state.get("exchange_id") or ""),
                     "user": str(user_row.get("content") or "").strip(),
@@ -2121,11 +2129,14 @@ def _load_durable_conversation_exchanges_sync(
                     "opened_at": str(user_row.get("created_at") or ""),
                     "session_id": str(state.get("session_id") or "")[:64],
                     "unanswered": True,
-                    "notice": notice,
-                    "said_after": [remark["words"] for remark in work_results],
-                    "said_after_ids": [remark["id"] for remark in work_results],
-                    "said_after_at": [remark["at"] for remark in work_results],
-                    **({"binding_reply_to": user_row["binding_reply_to"]} if user_row.get("binding_reply_to") else {}),
+                    **work_episode,
+                    **({
+                        "notice": notice,
+                        "said_after": [remark["words"] for remark in work_results],
+                        "said_after_ids": [remark["id"] for remark in work_results],
+                        "said_after_at": [remark["at"] for remark in work_results],
+                        **({"binding_reply_to": user_row["binding_reply_to"]} if user_row.get("binding_reply_to") else {}),
+                    } if include_terminal_notices else {}),
                 }))
             continue
         metadata = delivered_history_metadata(aura_row.get("metadata"), original_answer=aura_row.get("revision", 1) == 1)
@@ -2190,6 +2201,7 @@ async def _read_durable_conversation_history(
     allow_cross_session: bool = True,
     desktop_host: str | None = None,
     include_terminal_notices: bool = False,
+    include_unanswered_work: bool = False,
     before: float | None = None,
     since: float | None = None,
 ) -> ConversationHistorySnapshot:
@@ -2215,6 +2227,7 @@ async def _read_durable_conversation_history(
             persistence=store,
             **({"desktop_host": desktop_host} if desktop_host is not None else {}),
             **({"include_terminal_notices": True} if include_terminal_notices else {}),
+            **({"include_unanswered_work": True} if include_unanswered_work else {}),
             **({"before": before} if before is not None else {}),
             **({"since": since} if since is not None else {}),
             timeout_s=None,
@@ -2228,7 +2241,7 @@ async def _read_durable_conversation_history(
             read_key = (
                 id(store), getattr(store, "_db", ""), revision,
                 principal, surface, safe_session, bool(allow_cross_session), desktop_host, safe_limit,
-                include_terminal_notices, before, since,
+                include_terminal_notices, include_unanswered_work, before, since,
             )
             rows = await _durable_history_reads.read(
                 read_key, lambda store=store: read_history(store), wait_s=remaining, wait_for_slot=True,
@@ -2251,12 +2264,14 @@ async def _load_durable_conversation_exchanges(
     session_id: str = "",
     allow_cross_session: bool = True,
     desktop_host: str | None = None,
+    include_unanswered_work: bool = False,
     before: float | None = None,
     since: float | None = None,
 ) -> list[dict[str, Any]]:
     snapshot = await _read_durable_conversation_history(
         limit=limit, session_id=session_id, allow_cross_session=allow_cross_session,
         desktop_host=desktop_host, before=before, since=since,
+        **({"include_unanswered_work": True} if include_unanswered_work else {}),
     )
     return snapshot.exchanges
 
