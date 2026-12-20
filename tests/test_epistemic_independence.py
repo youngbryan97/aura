@@ -222,7 +222,7 @@ def test_two_channels_the_mechanism_does_not_control_are_enough():
         [
             Evidence(Channel.SELF, True),
             Evidence(Channel.HELD_OUT, True),
-            Evidence(Channel.ALTERNATE_MODEL, True),
+            Evidence(Channel.ALTERNATE_IMPLEMENTATION, True),
         ]
     ).sufficient is True
 
@@ -235,7 +235,7 @@ def test_any_independent_disagreement_withholds_support():
     support = support_for(
         [
             Evidence(Channel.HELD_OUT, True),
-            Evidence(Channel.ALTERNATE_MODEL, True),
+            Evidence(Channel.ALTERNATE_IMPLEMENTATION, True),
             Evidence(Channel.EXTERNAL_REALITY, False),
         ]
     )
@@ -261,13 +261,25 @@ def test_an_unimportant_change_may_be_evidenced_by_its_author():
     ).sufficient is True
 
 
-def test_only_self_is_not_independent():
+def test_only_checkers_and_observations_are_independent():
     from core.verify.epistemic_independence import Channel
 
-    assert Channel.SELF.independent is False
-    for channel in Channel:
-        if channel is not Channel.SELF:
-            assert channel.independent is True
+    assert {c for c in Channel if c.independent} == {
+        Channel.HELD_OUT, Channel.ALTERNATE_IMPLEMENTATION, Channel.EXTERNAL_REALITY, Channel.HUMAN,
+    }
+
+
+@pytest.mark.parametrize("verdict", [True, False])
+def test_alternate_model_cannot_supply_or_block_support(verdict):
+    from core.verify.epistemic_independence import Channel, Evidence, support_for
+
+    advisory = Evidence(Channel.ALTERNATE_MODEL, verdict)
+    held_out = Evidence(Channel.HELD_OUT, True)
+    observed = Evidence(Channel.EXTERNAL_REALITY, True)
+    assert not support_for([advisory], important=False).sufficient
+    assert not support_for([advisory, held_out]).sufficient
+    assert support_for([advisory, held_out], important=False).sufficient
+    assert support_for([advisory, held_out, observed]).sufficient
 
 
 def test_no_evidence_at_all_is_not_support():

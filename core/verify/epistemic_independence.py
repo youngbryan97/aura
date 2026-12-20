@@ -284,10 +284,9 @@ __all__ = [
 # the result has supplied all three, and the seal is satisfied throughout.
 #
 # The principle is organism-wide: for an important change, the evidence has to
-# come from somewhere the mechanism does not control. External reality, a test
-# it has not seen, a model that is not it, or a person. Which of those, and
-# how many, is what `Channels` records — and a change evidenced only by its
-# own author is refused the same way a criterion edited after the run is.
+# come from somewhere the mechanism does not control: a measurement, a held-out
+# test, a separate verifier, or a person. A model's agreement is advisory and
+# carries no verdict. Which channels agree and how many is part of the record.
 
 
 class Channel(StrEnum):
@@ -297,8 +296,10 @@ class Channel(StrEnum):
     SELF = "self"
     #: A test the mechanism did not have access to when it made the change.
     HELD_OUT = "held_out"
-    #: A different model or implementation, scoring the same thing.
+    #: An existing record of a language-model assessment, retained as advisory.
     ALTERNATE_MODEL = "alternate_model"
+    #: A separately implemented verifier scoring the same thing.
+    ALTERNATE_IMPLEMENTATION = "alternate_implementation"
     #: The world: a measurement of what actually happened.
     EXTERNAL_REALITY = "external_reality"
     #: A person.
@@ -306,7 +307,7 @@ class Channel(StrEnum):
 
     @property
     def independent(self) -> bool:
-        return self is not Channel.SELF
+        return self in {Channel.HELD_OUT, Channel.ALTERNATE_IMPLEMENTATION, Channel.EXTERNAL_REALITY, Channel.HUMAN}
 
 
 #: Independent channels an important change needs. Two rather than one,
@@ -363,14 +364,15 @@ def support_for(
     interesting case is exactly the one where the mechanism's own check passes
     and something else does not.
     """
-    independent = [e for e in evidence if e.channel.independent]
+    eligible = [e for e in evidence if e.channel.independent or e.channel is Channel.SELF]
+    independent = [e for e in eligible if e.channel.independent]
     distinct = {e.channel for e in independent}
     agreeing = [e for e in independent if e.verdict]
     disagreeing = [e for e in independent if not e.verdict]
 
     if not important:
-        own = [e for e in evidence if not e.channel.independent]
-        passed = all(e.verdict for e in evidence) and bool(evidence)
+        own = [e for e in eligible if e.channel is Channel.SELF]
+        passed = bool(eligible) and all(e.verdict for e in eligible)
         return Support(
             sufficient=passed,
             independent=len(distinct),
