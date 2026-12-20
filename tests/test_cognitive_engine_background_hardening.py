@@ -1046,7 +1046,7 @@ async def test_cognitive_engine_full_mind_planning_keeps_extended_live_budget(mo
     assert captured["messages"][-1]["content"] == (
         "Give a practical multi-step desktop task you could attempt after authorization."
     )
-    grounding_prompt = captured["messages"][-2]["content"]
+    grounding_prompt = "\n".join(message["content"] for message in captured["messages"][:-1])
     # The outline was written by hand for her to say, so it is not evidence and does not reach her; neither does how
     # to write a plan up (tests/test_no_instruction_reaches_her.py).
     assert "[GOVERNED PLANNING OUTLINE]" not in grounding_prompt
@@ -1186,11 +1186,11 @@ async def test_cognitive_engine_desktop_quick_reply_includes_recent_context(monk
     )
 
     assert thought.content.startswith("I am carrying")
-    assert captured["messages"][1]["role"] == "user"
-    assert captured["messages"][1]["content"] == "The live desktop lane lost context."
-    assert captured["messages"][2]["role"] == "assistant"
+    assert captured["messages"][0]["role"] == "user"
+    assert captured["messages"][0]["content"] == "The live desktop lane lost context."
+    assert captured["messages"][1]["role"] == "assistant"
     assert (
-        captured["messages"][2]["content"]
+        captured["messages"][1]["content"]
         == "I should preserve bounded recent exchanges through CognitiveEngine."
     )
     user_message = captured["messages"][-1]["content"]
@@ -1266,7 +1266,7 @@ async def test_cognitive_engine_desktop_memory_state_contract_uses_canonical_evi
     assert captured["clean_user_surface_contract"] is True
     assert captured["clean_user_surface_recurrent_loops"] == 1
     assert captured["clean_user_surface_steering_alpha"] <= 0.35
-    assert len(captured["messages"]) == 3
+    assert len(captured["messages"]) == 2
     assert "RECENT COMPLETED LIVE DESKTOP CONVERSATION" not in captured["messages"][0]["content"]
     assert "CANONICAL MEMORY STATE EVIDENCE" in captured["messages"][-2]["content"]
     assert "silver lantern" in captured["messages"][-2]["content"]

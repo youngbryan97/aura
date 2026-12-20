@@ -425,7 +425,6 @@
     "tests/test_support_for_a_goal_survives_a_reboot.py": 1,
     "tests/test_surface_prompt_is_bound_to_its_own_turn.py": 1,
     "tests/test_taking_a_lock_does_not_fsync.py": 1,
-    "tests/test_the_authority_head_is_one_string.py": 1,
     "tests/test_the_body_can_feel_what_arrives.py": 3,
     "tests/test_the_canary_rides_a_real_request.py": 1,
     "tests/test_the_canned_refusal_says_what_rejected_it.py": 4,

@@ -8121,6 +8121,13 @@ needs her 27B free (her app down, or her app's own influence trials).
     (`core/brain/llm/latent_cortex/critic_identity.py`). Her learned profile of how she and a person talk has no reader
     now. Left: the background asks, of which the largest are her program study, her talks with other assistants, and
     working an answer out by program; and a day of her running with none.
+  - 20 December, from 11:29 to 11:36 in her app: the change above let one line through. Every desktop turn still wrote "You are Aura
+    speaking through the live desktop CognitiveEngine." and stamped it as evidence, alone in its message. A message with
+    that stamp now counted as a reading, so five turns gave the line to her model. The census reported it. The line, its
+    message and a module that built three readings and threw them away are gone, and the gate no longer takes a stamp as
+    proof that a system message's first words are a reading. The test that should have seen it deleted the line before it
+    looked; its successor takes 14 kinds of desktop turn through the gate to what her model is handed, and fails on
+    all 14 with the code as it was.
 - [ ] F07 Digital organism. Repair by selection has fitness and heredity (best
   parent, child patch, lineage). Left: variants of her that reproduce, inherit
   and are selected over generations, with fitness measured. Lane: no, for the

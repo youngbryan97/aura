@@ -9572,19 +9572,11 @@ async def test_cognitive_engine_quick_reply_places_self_condition_evidence_in_mo
     # the request itself. Inflating that floor can open private reasoning for
     # an ordinary conversational turn.
     assert call["user_surface_completion_floor"] == 256
-    # The authority head is one stable string. The self-condition directive
-    # governs THIS turn, so it travels with the turn rather than sitting in the
-    # head every turn shares — five variants of that head meant no two turns
-    # of a conversation shared a token prefix and every one paid a full
-    # prefill.
-    assert call["messages"][0]["content"].startswith(
-        "You are Aura speaking through the live desktop CognitiveEngine."
-    )
-    assert "CPU, RAM, host load" not in call["messages"][0]["content"]
+    # Nothing stands before what was said: no line saying who she is, and no directive.
+    assert not any(message["role"] == "system" for message in call["messages"])
     # Her self-condition reaches her as evidence; the directive about how to answer with it was removed.
     assert "[CANONICAL SELF-CONDITION EVIDENCE]" in call["messages"][-2]["content"]
     assert "CPU, RAM, host load" not in call["messages"][-2]["content"]
-    assert "[LIVE MIND CONTEXT]" not in call["messages"][0]["content"]
     assert call["messages"][-1] == {"role": "user", "content": "Are you okay though?"}
     grounding = call["messages"][-2]
     assert grounding["role"] == "runtime_evidence"
@@ -9694,8 +9686,8 @@ async def test_self_condition_prompt_keeps_delivered_history_and_one_fresh_proje
     assert evidence in messages[-2]["content"]
     assert '"display_name":"ChatGPT"' in messages[-2]["content"]
     assert "ChatGPT here" not in messages[-1]["content"]
-    assert "explicitly say what the current evidence lets you know" not in messages[0]["content"]
-    assert "Do not infer recent actions, tool use, location, external events" not in messages[0]["content"]
+    assert "explicitly say what the current evidence lets you know" not in joined
+    assert "Do not infer recent actions, tool use, location, external events" not in joined
 
 
 def test_direct_self_condition_generation_is_an_authentic_full_mind_path(monkeypatch):
@@ -13704,9 +13696,9 @@ async def test_continuation_handoff_preserves_long_structured_partial(monkeypatc
 
     assert thought is not None
     call = calls[0]
-    assert len(call["messages"]) == 7
+    assert len(call["messages"]) == 6
     kept = [context["recent_completed_exchanges"][index] for index in (10, 39)]
-    assert call["messages"][1:5] == [
+    assert call["messages"][:4] == [
         message
         for exchange in kept
         for message in (
@@ -13718,7 +13710,7 @@ async def test_continuation_handoff_preserves_long_structured_partial(monkeypatc
     assert call["user_surface_continuation_partial"] == partial
     assert call["user_surface_continuation_resume_handle"] == "e" * 32
     assert call["semantic_completion_contract"] is True
-    assert "USER-SURFACE CONTINUATION CONTRACT" not in call["messages"][0]["content"]
+    assert not any("USER-SURFACE CONTINUATION CONTRACT" in message["content"] for message in call["messages"])
 
 
 @pytest.mark.asyncio
@@ -13834,7 +13826,7 @@ async def test_obligation_handoff_uses_exact_parent_partial_and_segment(monkeypa
 
     assert thought is not None
     call = calls[0]
-    assert call["messages"][1:-4] == [
+    assert call["messages"][:-4] == [
         {"role": "user", "content": "Which algorithm?"},
         {"role": "assistant", "content": "Dijkstra."},
     ]

@@ -61,7 +61,7 @@ def said_once(text: str) -> str:
 A_PARAGRAPH_BEGUN_AGAIN_IN = 5
 
 
-def what_it_is_given(system_prompt: Any, history: Any, blocks: Any) -> str:
+def what_it_is_given(history: Any, blocks: Any) -> str:
     """What a turn is given and how long each part of it is, by the names the parts have; none of what they say."""
     import re
 
@@ -71,7 +71,7 @@ def what_it_is_given(system_prompt: Any, history: Any, blocks: Any) -> str:
 
     said = [str(message.get("content") or "") for message in (history or []) if isinstance(message, dict)]
     parts = ", ".join(f"{named(str(block))} {len(str(block))}" for block in (blocks or []))
-    return f"{len(str(system_prompt or ''))} characters of herself, {sum(map(len, said))} of {len(said)} messages, and {parts or 'no readings'}"
+    return f"{sum(map(len, said))} characters of {len(said)} messages, and {parts or 'no readings'}"
 
 
 class _AnswersTheDesktopDirectly:
@@ -258,52 +258,6 @@ class _AnswersTheDesktopDirectly:
         # reasoning channel just because conversational replies get 512 tokens.
         completion_floor = min(max_tokens, max(1, int(structural_answer_floor)))
         return (int(context.get("max_tokens") or max_tokens),) * 2 if context.get("her_own_turn") else (completion_floor, max_tokens)
-
-    @staticmethod
-    def _direct_desktop_quick_reply_authority_head_always(
-        capability_inventory_contract: bool,
-        completion_retry_contract: bool,
-        continuation_contract: bool,
-        memory_state_contract: bool,
-        obligation_contract: bool,
-        self_condition_contract: bool,
-        visible_user_message: str,
-    ) -> tuple[Any, list[str]]:
-        # ONE authority head, always the same bytes.
-        #
-        # This used to be five hand-written system prompts selected by contract
-        # flag, all opening with the same sentence and differing after it. That
-        # made the front of the prompt a different token sequence on almost
-        # every turn, and the front of the prompt is the only part a KV cache
-        # can reuse. Measured live 2026-09-07: two consecutive turns of one
-        # conversation produced authority heads of 587 and 459 characters with
-        # different digests, the prompt cache matched 0 tokens of 1,844, and
-        # prefill was 17.7s of a 22s turn.
-        #
-        # The principle is the one already written forty lines below about
-        # per-turn control state: what governs THIS turn belongs next to the
-        # turn, not in the head every turn shares. These directives govern one
-        # turn, so they travel with it.
-        from .cognitive_engine import (
-            _DESKTOP_AUTHORITY_HEAD,
-            _record_the_capability_inventory_miss,
-        )
-
-        system_prompt = _DESKTOP_AUTHORITY_HEAD
-        turn_dynamic_contracts: list[str] = []
-        # No per-turn instructions. Every chat turn used to carry one of five scripts
-        # under the label GROUNDING EVIDENCE ("Answer the user's current message
-        # directly and naturally...", "Write exactly four short complete sentences
-        # under 80 words..."), and a retry carried a sixth. They told her model how to
-        # answer; none was evidence. What reaches her now is the turn and what is known
-        # about it (tests/test_no_instruction_reaches_her.py).
-        _record_the_capability_inventory_miss(
-            capability_inventory_contract=capability_inventory_contract,
-            system_prompt=system_prompt,
-            visible_user_message=visible_user_message,
-        )
-
-        return system_prompt, turn_dynamic_contracts
 
     @staticmethod
     def _direct_desktop_quick_reply_task_grounding_blocks(
@@ -952,7 +906,6 @@ class _AnswersTheDesktopDirectly:
             _bind_live_mind_generation_contract,
             _desktop_history_messages_from_context,
             _fit_history_to_what_is_left,
-            _fit_prompt_to_what_the_turn_can_read,
             _live_mind_controls_bound,
             _restore_sentence_spacing,
             apply_channel,
@@ -1196,14 +1149,13 @@ class _AnswersTheDesktopDirectly:
             context.get("live_runtime_payload_required", False)
             or (live_mind_required and isinstance(live_mind_context, dict))
         )
-        system_prompt, turn_dynamic_contracts = self._direct_desktop_quick_reply_authority_head_always(capability_inventory_contract, completion_retry_contract, continuation_contract, memory_state_contract, obligation_contract, self_condition_contract, visible_user_message)
         mind_context_contract = self._contract_safe(
             context.get("mind_context_contract"), self._MIND_CONTRACT_LIMIT
         )
         # Per-turn control state belongs next to the turn it governs. Keeping it
         # out of the stable system head lets the resident model reuse the full
         # identity/persona prefix and prior conversation KV across turns.
-        contract_grounding_blocks: list[str] = list(turn_dynamic_contracts)
+        contract_grounding_blocks: list[str] = []
         ambient_grounding_blocks, task_grounding_blocks = self._direct_desktop_quick_reply_task_grounding_blocks(capability_inventory_contract, live_mind_context, live_speech_frame, memory_state_contract, mind_context_contract, self_condition_contract)
         user_prompt = visible_user_message or objective
         # What she senses for this turn, and what she has verified that it bears on (L10).
@@ -1225,12 +1177,8 @@ class _AnswersTheDesktopDirectly:
         action_episode_evidence = self._direct_desktop_quick_reply_context_challenge_evidence(canonical_memory_state_evidence, canonical_self_condition_context, context, contract_grounding_blocks, discourse_repair_contract, self_condition_contract, task_grounding_blocks, user_prompt)
 
         # What the turn can afford to read, now that both claimants exist.
-        # The system prompt is what she cannot answer without, so it is
-        # served first and the conversation takes the remainder; both are
-        # held to the same measured rate.
         history_messages, budget_note = _fit_history_to_what_is_left(
             history_messages,
-            system_prompt=system_prompt,
             max_tokens=max_tokens,
         )
         if budget_note or history_reach_note:
@@ -1265,37 +1213,14 @@ class _AnswersTheDesktopDirectly:
         try:
             from core.utils.injected_blocks import RUNTIME_EVIDENCE_ROLE, stamp_grounding
 
-            # The other prompt builder has a budget table and trims to it.
-            # This one is the builder every desktop conversation goes through
-            # and it had none: measured live on 2026-08-28, a turn whose
-            # question was 213 characters carried a 96,430-character system
-            # message — 28,147 tokens, ~46 seconds of reading before a token —
-            # to serve an answer of fifty.
-            #
-            # The budget is not a number chosen here. It is what the turn can
-            # afford to read given what its own answer costs to write, from
-            # rates the reserve measured on this hardware and kept across
-            # restarts. A thousand-token answer buys more prompt than the
-            # assembler produces and is not trimmed at all.
-            system_prompt = _fit_prompt_to_what_the_turn_can_read(
-                system_prompt,
-                request=visible_user_message or objective,
-                max_tokens=max_tokens,
-                room_taken=sum(
-                    len(str(message.get("content") or ""))
-                    for message in (history_messages or [])
-                )
-                + len(str(visible_user_message or objective or "")),
-            )
-            messages = [stamp_grounding({"role": "system", "content": system_prompt})]
-            if history_messages:
-                messages.extend(history_messages)
+            # Until 20 December 2026 a line saying who she is stood first, stamped as evidence, and went to her model as one.
+            messages = list(history_messages or [])
             grounding_blocks = [
                 *contract_grounding_blocks,
                 *task_grounding_blocks,
                 *ambient_grounding_blocks,
             ]
-            logger.info("This turn is given %s.", what_it_is_given(system_prompt, history_messages, grounding_blocks))
+            logger.info("This turn is given %s.", what_it_is_given(history_messages, grounding_blocks))
             if grounding_blocks:
                 messages.append(
                     stamp_grounding(

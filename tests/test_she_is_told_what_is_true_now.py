@@ -216,49 +216,6 @@ def test_and_the_order_it_produces_puts_them_last() -> None:
     assert {emitted[1][:5], emitted[2][:5]} == {"## PR", "## YO"}
 
 
-# ── Both prompt builders, not just the one I found first ───────────────────
-
-ENGINE = Path("core/brain/cognitive_engine.py")
-
-
-def test_the_desktop_conversation_lane_is_grounded_too() -> None:
-    """There are two system-prompt builders, and people only meet one of them.
-
-    The first fix wired grounding into inference_gate. After it landed and the
-    runtime restarted, "what's it actually like in there right now?" still
-    answered "the sun's up ... clouds gathering in the east" at 00:53 — word for
-    word the same sentence as before. The desktop conversation lane
-    (mode=compact_foreground_prebuilt, origin=desktop_quick_user) assembles its
-    own prompt and never saw it. That lane is the one every real conversation
-    goes through.
-    """
-    src = _family(ENGINE)
-    assert "from core.brain.present_moment import present_moment_block" in src
-    # asks_about_own_runtime -> asks_about_own_capabilities, deliberately: this
-    # path only ADDS a reading, so a false positive costs a few prompt lines,
-    # while asks_about_own_runtime also suppresses web search, where a false
-    # positive costs the lookup the person asked for.
-    assert "asks_about_own_capabilities" in src
-    assert "from core.brain.self_state_report import runtime_self_report" in src
-
-
-def test_grounding_is_added_without_a_persona_contract() -> None:
-    quick = Path("core/brain/cognitive_engine_quick_reply.py").read_text(encoding="utf-8")
-    assert "[PERSONA CONTRACT]" not in quick
-    fitting = Path("core/brain/cognitive_engine_prompt_fitting.py").read_text(encoding="utf-8")
-    miss = fitting[fitting.index("def _record_the_capability_inventory_miss("):]
-    assert "present_moment_block()" in miss[:2000]
-    body = quick[quick.index("def _direct_desktop_quick_reply_authority_head_always("):]
-    assert "_record_the_capability_inventory_miss(" in body[:3000]
-
-
-def test_the_terse_inventory_contract_is_left_alone() -> None:
-    """That contract requires exactly four sentences under 80 words."""
-    src = _family(ENGINE)
-    block = src[src.index("if not capability_inventory_contract:") :]
-    assert "present_moment_block" in block[:1200]
-
-
 # ── "What's your uptime?" must never come back without a number ───────────
 
 def test_uptime_is_always_readable() -> None:

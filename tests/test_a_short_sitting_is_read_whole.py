@@ -82,5 +82,5 @@ def test_the_conversation_is_not_cut_again_by_what_an_answer_affords():
     from core.brain.cognitive_engine import _fit_history_to_what_is_left
 
     messages = [m for i in range(8) for m in ({"role": "user", "content": f"q{i} " + "w" * 300}, {"role": "assistant", "content": f"a{i} " + "w" * 900})]
-    kept, note = _fit_history_to_what_is_left(messages, system_prompt="x" * 400_000, max_tokens=64)
+    kept, note = _fit_history_to_what_is_left(messages, max_tokens=64)
     assert kept == messages and note == ""

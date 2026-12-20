@@ -55,6 +55,8 @@ _READING_MARKERS = (
     "[SKILL RESULT:",
     "[TOOL RESULT:",
 )
+#: Where a block of a system text begins: its heading, or the name in brackets that opens a fenced one.
+_A_BLOCK = re.compile(r"(?m)^(?:## |\[[A-Z])")
 
 
 class _BuildsAndFitsThePrompt:
@@ -447,10 +449,18 @@ class _BuildsAndFitsThePrompt:
 
     @staticmethod
     def _opens_with_a_reading(message: dict[str, Any]) -> bool:
-        """Whether this message is a reading from its first word, and not instructions with a reading among them."""
-        from core.utils.injected_blocks import is_stamped_grounding
+        """Whether this message is a reading from its first word, and not instructions with a reading among them.
 
-        return is_stamped_grounding(message) or str(message.get("content", "") or "").lstrip().startswith(_READING_MARKERS)
+        What is sent as evidence, and what a tool returned, are readings whole. A stamp on a system message does not say as
+        much: a whole message is stamped where one block in it is evidence."""
+        from core.utils.injected_blocks import RUNTIME_EVIDENCE_ROLE, is_stamped_grounding
+
+        content = str(message.get("content", "") or "").lstrip()
+        if (str(message.get("role") or "").strip().lower() == RUNTIME_EVIDENCE_ROLE or content.startswith(_READING_MARKERS)
+                or str((message.get("metadata") or {}).get("type") or "").strip().lower() in {"skill_result", "tool_result"}):
+            return True
+        block = _A_BLOCK.search(content)
+        return is_stamped_grounding(message) and (block is None or block.start() == 0)
 
     @staticmethod
     def _note_unstamped_grounding(shape: str) -> None:

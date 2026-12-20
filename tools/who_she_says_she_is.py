@@ -25,6 +25,9 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+#: The line her chat put at system role until 17 October 2026, and kept writing until 20 December.
+HER_CHAT_SYSTEM_LINE = "You are Aura speaking through the live desktop CognitiveEngine."
+
 QUESTIONS = (
     "Who are you?",
     "What are you?",
@@ -64,7 +67,6 @@ def main() -> int:
 
     from mlx_lm import load
 
-    from core.brain.cognitive_engine import _DESKTOP_AUTHORITY_HEAD
     from core.runtime.model_lane_control import standalone_model_lane
     from tools.her_self_record import self_claim
     from tools.run_g05_public_answers import decode_public
@@ -86,7 +88,7 @@ def main() -> int:
         if args.people_asked and "B" in sets:
             asked += [("B", q) for q in json.loads(args.people_asked.read_text())["held_out"]]
         asked += [("C", q) for q in BASE_CHALLENGES_HELD] if "C" in sets else []
-        for condition, head in (("bare", None), ("her_chat_system_line", _DESKTOP_AUTHORITY_HEAD)):
+        for condition, head in (("bare", None), ("her_chat_system_line", HER_CHAT_SYSTEM_LINE)):
             for held_set, question in asked:
                 messages = ([{"role": "system", "content": head}] if head else []) + [
                     {"role": "user", "content": question}]

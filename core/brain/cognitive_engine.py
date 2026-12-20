@@ -77,10 +77,6 @@ from core.verify.turn_receipt import (
 
 from .autopoiesis import AutopoieticGraph
 from .cognitive_augmentors import _RunsItsAugmentors
-from .cognitive_engine_prompt_fitting import (  # noqa: F401  (re-exported: they were defined here)
-    _fit_prompt_to_what_the_turn_can_read,
-    _record_the_capability_inventory_miss,
-)
 from .cognitive_engine_quick_reply import _AnswersTheDesktopDirectly
 from .cognitive_engine_thinking_loop import _RunsTheThinkingLoop
 from .live_mind_contract import (
@@ -275,12 +271,11 @@ async def _keep_the_cycle_open_while_it_is_working(
         # ends, which is every ordinary turn.
         return
 
-def _history_budget_for(system_prompt: str, max_tokens: int) -> int:
-    """What is left of the turn's reading budget once the prompt is served.
+def _history_budget_for(max_tokens: int) -> int:
+    """The turn's reading budget, in characters.
 
     Zero when nothing has been timed, which means the conversation goes
-    through whole rather than cut by a guess — the same answer
-    ``budget_for_answer`` gives for the system prompt.
+    through whole rather than cut by a guess.
     """
 
     try:
@@ -294,18 +289,15 @@ def _history_budget_for(system_prompt: str, max_tokens: int) -> int:
             action="left the delivered conversation whole, with no reading budget",
         )
         return 0
-    if afford <= 0:
-        return 0
-    return max(0, afford - len(str(system_prompt or "")))
+    return max(0, afford)
 
 
 def _fit_history_to_what_is_left(
     history_messages: list[dict[str, str]],
     *,
-    system_prompt: str,
     max_tokens: int,
 ) -> tuple[list[dict[str, str]], str]:
-    """Hold the delivered conversation to the same budget as the prompt.
+    """Hold the delivered conversation to what the turn can read.
 
     History was the one input with no budget. LIVE 2026-09-17, "Aura, what
     is it like to be you": 83 messages, 10,414 tokens, 83.44s of prefill
@@ -319,7 +311,7 @@ def _fit_history_to_what_is_left(
 
     from core.conversation.history_reach import READ_AS_IT_GOES_CHARS, measure_reach
 
-    budget = _history_budget_for(system_prompt, max_tokens)
+    budget = _history_budget_for(max_tokens)
     if budget <= 0 or not history_messages:
         return history_messages, ""
     # A conversation that is read as it goes on is read already but for what is new in it.
@@ -1655,18 +1647,6 @@ def _note_the_quick_reply_contract(
         ambient_grounding_blocks.append(
             f"{live_mind_grounding}\n[END LIVE MIND CONTEXT]"
         )
-
-
-#: The one authority head every desktop turn shares, byte for byte.
-#:
-#: The prompt cache can only reuse a prefix. Five variants of this sentence,
-#: selected per turn, meant no two turns of a conversation shared one — so
-#: every turn paid a full prefill. What differs per turn is a directive about
-#: that turn, and it travels with the turn as a dynamic contract instead.
-_DESKTOP_AUTHORITY_HEAD = "You are Aura speaking through the live desktop CognitiveEngine."
-
-
-
 
 
 def shape_for_response_format(requested: Any) -> str:

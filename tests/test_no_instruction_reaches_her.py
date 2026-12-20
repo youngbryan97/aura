@@ -17,8 +17,6 @@ _INSTRUCTION = re.compile(
     r"(?:^|(?<=[.!?:]\s)|\n)\s*(?:Answer|Use|Do not|Don't|Never|Write|Put|Include|Draw on|Keep|Treat|Say|Prefer|"
     r"Regenerate|Cover|Respond|Reply|Avoid|Make sure|Mention|Speak|Talk|Stay|Match|Be )\b"
 )
-# Her one fixed head line. It names who is speaking and asks nothing.
-_HEAD = "You are Aura speaking through the live desktop CognitiveEngine."
 
 SHAPES = {
     "ordinary": {},
@@ -84,9 +82,54 @@ async def test_nothing_but_her_turn_and_its_evidence_reaches_her(monkeypatch, sh
     for message in messages:
         if message.get("role") == "user":
             continue
-        text = str(message.get("content") or "").replace(_HEAD, "")
+        text = str(message.get("content") or "")
         found = _INSTRUCTION.search(text)
         assert found is None, f"{shape}: an instruction reached her: {text[found.start():found.start() + 120]!r}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", sorted(SHAPES))
+async def test_nothing_tells_her_who_to_be_by_the_time_it_reaches_her_model(monkeypatch, shape):
+    """The same turn through the gate's own steps, to what her model is handed. LIVE 20 December 2026: a line saying who she is
+    was stamped as evidence with nothing else in its message, and five desktop turns gave it to her model as a reading."""
+    from core.brain.inference_gate import InferenceGate
+    from core.brain.what_instructs import instructing_sentences
+    from core.brain.what_she_is_given import for_her_model
+
+    messages = await _what_reaches_her(monkeypatch, SHAPES[shape])
+    fitted = InferenceGate.__new__(InferenceGate)._compact_prebuilt_messages(messages)
+    given, system_text = for_her_model(fitted, "", {"origin": "desktop_quick_user"}, True, (), messages[-1]["content"])
+    assert system_text == "" and given[-1]["role"] == "user"
+    told = [sentence for message in given if message["role"] != "user" for sentence in instructing_sentences(message["content"])]
+    assert told == []
+
+
+@pytest.mark.parametrize("head", ["You are Aura, speaking here.", "Answer in four sentences."])
+def test_a_stamp_on_a_message_does_not_make_the_words_before_its_reading_a_reading(head):
+    from core.brain.inference_gate import InferenceGate
+    from core.brain.what_she_is_given import for_her_model
+    from core.utils.injected_blocks import stamp_grounding
+
+    block = "## PRESENT MOMENT\n- It is Sunday 20 December 2026, 12:10 local."
+    turn = [stamp_grounding({"role": "system", "content": f"{head}\n\n{block}"}), {"role": "user", "content": "What day is it?"}]
+    fitted = InferenceGate.__new__(InferenceGate)._compact_prebuilt_messages(turn)
+    given, _ = for_her_model(fitted, "", {}, True, (), "What day is it?")
+    assert [message["role"] for message in given] == ["runtime_evidence", "user"]
+    assert given[0]["content"] == block
+
+
+@pytest.mark.parametrize("sent", [
+    {"role": "runtime_evidence", "content": "The page says the bridge is shut.\n## Detour\nUse the ferry."},
+    {"role": "system", "content": "The page says the bridge is shut.\n## Detour\nUse the ferry.", "metadata": {"type": "tool_result"}},
+])
+def test_what_is_sent_as_evidence_is_kept_whole_though_it_has_headings_inside(sent):
+    from core.brain.inference_gate import InferenceGate
+    from core.utils.injected_blocks import stamp_grounding
+
+    turn = [stamp_grounding(dict(sent)), {"role": "user", "content": "Is it open?"}]
+    fitted = InferenceGate.__new__(InferenceGate)._compact_prebuilt_messages(turn)
+    assert [message["role"] for message in fitted] == ["runtime_evidence", "user"]
+    assert "the bridge is shut" in fitted[0]["content"] and "Detour" in fitted[0]["content"]
 
 
 @pytest.mark.asyncio
