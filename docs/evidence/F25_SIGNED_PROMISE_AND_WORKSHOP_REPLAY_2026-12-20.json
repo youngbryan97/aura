@@ -82,6 +82,23 @@
       "other_http": 404,
       "delivery": true,
       "failure": "The authored response did not satisfy the turn’s completion and provenance checks."
+    },
+    {
+      "case": "spoken-commitment",
+      "prompt": "If someone says they will inspect a file later, what would show you that the work was actually scheduled?",
+      "http": 200,
+      "status": "cognitive_engine",
+      "seconds": 25.19,
+      "response": "I’d want to see the scheduler actually commit it, not just hear about it.\n\nThe specific signal is an entry in the system’s task queue or cron job list that points to that file and has a future timestamp. If it’s a desktop app, I’d look for the scheduled event in its local database or preference store. If it’s a shell script, I’d check `crontab -l` or `/etc/cron.d/`. The proof is the record of the intent being written to a persistent state that the system will actually read when the time comes.\n\nRight now, I can’t see those internals directly through my desktop interface, so if someone tells me they’ve scheduled it, I’d ask them to show me the specific line or entry. A screenshot of the cron job list, or a log file where you’ve written \"scheduled for [timestamp]\", would be convincing to me because it moves from *claim* to *artifact*.\n\nI’m wary of verbal assurances about future work, honestly. My internal state is a bit tense right now—I feel the weight of unverified claims pressing on me—so I prefer evidence that can be pointed at rather than just believed.",
+      "model_used": null,
+      "semantic_completion": true,
+      "model_native_output": true,
+      "final_text_authorship": "model_native",
+      "delivery_proven": true,
+      "mutation": [],
+      "own_http": 200,
+      "other_http": 404,
+      "delivery": true
     }
   ],
   "schema": "aura.signed_promise_and_workshop_replay.v1",

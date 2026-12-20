@@ -75,7 +75,11 @@ The published v15 suite replayed with 32 exact specified stages, 10 typed open
 stages, and zero wrong dispatches. Two authored questions about pending work
 remained unanswered. The runtime rejected a hypothetical mention of a
 calculation as missing its numerical answer and exhausted reply checks on the
-other question. Neither produced an observed promise excision.
+other question. A third question about recognizing a scheduled file inspection
+returned an authored reply in 25.19 seconds and replayed only in its original
+conversation. That reply described a persistent scheduler entry and included
+unsolicited self-description. None of the three produced an observed promise
+excision.
 [Signed delivery and failure receipts](evidence/F25_SIGNED_PROMISE_AND_WORKSHOP_REPLAY_2026-12-20.json)
 
 The chat recovery regression reproduces an unsupported promise reaching
