@@ -126,9 +126,10 @@ class BodyState:
         except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
             logger.debug("Disk usage unavailable (%s: %s)", type(exc).__name__, exc)
 
-        working_memory = getattr(cognition, "working_memory", None)
-        context_pressure = keep("context_pressure", (len(working_memory) - 24) / 96.0
-                                if working_memory is not None else None)
+        from core.state.one_working_memory import how_full
+
+        context_pressure = keep("context_pressure", how_full(cognition)
+                                if getattr(cognition, "working_memory", None) is not None else None)
         circuits = health.get("circuits") if isinstance(health, dict) else None
         failures = (
             sum(isinstance(value, dict) and value.get("state") == "open" for value in circuits.values())

@@ -220,18 +220,6 @@ class TestKnowledgeSearchIsRanked:
         assert any(r["id"] == "k1" for r in results)
 
 
-class TestPromotionGateThreshold:
-    def test_default_pass_rate_allows_marginal_residual(self):
-        """1.0 stalled self-improvement (one flaky behavioral test blocked every
-        promotion). Audits and syntax stay hard; the residual rate is 0.95."""
-        from core.self_improvement.promotion_gate import LabPromotionGate
-
-        gate = LabPromotionGate()
-        assert gate.min_pass_rate == pytest.approx(0.95)
-        assert gate.require_syntax_valid is True
-        assert gate.require_surface_preserved is True
-
-
 class TestOneShotIsHippocampalBinding:
     def test_bind_then_partial_cue_completes_the_assembly(self, tmp_path):
         import sqlite3

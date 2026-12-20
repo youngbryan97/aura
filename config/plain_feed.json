@@ -291,16 +291,6 @@
    "plain": "Put off a turn ({0}); it runs later."
   },
   {
-   "logger": "LLM.MLX",
-   "says": "Tool-call budget: asked=%d configured=%d carries_a_document=%s → %d",
-   "plain": "Allowed up to {3} tokens for an answer that may use tools."
-  },
-  {
-   "logger": "LLM.MLX",
-   "says": "Tool loop payload: system=%d chars, objective=%d chars, evidence=%d blocks, tools=%d",
-   "plain": "Asked her model, offering {3} tools."
-  },
-  {
    "logger": "core.mind_tick",
    "says": "MindTick: Registered phase '%s'",
    "plain": "Added the step '{0}' to her thinking cycle."
@@ -384,11 +374,6 @@
    "logger": "WorldModel.BeliefGraph",
    "says": "Dissonance Rejected: New data '%s' (Weight: %.2f) weaker than existing '%s' (Weight: %.2f)",
    "plain": "Kept what she already believed about {0}; the new information was weaker."
-  },
-  {
-   "logger": "Aura.Memory.Attention",
-   "says": "Compressed %d items into a Latent Seed Thought.",
-   "plain": "Condensed {0} things she was holding in mind into one summary thought."
   },
   {
    "logger": "Aura.IntegrityMonitor",
@@ -486,11 +471,6 @@
    "plain": "Going to {0}"
   },
   {
-   "logger": "Aura.PhiCore",
-   "says": "PhiCore drained %d worker residual state(s); grassmann history now %d/%d.",
-   "plain": "Gathered {0} recent readings from her model to measure phi."
-  },
-  {
    "logger": "Aura.HerGoalAtWork",
    "says": "'%s': %d call(s) this pass (%s); %d in all; %s",
    "plain": "Worked on her goal '{0}': {1} steps this time, {3} so far."
@@ -524,11 +504,6 @@
    "logger": "Aura.Ontogeny.Trainer",
    "says": "ontogeny: fitted %s across %d actions on %d episodes — holdout %.3f vs base %.3f (%s)",
    "plain": "Retrained one of her habits ({0}) on {2} past episodes."
-  },
-  {
-   "logger": "LLM.MLX",
-   "says": "Tools offered (%s) and none called; model produced: %s",
-   "plain": "She was offered tools ({0}) and answered without them."
   },
   {
    "logger": "Aura.ResourceGovernor",
@@ -566,16 +541,6 @@
    "plain": "Looking for bugs in her own code…"
   },
   {
-   "logger": "SelfModification.Engine",
-   "says": "Found %d bugs that can be fixed",
-   "plain": "Found {0} bugs she can fix."
-  },
-  {
-   "logger": "SelfModification.Engine",
-   "says": "No bugs detected - system healthy (idle)",
-   "plain": "Found no bugs."
-  },
-  {
    "logger": "Aura.SovereignPruner",
    "says": "[PRUNER] Consolidating %d memory task(s) this pass (deferred=%d).",
    "plain": "Tidying {0} memory jobs now ({1} put off)."
@@ -611,11 +576,6 @@
    "plain": "Checking her email."
   },
   {
-   "logger": "Skills.Email",
-   "says": "Inbox check: %d unread",
-   "plain": "Her inbox has {0} unread emails."
-  },
-  {
    "logger": "Skills.Reddit",
    "says": "Loaded %d non-expired Reddit session cookie(s) for validation.",
    "plain": "Loaded her Reddit sign-in."
@@ -626,19 +586,9 @@
    "plain": "Background generation on {0} waits ({1})."
   },
   {
-   "logger": "LLM.MLX",
-   "says": "Tools offered (%s) and the generation came back empty on turn %d.",
-   "plain": "She was offered tools and her model gave back nothing."
-  },
-  {
    "logger": "core.brain.cognitive_engine",
    "says": "CognitiveEngine: Registered augmentor %s",
    "plain": "Added {0} to how she thinks."
-  },
-  {
-   "logger": "Aura.Resilience.MemoryGovernor",
-   "says": "Memory Governor resource lifecycle %s → %s; trend baseline reset.",
-   "plain": "Her model went from {0} to {1}, so her memory trend is measured afresh."
   },
   {
    "logger": "Aura.ResilienceEngine",
@@ -659,11 +609,6 @@
    "logger": "Aura.CognitiveIntegration",
    "says": "Endogenous fitness: %s began (%s; measured %s, defaulted %s).",
    "plain": "Her own sense of how well she is doing: {0} began ({1})."
-  },
-  {
-   "logger": "Aura.Core",
-   "says": "Event loop starved, not blocked: %.2fs of lag on %.0f%% of a core (%d such samples this run). %s",
-   "plain": "Her main thread fell {0:.1f} seconds behind; her own work held it, not the computer."
   },
   {
    "logger": "Aura.Cognitive.AnomalyDetector",
@@ -731,11 +676,6 @@
    "plain": "A fact was not added to her knowledge: {0}."
   },
   {
-   "logger": "Aura.MemoryGuard",
-   "says": "MemoryGuard: Triggering HIGH PRESSURE mode in LLM Router (%s%%)",
-   "plain": "Memory is running low ({0}% used), so her models run in a lighter mode."
-  },
-  {
    "logger": "Aura.CollectorPauses",
    "says": "a generation-%d collection held %s %.0f ms (collected %s, uncollectable %s), %s",
    "plain": "Python's memory cleanup paused {1} for {2:.0f} ms."
@@ -759,6 +699,96 @@
    "logger": "Aura.Telemetry",
    "says": "EVR[%s] %s",
    "plain": "One of her measured readings crossed one of its limits, or came back inside them."
+  },
+  {
+   "logger": "Aura.PhiCore",
+   "says": "PhiCore drained %d worker residual state(s); grassmann transitions now %d/%d.",
+   "plain": "Gathered {0} recent readings from her model to measure phi."
+  },
+  {
+   "logger": "Aura.TurnReceipt",
+   "says": "turn %r %s",
+   "plain": "How a turn of hers went: {1}."
+  },
+  {
+   "logger": "Aura.Core.Kernel",
+   "says": "LOOP| %s",
+   "plain": "She finished a round of thought. Its measurements are in the details."
+  },
+  {
+   "logger": "Aura.FictionalSynthesis",
+   "says": "MIST: System idle (%.0fs). Initiating background synthesis cycle #%d...",
+   "plain": "Nothing has been asked of her for {0:.0f} seconds, so she began putting ideas together in the background."
+  },
+  {
+   "logger": "Aura.SnapshotManager",
+   "says": "Cognitive Snapshot Manager ONLINE",
+   "plain": "The part of her that saves her state is running."
+  },
+  {
+   "logger": "Aura.Server.WebSocket",
+   "says": "WS: Client connected. Total: %d",
+   "plain": "A window connected to her. {0} connected now."
+  },
+  {
+   "logger": "Aura.NarrativeThread",
+   "says": "Generated Narrative v%s (provenance=%s)",
+   "plain": "She wrote version {0} of her account of herself."
+  },
+  {
+   "logger": "Aura.Mycelium",
+   "says": "[MYCELIUM] Hypha added: %s (%s)",
+   "plain": "Linked two parts of her: {0}."
+  },
+  {
+   "logger": "Aura.Allostasis",
+   "says": "[Allostasis] resource lifecycle %s → %s; RSS trend evidence reset.",
+   "plain": "Her model went from {0} to {1}, so her memory trend is measured afresh."
+  },
+  {
+   "logger": "Aura.BootPhases",
+   "says": "boot %s",
+   "plain": "Starting up: {0}."
+  },
+  {
+   "logger": "Aura.HowGoodIsThis",
+   "says": "she added %r to what she judges a situation by, worth %.2f",
+   "plain": "She judges a situation by one more thing: {0}."
+  },
+  {
+   "logger": "Aura.StemCell",
+   "says": "stem cell captured: organ=%s schema=%s bytes=%d",
+   "plain": "Saved a spare copy of her {0}, to rebuild it from."
+  },
+  {
+   "logger": "Aura.ResilienceEngine",
+   "says": "[Resilience] Failure recorded [%s] sev=%.2f stakes=%.2f novelty=%.2f/%.2f → frustration=%.2f depletion=%.2f state=%s",
+   "plain": "Something of hers failed ({0}). She is {7}."
+  },
+  {
+   "logger": "Aura.Cognitive.AnomalyDetector",
+   "says": "Statistical novelty observed: threat=%.4f distance=%.4f slope=%.4f streak=%d event_id=%s",
+   "plain": "Something happened that was unlike what usually does."
+  },
+  {
+   "logger": "core.transparency.dev_mode",
+   "says": "Tool Deferred: %s in %.0fms (%s)",
+   "plain": "Put off using {0} ({2})."
+  },
+  {
+   "logger": "Aura.Main",
+   "says": "Waiting for API Server health check: %s",
+   "plain": "Waiting for her server to answer."
+  },
+  {
+   "logger": "Consciousness.Substrate",
+   "says": "Substrate state restored.",
+   "plain": "Her inner state is back as it was when she stopped."
+  },
+  {
+   "logger": "Aura.Senses.Ears",
+   "says": "SovereignEars: Bridged to Isolated Sensory Process",
+   "plain": "Her hearing is connected."
   }
  ]
 }

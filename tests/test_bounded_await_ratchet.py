@@ -70,7 +70,6 @@ ALLOWED_LEGACY_OFFENDERS: frozenset[tuple[str, str, str]] = frozenset(
         ("core/consciousness/heartbeat.py", "_gather_state", "get"),
         ("core/consciousness/homeostatic_coupling.py", "_read_affect", "get"),
         ("core/consciousness/parallel_branches.py", "branch_yield", "wait"),
-        ("core/conversation/tagged_reply_queue.py", "get", "get"),
         ("core/cybernetics/omni_tool.py", "_watch_daemon", "wait"),
         ("core/cybernetics/tricorder.py", "_process_empathy", "get"),
         ("core/cybernetics/tricorder.py", "_process_violations", "get"),

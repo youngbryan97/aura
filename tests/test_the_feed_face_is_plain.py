@@ -54,6 +54,24 @@ def test_every_sentence_is_for_a_line_still_in_her_code():
     assert tool.stale_entries() == []
 
 
+def test_a_line_her_code_no_longer_writes_goes_with_its_sentence_and_no_other_does(tmp_path, monkeypatch):
+    import plain_feed as tool
+
+    book, feed = tmp_path / "plain_feed.json", tmp_path / "feed.json"
+    book.write_text(json.dumps({"lines": [{"logger": "A", "says": "kept %d things", "plain": "Kept {0}."},
+                                          {"logger": "A", "says": "lost %d things", "plain": "Lost {0}."}]}))
+    feed.write_text(json.dumps({"lines": [{"logger": "A", "text": "kept 3 things", "count": 2},
+                                          {"logger": "A", "text": "lost 4 things", "count": 5},
+                                          {"logger": "B", "text": "lost 4 things", "count": 1}]}))
+    monkeypatch.setattr(tool, "CATALOGUE", book)
+    monkeypatch.setattr(tool, "call_sites", lambda: [{"logger": "A", "says": "kept %d things", "kind": "%"}])
+
+    assert tool.drop_gone(feed) == (1, 1)
+    assert [row["says"] for row in json.loads(book.read_text())["lines"]] == ["kept %d things"]
+    assert [(row["logger"], row["text"]) for row in json.loads(feed.read_text())["lines"]] == [
+        ("A", "kept 3 things"), ("B", "lost 4 things")]
+
+
 def test_a_call_that_gives_its_own_sentence_is_shown_by_it():
     record = logging.LogRecord("Aura.Core.Orchestrator", logging.INFO, __file__, 1, "%s", ("═══ PULSE ═══",), None)
     record.plain = "Health check: required checks passed. She is ready to talk."

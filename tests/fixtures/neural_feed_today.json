@@ -173,11 +173,6 @@
 "count": 12
 },
 {
-"logger": "LLM.MLX",
-"text": "Tool-call budget: asked=4096 configured=4096 carries_a_document=True → 4096",
-"count": 12
-},
-{
 "logger": "Aura.HerGoalAtWork",
 "text": "'Running a self-integrity scan' is stalled; no pass",
 "count": 12
@@ -195,11 +190,6 @@
 {
 "logger": "WorldModel.BeliefGraph",
 "text": "Dissonance Rejected: New data 'latent_seed_thought' (Weight: 0.99) weaker than existing 'latent_seed_thought' (Weight: 0.99)",
-"count": 11
-},
-{
-"logger": "Aura.Memory.Attention",
-"text": "Compressed 50 items into a Latent Seed Thought.",
 "count": 11
 },
 {
@@ -348,16 +338,6 @@
 "count": 5
 },
 {
-"logger": "SelfModification.Engine",
-"text": "Found 0 bugs that can be fixed",
-"count": 5
-},
-{
-"logger": "SelfModification.Engine",
-"text": "No bugs detected - system healthy (idle)",
-"count": 5
-},
-{
 "logger": "Aura.Capability",
 "text": "Capability: Generated token [REDACTED_TOKEN] for tools: ['web_search']",
 "count": 5
@@ -410,11 +390,6 @@
 {
 "logger": "Aura.Initiative",
 "text": "Checking email for autonomous initiatives...",
-"count": 4
-},
-{
-"logger": "Skills.Email",
-"text": "Inbox check: 59 unread",
 "count": 4
 },
 {
@@ -474,17 +449,7 @@
 },
 {
 "logger": "LLM.MLX",
-"text": "Tool loop payload: system=0 chars, objective=71 chars, evidence=10 blocks, tools=5",
-"count": 4
-},
-{
-"logger": "LLM.MLX",
 "text": "[MLX] Deferring background generation for Aura-Qwen3.8-27B-persona-crsm-7f6a2e83f73f5eef9d15 (memory_pressure).",
-"count": 4
-},
-{
-"logger": "LLM.MLX",
-"text": "Tools offered (check_draft,edit_draft,find_in_source,offer_draft,read_source) and the generation came back empty on turn 1.",
 "count": 4
 },
 {
@@ -1093,11 +1058,6 @@
 "count": 2
 },
 {
-"logger": "Aura.Resilience.MemoryGovernor",
-"text": "Memory Governor resource lifecycle model_loading → steady; trend baseline reset.",
-"count": 2
-},
-{
 "logger": "Aura.Together",
 "text": "Watching with person:bryan: stays quiet (welcome 0.250 x worth 0.006 x (1 + 0.00 lost by waiting) = 0.001 against (1 - welcome) x attention held 0.500 = 0.375).",
 "count": 2
@@ -1118,16 +1078,6 @@
 "count": 2
 },
 {
-"logger": "LLM.MLX",
-"text": "Tool loop payload: system=0 chars, objective=0 chars, evidence=2 blocks, tools=3",
-"count": 2
-},
-{
-"logger": "LLM.MLX",
-"text": "Tool-call budget: asked=256 configured=4096 carries_a_document=False → 256",
-"count": 2
-},
-{
 "logger": "Aura.CollectorPauses",
 "text": "a generation-2 collection held a thread 59 ms (collected 0, uncollectable 0)",
 "count": 2
@@ -1143,11 +1093,6 @@
 "count": 2
 },
 {
-"logger": "LLM.MLX",
-"text": "Tools offered (check_draft,edit_draft,find_in_source,offer_draft,read_source) and none called; model produced: Let me try to understand the situation. I'm Aura, and Bryan is running a self-integrity scan on my source code. In previous turns of this conversation (which were cut off midway), I was reading `core/",
-"count": 2
-},
-{
 "logger": "Aura.PhiCore",
 "text": "PhiCore live: residual_stream_grassmann φs=0.29799 grounding=activation_geometry best_grounded=True net=None",
 "count": 2
@@ -1155,16 +1100,6 @@
 {
 "logger": "LLM.MLX",
 "text": "[MLX] first-token ceiling 108.0s for a 3554-char prompt (18 max tokens)",
-"count": 2
-},
-{
-"logger": "LLM.MLX",
-"text": "Tool loop payload: system=0 chars, objective=71 chars, evidence=9 blocks, tools=5",
-"count": 2
-},
-{
-"logger": "LLM.MLX",
-"text": "Tool loop payload: system=0 chars, objective=71 chars, evidence=11 blocks, tools=5",
 "count": 2
 },
 {
@@ -5588,11 +5523,6 @@
 "count": 1
 },
 {
-"logger": "Aura.Resilience.MemoryGovernor",
-"text": "Memory Governor resource lifecycle boot → model_loading; trend baseline reset.",
-"count": 1
-},
-{
 "logger": "Aura.CRSMClosureScheduler",
 "text": "CRSM-to-LoRA closure scheduler online (check 900s, cooldown 21600s, floor 40GB)",
 "count": 1
@@ -8198,11 +8128,6 @@
 "count": 1
 },
 {
-"logger": "Aura.Resilience.MemoryGovernor",
-"text": "Memory Governor resource lifecycle steady → model_loading; trend baseline reset.",
-"count": 1
-},
-{
 "logger": "Aura.PhiCore",
 "text": "PhiCore live: affective φs=0.14646 grounding=state_summary best_grounded=False net=None",
 "count": 1
@@ -8345,11 +8270,6 @@
 {
 "logger": "LLM.MLX",
 "text": "[MLX] first-token ceiling 90.0s for a 3270-char prompt (99 max tokens)",
-"count": 1
-},
-{
-"logger": "Aura.PhiCore",
-"text": "PhiCore drained 1072 worker residual state(s); grassmann history now 1824/50.",
 "count": 1
 },
 {
@@ -9859,11 +9779,6 @@
 },
 {
 "logger": "LLM.MLX",
-"text": "Tool loop payload: system=0 chars, objective=29 chars, evidence=23 blocks, tools=5",
-"count": 1
-},
-{
-"logger": "LLM.MLX",
 "text": "[MLX] first-token ceiling 90.0s for a 11725-char prompt (4096 max tokens)",
 "count": 1
 },
@@ -9890,11 +9805,6 @@
 {
 "logger": "Aura.Will",
 "text": "UnifiedWill: outcome reinforced for receipt will_92f055a8a235: outcome=success, reward=0.100, updated assertiveness=0.605",
-"count": 1
-},
-{
-"logger": "Aura.PhiCore",
-"text": "PhiCore drained 64 worker residual state(s); grassmann history now 2000/50.",
 "count": 1
 },
 {
@@ -10019,11 +9929,6 @@
 },
 {
 "logger": "LLM.MLX",
-"text": "Tool loop payload: system=0 chars, objective=29 chars, evidence=24 blocks, tools=5",
-"count": 1
-},
-{
-"logger": "LLM.MLX",
 "text": "[MLX] first-token ceiling 90.0s for a 12081-char prompt (4096 max tokens)",
 "count": 1
 },
@@ -10060,11 +9965,6 @@
 {
 "logger": "Aura.Together",
 "text": "Watching with person:bryan: stays quiet (welcome 0.250 x worth 0.009 x (1 + 0.00 lost by waiting) = 0.002 against (1 - welcome) x attention held 0.583 = 0.438).",
-"count": 1
-},
-{
-"logger": "Aura.PhiCore",
-"text": "PhiCore drained 80 worker residual state(s); grassmann history now 2000/50.",
 "count": 1
 },
 {
@@ -10344,11 +10244,6 @@
 },
 {
 "logger": "LLM.MLX",
-"text": "Tool loop payload: system=0 chars, objective=71 chars, evidence=13 blocks, tools=5",
-"count": 1
-},
-{
-"logger": "LLM.MLX",
 "text": "[MLX] first-token ceiling 108.0s for a 15299-char prompt (4096 max tokens)",
 "count": 1
 },
@@ -10398,11 +10293,6 @@
 "count": 1
 },
 {
-"logger": "LLM.MLX",
-"text": "Tools offered (check_draft,edit_draft,find_in_source,offer_draft,read_source) and none called; model produced: I need to understand the context of where `user_message` is defined in this function, and what `_visible",
-"count": 1
-},
-{
 "logger": "Aura.HerGoalAtWork",
 "text": "'Find something productive to work on — a task, a fix, or an ': 2 call(s) this pass (read_source, read_source); 1313 in all; working",
 "count": 1
@@ -10440,11 +10330,6 @@
 {
 "logger": "LLM.MLX",
 "text": "[MLX] first-token ceiling 108.0s for a 3531-char prompt (22 max tokens)",
-"count": 1
-},
-{
-"logger": "Aura.PhiCore",
-"text": "PhiCore drained 368 worker residual state(s); grassmann history now 2000/50.",
 "count": 1
 },
 {
@@ -10569,11 +10454,6 @@
 },
 {
 "logger": "LLM.MLX",
-"text": "Tool loop payload: system=0 chars, objective=71 chars, evidence=8 blocks, tools=5",
-"count": 1
-},
-{
-"logger": "LLM.MLX",
 "text": "[MLX] first-token ceiling 108.0s for a 11413-char prompt (4096 max tokens)",
 "count": 1
 },
@@ -10590,11 +10470,6 @@
 {
 "logger": "Aura.CollectorPauses",
 "text": "a generation-2 collection held a thread 56 ms (collected 359, uncollectable 0)",
-"count": 1
-},
-{
-"logger": "LLM.MLX",
-"text": "Tools offered (check_draft,edit_draft,find_in_source,offer_draft,read_source) and none called; model produced: Let me look at the function signature and how `user_message` is defined, plus what `_visible",
 "count": 1
 },
 {
@@ -10620,11 +10495,6 @@
 {
 "logger": "Aura.Together",
 "text": "Watching with person:bryan: stays quiet (welcome 0.250 x worth 0.093 x (1 + 0.00 lost by waiting) = 0.023 against (1 - welcome) x attention held 0.810 = 0.607).",
-"count": 1
-},
-{
-"logger": "Aura.PhiCore",
-"text": "PhiCore drained 16 worker residual state(s); grassmann history now 2000/50.",
 "count": 1
 },
 {
@@ -10715,11 +10585,6 @@
 {
 "logger": "Aura.Core.Orchestrator",
 "text": "═══ UNIFIED HEALTH PULSE ═══ | System: CPU 7.9817559880001125% | RAM 54.8% | Uptime: 917s | Runtime: HEALTHY | Required probes: PASS | Subsystem audit: PASS | Conversation: PASS | Heartbeats: 11/11 ACTIVE | ═══════════════════════════",
-"count": 1
-},
-{
-"logger": "Aura.Core",
-"text": "Event loop starved, not blocked: 0.79s of lag on 4% of a core (1 such samples this run). Its own process held it (the GIL or threads it started), not the host (the rest of this process used 1.51 cores meanwhile; host load 0.15 per core). Ran meanwhile: Aura_Cognition_10 70% of a core at thread.py:90 _worker, from runtime_hygiene.py:1092 _wrapped_run; Aura_Cognition_1 58% of a core at thread.py:90 _worker, from runtime_hygiene.py:1092 _wrapped_run; AuraHealthIntegritySnapshot 7% of a core at pathlib.py:1013 open, from a_promise_with_a_test.py:155 promises_whose_test_is_missing.",
 "count": 1
 },
 {
@@ -12158,11 +12023,6 @@
 "count": 1
 },
 {
-"logger": "LLM.MLX",
-"text": "Tools offered (check_draft,edit_draft,find_in_source,offer_draft,read_source) and none called; model produced: Now I can see the full picture. The function `_assess",
-"count": 1
-},
-{
 "logger": "Aura.HerGoalAtWork",
 "text": "'Find something productive to work on — a task, a fix, or an ': 1 call(s) this pass (read_source); 1314 in all; working",
 "count": 1
@@ -12170,11 +12030,6 @@
 {
 "logger": "Aura.CollectorPauses",
 "text": "a generation-2 collection held a thread 114 ms (collected 8, uncollectable 0)",
-"count": 1
-},
-{
-"logger": "Aura.PhiCore",
-"text": "PhiCore drained 112 worker residual state(s); grassmann history now 2000/50.",
 "count": 1
 },
 {
@@ -15083,11 +14938,6 @@
 "count": 1
 },
 {
-"logger": "Aura.Core",
-"text": "Event loop starved, not blocked: 0.78s of lag on 5% of a core (2 such samples this run). Its own process held it (the GIL or threads it started), not the host (the rest of this process used 0.79 cores meanwhile; host load 0.17 per core). Ran meanwhile: Aura_Cognition_14 28% of a core at thread.py:90 _worker, from runtime_hygiene.py:1092 _wrapped_run; AuraHealthProbe_0 7% of a core at thread.py:90 _worker; Aura_Cognition_3 6% of a core at thread.py:90 _worker, from runtime_hygiene.py:1092 _wrapped_run.",
-"count": 1
-},
-{
 "logger": "Aura.Core.Orchestrator",
 "text": "═══ UNIFIED HEALTH PULSE ═══ | System: CPU 11.978609627340989% | RAM 58.4% | Uptime: 3337s | Runtime: HEALTHY | Required probes: PASS | Subsystem audit: PASS | Conversation: PASS | Heartbeats: 11/11 ACTIVE | ═══════════════════════════",
 "count": 1
@@ -15883,11 +15733,6 @@
 "count": 1
 },
 {
-"logger": "LLM.MLX",
-"text": "Tools offered (point_at_on_screen,reveal_file,show_page) and none called; model produced: I can see the Chrome browser, but I don't see any back button text on the screen to point at. The back button is a small arrow icon in the toolbar (to the left of the address bar), and it doesn't have",
-"count": 1
-},
-{
 "logger": "Aura.Perception.AmbientPresence",
 "text": "remark: offered to the bubble",
 "count": 1
@@ -15915,11 +15760,6 @@
 {
 "logger": "Consciousness.SubstrateAuthority",
 "text": "SubstrateAuthority: neurochemical norepinephrine_overload began (norepinephrine=0.929); events still moving her cortisol: threat 6x (1.58), prediction_error 3x (0.53), novelty 22x (0.41).",
-"count": 1
-},
-{
-"logger": "Aura.PhiCore",
-"text": "PhiCore drained 160 worker residual state(s); grassmann history now 2000/50.",
 "count": 1
 },
 {
@@ -16360,11 +16200,6 @@
 {
 "logger": "Aura.MemoryGuard",
 "text": "RAM CRITICAL (83%) - Strike 1. Defensive Mode Active.",
-"count": 1
-},
-{
-"logger": "Aura.MemoryGuard",
-"text": "MemoryGuard: Triggering HIGH PRESSURE mode in LLM Router (83%)",
 "count": 1
 },
 {

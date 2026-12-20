@@ -11,6 +11,7 @@ occurs.
     python tools/plain_feed.py --missing 40            # the lines most worth a sentence, most frequent first
     python tools/plain_feed.py --capture LOG --since 2026-11-16T19:31:40 --until 2026-11-16T20:41:56 --out FIXTURE
     python tools/plain_feed.py --check                 # fails below config/plain_feed_baseline.json, or on a stale entry
+    python tools/plain_feed.py --drop-gone             # what her code no longer writes, out of the sentences and the feed
 """
 from __future__ import annotations
 
@@ -223,6 +224,25 @@ def stale_entries() -> list[tuple[str, str]]:
     return [key for key in catalogue() if key[1] not in present]
 
 
+def drop_gone(fixture: Path = FIXTURE) -> tuple[int, int]:
+    """Take the sentences of lines her code no longer writes out of the catalogue, and those lines out of the captured
+    feed: no card shows them again, and left in they count against the share for good. How many of each went."""
+    gone = set(stale_entries())
+    if not gone:
+        return 0, 0
+    kept = json.loads(CATALOGUE.read_text(encoding="utf-8"))
+    patterns = [(row["logger"], pattern_of(row["says"], row.get("kind", "%"))) for row in kept["lines"]
+                if (row["logger"], row["says"]) in gone]
+    kept["lines"] = [row for row in kept["lines"] if (row["logger"], row["says"]) not in gone]
+    CATALOGUE.write_text(json.dumps(kept, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    feed = json.loads(fixture.read_text(encoding="utf-8"))
+    before = len(feed["lines"])
+    feed["lines"] = [row for row in feed["lines"]
+                     if not any(row["logger"] == name and pattern.fullmatch(row["text"]) for name, pattern in patterns)]
+    fixture.write_text(json.dumps(feed, ensure_ascii=False, indent=0) + "\n", encoding="utf-8")
+    return len(gone), before - len(feed["lines"])
+
+
 def capture(log: Path, since: str, out: Path, until: str = "~") -> int:
     counts: collections.Counter = collections.Counter()
     with log.open("rb") as handle:
@@ -249,10 +269,14 @@ def main() -> int:
     parser.add_argument("--until", default="~")
     parser.add_argument("--out", type=Path, default=FIXTURE)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--drop-gone", action="store_true")
     args = parser.parse_args()
     if args.capture:
         print(f"{capture(args.capture, args.since, args.out, args.until)} events captured to {args.out}")
         return 0
+    if args.drop_gone:
+        sentences, lines = drop_gone()
+        print(f"{sentences} sentences and {lines} captured lines went; her code no longer writes them")
     result = measure()
     print(f"{result['share']:.1%} of the feed's events have a plain face ({result['plain']:,} of {result['events']:,}); "
           f"{result['not_found_in_code']:,} came from lines not found in her code, "

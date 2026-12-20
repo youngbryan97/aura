@@ -3,6 +3,9 @@
 Explicit reference profiles support a numerical comparison. Live reports
 carry unavailable measurements through the individual tests and withhold an
 aggregate until all of its inputs are measured.
+
+Operationally: this measures how far each functional marker of hers stands from the same marker in a reference profile
+that has none, and what changes when the part behind it is taken away.
 """
 from __future__ import annotations
 
