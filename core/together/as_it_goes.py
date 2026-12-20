@@ -12,10 +12,9 @@ never saw coming moved nothing in her. Each turn of something she does against o
 as her own systems hold it (`ATurnOfIt`), and three things follow from it, none of them her model's:
 
     what it is to her   The turn goes to her interiority (core/interiority) as an event with the other party as its
-                        subject and what she is doing as its object. Her ledger is told first what her systems hold of
-                        it: how far the turn moved her chance of what she wants, read off what her judgements have come
-                        to; how expected the other's turn was, by how often what she foresees of them comes true; and
-                        the rivalry her record shows, their standard being what their games against her have come to.
+                        subject and what she is doing as its object. The event carries how far the turn moved her chances
+                        and how often her forecasts about the other party have held. Her ledger carries the rivalry and
+                        the standard their games against her have established.
                         Her appraisal, her faculties and her core affect make of it what they make, and it lands on her
                         affect as everything else she feels does.
     whether to say it   The with she is in with the person she is doing it for decides (core/together/a_with.py), as it
@@ -132,13 +131,9 @@ def _faculty_name(faculty_id: str) -> str:
 
 
 def what_it_is_to_her(turn: ATurnOfIt, service: Any = None) -> Any:
-    """Her interiority's appraisal of the turn, with her ledger told first what her systems hold of it; None where her
-    interiority cannot be reached.
-
-    The ledger notes are set for every turn, and cleared where this turn has nothing for them, so that nothing one turn
-    measured is read as the next one's.
-    """
-    from core.interiority.event import EventKind, InteriorEvent
+    """Appraise the activity using its own observations and standing relations."""
+    from core.interiority.event import ActivityEvidence, EventKind, InteriorEvent
+    from core.interiority.evidence import absent, measured
 
     if service is None:
         from core.interiority.service import get_interiority
@@ -148,32 +143,27 @@ def what_it_is_to_her(turn: ATurnOfIt, service: Any = None) -> Any:
     kind = EventKind.GOAL if turn.ended else EventKind.SOCIAL
     subject = turn.other or None
     moved = turn.moved
-    if moved is None:
-        ledger.notes.forget_goal_delta(turn.doing)
-    else:
-        ledger.notes.note_goal_delta(turn.doing, moved)
     expected = turn.expected()
-    if expected is None:
-        ledger.notes.forget_expectation(str(kind), subject)
-    else:
-        ledger.notes.note_expectation(str(kind), subject, expected)
     standard = turn.their_standard()
     if subject is not None and standard is not None:
         # What a contest gives one side it takes from the other, so their ends are opposed wholly; what she rates
         # their judgement at, and the standard they set, is what their times against her have come to.
         ledger.standing.rivalry(subject, turn.doing, opposition=1.0, regard=standard, standard=standard)
-    event = InteriorEvent(kind, summary=(turn.theirs or turn.mine or turn.ended)[:200], subject=subject,
-                          object=turn.doing, source=ORIGIN)
-    state = service.tick(event)
-    frame, activations = service.last_frame(), service.last_activations()
-    if frame is None or frame.event.event_id != event.event_id:
-        # Another event was appraised between: this one's appraisal again, and none of the other's faculties.
-        frame, activations = service.appraisal.appraise(event, None), ()
+    event = InteriorEvent(
+        kind, summary=(turn.theirs or turn.mine or turn.ended)[:200], subject=subject, object=turn.doing, source=ORIGIN,
+        activity_evidence=ActivityEvidence(
+            goal_delta=absent(source="activity:goal-progress") if moved is None
+            else measured(moved, source="activity:goal-progress"),
+            outcome_likelihood=absent(source="activity:outcome-likelihood") if expected is None
+            else measured(expected, source="activity:outcome-likelihood"),
+        ),
+    )
+    evaluated = service.appraise_event(event, include_ambient=False)
     ledger.notes.note_seen(str(kind), subject)
-    transmitted = dict(getattr(state, "transmitted", None) or {})
+    transmitted = evaluated.state.transmitted
     stirred = tuple(sorted(((_faculty_name(a.faculty), transmitted.get(a.faculty, a.intensity), a.tendency)
-                            for a in activations if a.fired and a.tendency), key=lambda one: -one[1]))
-    return Felt(state=state, frame=frame, stirred=stirred)
+                            for a in evaluated.activations if a.fired and a.tendency), key=lambda one: -one[1]))
+    return Felt(state=evaluated.state, frame=evaluated.frame, stirred=stirred)
 
 
 @dataclass(frozen=True)
@@ -383,7 +373,9 @@ class AsItGoes:
             return {}
         record: dict[str, Any] = {"ended": outcome, "event_id": event.event_id}
         congruence = frame.get("congruence")
-        if (turn.moved is not None and congruence.present and congruence.source == "ledger:goal-delta"
+        evidence = event.activity_evidence
+        if (evidence is not None and turn.moved is not None and congruence.present
+                and congruence == evidence.goal_delta
                 and math.isclose(congruence.value, turn.moved)):
             record["goal_change"] = congruence.value
         if "goal_change" in record or frame.get("pleasantness").present:

@@ -94,6 +94,14 @@ class GoalOpportunity:
 
 
 @dataclass(frozen=True)
+class ActivityEvidence:
+    """What was measured about one turn of an activity."""
+
+    goal_delta: Reading
+    outcome_likelihood: Reading
+
+
+@dataclass(frozen=True)
 class InteriorEvent:
     """One structured occurrence, with provenance on every observation."""
 
@@ -113,6 +121,7 @@ class InteriorEvent:
     event_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     goal_opportunity: GoalOpportunity | None = None
     sandbox_progress: MatchedProgress | None = None
+    activity_evidence: ActivityEvidence | None = None
 
     def __post_init__(self) -> None:
         if self.goal_opportunity is not None and self.kind is not EventKind.GOAL:
@@ -160,6 +169,11 @@ class InteriorEvent:
             record["sandbox_progress"] = {
                 "receipt": progress.receipt, "gained": len(progress.gained),
                 "lost": len(progress.lost), "checks": len(progress.after.outcomes),
+            }
+        if self.activity_evidence is not None:
+            record["activity_evidence"] = {
+                "goal_delta": self.activity_evidence.goal_delta.to_dict(),
+                "outcome_likelihood": self.activity_evidence.outcome_likelihood.to_dict(),
             }
         return record
 

@@ -46,7 +46,7 @@ each fixes a specific misfire:
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Mapping
 
@@ -266,6 +266,9 @@ class AppraisalEngine:
         """Does this advance or block what the agent is holding? [-1, 1]."""
         if event.goal_opportunity is not None:
             return measured(1.0, source=event.goal_opportunity.execution_receipt)
+        if event.activity_evidence is not None:
+            reading = event.activity_evidence.goal_delta
+            return replace(reading, value=_clamp(reading.value, -1.0, 1.0))
         delta = self._ledger.notes.goal_delta(event.object)
         if delta is None:
             if event.kind is EventKind.LOSS:
@@ -274,6 +277,9 @@ class AppraisalEngine:
         return measured(_clamp(delta, -1.0, 1.0), source="ledger:goal-delta")
 
     def _expectation_deviation(self, event: InteriorEvent) -> Reading:
+        if event.activity_evidence is not None:
+            likelihood = event.activity_evidence.outcome_likelihood
+            return replace(likelihood, value=1.0 - _clamp(likelihood.value)) if likelihood.present else likelihood
         expected = self._ledger.notes.expectation(event.kind, event.subject)
         if expected is None:
             return absent(source="ledger:no-expectation")

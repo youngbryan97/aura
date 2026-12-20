@@ -41,7 +41,7 @@ import threading
 import time
 from collections.abc import Iterable, Mapping
 from contextvars import ContextVar
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 from core.interiority.appraisal import AppraisalEngine, AppraisalFrame
@@ -86,6 +86,32 @@ logger = logging.getLogger("Aura.Interiority")
 
 SERVICE_NAME = "interiority"
 _MAX_DEFERRED_APPLICATIONS = 64
+
+
+@dataclass(frozen=True)
+class AppraisedEvent:
+    """The frame, faculties and arbitrated result of one event."""
+
+    frame: AppraisalFrame
+    activations: tuple[Activation, ...]
+    state: Arbitrated
+
+
+def _absorb_ledger_writes(ledger: RelationalLedger, state: Arbitrated) -> None:
+    for write in state.ledger:
+        method = getattr(ledger, write.op, None)
+        if not callable(method):
+            method = getattr(ledger.notes, write.op, None)
+        if not callable(method):
+            record_degradation(
+                "interiority.service", ValueError(f"unknown ledger op {write.op!r}"),
+                action="ledger write dropped",
+            )
+            continue
+        try:
+            method(**dict(write.args))
+        except (TypeError, ValueError) as exc:
+            record_degradation("interiority.service", exc, action=f"ledger op {write.op} rejected")
 
 
 # Five functions that were methods and never touched `self`. A method that
@@ -307,6 +333,19 @@ class InteriorityService:
         dt: float | None = None,
     ) -> Arbitrated:
         """Appraise, run every enabled faculty, arbitrate, and record."""
+        return self.appraise_event(event, other=other, species=species, interior=interior, dt=dt).state
+
+    def appraise_event(
+        self,
+        event: InteriorEvent,
+        *,
+        other: OtherEstimate | None = None,
+        species: str = "human",
+        interior: Mapping[str, Any] | None = None,
+        dt: float | None = None,
+        include_ambient: bool = True,
+    ) -> AppraisedEvent:
+        """Return the evidence and effects together for this appraisal."""
         # Before appraising anything, make sure the ledger knows what is at
         # stake. Rate-limited inside, so this is a timestamp comparison on all
         # but one turn in ninety seconds.
@@ -320,7 +359,7 @@ class InteriorityService:
             # on two text channels, which is why it kept refusing to be
             # confident: the microphone and the camera were reporting the
             # whole time and nothing was listening.
-            sensed = live_channels(now=event.at)
+            sensed = live_channels(now=event.at) if include_ambient else {}
             if sensed:
                 merged = {**sensed, **dict(event.observations)}
                 event = replace(event, observations=merged)
@@ -365,15 +404,16 @@ class InteriorityService:
             ),
             appraisal_affect=appraisal_affect,
         )
-        self._absorb_ledger_writes(state)
+        _absorb_ledger_writes(self.ledger, state)
         self._hold_retention(state)
 
+        evaluated = AppraisedEvent(frame, tuple(activations), state)
         with self._lock:
             self._ticks += 1
             self._last = state
             self._last_frame = frame
             self.last_other = other
-            self._last_activations = tuple(activations)
+            self._last_activations = evaluated.activations
 
         # Leave an eligibility trace for every faculty that fired, so an
         # outcome arriving later can be attributed back to it. Without
@@ -402,29 +442,7 @@ class InteriorityService:
             faculties=len(state.transmitted),
             declines=len(state.declines),
         )
-        return state
-
-    def _absorb_ledger_writes(self, state: Arbitrated) -> None:
-        for write in state.ledger:
-            # A write names a method of the ledger or of its notes. note_expectation lives on the
-            # notes, and looked for only on the ledger it was dropped on every turn anger
-            # recalibration or rebuff fired (found 17 October, reading turns into the ledger).
-            method = getattr(self.ledger, write.op, None)
-            if not callable(method):
-                method = getattr(getattr(self.ledger, "notes", None), write.op, None)
-            if not callable(method):
-                record_degradation(
-                    "interiority.service",
-                    ValueError(f"unknown ledger op {write.op!r}"),
-                    action="ledger write dropped",
-                )
-                continue
-            try:
-                method(**dict(write.args))
-            except (TypeError, ValueError) as exc:
-                record_degradation(
-                    "interiority.service", exc, action=f"ledger op {write.op} rejected"
-                )
+        return evaluated
 
     # ── push ──────────────────────────────────────────────────────────
     async def apply(self, state: Arbitrated | None = None) -> dict[str, Any]:

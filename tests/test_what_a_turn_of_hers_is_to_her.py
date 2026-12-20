@@ -33,17 +33,49 @@ def interior(tmp_path, monkeypatch) -> InteriorityService:
     return InteriorityService()
 
 
-def test_a_turn_tells_her_ledger_what_her_systems_measured_and_nothing_older(interior) -> None:
-    what_it_is_to_her(_turn(theirs="a move", foreseen=False, chance_before=0.30, chance_now=0.18), interior)
+def test_a_turn_uses_its_own_progress_and_prediction_readings(interior) -> None:
     notes = interior.ledger.notes
-    assert notes.goal_delta(GAME) == pytest.approx(-0.12)
+    notes.note_goal_delta(GAME, 0.6)
+    notes.note_expectation("social", THEM, 0.95)
+    felt = what_it_is_to_her(_turn(theirs="a move", foreseen=False, chance_before=0.30, chance_now=0.18), interior)
+    assert felt.frame["congruence"].value == pytest.approx(-0.12)
     # Unforeseen, by a foresight that comes true 10 times in 16 by Laplace's rule: the move had 6 chances in 16.
-    assert notes.expectation("social", THEM) == pytest.approx(6 / 16)
+    assert felt.frame["expectation_deviation"].value == pytest.approx(10 / 16)
+    assert notes.goal_delta(GAME) == 0.6
+    assert notes.expectation("social", THEM) == 0.95
     rival = interior.ledger.standing.rivalry_for(THEM)
     assert rival is not None and rival.standard == pytest.approx((14 * (11 / 14) + 1) / 16)
-    # A turn that measured neither leaves nothing of the last one standing.
-    what_it_is_to_her(_turn(theirs="another move"), interior)
-    assert notes.goal_delta(GAME) is None and notes.expectation("social", THEM) is None
+    unread = what_it_is_to_her(_turn(theirs="another move"), interior)
+    assert not unread.frame["congruence"].present
+    assert not unread.frame["expectation_deviation"].present
+
+
+def test_another_appraisal_cannot_replace_the_activitys_readings(interior, monkeypatch) -> None:
+    from core.interiority import telemetry
+    from core.interiority.event import EventKind, InteriorEvent
+
+    other = InteriorEvent(EventKind.OWN_ACTION, object="an unrelated activity")
+
+    def publish(state, **_counts):
+        if state.event_id != other.event_id:
+            interior.tick(other)
+
+    monkeypatch.setattr(telemetry, "publish", publish)
+    felt = what_it_is_to_her(_turn(theirs="their next move", foreseen=False), interior)
+    assert interior.last().event_id == other.event_id
+    assert felt.frame.event.event_id == felt.state.event_id
+    assert any(faculty == "rival friend" for faculty, *_ in felt.stirred)
+
+
+def test_ambient_observations_do_not_describe_an_activitys_other_party(interior, monkeypatch) -> None:
+    from core.interiority.event import EventKind, InteriorEvent
+    from core.interiority.evidence import measured
+
+    monkeypatch.setattr("core.interiority.service.live_channels", lambda **_kw: {"face": measured(1.0)})
+    felt = what_it_is_to_her(_turn(theirs="their next move"), interior)
+    assert not felt.frame.event.channel("face").present
+    interior.tick(InteriorEvent(EventKind.SOCIAL, subject="a participant in the room"))
+    assert interior.last_frame().event.channel("face").present
 
 
 def test_a_turn_weighs_by_what_it_did_to_her_chances_or_how_far_it_was_from_what_she_expected(interior) -> None:

@@ -118,6 +118,10 @@ These are functional claims. Use the evidence stages in
   An activity draft loses its place when its observed situation changes or
   the activity ends. Unverified board transitions stay open in the shared
   record and do not score forecasts.
+  Each activity appraisal uses its own prediction and progress readings.
+  A concurrent appraisal leaves the first activity's frame and faculty
+  activations intact. Room observations stay out of appraisals of the
+  activity's other party. [Activity appraisal tests](../tests/test_what_a_turn_of_hers_is_to_her.py)
 - [Goal recovery controls](../tests/test_goal_lifecycle_runtime.py) keep
   same-titled sibling work separate. An unconfirmed effect in the [task engine
   controls](../tests/test_autonomous_task_engine_runtime.py) blocks dependent
