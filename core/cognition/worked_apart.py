@@ -907,6 +907,8 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
                 method += f" Reconcile the observations of legal actions at {state!r}."
             elif kind == "reconcile_outcomes":
                 method += f" Reconcile the outcome inventory for {observation['action']!r} at {state!r}."
+            elif kind == "observe_outcome_inventory":
+                method += f" Obtain the full list of possible outcomes of {observation['action']!r} at {state!r}."
             elif kind == "observe_outcome":
                 method += f" Obtain a trial of a missing outcome for {observation['action']!r} at {state!r}."
             else:
@@ -948,7 +950,9 @@ def _grounded_finite_trace(given: Mapping[str, Any]) -> _EngineAnswer:
         return asked, "a checked transition model", detail, result
     gap = result.get("next_observation")
     detail = "The observations do not yet establish the requested scope."
-    if gap and gap.get("kind"):
+    if gap and gap.get("kind") == "observe_outcome_inventory":
+        detail += f" Obtain the full list of possible outcomes of {gap['action']!r} at {gap['state']!r}."
+    elif gap and gap.get("kind"):
         detail += f" The next evidence gap is {gap['kind'].replace('_', ' ')}."
         axes = sorted(set(gap.get("sample_axes", ())) | set(gap.get("before_sample_axes", ()))
                       | set(gap.get("after_sample_axes", ())))

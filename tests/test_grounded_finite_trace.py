@@ -163,6 +163,39 @@ async def test_grounding_reuses_a_shared_boundary_across_different_transitions()
     assert conflicting["model"]["contradictory_read"] == "contradictory_grounding"
 
 
+@pytest.mark.asyncio
+async def test_repeating_the_same_result_cannot_supply_a_complete_outcome_inventory():
+    captures = [_measurement(index, bounds) for index, bounds in enumerate(
+        [[2, 6], [230, 232], [4, 5], [240, 246]],
+    )]
+    spec = GroundedFiniteTrace(
+        anchors=_anchors(), starting_read=captures[0], require_outcome_inventories=True,
+        trials=[MeasuredTrial(before=captures[index], after=captures[index + 1], action="step") for index in (0, 2)],
+    )
+
+    async def check(document):
+        return await work_out_native_problem(json.dumps({
+            "schema": "aura.native_problem.v1", "backend": "grounded finite trace", "inputs": document,
+        }), within_s=8)
+
+    document = spec.model_dump(mode="json")
+    unresolved = await check(document)
+    assert unresolved is not None and not unresolved.complete
+    evidence = unresolved.receipt["worker_evidence"]
+    assert evidence["next_observation"] == {
+        "kind": "observe_outcome_inventory", "state": "ready", "action": "step", "path": [],
+    }
+    assert evidence["model"]["missing_outcome_inventories"] == [["ready", "step"]]
+    assert "abstraction" not in evidence["model"]
+    assert "full list of possible outcomes" in unresolved.text
+
+    verified = await check({**document, "outcome_inventories": [
+        {"state": "ready", "action": "step", "successors": ["finished"]},
+    ]})
+    assert verified is not None and verified.complete
+    assert verified.receipt["worker_evidence"]["model"]["missing_outcome_inventories"] == []
+
+
 def test_grounding_requires_disjoint_pairs_when_the_same_edge_repeats():
     anchors = {"ready": _anchors()["ready"]}
     captured = [_measurement(index, [index, index]) for index in range(4)]

@@ -250,6 +250,13 @@ with shared boundaries and withholds a proof when a shared capture disagrees
 with its earlier reading. Discovery of complete inventories in unfamiliar
 physical environments still needs evidence.
 
+Requests can require an outcome inventory for every reachable legal action.
+Repeated captures of a single result establish that it occurs. The stricter
+check leaves the policy unresolved until the full outcome inventory is
+supplied and each listed result has been observed. The native reply names
+the action whose inventory is missing.
+[Capture regression](../tests/test_grounded_finite_trace.py)
+
 The [bounded acquisition tests](../tests/test_finite_state_abstraction.py)
 also exercise reset trials with variable outcomes and declared successor
 inventories. A guarded replay stops before issuing another action if a

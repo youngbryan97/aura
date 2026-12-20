@@ -83,6 +83,7 @@ class FiniteTraceSpec(BaseModel):
     observations: list[TransitionObservation] = Field(max_length=4096)
     action_inventories: list[ActionInventoryObservation] = Field(default_factory=list, max_length=4096)
     outcome_inventories: list[OutcomeInventoryObservation] = Field(default_factory=list, max_length=4096)
+    require_outcome_inventories: bool = False
     action_candidates: list[str] | None = Field(default=None, max_length=32)
     action_hints: dict[str, list[str]] = Field(default_factory=dict, max_length=FINITE_STATE_LIMIT)
     unavailable_actions: list[ActionRejectionObservation] = Field(default_factory=list, max_length=4096)
@@ -112,6 +113,7 @@ def _next_observation(
     start: str, choices: Mapping[str, set[str]], successors: Mapping[tuple[str, str], set[str]],
     inventory_gaps: Mapping[str, str], untested: Mapping[str, frozenset[str]], inspected_controls: Collection[str],
     outcome_inventories: Mapping[tuple[str, str], set[frozenset[str]]],
+    lacking_outcome_inventory: Collection[tuple[str, str]],
 ) -> dict[str, Any] | None:
     """Prefer observable stable routes, then shorter paths with equal branch counts."""
     route: dict[str, tuple[str, str] | None] = {start: None}
@@ -162,6 +164,8 @@ def _next_observation(
                     gap = describe(state, "observe_outcome", option)
                     gap["unobserved_successors"] = sorted(next(iter(support)) - outcomes)
                     return gap
+            elif (state, option) in lacking_outcome_inventory:
+                return describe(state, "observe_outcome_inventory", option)
             elif len(outcomes) != 1:
                 return describe(state, "reconcile" if outcomes else "observe", option)
             branches, depth = route_cost[state]
@@ -231,6 +235,8 @@ def learn_finite_trace(spec: FiniteTraceSpec, *, inspected_controls: Collection[
         hidden_fields.add("action_inventories")
     if not spec.outcome_inventories:
         hidden_fields.add("outcome_inventories")
+    if not spec.require_outcome_inventories:
+        hidden_fields.add("require_outcome_inventories")
     if spec.action_candidates is None:
         hidden_fields.add("action_candidates")
     if not spec.action_hints:
@@ -286,6 +292,7 @@ def learn_finite_trace(spec: FiniteTraceSpec, *, inspected_controls: Collection[
     declared = {(name, action) for name in scoped_ids for reading in inventories[name] for action in reading}
     undeclared_support = sorted(key for key in supports if key[0] in scoped_ids and key not in declared)
     active_supports = {key: support for key, support in supports.items() if key[0] in scoped_ids and key in declared}
+    lacking_outcome_inventory = declared - active_supports.keys() if spec.require_outcome_inventories else set()
     missing = sorted(declared - seen.keys())
     conflicts = [
         {"state": state, "action": action, "successors": sorted(successors)}
@@ -303,7 +310,7 @@ def learn_finite_trace(spec: FiniteTraceSpec, *, inspected_controls: Collection[
         if len(support) == 1 and not next(iter(support)) <= seen.get((state, action), set())
     ]
     unresolved = (missing or conflicts or inventory_gaps or undescribed or spec.contradictory_read
-                  or undeclared_support or conflicting_supports or missing_outcomes)
+                  or undeclared_support or conflicting_supports or missing_outcomes or lacking_outcome_inventory)
     result = {
         "schema": "aura.finite_trace_model.v1",
         "trace_sha256": canonical_request_hash(body),
@@ -325,13 +332,16 @@ def learn_finite_trace(spec: FiniteTraceSpec, *, inspected_controls: Collection[
     if spec.outcome_inventories:
         result.update(undeclared_outcome_inventories=undeclared_support,
                       conflicting_outcome_inventories=conflicting_supports, missing_outcomes=missing_outcomes)
+    if spec.require_outcome_inventories:
+        result.update(require_outcome_inventories=True, missing_outcome_inventories=sorted(lacking_outcome_inventory))
     if result["status"] == "unresolved":
         if undescribed:
             result["missing_state_observations"] = sorted(undescribed)
         if spec.contradictory_read is None:
             gaps = {**inventory_gaps, **dict.fromkeys(undescribed, "observe_state")}
             if (next_observation := _next_observation(spec.start, choices, seen, gaps, untested,
-                                                      inspected_controls, active_supports)) is not None:
+                                                      inspected_controls, active_supports,
+                                                      lacking_outcome_inventory)) is not None:
                 result["next_observation"] = next_observation
     else:
         graph = {name: {**spec.states[name].model_dump(exclude={"legal_actions"}), "transitions": {}}

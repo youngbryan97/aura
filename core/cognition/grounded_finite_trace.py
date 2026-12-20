@@ -69,6 +69,7 @@ class GroundedFiniteTrace(BaseModel):
     repetitions: int = Field(default=2, ge=2, le=8)
     require_observed_controls: bool = False
     outcome_inventories: list[OutcomeInventoryObservation] = Field(default_factory=list, max_length=512)
+    require_outcome_inventories: bool = False
     outcome: FiniteOutcomeQuestion | None = None
 
 
@@ -333,13 +334,15 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
         ) if contradictions else None
         model = learn_finite_trace(FiniteTraceSpec(
             start=start, states=states, observations=observations, action_inventories=inventories, coverage="reachable",
-            outcome_inventories=spec.outcome_inventories, contradictory_read=contradiction,
+            outcome_inventories=spec.outcome_inventories, require_outcome_inventories=spec.require_outcome_inventories,
+            contradictory_read=contradiction,
         ))
     body = {
         "schema": "aura.grounded_finite_trace.v1",
         "status": "proved" if not gaps and model is not None and model["status"] == "proved" else "unresolved",
         "request_sha256": canonical_request_hash(spec.model_dump(mode="json", exclude={
-            field for field in ("outcome_inventories", "state_reads") if not getattr(spec, field)
+            field for field in ("outcome_inventories", "require_outcome_inventories", "state_reads")
+            if not getattr(spec, field)
         })),
         "capture_scope": {"surface": scope[0], "epoch": scope[1]},
         "grounding_gaps": gaps,
