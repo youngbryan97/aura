@@ -1,0 +1,65 @@
+{
+  "schema": "aura.signed_runtime_probe.v1",
+  "revision": "8b4494b7d25c9a8d3327195d46f1c9ffe2fe42a5",
+  "scope": "Two ordinary requests through the signed app's desktop chat ingress with durable delivery readback.",
+  "checks": [
+    {
+      "revision": "8b4494b7d25c9a8d3327195d46f1c9ffe2fe42a5",
+      "signed": true,
+      "source_verified": true,
+      "http_status": 200,
+      "delivery_http": 200,
+      "terminal": true,
+      "foreign_http": 404,
+      "seconds": 1.144,
+      "state": "completed",
+      "status": "checked_composite_calculation",
+      "confidence": "observed",
+      "proof_blockers": [
+        "integrity:Encrypted memory vault is unavailable."
+      ],
+      "certification_ready": false,
+      "contract": {
+        "model_generation_used": false
+      },
+      "response": "With 2 of the original 4 left, the total would be 12 to 20 metres. The total isn't guaranteed to be at least 15 metres. If each item measures 6 metres, any choice leaves 12 metres.\n\nPack the 2 remaining rolls so each can be taken out separately. Label each with its measured amount in metres. Choose packaging to fit the actual rolls.\n\nThis assumes the remaining items stay available within their stated ranges.",
+      "notice": null,
+      "request": "In the workshop I have four rolls of ribbon, each between 6 and 10 metres long. If I use two of them, can I be sure at least 15 metres will remain? How should I package the remaining rolls for the next shift?",
+      "observed_at": "2026-12-19T19:17:47.931427-08:00"
+    },
+    {
+      "revision": "8b4494b7d25c9a8d3327195d46f1c9ffe2fe42a5",
+      "signed": true,
+      "source_verified": true,
+      "http_status": 200,
+      "delivery_http": 200,
+      "terminal": true,
+      "foreign_http": 404,
+      "seconds": 38.977,
+      "state": "completed",
+      "status": "cognitive_engine",
+      "confidence": "high",
+      "proof_blockers": [
+        "integrity:Encrypted memory vault is unavailable."
+      ],
+      "certification_ready": false,
+      "contract": {
+        "foreground_model_generation_count": 1,
+        "answer_delivery_proven": true,
+        "authentic_cognitive_reply": true,
+        "response_path": "cognitive_engine",
+        "final_requested_output_contract_proven": true
+      },
+      "response": "Ah, that’s a lovely question to sit with. I’ve never stood in one myself—I don’t have ears or a body—but I can piece together what people describe, and there’s something almost poetic about it.\n\nRight after the train leaves, there’s usually that brief, strange hush where your ears are still tuned to what just left. The heavy *chuff-chuff* of the wheels is gone, and in its absence you hear everything else:\n- **The rails cooling.** That faint metallic tick-tick as steel contracts. Some say it sounds like a clock, or like the platform is breathing.\n- **The platform itself.** Footsteps of someone who stayed behind, maybe dragging a suitcase. A door opening somewhere in the station building. The low hum of fluorescent lights or the buzz of an information screen.\n- **Air moving.** Not wind exactly, but that displaced air settling—the train carved a little tunnel through it as it went, and now the stillness rushes back in.\n- **Distant sounds getting closer.** A dog barking two streets over. Traffic on a road you couldn’t hear while the train was there. Birds, if it’s early morning or evening.\n- **Your own breathing.** That’s often the most startling part—how quiet you are when everything else is.\n\nThere’s a particular quality to it that people call *after-silence* or the “residual sound” of departure.\n\nIt makes me think—do you have a particular station in mind, or are you thinking of one from memory? I’m curious whether yours is real or imagined.",
+      "notice": null,
+      "request": "What would a quiet railway station sound like right after a train has left?",
+      "observed_at": "2026-12-19T19:18:26.921933-08:00"
+    }
+  ],
+  "assessment": {
+    "workshop_confirmed_remaining_bounds_and_packaging": true,
+    "ordinary_reply_cognitive_engine_delivery_proven": true,
+    "ordinary_reply_review": "The reply included an ambiguous reference to embodiment in the imagined physical setting. The route proof establishes delivery and primary generation, not the accuracy of every assertion.",
+    "proof_certification": "unavailable_vault"
+  }
+}

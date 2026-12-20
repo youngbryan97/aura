@@ -40,6 +40,7 @@ def _grammar(monkeypatch):
     ("Look up the weather in Paris tomorrow.", "the weather in Paris tomorrow"),
     ("Look up the Humber Bridge, the Forth Bridge and the Tay Bridge.", "the Humber Bridge, the Forth Bridge and the Tay Bridge"),
     ("Look up Paris, Texas.", "Paris, Texas"),
+    ("Look up the biography of CC Sabathia.", "the biography of CC Sabathia"),
 ])
 def test_what_one_act_names_is_what_is_looked_up(said: str, query: str) -> None:
     assert look_ups_asked_for(said) == (LookUp(query),)
@@ -93,18 +94,58 @@ _WHO = Given("searches", "who painted it", {"query": "who painted it"})
 _WHEN = Given("searches", "when he died", {}, {"query": (0, "who_it_was:who painted it")}, (0,), put_in={"query": "when {} died"})
 
 
+def test_the_web_reader_admits_the_registered_public_query_field() -> None:
+    from core.skills.local_reference import LocalReferenceSearchSkill
+    from core.skills.web_search import EnhancedWebSearchSkill
+
+    assert asked_for._public_web_query_field(EnhancedWebSearchSkill) == "query"
+    assert asked_for._public_web_query_field(LocalReferenceSearchSkill) is None
+
+
 def test_a_plan_of_look_ups_is_looked_up_in_its_order(monkeypatch) -> None:
     assert _planned(monkeypatch, _WHO, _WHEN) == (LookUp("who painted it"), LookUp("when {} died", 0, "who painted it"))
-    assert _planned(monkeypatch, Given("library", "the Forth Bridge", {"query": "the Forth Bridge"})) == (LookUp("the Forth Bridge"),)
+    assert _planned(monkeypatch, Given("library", "the Forth Bridge", {"query": "the Forth Bridge"})) == ()
+    assert _planned(monkeypatch, _WHO, Given("library", "the Forth Bridge", {"query": "the Forth Bridge"})) == ()
 
 
 def test_a_plan_with_anything_else_in_it_sends_nothing(monkeypatch) -> None:
     mail = Given("mail", "find the note from Sam", {"query": "the note from Sam"})
     assert _planned(monkeypatch, _WHO, mail, sources={"mail": "their_mail"}) == ()
     assert _planned(monkeypatch, _WHO, still_open="Which Sam?") == ()
+    constrained = Given("searches", "the Forth Bridge", {"query": "the Forth Bridge", "limit": 2})
+    assert _planned(monkeypatch, _WHO, constrained) == ()
     # What it takes is something a step gave, and not whoever its pages say it was.
     path = Given("searches", "what it says", {}, {"query": (0, "path")}, (0,), put_in={"query": "what {} says"})
     assert _planned(monkeypatch, _WHO, path) == ()
+
+
+@pytest.mark.asyncio
+async def test_an_explicit_search_dependency_waits_while_independent_reads_proceed(monkeypatch):
+    release = asyncio.Event()
+    started = asyncio.Event()
+    sent = []
+
+    async def look(place, query):
+        sent.append(query)
+        if place == 0:
+            await release.wait()
+        if place == 2:
+            started.set()
+        return []
+
+    planned = _planned(
+        monkeypatch, _WHO,
+        Given("searches", "the Forth Bridge", {"query": "the Forth Bridge"}, after=(0,)),
+        Given("searches", "the Humber Bridge", {"query": "the Humber Bridge"}),
+    )
+    browsing = asyncio.create_task(look_each_up(planned, look))
+    try:
+        await asyncio.wait_for(started.wait(), 1)
+        assert sent == ["who painted it", "the Humber Bridge"]
+    finally:
+        release.set()
+        await browsing
+    assert sent[-1] == "the Forth Bridge"
 
 
 def test_what_a_plan_would_look_up_is_held_to_the_same(monkeypatch) -> None:
@@ -214,7 +255,14 @@ async def test_the_chat_looks_up_a_second_question_about_whoever_the_first_came_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("said", ["Look up my sister's address.", "Don't look up the Forth Bridge.", "Look up the Forth Bridge and email it to Sam."])
+@pytest.mark.parametrize("said", [
+    "Look up my sister's address.",
+    "Don't look up the Forth Bridge.",
+    "Look up the Forth Bridge and email it to Sam.",
+    "Look up the Tay Bridge, cc Priya.",
+    "Search the web for the Tay Bridge, bcc Priya.",
+    "Look up the Tay Bridge and cc Priya.",
+])
 async def test_the_chat_sends_out_nothing_it_was_not_told_to(monkeypatch, said: str) -> None:
     assert (await _turn(monkeypatch, said))[0] == []
 

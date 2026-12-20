@@ -23,11 +23,6 @@ __all__ = ["LookUp", "look_each_up", "look_ups_asked_for"]
 
 logger = logging.getLogger("Aura.LookUpsAskedFor")
 
-#: The sources that hold what is written for anybody to read, as her abilities declare them
-#: (core/runtime/argument_types.py, InquiryContent): the web, and her library.
-_FOR_ANYBODY = frozenset({"public_web", "local_corpus"})
-
-
 @dataclass(frozen=True, slots=True)
 class LookUp:
     """What to look up. Where it waits for a name, {} stands in it for whoever the pages of look-up ``after`` say ``who`` is."""
@@ -35,16 +30,18 @@ class LookUp:
     query: str
     after: int | None = None
     who: str = ""
+    waits: tuple[int, ...] = ()
 
 
-def _read_for_anybody(registration: Any) -> str | None:
-    """The input an ability takes what it is to look up in, where what it reads is written for anybody."""
+def _public_web_query_field(registration: Any) -> str | None:
+    """Identify an input whose declared source is the public web."""
     from core.cognition.invoking_herself import form_of
     from core.cognition.what_each_input_is import _argument_metadata
     from core.runtime.argument_types import InquiryContent
 
     for name, info in dict(getattr(form_of(registration), "model_fields", None) or {}).items():
-        if any(isinstance(rule, InquiryContent) and {rule.source_identity, rule.qualified_source_identity} & _FOR_ANYBODY
+        if any(isinstance(rule, InquiryContent)
+               and (rule.source_identity or rule.qualified_source_identity) == "public_web"
                for rule in _argument_metadata(info)):
             return name
     return None
@@ -55,22 +52,26 @@ def _in_steps(said: str, catalog: Mapping[str, Any]) -> tuple[LookUp, ...]:
     from core.agency.steps_worked_out import steps_worked_out
     from core.agency.task_result_bindings import WHO_IT_WAS
 
-    takes_it_in = {name: field for name, one in catalog.items() if (field := _read_for_anybody(one)) is not None}
+    takes_it_in = {name: field for name, one in catalog.items() if (field := _public_web_query_field(one)) is not None}
     plan = steps_worked_out(said, catalog, local=takes_it_in)
     if plan is None or plan.still_open:
         return ()
     found: list[LookUp] = []
-    for step in plan.steps:
+    for index, step in enumerate(plan.steps):
         field = takes_it_in.get(step.tool)
-        if field is None or set(step.takes) - {field}:
+        if field is None or (step.arguments.keys() | step.takes.keys()) - {field}:
+            return ()
+        if any(before < 0 or before >= index for before in step.after):
             return ()
         if field not in step.takes:
-            found.append(LookUp(str(step.arguments.get(field) or "")))
+            found.append(LookUp(str(step.arguments.get(field) or ""), waits=step.after))
             continue
         giver, given = step.takes[field]
-        if not given.startswith(WHO_IT_WAS) or "{}" not in step.put_in.get(field, ""):
+        if (giver < 0 or giver >= index or not given.startswith(WHO_IT_WAS)
+                or "{}" not in step.put_in.get(field, "")):
             return ()
-        found.append(LookUp(step.put_in[field], giver, given.removeprefix(WHO_IT_WAS)))
+        waits = tuple(before for before in step.after if before != giver)
+        found.append(LookUp(step.put_in[field], giver, given.removeprefix(WHO_IT_WAS), waits))
     return tuple(found)
 
 
@@ -88,15 +89,18 @@ def _goes_on_to_an_order(named: Sequence[Any]) -> bool:
     "the Tay Bridge, tag Sam". Those words are read again as what she is asked, as a request that opens so is
     (core/cognition/what_each_input_is.py, _read_as_asked)."""
     from core.cognition.what_each_input_is import _ASKED_AS
-    from core.language.english_grammar import parse
+    from core.language.english_grammar import UNIVERSAL, parse
 
     for mark, after in zip(named, named[1:], strict=False):
         if mark.pos_ not in ("PUNCT", "SYM", "CCONJ") or not mark.whitespace_ or after.pos_ in ("VERB", "AUX"):
             continue
-        read = parse(f"{_ASKED_AS}{after.doc[after.i:named[-1].i + 1].text}")
-        does = next((word for word in read if word.idx == len(_ASKED_AS)), None) if read is not None else None
-        if does is not None and does.pos_ == "VERB" and any(one.dep_ in ("dobj", "obj", "dative") for one in does.children):
-            return True
+        tail = f"{_ASKED_AS}{after.doc[after.i:named[-1].i + 1].text}"
+        for grammar in (None, UNIVERSAL):
+            read = parse(tail, grammar)
+            does = next((word for word in read if word.idx == len(_ASKED_AS)), None) if read is not None else None
+            if (does is not None and does.pos_ == "VERB"
+                    and any(one.dep_ in ("dobj", "obj", "dative") for one in does.children)):
+                return True
     return False
 
 
@@ -159,6 +163,8 @@ async def look_each_up(
 
     async def one(place: int) -> Sequence[Mapping[str, Any]]:
         this = look_ups[place]
+        for prerequisite in this.waits:
+            await doing[prerequisite]
         if this.after is None:
             return await look(place, this.query)
         pages = await doing[this.after]

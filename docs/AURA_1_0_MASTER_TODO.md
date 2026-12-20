@@ -96,6 +96,21 @@ fallback use without asserting parameter count. Both fallback exits retain
 the endpoint and model attribution with the delivered exchange, and a
 deterministic repair no longer inherits the label from a rejected fallback.
 
+The installed signed revision `8b4494b7d` completed a workshop request in
+1.144 seconds with the checked 12–20 metre range and packaging advice,
+with zero model generations. A separate imaginative question returned
+through the primary cognitive engine in 38.977 seconds with one generation
+and a delivery proof. The two terminal replies were scoped to their own
+conversations. The vault still blocked proof certification.
+[Signed receipts](evidence/F25_SIGNED_CHAT_DELIVERY_AND_WORKSHOP_2026-12-19.json)
+
+The public evidence planner now preserves ordering when a search step waits
+for earlier evidence. Its web adapter leaves local plans and search settings
+it cannot carry to their own governed paths. A second parse recognizes
+additional recipient commands when they are incorrectly attached to a
+public query. [Search regressions](../tests/test_what_she_is_told_to_look_up_is_looked_up.py)
+
+
 
 
 The
