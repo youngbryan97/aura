@@ -428,15 +428,12 @@ def _enforce_final_requested_output_contract(
 
         reply_text = _hold_quoted_speech_to_transcript(trace, user_message=user_message, reply_text=reply_text)
         contract = requested_output_contract(user_message)
-        # Derived here, not threaded. Three call sites sit in scopes that never
-        # had this value, and a shape contract silently enforced against a
-        # completed task report is precisely the failure this guards.
-        is_execution_turn = (
+        # Only a requested shape needs an owner (the reply or an artifact).
+        if contract.needs_validation and (
             _chat_preflight._looks_like_desktop_objective(user_message)
             if desktop_execution_contract is None
-            else bool(desktop_execution_contract)
-        )
-        if is_execution_turn and contract.needs_validation:
+            else desktop_execution_contract
+        ):
             trace.update(
                 {
                     "final_requested_output_contract_evaluated": True,

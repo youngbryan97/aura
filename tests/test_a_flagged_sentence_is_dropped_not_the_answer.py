@@ -76,6 +76,30 @@ def test_delivery_gets_shared_history_evidence_from_conversation_reliability(mon
     assert response_reliability.shared_history_violations("reply", "question") == ["replyquestion"]
 
 
+def test_terminal_shape_check_reads_desktop_intent_only_for_requested_shape(monkeypatch):
+    classified = []
+
+    def desktop_objective(message):
+        classified.append(message)
+        return True
+
+    monkeypatch.setattr(chat_reply_shaping._chat_preflight, "_looks_like_desktop_objective", desktop_objective)
+    trace: dict = {}
+    assert chat_reply_shaping._enforce_final_requested_output_contract(
+        trace, user_message="Please calculate 157 times 43.", reply_text="6751",
+    ) == "6751"
+    assert trace["final_requested_output_contract_satisfied"] is True
+    assert trace["final_requested_output_contract_required"] is False
+    assert classified == []
+
+    artifact_request = "Write a new note with three sentences about humpback whales."
+    assert chat_reply_shaping._enforce_final_requested_output_contract(
+        trace, user_message=artifact_request, reply_text="I created the note.",
+    ) == "I created the note."
+    assert trace["final_requested_output_contract_reasons"] == ["artifact_shape_not_reply_shape"]
+    assert classified == [artifact_request]
+
+
 def test_a_labelled_premise_is_not_a_question_of_its_own():
     """The same turn: "Quick sanity check: if I run a script ..., and the clocks
     go forward that night, what actually happens on a Mac?" is one question.
