@@ -28,6 +28,7 @@ _SELF_COMPUTATION = re.compile(
 _BINARY64 = re.compile(r"\b(?:binary64|ieee\s*754|double(?:[- ]precision)?|float64|1\.79|10\^308)\b", re.IGNORECASE)
 _BLOCK_START = re.compile(r"\n(?:[ \t]*\n|(?=[ \t]*(?:[-+*]|[1-9]\d*[.)]|#{1,6})[ \t]+))")
 _NONCOMMITTAL = re.compile(r"\b(?:if|unless|assuming|once you|after you|when you|with your (?:approval|permission))\b", re.IGNORECASE)
+_LITERAL_OPERAND = re.compile(r"\s+(?P<fence>`+)(?!`)[^\n]*?[^`\s](?P=fence)(?!`)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,9 +79,14 @@ def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[Unbacke
                 continue
             spoken = re.sub(r"^[\s>*_#-]+", "", sentence)
             action = _SELF_FUTURE.match(spoken)
-            if action and not _NONCOMMITTAL.search(spoken) and _WORK_OBJECT.search(spoken, action.end()) and not re.search(
-                r"\b(?:below|in this (?:answer|reply)|here in (?:the )?chat)\b", spoken, re.IGNORECASE,
-            ):
+            operand = _LITERAL_OPERAND.match(spoken, action.end()) if action and action["verb"].lower() in {
+                "run", "execute", "calculate", "compute",
+            } else None
+            prose = spoken if operand is None else spoken[:operand.start()] + spoken[operand.end():]
+            if (action and (operand or _WORK_OBJECT.search(spoken, action.end()))
+                    and not _NONCOMMITTAL.search(prose) and not re.search(
+                        r"\b(?:below|in this (?:answer|reply)|here in (?:the )?chat)\b", prose, re.IGNORECASE,
+                    )):
                 claims.append(UnbackedWorkClaim(
                     sentence, "An authored execution promise does not establish an admitted operation or a pending job.",
                 ))

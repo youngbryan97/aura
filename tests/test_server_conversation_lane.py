@@ -20603,6 +20603,9 @@ async def test_unbacked_action_prose_cannot_escape_when_the_other_claim_reader_i
     settled = await _what_her_record_leaves("What can you observe right now?", formatted)
     assert example in settled and good in settled and "You can verify this independently." in settled
     assert "I'll run the command:" not in settled and "I will save the document" not in settled
+    unchecked = "I'll execute `ls -l`. I'll calculate `53 * 296`."
+    advice = "You can run `ls -l`. I'll run `ls -l` after you choose the directory."
+    assert await _what_her_record_leaves("Can you inspect the project?", f"{unchecked} {advice}") == advice
 
 
 def test_native_surface_admission_never_uses_order_to_choose_between_specialists(monkeypatch):
