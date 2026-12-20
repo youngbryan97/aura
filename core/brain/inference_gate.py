@@ -4842,6 +4842,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                 raw.get("current_request_started_at", 0.0) or 0.0
             )
             for telemetry_key in (
+                "foreground_user_waiting",
                 "model_path",
                 "recurrent_depth",
                 "last_heartbeat",

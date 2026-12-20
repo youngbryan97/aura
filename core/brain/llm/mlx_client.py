@@ -6756,13 +6756,16 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
                 lane_state = "recovering"
                 lane_error = recurrent_depth_blocker
                 self._set_lane_state(lane_state, lane_error)
-        foreground_owned = _foreground_owner_active()
-        foreground_owner = _FOREGROUND_OWNER_NAME
+        with _FOREGROUND_OWNER_LOCK:
+            foreground_owner = _FOREGROUND_OWNER_NAME
+            foreground_owned_at = _FOREGROUND_OWNER_ACQUIRED_AT
+            foreground_user_waiting = foreground_owner is not None and _FOREGROUND_OWNER_IS_USER_FACING
+        foreground_owned = foreground_owner is not None
         if self._warmup_in_flight:
             readiness_blockers.append("warmup_in_flight")
         if foreground_owned and foreground_owner.startswith("warmup:"):
             readiness_blockers.append("warmup_foreground_owner")
-        elif foreground_owned and self._active_generations > 0:
+        elif foreground_user_waiting and self._active_generations > 0:
             readiness_blockers.append("active_generation_in_flight")
         readiness_blockers = list(dict.fromkeys(readiness_blockers))
 
@@ -6775,7 +6778,8 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
             "readiness_blockers": readiness_blockers,
             "foreground_owned": foreground_owned,
             "foreground_owner": foreground_owner,
-            "foreground_owned_at": _FOREGROUND_OWNER_ACQUIRED_AT,
+            "foreground_owned_at": foreground_owned_at,
+            "foreground_user_waiting": foreground_user_waiting,
             "last_heartbeat": self._last_heartbeat,
             "heartbeat_age_s": heartbeat_age_s,
             "last_progress_at": self._last_progress_at,

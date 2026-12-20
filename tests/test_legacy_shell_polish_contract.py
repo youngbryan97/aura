@@ -96,7 +96,7 @@ def test_legacy_shell_presents_active_generation_as_working_not_unavailable():
     # holds the lane without owning the foreground and is not her thinking
     # about the message in the composer.
     assert "function laneHasForegroundGeneration" in js
-    assert "lane.foreground_owned === false) return false;" in js
+    assert "(lane.foreground_user_waiting ?? lane.foreground_owned) === false" in js
     assert "if (laneHasForegroundGeneration(lane)) return 'thinking';" in js
     assert "CORTEX THINKING" in js
     assert "lane.conversation_ready === false && !laneHasActiveGeneration(lane)" in js

@@ -7639,7 +7639,7 @@ function laneHasActiveGeneration(lane) {
 // A reply label also needs an active delivery in the displayed conversation.
 function laneHasForegroundGeneration(lane) {
     if (!laneHasActiveGeneration(lane)) return false;
-    if (lane && typeof lane === 'object' && lane.foreground_owned === false) return false;
+    if ((lane.foreground_user_waiting ?? lane.foreground_owned) === false) return false;
     const deliveryScope = state.activeChatRequest?.handoffScope;
     return Boolean(state.isSubmitting && deliveryScope && deliveryScope === chatHandoffScope());
 }
@@ -7876,8 +7876,9 @@ function conversationPayloadReady(payload, blockers = []) {
 
 function conversationPayloadBusy(payload, blockers = []) {
     if (!payload || typeof payload !== 'object') return false;
-    if (payload.conversation_busy === true) return true;
+    if (typeof payload.conversation_busy === 'boolean') return payload.conversation_busy;
     const lane = conversationLaneFromPayload(payload) || {};
+    if ((lane.foreground_user_waiting ?? lane.foreground_owned) === false) return false;
     const rawBlockers = Array.isArray(blockers)
         ? blockers.filter(blocker => String(blocker || '').trim())
         : [];

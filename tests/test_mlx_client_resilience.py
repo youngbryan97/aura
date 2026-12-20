@@ -628,6 +628,32 @@ class TestMLXClientResilience(unittest.IsolatedAsyncioTestCase):
         self.assertIn("worker_progress_stale", lane["readiness_blockers"])
         self.assertGreaterEqual(lane["heartbeat_age_s"], 100.0)
 
+    def test_asynchronous_work_ownership_does_not_report_an_active_conversation(self):
+        from core.brain.llm import mlx_client as mlx_client_module
+        from core.health.conversation_lane import conversation_lane_is_busy
+
+        client = MLXLocalClient(model_path=TEST_MODEL)
+        client._process = ProcessProbe(alive=True)
+        client._init_done = True
+        client._set_lane_state("ready")
+        client._last_progress_at = 1000.0
+        client._last_visible_readiness_at = 1000.0
+        client._active_generations = 1
+
+        with replace_dotted("core.brain.llm.mlx_client.time.time", lambda: 1001.0):
+            with ReplaceAttr(mlx_client_module, "_FOREGROUND_OWNER_NAME", TEST_MODEL):
+                with ReplaceAttr(mlx_client_module, "_FOREGROUND_OWNER_IS_USER_FACING", False):
+                    work = client.get_lane_status()
+                with ReplaceAttr(mlx_client_module, "_FOREGROUND_OWNER_IS_USER_FACING", True):
+                    conversation = client.get_lane_status()
+
+        self.assertTrue(work["foreground_owned"])
+        self.assertTrue(work["conversation_ready"])
+        self.assertFalse(conversation_lane_is_busy(work))
+        self.assertTrue(conversation["foreground_owned"])
+        self.assertFalse(conversation["conversation_ready"])
+        self.assertTrue(conversation_lane_is_busy(conversation))
+
     def test_ready_lane_with_warmup_foreground_owner_is_not_conversation_ready(self):
         client = MLXLocalClient(model_path=QWEN32_MODEL)
         client._process = ProcessProbe(alive=True)

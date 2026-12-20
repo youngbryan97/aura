@@ -11,7 +11,7 @@ from typing import Any
 def _foreground_activity(lane: dict[str, Any], blockers: set[str], reason: str) -> bool:
     # The worker count includes background work. Prefer the lane's explicit
     # ownership observation when a current report provides one.
-    if lane.get("foreground_owned") is False:
+    if lane.get("foreground_user_waiting", lane.get("foreground_owned")) is False:
         return False
     try:
         active_generations = int(lane.get("active_generations", 0) or 0)

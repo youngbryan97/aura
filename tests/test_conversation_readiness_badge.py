@@ -105,6 +105,7 @@ def test_background_work_is_operational_and_never_labelled_startup_or_replying()
         _extract(source, "const LANE_INITIALIZING_PLACEHOLDER", "function hydrateRecentConversation("),
         _extract(source, "function laneIsStandby(", "function surfaceWorkloadMode("),
         _extract(source, "function laneFailureClass(", "const REQUIRED_RUNTIME_PROBES"),
+        _extract(source, "function conversationPayloadBusy(", "function runtimeHealthBlockers("),
         _extract(source, "const LANE_STATES =", "function applyConversationLane("),
     ]
     script = """
@@ -114,6 +115,8 @@ def test_background_work_is_operational_and_never_labelled_startup_or_replying()
     const DOM = { messages: { children: [] } };
     const $ = () => placeholder;
     const state = { conversationReady: false, runtimeHealthy: true };
+    const chatHandoffScope = () => 'current-conversation';
+    const conversationLaneFromPayload = payload => payload.conversation_lane;
     """ + "\n".join(parts) + """
     state.conversationLane = { state: 'ready', conversation_ready: false,
                                foreground_owned: false, active_generations: 1 };
@@ -122,6 +125,20 @@ def test_background_work_is_operational_and_never_labelled_startup_or_replying()
     updateLanePlaceholder();
     assert.equal(label.textContent, 'Aura is working on another task.');
     state.conversationLane.foreground_owned = true;
+    updateLanePlaceholder();
+    assert.equal(label.textContent, 'Aura is working on another task.');
+    state.isSubmitting = true;
+    state.activeChatRequest = { handoffScope: 'previous-conversation' };
+    updateLanePlaceholder();
+    assert.equal(label.textContent, 'Aura is working on another task.');
+    state.activeChatRequest.handoffScope = 'current-conversation';
+    state.conversationLane.foreground_user_waiting = false;
+    assert.equal(conversationPayloadBusy({ conversation_lane: state.conversationLane }), false);
+    updateLanePlaceholder();
+    assert.equal(label.textContent, 'Aura is working on another task.');
+    state.conversationLane.foreground_user_waiting = true;
+    assert.equal(conversationPayloadBusy({ conversation_busy: false, conversation_lane: state.conversationLane }), false);
+    assert.equal(conversationPayloadBusy({ conversation_lane: state.conversationLane }), true);
     updateLanePlaceholder();
     assert.equal(label.textContent, 'Aura is replying.');
     state.conversationReady = true;
