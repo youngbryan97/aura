@@ -28,6 +28,7 @@ from core.runtime.chat_delivery_journal import canonical_request_hash
 
 _DECIMAL = re.compile(r"[+-]?[0-9]{1,19}(?:\.[0-9]{1,16})?")
 _Label = Annotated[str, Field(min_length=1, max_length=128)]
+_Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 _Position = Literal["x", "y", "center_x", "center_y", "right", "bottom"]
 _POSITION_OFFSETS = {
     "x": ("x", "width", 0),
@@ -56,6 +57,7 @@ class WindowMeasurement:
     scale: Annotated[int, Field(ge=1, le=10**16)] | None = None
     relative_to: WindowControlSelector | None = None
     normalize_by_reference: bool = False
+    visible_control_context: _Digest | None = None
 
     def __post_init__(self) -> None:
         if self.scale is not None and self.property == "visible":
@@ -153,6 +155,10 @@ def _measured_surface(app: str, title: str, window_scope: str) -> str:
     return canonical_request_hash({"scope": window_scope, "app": app, "window": title})
 
 
+def _visible_control_context(element: ScreenElement) -> str:
+    return canonical_request_hash({"kind": element.kind, "before": element.before})
+
+
 def _control_label(selector: WindowControlSelector | WindowMeasurement) -> str:
     return " / ".join((*selector.under, selector.name)) + f" ({selector.role})"
 
@@ -172,6 +178,11 @@ def measure_window(
     for axis, feature in features.items():
         element = _unique_control(inventory.elements, feature)
         if element is None:
+            continue
+        if feature.visible_control_context is not None and (
+            element.in_view is not True or not element.enabled
+            or _visible_control_context(element) != feature.visible_control_context
+        ):
             continue
         witness = element.element_id
         if feature.property == "visible":
@@ -214,6 +225,8 @@ def measure_window(
         surface=_measured_surface(inventory.app, inventory.window, window_scope),
         epoch=canonical_request_hash({axis: {"role": f.role, "name": f.name, "under": f.under, "property": f.property,
                                              **({"scale": f.scale} if f.scale is not None else {}),
+                                             **({"visible_control_context": f.visible_control_context}
+                                                if f.visible_control_context is not None else {}),
                                              **({"normalize_by_reference": True} if f.normalize_by_reference else {}),
                                              **({"relative_to": {key: value for key, value in asdict(f.relative_to).items()
                                                                  if value is not None}} if f.relative_to is not None else {})}
@@ -334,16 +347,18 @@ def _read_discovered_values(
         if "value" not in control.properties:
             continue
         selector = control.selector
-        identity = canonical_request_hash(asdict(selector))
         element = _unique_control(inventory.elements, selector)
         if element is None or not _DECIMAL.fullmatch(element.value.strip()):
             continue
+        context = _visible_control_context(element)
+        identity = canonical_request_hash({**asdict(selector), "visible_control_context": context})
         # An unpinned reading uses the smallest exact scale. Pin the scale
         # across trials to compare readings that have different denominators.
         denominator = Fraction(element.value.strip()).denominator
         features[identity] = WindowMeasurement(
             role=selector.role, name=selector.name, under=selector.under,
             scale=request.value_scale if request.value_scale is not None else (denominator if denominator > 1 else None),
+            visible_control_context=context,
         )
         labels[identity] = _control_label(selector)
     selected = dict(sorted(features.items())[:16])

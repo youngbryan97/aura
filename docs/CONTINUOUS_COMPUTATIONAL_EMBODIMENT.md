@@ -279,6 +279,10 @@ An automatic numeric reading now returns a typed repeat request with the
 discovered selectors, scales, and source window. A later read can reuse that
 layout even when a control disappears or a new one appears. Missing values
 stay open, and a different window or process cannot supply the repeat.
+New repeat requests also carry the control's observed accessibility context.
+When a same-named control appears in a different context, or the original
+control is hidden or disabled, its coordinate stays open. Other controls in
+the window still supply their independently checked measurements.
 [Window read controls](../tests/test_grounded_finite_trace.py)
 
 Signed build `cf213cc43` discovered a slider at 4.125 and used the

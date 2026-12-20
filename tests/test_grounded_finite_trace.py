@@ -799,6 +799,34 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
     assert first_read.measurement.epoch == second_read.measurement.epoch
     assert second_read.measurement.measurements == {axis: [5000, 5000]}
 
+    # A unique name can survive after a different section replaces the control.
+    # Replaying its earlier address must not alias the replacement's value.
+    inventory = ElementInventory((
+        element("p", "Precision", under=("Input",), value="4.125"),
+        element("i", "Offset", value="2"),
+    ), app="Audio workbench", window="Mixer")
+    original = instrument.read_window_grounding(pinned)
+    original_axes = {label: key for key, label in original.feature_labels.items()}
+    precision_axis = original_axes["Precision (slider)"]
+    offset_axis = original_axes["Offset (slider)"]
+    for changed_control in (
+        element("other", "Precision", under=("Output",), value="5"),
+        element("p", "Precision", under=("Input",), visible=False, value="5"),
+        element("p", "Precision", under=("Input",), enabled=False, value="5"),
+    ):
+        inventory = ElementInventory((changed_control, element("i", "Offset", value="3")),
+                                     app="Audio workbench", window="Mixer")
+        body = chat.ChatRequest(message=original.repeat_request.model_dump_json(by_alias=True),
+                                session_id="chat-window-measurement-continuity")
+        reply = json.loads((await chat.api_chat(body, http, None, None)).body)
+        assert reply["status"] == "window_grounding_open"
+        assert reply["live_turn_contract"]["model_generation_used"] is False
+        assert reply["live_turn_contract"]["semantic_completion_satisfied"] is False
+        observation = reply["data"]["window_observation"]
+        assert observation["next_axis"] == precision_axis
+        assert observation["capture"]["epoch"] == original.measurement.epoch
+        assert observation["capture"]["measurements"] == {offset_axis: [3000, 3000]}
+
     inventory = ElementInventory((
         element("p", "Precision", value="4.1234"),
     ), app="Audio workbench", window="Mixer")
