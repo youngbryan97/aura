@@ -88,3 +88,13 @@
 .conversation-plot-reading { display: block; margin: 12px 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .conversation-visual .conversation-plot-caption { display: block; margin: 14px 0 0; font: inherit; font-size: .82em; letter-spacing: normal; text-transform: none; }
 .conversation-plot-caption::before { display: none; }
+
+.conversation-plot-data {
+    max-block-size: 18rem;
+    overflow: auto;
+    font-variant-numeric: tabular-nums;
+}
+.conversation-plot-data :is(th, td) {
+    text-align: start;
+    white-space: nowrap;
+}

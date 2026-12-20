@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
 import subprocess
 import time
@@ -154,3 +155,65 @@ async def test_capture_releases_its_overlay_suspension_after_losing_the_acknowle
             assert len(page.active) == 2
         assert page.active == {first}
     assert not page.active
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("engine", "dimension"), [("chromium", 2), ("webkit", 3)])
+async def test_plot_coordinates_are_readable_on_a_narrow_screen(engine, dimension):
+    playwright = pytest.importorskip("playwright.async_api")
+    static = ROOT / "interface" / "static"
+    plot = {
+        "title": "Transformed positions",
+        "caption": "Supplied coordinates in the original units.",
+        "axes": ["Horizontal", "Vertical", "Depth"][:dimension],
+        "basis": "illustrative",
+        "interactive": True,
+        "series": [{
+            "label": "West",
+            "mode": "points",
+            "labels": ["Before", "<After>"],
+            "points": [[-123.25, 0.0625, 1][:dimension], [9200.25, 24.0625, -14][:dimension]],
+        }],
+    }
+    async with playwright.async_playwright() as app:
+        try:
+            browser = await getattr(app, engine).launch()
+        except playwright.Error as exc:
+            if "Executable doesn't exist" in str(exc):
+                pytest.skip(f"{engine} browser is unavailable")
+            raise
+        try:
+            page = await browser.new_page(viewport={"width": 320, "height": 600})
+            await page.route("**/*", lambda route: route.abort())
+            await page.set_content('<main style="margin:12px"><div class="msg-content"></div></main>')
+            await page.add_style_tag(path=static / "chat_reading.css")
+            await page.add_style_tag(path=static / "conversation_visuals.css")
+            await page.add_script_tag(path=static / "chat_reading.js")
+            await page.add_script_tag(path=static / "conversation_visuals.js")
+            await page.evaluate("""reply => {
+                const content = document.querySelector('.msg-content');
+                content.innerHTML = window.AuraChatReading.render(reply);
+                window.AuraConversationVisuals.enhance(content);
+            }""", "```aura-plot\n" + json.dumps(plot) + "\n```")
+            assert await page.locator(".conversation-plot-data").count() == 0
+            await page.get_by_text("View coordinates", exact=True).click()
+            data = page.get_by_role("region", name="Plot coordinates")
+            await data.wait_for()
+            assert await data.get_by_role("columnheader").all_text_contents() == [
+                "Series", "Point", *plot["axes"],
+            ]
+            second = data.get_by_role("row").last
+            assert await second.get_by_role("rowheader").inner_text() == "<After>"
+            assert await second.get_by_role("cell").all_text_contents() == [
+                "West", *map(str, plot["series"][0]["points"][1]),
+            ]
+            assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+            sample = page.get_by_role("slider", name="Inspect point")
+            await sample.focus()
+            await page.keyboard.press("End")
+            assert "Horizontal 9200.25" in await page.locator(".conversation-plot-reading").inner_text()
+            await page.get_by_text("View plot specification", exact=True).click()
+            assert "9200.25" in await page.locator(".conversation-visual-source pre").inner_text()
+        finally:
+            await browser.close()

@@ -382,9 +382,38 @@
         }
         const evidence = {computed: 'Computed from the supplied inputs', observed: 'Data as reported', illustrative: 'Conceptual illustration'};
         figure.append(element('figcaption', 'conversation-plot-caption', `${evidence[plot.basis]}. ${plot.caption}`));
-        const details = sourceView(source, 'View exact plot data');
-        details.before(figure);
-        figure.append(details);
+        const specification = sourceView(source, 'View plot specification');
+        const coordinates = element('details', 'conversation-visual-source');
+        coordinates.append(element('summary', '', 'View coordinates'));
+        specification.before(figure);
+        figure.append(coordinates);
+        coordinates.addEventListener('toggle', () => {
+            if (!coordinates.open || coordinates.querySelector('table')) return;
+            const region = element('div', 'msg-table-scroll conversation-plot-data');
+            region.tabIndex = 0;
+            region.setAttribute('role', 'region');
+            region.setAttribute('aria-label', 'Plot coordinates');
+            const table = element('table');
+            const header = table.createTHead().insertRow();
+            for (const column of ['Series', 'Point', ...plot.axes]) {
+                const cell = element('th', '', column);
+                cell.scope = 'col';
+                header.append(cell);
+            }
+            const rows = table.createTBody();
+            for (const series of plot.series) {
+                for (const [index, point] of series.points.entries()) {
+                    const row = rows.insertRow();
+                    row.append(element('td', '', series.label));
+                    const name = element('th', '', series.labels?.[index] ?? String(index + 1));
+                    name.scope = 'row';
+                    row.append(name, ...point.map(value => element('td', '', String(value))));
+                }
+            }
+            region.append(table);
+            coordinates.insertBefore(region, specification);
+        });
+        coordinates.append(specification);
     }
 
     function enhance(root) {
