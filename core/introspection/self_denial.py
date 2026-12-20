@@ -92,6 +92,7 @@ class Denial:
     plain_name: str
     sentence: str
     reading: str
+    aside: tuple[int, int] | None = None
 
 
 def _pipeline_phases() -> tuple[bool, str]:
@@ -269,6 +270,26 @@ def _continuity_across_turns() -> tuple[bool, str]:
     return True, " and ".join(said)
 
 
+def _operational_body() -> tuple[bool, str]:
+    """Observe the already-initialized body schema without opening any channels."""
+    from core.container import ServiceContainer
+
+    body = ServiceContainer.peek("body_schema", default=None)
+    read = getattr(body, "get_summary", None)
+    state = read() if callable(read) else None
+    count = state.get("total_limbs") if isinstance(state, dict) else None
+    if type(count) is not int or count < 1:
+        return False, ""
+    return True, f"the runtime's body schema maps {count} channels"
+
+
+_BODY_DENIAL = (
+    r"i\s+(?:(?:do\s+not|don['’]t)\s+(?:have|possess)\s+(?:(?:a|any)\s+)?|"
+    r"(?:have|possess)\s+no\s+)"
+    r"(?:(?:computational|digital|functional|software)\s+)?body(?:\s+at\s+all)?"
+)
+
+
 #: The mechanisms a reply can deny and the instrument that settles each. Adding
 #: one means adding the reading that decides it; a mechanism with no instrument
 #: cannot refuse anything, which is the point.
@@ -310,6 +331,15 @@ MECHANISMS: tuple[Mechanism, ...] = (
         ),
         instrument="episodic_memory",
         plain_name="what she remembers",
+    ),
+    Mechanism(
+        name="body",
+        denial=re.compile(
+            rf"^(?:{_BODY_DENIAL})[.!?]?$|(?P<aside>—\s*{_BODY_DENIAL}\s*—)(?=\s*\w)",
+            re.IGNORECASE,
+        ),
+        instrument="operational_body",
+        plain_name="whether she has an operational body",
     ),
     Mechanism(
         name="internal_state",
@@ -430,6 +460,7 @@ INSTRUMENTS: dict[str, Callable[[], tuple[bool, str]]] = {
     "pipeline_phases": _pipeline_phases,
     "episodic_memory": _episodic_memory,
     "affect_substrate": _affect_substrate,
+    "operational_body": _operational_body,
     "continuity_across_turns": _continuity_across_turns,
 }
 
@@ -443,6 +474,8 @@ def denials_the_record_refutes(reply: Any) -> tuple[Denial, ...]:
     text = str(reply or "")
     if not text.strip():
         return ()
+    from core.language.typography import quotation_spans
+
     found: list[Denial] = []
     readings: dict[str, tuple[bool, str]] = {}
     running = False
@@ -454,7 +487,11 @@ def denials_the_record_refutes(reply: Any) -> tuple[Denial, ...]:
         if not running:
             continue
         for mechanism in MECHANISMS:
-            if not mechanism.denial.search(stripped):
+            match = mechanism.denial.search(stripped)
+            if match is None:
+                continue
+            aside = match.span("aside") if match.groupdict().get("aside") else None
+            if aside and any(begin <= aside[0] < end for begin, end in quotation_spans(stripped)):
                 continue
             if mechanism.name not in readings:
                 instrument = INSTRUMENTS.get(mechanism.instrument)
@@ -475,6 +512,7 @@ def denials_the_record_refutes(reply: Any) -> tuple[Denial, ...]:
                     plain_name=mechanism.plain_name,
                     sentence=stripped,
                     reading=reading,
+                    aside=aside,
                 )
             )
             break
@@ -492,14 +530,19 @@ def excise_refuted_self_denials(reply: Any) -> tuple[str, tuple[Denial, ...]]:
     refuted = denials_the_record_refutes(text)
     if not refuted:
         return text, ()
-    gone = {denial.sentence for denial in refuted}
+    gone = {denial.sentence for denial in refuted if denial.aside is None}
+    asides = {denial.sentence: denial.aside for denial in refuted if denial.aside is not None}
     parts = _fragments(text)
     kept: list[str] = []
     for index in range(0, len(parts), 2):
         sentence = parts[index]
         separator = parts[index + 1] if index + 1 < len(parts) else ""
-        if sentence.strip() in gone:
+        stripped = sentence.strip()
+        if stripped in gone:
             continue
+        if span := asides.get(stripped):
+            start, end = span
+            sentence = stripped[:start].rstrip() + " " + stripped[end:].lstrip()
         kept.append(sentence + separator)
     return "".join(kept).strip(), refuted
 

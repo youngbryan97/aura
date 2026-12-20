@@ -87,6 +87,8 @@ def test_the_sentence_about_an_inner_life_survives(instruments_all_present):
             "memory",
         ),
         ("I do not have an internal state.", "internal_state"),
+        ("I have no digital body.", "body"),
+        ("I don't have a body.", "body"),
         # LIVE 2026-09-20, the small lane answering "are you still there
         # between our conversations?". Each fragment of that reply, and each
         # of the ways the same claim gets made.
@@ -122,6 +124,10 @@ def test_mechanism_denials_are_recognised(sentence, mechanism, instruments_all_p
         "I do not know whether anything of me is there between our messages.",
         "I can't promise I will feel the same way tomorrow.",
         "I don't have a persistent connection to the internet.",
+        "I don't have a physical body that can walk into the station.",
+        "I can imagine a story in which I had no body.",
+        "I never stood in a railway station myself.",
+        "I was quoted as saying ‘I have no digital body.’",
         "Between turns I keep working on what you asked for.",
     ],
 )
@@ -399,3 +405,27 @@ def test_no_readings_means_no_record_line():
     assert what_the_record_says(()) == ""
     silent = (Denial(mechanism="m", plain_name="p", sentence="s", reading=""),)
     assert what_the_record_says(silent) == ""
+
+
+def test_an_embodiment_denial_is_checked_against_an_existing_runtime_schema(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.container import ServiceContainer
+
+    def existing(count):
+        monkeypatch.setattr(ServiceContainer, "peek", staticmethod(
+            lambda name, default=None: (
+                SimpleNamespace(get_summary=lambda: {"total_limbs": count}) if name == "body_schema" else default
+            ),
+        ))
+
+    denial = "I have no computational body."
+    existing(0)
+    assert denials_the_record_refutes(denial) == ()
+    existing(3)
+    refuted = denials_the_record_refutes(denial)
+    assert len(refuted) == 1 and "3 channels" in refuted[0].reading
+    kept, removed = excise_refuted_self_denials(
+        "I’ve never stood in a station— I don’t have a body —but I can imagine it."
+    )
+    assert removed and kept == "I’ve never stood in a station but I can imagine it."
