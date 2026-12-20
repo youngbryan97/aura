@@ -211,6 +211,22 @@ def test_deferred_execution_cannot_author_a_past_failure():
     assert action_episode_reply("Why did that fail?", episode) is None
 
 
+@pytest.mark.parametrize("execution", [
+    {"ok": True, "status": "failed", "result": {"ok": True}},
+    {"ok": True, "status": "completed", "result": {"ok": False}},
+    {"ok": True, "status": "completed", "result": {"status": "denied"}},
+    {"ok": False, "status": "failed", "result": {"ok": True}},
+])
+def test_an_action_episode_withholds_authority_from_contradictory_outcomes(execution):
+    episode = action_episode_from_execution(
+        "Prepare the archive.", execution, capability="archive", authority_proven=True,
+    )
+    assert episode is not None
+    assert not episode.authority_proven
+    assert episode.authority_reason == "conflicting_action_outcomes"
+    assert action_episode_reply("Did it work?", episode, bound=True) is None
+
+
 def test_a_result_already_true_at_the_start_is_not_an_observed_action():
     from core.conversation.action_episode import recorded_action_account
 

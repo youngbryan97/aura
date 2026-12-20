@@ -225,18 +225,21 @@ def action_episode_from_execution(
     result = _mapping(outer.get("result"))
     outcome = outer.get("ok")
     succeeded = outcome is True
+    inner = result if "ok" in result else {**result, "ok": outcome}
     if tool_requires_reconciliation(outer):
         authority_proven = False
         authority_reason = "effect_requires_reconciliation"
     elif type(outcome) is not bool:
         authority_proven = False
         authority_reason = "missing_explicit_outcome"
-    elif tool_receipt_is_unconfirmed(outer) or any(
-        tool_execution_outcome(envelope).partition(":")[0] == "unknown"
-        for envelope in (outer, {**result, "ok": outcome})
-    ):
-        authority_proven = False
-        authority_reason = "action_outcome_unconfirmed"
+    else:
+        readings = tuple(tool_execution_outcome(envelope).partition(":")[0] for envelope in (outer, inner))
+        if tool_receipt_is_unconfirmed(outer) or "unknown" in readings:
+            authority_proven = False
+            authority_reason = "action_outcome_unconfirmed"
+        elif any((reading == "ok") != succeeded for reading in readings):
+            authority_proven = False
+            authority_reason = "conflicting_action_outcomes"
     status = _text(
         outer.get("status") or result.get("status") or ("completed" if succeeded else "failed"),
         limit=160,
