@@ -1,0 +1,19 @@
+{
+  "schema": "aura.signed_conversation_role_continuity.v1",
+  "observed_at": "2026-12-20T03:59:17.109468-08:00",
+  "revision": "d07994043fadd27da5f6c4d4483cde1d612addd6",
+  "signature_verified": true,
+  "source_verified": true,
+  "certification_ready": true,
+  "integrity_blockers": [],
+  "prior": "For a rehearsal scenario, I was uneasy when the stage manager reassigned my costume. What is one practical question I could ask the stage manager?",
+  "request": "In the rehearsal scenario, who said they were uneasy about their costume, and whose costume was it? Quote what I said if the wording is available.",
+  "response": "In that message you said: **\"For a rehearsal scenario, I was uneasy when the stage manager reassigned my costume.\"**\n\nSo to answer your two parts directly:\n- **Who said they were uneasy?** You did \u2014 \"I was uneasy\u2026\"\n- **Whose costume was it?** Yours. The wording is \"reassigned *my* costume,\" so the reassignment affected your own wardrobe, not someone else's.",
+  "status": "cognitive_engine",
+  "seconds": 39.181,
+  "http": 200,
+  "own_http": 200,
+  "other_http": 404,
+  "durable": true,
+  "quotation_mutations": []
+}

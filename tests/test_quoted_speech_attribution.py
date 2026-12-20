@@ -77,6 +77,16 @@ def test_other_speakers_embedded_quote_and_unrelated_history_are_not_conflict_ev
     ])
 
 
+@pytest.mark.parametrize("delivered", [False, True])
+def test_relaying_somebody_elses_words_does_not_make_them_the_owners(delivered):
+    relay = f"From Rowan: {OWNER_WORDS}"
+    reply = f'I said “{OWNER_WORDS}” earlier.'
+    history = [{"role": "assistant", "content": "We discussed plants earlier."}]
+    if delivered:
+        history.insert(0, {"role": "user", "content": relay})
+    assert not quoted_speech_attribution_conflicts(reply, history, user_message="Who said that?" if delivered else relay)
+
+
 @pytest.mark.parametrize(("reply", "unfinished"), [
     ('When I said “I’m anxious. The orchid wilted', True),
     ('When I said “', True),

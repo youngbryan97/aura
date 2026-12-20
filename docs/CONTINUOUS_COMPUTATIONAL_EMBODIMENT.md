@@ -303,6 +303,9 @@ was ready, with zero generation and scoped durable delivery.
 Scaled observations now display the measured quantity as well as its
 integer comparison coordinate when checking supplied state definitions.
 [Relative geometry tests](../tests/test_grounded_finite_trace.py)
+A signed reading at `d07994043` rendered 33/8 alongside 4125 on the
+comparison scale, matched the supplied state, and replayed in the
+owning conversation. [Signed scaled reading](evidence/F25_SIGNED_WINDOW_UNITS_2026-12-20.json)
 
 Signed build `cf213cc43` discovered a slider at 4.125 and used the
 returned request to measure 8.375 in the same window and units. A new

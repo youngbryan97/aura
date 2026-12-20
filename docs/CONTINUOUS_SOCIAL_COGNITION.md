@@ -148,7 +148,9 @@ quotation synthesised from her earlier descriptions of the other person.
 The quotation checker reads the authenticated dialogue with speaker roles
 intact, distinguishes an observed wrong speaker or reversed address from an
 unverified quotation with related counter-evidence, and leaves hypothetical
-speech and separately attributed quotations alone. A read-only replay of
+speech and separately attributed quotations alone. A relayed message supplies
+no evidence that the person who delivered it spoke the relayed words.
+A read-only replay of
 the reported incident read four preceding transcript rows and identified one
 unsupported quotation, retaining 9,133 characters of the original reply
 after removing the affected 103 characters. Terminal delivery
@@ -159,6 +161,13 @@ reported speech. They leave unrestricted pragmatic role resolution open.
 [Quote tests](../tests/test_quoted_speech_attribution.py) ·
 [Terminal tests](../tests/test_a_flagged_sentence_is_dropped_not_the_answer.py) ·
 [Preview tests](../tests/test_speaker_attribution_previews.py)
+
+Signed build `d07994043` attributed both the statement and possession to
+the person in a synthetic rehearsal follow-up. It quoted the recorded words
+and returned a durable reply scoped to that conversation. The initial
+practical question received commentary without the requested question.
+The follow-up needed no attribution repair and took 39.181 seconds.
+[Signed follow-up](evidence/F25_SIGNED_SPEAKER_CONTINUITY_2026-12-20.json)
 
 Voice acknowledgements now expire with the observed pause that admitted them.
 A resumed speaker, ended utterance or changed floor invalidates pending audio.

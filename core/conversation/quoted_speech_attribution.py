@@ -14,6 +14,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
+from core.conversation.interlocutor_identity import is_relayed_message
 from core.conversation.request_coverage import markdown_fences
 from core.dialogue.referents import AURA, OWNER, speaker_of
 from core.dialogue.shared_history import _content_words
@@ -206,7 +207,10 @@ def _role_sources(dialogue: Iterable[Mapping[str, str]], user_message: str):
         role = speaker_of({"role": row.get("role")})
         if role not in all_words:
             continue
-        text = _visible(str(row.get("content") or ""))
+        content = str(row.get("content") or "")
+        if is_relayed_message(content):
+            continue
+        text = _visible(content)
         quotes = quotation_spans(text, include_unclosed=True)
         visible = _masked(text, quotes)
         # A prior reply that quoted the other person does not establish that

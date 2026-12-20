@@ -1,0 +1,50 @@
+{
+  "schema": "aura.signed_window_measurement_units.v1",
+  "observed_at": "2026-12-20T03:57:11.127080-08:00",
+  "revision": "d07994043fadd27da5f6c4d4483cde1d612addd6",
+  "signature_verified": true,
+  "source_verified": true,
+  "certification_ready": true,
+  "integrity_blockers": [],
+  "scope": "Read a local fixture slider and matched a supplied state definition using its integer comparison scale.",
+  "passed": true,
+  "probes": [
+    {
+      "case": "scaled_read_and_state_anchor",
+      "http": 200,
+      "seconds": 2.937,
+      "status": "window_grounded",
+      "response": "I measured \"signal\" = 33/8 (4125 on the state comparison scale) in the nominated window. The reading matches \"quiet\" under the supplied state definitions.",
+      "observation": {
+        "request_sha256": "21baad8ff4594861935342559215c9fd30a00ee01660d7ffca40839b9aee0bf5",
+        "status": "grounded",
+        "capture": {
+          "surface": "40c97659febc696df5ae6cafd1f6a564c78f4f692aaa247f0bf196741f23f4d4",
+          "epoch": "cebaf878e5b7fc18cb7c28fe113208dd149412acba8eda164038f216fd531397",
+          "sequence": 199212540138375,
+          "capture_sha256": "0f27565ea76760107edb8d7c926ce2e22ed6243045ea69733eeb5461ec0dd26b",
+          "measurements": {
+            "signal": [
+              4125,
+              4125
+            ]
+          },
+          "controls": null
+        },
+        "anchor": "quiet",
+        "candidates": [
+          "quiet"
+        ],
+        "next_axis": null,
+        "feature_scales": {
+          "signal": 1000
+        }
+      },
+      "model_used": false,
+      "complete": true,
+      "own_http": 200,
+      "other_http": 404,
+      "durable": true
+    }
+  ]
+}
