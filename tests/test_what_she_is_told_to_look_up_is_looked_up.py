@@ -182,6 +182,26 @@ def test_a_second_question_is_put_once_the_first_has_come_to_a_name(monkeypatch)
     assert asked[2:] == ["when Pablo Picasso died"]
 
 
+@pytest.mark.asyncio
+async def test_a_failed_search_does_not_cancel_an_independent_read():
+    async def look(place, query):
+        sent.append(query)
+        if place == 0:
+            raise OSError("Source read interrupted")
+        await asyncio.sleep(0)
+        completed.append(query)
+        return []
+
+    sent, completed = [], []
+    await look_each_up((
+        LookUp("who painted it"),
+        LookUp("when {} died", 0, "who painted it"),
+        LookUp("the Forth Bridge"),
+    ), look)
+    assert sent == ["who painted it", "the Forth Bridge"]
+    assert completed == ["the Forth Bridge"]
+
+
 def test_where_the_pages_name_nobody_the_second_question_is_not_put(monkeypatch) -> None:
     assert sorted(_looked(monkeypatch, None)) == ["the Forth Bridge", "who painted it"]
 

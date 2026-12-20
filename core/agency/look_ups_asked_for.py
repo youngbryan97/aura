@@ -161,21 +161,29 @@ async def look_each_up(
     wait for nobody go side by side. One whose name the pages do not settle is not put: there is nobody to ask it about."""
     from core.search.who_it_was import who_the_pages_say
 
-    async def one(place: int) -> Sequence[Mapping[str, Any]]:
+    async def one(place: int) -> Sequence[Mapping[str, Any]] | None:
         this = look_ups[place]
         for prerequisite in this.waits:
-            await doing[prerequisite]
-        if this.after is None:
-            return await look(place, this.query)
-        pages = await doing[this.after]
+            if await doing[prerequisite] is None:
+                return None
+        query = this.query
+        if this.after is not None:
+            pages = await doing[this.after]
+            if not pages:
+                return None
+            try:
+                name = await asyncio.to_thread(who_the_pages_say, this.who, {"ok": True, "results": pages})
+            except ValueError as why:
+                logger.info("a look-up that waits for a name was not put: %s", type(why).__name__)
+                return None
+            query = query.replace("{}", name)
         try:
-            name = await asyncio.to_thread(who_the_pages_say, this.who, {"ok": True, "results": pages})
-        except ValueError as why:
-            logger.info("a look-up that waits for a name was not put: %s", type(why).__name__)
-            return ()
-        return await look(place, this.query.replace("{}", name))
+            return await look(place, query)
+        except (OSError, RuntimeError, ValueError) as exc:
+            logger.warning("Look-up step %d could not be read (%s).", place + 1, type(exc).__name__)
+            return None
 
-    doing: list[asyncio.Task[Sequence[Mapping[str, Any]]]] = []
+    doing: list[asyncio.Task[Sequence[Mapping[str, Any]] | None]] = []
     try:
         for place in range(len(look_ups)):
             doing.append(asyncio.create_task(one(place)))
