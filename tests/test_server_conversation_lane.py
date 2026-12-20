@@ -20428,6 +20428,12 @@ def test_distributive_quantity_does_not_turn_qualifiers_into_guarantees():
         "12 to 20 metres", "Pack the 2 remaining rolls",
     ),
     (
+        "In the workshop I have two rolls of ribbon, each between 5 and 7 metres long. "
+        "If I use one of them, can I be sure at least 6 metres will remain? "
+        "How should I package the remaining roll for the next shift?",
+        "5 to 7 metres", "Pack the remaining roll and label it",
+    ),
+    (
         "Suppose we have seven spools of cord, each between 4 and 9 feet long. "
         "If I use three spools, can I be sure at least 18 feet will remain? "
         "How should we store the remaining spools for handoff?",

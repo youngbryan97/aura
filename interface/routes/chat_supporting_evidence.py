@@ -463,10 +463,14 @@ def _inventory_support(plain: str) -> _InventorySupport | None:
         step = model.handoff
         if step.count == 0:
             advice = "There would be nothing left to pack or store after the stated use."
-        else:
-            count = f"the remaining {step.items}" if step.count == 1 else f"the {step.count} remaining {step.items}"
+        elif step.count == 1:
             advice = (
-                f"{step.operation} {count} so each can be taken out separately. "
+                f"{step.operation} the remaining {step.items} and label it with its measured amount in {model.unit_words}. "
+                f"Choose packaging to fit the actual {step.items}."
+            )
+        else:
+            advice = (
+                f"{step.operation} the {step.count} remaining {step.items} so each can be taken out separately. "
                 f"Label each with its measured amount in {model.unit_words}. "
                 f"Choose packaging to fit the actual {step.items}."
             )
