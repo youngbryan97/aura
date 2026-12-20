@@ -1,0 +1,20 @@
+{
+  "schema": "aura.signed_proposed_question_delivery.v1",
+  "observed_at": "2026-12-20T04:10:15.463102-08:00",
+  "revision": "fe3aaca4b8ac0bf9ab6c30886d37772a1959ea1d",
+  "source_verified": true,
+  "signature_verified": true,
+  "certification_ready": true,
+  "integrity_blockers": [],
+  "request": "For a rehearsal scenario, I was uneasy when the stage manager reassigned my costume. What is one practical question I could ask the stage manager?",
+  "response": "A practical question to ask would be: \"What is the specific reason for this change, and by what time do I need to have it ready?\"\n\nThis allows you to understand if there was a continuity error or an intentional artistic decision while confirming the deadline.",
+  "status": "cognitive_engine",
+  "seconds": 36.841,
+  "http": 200,
+  "own_http": 200,
+  "other_http": 404,
+  "durable": true,
+  "contains_question": true,
+  "shared_history_excision": false,
+  "served_chat_stylesheet_sha256": "300c099fec5e7c0c4e6813a54453a8c11cac214bfaf982cb475980c90c06b13e"
+}

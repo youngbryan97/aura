@@ -174,6 +174,10 @@ question. The shared-history check read the words inside the quotation as a
 claim about an earlier conversation and removed the question. The check now
 requires the reporting frame to be outside the quotation. It still tests
 earlier speech explicitly attributed to the person. [Delivery regression](../tests/test_a_flagged_sentence_is_dropped_not_the_answer.py)
+The signed recheck at `fe3aaca4b` delivered a practical question, recorded
+no shared-history deletion, and replayed only in its original conversation.
+It took 36.841 seconds. Certification was ready once the foreground
+dependencies finished warming. [Signed question delivery](evidence/F25_SIGNED_PROPOSED_QUESTION_DELIVERY_2026-12-20.json)
 
 Voice acknowledgements now expire with the observed pause that admitted them.
 A resumed speaker, ended utterance or changed floor invalidates pending audio.
