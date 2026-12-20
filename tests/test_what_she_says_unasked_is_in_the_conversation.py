@@ -600,8 +600,14 @@ async def test_delayed_screen_completion_is_restored_after_a_terminal_notice(sto
     from core.conversation.action_episode import ActionEpisode
     from core.conversation.our_shared_past import SharedPastScope
     from core.runtime.chat_delivery_journal import DeliveryState
-    from interface.routes import chat_delivery, chat_lane_bookkeeping, chat_no_reply, chat_preflight
-    from interface.routes.chat_work_beside import UNDER_WAY, _said
+    from interface.routes import (
+        chat_delivery,
+        chat_lane_bookkeeping,
+        chat_no_reply,
+        chat_preflight,
+        chat_unasked,
+        chat_work_beside,
+    )
 
     initial = _exchange("screen-notice", "Read the instrument.", "", status="pending")
     exchange_id, session = initial["id"], initial["session_id"]
@@ -615,9 +621,9 @@ async def test_delayed_screen_completion_is_restored_after_a_terminal_notice(sto
         exchange_id: {"session": session, "principal": principal, "surface": "owner", "user": initial["user"]},
     })
     notice = "Screen work is in progress."
-    data = {"desktop_result": {"status": UNDER_WAY, "work_id": work_id, "ok": True}}
+    data = {"desktop_result": {"status": chat_work_beside.UNDER_WAY, "work_id": work_id, "ok": True}}
     response = chat_no_reply.no_reply_payload(
-        why=notice, status=UNDER_WAY, history_exchange_id=exchange_id, data=data,
+        why=notice, status=chat_work_beside.UNDER_WAY, history_exchange_id=exchange_id, data=data,
         live_turn_contract={"semantic_completion_satisfied": False},
     )
     payload = json.loads(response.body)
@@ -626,7 +632,6 @@ async def test_delayed_screen_completion_is_restored_after_a_terminal_notice(sto
     assert chat_delivery._chat_delivery_state_for_response(payload, 200) == DeliveryState.COMPLETED
     assert chat_delivery._chat_delivery_state_for_response(payload, 503) == DeliveryState.FAILED
     assert chat_delivery._chat_delivery_state_for_response({**payload, "data": {}}, 200) == DeliveryState.FAILED
-    assert await chat_preflight.finalize_terminal_exchanges(capture, payload)
     store.record_turn("user", "A different request.", cid="other:user", **identity)
     store.record_terminal_notice(exchange_id="other", user="A different request.", notice=notice, **identity)
     for turn_id, wrong_work, owner in (
@@ -646,8 +651,29 @@ async def test_delayed_screen_completion_is_restored_after_a_terminal_notice(sto
         succeeded=True, summary="The gauge settled at 4.", authority_kind="governed_action_episode",
         authority_proven=True,
     )
-    for _ in range(2):
-        assert await _said("The gauge settled at 4.", scope, work_id, action_episode=episode.to_dict())
+    waiting = asyncio.Event()
+    committed = asyncio.Event()
+    monkeypatch.setitem(chat_work_beside._WORK_HISTORY_WAITERS, (session, principal, exchange_id, work_id), committed)
+    original_keep = chat_unasked.keep_work_result
+
+    async def observe_uncommitted(*args, **kwargs):
+        stored = await original_keep(*args, **kwargs)
+        if not stored:
+            waiting.set()
+        return stored
+
+    monkeypatch.setattr(chat_unasked, "keep_work_result", observe_uncommitted)
+    async with asyncio.TaskGroup() as tasks:
+        result = tasks.create_task(chat_work_beside._said(
+            "The gauge settled at 4.", scope, work_id, action_episode=episode.to_dict(),
+        ))
+        await asyncio.wait_for(waiting.wait(), timeout=3)
+        chat_work_beside.note_work_history_committed(session, "another owner", exchange_id, work_id)
+        chat_work_beside.note_work_history_committed(session, principal, "other", work_id)
+        assert not committed.is_set() and not result.done()
+        assert await chat_preflight.finalize_terminal_exchanges(capture, payload)
+        assert committed.is_set() and await result
+    assert await chat_work_beside._said("The gauge settled at 4.", scope, work_id, action_episode=episode.to_dict())
     live = chat_memory_state._conversation_log[0]
     assert live["unanswered"] and live["aura"] == ""
     assert [remark["words"] for remark in live["said_after"]] == ["The gauge settled at 4."]

@@ -50,6 +50,8 @@ A_TURN_WAITS_S = 40.0
 ENDS_ITSELF_S = 5.0
 #: How long what it came to waits for a turn that is being answered to end before it is said.
 WAITS_FOR_THE_FLOOR_S = 180.0
+#: The transcript may finish its background write after screen work has already ended.
+WORK_HISTORY_WAIT_S = 10.0
 #: How many of the last things she said at the work a turn reads.
 LATELY = 6
 
@@ -69,6 +71,20 @@ class _Going:
 
 
 _NOW: list[_Going] = []
+_WORK_HISTORY_WAITERS: dict[tuple[str, str, str, str], asyncio.Event] = {}
+
+
+def _work_history_key(scope: SharedPastScope | None, work_id: str) -> tuple[str, str, str, str] | None:
+    if scope is None or scope.desktop_host is None or not scope.principal_id or not scope.exchange_id:
+        return None
+    return scope.session_id, scope.principal_id, scope.exchange_id, work_id
+
+
+def note_work_history_committed(session_id: str, principal: str, exchange_id: str, work_id: str) -> None:
+    """Wake the result only when its own exchange is durable."""
+    event = _WORK_HISTORY_WAITERS.get((session_id, principal, exchange_id, work_id))
+    if event is not None:
+        event.set()
 
 
 def screen_is_occupied() -> bool:
@@ -146,10 +162,14 @@ def _goes_on_beside(going: _Going, what_it_came_to: Callable[[Any], Awaitable[di
     question were the turn's, and the turn is over (core/skills/watching_together.py, start_watching_in_a_with)."""
     going.beside = True
     get_workbench().take_in(going.work)
-    get_task_tracker().track(
-        asyncio.get_running_loop().create_task(_tells_what_it_came_to(going, what_it_came_to, came_to),
-                                               context=contextvars.Context()),
-        name=f"desktop.told.{going.work.id}")
+    history_key = _work_history_key(going.scope, going.work.id)
+    if history_key is not None:
+        _WORK_HISTORY_WAITERS[history_key] = asyncio.Event()
+    report = asyncio.get_running_loop().create_task(_tells_what_it_came_to(going, what_it_came_to, came_to),
+                                                    context=contextvars.Context())
+    if history_key is not None:
+        report.add_done_callback(lambda _: _WORK_HISTORY_WAITERS.pop(history_key, None))
+    get_task_tracker().track(report, name=f"desktop.told.{going.work.id}")
 
 
 async def _tells_what_it_came_to(going: _Going, what_it_came_to: Callable[[Any], Awaitable[dict[str, Any]]],
@@ -172,7 +192,9 @@ async def _tells_what_it_came_to(going: _Going, what_it_came_to: Callable[[Any],
             record_degradation("chat.work_beside", exc, severity="warning", action="what the work came to is in Work, and was not told")
             going.work.trouble(f"What this came to was not told in the conversation: {type(exc).__name__}")
             return
-    logger.info("Work %s ended (%s) and was %s.", going.work.id, executed.get("status"), "told" if kept else "not told")
+    logger.info("Work %s ended (%s). %s", going.work.id, executed.get("status"),
+                "Result retained under its conversation." if kept else
+                "Result remains in Work." if words else "No result text was available.")
 
 
 async def _told_of(going: _Going, executed: dict[str, Any]) -> str:
@@ -262,7 +284,8 @@ async def _said(
     from interface.routes.chat_desktop_repair import _apply_aura_voice_shaping
     from interface.routes.chat_unasked import keep_work_result
 
-    if scope is None or scope.desktop_host is None or not scope.principal_id or not scope.exchange_id:
+    history_key = _work_history_key(scope, work_id)
+    if history_key is None or scope is None:
         return False
     words = prepare_desk_remark(_apply_aura_voice_shaping(words))
     if not words:
@@ -270,14 +293,26 @@ async def _said(
     principal_digest = sha256(" ".join(scope.principal_id.split()).encode()).hexdigest()
     anchor = WorkChatAnchor(scope.session_id, principal_digest, scope.exchange_id)
     remark_id = sha256(f"{work_id}:{scope.exchange_id}".encode()).hexdigest()[:32]
-    # The work may finish while the acknowledging turn is still being sealed.
-    for pause in (0.0, 0.25, 0.75):
-        if pause:
-            await asyncio.sleep(pause)
-        if await keep_work_result(anchor, work_id, words, remark_id, action_episode=action_episode):
-            break
-    else:
-        return False
+
+    async def keep() -> bool:
+        return await keep_work_result(anchor, work_id, words, remark_id, action_episode=action_episode)
+
+    if not await keep():
+        event = _WORK_HISTORY_WAITERS.get(history_key)
+        retry_delays = (0.25, 0.75)
+        if event is not None and not event.is_set():
+            try:
+                await asyncio.wait_for(event.wait(), timeout=WORK_HISTORY_WAIT_S)
+                retry_delays = (0.0, 0.75)
+            except TimeoutError:
+                logger.info("Work %s still lacks a durable chat exchange.", work_id)
+        for pause in retry_delays:
+            if pause:
+                await asyncio.sleep(pause)
+            if await keep():
+                break
+        else:
+            return False
 
     began = time.monotonic()
     while foreground_activity_reason(include_quiet=False):  # noqa: ASYNC110 - the guard exposes a reading

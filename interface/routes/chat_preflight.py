@@ -143,7 +143,12 @@ async def finalize_terminal_exchanges(
 
         # Older terminal records put the runtime text in their response field.
         notice = str(payload.get("notice") or reply).strip()
-        return await close_unanswered_exchanges(capture, {**payload, "notice": notice}) if notice else not capture.exchanges
+        if not notice:
+            return not capture.exchanges
+        committed = await close_unanswered_exchanges(capture, {**payload, "notice": notice})
+        if committed:
+            _wake_work_from_durable_history(capture)
+        return committed
     committed = True
     token = _TERMINAL_EXCHANGES.set(None)
     try:
@@ -190,7 +195,18 @@ async def finalize_terminal_exchanges(
                 _CHAT_REQUEST_PRINCIPAL.reset(principal_token)
     finally:
         _TERMINAL_EXCHANGES.reset(token)
+    if committed:
+        _wake_work_from_durable_history(capture)
     return committed
+
+
+def _wake_work_from_durable_history(capture: TerminalExchangeCapture) -> None:
+    from .chat_work_beside import note_work_history_committed
+
+    for exchange_id, entry in capture.exchanges.items():
+        work_id = (entry.get("metadata") or {}).get("work_subject_id")
+        if isinstance(work_id, str) and work_id and entry["surface"] == "owner":
+            note_work_history_committed(entry["session"], entry["principal"], exchange_id, work_id)
 
 
 def _prepare_next_exchange_recall(exchange_id: str) -> None:
