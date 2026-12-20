@@ -700,7 +700,8 @@ def _procedure_observation(given: Mapping[str, Any]) -> _EngineAnswer:
         value = f"observe {json.dumps(result.probe)} next"
         method = f"At most {result.worst_remaining} of {result.viable_behaviors} computed behaviors would remain {scope}"
         if result.observations_planned > 1:
-            method += f". With a second observation chosen from its outcome, at most {result.worst_after_plan} would remain"
+            method += (f". With up to {result.observations_planned} observations chosen from the preceding outcomes, "
+                       f"at most {result.worst_after_plan} would remain")
         if result.observation_budget is not None:
             method += f". This observation costs {result.probe_cost} of the {result.observation_budget} remaining units"
     elif result.budget_exhausted:
@@ -711,7 +712,8 @@ def _procedure_observation(given: Mapping[str, Any]) -> _EngineAnswer:
         method = f"One predicted behavior remains {scope}"
     else:
         value = "no discriminating observation"
-        method = f"No alternative predictions were established {scope}"
+        method = (f"The affordable probes cannot distinguish the {result.viable_behaviors} remaining behaviors {scope}"
+                  if result.viable_behaviors > 1 else f"No alternative predictions were established {scope}")
     if not result.complete_search:
         method += ". The bounded search did not finish"
     if not result.complete_plan:

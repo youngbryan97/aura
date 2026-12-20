@@ -566,3 +566,13 @@ The 2D and 3D chat plot controls expose the supplied coordinates in a
 keyboard-accessible data table and preserve the plot specification.
 Chromium and WebKit checked the data, point selection, and width at
 320 pixels. [Plot controls](../tests/test_conversation_visuals.py)
+
+Procedure acquisition can now compare conditional observation policies
+over the declared probe pool. It charges each probe on the branch that
+uses it and checks the worst remaining ambiguity across all observed
+outcomes. The search reuses equivalent remaining candidate sets within
+its work budget. If that budget runs out, it reports a one-probe result
+and leaves the policy search incomplete. An exhaustive local comparison
+agreed on 180 seeded finite problems. The native worker still waits for
+actual measurements before admitting a procedure.
+[Acquisition controls](../tests/test_active_procedure_acquisition.py)

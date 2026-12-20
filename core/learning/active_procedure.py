@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 from core.learning.procedure_induction import (
@@ -21,19 +22,60 @@ _MAX_ROWS = 24
 _MAX_POLICY_INTERSECTIONS = 2_000_000
 
 
-def _two_observation_bound(
-    first_parts: tuple[int, ...], future: list[tuple[int, ...]],
-) -> int:
-    """Evaluate an affordable second choice separately for each first outcome."""
-    worst = 1
-    for branch in first_parts:
-        if branch.bit_count() <= worst:
-            continue
-        best_continuation = min(
-            max((branch & part).bit_count() for part in parts) for parts in future
-        )
-        worst = max(worst, best_continuation)
-    return worst
+class _PolicyBudgetExhausted(Exception):
+    pass
+
+
+def _observation_policy(
+    partitions: dict[int, tuple[int, ...]], costs: tuple[int, ...], *,
+    budget: int | None, depth: int, immediate: dict[int, int],
+) -> dict[int, tuple[int, int]]:
+    """Find the minimum worst-case remainder and number of probes along each first choice."""
+    work = 0
+    available = tuple(partitions)
+
+    @lru_cache(maxsize=65_536)
+    def solve(pool: int, choices: tuple[int, ...], remaining: int | None, steps: int) -> tuple[int, int]:
+        nonlocal work
+        count = pool.bit_count()
+        best = count, 0
+        if count < 2 or steps == 0:
+            return best
+        for probe in choices:
+            if remaining is not None and costs[probe] > remaining:
+                continue
+            outcomes = partitions[probe]
+            work += len(outcomes)
+            if work > _MAX_POLICY_INTERSECTIONS:
+                raise _PolicyBudgetExhausted
+            branches = tuple(branch for mask in outcomes if (branch := pool & mask))
+            if len(branches) <= 1:
+                continue
+            if steps == 1:
+                candidate = max(branch.bit_count() for branch in branches), 1
+            else:
+                then = tuple(index for index in choices if index != probe)
+                left = None if remaining is None else remaining - costs[probe]
+                continuations = [solve(branch, then, left, steps - 1) for branch in branches]
+                candidate = max(count for count, _ in continuations), 1 + max(used for _, used in continuations)
+            best = min(best, candidate)
+            if best == (1, 1):
+                break
+        return best
+
+    scores = {}
+    try:
+        for first, branches in partitions.items():
+            then = tuple(index for index in available if index != first)
+            left = None if budget is None else budget - costs[first]
+            if depth == 1 or immediate[first] == 1 or not then:
+                scores[first] = immediate[first], 1
+                continue
+            continuations = [solve(branch, then, left, depth - 1) for branch in branches]
+            scores[first] = max(count for count, _ in continuations), 1 + max(used for _, used in continuations)
+        return scores
+    finally:
+        solve.cache_clear()
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,8 +109,8 @@ class ProcedureObservationPool:
         self, support: tuple[TaskInstance, ...], *, observations_left: int = 1,
         probe_costs: tuple[int, ...] | None = None, observation_budget: int | None = None,
     ) -> ObservationChoice:
-        if type(observations_left) is not int or not 1 <= observations_left <= 2:
-            raise ValueError("observation planning accepts one or two successive observations")
+        if type(observations_left) is not int or not 1 <= observations_left <= _MAX_ROWS:
+            raise ValueError("the observation horizon must fit the bounded probe pool")
         if observation_budget is not None and (type(observation_budget) is not int or observation_budget < 0):
             raise ValueError("the remaining observation budget needs a nonnegative integer")
         costs = (1,) * len(self.rows) if probe_costs is None else probe_costs
@@ -114,28 +156,26 @@ class ProcedureObservationPool:
                 outcomes[outcome] = outcomes.get(outcome, 0) | (1 << number)
             partitions[index] = tuple(outcomes.values())
         immediate = {index: max(part.bit_count() for part in parts) for index, parts in partitions.items()}
-        future = {
-            first: [
-                parts for second, parts in partitions.items()
-                if first != second and (observation_budget is None or costs[first] + costs[second] <= observation_budget)
-            ]
-            for first in affordable
-        } if observations_left == 2 else {}
-        work_bound = sum(
-            sum(part.bit_count() > 1 for part in partitions[first]) * sum(map(len, following))
-            for first, following in future.items() if following
-        )
-        complete_plan = work_bound <= _MAX_POLICY_INTERSECTIONS
-        after = immediate.copy()
-        if complete_plan:
-            for first, following in future.items():
-                if following:
-                    after[first] = _two_observation_bound(partitions[first], following)
-        index = min(affordable, key=lambda position: (after[position], immediate[position], costs[position], position))
-        planned = 2 if complete_plan and future.get(index) else 1
+        informative = {index: parts for index, parts in partitions.items() if len(parts) > 1}
+        if not informative and self.complete:
+            return ObservationChoice(
+                None, len(viable), None, None, self.evaluated, True,
+                observation_budget=observation_budget,
+            )
+        options = informative or partitions
+        complete_plan = True
+        try:
+            scores = _observation_policy(
+                options, costs, budget=observation_budget, depth=observations_left, immediate=immediate,
+            )
+        except _PolicyBudgetExhausted:
+            complete_plan = False
+            scores = {index: (immediate[index], 1) for index in options}
+        index = min(options, key=lambda position: (scores[position][0], immediate[position], costs[position], position))
+        worst_after_plan, planned = scores[index]
         return ObservationChoice(
             self.rows[index], len(viable), immediate[index], None, self.evaluated, self.complete,
-            planned, after[index], complete_plan,
+            planned, worst_after_plan, complete_plan,
             probe_cost=costs[index] if probe_costs is not None or observation_budget is not None else None,
             observation_budget=observation_budget,
         )

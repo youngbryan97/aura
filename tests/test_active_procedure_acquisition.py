@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import random
+from itertools import product
 
 import pytest
 
@@ -97,6 +98,42 @@ def test_second_observation_can_depend_on_the_first_measurement(monkeypatch):
     assert limited.probe == immediate.probe and not limited.complete_plan
 
 
+def test_a_bounded_policy_reuses_each_observation_across_an_adaptive_plan():
+    from core.learning.active_procedure import ProcedureObservationPool
+    from core.learning.procedure_induction import Program
+
+    rows = tuple((index,) for index in range(4))
+    predictions = tuple((0, *bits) for bits in product((0, 1), repeat=3))
+    hypotheses = tuple((vector, Program(1, (), projection=0)) for vector in predictions)
+    pool = ProcedureObservationPool(rows, hypotheses, 0, True)
+    costs = (1, 2, 3, 4)
+
+    short = pool.choose((), observations_left=2, probe_costs=costs, observation_budget=9)
+    long = pool.choose((), observations_left=3, probe_costs=costs, observation_budget=9)
+    assert short.worst_after_plan == 2
+    assert long.complete_plan and long.observations_planned == 3 and long.worst_after_plan == 1
+    assert long.probe == (1,) and long.probe_cost == 2
+    assert pool.choose((), observations_left=24, probe_costs=costs, observation_budget=9) == long
+    for vector in predictions:
+        remaining = 9
+        observations = ()
+        for horizon in (3, 2, 1):
+            chosen = pool.choose(
+                observations, observations_left=horizon, probe_costs=costs, observation_budget=remaining,
+            )
+            slot, = chosen.probe
+            observations += (TaskInstance(chosen.probe, vector[slot]),)
+            remaining -= chosen.probe_cost
+        resolved = pool.choose(observations, observation_budget=remaining)
+        assert resolved.viable_behaviors == 1 and resolved.consensus is not None and remaining == 0
+
+    limited = pool.choose((), observations_left=4, probe_costs=costs, observation_budget=8)
+    assert limited.complete_plan and limited.observations_planned == 2 and limited.worst_after_plan == 2
+    no_split = pool.choose((), observations_left=4, probe_costs=costs, observation_budget=1)
+    assert no_split.probe is None and no_split.viable_behaviors == 8
+    assert not no_split.budget_exhausted and no_split.consensus is None
+
+
 @pytest.mark.asyncio
 async def test_registered_worker_chooses_an_observation_without_witnessing_its_output():
     from core.cognition.native_problem import work_out_native_problem
@@ -104,7 +141,7 @@ async def test_registered_worker_chooses_an_observation_without_witnessing_its_o
     problem = json.dumps({
         "schema": "aura.native_problem.v1", "backend": "procedure observation",
         "inputs": {"support": [{"inputs": [[1, 5]], "output": 4}],
-                   "probes": [[[1, 2, -3]], [[0, 7]], [[-7, 2, -1, 2]]], "depth": 2},
+                   "probes": [[[1, 2, -3]], [[0, 7]], [[-7, 2, -1, 2]]], "depth": 2, "observations_left": 5},
     })
     result = await work_out_native_problem(problem, within_s=4)
     assert result is not None and result.complete
