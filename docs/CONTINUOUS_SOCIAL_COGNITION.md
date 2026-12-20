@@ -144,6 +144,11 @@ or advance its banter state. A receipt replay cannot count twice. Quoted and
 fenced examples do not count as reactions, and a callback needs a retained
 entry marked as humor. The [delivery and audience controls](../tests/test_humor_authority.py)
 exercise those boundaries. This establishes bounded feedback attribution.
+The governed snapshot can carry the open feedback window across a restart.
+Only the matching conversation can settle it. A newer plain reply, a
+neutral reaction, a prior score, or expiration closes the window.
+Session-only feedback stays within its original process. The tests reopen
+the encrypted snapshot under a fresh authority instance in each condition.
 Whether humor itself develops and transfers in unscripted interaction
 requires separate observation.
 

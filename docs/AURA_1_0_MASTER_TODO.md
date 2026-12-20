@@ -89,6 +89,31 @@ Separate tests cover voice previews, final voice delivery, punctuation inside
 literal operands, and arithmetic mentioned in conditional or denied clauses.
 The recovery and arithmetic changes were tested offline.
 
+The December 20 source checkpoint `3b71bfb95` passed the published v15
+regression again, with 32 exact specified stages, 10 typed open stages,
+and zero wrong dispatches. The replay recorded zero blocked network or
+process calls and zero missing generation receipts. The running signed
+app still reports `341fb9426`, conversation ready, certification ready,
+and an empty integrity blocker list.
+
+In the source tests, a task with an unconfirmed effect remains interrupted
+across a ledger reopen. A continuation returns the same task and blocks
+redispatch while reconciliation is pending. A compound registered read
+with a missing required input can retain an independent read. Dependent
+steps stay open, and the result records partial completion. The governed
+action history can report the open effect in the original conversation
+after reopening the store.
+[Past action tests](../tests/test_action_episode_continuity.py)
+· [Task tracking](../tests/test_task_commitment_verifier_runtime.py)
+· [Registered plans](../tests/test_autonomous_task_engine_runtime.py)
+
+The reduced-model fallback leaves first-person affect and self-description
+to the primary and native evidence paths. The delivery trace records
+inference-assisted excision separately from independently checked edits.
+Inference-assisted excision remains an open F25 authority dependency.
+[Fallback controls](../tests/runtime/test_fallback_ladder_answers.py)
+· [Delivery claim checks](../tests/test_what_her_record_refutes.py)
+
 The owner-ingress regression now exercises a named retained game whose
 application window belongs to a different process, with and without a
 recorded interruption. Both cases report unavailable before governed

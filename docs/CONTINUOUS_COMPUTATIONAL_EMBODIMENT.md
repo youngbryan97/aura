@@ -543,3 +543,26 @@ a coordinate even if some readings leave every candidate in play. It records
 the best and worst remaining counts and still requires an observed result to
 admit an identity. The grounding controls check three readings on that same
 axis, including one that leaves the state unresolved.
+
+The owner can also measure the positions of visible controls by naming
+the foreground application. The read records screen coordinates, including negative values,
+against observed control selectors, preserving the comparison scale and
+window identity for repeat measurements. When a pair of features can
+narrow the candidates further than any single feature in the worst case,
+the instrument names the pair and requires one capture for both readings.
+The replay checks fractional coordinates, a changed interval, and a
+two-feature reading that uniquely identifies one of four candidate states.
+The pair selection matched exhaustive comparison on 250 seeded four-axis
+instances.
+[Grounding controls](../tests/test_grounded_finite_trace.py)
+
+Public-history acquisition now reports actual resets, control reads,
+and accepted, rejected, and unconfirmed attempts separately from its
+transition budget. A replay that detects state drift records the calls
+made through that point. The held suffix remains unexecuted.
+[Instrument controls](../tests/test_finite_state_abstraction.py)
+
+The 2D and 3D chat plot controls expose the supplied coordinates in a
+keyboard-accessible data table and preserve the plot specification.
+Chromium and WebKit checked the data, point selection, and width at
+320 pixels. [Plot controls](../tests/test_conversation_visuals.py)
