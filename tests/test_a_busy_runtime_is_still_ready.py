@@ -78,6 +78,27 @@ async def test_health_counts_the_chat_reservation_before_any_model_generation(mo
     assert not conversation_lane_is_busy(system._collect_conversation_lane_status_resilient())
 
 
+@pytest.mark.asyncio
+async def test_native_dispatch_keeps_foreground_custody_after_the_wait_expires():
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from interface.routes.chat import PreemptibleChatLock
+
+    lock = PreemptibleChatLock()
+    scope = SharedPastScope("same-session", "owner:one", "owner")
+    with bind_shared_past_scope(scope):
+        with bind_turn_evidence_custody(session_id=scope.session_id, turn_id="original") as custody:
+            token = await lock.acquire()
+            try:
+                assert lock.can_preempt_for_current_conversation()
+                assert custody.claim_capability_dispatch("files", "request:read")
+                assert not lock.can_preempt_for_current_conversation()
+                custody.release_undispatched_capability("files", "request:read")
+                assert lock.can_preempt_for_current_conversation()
+            finally:
+                lock.release(token)
+
+
 def test_health_reports_desktop_work_independently_of_chat(monkeypatch):
     from interface.routes import chat, chat_preflight, chat_work_beside, system
 
