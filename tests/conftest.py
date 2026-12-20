@@ -759,6 +759,21 @@ class HermeticResourceSandbox:
             },
         }
 
+    def _open_at_every_look(self, open_files: set[object], within_s: float = 6.0) -> set[object]:
+        """Which of these files stay open for as long as they are watched.
+
+        One in use is open at one look and shut at the next; one left behind is open at all of them. A lock let go
+        between a look and the question of who holds it was blamed on the test: the look was not taken again, since
+        nothing held it any more (LIVE 2026-12-19: the model lane's lock, in a run that had passed twice).
+        """
+        still = set(open_files)
+        ends = time.monotonic() + within_s
+        while still and time.monotonic() < ends:
+            time.sleep(0.05)
+            _REAL_GC_COLLECT()
+            still &= self.leaks()["open_files"]
+        return still
+
     @contextlib.contextmanager
     def listening_socket(self):
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -916,6 +931,9 @@ class HermeticResourceSandbox:
             wait_out_declared_background_writers(6.0)
             _REAL_GC_COLLECT()
             leaks = self.leaks()
+
+        if leaks.get("open_files"):
+            leaks["open_files"] = self._open_at_every_look(leaks["open_files"])
 
         if leaked_leases or any(leaks.values()):
             pytest.fail(

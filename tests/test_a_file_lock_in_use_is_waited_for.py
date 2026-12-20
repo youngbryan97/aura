@@ -8,8 +8,16 @@ import time
 import pytest
 
 from core.runtime import atomic_writer
-from core.runtime.atomic_writer import a_file_lock_is_in_use, interprocess_file_lock, wait_for_file_locks
-from tests.conftest import leaked_files_a_background_writer_owns, wait_out_declared_background_writers
+from core.runtime.atomic_writer import (
+    a_file_lock_is_in_use,
+    interprocess_file_lock,
+    wait_for_file_locks,
+)
+from tests.conftest import (
+    HermeticResourceSandbox,
+    leaked_files_a_background_writer_owns,
+    wait_out_declared_background_writers,
+)
 
 
 def _held_by_a_thread(path, let_go: threading.Event, held: threading.Event) -> threading.Thread:
@@ -79,3 +87,22 @@ def test_one_waiting_on_another_holder_is_in_use_and_one_that_fails_is_not(tmp_p
     with pytest.raises(OSError, match="no locks here"), interprocess_file_lock(tmp_path / "another.lock"):
         raise AssertionError("it was not taken")
     assert not a_file_lock_is_in_use()
+
+
+def test_one_shut_at_any_look_was_in_use_and_one_open_at_all_of_them_was_left(tmp_path, monkeypatch):
+    sandbox = HermeticResourceSandbox(root=tmp_path / "in-use")
+    began, looks = time.monotonic(), []
+
+    def taken_again_and_again():
+        # Open at each look the harness took before, and let go each time it asked who held it.
+        looks.append(time.monotonic() - began)
+        shut = looks[-1] > 1.5 and len(looks) % 2
+        return {"children": set(), "listeners": set(), "open_files": set() if shut else {str(tmp_path / "lane.lock")}}
+
+    monkeypatch.setattr(sandbox, "leaks", taken_again_and_again)
+    sandbox.close_and_assert_clean()
+
+    sandbox = HermeticResourceSandbox(root=tmp_path / "left")
+    with open(tmp_path / "left-open", "w") as left, pytest.raises(pytest.fail.Exception, match="left-open"):
+        left.write("x")
+        sandbox.close_and_assert_clean()
