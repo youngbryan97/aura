@@ -8955,7 +8955,11 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 return work_notice
             owns_text = native_answer is not None and native_answer.text == reply_text and native_answer.status == status
             closed_floor_request = owns_text and native_answer.closed_floor_request
-            keep_text = closed_floor_request or (owns_text and native_answer.transcript_quote)
+            closed_arithmetic = (
+                owns_text and calculation is not None and reply_text == calculation.candidate
+                and status in {"verified_integer_arithmetic", "verified_rational_arithmetic"}
+            )
+            keep_text = closed_floor_request or closed_arithmetic or (owns_text and native_answer.transcript_quote)
             final_text = reply_text if keep_text else _never_an_ellipsis(reply_text)
             if not keep_text:
                 try:
@@ -9012,6 +9016,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 _new_text, _new_status = final_text, proof_status
                 if proof_status not in {"floor_proved", "floor_refuted"}:
                     response_confidence = "scoped"
+            elif closed_arithmetic:
+                _new_text, _new_status = final_text, proof_status
             else:
                 _new_text, _new_status = await _apply_desktop_objective_chokepoint(final_text, proof_status)
             if _new_status != proof_status:

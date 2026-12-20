@@ -20489,8 +20489,13 @@ async def test_polite_exact_arithmetic_completes_on_owner_ingress_without_genera
     async def forbidden(*_args, **_kwargs):
         pytest.fail("A closed arithmetic request reached language generation.")
 
+    def no_second_reasoning_pass(*_args, **_kwargs):
+        pytest.fail("The checked answer reached a second reasoning lane check.")
+
     patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", forbidden)
     patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", forbidden)
+    patch_chat_lane(monkeypatch, "_hold_a_reasoning_answer_to_its_contract", no_second_reasoning_pass)
+    patch_chat_lane(monkeypatch, "_lifted_apply_desktop_objective_chokepoint", forbidden)
     response = await server_module.api_chat(
         server_module.ChatRequest(message="Please calculate 157 times 43.", session_id="polite-calculation"),
         SimpleNamespace(headers={"X-Aura-Surface": "desktop-ui"}, client=SimpleNamespace(host="test")),

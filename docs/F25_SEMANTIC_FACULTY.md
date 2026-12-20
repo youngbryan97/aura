@@ -197,6 +197,14 @@ The reply took 0.232 seconds, required zero model generations, and replayed
 only in its original conversation. The runtime reported certification
 ready. [Signed composition](evidence/F25_SIGNED_CERTIFIED_PRACTICAL_COMPOSITION_2026-12-20.json)
 
+A later cold-start replay returned the exact result `15688` but took over
+60 seconds while conversation dependencies warmed and chess workers occupied
+the host. Its preparation receipt covered 0.50 seconds, leaving most of that
+delay unattributed. The delivery path now preserves the exact bytes supplied
+by the checked arithmetic reader and skips the redundant reasoning and
+desktop-objective checks. The regression still requires an exact computation
+receipt. [Arithmetic ingress controls](../tests/test_server_conversation_lane.py)
+
 When a read and computation precede an independent question, the
 conversation uses the checked finding and continues from that question.
 The same source is read once across replay. Missing or invalid input leaves
