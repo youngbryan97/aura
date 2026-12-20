@@ -164,14 +164,7 @@ class BlackHoleVault(_LetsMemoriesGo):
                     self._passive_reopen_interval = min(2 * interval, _VAULT_MAX_REOPEN_INTERVAL_S)
                 self._initialization = None
             flight.set_result(available)
-        if available:
-            self._begin_bringing_back()
         return available
-
-    def _begin_bringing_back(self) -> None:
-        """Have what earlier vaults of hers held read again, away from whoever waits for this one to open."""
-        if any(Path(self.data_dir).glob("event_horizon.json.quarantine-*")):
-            submit_blocking_io(self.bring_back_what_was_set_aside, label="black_hole_vault.set_aside")
 
     def bring_back_what_was_set_aside(self) -> int:
         """Add the records of vaults that were set aside and can be opened now; how many came back."""

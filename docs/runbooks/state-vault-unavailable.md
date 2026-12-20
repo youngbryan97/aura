@@ -48,14 +48,14 @@ to the running signed revision.
 
 The key is made from the stored shares and from a seed of this machine's names
 and network addresses. macOS can list its addresses in another order after a
-restart. Recovery tries the seed kept in `device_seed.enc`, then each seed the
-machine gives now, and takes one only when it opens something sealed. If the
-vault stays at `existing_payload_unverified` after that, the shares or the
-machine have changed.
+restart. The authenticated store can retain its device seed in macOS Keychain
+for later starts. Aura checks the current vault's authenticated payload
+before reporting readiness. If it stays at `existing_payload_unverified`,
+verify a matching snapshot and its authorized recovery material together.
 
 A vault that an earlier version set aside (`event_horizon.json.quarantine-*`)
-is read again when the current one opens. Its records are added, the file is
-left as it is, and `set_aside.json` states what was made of each.
+can be evaluated in a separate archive recovery. Opening the current vault
+does not import archived records.
 
 Preserve the existing encrypted file during diagnosis. Backups must include
 the affected store and be tested with matching authorized key material.

@@ -398,6 +398,16 @@ def set_secret(key: str, value: str, store: str = "keychain") -> bool:
     return store != "keychain"
 
 
+def get_keychain_secret(key: str) -> str | None:
+    """Read a secret whose custody is restricted to Keychain."""
+    return _keychain_get(key)
+
+
+def set_keychain_secret(key: str, value: str) -> bool:
+    """Store a secret only in Keychain."""
+    return _keychain_set(key, value)
+
+
 def _keychain_get(key: str) -> str | None:
     """Retrieve from macOS Keychain using Security.framework."""
     backend = _keychain_backend()

@@ -17,9 +17,14 @@ from typing import Any
 
 from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.errors import record_degradation
-from core.security import this_machine
-from core.security.zenith_secrets import get_secret, set_secret
 from core.runtime.state_ownership import state_root
+from core.security import this_machine
+from core.security.zenith_secrets import (
+    get_keychain_secret,
+    get_secret,
+    set_keychain_secret,
+    set_secret,
+)
 
 logger = logging.getLogger("Aura.Horcrux")
 try:
@@ -308,47 +313,33 @@ class HorcruxManager:
         return await asyncio.to_thread(self._load_keychain_sync, service)
 
     # --- Which seed this store was made with ---
-    @property
-    def _kept_seed_path(self) -> Path:
-        return Path(self.aura_dir) / "device_seed.enc"
-
-    @staticmethod
-    def _sealed_by_device() -> Any:
-        """What seals the seed to this machine's own id, or None where it gives no id."""
-        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
+    def _seed_keychain_account(self) -> str | None:
+        """Keep different machines and stores in different Keychain entries."""
         device = this_machine.device_id()
-        return AESGCM(hashlib.sha256(b"aura-horcrux-device-seed-v1\x00" + device).digest()) if device else None
+        if not device:
+            return None
+        identity = hashlib.sha256(device + b"\x00" + os.fsencode(Path(self.aura_dir).resolve())).hexdigest()
+        return _keychain_secret_name(f"DeviceSeed_{identity}")
 
     def _kept_seed(self) -> bytes:
-        """The seed this store was made with, as it was kept when the store was last opened; b"" where it was not, or
-        another machine kept it."""
+        """Read the verified seed recorded for this machine and store."""
         try:
-            kept = json.loads(self._kept_seed_path.read_text(encoding="utf-8"))
-            seal = self._sealed_by_device()
-            if seal is None:
-                return b""
-            seed = seal.decrypt(base64.b64decode(kept["nonce"]), base64.b64decode(kept["ciphertext"]), b"horcrux-device-seed")
+            account = self._seed_keychain_account()
+            kept = get_keychain_secret(account) if account else None
+            seed = base64.b64decode(kept, validate=True) if kept else b""
             return seed if len(seed) == 32 else b""
-        except FileNotFoundError:
-            return b""
         except _HORCRUX_RECOVERABLE_ERRORS as exc:
             record_degradation("horcrux", exc, severity="warning", action="looked for the seed among this machine's signals")
             return b""
 
     def _keep_seed(self) -> None:
-        """Keep the seed this store was opened with, sealed to this machine, for when its names and addresses change."""
-        if self._kept_seed_path.exists() and self._kept_seed() == self.hardware_base:
+        """Save the seed that authenticated this store in Keychain."""
+        if self._read_only or self._kept_seed() == self.hardware_base:
             return
         try:
-            seal = self._sealed_by_device()
-            if seal is None:
-                return
-            nonce = secrets.token_bytes(12)
-            sealed = seal.encrypt(nonce, self.hardware_base, b"horcrux-device-seed")
-            _write_private(self._kept_seed_path, json.dumps({
-                "version": 1, "nonce": base64.b64encode(nonce).decode(), "ciphertext": base64.b64encode(sealed).decode(),
-            }, sort_keys=True))
+            account = self._seed_keychain_account()
+            if account and not set_keychain_secret(account, base64.b64encode(self.hardware_base).decode("ascii")):
+                logger.info("Keychain could not retain the verified device seed.")
         except _HORCRUX_RECOVERABLE_ERRORS as exc:
             record_degradation("horcrux", exc, severity="warning", action="left the seed to be found among this machine's signals")
 

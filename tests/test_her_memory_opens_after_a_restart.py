@@ -6,6 +6,7 @@ vault was set aside and an empty one begun."""
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import uuid
 from pathlib import Path
@@ -35,6 +36,21 @@ def machine(monkeypatch):
     return _Machine(monkeypatch)
 
 
+@pytest.fixture(autouse=True)
+def kept_device_seeds(monkeypatch):
+    from core.memory import horcrux
+
+    held = {}
+
+    def keep(account, value):
+        held[account] = value
+        return True
+
+    monkeypatch.setattr(horcrux, "get_keychain_secret", held.get)
+    monkeypatch.setattr(horcrux, "set_keychain_secret", keep)
+    return held
+
+
 def _opened(root: Path, secrets: dict[str, str], **more) -> HorcruxManager:
     """Her key custody as a process that has just started opens it."""
     manager = HorcruxManager(base_dir=str(root), secret_getter=secrets.get, secret_setter=secrets.__setitem__)
@@ -51,19 +67,20 @@ def test_the_same_key_is_made_when_the_interfaces_are_listed_in_another_order(ma
     assert after.opened and after.derived_key == before.derived_key
 
 
-def test_it_is_made_where_the_cache_holds_one_of_the_shares_too(machine, tmp_path):
+def test_it_is_made_where_the_cache_holds_one_of_the_shares_too(machine, tmp_path, kept_device_seeds):
     secrets = {}
     before = _opened(tmp_path, secrets)
     machine.addresses = (THIRD, SECOND, FIRST)
     secrets.clear()  # the keychain is locked
+    kept_device_seeds.clear()
     assert _opened(tmp_path, secrets).derived_key == before.derived_key
 
 
-def test_what_is_kept_under_the_key_is_asked_where_nothing_sealed_shows_the_seed(machine, tmp_path):
+def test_what_is_kept_under_the_key_is_asked_where_nothing_sealed_shows_the_seed(machine, tmp_path, kept_device_seeds):
     secrets = {}
     before = _opened(tmp_path, secrets)
-    for name in ("shard_cache.enc", "device_seed.enc"):
-        (tmp_path / name).unlink()
+    (tmp_path / "shard_cache.enc").unlink()
+    kept_device_seeds.clear()
     machine.addresses = (SECOND, FIRST)
 
     async def opens(key):
@@ -96,19 +113,20 @@ def test_another_machine_does_not_open_it_or_change_what_is_kept(machine, tmp_pa
     assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == kept
 
 
-def test_the_seed_it_keeps_is_sealed(machine, tmp_path):
+def test_the_seed_stays_in_the_keychain_for_this_store_and_machine(machine, tmp_path, kept_device_seeds):
     manager = _opened(tmp_path, {})
-    path = tmp_path / "device_seed.enc"
-    assert path.stat().st_mode & 0o777 == 0o600
-    assert manager.hardware_base not in path.read_bytes() and manager.hardware_base.hex() not in path.read_text()
+    assert not (tmp_path / "device_seed.enc").exists()
+    assert list(kept_device_seeds.values()) == [base64.b64encode(manager.hardware_base).decode("ascii")]
+    other = HorcruxManager(base_dir=str(tmp_path / "other"), read_only=True)
+    assert other._kept_seed() == b""
     machine.device = b""
     assert manager._kept_seed() == b""
 
 
-def test_checking_a_snapshot_finds_the_seed_and_writes_nothing(machine, tmp_path):
+def test_checking_a_snapshot_finds_the_seed_and_writes_nothing(machine, tmp_path, kept_device_seeds):
     secrets = {}
     before = _opened(tmp_path, secrets)
-    (tmp_path / "device_seed.enc").unlink()
+    kept_device_seeds.clear()
     machine.addresses = (SECOND, FIRST)
     kept = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
 
@@ -117,6 +135,7 @@ def test_checking_a_snapshot_finds_the_seed_and_writes_nothing(machine, tmp_path
 
     manager = HorcruxManager(base_dir=str(tmp_path), secret_getter=secrets.get, secret_setter=secrets.__setitem__, read_only=True)
     assert asyncio.run(manager.initialize(allow_provision=False, admit_key=opens, verify_only=True))
+    assert kept_device_seeds == {}
     assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == kept
 
 
@@ -159,18 +178,20 @@ def _set_aside(root: Path, stamp: str) -> Path:
     return aside
 
 
-def test_what_a_vault_held_that_was_set_aside_comes_back_once(machine, secrets, tmp_path):
+def test_what_a_vault_held_that_was_set_aside_comes_back_once(machine, secrets, tmp_path, kept_device_seeds):
     from core.memory import vaults_set_aside
 
     first = _vault(tmp_path, secrets)
     assert first.add_memory("the heron stood by the weir", {"kind": "walk"}) and first.add_memory("both know this")
-    (tmp_path / "device_seed.enc").unlink()
+    kept_device_seeds.clear()
     (tmp_path / "shard_cache.enc").unlink()
     aside = _set_aside(tmp_path, "20261108_183757")
     sealed = aside.read_bytes()
     machine.addresses = (SECOND, FIRST)
 
     second = _vault(tmp_path, secrets)
+    assert second.memories == []
+    assert not (tmp_path / "vault" / vaults_set_aside.KEPT).exists()
     assert second.add_memory("both know this") and second.add_memory("a later day")
     second.bring_back_what_was_set_aside()
     assert sorted(row["text"] for row in second.memories) == ["a later day", "both know this", "the heron stood by the weir"]
