@@ -113,7 +113,7 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
         else:
             text = "The window's accessibility reading gave me no uniquely identifiable visible, enabled controls."
         if discovery.unresolved_controls:
-            text += f"\n\nI left {discovery.unresolved_controls} controls without a unique selector."
+            text += f"\n\nI could not verify visibility or a unique selector for {discovery.unresolved_controls} controls."
         if discovery.omitted_controls:
             text += f"\n\n{discovery.omitted_controls} more controls were outside this report's limit."
     turn.record_receipt("window_grounding", {

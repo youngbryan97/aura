@@ -648,6 +648,7 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
         element("f", "Disabled", enabled=False),
         element("g", "OCR only", source="ocr"),
         element("h", "Account display", value="private value"),
+        element("i", "Unknown visibility", visible=None, value="8"),
     )
     inventory = ElementInventory(elements, app="Audio workbench", window="Mixer")
     captures = []
@@ -659,7 +660,7 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
     monkeypatch.setattr(instrument, "read_foreground_inventory", read)
     request = {"schema": "aura.window_grounding.v1", "application": "Audio workbench"}
     found = instrument.read_window_grounding(instrument.WindowGroundingRequest.model_validate(request)).discovery
-    assert found is not None and found.unresolved_controls == 2
+    assert found is not None and found.unresolved_controls == 3
     first, second, unlabeled_value = found.controls
     assert first.selector.under == ("Input",) and second.selector.under == ("Output",)
     assert "value" in first.properties and "value" not in unlabeled_value.properties
@@ -685,7 +686,10 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
         assert result["live_turn_contract"]["semantic_completion_satisfied"] is False
         assert "Level (slider) under Input" in result["response"]
         assert "Level (slider) under Output" in result["response"]
-        assert all(word not in result["response"] for word in ("private value", "Duplicated", "Hidden", "Disabled", "OCR only"))
+        assert "visibility or a unique selector for 3 controls" in result["response"]
+        assert all(word not in result["response"] for word in (
+            "private value", "Duplicated", "Hidden", "Disabled", "OCR only", "Unknown visibility",
+        ))
 
     requested_features = {"input": {"role": first.selector.role, "name": first.selector.name, "under": first.selector.under}}
     for index, features in enumerate((requested_features, {

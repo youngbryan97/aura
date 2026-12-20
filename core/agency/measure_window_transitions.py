@@ -226,10 +226,13 @@ def discover_window_controls(
     controls = []
     unresolved = 0
     for element in elements:
-        if element.in_view is not True or not element.enabled or not element.interactable:
+        if element.in_view is False or not element.enabled or not element.interactable:
             continue
         numeric = element.kind in {"slide", "toggle"} and _DECIMAL.fullmatch(element.value.strip()) is not None
         if numeric_only and not numeric:
+            continue
+        if element.in_view is not True:
+            unresolved += 1
             continue
         if not all(text.strip() and len(text) <= 128 and text.isprintable() for text in (element.name, element.role)):
             unresolved += 1
@@ -326,7 +329,7 @@ def _read_discovered_values(
     unread = len(features) - len(measurement.measurements)
     reason = f"{unread} discovered numeric controls were outside the measurement limits." if unread else ""
     if discovery.omitted_controls or discovery.unresolved_controls:
-        reason += (" " if reason else "") + "Some window controls were outside the report or could not be identified uniquely."
+        reason += (" " if reason else "") + "Some controls were outside the report, had unverified visibility, or could not be identified uniquely."
     status = "discovered_values_partial" if reason else "discovered_values"
     return WindowGrounding(status, reason, measurement=measurement,
                            feature_labels={identity: labels[identity] for identity in measurement.measurements},
