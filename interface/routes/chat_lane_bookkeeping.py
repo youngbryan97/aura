@@ -518,7 +518,7 @@ async def _resolve_action_episode_grounding(
 
 
 async def _resolve_action_episode(user_message: str, *, session_id: str='') -> Any:
-    """Resolve the verified action episode referred to by this turn."""
+    """Resolve a scoped past action by its observed outcome or its open effect."""
 
     from core.conversation.action_episode import (
         ActionEpisode,
@@ -547,10 +547,13 @@ async def _resolve_action_episode(user_message: str, *, session_id: str='') -> A
         include_unanswered_work=True,
     )
     episodes = []
+    same_session_open = set()
     for exchange in recent_exchanges:
         episode = ActionEpisode.from_dict(exchange.get("action_episode"))
         if episode is not None:
             episodes.append(episode)
+            if episode.recorded_open_outcome and exchange.get("session_id") == session_id:
+                same_session_open.add(episode)
     previous = None
     if recent_exchanges and recent_exchanges[-1].get("session_id") == session_id:
         previous = ActionEpisode.from_dict(recent_exchanges[-1].get("action_episode"))
@@ -560,7 +563,9 @@ async def _resolve_action_episode(user_message: str, *, session_id: str='') -> A
         episode = await asyncio.to_thread(select_observed_episode, reference, episodes)
     else:
         episode = await asyncio.to_thread(select_action_episode, user_message, episodes, previous=previous)
-    return episode if episode is not None and episode.authority_proven else None
+    return episode if episode is not None and (
+        episode.authority_proven or episode in same_session_open
+    ) else None
 
 
 async def _resolve_action_episode_projection(

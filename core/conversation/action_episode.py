@@ -131,6 +131,14 @@ class ActionEpisode:
     reaction: tuple[str, ...] = ()
     appraisal_event_id: str = ""
 
+    @property
+    def recorded_open_outcome(self) -> bool:
+        return (
+            self.authority_kind == "governed_action_episode"
+            and not self.authority_proven
+            and self.authority_reason in {"effect_requires_reconciliation", "action_outcome_unconfirmed"}
+        )
+
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
@@ -314,7 +322,8 @@ def select_action_episode(
         terms = _tokens(episode.objective)
         overlap = len(question_terms & terms)
         if overlap:
-            scored.append((overlap, relation.asks_about_failure and not episode.succeeded, recency, episode))
+            is_failure = episode.authority_proven and not episode.succeeded
+            scored.append((overlap, relation.asks_about_failure and is_failure, recency, episode))
     if not scored:
         return None
     return max(scored, key=lambda item: item[:3])[3]
@@ -379,6 +388,16 @@ def is_action_episode_question(text: str) -> bool:
 def action_episode_grounding(episode: ActionEpisode) -> str:
     """Serialize verified episode facts for the conversational model."""
 
+    if episode.recorded_open_outcome:
+        return "\n".join((
+            "[PRIOR ACTION EPISODE]",
+            f"objective: {episode.objective}",
+            f"capability: {episode.capability}",
+            "status: unconfirmed",
+            f"authority_reason: {episode.authority_reason}",
+            "[END PRIOR ACTION EPISODE]",
+        ))
+
     lines = [
         "[PRIOR ACTION EPISODE]",
         f"objective: {episode.objective}",
@@ -424,9 +443,13 @@ def action_episode_reply(question: str, episode: ActionEpisode, *, bound: bool =
     tasks. Open-ended questions continue through normal cognition.
     """
 
+    relation = action_outcome_question(question)
+    if episode.recorded_open_outcome and relation.asks_about_outcome:
+        if episode.authority_reason == "effect_requires_reconciliation":
+            return "The effect is still unconfirmed. It needs reconciliation before the operation can be retried."
+        return "The record leaves the outcome of that operation open."
     if not episode.authority_proven:
         return None
-    relation = action_outcome_question(question)
     if not relation.asks_about_outcome and not bound:
         return None
     if bound and past_reaction_target(question) is not None and episode.account:

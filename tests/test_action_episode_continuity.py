@@ -383,6 +383,40 @@ async def test_action_episode_projection_survives_empty_live_state_and_new_store
     assert reply == "It failed because no installed application matches 'MissingApp'."
 
 
+@pytest.mark.asyncio
+async def test_reopened_conversation_reports_reconciliation_without_claiming_an_outcome(tmp_path, monkeypatch):
+    from core.conversation.persistence import ConversationPersistence
+    from interface.routes import chat, chat_common, chat_memory_state
+
+    db_path = tmp_path / "unconfirmed-action-restart.db"
+    writer = ConversationPersistence(db_path)
+    session_id = writer.start_session()
+    other = writer.start_session()
+    episode = action_episode_from_execution(
+        "Export the draft",
+        {"ok": False, "result": {"ok": False, "manual_reconciliation_required": True,
+                                 "error": "Effect status unavailable after dispatch."}},
+        capability="desktop_task", authority_kind="governed_action_episode", authority_proven=True,
+    )
+    assert episode is not None and episode.recorded_open_outcome
+    writer.record_exchange(
+        "Export the draft", "The outcome is open.", origin="desktop_ui", cid="export-draft",
+        session_id=session_id, exchange_metadata={"action_episode": episode.to_dict()},
+    )
+    chat_common._conversation_log.clear()
+    reader = ConversationPersistence(db_path)
+    monkeypatch.setattr(
+        chat_memory_state.ServiceContainer, "get",
+        staticmethod(lambda name, default=None: reader if name == "persistence" else default),
+    )
+
+    grounded, reply = await chat._resolve_action_episode_projection("Why did the export fail?", session_id=session_id)
+    assert "status: unconfirmed" in grounded and "succeeded:" not in grounded
+    assert "failure_detail:" not in grounded
+    assert reply == "The effect is still unconfirmed. It needs reconciliation before the operation can be retried."
+    assert await chat._resolve_action_episode_projection("Why did the export fail?", session_id=other) == ("", "")
+
+
 async def _committed(*_args, **_kwargs) -> str:
     return "committed"
 
