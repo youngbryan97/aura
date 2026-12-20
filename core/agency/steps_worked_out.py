@@ -32,7 +32,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Collection, Mapping, Sequence
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Any
 
@@ -273,7 +273,7 @@ def _worked_out(said: str, spoken: str, catalog: Mapping[str, Any], solver: str,
                 without: Collection[tuple[str, str]]) -> WorkedOut | None:
     """The steps ``said`` takes, where ``spoken`` is the request as it was said, before its questions were put in full."""
     from core.cognition.floor_source import floor_problem_from_message
-    from core.cognition.invoking_herself import _can_stay_within, share_registered_argument_schemas
+    from core.cognition.invoking_herself import _can_stay_within, _stays_within, share_registered_argument_schemas
     from core.cognition.native_problem import native_directive_input
     from core.cognition.operation_requests import read_operations
     from core.cognition.what_each_input_is import share_held_observations
@@ -363,14 +363,23 @@ def _worked_out(said: str, spoken: str, catalog: Mapping[str, Any], solver: str,
                 waits = {step for part in after for step in of_part[part]}
                 of_part.append([])
                 for step in mine:
-                    # What is already being done is not done twice: the same look at the screen answers what is on it.
-                    same = next((index for index, one in enumerate(steps) if (one.tool, one.arguments, one.takes, one.put_in) == (
-                        step.tool, step.arguments, step.takes, step.put_in)), len(steps))
+                    needs = tuple(sorted(waits | {giver for giver, _name in step.takes.values()}))
+                    same = len(steps)
+                    # A read may be shared only when it has the same prerequisites.
+                    # Explicit ordering asks for a fresh invocation. An effect
+                    # must stay visible to the plan's separate admission check.
+                    if not waits and (
+                        step.tool == solver or (step.tool in catalog and _stays_within(
+                            catalog[step.tool], step.arguments, "read_only",
+                        ))
+                    ):
+                        identity = (step.tool, step.arguments, step.takes, step.put_in, needs)
+                        same = next((index for index, one in enumerate(steps) if (
+                            one.tool, one.arguments, one.takes, one.put_in, one.after,
+                        ) == identity), len(steps))
                     of_part[-1].append(same)
-                    if same < len(steps):
-                        continue
-                    needs = waits | {giver for giver, _name in step.takes.values()}
-                    steps.append(Given(step.tool, step.said, step.arguments, step.takes, tuple(sorted(needs)), put_in=step.put_in))
+                    if same == len(steps):
+                        steps.append(replace(step, after=needs))
         except _Open as why:
             logger.info("worked out %d of the steps of what was asked; one is still open", len(steps))
             return WorkedOut(still_open=str(why))

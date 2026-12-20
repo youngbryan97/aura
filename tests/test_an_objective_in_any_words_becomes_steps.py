@@ -106,6 +106,26 @@ def test_a_step_takes_what_it_lacks_from_the_step_before_that_gives_it(monkeypat
     assert found.steps[1].takes == {"path": (0, "path")} and found.steps[1].after == (0,)
 
 
+@pytest.mark.parametrize(("scope", "joiner", "expected"), [
+    ("read_only", "and", 1),
+    ("read_only", "then", 2),
+    ("read_write_artifacts", "and", 2),
+])
+def test_only_unordered_read_calls_can_share_an_observation(monkeypatch, scope, joiner, expected):
+    from core.cognition import operation_requests
+
+    part = "Find a page in the atlas"
+    catalog = {"finder": skill("finder", part, Finder, scope)}
+    monkeypatch.setattr(operation_requests, "read_operations", lambda *_: (
+        SimpleNamespace(name="finder", arguments={}),
+    ))
+    found = joined.steps_worked_out(f"{part}, {joiner} {part.lower()}.", catalog)
+    assert found is not None and not found.still_open
+    assert [step.tool for step in found.steps] == ["finder"] * expected
+    if joiner == "then":
+        assert found.steps[1].after == (0,)
+
+
 def test_two_prior_results_leave_an_unnamed_input_open(monkeypatch):
     first = "Find a page in the atlas"
     second = "Find a page in the guide"
