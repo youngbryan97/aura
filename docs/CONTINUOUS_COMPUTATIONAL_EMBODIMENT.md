@@ -265,6 +265,11 @@ Bounded acquisition can now ask a separate simulator instrument for the
 missing list at a specific state and action. The list still needs trial
 evidence for each outcome. A missing or differently scoped reading leaves
 the policy open. [Acquisition tests](../tests/test_finite_state_abstraction.py)
+Signed build `46e30bf39` checked a branching simulator in 2.205 seconds.
+The model admitted a rejection branch, so it could not guarantee approval.
+The same task remained open with one transition allowed. Both replies
+survived scoped readback with zero model generation.
+[Signed acquisition](evidence/F25_SIGNED_OUTCOME_ACQUISITION_2026-12-20.json)
 
 The [bounded acquisition tests](../tests/test_finite_state_abstraction.py)
 also exercise reset trials with variable outcomes and declared successor

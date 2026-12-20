@@ -1,0 +1,84 @@
+{
+  "schema": "aura.signed_outcome_acquisition.v1",
+  "runtime_revision": "46e30bf3973caaf25b5f0f81632bb1fe5b917451",
+  "observed_at": "2026-12-20T10:27:03.538132-08:00",
+  "signature_verified": true,
+  "source_verified": true,
+  "certification_ready": true,
+  "integrity_blockers": [],
+  "inputs": {
+    "world": {
+      "start": "intake",
+      "states": {
+        "intake": {
+          "observation": "waiting for inspection",
+          "transitions": {
+            "inspect": "review"
+          }
+        },
+        "review": {
+          "observation": "review required",
+          "transitions": {
+            "release": "finished"
+          }
+        },
+        "returned": {
+          "observation": "returned for repair",
+          "terminal": -1,
+          "transitions": {}
+        },
+        "finished": {
+          "observation": "approved",
+          "terminal": 1,
+          "transitions": {}
+        }
+      }
+    },
+    "require_outcome_inventories": true,
+    "reveal_action_inventories": false,
+    "outcome_inventories": [
+      {
+        "state": "intake",
+        "action": "inspect",
+        "successors": [
+          "review",
+          "returned"
+        ]
+      }
+    ],
+    "observation_budget": 12
+  },
+  "checks": [
+    {
+      "transition_budget": 24,
+      "http": 200,
+      "own_http": 200,
+      "other_http": 404,
+      "elapsed_s": 2.205,
+      "status": "native_problem_checked",
+      "reply": "Acquire a policy by exploring the supplied simulated world yielded 5 exact classes covering 5 states. Collected 10 visits. Every class preserves observations, legal actions and successor classes in the supplied model. With optimal choices in the model, the starting state reaches terminal value -1 in 2 actions. An optimal first action is \"inspect\".",
+      "complete": true,
+      "model_used": false,
+      "durable": true
+    },
+    {
+      "transition_budget": 1,
+      "http": 200,
+      "own_http": 200,
+      "other_http": 404,
+      "elapsed_s": 0.354,
+      "status": "native_problem_unresolved",
+      "reply": "Acquire a policy by exploring the supplied simulated world yielded model unresolved. Collected 2 visits. Acquisition stopped with transition budget.",
+      "complete": false,
+      "model_used": false,
+      "durable": true
+    }
+  ],
+  "prior_reply_read_after_restart": {
+    "source_revision": "a00f52d9f589154d5f47b9508534681531a8f983",
+    "matched_reply_sha256": "6ca0a8006339678325c8fe235bce272c1cbeb2f3a076cf1f3d6499fe54f009f6",
+    "own_http": 200,
+    "other_http": 404,
+    "exact": true
+  }
+}
