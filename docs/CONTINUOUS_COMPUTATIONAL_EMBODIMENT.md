@@ -261,6 +261,11 @@ inventory. Both replies survived scoped readback with zero model generations.
 [Capture regression](../tests/test_grounded_finite_trace.py) ·
 [Signed replay](evidence/F25_SIGNED_NATIVE_DELIVERY_AND_OUTCOME_INVENTORY_2026-12-20.json)
 
+Bounded acquisition can now ask a separate simulator instrument for the
+missing list at a specific state and action. The list still needs trial
+evidence for each outcome. A missing or differently scoped reading leaves
+the policy open. [Acquisition tests](../tests/test_finite_state_abstraction.py)
+
 The [bounded acquisition tests](../tests/test_finite_state_abstraction.py)
 also exercise reset trials with variable outcomes and declared successor
 inventories. A guarded replay stops before issuing another action if a

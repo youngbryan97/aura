@@ -2619,7 +2619,8 @@ async def test_acquiring_branching_traces_checks_each_outcome_and_guards_replaye
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reveal_actions", [True, False])
-async def test_the_native_acquisition_entry_reaches_declared_branches(reveal_actions):
+@pytest.mark.parametrize("require_inventories", [False, True])
+async def test_the_native_acquisition_entry_reaches_declared_branches(reveal_actions, require_inventories):
     from core.cognition.native_problem import work_out_native_problem
 
     world = {
@@ -2635,6 +2636,7 @@ async def test_the_native_acquisition_entry_reaches_declared_branches(reveal_act
         "schema": "aura.native_problem.v1", "backend": "finite trace acquisition",
         "inputs": {
             "world": world, "reveal_action_inventories": reveal_actions,
+            "require_outcome_inventories": require_inventories,
             "outcome_inventories": [{"state": "entry", "action": "advance", "successors": ["held", "rejected"]}],
             "observation_budget": 12, "transition_budget": 24,
         },
@@ -2647,10 +2649,53 @@ async def test_the_native_acquisition_entry_reaches_declared_branches(reveal_act
     result, = evidence["model"]["environment_choices"]
     assert result["successors"] == ["held", "rejected"]
     assert evidence["model"]["world"]["states"]["held"]["transitions"] == {"release": "complete"}
+    if require_inventories:
+        assert evidence["outcome_inventory_visits"] >= 2
+        assert evidence["model"]["missing_outcome_inventories"] == []
+        assert {row["action"] for row in evidence["trace"]["outcome_inventories"]} == {"advance", "release"}
     request["inputs"]["transition_budget"] = 1
     open_answer = await work_out_native_problem(json.dumps(request), within_s=8)
     assert open_answer is not None and not open_answer.complete
     assert open_answer.receipt["worker_evidence"]["termination"] == "transition_budget"
+
+
+@pytest.mark.parametrize("scope", ["absent", "different action", "matching"])
+def test_acquisition_asks_a_separate_instrument_for_the_outcome_inventory(scope):
+    from core.cognition.finite_trace_acquisition import TraceVisit, acquire_finite_trace
+    from core.cognition.finite_trace_model import OutcomeInventoryObservation, StateObservation, TransitionObservation
+
+    initial = StateObservation(observation="ready to inspect", legal_actions=["inspect"])
+    visits = []
+
+    def visit(actions):
+        visits.append(actions)
+        if not actions:
+            return TraceVisit("ready", initial)
+        assert actions == ("inspect",)
+        return TraceVisit("arrived", StateObservation(observation="checked", terminal=1), (
+            TransitionObservation(before="ready", action="inspect", after="arrived"),
+        ))
+
+    def read_inventory(path, action):
+        assert path == () and action == "inspect"
+        return TraceVisit("ready", initial, outcome_inventory=OutcomeInventoryObservation(
+            state="ready", action="something else" if scope == "different action" else action,
+            successors=["arrived"],
+        ))
+
+    result = acquire_finite_trace(
+        "ready", visit, observation_budget=3, transition_budget=1, require_outcome_inventories=True,
+        read_outcome_inventory=None if scope == "absent" else read_inventory,
+    )
+    if scope == "matching":
+        assert result["status"] == "proved"
+        assert result["outcome_inventory_visits"] == 1
+        assert visits == [(), ("inspect",)]
+    else:
+        assert result["status"] == "unresolved"
+        assert result["termination"] == ("outcome_inventory_needed" if scope == "absent" else "unbound_outcome_inventory")
+        assert result["next_observation"]["kind"] == "observe_outcome_inventory"
+        assert "abstraction" not in result["model"] and visits == [()]
 
 
 def test_acquisition_uses_the_confirmed_route_when_a_branch_reaches_the_same_state():

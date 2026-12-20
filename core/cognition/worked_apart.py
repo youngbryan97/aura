@@ -997,6 +997,9 @@ def _finite_trace_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
             route = " → ".join(json.dumps(step["action"]) for step in path)
             location = f"after {route}" if route else "at the starting state"
             method = f"A complete reading of the available controls is still needed {location}."
+        elif result["termination"] == "outcome_inventory_needed":
+            gap = result["next_observation"]
+            method = f"Obtain the full list of possible outcomes of {gap['action']!r} at {gap['state']!r}."
         else:
             method = f"Acquisition stopped with {result['termination'].replace('_', ' ')}."
     source = (
