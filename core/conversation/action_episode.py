@@ -14,7 +14,11 @@ from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from core.language.action_outcome import action_outcome_question, episode_nominals, past_reaction_target
+from core.language.action_outcome import (
+    action_outcome_question,
+    episode_nominals,
+    past_reaction_target,
+)
 from core.runtime.tool_result_contracts import (
     tool_execution_outcome,
     tool_receipt_is_unconfirmed,
