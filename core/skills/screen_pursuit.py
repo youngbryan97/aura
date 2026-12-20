@@ -1693,14 +1693,16 @@ async def pursue_on_screen(
 
         if not moves:
             first = await observe()
+            # A look can hand the whole game to its player. Its terminal result belongs to this run.
+            is_initial_view = first.get("ok") and not (first.get("board_of_pieces") or {}).get("ended")
             # What the place says it is for, when she was not told what finishing
             # is. "Play until you win" names no thing to wait for; the place
             # usually does — a board saying to get to a tile, a wizard saying what
             # done looks like — and it is the thing that would know. Where the
             # person named a finish, theirs stands.
-            if first.get("ok") and not success_when:
+            if is_initial_view and not success_when:
                 success_when = _the_finish_the_place_says(first, goal, narrate, region_top, region_bottom)
-            if first.get("ok") and await satisfied(first):
+            if is_initial_view and await satisfied(first):
                 already["value"] = False
                 fresh = restart_control(first)
                 if fresh is not None:

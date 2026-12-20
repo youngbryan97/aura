@@ -107,3 +107,35 @@ async def test_a_run_that_moved_in_a_game_is_not_made_again_from_the_start(kept_
     monkeypatch.setattr("core.skills.screen_pursuit.pursue_on_screen", pursue_on_screen)
     said = await ComputerUseSkill()._pursue_on_screen(json.dumps({"goal": "go on with the game on TheBoard"}))
     assert said["retryable"] is False and said["input_dispatched"] is True
+
+
+@pytest.mark.asyncio
+async def test_play_during_the_first_look_is_kept_as_completed(kept_game, monkeypatch):
+    from core.skills.computer_use import ComputerUseSkill
+    from core.skills.desktop_task import DesktopTaskSkill, DesktopTaskStep
+
+    async def already_visible(*_args):
+        return 0
+
+    async def play(*_args, **_kwargs):
+        return {"ended": "drawn", "moves": 12, "theirs": 12, "closed": True,
+                "acts": {"done": 12}, "read_from_the_window": "Draw"}
+
+    monkeypatch.setattr(sp, "_bring_it_into_view", already_visible)
+    monkeypatch.setattr(board_of_pieces, "played_a_board_of_pieces", play)
+    result = await sp.pursue_on_screen(goal="Play the position on TheBoard", target_app="TheBoard",
+                                      success_when="the game has ended", max_cycles=8, max_seconds=20.0,
+                                      narrate=False, lived=False, spine=_Store(), graph=_Store())
+
+    async def pursue(**_kwargs):
+        return result
+
+    monkeypatch.setattr(sp, "pursue_on_screen", pursue)
+    target = json.dumps({"goal": "Play the position on TheBoard"})
+    report = await ComputerUseSkill()._pursue_on_screen(target)
+    step = DesktopTaskStep(action="pursue_on_screen", target=target, reason="asked")
+    assert result["completed"] is True and result["outcome"] == "goal_reached"
+    assert "already_true_at_the_start" not in result
+    assert report["action_account"]["outcome"] == "draw"
+    assert report["retryable"] is False
+    assert DesktopTaskSkill._verify_step_effect(step, report)[0] is True

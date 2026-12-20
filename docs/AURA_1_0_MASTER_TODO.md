@@ -65,6 +65,15 @@ application window belongs to a different process, with and without a
 recorded interruption. Both cases report unavailable before governed
 desktop execution. [Retained-game ingress tests](../tests/test_a_turn_is_read_by_what_was_typed_of_it.py)
 
+Later on December 19, Aura played the En Croissant position against
+Stockfish to a drawn result. The board player recorded 141 accepted moves
+of Aura's and 140 from the other side. It cleared the active game
+checkpoint. The enclosing desktop task misclassified the result as a
+condition already met before play, since the board player had finished
+inside its first observation. The replay test now carries that result
+through the normal computer-use and desktop effect checks.
+[Board receipt regression](../tests/test_a_game_a_run_played_is_what_its_later_looks_see.py)
+
 The
 [embodiment](CONTINUOUS_COMPUTATIONAL_EMBODIMENT.md),
 [personal development](CONTINUOUS_PERSONAL_DEVELOPMENT.md), and
