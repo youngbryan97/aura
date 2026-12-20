@@ -97,6 +97,7 @@ _CHAT_DELIVERY_WAIT_TIMEOUT_FLAG = declare(
 )
 
 USER_CANCEL_REASON = "chat_delivery_cancelled_by_user"
+FOREGROUND_PREEMPT_REASON = "foreground_chat_preempted"
 
 
 @dataclass
@@ -313,7 +314,7 @@ def _chat_delivery_state_for_response(
         return DeliveryState.AWAITING_APPROVAL
     if status == "cancelled_by_user":
         return DeliveryState.FAILED
-    if "cancel" in status or status == "delivery_ambiguous":
+    if "cancel" in status or status in {"delivery_ambiguous", FOREGROUND_PREEMPT_REASON}:
         return DeliveryState.AMBIGUOUS
     if is_no_reply(payload):
         if (payload.get("awaiting_input") is True or status == "operation_omitted") and 200 <= status_code < 300:
@@ -1211,11 +1212,21 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
                     try:
                         try:
                             response = await handler(*args, **kwargs)
-                        except asyncio.CancelledError:
-                            if not owner.cancel_requested:
+                        except asyncio.CancelledError as exc:
+                            if owner.cancel_requested:
+                                _take_back_a_handled_cancellation()
+                                response = _user_cancelled_response()
+                            elif exc.args == (FOREGROUND_PREEMPT_REASON,):
+                                _take_back_a_handled_cancellation()
+                                response = JSONResponse({
+                                    **no_reply_fields(
+                                        "The runtime stopped waiting for this reply to handle a new message. "
+                                        "It could not confirm this turn’s outcome."
+                                    ),
+                                    "status": FOREGROUND_PREEMPT_REASON,
+                                }, status_code=503 if strict_output_status else 200)
+                            else:
                                 raise
-                            _take_back_a_handled_cancellation()
-                            response = _user_cancelled_response()
                     finally:
                         if _executing_deliveries.get(admission.record.identity) is owner:
                             _executing_deliveries.pop(admission.record.identity, None)

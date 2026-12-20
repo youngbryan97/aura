@@ -1007,7 +1007,7 @@ class PreemptibleChatLock:
     async def cancel_stale_owner(
         self,
         *,
-        reason: str = "foreground_chat_preempted",
+        reason: str = _chat_delivery.FOREGROUND_PREEMPT_REASON,
         acknowledgement_timeout_s: float = 5.0,
     ) -> bool:
         """Cancel one stale owner without admitting a concurrent successor."""
@@ -1041,7 +1041,7 @@ class PreemptibleChatLock:
         return True
 
 
-_FOREGROUND_CHAT_PREEMPT_CANCEL_REASON = "foreground_chat_preempted"
+_FOREGROUND_CHAT_PREEMPT_CANCEL_REASON = _chat_delivery.FOREGROUND_PREEMPT_REASON
 
 
 def _get_fg_lock():
@@ -8207,18 +8207,17 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             return
         logger.warning("Cancelling abandoned KernelInterface chat task after %s.", reason)
         task.cancel()
-        try:
-            await asyncio.wait_for(task, timeout=2.0)
-        except asyncio.CancelledError:
-            # The task we just cancelled, or this caller being cancelled underneath it — and
-            # swallowing the second is how a teardown keeps running after its own turn was.
-            mine = asyncio.current_task()
-            if mine is not None and mine.cancelling() > 0:
-                raise
-            return
-        except TimeoutError:
+        # Waiting for the task's state keeps a child's CancelledError from
+        # replacing an original cancellation reason already caught by this turn.
+        done, _ = await asyncio.wait({task}, timeout=2.0)
+        if not done:
             logger.error("KernelInterface chat task ignored cancellation after %s.", reason)
-            task.add_done_callback(lambda done: done.exception() if not done.cancelled() else None)
+            task.add_done_callback(lambda late: late.exception() if not late.cancelled() else None)
+            return
+        if task.cancelled():
+            return
+        try:
+            task.result()
         except _CHAT_RECOVERABLE_ERRORS as exc:
             record_degradation("chat", exc)
             logger.debug(

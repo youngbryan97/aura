@@ -66,6 +66,41 @@ async def test_cancel_seals_one_terminal_receipt_and_never_reexecutes(journal, h
 
 
 @pytest.mark.asyncio
+async def test_foreground_handoff_seals_an_unanswered_notice_on_the_original_turn(journal):
+    lock = chat_mod.PreemptibleChatLock()
+    entered = asyncio.Event()
+    attempts = 0
+
+    @delivery._paired_chat_response_boundary
+    async def handler(*, body, request):
+        nonlocal attempts
+        attempts += 1
+        token = await lock.acquire()
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            lock.release(token)
+
+    body = chat_mod.ChatRequest(message="Work on this", session_id="session-1")
+    request = _request("foreground-handoff")
+    task = asyncio.create_task(handler(body=body, request=request))
+    await asyncio.wait_for(entered.wait(), 2)
+    identity = next(iter(delivery._executing_deliveries))
+    assert await lock.cancel_stale_owner(reason=chat_mod._FOREGROUND_CHAT_PREEMPT_CANCEL_REASON)
+    response = await asyncio.wait_for(task, 2)
+    result = _payload(response)
+    assert response.status_code == 200
+    assert result["status"] == "foreground_chat_preempted"
+    assert result["delivery_state"] == DeliveryState.AMBIGUOUS
+    assert not result["response"] and "new message" in result["notice"]
+    assert (await journal.get(identity)).terminal
+    replay = _payload(await handler(body=body, request=request))
+    assert replay["delivery_replayed"] and replay["status"] == result["status"]
+    assert attempts == 1
+
+
+@pytest.mark.asyncio
 async def test_stale_or_other_session_record_cannot_cancel_the_owner(journal):
     entered = asyncio.Event()
     release = asyncio.Event()

@@ -82,6 +82,14 @@ the prior estimate and describe any measured valence. The route leaves a
 missing appraisal explicit and abstains when the game reference is ambiguous.
 [Action episode tests](../tests/test_action_episode_continuity.py)
 
+A signed desktop handoff on December 19 exposed a request that surfaced as
+HTTP 500 when the runtime stopped waiting and took up a newer request. The
+delivery regression now checks that the old exchange receives an unanswered
+runtime notice, with a terminal receipt that replays under the original key.
+Any unconfirmed effects remain unresolved.
+[Delivery handoff test](../tests/test_chat_delivery_cancellation.py)
+
+
 The
 [embodiment](CONTINUOUS_COMPUTATIONAL_EMBODIMENT.md),
 [personal development](CONTINUOUS_PERSONAL_DEVELOPMENT.md), and
