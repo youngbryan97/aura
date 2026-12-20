@@ -1200,6 +1200,10 @@ async def test_native_acquisition_recruits_independent_control_reads_at_an_obser
     evidence = answer.receipt["worker_evidence"]
     assert evidence["replayed_success"]["actions"] == ["slide", "lock"]
     assert evidence["control_visits"] == 2 and evidence["transitions_requested"] == 6
+    assert evidence["instrument_activity"] == {
+        "resets": evidence["visits"], "control_reads": 2,
+        "accepted_actions": 6, "rejected_actions": 0, "unconfirmed_actions": 0,
+    }
     assert evidence["model"]["status"] == "unresolved" and "abstraction" not in evidence["model"]
 
     request["inputs"]["transition_budget"] = 5
@@ -2795,6 +2799,10 @@ def test_a_stepwise_history_instrument_withholds_actions_after_public_state_chan
         instrument=PublicHistoryInstrument(reset, attempt),
         observation_budget=6, transition_budget=6, history_depth=2,
     )
+    assert result["instrument_activity"] == {
+        "resets": episode, "control_reads": 0,
+        "accepted_actions": len(calls), "rejected_actions": 0, "unconfirmed_actions": 0,
+    }
     if drift == "none":
         assert result["status"] == "proved"
         assert calls == [(2, "open"), (3, "open"), (3, "check")]
@@ -2805,6 +2813,31 @@ def test_a_stepwise_history_instrument_withholds_actions_after_public_state_chan
         assert result["model"]["contradictory_read"] == "public_reading_changed"
         assert result["stopped_read"]["actions"] == (() if drift == "reset" else ("open",))
         assert calls == ([] if drift == "reset" else [(2, "open"), (3, "open")])
+
+
+def test_public_instrument_accounts_for_rejected_and_unconfirmed_trials():
+    from core.cognition.finite_trace_acquisition import PublicHistoryInstrument, PublicObservation, acquire_public_history
+    from core.cognition.finite_trace_model import StateObservation
+
+    initial = PublicObservation(StateObservation(observation="control panel"), ("a", "b"))
+    calls = []
+
+    def attempt(action):
+        calls.append(action)
+        return (False if action == "a" else None), initial
+
+    result = acquire_public_history(
+        instrument=PublicHistoryInstrument(lambda: initial, attempt),
+        observation_budget=8, transition_budget=8, history_depth=2,
+    )
+    assert result["status"] == "unresolved" and result["termination"] == "unconfirmed_action_trial"
+    assert calls == ["a", "b"]
+    assert result["instrument_activity"] == {
+        "resets": 3, "control_reads": 0,
+        "accepted_actions": 0, "rejected_actions": 1, "unconfirmed_actions": 1,
+    }
+    assert result["transitions_requested"] == 2
+    assert [row["action"] for row in result["trace"]["unavailable_actions"]] == ["a"]
 
 
 def test_compound_proofs_find_renamed_regions_in_another_domain_and_check_changed_interactions():

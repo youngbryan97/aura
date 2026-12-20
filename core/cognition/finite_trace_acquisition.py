@@ -445,6 +445,10 @@ def acquire_public_history(
     if (read is None) == (instrument is None) or (read_controls is not None and instrument is not None):
         raise ValueError("Acquisition needs exactly one observation interface.")
     histories: dict[tuple[str, ...], StateObservation] = {}
+    instrument_activity = {
+        "resets": 0, "control_reads": 0,
+        "accepted_actions": 0, "rejected_actions": 0, "unconfirmed_actions": 0,
+    }
 
     def name(path: tuple[str, ...]) -> str:
         return canonical_request_hash(path)
@@ -461,19 +465,23 @@ def acquire_public_history(
 
     def guarded_read(steps: tuple[str, ...], *, controls: bool) -> PublicTraceRead:
         assert instrument is not None
+        instrument_activity["resets"] += 1
         sample = instrument.reset()
         reconcile((), sample.reading)
         readings = [sample.reading]
         for index, action in enumerate(steps):
             accepted, sample = instrument.attempt(action)
             if type(accepted) is not bool:
+                instrument_activity["unconfirmed_actions"] += 1
                 raise TraceReadStopped("unconfirmed_action_trial", {"actions": steps[:index], "action": action})
+            instrument_activity["accepted_actions" if accepted else "rejected_actions"] += 1
             reached = steps[:index + int(accepted)]
             reconcile(reached, sample.reading)
             if not accepted:
                 return PublicTraceRead(tuple(readings), sample.action_hints, action)
             readings.append(sample.reading)
         if controls and instrument.read_controls is not None:
+            instrument_activity["control_reads"] += 1
             sample = instrument.read_controls()
             reconcile(steps, sample.reading)
             readings[-1] = sample.reading
@@ -514,6 +522,8 @@ def acquire_public_history(
     body = {key: value for key, value in result.items() if key != "receipt_sha256"}
     body.update(state_representation="public_action_history", history_depth=history_depth,
                 histories={name(path): list(path) for path in histories})
+    if instrument is not None:
+        body["instrument_activity"] = instrument_activity
     return {**body, "receipt_sha256": canonical_request_hash(body)}
 
 
