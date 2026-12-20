@@ -67,6 +67,19 @@ def test_what_is_not_maths_stays_as_she_wrote_it() -> None:
     assert 'class="katex' not in out["unreadable"] and "$\\frac{1}{$" in out["unreadable"]
 
 
+def test_fenced_and_inline_literals_keep_the_same_boundaries_as_the_text() -> None:
+    out = _render({
+        "inline": "Type `` printf '`$x$`' `` and compare $y$.",
+        "fence": "~~~~text\n```\n    $x$ <example>\n~~~\n~~~~~\nThen $y$.",
+        "draft": "Type `` unfinished.",
+    })
+    assert "<code> printf '`$x$`' </code>" in out["inline"]
+    assert out["inline"].count('class="katex"') == 1
+    assert '<pre><code>```\n    $x$ &lt;example&gt;\n~~~</code></pre>' in out["fence"]
+    assert out["fence"].count('class="katex"') == 1
+    assert out["draft"] == "Type `` unfinished."
+
+
 def test_source_links_preserve_valid_addresses_without_printing_them_as_prose() -> None:
     out = _render({
         "source": "**[Glacier & climate](https://example.org/glacier_(study)?id=1&lang=en)**",

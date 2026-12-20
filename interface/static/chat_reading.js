@@ -26,8 +26,8 @@
         h = protectMessageCodeBlocks(h, protectBlock, desktopControls);
 
         // Keep a source's address in the link rather than in the reading flow.
-        h = h.replace(/`([^`\n]+)`|\[([^\[\]\n]+)\]\((https?:\/\/(?:[^\s()<>]|\([^\s()<>]*\))+)\)/gi,
-            (markup, code, label, address) => {
+        h = h.replace(/(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)|\[([^\[\]\n]+)\]\((https?:\/\/(?:[^\s()<>]|\([^\s()<>]*\))+)\)/gi,
+            (markup, _delimiter, code, label, address) => {
                 if (code !== undefined) return protect(`<code>${code}</code>`);
                 try {
                     const url = new URL(address.replace(/&amp;/g, '&'));
@@ -77,7 +77,6 @@
 
         // Inline formatting (bold, italic, code, links)
         h = formatMessageEmphasis(h);
-        h = h.replace(/`(.*?)`/g, '<code>$1</code>');
         if (desktopControls) {
             h = h.replace(/\[MAX_TOKENS_REACHED\]/g, '<button class="regenerate-btn" style="display:block;margin-top:10px" onclick="sendMessage(\'Please continue exactly where you left off.\')">Continue Generating</button>');
         }
@@ -189,14 +188,14 @@
         };
         for (const line of text.split('\n')) {
             if (block) {
-                const closing = /^ {0,3}(`{3,})[ \t\r]*$/.exec(line);
-                if (closing && closing[1].length >= block.length) emitBlock();
+                const closing = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+                if (closing && closing[1][0] === block.marker && closing[1].length >= block.length) emitBlock();
                 else block.lines.push(line);
             } else {
-                const opening = /^ {0,3}(`{3,})([^`]*)$/.exec(line);
+                const opening = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
                 if (opening) {
                     const lang = /^\s*([\w+-]+)(?:\s|$)/.exec(opening[2]);
-                    block = { length: opening[1].length, lang: lang?.[1], lines: [] };
+                    block = { marker: opening[1][0], length: opening[1].length, lang: lang?.[1], lines: [] };
                 } else rendered.push(line);
             }
         }
