@@ -762,6 +762,70 @@ async def test_chat_reports_relative_window_grounding_from_the_owned_capture(mon
     assert captures == ["Track editor"]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reading,bounds,reference,expected,axes",
+    [
+        ("4.0", [4, 5], True, "inside", []),
+        ("6.0", [4, 5], False, "outside", ["level"]),
+        ("5.1", [4, 5], True, "unresolved", ["level"]),
+        ("4.0", [4, 5], False, "unresolved", ["reference"]),
+    ],
+)
+async def test_owner_chat_compares_a_fresh_window_to_an_unnamed_region(
+    monkeypatch, reading, bounds, reference, expected, axes,
+):
+    from types import SimpleNamespace
+
+    from chat_lane_support import patch_chat_lane
+
+    from core.agency import measure_window_transitions as instrument
+    from core.perception.element_inventory import ElementInventory, ForegroundInventory, ScreenElement
+    from interface.routes import chat
+
+    level = ScreenElement("level", "slider", "Level", 0, 0, 15, 20, "accessibility", kind="slide", value=reading)
+    reference_control = ScreenElement("ref", "slider", "Reference", 0, 0, 15, 20, "accessibility", kind="slide", value="1")
+    inventory = ElementInventory((level, reference_control) if reference else (level,), app="Mix desk", window="Live")
+    reads = []
+
+    def read(application, *, within_s):
+        reads.append(application)
+        return ForegroundInventory("observed", inventory=inventory, window_identity=(11, 50, 123.0))
+
+    async def unexpected_generation(*args, **kwargs):
+        pytest.fail("Region comparison reached model generation")
+
+    monkeypatch.setattr(instrument, "read_foreground_inventory", read)
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", unexpected_generation)
+    patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", unexpected_generation)
+    http = SimpleNamespace(client=SimpleNamespace(host="test"), headers={
+        "X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true",
+    })
+    document = {
+        "schema": "aura.window_grounding.v1", "application": "Mix desk",
+        "features": {
+            "level": {"role": "slider", "name": "Level", "scale": 1},
+            "reference": {"role": "slider", "name": "Reference"},
+        },
+        "outcome_region": {"level": bounds, "reference": [1, 1]},
+    }
+    body = chat.ChatRequest(message=json.dumps(document), session_id=f"window-region-{reading}-{reference}")
+    reply = json.loads((await chat.api_chat(body, http, None, None)).body)
+
+    resolved = expected != "unresolved"
+    assert reply["status"] == ("window_region_observed" if resolved else "window_grounding_open")
+    assert reply["live_turn_contract"]["semantic_completion_satisfied"] is resolved
+    assert reply["live_turn_contract"]["model_generation_used"] is False
+    observation = reply["data"]["window_observation"]
+    assert observation["region_status"] == expected
+    assert observation["region_axes"] == axes
+    assert observation["anchor"] is None
+    assert observation["capture"]["measurements"]["level"] == {
+        "4.0": [4, 4], "5.1": [5, 6], "6.0": [6, 6],
+    }[reading]
+    assert reads == ["Mix desk"]
+
+
 def test_thermal_relaxation_checks_weighted_conservation_and_swaps_the_reservoirs():
     from core.cognition.thermal_equilibration import ThermalEquilibration, check_thermal_equilibration
 

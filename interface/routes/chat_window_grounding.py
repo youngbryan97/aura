@@ -91,7 +91,7 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
             scale = scales.get(axis, 1)
             lower, upper = Fraction(lo, scale), Fraction(hi, scale)
             value = f"= {lower}" if lo == hi else f"between {lower} and {upper}"
-            if scale != 1 and document.get("anchors"):
+            if scale != 1 and (document.get("anchors") or document.get("outcome_region")):
                 bounds = str(lo) if lo == hi else f"{lo} to {hi}"
                 value += f" ({bounds} on the state comparison scale)"
             values.append(f"{json.dumps(labels.get(axis, axis))} {value}")
@@ -112,6 +112,14 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
             text += f" {result.reason}"
         elif result.status == "anchor_unresolved":
             text += " The reading falls outside the supplied state definitions."
+        elif result.region_status == "inside":
+            text += " The reading is within the supplied bounds."
+        elif result.region_status == "outside":
+            outside = ", ".join(json.dumps(labels.get(axis, axis)) for axis in result.region_axes)
+            text += f" The reading is outside the supplied bounds for {outside}."
+        elif result.region_status == "unresolved":
+            needed = ", ".join(json.dumps(labels.get(axis, axis)) for axis in result.region_axes)
+            text += f" I need a narrower or available reading of {needed} to check the bounds."
     if result.missing_axes:
         missing = ", ".join(json.dumps(labels.get(axis, axis)) for axis in result.missing_axes)
         text = f"{text} I could not uniquely measure {missing}.".strip()
@@ -138,6 +146,8 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
         **({"missing_axes": result.missing_axes} if result.missing_axes else {}),
         **({"feature_labels": result.feature_labels} if result.feature_labels else {}),
         **({"feature_scales": result.feature_scales} if result.feature_scales else {}),
+        **({"region_status": result.region_status, "region_axes": result.region_axes}
+           if result.region_status is not None else {}),
         **({"repeat_request": result.repeat_request.model_dump(mode="json", by_alias=True, exclude_defaults=True)}
            if result.repeat_request is not None else {}),
         **({"discovery": {
@@ -150,6 +160,8 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
         status = "window_controls_observed"
     elif result.status in {"measurement_observed", "discovered_values", "discovered_values_partial"}:
         status = "window_measurement_observed"
+    elif result.status == "region_observed":
+        status = "window_region_observed"
     else:
         status = "window_grounded" if result.anchor is not None else "window_grounding_open"
     from interface.routes import chat_preflight
@@ -158,7 +170,7 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
     record_response_path(status, model_generation=False)
     complete = (
         (result.anchor is not None and not result.missing_axes)
-        or result.status in {"measurement_observed", "discovered_values"}
+        or result.status in {"measurement_observed", "discovered_values", "region_observed"}
         or (discovery is not None and not (discovery.unresolved_controls or discovery.omitted_controls))
     )
     return observed_capability_response(

@@ -16,6 +16,8 @@ from pydantic.dataclasses import dataclass as validated_dataclass
 from core.cognition.grounded_finite_trace import (
     CapturedMeasurement,
     MeasurementIntervals,
+    RegionStatus,
+    classify_measured_region,
     distinguish_anchors,
     match_measured_anchors,
 )
@@ -81,6 +83,7 @@ class WindowGroundingRequest(BaseModel):
     application: _Label
     features: dict[_Label, WindowMeasurement] | None = Field(default=None, min_length=1, max_length=16)
     anchors: dict[_Label, MeasurementIntervals] | None = Field(default=None, min_length=1, max_length=128)
+    outcome_region: MeasurementIntervals | None = None
     discover_values: bool = False
     discover_positions: bool = False
     value_scale: Annotated[int, Field(ge=1, le=10**16)] | None = None
@@ -96,6 +99,11 @@ class WindowGroundingRequest(BaseModel):
             raise ValueError("A discovery scale needs automatic value discovery.")
         if self.anchors is not None and self.features is None:
             raise ValueError("Checking state definitions requires control selectors.")
+        if self.outcome_region is not None:
+            if self.features is None or self.anchors is not None:
+                raise ValueError("Checking a region requires explicit control selectors and no named states.")
+            if self.outcome_region.keys() - self.features.keys() or any(lo > hi for lo, hi in self.outcome_region.values()):
+                raise ValueError("A region needs declared measurement axes and ordered bounds.")
         if self.expected_surface is not None and self.features is None:
             raise ValueError("Repeating a window reading requires the original measurement features.")
         for bounds in (self.anchors or {}).values():
@@ -133,6 +141,8 @@ class WindowGrounding:
     feature_labels: dict[str, str] | None = None
     feature_scales: dict[str, int] | None = None
     repeat_request: WindowGroundingRequest | None = None
+    region_status: RegionStatus | None = None
+    region_axes: tuple[str, ...] = ()
 
 
 def _unique_control(
@@ -332,9 +342,16 @@ def read_window_grounding(request: WindowGroundingRequest) -> WindowGrounding:
               if request.expected_surface is not None else None)
     measurement = measure_window(reading.inventory, request.features, sequence=time.monotonic_ns(), window_scope=window_scope)
     if measurement is None:
-        return WindowGrounding("no_measurement", missing_axes=tuple(sorted(request.features)), feature_labels=labels)
+        return WindowGrounding("no_measurement", missing_axes=tuple(sorted(request.features)), feature_labels=labels,
+                               region_status="unresolved" if request.outcome_region is not None else None,
+                               region_axes=tuple(sorted(request.outcome_region or {})))
     scales = {axis: request.features[axis].scale or 1 for axis in measurement.measurements}
     missing = tuple(sorted(request.features.keys() - measurement.measurements.keys()))
+    if request.outcome_region is not None:
+        relation, axes = classify_measured_region(measurement.measurements, request.outcome_region)
+        return WindowGrounding("region_unresolved" if relation == "unresolved" else "region_observed",
+                               measurement=measurement, missing_axes=missing, feature_scales=scales,
+                               feature_labels=labels, region_status=relation, region_axes=tuple(axes))
     if request.anchors is None:
         if missing:
             return WindowGrounding("measurement_partial", measurement=measurement, next_axis=missing[0],

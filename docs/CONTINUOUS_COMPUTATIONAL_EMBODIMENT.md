@@ -214,6 +214,12 @@ control inventory. A different complete inventory leaves the state
 unresolved and both readings are retained. These tests use instrumented
 capture and deterministic simulators.
 
+A governed window reading can now check numeric bounds without a supplied
+state name. It shares the interval test used by the finite outcome solver.
+Owner ingress tests cover containment, a disjoint reading with a missing
+second input, and a straddling interval that requires a finer measurement.
+The tests use an instrumented accessibility tree. [Grounding controls](../tests/test_grounded_finite_trace.py)
+
 The [interrupted-goal tests](../tests/test_a_goal_ends_and_does_not_come_back.py)
 show that putting an objective down leaves no completed-action observation
 and preserves another subsystem's prediction. The [consequence tests](../tests/test_choice_follows_what_she_expects_to_happen.py)

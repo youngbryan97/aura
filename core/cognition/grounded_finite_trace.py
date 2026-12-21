@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Mapping
 from itertools import combinations
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -28,6 +28,7 @@ _Name = Annotated[str, Field(min_length=1, max_length=128)]
 _Value = Annotated[int, Field(ge=-(1 << 63), lt=1 << 63)]
 _Bounds = Annotated[list[_Value], Field(min_length=2, max_length=2)]
 MeasurementIntervals = Annotated[dict[_Name, _Bounds], Field(min_length=1, max_length=16)]
+RegionStatus = Literal["inside", "outside", "unresolved"]
 
 
 class StateAnchor(BaseModel):
@@ -73,6 +74,29 @@ class GroundedFiniteTrace(BaseModel):
     require_outcome_inventories: bool = False
     outcome: FiniteOutcomeQuestion | None = None
     outcome_region: MeasurementIntervals | None = None
+
+
+def classify_measured_region(
+    measurements: Mapping[str, list[int]], region: Mapping[str, list[int]],
+) -> tuple[RegionStatus, list[str]]:
+    """Return the deciding or unresolved axes of an interval containment test."""
+    outside = []
+    unresolved = []
+    for axis, (lower, upper) in sorted(region.items()):
+        observed = measurements.get(axis)
+        if observed is None:
+            unresolved.append(axis)
+            continue
+        lo, hi = observed
+        if hi < lower or lo > upper:
+            outside.append(axis)
+        elif lo < lower or hi > upper:
+            unresolved.append(axis)
+    if outside:
+        return "outside", outside
+    if unresolved:
+        return "unresolved", unresolved
+    return "inside", []
 
 
 def match_measured_anchors(
@@ -396,15 +420,10 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
         if spec.outcome_region is not None:
             ambiguous = {}
             for name in sorted(reachable_anchors):
-                bounds = anchors[name]
-                if any(low > bounds[axis][1] or high < bounds[axis][0]
-                       for axis, (low, high) in spec.outcome_region.items() if axis in bounds):
-                    continue
-                open_axes = sorted(axis for axis, (low, high) in spec.outcome_region.items()
-                                   if axis not in bounds or not low <= bounds[axis][0] <= bounds[axis][1] <= high)
-                if open_axes:
+                relation, open_axes = classify_measured_region(anchors[name], spec.outcome_region)
+                if relation == "unresolved":
                     ambiguous[name] = open_axes
-                else:
+                elif relation == "inside":
                     targets.add(name)
             if ambiguous:
                 body.update(status="unresolved", next_observation={
