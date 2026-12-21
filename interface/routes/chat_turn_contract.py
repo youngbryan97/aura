@@ -274,6 +274,7 @@ _RUNTIME_GROUNDING_RESPONSE_PATHS = frozenset(
         "observed_previous_reply",
         "verified_named_work_record",
         "observed_named_work_gap",
+        "verified_acts_on_record",
     }
 )
 

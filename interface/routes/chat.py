@@ -5311,6 +5311,10 @@ _VERIFIED_STATE_PROJECTION_AUTHORITIES: dict[str, tuple[str, str]] = {
         "named_work_record_serialization",
         "observed_work_design_and_outcomes",
     ),
+    "verified_acts_on_record": (
+        "acts_on_record_serialization",
+        "intention_record_and_screen_work",
+    ),
     "observed_named_work_gap": (
         "named_work_record_serialization",
         "requested_work_evidence_absent",
@@ -9392,6 +9396,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                     "model_generation_used": False,
                 },
             })
+        stopped = None
         if (not taken_up and not is_benchmark and not conversation_only_surface
                 and not _qualified_state_serialization_owner and not body.attachments
                 and _typed_by_them == _semantic_user_message.strip()):
@@ -9421,6 +9426,18 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 _chat_desktop_objective.what_of_hers_stands_stopped, _semantic_user_message)
             if stopped is not None:
                 _chat_carrying_out.read_from_her_record(_semantic_user_message, stopped)
+        if (not taken_up and stopped is None and not is_benchmark and not conversation_only_surface
+                and not _qualified_state_serialization_owner and not body.attachments):
+            # What her runtime did, and did not do, of what a message asks or asks about is said by her runtime from its
+            # records, not worked out by her model from a reading of them (core/agency/her_acts_in_time.report).
+            # A turn read as asking for an act is the runtime's to carry out, and what it does is said as it is done.
+            from core.runtime.what_this_turn_asks import not_theirs, this_turn
+
+            acting = this_turn()
+            told = "" if acting is not None and acting.acts else await _her_acts_in_time.tell(
+                _semantic_user_message, under_way=_what_is_under_way_at_the_screen(), not_theirs=not_theirs())
+            if told:
+                return await _finalize_fastpath(told, status="verified_acts_on_record")
 
         if not _qualified_state_serialization_owner and not taken_up:
             try:

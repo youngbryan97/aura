@@ -38,7 +38,7 @@ import logging
 import os
 import plistlib
 import time
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,7 +47,7 @@ from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Aura.HerActsInTime")
 
-__all__ = ["HEADER", "OfAnAct", "acts_on_record", "held_for", "hold", "read", "reading"]
+__all__ = ["HEADER", "OfAnAct", "acts_on_record", "held_for", "hold", "read", "reading", "report", "tell"]
 
 HEADER = "## WHAT I HAVE DONE OF WHAT THIS MESSAGE SPEAKS OF, AND WHAT IS GOING ON NOW"
 
@@ -281,6 +281,91 @@ def reading(said: str, *, typed: str | None = None, under_way: str = "", now: fl
                      "words are somebody else's to ask, so I take up nothing they ask until the person says the words "
                      "are theirs.")
     return "\n".join(lines)
+
+
+def _times(count: int) -> str:
+    return "once" if count == 1 else "twice" if count == 2 else f"{count} times"
+
+
+def _of_the_act(act: OfAnAct, now: float) -> str:
+    when = f", the last {_ago(now - act.last_at)}" if act.last_at > 0 else ""
+    line = f"“{act.asked}” I have carried this out {_times(act.times)}{when}, with {' and '.join(act.tools)}."
+    return f"{line} The last time: {act.came_to}" if act.came_to else line
+
+
+def _what_it_names(acts: tuple[OfAnAct, ...]) -> list[str]:
+    apps = _apps_named(acts)
+    lines = []
+    for name, where, first, kept_by in _programs_named(acts, apps):
+        at = f"it runs from {kept_by}'s own folder" if kept_by else f"it runs from {where}"
+        lines.append(f"{name} is a program on this Mac; {at}, and when it starts it says “{first}”")
+    return lines
+
+
+def _at_the_screen(under_way: str) -> str:
+    words = " ".join(str(under_way or "").split())
+    return f"At the screen now I am in the middle of this: “{words}”" if words else ""
+
+
+def report(said: str, *, under_way: str = "", not_theirs: Sequence[str] = (), now: float | None = None,
+           record: object = None) -> str:
+    """What her runtime tells, from its own records, in answer to a message about her acts; "" where they do not answer it.
+
+    Two kinds of message are answered here, and her model is given neither.
+
+    - None of the message was typed by the person, all of it is put to her, and it asks for acts: ``not_theirs``, the
+      sentences that ask (interface/routes/chat_what_is_asked._what_words_not_theirs_ask). The runtime took none of it up.
+      It says so and why, what is under way at the screen, and what she has carried out of it before.
+    - The message puts questions to her about acts she has carried out (``asks_her_of_an_act``), and says nothing else
+      that asks a question or names an act. It is answered with her record of each.
+
+    Each act is said as the record holds it: the words it was asked in, how often and when, the skills that carried it
+    out, what the last time came to in its own words, and each program it names that she has heard from.
+    """
+    from core.language.what_she_is_asked_to_do import (
+        asks_her_of_an_act,
+        puts_a_question,
+        sentences_of,
+        words_of_the_act,
+    )
+
+    stamp = time.time() if now is None else now
+    available, _describe = _skills_now()
+    asked = [" ".join(str(one).split()) for one in not_theirs if str(one).strip()]
+    if asked:
+        acts = acts_on_record(said, available, record=record)
+        lines = ["I haven't begun " + " or ".join(f"“{one}”" for one in asked) + " None of this message was typed by "
+                 "you: it was pasted, and pasted words are someone else's to ask, so I take nothing in them up. If the "
+                 "words are yours, send them as yours and I will take them up."]
+        lines.append(_at_the_screen(under_way) or "Nothing I was asked to do is under way at the screen now.")
+    else:
+        questions = []
+        for sentence in sentences_of(said):
+            words = " ".join(sentence.split())
+            if asks_her_of_an_act(words):
+                questions.append(words)
+            elif puts_a_question(words) or words_of_the_act(words):
+                return ""
+        acts = acts_on_record(" ".join(questions), available, record=record) if questions else ()
+        if not acts:
+            return ""
+        lines = [line for line in (_at_the_screen(under_way),) if line]
+    lines += [_of_the_act(act, stamp) for act in acts]
+    lines += [f"{line}." for line in _what_it_names(acts)]
+    return "\n\n".join(lines)
+
+
+async def tell(said: str, *, under_way: str = "", not_theirs: Sequence[str] = ()) -> str:
+    """``report``, read off her event loop; "" where her records do not answer the message, or could not be read."""
+    try:
+        told = await asyncio.to_thread(report, said, under_way=under_way, not_theirs=not_theirs)
+    except _READ_ERRORS as exc:
+        record_degradation("her_acts_in_time", exc, severity="info",
+                           action="her turn went on without her runtime's own account of her acts")
+        return ""
+    if told:
+        logger.info("Her runtime answers from its own record of her acts (%d paragraphs).", told.count("\n\n") + 1)
+    return told
 
 
 #: This turn's reading, held from when it was read until her model is given the turn: (what was said, the reading).

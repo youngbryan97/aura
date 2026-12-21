@@ -30,7 +30,7 @@ from core.language.typography import quotation_spans
 
 logger = logging.getLogger("Aura.WhatSheIsAsked")
 
-__all__ = ["JointActionQuestion", "act_named_in", "sentences_of", "words_asked_in", "words_of_the_act", "asked_clause", "asks_only_to_be_in", "asks_to_end", "asks_to_go_on_with", "grammatical_move", "joint_action_questions", "referential_action_predicate",
+__all__ = ["JointActionQuestion", "act_named_in", "asks_her_of_an_act", "puts_a_question", "sentences_of", "words_asked_in", "words_of_the_act", "asked_clause", "asks_only_to_be_in", "asks_to_end", "asks_to_go_on_with", "grammatical_move", "joint_action_questions", "referential_action_predicate",
            "the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her",
            "the_verbs_asked_of_her"]
 
@@ -517,6 +517,41 @@ def words_of_the_act(clause: str) -> tuple[tuple[str, str], ...]:
         return ()
     which = [child for word in done_to for child in word.children if child.dep_ in ("amod", "compound", "nummod")]
     return tuple((word.lemma_.casefold(), word.text.casefold()) for word in (act, *done_to, *which))
+
+
+@functools.lru_cache(maxsize=4096)
+def puts_a_question(clause: str) -> bool:
+    """Whether ``clause`` is put as a question: it opens with a question word, its helper comes before its subject, or it
+    ends with a question mark."""
+    words = " ".join(str(clause or "").split())
+    document = _parse(words) if words else None
+    if document is None:
+        return False
+    sentence = next(iter(document.sents))
+    return _interrogative(sentence, sentence.root) or sentence[-1].text == "?"
+
+
+@functools.lru_cache(maxsize=4096)
+def asks_her_of_an_act(clause: str) -> bool:
+    """Whether ``clause`` is a question put to her about an act of hers: it is put as a question, and the act
+    ``words_of_the_act`` reads in it has the one spoken to as its subject, its own or that of the verb it completes.
+    "Have you played Stockfish before?" and "Can you play chess?" are. "Has Stockfish played you?" is not, nor "Do you
+    think I played Stockfish?", nor "You played Stockfish." """
+    words = " ".join(str(clause or "").split())
+    document = _parse(words) if words else None
+    if document is None or not words_of_the_act(words):
+        return False
+    sentence = next(iter(document.sents))
+    act = sentence.root
+    if not puts_a_question(words):
+        return False
+    subject = _subject(act)
+    while act.pos_ != "VERB":
+        act = next((c for c in act.children if c.dep_ in ("xcomp", "acomp", "ccomp")), None)
+        if act is None:
+            return False
+        subject = _subject(act) or subject
+    return _the_addressee(subject)
 
 
 @functools.lru_cache(maxsize=4096)

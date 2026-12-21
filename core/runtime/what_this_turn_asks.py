@@ -12,13 +12,13 @@ from __future__ import annotations
 
 import contextvars
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-__all__ = ["Asked", "asked_by", "begin_request_reading", "carried", "clear", "hold", "in_request_reading", "is_done_and_not_said",
-           "licensed", "not_read", "take", "this_turn", "was_not_read"]
+__all__ = ["Asked", "asked_by", "begin_request_reading", "carried", "clear", "hold", "hold_not_theirs", "in_request_reading",
+           "is_done_and_not_said", "licensed", "not_read", "not_theirs", "take", "this_turn", "was_not_read"]
 
 
 @dataclass(frozen=True)
@@ -47,6 +47,8 @@ class Asked:
 _THIS_TURN: contextvars.ContextVar[Asked | None] = contextvars.ContextVar("aura_what_this_turn_asks", default=None)
 #: The words of this turn where it was to be read for what it asks and was not: in time, or at all.
 _UNREAD: contextvars.ContextVar[str] = contextvars.ContextVar("aura_this_turn_unread", default="")
+#: The sentences of this turn that ask her for an act, where none of its words were the speaker's own.
+_NOT_THEIRS: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar("aura_this_turn_not_theirs", default=())
 
 
 @dataclass(slots=True)
@@ -54,6 +56,7 @@ class _TurnReading:
     asked: Asked | None = None
     unread: str = ""
     closed: bool = False
+    not_theirs: tuple[str, ...] = ()
 
 
 _READING: contextvars.ContextVar[_TurnReading | None] = contextvars.ContextVar("aura_turn_reading", default=None)
@@ -66,7 +69,7 @@ def begin_request_reading() -> Callable[[], None]:
 
     def close() -> None:
         frame.closed = True
-        frame.asked, frame.unread = None, ""
+        frame.asked, frame.unread, frame.not_theirs = None, "", ()
         _READING.reset(token)
 
     return close
@@ -92,8 +95,9 @@ def hold(asked: Asked) -> None:
     if frame is None:
         _THIS_TURN.set(asked)
         _UNREAD.set("")
+        _NOT_THEIRS.set(())
     elif not frame.closed:
-        frame.asked, frame.unread = asked, ""
+        frame.asked, frame.unread, frame.not_theirs = asked, "", ()
 
 
 def clear() -> None:
@@ -102,8 +106,9 @@ def clear() -> None:
     if frame is None:
         _THIS_TURN.set(None)
         _UNREAD.set("")
+        _NOT_THEIRS.set(())
     elif not frame.closed:
-        frame.asked, frame.unread = None, ""
+        frame.asked, frame.unread, frame.not_theirs = None, "", ()
 
 
 def not_read(said: Any) -> None:
@@ -117,6 +122,25 @@ def not_read(said: Any) -> None:
         _UNREAD.set(_words(said))
     elif not frame.closed:
         frame.asked, frame.unread = None, _words(said)
+
+
+def hold_not_theirs(sentences: Iterable[str]) -> None:
+    """The sentences of this turn that ask her for an act, where none of its words were the speaker's own: all pasted or
+    quoted. No door acts on them, and ``this_turn`` stays as it was. They are kept so the runtime can say what it did not
+    take up, and why."""
+    held = tuple(" ".join(str(sentence).split()) for sentence in sentences if str(sentence).strip())
+    frame = _READING.get()
+    if frame is None:
+        _NOT_THEIRS.set(held)
+    elif not frame.closed:
+        frame.not_theirs = held
+
+
+def not_theirs() -> tuple[str, ...]:
+    """The sentences of this turn that ask her for an act where none of its words were the speaker's own; () where they
+    were, or none asks."""
+    frame = _READING.get()
+    return _NOT_THEIRS.get() if frame is None else () if frame.closed else frame.not_theirs
 
 
 def _unread_words() -> str:

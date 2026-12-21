@@ -85,3 +85,112 @@ def test_the_reading_is_held_for_its_own_turn_and_is_among_what_her_turn_is_give
     her_acts_in_time.hold(ASKED, "the reading")
     assert her_acts_in_time.held_for(f"  {ASKED} ") == "the reading"
     assert her_acts_in_time.held_for("Something else entirely.") == ""
+
+
+# What her runtime says itself. Bryan, 20 December 2026, of a reading given to her model: "The system should report it
+# because the system knows its own actions. Not because the llm decides to interpret what happened."
+
+def _would_ask(*sentences: str) -> tuple[str, ...]:
+    return sentences or (ASKED,)
+
+
+def test_a_pasted_request_is_answered_by_her_runtime_with_what_it_did_not_begin_and_why(her_records: IntentionLoop) -> None:
+    told = her_acts_in_time.report(ASKED, not_theirs=_would_ask())
+    first, now, act, program = told.split("\n\n")
+    assert first.startswith(f"I haven't begun “{ASKED}” None of this message was typed by you: it was pasted")
+    assert now == "Nothing I was asked to do is under way at the screen now."
+    assert act.startswith(f"“{ASKED}” I have carried this out twice, the last ")
+    assert act.endswith(" ago, with computer_use. The last time: Played a game: 98 move(s) of mine and 97 of theirs; it "
+                        "was drawn.")
+    assert program.startswith("Stockfish is a program on this Mac; it runs from En Croissant's own folder")
+    assert program.endswith("“Stockfish 19 by the Stockfish developers (see AUTHORS file)”.")
+
+
+def test_pasted_words_that_ask_for_no_act_are_not_answered_by_her_runtime(her_records: IntentionLoop) -> None:
+    assert her_acts_in_time.report(ASKED, not_theirs=()) == ""
+
+
+@pytest.mark.parametrize(("said", "asks"), [
+    (ASKED, (ASKED,)),
+    ("Open Safari and look up the weather.", ("Open Safari and look up the weather.",)),
+    ("Can you play the position in En Croissant against Stockfish?",
+     ("Can you play the position in En Croissant against Stockfish?",)),
+    # Some of it only talk: an article, a story, a remark with a request inside it.
+    ("I played chess last night. Play a game against Stockfish.", ()),
+    ("The museum opens at nine. Click here to subscribe.", ()),
+    ("I had a rough day at work.", ()),
+])
+def test_pasted_words_are_read_for_the_acts_they_ask_by_grammar_alone(said: str, asks: tuple[str, ...]) -> None:
+    from interface.routes.chat_what_is_asked import _what_words_not_theirs_ask
+
+    assert _what_words_not_theirs_ask(said) == asks
+
+
+def test_a_pasted_request_she_has_never_carried_out_is_still_said_not_begun(her_records: IntentionLoop) -> None:
+    said = "Open Safari and look up the weather."
+    told = her_acts_in_time.report(said, under_way=ASKED, not_theirs=_would_ask(said))
+    assert told == (f"I haven't begun “{said}” None of this message was typed by you: it was pasted, and pasted words are "
+                    "someone else's to ask, so I take nothing in them up. If the words are yours, send them as yours and "
+                    f"I will take them up.\n\nAt the screen now I am in the middle of this: “{ASKED}”")
+
+
+@pytest.mark.parametrize("said", ["Have you ever played Stockfish?", "Hi! Can you play chess?",
+                                  "Did you play a game against Stockfish in En Croissant?"])
+def test_a_question_put_to_her_about_an_act_on_record_is_answered_from_the_record(her_records: IntentionLoop, said: str) -> None:
+    told = her_acts_in_time.report(said)
+    assert told.startswith(f"“{ASKED}” I have carried this out twice")
+    assert "haven't begun" not in told
+
+
+def test_what_is_under_way_comes_first_where_something_is(her_records: IntentionLoop) -> None:
+    told = her_acts_in_time.report("Can you play chess?", under_way=ASKED)
+    assert told.startswith(f"At the screen now I am in the middle of this: “{ASKED}”\n\n“{ASKED}” I have carried")
+
+
+@pytest.mark.parametrize("said", [
+    "Have you ever played Stockfish? What is your favourite opening?",  # a question the record does not answer
+    "Have you played Stockfish? Tell me about the last game.",  # an act asked beside it
+    "Why did you lose to Stockfish?",  # an act of hers not on record
+    "You played Stockfish.",  # not a question
+    "Has Stockfish played you?",  # not put to her about an act of hers
+    "Do you think I played Stockfish?",
+])
+def test_a_message_the_record_does_not_answer_whole_is_left_to_her_turn(her_records: IntentionLoop, said: str) -> None:
+    assert her_acts_in_time.report(said) == ""
+
+
+def test_what_pasted_words_would_ask_is_kept_where_no_door_acts_on_it() -> None:
+    from core.runtime import what_this_turn_asks as asks
+
+    with asks.in_request_reading():
+        asks.not_read(ASKED)
+        asks.hold_not_theirs(_would_ask())
+        assert asks.this_turn() is None
+        assert asks.was_not_read(ASKED)
+        assert asks.not_theirs() == (ASKED,)
+        asks.clear()
+        assert asks.not_theirs() == ()
+        asks.hold_not_theirs(_would_ask())
+        asks.hold(asks.Asked(ASKED, "on_machine", "act"))
+        assert asks.not_theirs() == ()
+
+
+def test_her_runtimes_account_of_her_acts_is_typed_as_a_serialization_of_her_record() -> None:
+    from interface.routes.chat import _verified_state_projection_authority
+    from interface.routes.chat_turn_contract import _RUNTIME_GROUNDING_RESPONSE_PATHS
+
+    assert _verified_state_projection_authority("verified_acts_on_record") == (
+        "acts_on_record_serialization", "intention_record_and_screen_work")
+    assert "verified_acts_on_record" in _RUNTIME_GROUNDING_RESPONSE_PATHS
+
+
+@pytest.mark.parametrize(("said", "put_to_her"), [
+    ("Have you played Stockfish before?", True), ("Can you play chess?", True), ("Are you able to play chess?", True),
+    ("When did you last play Stockfish?", True), ("You can't play chess, can you?", True),
+    ("Has Stockfish played you?", False), ("Do you think I played Stockfish?", False), ("You played Stockfish.", False),
+    ("Did you see me play Stockfish?", False), (ASKED, False),
+])
+def test_a_question_put_to_her_about_an_act_of_hers_is_read_by_its_grammar(said: str, put_to_her: bool) -> None:
+    from core.language.what_she_is_asked_to_do import asks_her_of_an_act
+
+    assert asks_her_of_an_act(said) is put_to_her

@@ -14,7 +14,7 @@ from typing import Any
 
 from core.container import ServiceContainer
 from core.runtime.errors import record_degradation
-from core.runtime.what_this_turn_asks import Asked, clear, hold
+from core.runtime.what_this_turn_asks import Asked, clear, hold, hold_not_theirs
 from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
 
 logger = logging.getLogger("Aura.Chat")
@@ -179,6 +179,8 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
                 acts = await asyncio.to_thread(the_acts_asked_of_her, own_words)
                 if not acts:
                     not_read(said)
+                    if typed is not None and not typed.strip():
+                        hold_not_theirs(await asyncio.to_thread(_what_words_not_theirs_ask, said))
                     return None
                 if own_words == said.strip() and not attachments:
                     from interface.routes.chat_desktop_objective import _retained_board_for
@@ -240,6 +242,21 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
 
     tell_the_window(doing=DOING.get(asked.effect if asked.acts else "talk", "Thinking"))
     return asked
+
+
+def _what_words_not_theirs_ask(said: str) -> tuple[str, ...]:
+    """The sentences that ask her for an act, in a turn none of whose words are the speaker's own and all of which is put
+    to her; () where any of it is only talk, or none asks for an act. Read by her grammar alone: where the speaker directed
+    nothing, no model is asked what it would be for. Nothing is taken up on it
+    (core/runtime/what_this_turn_asks.hold_not_theirs). LIVE 20 December 2026 a request pasted whole went unread, and with
+    nothing held to say so, her model told the person "I'll open En Croissant" and how it went, of a game nothing began."""
+    from core.language.what_she_is_asked_to_do import sentences_of, the_acts_asked_of_her, the_sentences_that_ask_her
+
+    sentences = [" ".join(sentence.split()) for sentence in sentences_of(said)]
+    put_to_her = [" ".join(part.split()) for part in the_sentences_that_ask_her(said) or ()]
+    if not sentences or not all(any(sentence in part for part in put_to_her) for sentence in sentences):
+        return ()
+    return tuple(sentence for sentence in sentences if the_acts_asked_of_her(sentence))
 
 
 #: What she remembers that bears on the turn, and what of herself does, as they are begun with the turn and waited for where
