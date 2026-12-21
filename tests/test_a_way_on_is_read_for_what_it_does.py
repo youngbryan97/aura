@@ -165,3 +165,51 @@ def test_where_the_steps_she_read_got_her_nowhere_she_reads_another_place_then_s
     assert keep["needs_to_be_told"] == f"How do I {doing} in en croissant?"
     asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, keep, nothing_answered=False, seen={"layout": []}))
     assert "needs_to_be_told" not in keep
+
+
+def _it_came_to(monkeypatch, tmp_path, **came: list[int]) -> str:
+    """Her record of what each card came to for this request before; the request's act, as she reads it."""
+    import core.runtime.what_she_learned as learned
+    from core.cognition import a_decision_asked_of_her_mind as mind
+
+    monkeypatch.setattr(learned, "_KEPT_IN", tmp_path)
+    act = way_on._acts_still_to_do(ASKED, "en-croissant")[0]
+    cards = {heading.split()[0]: f"{heading} {line} {button}" for _left, heading, line, button in CARDS}
+    learned.remember(mind.KEPT, {way_on.WAY_ON: {"situations": {
+        f"en-croissant|{act}": {cards[name]: counts for name, counts in came.items()}}}})
+    return act
+
+
+def test_what_led_on_every_time_is_pressed_without_reading_every_control_again(screen, monkeypatch, tmp_path) -> None:
+    """LIVE 21 December 2026, asked to play Stockfish, she read all that the start page says for 13 s before pressing
+    "Play", which had led on for the same request seven times of seven."""
+    _it_came_to(monkeypatch, tmp_path, Play=[7, 7], Analysis=[0, 1])
+    reader = _a_reader(set())
+    monkeypatch.setattr(what_her_record_refutes, "how_far_each_follows", reader)
+    assert asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, {}, nothing_answered=True))
+    assert len(screen) == 1 and screen[0] in CARDS[0][1:]
+    assert not [premise for premise, _runs in reader.read if premise.startswith("Could you play")]
+
+
+@pytest.mark.parametrize("came", [
+    {"Play": [6, 7]},                        # it has failed once: weighed again
+    {"Play": [1, 1]},                        # once is no more than it might have been
+    {"Play": [3, 3], "Puzzles": [2, 2]},     # two have: which, is a question
+    {},
+])
+def test_what_has_not_led_on_every_time_is_read_for_what_it_does(screen, monkeypatch, tmp_path, came) -> None:
+    _it_came_to(monkeypatch, tmp_path, **came)
+    reader = _a_reader({"play against an engine or a friend"})
+    monkeypatch.setattr(what_her_record_refutes, "how_far_each_follows", reader)
+    assert asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, {}, nothing_answered=True))
+    assert reader.read[-1][0].startswith("Could you play") and screen[0] in CARDS[0][1:]
+
+
+def test_what_led_on_every_time_and_answered_without_it_here_is_not_pressed_on_her_record(
+        screen, monkeypatch, tmp_path) -> None:
+    _it_came_to(monkeypatch, tmp_path, Play=[7, 7])
+    reader = _a_reader({"play against an engine or a friend"})
+    monkeypatch.setattr(what_her_record_refutes, "how_far_each_follows", reader)
+    label = " / ".join(CARDS[0][1:])
+    asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, {"ways_on_answered": [label]}, nothing_answered=True))
+    assert reader.read and reader.read[-1][0].startswith("Could you play")

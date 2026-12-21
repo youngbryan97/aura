@@ -73,7 +73,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("Aura.Cognition.ADecisionAsked")
 
 __all__ = ["Answer", "Asked", "DecisionAdjudication", "HER_MODEL", "Heard", "WHAT_CAME_OF_IT", "answers", "ask_her_mind", "came_of_it", "counts_for",
-           "declare_whole_mind_faculty", "faculties_for", "worth_of"]
+           "declare_whole_mind_faculty", "faculties_for", "what_each_came_to", "worth_of"]
 
 #: What more than one faculty rests on: her language model, and what came of what she chose before.
 HER_MODEL = MODEL_ROOT
@@ -372,6 +372,12 @@ def _prior_outcomes(asked: Asked, kept: Mapping[str, Any]) -> Mapping[str, tuple
                 if type(successes) is int and type(attempts) is int and 0 <= successes <= attempts:
                     counts[option] = (successes, attempts)
     return MappingProxyType(counts)
+
+
+def what_each_came_to(asked: Asked) -> Mapping[str, tuple[int, int]]:
+    """What each option of ``asked`` came to in this very situation before: how often it came good, of how often it was
+    tried. One never tried is not in it. Not on the event loop: it reads her record."""
+    return _prior_outcomes(asked, _kept())
 
 
 #: The vectors of the situations' keys read so far: the words of a key do not change, and a kind asked of every act she

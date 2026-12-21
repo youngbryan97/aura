@@ -776,6 +776,18 @@ def what_each_says_it_does(asked: str, controls: list[list[dict[str, Any]]]) -> 
     return best
 
 
+def _has_led_on_each_time(target_app: str, act: str, texts: list[str]) -> int | None:
+    """The one control here that has led on to ``act`` every time it was pressed for it, and as often at least as a way
+    on is given; None where none has, or more than one. What its words say was read when it was first pressed, and its
+    presses have borne that out. LIVE 21 December 2026, asked to play Stockfish, she read all that En Croissant's start
+    page says for 13 s before pressing "Play", which had led on for the same request seven times of seven."""
+    from core.cognition.a_decision_asked_of_her_mind import Asked, what_each_came_to
+
+    came = what_each_came_to(Asked(kind=WAY_ON, options=tuple(dict.fromkeys(texts)), key=f"{target_app}|{act}"))
+    led = [text for text, (good, tried) in came.items() if good == tried >= PRESSES_OF_A_WAY_ON]
+    return texts.index(led[0]) if len(led) == 1 else None
+
+
 async def _which_leads_on(target_app: str, act: str, texts: list[str], meant: str,
                           meaning: Mapping[str, Any] | None = None, *, step: str = "", step_names: str = "") -> Any:
     """Which control leads on to ``act``, as her whole mind reads it: what the words mean, her memory of where each
@@ -946,10 +958,16 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
             region = next(r for r in regions if r["text"] == label)
             logger.info("a way on in %r by its observed outcome: %r for %r", target_app, label, acts[act][:60])
             return await _pressed(region, regions, target_app, reading, keep, read_screen, from_a_window)
+    known = await asyncio.to_thread(_has_led_on_each_time, target_app, acts[act], texts)
+    if known is not None and not _answered(keep, taken, " / ".join(r["text"] for r in controls[known])):
+        logger.info("%r in %r has led on to %r each time it was pressed for it", texts[known][:60], target_app,
+                    acts[act][:60])
+    else:
+        known = None
     # What each control says it does, read against what was asked; how near its words are where that cannot be read.
-    said = await asyncio.to_thread(what_each_says_it_does, acts[act], controls)
+    said = await asyncio.to_thread(what_each_says_it_does, acts[act], controls) if known is None else None
     scores = said if said is not None else near
-    chosen = _the_one_that_says_it(scores, said is not None)
+    chosen = known if known is not None else _the_one_that_says_it(scores, said is not None)
     # The controls the choice is made among, and so those the words speak for when her whole mind is asked.
     among_these = list(range(len(texts)))
     # What is drawn to be pressed first. A person looking for the way on looks at the buttons and the cards, and reads
@@ -959,7 +977,7 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
     # against Stockfish" (0.77) than the "New Game" button (0.60); pressing it laid "Player not found" over the board.
     native = [i for i, control in enumerate(controls) if any(region.get("native_button") for region in control)]
     boxed = native or [i for i, control in enumerate(controls) if _a_box_of_its_own(control, controls)]
-    if native or len(boxed) >= 2:
+    if known is None and (native or len(boxed) >= 2):
         among = _the_one_that_says_it([scores[i] for i in boxed], said is not None)
         if among is not None and scores[boxed[among]] > float(np.median(scores)):
             if boxed[among] != chosen and chosen is not None:
