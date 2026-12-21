@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
+from fractions import Fraction
 from os.path import commonprefix
 from typing import Any, Literal
 
@@ -64,11 +65,8 @@ def child_of(word: Any, *deps: str) -> Any | None:
     return next((one for one in word.children if one.dep_ in deps), None)
 
 
-def _number(word: Any) -> float | None:
-    try:
-        return float(re.sub(r"[,\u202f\u00a0]", "", word.text))
-    except ValueError:
-        return None
+_DECIMAL_MEASUREMENT = re.compile(r"[+-]?[0-9]+(?:\.[0-9]+)?")
+_MEASUREMENT_SCALES = {"thousand": 3, "million": 6, "billion": 9, "trillion": 12}
 
 
 @dataclass(frozen=True, slots=True)
@@ -400,13 +398,24 @@ def _is_the_only_one(noun: Any) -> bool:
     return bool(hung_on(noun)) or any(one.tag_ in ("JJS", "RBS") for one in noun.children)
 
 
-def measured(quality: Any) -> tuple[float, int, Any] | None:
+def measured(quality: Any) -> tuple[Fraction, int, Any] | None:
     """How much of a quality a thing is said to have: the figure, the places it is given to, and the unit."""
     unit = child_of(quality, "npadvmod")
     number = child_of(unit, "nummod") if unit is not None else None
-    if number is None or (figure := _number(number)) is None or any(one.dep_ in ("advmod", "quantmod") for one in number.children):
+    if number is None or any(one.dep_ in ("advmod", "quantmod") for one in number.children):
         return None
-    return figure, len(number.text.partition(".")[2]), unit
+    scale = _MEASUREMENT_SCALES.get(number.lower_, 0)
+    if scale:
+        coefficients = [one for one in number.children if one.dep_ == "compound" and one.pos_ == "NUM"]
+        if len(coefficients) != 1:
+            return None
+        number, = coefficients
+        if any(one.dep_ in ("advmod", "quantmod", "compound") for one in number.children):
+            return None
+    written = re.sub(r"[,\u202f\u00a0]", "", number.text)
+    if len(written) > 64 or not _DECIMAL_MEASUREMENT.fullmatch(written):
+        return None
+    return Fraction(written) * 10**scale, len(written.partition(".")[2]) - scale, unit
 
 
 def names_the_one(role: Any) -> bool:

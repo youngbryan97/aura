@@ -67,6 +67,10 @@ def test_a_source_may_say_otherwise(claim, sentence):
      "The monument is 20 metres tall. The monument is not 20 metres tall.", None),
     ("The monument is 20 metres tall",
      "The monument is 20 metres tall. The monument is not 10 metres tall.", "holds"),
+    ("The route is 2.5 million metres long", "The route is 2500000 metres long.", "holds"),
+    ("The route is 2.5 million metres long", "The route is 250000 metres long.", "refuted"),
+    ("The route is 2500000 metres long", "The route is 2.5 million metres long.", None),
+    ("The route is 2.5 million metres long", "The route is about 2.5 million metres long.", None),
 ])
 def test_a_measured_claim_requires_consistent_evidence_about_its_value(claim, text, expected):
     verdict, quote = what_a_source_says_of_it(claim, text)

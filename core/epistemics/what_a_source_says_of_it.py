@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
+from fractions import Fraction
 from typing import Any, Literal
 
 from core.epistemics.what_a_sentence_says import (
@@ -171,7 +172,12 @@ def _in_a_story(said: Said, wanted: list[tuple[str, Any]], page: _Page) -> bool:
 def _one_unit(unit: Any, other: Any) -> bool:
     from core.language.what_a_word_names import name_one_thing
 
-    return bool(ways_written(unit) & ways_written(other)) or name_one_thing(unit.lemma_, other.lemma_)
+    qualifiers = [word for word in narrowing(unit) if word.dep_ != "nummod"]
+    other_qualifiers = [word for word in narrowing(other) if word.dep_ != "nummod"]
+    return (
+        (bool(ways_written(unit) & ways_written(other)) or name_one_thing(unit.lemma_, other.lemma_))
+        and _covers(qualifiers, other_qualifiers) and _covers(other_qualifiers, qualifiers)
+    )
 
 
 def what_a_source_says_of_it(claim: str, text: str) -> tuple[Literal["holds", "refuted"] | None, str]:
@@ -187,7 +193,7 @@ def what_a_source_says_of_it(claim: str, text: str) -> tuple[Literal["holds", "r
     holds = denied = ""
     years: dict[str | None, str] = {}
     holders: dict[bool, str] = {}
-    figures: dict[float, str] = {}
+    figures: dict[Fraction, str] = {}
     claimed_figure = measured(said.act) if said.kind == "measures" else None
     coarser_compatible = False
     # A role is looked for by its own word: what holds it may be somebody the claim does not name.
