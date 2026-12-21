@@ -187,7 +187,9 @@ def what_a_source_says_of_it(claim: str, text: str) -> tuple[Literal["holds", "r
     holds = denied = ""
     years: dict[str | None, str] = {}
     holders: dict[bool, str] = {}
-    figures: dict[bool, str] = {}
+    figures: dict[float, str] = {}
+    claimed_figure = measured(said.act) if said.kind == "measures" else None
+    coarser_compatible = False
     # A role is looked for by its own word: what holds it may be somebody the claim does not name.
     about = said.act if said.kind == "is" else subject
     for sentence, published in published_assertions(text, containing=stem_of(about), past_asides=True):
@@ -212,10 +214,18 @@ def what_a_source_says_of_it(claim: str, text: str) -> tuple[Literal["holds", "r
             if said.kind == "measures":
                 if not ways_written(said.act) & ways_written(one.act) or not _is_the_same(said.of, one.of, page):
                     continue
-                mine, theirs = measured(said.act), measured(one.act)
+                mine, theirs = claimed_figure, measured(one.act)
                 if mine is None or theirs is None or not _one_unit(mine[2], theirs[2]):
                     continue
-                figures.setdefault(round(theirs[0], mine[1]) == mine[0] and not one.denied, published)
+                if one.denied:
+                    if mine[0] == theirs[0] and mine[1] >= theirs[1]:
+                        denied = denied or published
+                    continue
+                if theirs[1] < mine[1] and round(mine[0], theirs[1]) == theirs[0]:
+                    # A coarser reading may include the claim without settling it.
+                    coarser_compatible = True
+                    continue
+                figures.setdefault(round(theirs[0], mine[1]), published)
                 continue
             if said.kind == "is":
                 if not _is_of_the_kind(said.act, one.act, page):
@@ -245,9 +255,20 @@ def what_a_source_says_of_it(claim: str, text: str) -> tuple[Literal["holds", "r
                     if how in _AT_A_TIME and (year := year_of(dated(thing))) is not None:
                         years.setdefault(year, published)
     year = next((found for how, thing in wanted if how in _AT_A_TIME and (found := year_of(dated(thing))) is not None), None)
-    if holds or figures.get(True):
-        return (None, "") if denied else ("holds", holds or figures[True])
-    against = denied or figures.get(False, "") or holders.get(False, "")
+    if claimed_figure is not None:
+        if len(figures) > 1 or denied and claimed_figure[0] in figures:
+            return None, ""
+        if figures:
+            figure, published = next(iter(figures.items()))
+            if claimed_figure[0] == figure:
+                return "holds", published
+            if coarser_compatible and not denied:
+                return None, ""
+            return "refuted", denied or published
+        return ("refuted", denied) if denied else (None, "")
+    if holds:
+        return (None, "") if denied else ("holds", holds)
+    against = denied or holders.get(False, "")
     if not against and year is not None and len(years) == 1 and year not in years:
         against = next(iter(years.values()))
     return ("refuted", against) if against else (None, "")

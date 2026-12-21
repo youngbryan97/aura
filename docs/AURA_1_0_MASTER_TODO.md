@@ -168,6 +168,23 @@ exercises two owner sockets and a paired socket, and verifies that a preview
 reaches only the requesting one. The signed deployment of this transport
 change remains open. [Transport regression](../tests/test_a_reply_is_shown_as_it_forms.py)
 
+The December 21 signed runtime also reported the vault ready. Its mesh
+sample count advanced from 192 to 264 across two read-only health
+observations. The board checkpoint contained no active game to resume.
+Through owner chat on the same build, a finite outcome transfer combined
+two checked regions. Adding a legal adverse transition changed the
+starting value from 1 to −1. The runtime reused three checked classes
+before the change and two after it. Both replies replayed in their owning
+conversation, returned HTTP 404 from another, and used zero model
+generations.
+
+The source grammar now leaves incompatible measurements unresolved.
+A denial applies only to its own quantity, and a compatible reading with
+coarser precision leaves the finer claim open. The published v15 fixture
+also replayed 32 exact specified stages and 10 typed open stages in
+isolated owner ingress.
+[Measurement regression](../tests/test_a_source_says_it_in_its_own_words.py)
+
 The owner-ingress regression now exercises a named retained game whose
 application window belongs to a different process, with and without a
 recorded interruption. Both cases report unavailable before governed

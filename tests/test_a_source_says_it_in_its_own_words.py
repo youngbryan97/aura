@@ -53,6 +53,27 @@ def test_a_source_may_say_otherwise(claim, sentence):
     assert what_a_source_says_of_it(claim, sentence)[0] == "refuted"
 
 
+@pytest.mark.parametrize(("claim", "text", "expected"), [
+    ("The monument is 20 metres tall", "The monument is not 10 metres tall.", None),
+    ("The monument is 20 metres tall", "The monument is not 20 metres tall.", "refuted"),
+    ("The monument is 20 metres tall", "The monument is not 20.2 metres tall.", None),
+    ("The monument is 20.2 metres tall", "The monument is 20 metres tall.", None),
+    ("The monument is 20.2 metres tall",
+     "The monument is 10 metres tall. The monument is 20 metres tall.", None),
+    ("The monument is 20.2 metres tall", "The monument is 10 metres tall.", "refuted"),
+    ("The monument is 20 metres tall",
+     "The monument is 20 metres tall. The monument is 10 metres tall.", None),
+    ("The monument is 20 metres tall",
+     "The monument is 20 metres tall. The monument is not 20 metres tall.", None),
+    ("The monument is 20 metres tall",
+     "The monument is 20 metres tall. The monument is not 10 metres tall.", "holds"),
+])
+def test_a_measured_claim_requires_consistent_evidence_about_its_value(claim, text, expected):
+    verdict, quote = what_a_source_says_of_it(claim, text)
+    assert verdict == expected
+    assert bool(quote) == (expected is not None)
+
+
 @pytest.mark.parametrize(("claim", "sentence"), [
     # Whose word it is, or whether anybody's.
     ("the Titanic sank in 1912", "Smith claimed that the Titanic sank in 1912."),
