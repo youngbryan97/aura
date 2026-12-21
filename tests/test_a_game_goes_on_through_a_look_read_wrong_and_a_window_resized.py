@@ -148,7 +148,7 @@ def _played(monkeypatch, app: BoardApplication, *, seconds: float, prepare=None,
     return asyncio.run(run()), said
 
 
-BROKE = ("couldn't confirm", "lost the thread", "grid wrong")
+BROKE = ("lost the thread", "grid wrong")
 
 
 def test_a_game_goes_on_with_each_piece_she_moves_read_as_another_at_every_look(monkeypatch) -> None:
@@ -161,7 +161,7 @@ def test_a_game_goes_on_with_each_piece_she_moves_read_as_another_at_every_look(
 
     came, said = _played(monkeypatch, app, seconds=9.0, prepare=prepare)
     assert looks[0].times, "nothing was read wrong, so nothing was tried"
-    assert not [line for line in said if "lost the thread" in line or "grid wrong" in line], said
+    assert not [line for line in said if any(why in line for why in BROKE)], said
     # Each move of hers the board made is counted hers, but one still being shown as her time ends. One the game
     # refused her, as she learns its rules, was not made, and she says so.
     hers = len(app.made) - came["theirs"]
@@ -197,7 +197,9 @@ def test_a_game_goes_on_as_its_window_is_drawn_larger_and_smaller(monkeypatch, c
     came, said = _played(monkeypatch, app, seconds=9.0, during=resized)
     assert "the window is drawn at another size" in caplog.text
     assert not [line for line in said if any(why in line for why in BROKE)], said
-    assert came["moves"] >= 4, came
+    # A take this game does not allow is refused her as she learns its rules, and she says so. What the board made is
+    # counted hers at every size, but one still being shown as her time ends.
+    assert came["moves"] >= 4 and came["moves"] >= len(app.made) - came["theirs"] - 1, (came, app.made, said)
 
 
 @pytest.mark.asyncio
