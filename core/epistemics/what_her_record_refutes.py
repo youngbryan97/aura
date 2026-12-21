@@ -516,6 +516,7 @@ def what_her_record_refutes(
     met_only_in_the_world: bool = True,
     observations: Iterable[Mapping[str, Any]] = (),
     now: float | None = None,
+    allow_inference: bool = True,
 ) -> list[Refuted]:
     """Each sentence the turn's record refutes, with the lines that do.
 
@@ -528,7 +529,9 @@ def what_her_record_refutes(
     if not lines and not seen:
         return []
     settled = [line for line in lines if line.outcome != "unconfirmed"]
-    if settled and read is None:
+    if not allow_inference:
+        read = None
+    elif settled and read is None:
         read = _reader()
     asked = " ".join(str(asked or "").split())
     nothing_done = all(line.outcome in {"failed", "not called"} for line in lines)
@@ -595,11 +598,13 @@ def _met_only_in_the_world(asked: str) -> bool:
 
 def sentences_these_calls_refute(reply: str, receipts: Iterable[Mapping[str, Any]], asked: str = "",
                                  offered: Iterable[str] = (), met_only_in_the_world: bool | None = None,
-                                 observations: Iterable[Mapping[str, Any]] = ()) -> list[Any]:
+                                 observations: Iterable[Mapping[str, Any]] = (),
+                                 *, allow_inference: bool = True) -> list[Any]:
     """The sentences of ``reply`` that these calls, and the tools offered beside them, refute. Reads models: call it
     off her event loop. ``met_only_in_the_world``: whether the request is met only by something brought about in the
     world; her reading of the turn decides where it is not given. ``observations``: this turn's sensory evidence."""
-    receipts, offered, observations = list(receipts), list(offered), list(observations)
+    receipts, observations = list(receipts), list(observations)
+    offered = list(offered) if allow_inference else []
     if not receipts and not offered and not observations:
         return []
     sentences = _sentences_of(reply)
@@ -607,10 +612,11 @@ def sentences_these_calls_refute(reply: str, receipts: Iterable[Mapping[str, Any
         return []
     began = time.perf_counter()
     in_the_world = (_met_only_in_the_world(asked) if met_only_in_the_world is None else met_only_in_the_world
-                    ) if receipts or offered else False
+                    ) if allow_inference and (receipts or offered) else False
     refuted = what_her_record_refutes(sentences, receipts, asked=asked, offered=offered,
-                                      describe=_declared_description(), met_only_in_the_world=in_the_world,
-                                      observations=observations)
+                                      describe=_declared_description() if allow_inference else None,
+                                      met_only_in_the_world=in_the_world, observations=observations,
+                                      allow_inference=allow_inference)
     # A figure she derived from what her run returned, worked out again from it (U07-08): arithmetic, read by no model.
     from core.epistemics.what_her_numbers_come_to import figures_her_run_does_not_give
 
@@ -622,33 +628,33 @@ def sentences_these_calls_refute(reply: str, receipts: Iterable[Mapping[str, Any
     return refuted
 
 
-def sentences_her_record_refutes(reply: str, asked: str = "") -> list[Any]:
+def sentences_her_record_refutes(reply: str, asked: str = "", *, allow_inference: bool = True) -> list[Any]:
     """The sentences of ``reply`` this turn's own record refutes. Reads models: call it off her event loop.
 
-    A reply read once in a turn is not read again while the record is unchanged: her stabilizer reads it, and the last
-    step before delivery reads whatever reaches it, including replies from paths that never pass her stabilizer.
+    The direct mode uses scoped sensor observations and recomputed figures. The delivery
+    boundary may use it without loading the inferential readers. Review modes are cached separately.
     """
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 
     # How she does what the turn is about is on record too, whatever she did in it.
     from core.self.how_she_does_it import wrong_about_how
 
-    how: list[Any] = list(wrong_about_how(reply))
+    how: list[Any] = list(wrong_about_how(reply)) if allow_inference else []
     custody = current_turn_evidence_custody()
     if custody is None:
         return how
     snapshot = custody.claim_evidence()
     if snapshot is None:
         return how
-    requires_effect = bool(snapshot.receipts or snapshot.offered) and _met_only_in_the_world(asked)
-    key = (str(reply), str(asked), snapshot.revision, requires_effect)
+    requires_effect = allow_inference and bool(snapshot.receipts or snapshot.offered) and _met_only_in_the_world(asked)
+    key = (str(reply), str(asked), snapshot.revision, requires_effect, allow_inference)
     with _READ_LOCK:
         held = _READ_THIS_TURN.get(custody, {}).get(key)
     if held is not None:
         return [*how, *held]
     refuted = sentences_these_calls_refute(
         reply, snapshot.receipts, asked, snapshot.offered, met_only_in_the_world=requires_effect,
-        observations=snapshot.sensory,
+        observations=snapshot.sensory, **({} if allow_inference else {"allow_inference": False}),
     )
     with _READ_LOCK:
         _READ_THIS_TURN.setdefault(custody, {})[key] = tuple(refuted)

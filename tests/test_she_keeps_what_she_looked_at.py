@@ -138,3 +138,27 @@ def test_an_observation_from_another_turn_can_inform_but_cannot_veto():
 def test_a_failed_attempt_cannot_refute_a_denial():
     evidence = build_camera_turn_evidence(COLOR, ok=False, cause="no_frame", observed_at=NOW)
     assert what_her_record_refutes([DENIAL], [], observations=[evidence], now=NOW) == []
+
+
+@pytest.mark.asyncio
+async def test_recovery_delivery_checks_current_sensor_evidence_without_using_inference(monkeypatch):
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.self import how_she_does_it
+    from interface.routes.chat_reply_repair import _what_her_record_leaves
+
+    def forbid_model(*_args, **_kwargs):
+        pytest.fail("recovery delivery attempted to use an inference model")
+
+    monkeypatch.setattr(refutes, "_reader", forbid_model)
+    monkeypatch.setattr(how_she_does_it, "wrong_about_how", forbid_model)
+    retained = "The fabric in view is blue."
+    draft = f"{DENIAL} {retained}"
+    observation = build_camera_turn_evidence(COLOR, ok=True, observation="Blue")
+    trace = {}
+    with bind_turn_evidence_custody(session_id="desktop", turn_id="recovered-vision") as custody:
+        assert custody.append_receipt({"tool": "camera", "ok": True})
+        assert custody.record_sensory_evidence(observation)
+        assert await _what_her_record_leaves(COLOR, draft, trace, deterministic_only=True) == retained
+        assert trace["text_mutations"][0]["deterministic"] is True
+    with bind_turn_evidence_custody(session_id="desktop", turn_id="other-vision"):
+        assert await _what_her_record_leaves(COLOR, draft, deterministic_only=True) == draft

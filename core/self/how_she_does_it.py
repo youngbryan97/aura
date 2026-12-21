@@ -253,6 +253,7 @@ class WrongAboutHow:
 
     sentence: str
     way: Way
+    inference_used: bool = True
 
     def said(self) -> str:
         return _told(self.way).removeprefix("- ")

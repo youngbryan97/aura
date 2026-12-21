@@ -272,16 +272,16 @@ async def _what_her_record_leaves(
         return reply_text
     direct = list(unbacked_work_claims(str(reply_text), user_message=user_message))
     inferred = []
-    if not deterministic_only:
-        try:
-            from core.epistemics.what_her_record_refutes import sentences_her_record_refutes
+    try:
+        from core.epistemics.what_her_record_refutes import sentences_her_record_refutes
 
-            candidates = await asyncio.to_thread(sentences_her_record_refutes, str(reply_text), str(user_message or ""))
-            for candidate in candidates:
-                (inferred if getattr(candidate, "inference_used", False) else direct).append(candidate)
-        except _CHAT_RECOVERABLE_ERRORS as exc:
-            record_degradation("chat.what_her_record_refutes", exc, severity="warning",
-                               action="kept the deterministic work-claim check")
+        options = {"allow_inference": False} if deterministic_only else {}
+        candidates = await asyncio.to_thread(sentences_her_record_refutes, str(reply_text), str(user_message or ""), **options)
+        for candidate in candidates:
+            (inferred if getattr(candidate, "inference_used", False) else direct).append(candidate)
+    except _CHAT_RECOVERABLE_ERRORS as exc:
+        record_degradation("chat.what_her_record_refutes", exc, severity="warning",
+                           action="kept the deterministic work-claim check")
     if not direct and not inferred:
         return reply_text
     from .chat_reply_shaping import _append_turn_text_mutation
