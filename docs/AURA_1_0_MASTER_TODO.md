@@ -185,6 +185,20 @@ also replayed 32 exact specified stages and 10 typed open stages in
 isolated owner ingress.
 [Measurement regression](../tests/test_a_source_says_it_in_its_own_words.py)
 
+On signed revision `36e7ecdfa`, a missing file in a compound request
+left its dependent read open. Two independent reads finished. All four
+reads finished on the control request with the source present. Both
+replies replayed from durable delivery with zero model generations.
+
+The same signed runtime reported a healthy MindTick loop while its
+operational evidence endpoint returned zero closed background
+transformations. The loop now retains its last background-kernel
+disposition separately from its heartbeat, so sleeping between ticks
+does not hide a deferral or an unconfirmed return. The diagnostic has
+offline regression coverage. A verified autonomous transformation and
+live mend remain open.
+[Runtime regression](../tests/test_mind_tick_runtime_contract.py)
+
 The owner-ingress regression now exercises a named retained game whose
 application window belongs to a different process, with and without a
 recorded interruption. Both cases report unavailable before governed

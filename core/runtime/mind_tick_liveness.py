@@ -352,6 +352,7 @@ class _KnowsWhetherItIsStillAlive:
 
     def get_health_status(self) -> dict[str, Any]:
         """Expose causal loop progress without treating heartbeat transport as health."""
+        background, reason, observed_at = getattr(self, "_background_kernel_observation", ("not_observed", "", 0.0))
         return {
             "healthy": self.is_alive(),
             "running": self._running,
@@ -363,6 +364,7 @@ class _KnowsWhetherItIsStillAlive:
             "last_progress_label": str(getattr(self, "_last_progress_label", "") or ""),
             "active_tick_started_at": float(getattr(self, "_active_tick_started_at", 0.0) or 0.0),
             "active_tick_stage": str(getattr(self, "_active_tick_stage", "") or ""),
+            "background_kernel": {"status": background, "reason": reason, "observed_at": observed_at},
             "liveness_repair_count": int(getattr(self, "_liveness_repair_count", 0) or 0),
             # CP126 c76abf56: a recovery already in flight used to be
             # invisible, so the surface said "unhealthy" with no indication

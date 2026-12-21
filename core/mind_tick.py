@@ -270,6 +270,7 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
         self._last_successful_tick_at = 0.0
         self._last_loop_progress_at = 0.0
         self._last_progress_label = "not_started"
+        self._background_kernel_observation = ("not_observed", "", 0.0)
         self._active_tick_started_at = 0.0
         self._active_tick_stage = "idle"
         self._consecutive_loop_failures = 0
@@ -347,6 +348,9 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
     @staticmethod
     def _objective_key(objective: str) -> str:
         return " ".join(str(objective or "").split())[:2000]
+
+    def _observe_background_kernel(self, status: str, reason: str = "") -> None:
+        self._background_kernel_observation = (status, reason, time.time())
 
     def _objective_attempt_defer_reason(
         self,
@@ -634,10 +638,12 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                     # advance _last_successful_tick_at — no tick processed state,
                     # so the "completed tick" marker must stay honest.
                     self._mark_loop_progress("state_load_timeout_yield")
+                    self._observe_background_kernel("deferred", "state_read_deadline")
                     sleep_time_override = 5.0
                     continue
                 self._mark_loop_progress("state_loaded" if state else "state_missing")
                 if not state:
+                    self._observe_background_kernel("deferred", "state_unavailable")
                     self._missing_state_streak += 1
                     base_interval = max(0.5, TICK_INTERVALS.get(self.mode, 1.0))
                     sleep_time_override = min(
@@ -767,17 +773,21 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                                 )
                             ]
                             logger.debug("MindTick: Cleared generic continuity re-entry objective.")
+                            self._observe_background_kernel("skipped", "continuity_objective")
                             return current_state
                     except _MIND_BOUNDARY_ERRORS as exc:
                         _record_mind_degradation(exc)
                         logger.debug("MindTick continuity objective scrub failed: %s", exc)
                     if not objective:
+                        self._observe_background_kernel("skipped", "no_objective")
                         return current_state
                     if current_origin in {"user", "voice", "admin", "api", "gui", "ws", "websocket", "direct", "external", "test", "benchmark"}:
                         logger.debug("MindTick: Skipping background tick for foreground-owned objective from origin=%s.", current_origin)
+                        self._observe_background_kernel("deferred", "foreground_owned_objective")
                         return current_state
                     if quiet_until > time.time():
                         logger.debug("MindTick: Skipping background tick during foreground quiet window.")
+                        self._observe_background_kernel("deferred", "foreground_quiet_window")
                         return current_state
 
                     # Try kernel-sovereign path first
@@ -798,6 +808,7 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                         # The user's tick will run as soon as the lock is free.
                         if getattr(kernel, "_user_priority_pending", None) and kernel._user_priority_pending.is_set():
                             logger.debug("MindTick: Skipping background tick — user priority message pending.")
+                            self._observe_background_kernel("deferred", "foreground_waiting")
                             return current_state
                         # If the loop is already lagging,
                         # don't add a full kernel tick (which invokes the LLM).
@@ -806,10 +817,12 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                             if self._tick_count % 30 == 0:
                                 logger.debug("MindTick: Deferring background kernel tick (%s).", _bg_pause)
                             self._mark_loop_progress(f"kernel_deferred:{_bg_pause}")
+                            self._observe_background_kernel("deferred", _bg_pause)
                             return current_state
                         objective_defer = self._objective_attempt_defer_reason(objective)
                         if objective_defer:
                             self._mark_loop_progress(f"kernel_deferred:{objective_defer}")
+                            self._observe_background_kernel("deferred", objective_defer)
                             return current_state
                         try:
                             # Bound the background kernel tick. A background
@@ -828,6 +841,7 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                             from core.runtime.backpressure import primary_inference_lease
 
                             self._begin_objective_attempt(objective)
+                            self._observe_background_kernel("running")
                             with primary_inference_lease():
                                 entry = await asyncio.wait_for(
                                     kernel.tick(objective, priority=False),
@@ -841,6 +855,7 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                                     current_state = committed
                                     tick_metadata.phases_executed.append("kernel_sovereign_tick")
                                     logger.debug("MindTick: Kernel sovereign tick completed (cycle %d).", self._tick_count)
+                                self._observe_background_kernel("returned", "state_read" if committed else "no_state_read")
                                 self._finish_objective_attempt(
                                     objective,
                                     retry_after_s=self._float_env(
@@ -850,6 +865,7 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                                 )
                                 return current_state
                             else:
+                                self._observe_background_kernel("unresolved", "no_kernel_result")
                                 self._finish_objective_attempt(objective, retry_after_s=10.0)
                                 logger.warning("MindTick: Kernel tick returned None (lock contention?).")
                                 record_degraded_event(
@@ -862,6 +878,7 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                                 )
                                 return current_state
                         except TimeoutError:
+                            self._observe_background_kernel("deferred", "kernel_deadline")
                             self._finish_objective_attempt(objective, retry_after_s=30.0)
                             # Expected backpressure: the model is contended by the
                             # foreground lane. Not a failure — yield and let the
@@ -887,6 +904,7 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                             self._mark_loop_progress("kernel_tick_timeout_yield")
                             return current_state
                         except _MIND_BOUNDARY_ERRORS as _kt_err:
+                            self._observe_background_kernel("unresolved", "kernel_failed")
                             self._finish_objective_attempt(objective, retry_after_s=60.0)
                             if is_shutdown_requested():
                                 logger.info(
@@ -908,6 +926,7 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                             return current_state
                         finally:
                             if self._objective_attempt_inflight == self._objective_key(objective):
+                                self._observe_background_kernel("unresolved", "kernel_attempt_interrupted")
                                 self._finish_objective_attempt(objective, retry_after_s=10.0)
 
                     # Once the kernel has booted, degraded self-execution is a
@@ -918,6 +937,7 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                         return current_state
 
                     # ── DEGRADED MODE: MindTick runs its own phases ──
+                    self._observe_background_kernel("unresolved", "kernel_unavailable")
                     # Only reached when the kernel has not booted. Two pipelines
                     # can execute cognition in this runtime, and which one ran
                     # decides what the answer was made of, so the second one

@@ -107,6 +107,25 @@ def test_mind_tick_liveness_allows_active_bounded_tick_progress():
     assert status["last_progress_label"] == "kernel_tick"
 
 
+def test_background_kernel_deferral_stays_visible_when_loop_progress_changes(monkeypatch):
+    tick = _tick_with_progress_age(4.0)
+    assert tick.get_health_status()["background_kernel"]["status"] == "not_observed"
+    observed = time.time()
+    monkeypatch.setattr(mind_module.time, "time", lambda: observed)
+    tick._observe_background_kernel("deferred", "foreground_quiet_window")
+    tick._mark_loop_progress("sleep")
+
+    status = tick.get_health_status()
+    assert status["healthy"] is True
+    assert status["last_progress_label"] == "sleep"
+    assert status["background_kernel"] == {
+        "status": "deferred", "reason": "foreground_quiet_window", "observed_at": observed,
+    }
+
+    tick._observe_background_kernel("returned", "state_read")
+    assert tick.get_health_status()["background_kernel"]["status"] == "returned"
+
+
 def test_a_ten_minute_stall_is_not_alive():
     """The old thresholds were 600s stale and 900s hard against a 2s
     conversational tick: three hundred missed beats still read as healthy."""
