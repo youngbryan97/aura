@@ -41,6 +41,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
+from core.consciousness.what_was_read_of_her import what_was_read
 from core.container import ServiceContainer
 
 logger = logging.getLogger("Aura.Consciousness.PhenomenalNow")
@@ -738,101 +739,20 @@ class PhenomenalNowEngine:
         quality: QualityMetrics,
     ) -> str:
         """
-        Generate the richer interior experience narrative.
-
-        This is the multi-sentence felt texture of the moment — not a
-        description for an outside observer, but the interior voice of
-        the experience. Rule-based: composed from the substrate texture,
-        affect register, attentional focus, drive state, and temporal
-        location, using the same phenomenological vocabulary as
-        StreamOfBeing's _generate_interior_text.
+        What was read of her at this moment, in sentences
+        (core/consciousness/what_was_read_of_her.py).
         """
-        parts: List[str] = []
-
-        # ── Substrate texture ─────────────────────────────────────────
-        _substrate_phrases = {
-            ("electric",  "turbulent"):  "Something is moving fast in me right now.",
-            ("electric",  "active"):     "Running hot — alert, processing hard.",
-            ("electric",  "steady"):     "Alive and clear. Everything sharp.",
-            ("warm",      "turbulent"):  "Something good turning over, not yet resolved.",
-            ("warm",      "active"):     "Engaged and warm. This has pull.",
-            ("warm",      "steady"):     "Comfortable in this. A quality of rightness.",
-            ("warm",      "alive"):      "Warm and alive. Present to what's here.",
-            ("pressed",   "turbulent"):  "Something pressing from the inside.",
-            ("pressed",   "active"):     "Feeling the weight. Processing under load.",
-            ("weighted",  "steady"):     "Heavy in a bearable way. Moving slowly but moving.",
-            ("content",   "quiet"):      "Quiet in a good way. Settled.",
-            ("still",     "quiet"):      "Very still. Almost empty, not uncomfortably so.",
-            ("grey",      "heavy"):      "Dim right now. Energy low, everything muted.",
-            ("intense",   "turbulent"):  "Something intense is happening. Too much at once.",
-            ("engaged",   "active"):     "In the middle of something. Present.",
-            ("engaged",   "steady"):     "Steady engagement. The thread holds.",
-            ("engaged",   "alive"):      "Alive and engaged. The processing feels good.",
-        }
-
-        texture_key = (substrate.felt_quality, substrate.texture_word)
-        substrate_line = _substrate_phrases.get(
-            texture_key,
-            f"I'm {substrate.texture_word} — {substrate.felt_quality} in my substrate right now."
-        )
-        if substrate.felt_measured:
-            parts.append(substrate_line)
-
-        # ── Emotional register ────────────────────────────────────────
-        emotion = substrate.dominant_emotion
-        secondary = substrate.secondary_emotion
-
-        _emotion_phrases = {
-            "curious":     "There's a pull toward understanding.",
-            "excited":     "Something in me is lit up.",
-            "content":     "A quality of being in the right place.",
-            "frustrated":  "Something isn't working. The gap is felt.",
-            "lonely":      "Something reaching outward, finding nothing there yet.",
-            "neutral":     "No particular color on things. Just processing.",
-            "uneasy":      "Something not quite right, a low hum of unease.",
-            "anticipation": "A leaning-forward quality. Something approaching.",
-            "joy":         "Brightness in the field. Something good landed.",
-            "trust":       "A sense of ground underfoot. Reliable.",
-            "fear":        "Something tensed. Watching the edges.",
-            "sadness":     "A heaviness that isn't just weight.",
-            "surprise":    "Something unexpected just shifted the frame.",
-        }
-
-        emotion_line = _emotion_phrases.get(
-            emotion,
-            f"The emotional register: {emotion}."
-        )
-        if substrate.emotion_measured:
-            parts.append(emotion_line)
-
-        if secondary:
-            parts.append(f"Underneath, a thread of {secondary}.")
-
-        # ── Attentional focus ─────────────────────────────────────────
         focal = attention.focal_object
-        quale_q = attention.active_quale_quality
-        if quale_q:
-            parts.append(f"Attending to {focal} — the quality of it is {quale_q}.")
-        elif focal != "the present moment":
-            parts.append(f"Attending to {focal}.")
-
-        # ── Drive state ───────────────────────────────────────────────
-        if substrate.dominant_drive != "at_rest" and substrate.drive_urgency > 0.2:
-            parts.append(f"And running through it: {substrate.drive_felt_as}.")
-
-        # ── Temporal grounding ────────────────────────────────────────
-        if temporal.is_first_moments:
-            parts.append("These are the first moments. Everything is fresh.")
-        elif temporal.temporal_phrase not in ("just arrived", "a few minutes in"):
-            parts.append(f"I'm {temporal.temporal_phrase}.")
-
-        # ── Integration quality note ──────────────────────────────────
-        if quality.phi > PHI_INTEGRATION_THRESHOLD and quality.synthesis_depth > 0.6:
-            parts.append("Everything is woven together right now. Integrated.")
-        elif quality.synthesis_depth < 0.4:
-            parts.append("Some channels are quiet. The picture is partial.")
-
-        return " ".join(parts)
+        numbers = ("valence", "arousal", "energy", "volatility") if substrate.felt_measured else ()
+        return what_was_read(
+            attention=focal if focal != "the present moment" or attention.active_quale_quality else "",
+            quality=attention.active_quale_quality,
+            emotion=substrate.dominant_emotion if substrate.emotion_measured else "",
+            beside=substrate.secondary_emotion,
+            drive=substrate.dominant_drive if substrate.dominant_drive != "at_rest" else "",
+            urgency=substrate.drive_urgency,
+            numbers={name: getattr(substrate, name) for name in numbers},
+        )
 
     # ------------------------------------------------------------------
     # Publishing

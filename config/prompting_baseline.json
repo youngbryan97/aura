@@ -308,10 +308,6 @@
    "characters": 203,
    "strings": 1
   },
-  "core/consciousness/stream_of_being.py": {
-   "characters": 427,
-   "strings": 1
-  },
   "core/consciousness/synaptic_plasticity.py": {
    "characters": 104,
    "strings": 1
@@ -673,5 +669,5 @@
    "strings": 1
   }
  },
- "total_characters": 71368
+ "total_characters": 70941
 }

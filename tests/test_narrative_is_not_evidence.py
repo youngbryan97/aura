@@ -101,15 +101,6 @@ def test_synthesis_depth_no_longer_reads_the_narrative_it_produced():
     )
 
 
-def test_the_stream_narrative_state_excludes_its_own_text():
-    from core.consciousness.stream_of_being import ExperienceIntegrator, _moment_state
-
-    moment = ExperienceIntegrator().synthesize()
-    first = digest(_moment_state(moment))
-    moment.interior_text = "an entirely different narrative, much longer than before"
-    assert digest(_moment_state(moment)) == first
-
-
 def test_the_witness_reads_the_states_and_no_rendering_of_them():
     import inspect
 
@@ -121,18 +112,6 @@ def test_the_witness_reads_the_states_and_no_rendering_of_them():
         assert rendering not in source, (
             f"the witness reads {rendering}: a rendering of a state, not the state"
         )
-
-
-def test_the_deep_narrative_is_not_written_from_the_last_one_of_the_same_state():
-    import inspect
-
-    from core.consciousness.stream_of_being import StreamOfBeing
-
-    source = inspect.getsource(StreamOfBeing._run_deep_narrative)
-    assert "usable_as_evidence" in source
-    assert "m.interior_text" not in source, (
-        "the prompt carries the previous interior text unconditionally again"
-    )
 
 
 def test_a_stale_rendering_does_not_enter_every_llm_call():

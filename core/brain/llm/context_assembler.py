@@ -1749,38 +1749,6 @@ class ContextAssembler(_BuildsThePromptBlocks):
         return kept, len(history) - len(kept)
 
     @staticmethod
-    def _sanitize_assistant_prefill(opening: Any) -> str:
-        """Validate a Stream-of-Being assistant prefill before it seeds a turn.
-
-        The prefill is text the resident model continues, so it is held to
-        the same bar as generated surface content: plain, bounded, and free
-        of chat-control/role tokens that could redirect the turn.
-        """
-        text = str(opening or "").strip()
-        if not text:
-            return ""
-        lowered = text.lower()
-        control_markers = (
-            "<|im_start|>",
-            "<|im_end|>",
-            "<|endoftext|>",
-            "<|eot_id|>",
-            "system:",
-            "user:",
-            "assistant:",
-            "human:",
-        )
-        if any(marker in lowered for marker in control_markers):
-            return ""
-        if "�" in text:  # replacement char — corrupted decode
-            return ""
-        # A prefill is an OPENING, not a full answer: bound it tightly so a
-        # runaway stream cannot dominate the composed turn.
-        if len(text) > 400:
-            text = text[:400].rsplit(" ", 1)[0].strip()
-        return text
-
-    @staticmethod
     def _filter_memories_by_topic(memories: list[str], topic: str | None) -> list[str]:
         """Memories that share a word with the current focus, and only those.
 

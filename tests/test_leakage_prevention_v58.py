@@ -1,33 +1,8 @@
-import asyncio
 import re
 import unittest
 
 
 class TestLeakageScrubbers(unittest.TestCase):
-    def test_stream_of_being_scrubber(self):
-        """Verify the scrubber logic added to StreamOfBeing._run_deep_narrative"""
-        # The logic we added:
-        def scrub(narrative):
-            patterns = [
-                r"^(?:Step|Phase)\s*\d+[:\.]\s*", 
-                r"^Thinking[:\.]\s*",
-                r"^Let's think step by step[:\.]?\s*",
-                r"^I will now\s*",
-                r"^Analyzing\s+.*?\.\.\.\s*"
-            ]
-            scrubbed = narrative.strip()
-            for p in patterns:
-                scrubbed = re.sub(p, "", scrubbed, flags=re.IGNORECASE)
-            return scrubbed.strip()
-
-        # Test cases
-        self.assertEqual(scrub("Step 1: I am feeling present."), "I am feeling present.")
-        self.assertEqual(scrub("Thinking: The user wants news."), "The user wants news.")
-        self.assertEqual(scrub("Phase 2. Logic processing. I notice the light."), "Logic processing. I notice the light.")
-        self.assertEqual(scrub("Let's think step by step: First, I will..."), "First, I will...")
-        self.assertEqual(scrub("Analyzing data... The connection is stable."), "The connection is stable.")
-        self.assertEqual(scrub("Just a normal sentence."), "Just a normal sentence.")
-
     def test_proactive_presence_scrubber(self):
         """Verify the scrubber logic added to ProactivePresence._emit"""
         def scrub_emit(content):

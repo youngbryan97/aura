@@ -808,30 +808,6 @@ class _BuildsThePromptBlocks:
         if conversation_history is None:
             messages = cls.microcompact(messages, keep_recent=4)
 
-        # Final check for assistant prefill (Stream of Being).
-        # The opening becomes an assistant prefill the model CONTINUES, so it
-        # must be validated: plain text only, bounded length, and free of
-        # role-control tokens that would let a prefill hijack the turn.
-        try:
-            is_background = getattr(state.cognition, "is_background", False)
-            if is_background:
-                from core.consciousness.stream_of_being import get_stream
-                stream = get_stream()
-                opening = stream.get_response_opening(context_hint=objective)
-                safe_opening = cls._sanitize_assistant_prefill(opening)
-                if safe_opening:
-                    messages.append({"role": "assistant", "content": safe_opening + "\n\n"})
-                elif opening:
-                    record_degradation(
-                        "context_assembler.assistant_prefill",
-                        RuntimeError("rejected unsafe stream-of-being assistant prefill"),
-                        severity="warning",
-                        action="dropped a background assistant prefill that failed validation",
-                    )
-        except (ImportError, AttributeError, RuntimeError) as _exc:
-            record_degradation('context_assembler', _exc)
-            logger.debug("Suppressed Exception: %s", _exc)
-
         logger.debug("ContextAssembler: Built strictly budgeted message array (len=%d, chars=%d)", len(messages), current_chars + input_chars + history_chars)
 
         # ── CAUSAL ATTENTION GATE ─────────────────────────────────────────

@@ -11614,6 +11614,16 @@ needs her 27B free (her app down, or her app's own influence trials).
     can now be checked too, and one about a thing the speaker has in mind ("the invoice arrived") is still not looked up. "The
     heart has four chambers" could be either and is not taken. What is an opinion is still told by a list of words
     (`core/language/whether_it_is_true.py`, `tests/test_she_hears_that_she_is_asked_if_it_is_true.py`).
+  - 21 December: what she is told of how she has been is what was read of her. Every 45 seconds her smallest model was given
+    her readings and asked for three to five sentences of what they were like. What it wrote took the place of what the
+    runtime had, was put in front of her own model as the start of her answer when she was thinking by herself, and went
+    into her record of what she has lived through. When it did not answer, one of fourteen set sentences did, and where
+    nothing could be read the defaults were told as her state. Now each part is told with the value that was read, and a
+    part that was not read is not told. No model is asked, and nothing is put in her mouth to go on from
+    (`core/consciousness/what_was_read_of_her.py`, `tests/test_what_is_told_of_a_moment_was_read.py`).
+    It had also been stopping her smallest model's worker: from 16 to 21 December her log has 383 of these timing out,
+    361 calls to that model cancelled by the narrative that made them, 376 cancellations the worker did not acknowledge,
+    and its crash-loop breaker tripping 254 times. Whether that stops is to be read from her log once she runs on this.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act

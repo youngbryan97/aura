@@ -45,7 +45,7 @@ def test_nothing_read_is_not_said_as_a_feeling() -> None:
     assert summary.emotion_measured is False
     claim, narrative = _say(summary)
     assert not any(word in claim.lower() for word in FEELING_WORDS), claim
-    assert "Very still" not in narrative and "No particular color" not in narrative, narrative
+    assert narrative == ""
 
 
 def test_a_read_substrate_is_still_said() -> None:
@@ -57,7 +57,7 @@ def test_a_read_substrate_is_still_said() -> None:
     assert summary.felt_measured is True
     claim, narrative = _say(summary)
     assert summary.felt_quality in claim
-    assert narrative.split(".")[0], narrative
+    assert narrative == "The substrate reads valence 0.60, arousal 0.50, energy 0.80, volatility 0.10."
 
 
 def test_an_emotion_is_said_only_when_the_affect_module_named_it() -> None:
@@ -67,7 +67,7 @@ def test_an_emotion_is_said_only_when_the_affect_module_named_it() -> None:
     assert summary.emotion_measured is True and summary.felt_measured is False
     claim, narrative = _say(summary)
     assert "feeling curious" in claim
-    assert "There's a pull toward understanding." in narrative
+    assert narrative == "The current affect is curious."
 
 
 @pytest.mark.parametrize("emotion", ["joy", "fear"])
@@ -75,4 +75,4 @@ def test_a_default_emotion_is_not_voiced_over_a_read_substrate(emotion: str) -> 
     summary = SubstrateSummary(dominant_emotion=emotion, emotion_measured=False)
     claim, narrative = _say(summary)
     assert emotion not in claim
-    assert "Brightness in the field" not in narrative and "Something tensed" not in narrative
+    assert emotion not in narrative
