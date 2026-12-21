@@ -209,3 +209,34 @@ async def test_outcome_transfer_checks_a_reachable_concrete_counterstrategy(ques
     rejected = transfer_finite_outcome_law(spec.model_copy(update={"concrete": changed}))
     assert rejected["status"] == "unresolved" and rejected["witness"]["state"] == "review"
     assert prove_finite_outcome_law(direct.model_copy(update={"world": changed, "question": question}))["status"] == "proved"
+
+
+def test_refuted_avoidance_transfers_the_opposing_side_policy():
+    scenario = FiniteOutcomeTransfer.model_validate({
+        "concrete": {"start": "intake", "states": {
+            "intake": {"observation": "intake", "owner": "against",
+                       "transitions": {"pursue": "junction", "pass": "parked"}},
+            "junction": {"observation": "junction", "transitions": {"left": "arrival", "right": "arrival"}},
+            "arrival": {"observation": "arrival", "terminal": 1},
+            "parked": {"observation": "parked", "terminal": 0},
+        }},
+        "target_states": ["arrival"],
+        "abstraction": {"world": {"start": "entry", "states": {
+            "entry": {"observation": "entry", "owner": "against", "transitions": {"go": "fork", "wait": "rest"}},
+            "fork": {"observation": "fork", "transitions": {"continue": "end"}},
+            "end": {"observation": "end", "terminal": 1},
+            "rest": {"observation": "rest", "terminal": 0},
+        }}, "targets": ["end"], "question": "avoid", "side": "hers"},
+        "state_map": {"intake": "entry", "junction": "fork", "arrival": "end", "parked": "rest"},
+    })
+    proof = transfer_finite_outcome_law(scenario)
+    assert proof["status"] == "refuted" and proof["policy"] == {"intake": "pursue"}
+    direct = prove_finite_outcome_law(scenario.abstraction.model_copy(
+        update={"world": scenario.concrete, "targets": scenario.target_states},
+    ))
+    assert direct["status"] == proof["status"]
+
+    changed = scenario.concrete.states["junction"].model_copy(update={"transitions": {"return": "parked"}})
+    world = scenario.concrete.model_copy(update={"states": {**scenario.concrete.states, "junction": changed}})
+    withheld = transfer_finite_outcome_law(scenario.model_copy(update={"concrete": world}))
+    assert withheld["status"] == "unresolved" and withheld["witness"]["state"] == "junction"

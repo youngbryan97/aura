@@ -130,7 +130,10 @@ system to another. Impossibility transfers from a world that admits all
 concrete transitions and includes the concrete goal among its targets.
 A strategic guarantee checks that each needed choice can be reproduced
 and that each opposing response stays within the verified relation. A
-failed check records the specific state and leaves the transfer open.
+counterstrategy can carry a refutation of forced arrival or inevitability
+through the same map. Refuting indefinite avoidance requires a checked
+strategy that brings the other side to the target. A failed check records
+the specific state and leaves the transfer open.
 Between-game analysis can apply the same proof to the actual legal
 moves of a bounded board fragment. On a standard 8×8 king-and-rook
 ending, the deadline check closed 353 states and proved six first moves

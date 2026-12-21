@@ -1409,6 +1409,7 @@ def _finite_outcome_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
             "possible": "the target remains unreachable",
             "inevitable": "there is a way the target can be avoided",
             "force": "the target cannot be forced",
+            "avoid": "the other side can force the target",
         }[result["question"]]
     else:
         answer = "the checked guarantee carries over"
