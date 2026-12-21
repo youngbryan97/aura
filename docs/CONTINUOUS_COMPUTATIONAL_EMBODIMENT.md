@@ -285,6 +285,14 @@ the next action is attempted. The same native simulator path uses this
 interface. An injected changed screen at either stage leaves the acquired
 model unresolved and withholds the remaining actions.
 
+The grounded trace worker can check a goal given as a region of measured
+coordinates. The caller can specify the goal before the captures have
+identified any states. A tested example proved that the observed controls
+could reach the region. Moving the region outside the reachable readings
+refuted the claim. A state class that straddles the boundary leaves the
+outcome open and identifies the axes that need finer grounding.
+[Measured outcome tests](../tests/test_grounded_finite_trace.py)
+
 The [window grounding checks](../tests/test_grounded_finite_trace.py) also
 measure the position of an accessible control relative to another visible
 control in the same capture. A measurement can compare two edges or centres

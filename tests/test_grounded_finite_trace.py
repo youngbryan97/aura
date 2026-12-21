@@ -99,6 +99,61 @@ async def test_grounding_discovers_state_signatures_without_supplied_state_names
 
 
 @pytest.mark.asyncio
+async def test_a_measured_goal_can_be_proved_without_naming_the_discovered_states():
+    def sample(sequence, value):
+        return _measurement(sequence, [value, value]).model_copy(update={"controls": ["advance"] if value == 12 else []})
+
+    start = sample(0, 12)
+    trace = GroundedFiniteTrace.model_validate({
+        "starting_read": start,
+        "trials": [
+            MeasuredTrial(before=start, after=sample(1, 34), action="advance"),
+            MeasuredTrial(before=sample(2, 12), after=sample(3, 34), action="advance"),
+        ],
+        "outcome": {"question": "force", "targets": []},
+        "outcome_region": {"indicator": [30, 40]},
+    })
+    result = ground_finite_trace(trace)
+    assert result["status"] == result["outcome"]["status"] == "proved"
+    target, = result["outcome_region_targets"]
+    assert result["observed_state_signatures"][target] == {"indicator": [34, 34]}
+
+    request = json.dumps({"schema": "aura.native_problem.v1", "backend": "grounded finite trace",
+                          "inputs": trace.model_dump(mode="json", exclude_none=True)})
+    reply = await work_out_native_problem(request, within_s=8)
+    assert reply is not None and reply.complete
+    assert reply.receipt["worker_evidence"]["outcome_region_targets"] == [target]
+
+    missed = ground_finite_trace(trace.model_copy(update={"outcome_region": {"indicator": [40, 50]}}))
+    assert missed["status"] == "proved" and missed["outcome"]["status"] == "refuted"
+    assert missed["outcome_region_targets"] == []
+
+    unknown = ground_finite_trace(trace.model_copy(update={"outcome_region": {"flow": [30, 40]}}))
+    assert unknown["status"] == "unresolved"
+    assert unknown["next_observation"]["sample_axes"] == ["flow"]
+    assert "outcome" not in unknown
+
+
+def test_a_goal_crossing_an_anchored_interval_requires_a_finer_state_observation():
+    readings = [_measurement(sequence, bounds) for sequence, bounds in enumerate(
+        [[0, 7], [240, 245], [0, 15], [232, 245]]
+    )]
+    trace = GroundedFiniteTrace.model_validate({
+        "anchors": _anchors(),
+        "starting_read": readings[0],
+        "trials": [MeasuredTrial(before=readings[i], after=readings[i + 1], action="step") for i in (0, 2)],
+        "outcome": {"question": "force", "targets": []},
+        "outcome_region": {"indicator": [240, 255]},
+    })
+    result = ground_finite_trace(trace)
+    assert result["model"]["status"] == "proved"
+    assert result["status"] == "unresolved"
+    assert result["next_observation"] == {
+        "kind": "ground_outcome_region", "states": {"finished": ["indicator"]}, "sample_axes": ["indicator"],
+    }
+
+
+@pytest.mark.asyncio
 async def test_grounded_trace_replays_the_same_native_outcome_proof_and_keeps_ambiguity_open():
     observations = [(0, 7), (3, 9), (240, 245), (0, 15), (232, 245)]
     readings = [_measurement(index, list(bounds)) for index, bounds in enumerate(observations)]

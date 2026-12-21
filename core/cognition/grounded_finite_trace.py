@@ -72,6 +72,7 @@ class GroundedFiniteTrace(BaseModel):
     outcome_inventories: list[OutcomeInventoryObservation] = Field(default_factory=list, max_length=512)
     require_outcome_inventories: bool = False
     outcome: FiniteOutcomeQuestion | None = None
+    outcome_region: MeasurementIntervals | None = None
 
 
 def match_measured_anchors(
@@ -210,6 +211,11 @@ def _exact_state_signatures(
 
 def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
     """Admit only compelled anchor identities and repeated observed successors."""
+    if spec.outcome_region is not None and (
+        spec.outcome is None or spec.outcome.targets
+        or any(lo > hi for lo, hi in spec.outcome_region.values())
+    ):
+        raise ValueError("an outcome region needs ordered bounds and an outcome question without named targets")
     scope = spec.starting_read.surface, spec.starting_read.epoch
     trials = _admit_recorded_trials(spec, scope)
     captures = {spec.starting_read.sequence: spec.starting_read}
@@ -371,7 +377,7 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
         "schema": "aura.grounded_finite_trace.v1",
         "status": "proved" if not gaps and model is not None and model["status"] == "proved" else "unresolved",
         "request_sha256": canonical_request_hash(spec.model_dump(mode="json", exclude={
-            field for field in ("outcome_inventories", "require_outcome_inventories", "state_reads")
+            field for field in ("outcome_inventories", "require_outcome_inventories", "state_reads", "outcome_region")
             if not getattr(spec, field)
         })),
         "capture_scope": {"surface": scope[0], "epoch": scope[1]},
@@ -385,13 +391,37 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
         assert model is not None
         # This is the checked reachable world, obtained from the readings.
         # Target identities outside that world need their own evidence.
+        reachable_anchors = model["world"]["states"].keys() & state_anchors.keys()
         targets = set(spec.outcome.targets)
-        absent = targets - (model["world"]["states"].keys() & state_anchors.keys())
+        if spec.outcome_region is not None:
+            ambiguous = {}
+            for name in sorted(reachable_anchors):
+                bounds = anchors[name]
+                if any(low > bounds[axis][1] or high < bounds[axis][0]
+                       for axis, (low, high) in spec.outcome_region.items() if axis in bounds):
+                    continue
+                open_axes = sorted(axis for axis, (low, high) in spec.outcome_region.items()
+                                   if axis not in bounds or not low <= bounds[axis][0] <= bounds[axis][1] <= high)
+                if open_axes:
+                    ambiguous[name] = open_axes
+                else:
+                    targets.add(name)
+            if ambiguous:
+                body.update(status="unresolved", next_observation={
+                    "kind": "ground_outcome_region", "states": ambiguous,
+                    "sample_axes": sorted({axis for axes in ambiguous.values() for axis in axes}),
+                })
+                return {**body, "receipt_sha256": canonical_request_hash(body)}
+            body["outcome_region_targets"] = sorted(targets)
+        absent = targets - reachable_anchors
         if absent:
             body.update(status="unresolved", next_observation={
                 "kind": "ground_target", "states": sorted(absent),
             })
         else:
-            question = FiniteOutcomeLaw.model_validate({**spec.outcome.model_dump(), "world": model["world"]})
+            question = FiniteOutcomeLaw.model_validate({
+                **spec.outcome.model_dump(), "targets": sorted(targets) if spec.outcome_region is not None else spec.outcome.targets,
+                "world": model["world"],
+            })
             body["outcome"] = prove_finite_outcome_law(question)
     return {**body, "receipt_sha256": canonical_request_hash(body)}

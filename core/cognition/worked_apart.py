@@ -960,6 +960,9 @@ def _grounded_finite_trace(given: Mapping[str, Any]) -> _EngineAnswer:
             detail += " The policy accounts for every independently observed and listed outcome of each variable action."
         if outcome := result.get("outcome"):
             verdict = "holds" if outcome["status"] == "proved" else "is refuted"
+            if "outcome_region_targets" in result:
+                states = len(result["outcome_region_targets"])
+                detail += f" The measured outcome region contains {states} reachable {'state' if states == 1 else 'states'}."
             detail += f" The requested {outcome['question']} claim {verdict} under the checked reachable model."
         return asked, "a checked transition model", detail, result
     gap = result.get("next_observation")
