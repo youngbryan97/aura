@@ -76,6 +76,16 @@ class ActionRecord:
 
 
 @dataclass(frozen=True)
+class Occasion:
+    """One time she carried a thing out, as her record holds it."""
+    #: When it was begun and when its last step acting on it was recorded, in seconds since the epoch; 0.0 where unknown.
+    began_at: float
+    ended_at: float
+    #: What she said it came to that time, where a step said.
+    said: str = ""
+
+
+@dataclass(frozen=True)
 class CarriedOut:
     """A thing she was asked to do and acted on."""
     #: The words it was asked in.
@@ -88,6 +98,8 @@ class CarriedOut:
     times: int = 1
     #: When it was last begun, in seconds since the epoch.
     last_at: float = 0.0
+    #: Each time it was carried out, newest first.
+    occasions: tuple[Occasion, ...] = ()
 
 
 def _recorded_result(result: Any) -> dict[str, Any] | None:
@@ -1046,12 +1058,16 @@ class IntentionLoop:
                      and (result.get("ok") is True or observed_input_dispatch(result) is True)]
             if not acted:
                 continue
-            if asked in seen:
-                seen[asked] = replace(seen[asked], times=seen[asked].times + 1)
-                continue
             said = next((str(result.get("said")) for _tool, result in acted if result.get("said")), "")
+            ended = max((float(action.get("executed_at") or 0.0) for action in actions if isinstance(action, dict)
+                         and _recorded_result(action.get("result")) in [result for _tool, result in acted]), default=0.0)
+            occasion = Occasion(float(intended_at or 0.0), ended, said)
+            if asked in seen:
+                seen[asked] = replace(seen[asked], times=seen[asked].times + 1,
+                                      occasions=(*seen[asked].occasions, occasion))
+                continue
             seen[asked] = CarriedOut(asked, tuple(dict.fromkeys(tool for tool, _result in acted if tool)), said,
-                                     last_at=float(intended_at or 0.0))
+                                     last_at=float(intended_at or 0.0), occasions=(occasion,))
         found = tuple(seen.values())
         with self._lock:
             self._carried_out = (written, found)

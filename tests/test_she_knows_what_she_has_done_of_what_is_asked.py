@@ -157,7 +157,9 @@ def test_a_question_put_to_her_about_an_act_of_hers_is_read_by_its_grammar(said:
 def test_an_act_named_by_a_noun_she_possesses_is_answered_where_her_record_names_it_too(
     her_records: IntentionLoop, said: str,
 ) -> None:
-    assert her_acts_in_time.report(said).startswith(f"“{ASKED}” I have carried this out twice")
+    told = her_acts_in_time.report(said)
+    assert told.startswith(f"“{ASKED}” The last time I carried this out, beginning on ")
+    assert ": Played a game: 98 move(s) of mine and 97 of theirs; it was drawn." in told
 
 
 @pytest.mark.parametrize("said", [
@@ -198,3 +200,89 @@ def test_her_model_is_given_no_reading_of_her_acts() -> None:
     from core.brain.what_she_is_given import OF_THIS_TURN
 
     assert not any(getattr(reading, "__module__", "") == her_acts_in_time.__name__ for reading in OF_THIS_TURN)
+
+
+# What each kind of question asks for is answered by what her record holds of that kind, and by nothing else.
+POEM = "Write a haiku about snow to haiku.txt."
+POEM_SAID = ("Wrote a haiku of 3 lines to haiku.txt. The lines, in order: 1. Snow on the cedar 2. a crow shakes it loose "
+             "3. the hush comes back. I saved the file.")
+BEGAN, ENDED = 1_797_000_000.0, 1_797_000_000.0 + 1_000.0
+
+
+@pytest.fixture
+def a_poem_on_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> IntentionLoop:
+    import json
+
+    loop = _record(tmp_path, (POEM, "file_operation", {"ok": True, "said": POEM_SAID}))
+    with loop._lock:
+        actions = json.loads(loop._conn.execute("SELECT actions_json FROM intentions").fetchone()[0])
+        for action in actions:
+            action["executed_at"] = ENDED
+        loop._conn.execute("UPDATE intentions SET intended_at = ?, actions_json = ?", (BEGAN, json.dumps(actions)))
+        loop._conn.commit()
+        loop._carried_out = None
+    monkeypatch.setattr(intention_loop, "_instance", loop)
+    monkeypatch.setattr(her_acts_in_time, "_skills_now", lambda: {"file_operation"})
+    monkeypatch.setattr(her_acts_in_time, "_apps_named", lambda acts: [])
+    monkeypatch.setattr(her_acts_in_time, "_programs_heard_from", lambda: [])
+    return loop
+
+
+@pytest.mark.parametrize(("said", "told"), [
+    ("What was the second line of your haiku?", f"“{POEM}” The last time: The lines, in order: 2. a crow shakes it loose"),
+    ("What was the last line of your haiku?", f"“{POEM}” The last time: The lines, in order: 3. the hush comes back"),
+    ("How many lines did your haiku have?", f"“{POEM}” The last time: Wrote a haiku of 3 lines to haiku.txt."),
+    ("How many times have you written a haiku about snow?", f"“{POEM}” I have carried this out once."),
+    ("How long did your haiku about snow take you?",
+     f"“{POEM}” The last time I carried this out, I began it on {her_acts_in_time._clock(BEGAN)}, and its last step was "
+     f"recorded on {her_acts_in_time._clock(ENDED)}, 16 min later."),
+])
+def test_what_a_question_asks_for_is_answered_from_what_her_record_holds_of_it(
+    a_poem_on_record: IntentionLoop, said: str, told: str,
+) -> None:
+    assert her_acts_in_time.report(said) == told
+
+
+def test_when_is_answered_by_when_she_began(a_poem_on_record: IntentionLoop) -> None:
+    told = her_acts_in_time.report("When did you write your haiku about snow?", now=BEGAN + 7_200.0)
+    assert told == f"“{POEM}” I last carried this out 2.0 h ago, beginning on {her_acts_in_time._clock(BEGAN)}."
+
+
+@pytest.mark.parametrize("said", ["Why did you write your haiku about snow?", "How good was your haiku?"])
+def test_what_her_record_does_not_hold_is_said_not_to_be_held(a_poem_on_record: IntentionLoop, said: str) -> None:
+    assert her_acts_in_time.report(said) == (
+        f"My record of “{POEM}” does not hold what this asks. Of the last time, beginning on "
+        f"{her_acts_in_time._clock(BEGAN)}, it holds: Wrote a haiku of 3 lines to haiku.txt.")
+
+
+@pytest.mark.parametrize("said", ["How did you feel about your haiku?", "Did you enjoy your haiku?",
+                                  "What do you think of your haiku?"])
+def test_a_question_about_something_else_of_hers_is_left_to_her_turn(a_poem_on_record: IntentionLoop, said: str) -> None:
+    assert her_acts_in_time.report(said) == ""
+
+
+@pytest.mark.parametrize(("said", "left"), [
+    ("Which opening did you play against them?", "What did you play against them?"),
+    ("How many times have you played them?", "have you played them?"),
+    ("When did you play them?", "When did you play them?"),
+])
+def test_what_a_question_asks_for_is_left_out_of_the_act_it_asks_of(said: str, left: str) -> None:
+    from core.language.what_a_question_asks import leaving_out_what_it_asks
+
+    assert leaving_out_what_it_asks(said) == left
+
+
+@pytest.mark.parametrize(("said", "kind", "measures"), [
+    ("How long did it take?", "degree", "duration.n.03"),
+    ("How many did you make?", "degree", "numerousness.n.01"),
+    ("How often do you write?", "degree", "frequency.n.01"),
+    ("When did you write it?", "when", None),
+    ("Why did you write it?", "why", None),
+    ("Did you write it?", "whether", None),
+])
+def test_what_a_question_asks_for_is_read_from_its_grammar(said: str, kind: str, measures: str | None) -> None:
+    from core.language.what_a_question_asks import what_a_question_asks
+
+    asked = what_a_question_asks(said)
+    assert asked is not None and asked.kind == kind
+    assert measures is None or measures in asked.measures
