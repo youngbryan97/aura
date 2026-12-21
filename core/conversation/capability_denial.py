@@ -393,6 +393,10 @@ def _its_first_sentence(text: str) -> str:
 
 def _done_before(clause: str, available: set[str]) -> Any:
     """The newest thing she carried out, by a skill that is here now, whose request names the act ``clause`` denies whole."""
+    from core.conversation.our_shared_past import owner_profile_available
+
+    if not owner_profile_available():
+        return None
     try:
         from core.agency.intention_loop import open_intention_loop
         from core.language.what_she_is_asked_to_do import act_named_in

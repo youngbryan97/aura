@@ -125,3 +125,25 @@ def test_a_denial_the_registry_ties_by_one_word_is_held_to_her_record(
     weak = capability_denial.denied_registered_capabilities(
         "I have to be straight with you: I can't actually play a game against Stockfish.", with_memory)
     assert [(denial.skills, denial.named_in_full) for denial in weak] == [(("memory_ops",), False)]
+
+
+@pytest.mark.parametrize("surface", ["paired_device", "guest", "owner"])
+def test_only_the_owner_can_read_local_action_history_during_claim_review(tmp_path, monkeypatch, engine, surface):
+    from core.agency import her_acts_in_time
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    record = _loop(tmp_path, (ASKED, "computer_use", DRAWN))
+    accessed = []
+    load = record.carried_out
+
+    def read():
+        accessed.append(True)
+        return load()
+
+    monkeypatch.setattr(record, "carried_out", read)
+    monkeypatch.setattr(intention_loop, "_instance", record)
+    with bind_shared_past_scope(SharedPastScope("conversation", "principal", surface)):
+        acts = her_acts_in_time.acts_on_record("Have you played Stockfish?", record=record)
+        denials = capability_denial.denied_registered_capabilities("I can't play a game against Stockfish.", engine)
+    assert bool(acts) == bool(denials) == (surface == "owner")
+    assert accessed == ([True, True] if surface == "owner" else [])

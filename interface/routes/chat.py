@@ -9428,11 +9428,14 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             # A turn read as asking for an act is the runtime's to carry out, and what it does is said as it is done.
             from core.runtime.what_this_turn_asks import not_theirs, this_turn
 
+            from core.conversation.our_shared_past import owner_profile_available
+
             acting = this_turn()
-            told = "" if acting is not None and acting.acts else await _her_acts_in_time.tell(
-                _semantic_user_message, under_way=_what_is_under_way_at_the_screen(), not_theirs=not_theirs())
-            if told:
-                return await _finalize_fastpath(told, status="verified_acts_on_record")
+            if owner_profile_available() and (acting is None or not acting.acts):
+                told = await _her_acts_in_time.tell(
+                    _semantic_user_message, under_way=_what_is_under_way_at_the_screen(), not_theirs=not_theirs())
+                if told:
+                    return await _finalize_fastpath(told, status="verified_acts_on_record")
 
         if not _qualified_state_serialization_owner and not taken_up:
             try:

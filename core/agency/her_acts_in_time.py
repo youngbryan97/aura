@@ -95,6 +95,10 @@ def acts_on_record(text: str, available: Collection[str] | None = None, *, recor
         words_of_the_act,
     )
 
+    from core.conversation.our_shared_past import owner_profile_available
+
+    if not owner_profile_available():
+        return ()
     if record is None:
         from core.agency.intention_loop import open_intention_loop
 
