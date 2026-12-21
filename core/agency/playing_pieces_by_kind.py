@@ -2596,7 +2596,7 @@ async def _kept_for_the_next_game(prepared: Any, game: _Game, family: Family, we
     if prepared.thought_through(_a_place(position, game.learned.start, family), among(legal), move, found, looked_at,
                                 share, family, weights, position.count, unsteady[-1] if unsteady else None):
         if prepared.put_down is not None:
-            await asyncio.to_thread(prepared.put_down)
+            await _in_her_games_thread(prepared.put_down)
         logger.info("what she found at turn %d is kept for the next game that comes back to it", game.made)
 
 
