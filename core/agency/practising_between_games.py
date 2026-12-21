@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from core.runtime.lockdep import checked_lock
+from core.runtime.wall_clock import monotonic_time
 
 if TYPE_CHECKING:
     from core.agency.lessons_in_processes_of_their_own import LessonsApart
@@ -1402,14 +1403,14 @@ async def a_turn_of_practice(name: str) -> Any:
     from core.agency.what_she_could_do import GOING_ON_S
     from core.agency.what_she_does_next import CameOf
 
-    began = time.monotonic()
+    began = monotonic_time()
     pays = _where_it_pays(name)
     changed_before, waiting_before = float(pays.since_a_game), sum(pays.waiting.values())
     rounds = 0
     # A turn taken while somebody's stretch here stands is theirs, and ends with it.
     asked = the_asked_stretch()
     lasts = min(GOING_ON_S, asked.until - time.time()) if asked is not None and asked.board == name else GOING_ON_S
-    while time.monotonic() - began < lasts:
+    while monotonic_time() - began < lasts:
         if why := _why_not_now():
             _waits(why)
             break
@@ -1419,12 +1420,12 @@ async def a_turn_of_practice(name: str) -> Any:
         did = await _practise((name, written))
         if isinstance(did, _Played):
             played = did.came
-            return CameOf(got=1.0 if played else 0.0, advanced=played is None, seconds=time.monotonic() - began,
+            return CameOf(got=1.0 if played else 0.0, advanced=played is None, seconds=monotonic_time() - began,
                           what="a game against the other player, counted" if played else "a game not counted")
         if did is None:
             break
         rounds += 1
     changed = max(0.0, float(pays.since_a_game) - changed_before)
     gathered = sum(pays.waiting.values()) > waiting_before
-    return CameOf(got=min(1.0, changed), advanced=gathered, seconds=time.monotonic() - began,
+    return CameOf(got=min(1.0, changed), advanced=gathered, seconds=monotonic_time() - began,
                   what=f"{rounds} rounds of practice, which changed {changed:.2f} of her turns in a game")

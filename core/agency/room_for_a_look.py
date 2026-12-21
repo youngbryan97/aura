@@ -8,16 +8,20 @@ positions looked at: 56.0 s where the places were written over a hundred times, 
 once or twice.
 
 The room is read off what her last looks did: how many positions a thread goes through in a second and keeps, and how
-long this look is. It is given as far as the machine has memory to spare by the rule her optional work keeps to
+long this look is. How many is kept with what she has learned (``kept``), so her first look of a day knows it too. LIVE
+21 December 2026 it was forgotten with each restart: her opening look of a game, 73 s over 700 million positions, had
+64 MB, and every look after it 4 to 8 GB. It is given as far as the machine has memory to spare by the rule her optional work keeps to
 (core/runtime/optional_compute.py), never more than it leaves, and let go when the game is left."""
 from __future__ import annotations
 
+import json
 import logging
+import math
 from typing import Any
 
 logger = logging.getLogger("Aura.RoomForALook")
 
-__all__ = ["let_go", "megabytes_for", "noted"]
+__all__ = ["kept", "let_go", "megabytes_for", "noted"]
 
 MEGABYTE = 1024 * 1024
 #: Bytes a place in the table takes: a word of key and one of what is known.
@@ -25,8 +29,39 @@ PLACE = 16
 #: What her search is given where nothing is known of her pace, or the machine has nothing to spare.
 LEAST = 64
 
-#: Positions kept in a second by one thread, as her last timed look went.
-_KEPT_A_SECOND = 0.0
+#: Positions kept in a second by one thread, as her last timed look went; None until it is read back.
+_KEPT_A_SECOND: float | None = None
+#: Where it is kept across restarts.
+_KEPT_FOR, _KEPT_AS = "her own searches", "positions-kept-a-second"
+
+
+def _kept_a_second() -> float:
+    """Her pace: as her last look went, else as it was kept; 0.0 where she has never looked."""
+    global _KEPT_A_SECOND
+    if _KEPT_A_SECOND is None:
+        _KEPT_A_SECOND = 0.0
+        try:
+            from core.runtime.what_she_learned import recall_beside
+
+            pace = float(json.loads(recall_beside(_KEPT_FOR, _KEPT_AS) or b"0"))
+            _KEPT_A_SECOND = pace if math.isfinite(pace) and pace > 0 else 0.0
+        # not a failure: a pace that cannot be read back is measured again by her next look.
+        except (OSError, TypeError, ValueError, KeyError) as why:
+            logger.info("how fast she looks was not read back (%s)", why)
+    return _KEPT_A_SECOND
+
+
+def kept() -> None:
+    """Her pace, kept with what she has learned. Called where a game of hers is kept, off the event loop."""
+    if not _KEPT_A_SECOND:
+        return
+    try:
+        from core.runtime.what_she_learned import remember_beside
+
+        remember_beside(_KEPT_FOR, _KEPT_AS, json.dumps(round(_KEPT_A_SECOND, 1)).encode())
+    # not a failure: a pace not kept is measured again by her next look.
+    except OSError as why:
+        logger.info("how fast she looks was not kept (%s)", why)
 
 
 def noted(nodes: int, past_the_horizon: int, ms: int, threads: int) -> None:
@@ -67,7 +102,7 @@ def megabytes_for(seconds: float, threads: int, *, observer: Any = None) -> int:
     from core.runtime.resource_observation import get_resource_observer
 
     has = held()
-    wanted, room = max(_KEPT_A_SECOND * max(0.0, seconds) * max(1, threads) * PLACE / MEGABYTE, has), LEAST
+    wanted, room = max(_kept_a_second() * max(0.0, seconds) * max(1, threads) * PLACE / MEGABYTE, has), LEAST
     while room < wanted:
         room *= 2
     observer = observer or get_resource_observer()

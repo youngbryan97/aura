@@ -1177,7 +1177,10 @@ async def pursue_on_screen(
             as it happens first, and this look is of the screen that play ends on.
             """
             from .screen_pursuit_as_it_happens import looked_at_as_it_happens
-            from .screen_pursuit_board_of_pieces import played_a_board_of_pieces
+            from .screen_pursuit_board_of_pieces import (
+                played_a_board_of_pieces,
+                the_board_a_press_brought,
+            )
 
             # A game this run handed to its own player, once it has come to an end of any kind, is what every later look
             # of the run sees. LIVE 8 December 2026 a practice game kept at the end of her time, 15 moves in, was taken
@@ -1243,12 +1246,11 @@ async def pursue_on_screen(
                         target_app=target_app,
                     ),
                 ))
-                # What the press changed may be a board now ready to play: it is looked for at once, not after the wait a
-                # board that would not take a move was left for. LIVE 20 November 2026 she pressed "Start game", and in the
-                # eight seconds the setup's board was left for she pressed the up arrow at the game twice.
-                pending.pop("board_left_until", None)
-                pending.pop("board_looked_for_at", None)
-                pending.pop("board_refused_with_words", None)
+                played = await the_board_a_press_brought(target_app or anchor.get("app", ""), ends_at, pending, fresh,
+                                                         finishes_at=finishes_at)
+                if played is not None:
+                    drawn["board_of_pieces"] = dict(played)
+                    return {**fresh, "board_of_pieces": played}
                 return {**fresh, "surface": "a way on taken"}
             if pending.get("surface_is_controls"):
                 return {**seen, "surface": "controls", "nothing_to_press": bool(pending.get("way_on_found_nothing"))}

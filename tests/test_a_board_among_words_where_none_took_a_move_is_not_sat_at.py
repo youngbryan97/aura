@@ -108,3 +108,31 @@ def test_a_game_in_play_is_not_taken_for_a_form(monkeypatch) -> None:
     board._noted_what_the_board_did(APP, GAME, took=True)
     assert board._no_game_is_on_yet(APP, (*GAME[:6], "7.", "Bb5", "O-O", "Kh8"), []) == ""
     assert board._no_game_is_on_yet(APP, SMALLER, []) == "Analyze"
+
+
+def test_the_look_taken_after_a_press_is_the_one_its_board_is_played_from(monkeypatch) -> None:
+    came: list[tuple] = []
+
+    async def played(target_app, ends_at, keep, seen=None, *, finishes_at=0.0, **_):
+        came.append((target_app, seen, finishes_at, dict(keep)))
+        return {"ended": "drawn", "moves": 3}
+
+    monkeypatch.setattr(board, "played_a_board_of_pieces", played)
+    keep = {"board_left_until": time.monotonic() + 8.0, "board_looked_for_at": time.monotonic(),
+            "board_refused_with_words": SETUP, "ways_on_taken": ["Start game"]}
+    fresh = _a_look(GAME)
+    got = asyncio.run(board.the_board_a_press_brought(APP, 50.0, dict(keep), fresh, finishes_at=60.0))
+    assert got == {"ended": "drawn", "moves": 3}
+    assert came == [(APP, fresh, 60.0, {"ways_on_taken": ["Start game"]})]
+    # What is laid over the board is dealt with first.
+    assert asyncio.run(board.the_board_a_press_brought(APP, 50.0, dict(keep), {**fresh, "laid_over": True})) is None
+    assert len(came) == 1
+
+
+def test_a_task_plays_the_board_its_press_brought_before_it_looks_again() -> None:
+    from screen_pursuit_support import pursuit_source
+
+    source = pursuit_source()
+    press, looked, played = (source.index(one) for one in (
+        "if await took_a_way_on(target_app or", "fresh = await looked_at_as_it_happens(", "await the_board_a_press_brought("))
+    assert press < looked < played < source.index('"surface": "a way on taken"')

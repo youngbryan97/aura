@@ -182,7 +182,17 @@ def test_evidence_anchor_batch_cardinality_failure_never_misbinds_vectors(monkey
     assert vectors == [[5.0, 1.0], [6.0, 1.0]]
 
 
-def test_server_prewarm_waits_for_cortex_readiness(monkeypatch) -> None:
+@pytest.fixture
+def reader_readied(monkeypatch) -> list[str]:
+    """The model her record is read by, stood in for: each time it was asked to be ready."""
+    import core.epistemics.what_her_record_refutes as reading
+
+    asked: list[str] = []
+    monkeypatch.setattr(reading, "prewarm_reader", lambda: asked.append("record_reader") or True)
+    return asked
+
+
+def test_server_prewarm_waits_for_cortex_readiness(monkeypatch, reader_readied) -> None:
     from threading import Event
 
     import core.cognition.evidence_relevance as evidence_relevance_module
@@ -278,13 +288,14 @@ def test_server_prewarm_waits_for_cortex_readiness(monkeypatch) -> None:
         "evidence_routing",
         "grammar",
     }
+    assert reader_readied == ["record_reader"]
     assert gate.ready_events == [
         (False, "chat_dependencies_warming"),
         (True, ""),
     ]
 
 
-def test_server_prewarm_binds_gate_that_registers_after_lifespan(monkeypatch) -> None:
+def test_server_prewarm_binds_gate_that_registers_after_lifespan(monkeypatch, reader_readied) -> None:
     import core.cognition.evidence_relevance as evidence_relevance_module
     import core.consciousness.unified_self as unified_self_module
     import core.memory.embedding_runtime as embedding_runtime
@@ -359,7 +370,7 @@ def test_server_prewarm_binds_gate_that_registers_after_lifespan(monkeypatch) ->
     ]
 
 
-def test_server_prewarm_retries_a_completed_dependency_transaction(monkeypatch) -> None:
+def test_server_prewarm_retries_a_completed_dependency_transaction(monkeypatch, reader_readied) -> None:
     import core.cognition.evidence_relevance as evidence_relevance_module
     import core.consciousness.unified_self as unified_self_module
     import core.memory.embedding_runtime as embedding_runtime

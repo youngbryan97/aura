@@ -224,14 +224,14 @@ def test_names_her_drawings_give_stand_over_her_eyes_and_never_over_the_window()
     learned = HowThePiecesMove(rows=2, columns=3, start={})
     cells = {(0, 0): (0, "a"), (1, 0): (1, "a"), (0, 1): (0, "b"), (1, 1): (1, "b"), (0, 2): (0, "c"),
              (1, 2): (1, "c")}
-    learned.names, learned.named_by = {"a": "queen", "b": "rook", "c": "bishop"}, {"a": "seen", "b": "shown",
-                                                                                     "c": "seen"}
+    learned.names, learned.named_by = {"a": "queen", "b": "rook", "c": "bishop"}, {"a": "told apart", "b": "shown",
+                                                                                     "c": "told apart"}
 
     learned.names_observed_at(cells, {(0, 0): "king", (1, 0): "king", (0, 1): "pawn", (1, 1): "pawn"},
-                              preserve_existing=True, by="drawn like", outranks=("seen",))
+                              preserve_existing=True, by="drawn like", outranks=("told apart",))
 
     assert learned.names == {"a": "king", "b": "rook", "c": "bishop"}
-    assert learned.named_by == {"a": "drawn like", "b": "shown", "c": "seen"}
+    assert learned.named_by == {"a": "drawn like", "b": "shown", "c": "told apart"}
 
 
 def test_the_game_begins_with_names_from_her_drawings_and_her_eyes_read_only_the_rest(monkeypatch) -> None:

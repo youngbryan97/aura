@@ -39,7 +39,7 @@ from core.runtime.errors import record_degradation
 from core.runtime.proof_policy import proof_run_active
 from core.runtime.state_ownership import state_root
 from core.runtime.subprocess_gateway import get_subprocess_gateway
-from core.runtime.wall_clock import wall_time
+from core.runtime.wall_clock import monotonic_time, wall_time
 from core.security.execution_authority import (
     KIND_SHELL,
     authorize_execution,
@@ -968,9 +968,9 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
         receipt.action = "close_app"
         receipt.target = app_name
         if running:
-            until = time.monotonic() + _AN_APP_TAKES_TO_CLOSE_S
+            until = monotonic_time() + _AN_APP_TAKES_TO_CLOSE_S
             left = running
-            while left and time.monotonic() < until:
+            while left and monotonic_time() < until:
                 await asyncio.sleep(0.1)
                 now = await asyncio.to_thread(processes_of_installed_app, app)
                 left = tuple(pid for pid in running if now is None or pid in now)

@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("Aura.ScreenPursuit.BoardOfPieces")
 
-__all__ = ["played_a_board_of_pieces"]
+__all__ = ["played_a_board_of_pieces", "the_board_a_press_brought"]
 
 #: How often the window is looked at for a board of pieces, in seconds.
 LOOKED_FOR_EVERY_S = 4.0
@@ -374,6 +374,22 @@ async def _her_start_against_her_record(target_app: str, keep: dict[str, Any], k
     if retained is None and learned is not None and _kept_as_how_it_begins(seat.start, learned):
         learned.start = dict(seat.start)
     return seat
+
+
+async def the_board_a_press_brought(target_app: str, ends_at: float, keep: dict[str, Any], fresh: dict[str, Any], *,
+                                    finishes_at: float = 0.0) -> dict[str, Any] | None:
+    """The board a press of hers may have brought, played from the look just taken of what it changed; None where
+    there is none to play, or something is laid over it.
+
+    It is looked for at once, not after the wait a board that would not take a move was left for. LIVE 20 November 2026
+    she pressed "Start game", and in the eight seconds the setup's board was left for she pressed the up arrow at the
+    game twice. LIVE 21 December 2026 the look taken after that press was set aside, and the window was read again from
+    the beginning before she sat down: ten seconds went by with the game on the screen."""
+    for left in ("board_left_until", "board_looked_for_at", "board_refused_with_words"):
+        keep.pop(left, None)
+    if fresh.get("laid_over"):
+        return None
+    return await played_a_board_of_pieces(target_app, ends_at, keep, fresh, finishes_at=finishes_at)
 
 
 async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[str, Any],
@@ -1461,6 +1477,7 @@ def _keep_what_she_learned(target_app: str, looks: Any, learned: Any, rehearsal:
     worth, her looks and her start are kept under the same names."""
     from dataclasses import asdict
 
+    from core.agency import room_for_a_look
     from core.agency.what_a_kind_is_worth import RESULTS
     from core.cognition.when_more_thought_changes_the_answer import settled
     from core.runtime.what_she_learned import (
@@ -1479,6 +1496,7 @@ def _keep_what_she_learned(target_app: str, looks: Any, learned: Any, rehearsal:
     # How often another depth changed her answer in the searches of this game: the curve she spends a soft time by is
     # fitted again on them, and kept.
     settled()
+    room_for_a_look.kept()
     compared = _against_how_they_last_held(target_app, learned) if learned is not None else None
     if compared is not None:
         chance = compared.chance_alike()

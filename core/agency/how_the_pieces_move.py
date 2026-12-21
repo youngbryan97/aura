@@ -106,9 +106,11 @@ def _square_along(side: int, start: Square, direction: Direction, times: int) ->
     return start[0] + direction[0] * ahead * times, start[1] + direction[1] * ahead * times
 
 
-#: How a kind's name was come by: the window said it, her eyes agreed on it, or it is drawn like a named symbol
-#: (core/perception/kinds_named_by_drawn_symbols.py).
-_NAMED_BY = ("shown", "seen", "drawn like")
+#: How a kind's name was come by: the window said it, her eyes agreed on it among all the kinds, or it is drawn like a
+#: named symbol (core/perception/kinds_named_by_drawn_symbols.py).
+#: "seen" was her eyes' agreement before 21 December 2026, kept though another kind had gone unread; a name kept so is
+#: read again.
+_NAMED_BY = ("shown", "told apart", "drawn like")
 #: The counts of a way kept by distance.
 _COUNTED =("went_at", "took_at", "refused_going_at", "refused_taking_at", "looks_at", "before_looks_at", "jumped_at")
 
@@ -270,8 +272,9 @@ class HowThePiecesMove:
     passes: set[str] = field(default_factory=set)
     takes_passing: set[str] = field(default_factory=set)
     names: dict[str, str] = field(default_factory=dict)
-    #: How each name was come by: "shown" where the window said what the pieces are, "seen" where her eyes agreed on
-    #: it. A name kept before she said how is read again by her eyes, and let go where they do not bear it out.
+    #: How each name was come by (``_NAMED_BY``): "shown" where the window said what the pieces are, "told apart" where
+    #: her eyes agreed on it and read every other kind too. A name kept before she said how is read again by her eyes,
+    #: and let go where they do not bear it out.
     named_by: dict[str, str] = field(default_factory=dict)
     #: Moves the game would not take that the rules she held allowed, and how many of them left each kind of hers where
     #: the other side could take it.
@@ -1682,6 +1685,15 @@ class HowThePiecesMove:
         they agree on another, and let go where they do not agree. LIVE 7 December 2026 her eyes, shown the whole
         window, read two bishops of En Croissant's as "knight", each beside a knight, and the name was kept; shown a
         crop three squares across as well, they read "bishop" for both."""
+        if by == "told apart":
+            # A kind is told from the others only where they were read too. LIVE 21 December 2026 her eyes read her
+            # queen as "king", their time ran out before they came to her king, and with nothing to say otherwise the
+            # name was kept: she would have told of her king taking on the far side of the board.
+            unread = {kind for _side, kind in cells.values()} - {kind for kind in self.names if self.named_by.get(kind)}
+            unread -= {cells[square][1] for square, read in labels.items() if square in cells
+                       and any(str(one or "").strip() for one in ((read,) if isinstance(read, str) else read))}
+            if unread:
+                return
         said: dict[str, list[str]] = {}
         pieces: dict[str, int] = {}
         for square, read in labels.items():

@@ -30,6 +30,7 @@ from core.conversation.our_shared_past import (
 )
 from core.runtime import work_somebody_asked_for
 from core.runtime.errors import record_degradation
+from core.runtime.wall_clock import monotonic_time
 from core.understanding.workbench import AT_THE_SCREEN, Work, get_workbench, working_on
 from core.utils.task_tracker import get_task_tracker
 
@@ -314,9 +315,9 @@ async def _said(
         else:
             return False
 
-    began = time.monotonic()
+    began = monotonic_time()
     while foreground_activity_reason(include_quiet=False):  # noqa: ASYNC110 - the guard exposes a reading
-        if time.monotonic() - began >= WAITS_FOR_THE_FLOOR_S:
+        if monotonic_time() - began >= WAITS_FOR_THE_FLOOR_S:
             return True
         await asyncio.sleep(0.5)
     active = current_desk_conversation()

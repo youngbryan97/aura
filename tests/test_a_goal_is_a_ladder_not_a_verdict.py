@@ -127,7 +127,7 @@ def test_the_run_carries_it_and_the_approach_is_reconsidered_on_it():
     at = source.index("going.why_reassess(len(moves))")
     nearby = source[at - 200 : at + 800]
     assert "still_holds" in source[: at]
-    assert "it has not moved me on" in nearby
+    assert "plan_end = stalled" in nearby
     assert "going.it_was_reassessed()" in nearby
 
 
@@ -138,7 +138,6 @@ def test_a_line_is_graded_by_whether_it_moved_her_up_a_rung():
     one rung to the next, so that is what it is credited and debited on.
     """
     from screen_pursuit_support import pursuit_source
-
     from source_contract import in_order
 
     source = pursuit_source()
@@ -146,7 +145,7 @@ def test_a_line_is_graded_by_whether_it_moved_her_up_a_rung():
     in_order(
         source,
         "going.why_reassess(len(moves))",
-        'lines.learned(A_LINE_HERE, plan["held"].approach, False)',
+        "lines.learned(A_LINE_HERE, former.approach, False)",
     )
 
 

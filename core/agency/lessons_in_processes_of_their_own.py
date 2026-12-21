@@ -38,6 +38,7 @@ from core.agency.learning_from_a_better_one_at_a_board import GAMES_A_ROUND, a_l
 from core.agency.pieces_by_their_kind import FIRST, Family, Kind, Square, Step
 from core.agency.searching_by_kind import Weights
 from core.agency.what_a_better_one_told_her import ALesson
+from core.runtime.wall_clock import monotonic_time
 
 logger = logging.getLogger("Aura.LessonsInProcessesOfTheirOwn")
 
@@ -129,10 +130,10 @@ def apart_until_done(module: str, asked: bytes, *, processes: int, seconds: floa
 
     begun = [one for one in (_begun(module, asked, n) for n in range(max(1, int(processes)))) if one is not None]
     try:
-        until, away = time.monotonic() + seconds + TO_FINISH_S, False
+        until, away = monotonic_time() + seconds + TO_FINISH_S, False
         while any(child.poll() is None for child, _result in begun):
             away = called_away is not None and called_away()
-            if away or time.monotonic() >= until:
+            if away or monotonic_time() >= until:
                 break
             time.sleep(LOOKED_AT_EVERY_S)
         late = not away and any(child.poll() is None for child, _result in begun)

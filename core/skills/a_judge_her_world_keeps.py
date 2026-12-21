@@ -41,13 +41,14 @@ import plistlib
 import queue
 import select
 import subprocess
-import time
 from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+from core.runtime.wall_clock import monotonic_time
 
 logger = logging.getLogger("Aura.AJudgeHerWorldKeeps")
 
@@ -364,7 +365,7 @@ class _ItsWords:
     def until(self, first_word: str, within: float) -> list[str] | None:
         """Lines until one beginning with ``first_word``, that one last; None where it does not come in time, and the
         lines read meanwhile are there for the next ask."""
-        deadline, word, said = time.monotonic() + within, first_word.encode(), []
+        deadline, word, said = monotonic_time() + within, first_word.encode(), []
         while True:
             for at, line in enumerate(self._lines):
                 if line.split(b" ", 1)[0] == word:
@@ -373,7 +374,7 @@ class _ItsWords:
                     return [one.decode(errors="replace") for one in said]
             said += self._lines
             self._lines = []
-            left = deadline - time.monotonic()
+            left = deadline - monotonic_time()
             if left <= 0 or not self._there.poll(1000 * left):
                 self._lines = said
                 return None

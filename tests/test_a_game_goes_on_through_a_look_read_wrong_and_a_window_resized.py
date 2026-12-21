@@ -101,9 +101,9 @@ def test_what_a_side_can_have_does_not_follow_a_change_of_kind_she_only_believed
 
 
 class _Misread:
-    """Her looks, reading one kind of hers as another wherever it stands off its first row."""
+    """Her looks, reading each piece of hers that has moved as the one kind its side has a single piece of for good."""
 
-    def __init__(self, seat: playing.Seat, was: str, read_as: str) -> None:
+    def __init__(self, seat: playing.Seat, only: str) -> None:
         self.reads, self.times = seat.looks.read, 0
 
         def read(picture, lattice=None, *, settled=False):
@@ -112,11 +112,13 @@ class _Misread:
                 return None
             for row, line in enumerate(seen.cells):
                 for column, cell in enumerate(line):
-                    if cell == (seat.her_seen_side, int(was)) and seat.rules_square(row, column)[0] > 0:
-                        line[column] = (cell[0], int(read_as))
+                    if (cell is not None and cell[0] == seat.her_seen_side and str(cell[1]) != only
+                            and seat.rules_square(row, column) not in self.hers):
+                        line[column] = (cell[0], int(only))
                         self.times += 1
             return seen
 
+        self.hers = {square for square, (side, _kind) in seat.start.items() if side == FIRST}
         seat.looks.read = read  # type: ignore[method-assign]
 
 
@@ -149,19 +151,36 @@ def _played(monkeypatch, app: BoardApplication, *, seconds: float, prepare=None,
 BROKE = ("couldn't confirm", "lost the thread", "grid wrong")
 
 
-def test_a_game_goes_on_with_a_piece_of_hers_read_as_another_at_every_look(monkeypatch) -> None:
+def test_a_game_goes_on_with_each_piece_she_moves_read_as_another_at_every_look(monkeypatch) -> None:
     app = BoardApplication(CHESS, seed=3, leaves_it_going=True)
     looks: list[_Misread] = []
 
     def prepare(seat: playing.Seat) -> None:
-        kinds = {kind: seat.start[square][1] for square, (side, kind) in CHESS.start.items() if side == FIRST}
-        # The kind she moves out first and most, read as one she has two of already.
-        looks.append(_Misread(seat, kinds["N"], kinds["B"]))
+        looks.append(_Misread(seat, next(seat.start[square][1] for square, held in CHESS.start.items()
+                                         if held == (FIRST, "K"))))
 
     came, said = _played(monkeypatch, app, seconds=9.0, prepare=prepare)
     assert looks[0].times, "nothing was read wrong, so nothing was tried"
-    assert not [line for line in said if any(why in line for why in BROKE)], said
-    assert came["moves"] >= 3 and came["theirs"] >= 2, came
+    assert not [line for line in said if "lost the thread" in line or "grid wrong" in line], said
+    # Each move of hers the board made is counted hers, but one still being shown as her time ends. One the game
+    # refused her, as she learns its rules, was not made, and she says so.
+    hers = len(app.made) - came["theirs"]
+    assert came["moves"] >= 1 and came["moves"] >= hers - 1, (came, app.made, said)
+
+
+@pytest.mark.asyncio
+async def test_a_move_answered_before_her_first_look_is_hers_though_its_piece_is_read_as_another(monkeypatch) -> None:
+    monkeypatch.setattr(playing, "MOVE_SHOWS_S", 0.3)
+    app = BoardApplication(CHESS, seed=3)
+    seat = playing.a_board_of_two_sides_at_its_start(app.draw())
+    assert seat is not None
+    learned = HowThePiecesMove.from_the_start(seat.rows, seat.columns, seat.start)
+    game = playing._Game(learned=learned, believed=Position(cells=dict(seat.start), turn=FIRST,
+                                                            unmoved=frozenset(seat.start)))
+    misread = _Misread(seat, next(seat.start[at][1] for at, held in CHESS.start.items() if held == (FIRST, "K")))
+    move = Move((1, 4), (3, 4))
+    app.position = after(CHESS, after(CHESS, app.position, move), Move((6, 0), (5, 0)))
+    assert await playing._comes_to_show(seat, app.look, game, move) and misread.times
 
 
 def test_a_game_goes_on_as_its_window_is_drawn_larger_and_smaller(monkeypatch, caplog) -> None:

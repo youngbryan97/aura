@@ -52,7 +52,8 @@ from core.utils.lengths_on_metal import padding_for
 
 logger = logging.getLogger("Aura.WhatHerRecordRefutes")
 
-__all__ = ["READER", "RecordLine", "Refuted", "entailment_logit_margins", "held", "how_likely_each_follows", "lines_of_the_turn", "sentences_her_record_refutes",
+__all__ = ["READER", "RecordLine", "Refuted", "entailment_logit_margins", "held", "how_likely_each_follows", "lines_of_the_turn", "prewarm_reader",
+           "sentences_her_record_refutes",
            "sentences_these_calls_refute", "what_her_record_refutes"]
 
 #: The inference model, by its Hugging Face name.
@@ -336,6 +337,15 @@ def how_likely_each_follows(premise: str, hypotheses: list[str]) -> list[float] 
     with _LOCK:
         follows = _LOADED.get("follows")
     return follows(str(premise), [str(one) for one in hypotheses]) if follows is not None else None
+
+
+def prewarm_reader() -> bool:
+    """The reader loaded and one pair read, so that nobody waits for either; whether it could be. Not on the event loop.
+
+    LIVE 21 December 2026, minutes after she started, her first look at an application was read at 10:02:01 and her
+    first press came at 10:02:09. She reads what each control says it does by this model, and it was loaded then:
+    MEASURED on its own, 3.6 s the first time and 0.23 s after."""
+    return how_far_each_follows("The reader is ready.", ["The reader is ready."]) is not None
 
 
 def entailment_logit_margins(premise: str, hypotheses: list[str]) -> list[float] | None:

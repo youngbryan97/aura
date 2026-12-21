@@ -26,6 +26,8 @@ import time
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from core.runtime.wall_clock import monotonic_time
+
 logger = logging.getLogger("Aura.ScreenPursuit.ASetting")
 
 __all__ = ["FOR_HER_PRACTICE", "her_practice_begins_from_the_opening", "numbers_beside_labels",
@@ -130,9 +132,9 @@ def _typing_is_in(target_app: str, window_number: Any, bounds: list[int], field:
             return True
         if AXUIElementSetAttributeValue(element, "AXFocused", True) != 0:
             return False
-        until = time.monotonic() + SHOWS_IN_S
+        until = monotonic_time() + SHOWS_IN_S
         while not attribute(element, "AXFocused"):
-            if time.monotonic() >= until:
+            if monotonic_time() >= until:
                 return False
             time.sleep(0.02)
         logger.info("the press left the typing elsewhere, and the field in %r took it when asked", target_app)
@@ -174,9 +176,9 @@ def _all_of_it_is_chosen(target_app: str, window_number: Any, bounds: list[int],
         if str(chosen) == held:
             return True
         AXUIElementSetAttributeValue(element, "AXSelectedTextRange", AXValueCreate(kAXValueCFRangeType, (0, len(held))))
-        until = time.monotonic() + SHOWS_IN_S
+        until = monotonic_time() + SHOWS_IN_S
         while str(attribute(element, "AXSelectedText") or "") != held:
-            if time.monotonic() >= until:
+            if monotonic_time() >= until:
                 return False
             time.sleep(0.02)
         return True

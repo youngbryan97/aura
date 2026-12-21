@@ -89,23 +89,24 @@ async def names_for_her_kinds(target_app: str, seat: Any, picture: Any, known: s
 
 
 async def object_names_from_appearance(seat: Any, picture: Any, known: set[str]) -> dict:
-    """Her eyes' readings of two pieces of each kind not in ``known``, each piece shown in the whole window and in a crop
-    NAMING_CROP_SQUARES across round it: {square: (whole, crop)}, "" for a way her eyes did not read. They are given as
-    long as that many looks take her."""
-    from core.perception.her_eyes import how_long_a_look_takes
+    """Her eyes' readings of two pieces of each kind not in ``known``, or of the one there is, each piece shown in the
+    whole window and in a crop NAMING_CROP_SQUARES across round it: {square: (whole, crop)}, "" for a way her eyes did
+    not read. A name is hers to keep only where every kind was read (HowThePiecesMove.names_observed_at), and nothing
+    waits for them, so each look has a look's own limit: given the middle length of her last looks for each, as they
+    were until 21 December 2026, half the time they ended with the last kind unread."""
     from core.perception.what_things_look_like import LOOK_TIMEOUT_S, sighting_at
 
     samples: dict[str, list[tuple[int, int]]] = {}
     for square, (_, kind) in seat.start.items():
         if kind not in known:
             samples.setdefault(kind, []).append(square)
-    asked = [square for squares in samples.values() if len(squares) >= 2 for square in (squares[0], squares[-1])]
+    asked = [square for squares in samples.values() for square in dict.fromkeys((squares[0], squares[-1]))]
     named: dict[tuple[int, int], tuple[str, ...]] = {}
     lattice = seat.lattice
     height, width = picture.shape[:2]
     ways = 2
     try:
-        async with asyncio.timeout(ways * len(asked) * (how_long_a_look_takes() or LOOK_TIMEOUT_S)):
+        async with asyncio.timeout(ways * len(asked) * LOOK_TIMEOUT_S):
             for square in asked:
                 row, column = seat.seen_square(square)
                 x, y = lattice.centre(row, column)

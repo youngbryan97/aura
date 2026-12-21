@@ -388,10 +388,10 @@ def _names_read_since(seat: Any, learned: HowThePiecesMove) -> None:
     """Names read of her kinds since she last looked, taken into her record: first as their drawings are read, which
     stand over what her eyes said, then as her eyes read what is still unnamed."""
     if drawn := getattr(seat, "drawn_opening_labels", {}):
-        learned.names_observed_at(seat.start, drawn, preserve_existing=True, by="drawn like", outranks=("seen",))
+        learned.names_observed_at(seat.start, drawn, preserve_existing=True, by="drawn like", outranks=("told apart",))
         seat.drawn_opening_labels = {}
     if seen := getattr(seat, "visual_opening_labels", {}):
-        learned.names_observed_at(seat.start, seen, preserve_existing=True, by="seen")
+        learned.names_observed_at(seat.start, seen, preserve_existing=True, by="told apart")
         seat.visual_opening_labels = {}
 
 
@@ -3527,11 +3527,17 @@ async def _comes_to_show(seat: Seat, look: Look, game: _Game, move: Move) -> boo
         if seen is not None:
             shown = _read_against(seat.as_rules(seen), expected.cells, _only_the_others(game.learned),
                                   _held_by_each(game.learned), may_become, game.most_each_can_have())
-            if _agrees(_without_marks_where_nothing_stood(shown, expected.cells), expected.cells):
+            shown = _without_marks_where_nothing_stood(shown, expected.cells)
+            if _agrees(shown, expected.cells):
                 return True
             # Or her move and the answer to it, already made: what the board shows came of her move first. LIVE 5
             # December 2026, game 6, a look took most of the time her move is given to show, the reply was on the
-            # board by then, and three moves in a row were made and answered and never counted as hers.
+            # board by then, and three moves in a row were made and answered and never counted as hers. Read against
+            # the board her move leaves, her piece is known where it landed, however its look is read there; read
+            # against the board before it, below, nothing says what stands there.
+            answer = moves_seen(expected, shown, expected.turn, family)
+            if answer is not None and len(answer) == 1:
+                return True
             shown = _read_against(seat.as_rules(seen), game.believed.cells, _only_the_others(game.learned),
                                   _held_by_each(game.learned), move.end, game.most_each_can_have())
             shown = _without_marks_where_nothing_stood(shown, expected.cells | game.believed.cells)

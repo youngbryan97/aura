@@ -26,7 +26,6 @@ from __future__ import annotations
 import json as json_module
 import logging
 import os
-import time
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urljoin, urlparse
@@ -34,6 +33,7 @@ from urllib.request import HTTPRedirectHandler
 
 from core.runtime.errors import record_degradation
 from core.runtime.network_gateway import get_network_gateway
+from core.runtime.wall_clock import monotonic_time
 
 logger = logging.getLogger("Aura.Reach")
 
@@ -138,7 +138,7 @@ class ReachGateway:
         if method in _MUTATE_METHODS and not reason.strip():
             return ReachResult(ok=False, method=method, host=self._host(url), url=url, blocked=True,
                                reason="mutating reach requires a stated reason")
-        deadline = time.monotonic() + self.policy.timeout_s
+        deadline = monotonic_time() + self.policy.timeout_s
         visited: set[str] = set()
         status = 0
         try:
@@ -151,7 +151,7 @@ class ReachGateway:
                 if url in visited or len(visited) > HTTPRedirectHandler.max_redirections:
                     return ReachResult(ok=False, method=method, host=host, url=url, status=status,
                                        reason="redirect limit reached")
-                if (remaining := deadline - time.monotonic()) <= 0:
+                if (remaining := deadline - monotonic_time()) <= 0:
                     return ReachResult(ok=False, method=method, host=host, url=url, reason="reach time budget exhausted")
                 visited.add(url)
                 if self._http is not None:

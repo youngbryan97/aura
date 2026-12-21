@@ -214,3 +214,23 @@ def test_a_look_says_what_it_had_and_what_it_took(monkeypatch) -> None:
     took = found.accounting["took"]
     assert took["threads"] == 2 and took["room_mb"] == 64 and took["ms"] >= 250
     assert took["own_s"] > 0.0 and took["system_s"] >= 0.0 and took["pages_waited_for"] >= 0
+
+
+def test_her_first_look_after_a_restart_has_the_room_her_last_looks_had(monkeypatch) -> None:
+    """LIVE 21 December 2026 her opening look of a game had 64 MB for 700 million positions, and every later one 4 to
+    8 GB: how fast she looks was known only to the process that had looked."""
+    from types import SimpleNamespace
+
+    from core.agency import room_for_a_look as room
+
+    host = SimpleNamespace(memory=lambda **_: SimpleNamespace(available=True, percent=20.0, total_bytes=64 * 1024**3,
+                                                              available_bytes=50 * 1024**3))
+    monkeypatch.setattr(room, "held", lambda: 0)
+    monkeypatch.setattr(room, "_KEPT_A_SECOND", None)
+    assert room.megabytes_for(60.0, 16, observer=host) == room.LEAST, "she has never looked"
+    room.noted(700_000_000, 220_000_000, 73_000, 16)
+    room.kept()
+    here = room.megabytes_for(60.0, 16, observer=host)
+    assert here > 16 * room.LEAST
+    monkeypatch.setattr(room, "_KEPT_A_SECOND", None)
+    assert room.megabytes_for(60.0, 16, observer=host) == here

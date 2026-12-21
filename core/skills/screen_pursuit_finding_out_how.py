@@ -345,6 +345,12 @@ def ask_beside(keep: dict[str, Any], goal: str, app: str) -> bool:
     task = create_owned_asyncio_task(_told_then_asked(keep, request, first, app), name="finding out how")
     task.add_done_callback(lambda done: done.cancelled() or done.exception())
     following["asking"][first] = task
+    if _in_her_running_mind():
+        # What reads the controls she meets, in by the time she meets them where it had been given back to make room.
+        from core.epistemics.what_her_record_refutes import prewarm_reader
+
+        ready = create_owned_asyncio_task(asyncio.to_thread(prewarm_reader), name="readying what reads the controls")
+        ready.add_done_callback(lambda done: done.cancelled() or done.exception())
     return True
 
 

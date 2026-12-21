@@ -102,7 +102,8 @@ def test_a_line_about_the_largest_tile_is_bound_to_the_board_not_the_score():
     assert "64" in watched and "6280" not in watched, watched
 
 
-def test_the_pursuit_anchors_her_line_in_what_she_is_acting_on():
+def test_a_pursuit_takes_its_line_from_what_she_has_seen_help_and_reads_none_her_model_wrote():
     from screen_pursuit_support import pursuit_source
 
-    assert "anchored_in=laid_out.as_text()" in pursuit_source()
+    source = pursuit_source()
+    assert "plan_from_observed_progress(" in source and "read_strategy(" not in source
