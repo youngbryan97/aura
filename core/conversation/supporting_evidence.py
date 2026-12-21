@@ -309,7 +309,7 @@ def supporting_reply_dispositions(request: str) -> str:
 
 def record_public_search_disposition(
     request: str, query: str, *, status: Literal["failed", "empty", "unconfirmed", "read", "snippets_only"],
-    pages: tuple[tuple[str, str], ...] = (),
+    pages: tuple[tuple[str, str], ...] = (), renewed: bool = False,
 ) -> None:
     """Keep a bounded search disposition with the question that owned it."""
     turn, custody = current_turn(), current_turn_evidence_custody()
@@ -318,8 +318,16 @@ def record_public_search_disposition(
             "request_sha256": sha256(request.encode()).hexdigest(),
             "query_sha256": sha256(query.encode()).hexdigest(),
             "status": status,
+            **({"renewed": True} if renewed else {}),
             "observed_pages": [(sha256(url.encode()).hexdigest(), material) for url, material in pages],
         }, once=True)
+
+
+def has_renewed_public_search(request: str) -> bool:
+    """Require a bound retrieval receipt before reporting a renewed lookup."""
+    digest = sha256(request.encode()).hexdigest()
+    return any(item.get("request_sha256") == digest and item.get("renewed") is True
+               for item in _supporting_observations(_PUBLIC_SEARCH_KIND))
 
 
 def public_search_readings(request: str) -> str:

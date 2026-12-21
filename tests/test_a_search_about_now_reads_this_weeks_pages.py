@@ -331,6 +331,66 @@ async def test_read_sources_reach_the_same_conversation_when_no_draft_answer_sur
 
 
 @pytest.mark.asyncio
+async def test_renewed_owner_search_delivers_only_the_current_read_without_generation(monkeypatch):
+    import json
+    import time
+    from hashlib import sha256
+    from types import SimpleNamespace
+
+    from chat_lane_support import patch_chat_lane
+
+    from core.conversation import what_the_world_says as world
+    from interface.routes import chat, chat_capability_inventory, chat_desktop_evidence as route, chat_memory_state
+
+    followup = "What did you find?"
+    page = {
+        "url": "https://example.org/news/bulletin",
+        "title": "The public bulletin",
+        "text": "The source was read by the retrieval instrument.",
+        "evidence_kind": "article_body", "fetched": True, "fetched_at": time.time(),
+    }
+    page["document_sha256"] = page["material_digest"] = sha256(page["text"].encode()).hexdigest()
+
+    async def recent(**options):
+        assert options["allow_cross_session"] is False
+        return [{"user": "Any news today?", "aura": "I only had a snippet from https://example.net/index."}]
+
+    async def skill(name, params, **_kwargs):
+        assert name == "web_search" and params["query"] == "Any news today"
+        assert params["require_uncached"] is True
+        return {"ok": True, "sources": [page]}
+
+    async def gather(message, *, search, progress, **_kwargs):
+        progress.searched.append(message)
+        found, = await search(message)
+        source = world.world_source_from_retrieval(found)
+        progress.sources.append(source)
+        progress.read.append(source.location)
+        return progress
+
+    async def should_not_generate(*args, **kwargs):
+        pytest.fail("The checked lookup was handed back to a model")
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", skill)
+    monkeypatch.setattr(chat_memory_state, "_recent_completed_conversation_exchanges", recent)
+    monkeypatch.setattr(world, "gather_world_evidence", gather)
+    monkeypatch.setattr(route, "_should_collect_desktop_required_search_evidence", lambda _: (False, "", None))
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", should_not_generate)
+    patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", should_not_generate)
+    request = SimpleNamespace(client=SimpleNamespace(host="test"), headers={
+        "X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true",
+    })
+    body = chat.ChatRequest(message=followup, session_id="news-followup-native-read")
+    payload = json.loads((await chat.api_chat(body, request, None, None)).body)
+
+    assert payload["status"] == "supporting_evidence_delivered"
+    assert payload["live_turn_contract"]["model_generation_used"] is False
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
+    assert "[The public bulletin](https://example.org/news/bulletin)" in payload["response"]
+    assert "example.net" not in payload["response"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("kind", "linked", "expected_retry"), [
     ("search_snippet", True, True),
     ("article_body", False, True),

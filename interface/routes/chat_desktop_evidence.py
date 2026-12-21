@@ -1340,7 +1340,8 @@ async def _what_the_world_says_for_the_turn(
         dispatched = True
         result = await _chat_capability_inventory._execute_governed_live_skill(
             "web_search",
-            {"query": query, "num_results": 5, "deep": False, "retain": True, "force_refresh": True},
+            {"query": query, "num_results": 5, "deep": False, "retain": True, "force_refresh": True,
+             **({"require_uncached": True} if continued_query else {})},
             objective=user_message,
             extra_context={
                 "route": "chat.world_evidence", "origin": "desktop_ui", "source": "desktop_ui",
@@ -1417,6 +1418,10 @@ async def _what_the_world_says_for_the_turn(
     on_her_disk = not instructed and await asyncio.to_thread(_its_evidence_is_on_her_disk, user_message)
     room = evidence_room()
     if room <= 0 and not contracted:
+        if continued_query:
+            from core.conversation.supporting_evidence import record_public_search_disposition
+
+            record_public_search_disposition(user_message, public_query, status="unconfirmed", renewed=True)
         return None, effective_user_message
     progress = WorldEvidence()
     look_ups: tuple[LookUp, ...] = ()
@@ -1513,7 +1518,7 @@ async def _what_the_world_says_for_the_turn(
     if not continued_query:
         answer_from_earlier_reading(evidence, user_message, prior_answer)
     evidence.sources = within_the_evidence_budget(evidence.sources)
-    if current and public_query and (contracted or dispatched or search_failed):
+    if current and public_query and (continued_query or contracted or dispatched or search_failed):
         from core.conversation.supporting_evidence import record_public_search_disposition
 
         observed = set(evidence.read)
@@ -1522,7 +1527,8 @@ async def _what_the_world_says_for_the_turn(
             if source.location in observed and source.evidence_kind == "article_body" and source.material_digest
         )
         if pages:
-            record_public_search_disposition(user_message, public_query, status="read", pages=pages)
+            record_public_search_disposition(user_message, public_query, status="read", pages=pages,
+                                             renewed=bool(continued_query))
         else:
             if any(source.evidence_kind == "search_snippet" for source in evidence.sources):
                 status = "snippets_only"
@@ -1532,7 +1538,7 @@ async def _what_the_world_says_for_the_turn(
                 status = "empty" if any(result.get("ok") is True for result, _ in ran.values()) else "failed"
             else:
                 status = "failed" if search_failed else "unconfirmed"
-            record_public_search_disposition(user_message, public_query, status=status)
+            record_public_search_disposition(user_message, public_query, status=status, renewed=bool(continued_query))
     tool_during = (receipt.latency_s.get("tool", 0.0) if receipt is not None else 0.0) - tool_before
     record_latency("retrieval", max(0.0, time.monotonic() - looking_began - tool_during))
     rendered = evidence.render()

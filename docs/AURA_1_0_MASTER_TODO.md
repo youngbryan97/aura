@@ -148,7 +148,13 @@ The follow-up reused that page and made no fresh search. The source
 regression now requires a delivered link to a body observed in the earlier
 turn before a page can suppress a retry. It covers a linked snippet, an
 uncited observed body, and a linked observed body. A failed retry reports
-its own result. The updated retry still needs a signed replay.
+its own result. On signed revision `922734a43`, the first request returned
+only a snippet. The follow-up reran the original query, read three pages,
+and linked a publisher homepage rather than an individual article. Both
+turns had durable HTTP 200 delivery in the original conversation and HTTP
+404 in a second conversation. The retrieval retry passed. A checked news
+summary remained open. Source now delivers the renewed lookup from the
+current search receipt with no generation. Signed adoption remains open.
 
 The signed runtime subsequently reported a lock-order taint. The trace
 identified the speech preview parser running on the worker response
@@ -164,9 +170,11 @@ from a different conversation. This exercised typed previews.
 
 Typed previews now travel through a channel issued to the requesting
 WebSocket. The channel expires on disconnect. The transport regression
-exercises two owner sockets and a paired socket, and verifies that a preview
-reaches only the requesting one. The signed deployment of this transport
-change remains open. [Transport regression](../tests/test_a_reply_is_shown_as_it_forms.py)
+exercises two owner sockets and a paired socket. On signed revision
+`922734a43`, two authored turns streamed 28 and 26 text frames with one
+completion event per turn. A second owner socket received none. No
+event-loop lock hold appeared, and certification stayed ready.
+[Transport regression](../tests/test_a_reply_is_shown_as_it_forms.py)
 
 The December 21 signed runtime also reported the vault ready. Its mesh
 sample count advanced from 192 to 264 across two read-only health
@@ -205,7 +213,10 @@ journal retried across reasoning modes after resource admission held it back.
 The source now carries the router's request-specific admission decision to
 the turn receipt and stops the journal's fallback chain on a deferral.
 Tests distinguish an entirely deferred cascade from one that attempted a
-worker and failed. The signed runtime still needs this revision.
+worker and failed. Signed revision `922734a43` reported the vault ready
+and no integrity blockers during startup verification and the owner-chat
+replay. The log showed scheduled sleep work yielding to foreground turns.
+The same deferred dream journal dispatch still needs a live replay.
 [Router regression](../tests/test_llm_health_router_timeout.py)
 · [Journal regression](../tests/test_nothing_tells_her_who_to_be_in_the_background.py)
 
