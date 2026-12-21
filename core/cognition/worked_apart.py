@@ -1088,24 +1088,14 @@ def _motion_investigation(given: Mapping[str, Any]) -> _EngineAnswer:
 
 
 def _stochastic_choice_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
-    from core.cognition.stochastic_choice_acquisition import StochasticChoiceWorld, explore_stochastic_snapshot
+    from core.cognition.stochastic_choice_acquisition import (
+        StochasticChoiceWorld, describe_stochastic_comparison, explore_stochastic_snapshot,
+    )
 
     spec = StochasticChoiceWorld.model_validate({key: value for key, value in given.items() if key != "within_s"})
     result = explore_stochastic_snapshot(spec)
-    selected = result["selected"]
-    trials = sum(map(len, result["trials"].values()))
-    asked = "compare the available choices in the supplied resettable simulator"
-    evidence = {"status": result["status"], "statistical_comparison": result}
-    if not selected:
-        detail = {
-            "inconsistent_trial_intervals": "The trial bounds no longer share a common rate.",
-            "outcome_unavailable": "An experiment did not return a success or failure reading.",
-        }.get(result["termination"], "The success-rate bounds still overlap.")
-        return asked, "the choice is unresolved", f"{detail} Collected {trials} trials.", evidence
-    return asked, f"statistical support for {json.dumps(selected)}", (
-        f"Across {trials} trials its lower bound exceeded the upper bounds of its alternatives "
-        f"at {spec.confidence:.0%} simultaneous confidence under the simulator's independent trial design."
-    ), evidence
+    return (*describe_stochastic_comparison(spec, result),
+            {"status": result["status"], "statistical_comparison": result})
 
 
 def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:

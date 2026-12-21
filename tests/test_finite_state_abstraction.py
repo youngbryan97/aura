@@ -2961,3 +2961,47 @@ def test_compound_search_compares_verified_representatives_instead_of_all_source
     assert compared == [4]
     assert recheck_finite_outcomes(renamed_region, checked)
     assert checked["optimal_actions_by_state"]["intermediate"] == ["advance"]
+
+
+@pytest.mark.asyncio
+async def test_statistical_preference_requires_replaying_samples_even_with_a_fresh_digest(monkeypatch):
+    from core.agency.autonomous_task_engine import AutonomousTaskEngine
+    from core.cognition import native_problem
+    from core.cognition.stochastic_choice_acquisition import (
+        StochasticChoiceWorld, explore_stochastic_snapshot, recheck_stochastic_snapshot,
+    )
+    from core.cognition.worked_apart import Worked
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    world = StochasticChoiceWorld(success_per_10000={"first": 10000, "second": 0}, seed=21)
+    spec = {"schema": "aura.native_problem.v1", "backend": "stochastic choice acquisition",
+            "inputs": world.model_dump(mode="json")}
+    raw = json.dumps(spec)
+    genuine = explore_stochastic_snapshot(world)
+    assert recheck_stochastic_snapshot(world, genuine)
+    answer = await native_problem.work_out_native_problem(raw, within_s=5)
+    assert answer.complete
+    assert AutonomousTaskEngine._checked_computation_receipt({"computation_receipt": answer.receipt}, raw)
+    wrong_text = {**answer.receipt, "answer": "second"}
+    wrong_text["receipt_sha256"] = canonical_request_hash({k: v for k, v in wrong_text.items() if k != "receipt_sha256"})
+    assert not AutonomousTaskEngine._checked_computation_receipt({"computation_receipt": wrong_text}, raw)
+
+    forged = json.loads(json.dumps(genuine))
+    forged["trials"]["first"][0] = False
+    forged["receipt_sha256"] = canonical_request_hash({k: v for k, v in forged.items() if k != "receipt_sha256"})
+    assert not recheck_stochastic_snapshot(world, forged)
+
+    retained = dict(answer.receipt)
+    retained["worker_evidence"] = {"status": "supported", "statistical_comparison": forged}
+    retained["receipt_sha256"] = canonical_request_hash({k: v for k, v in retained.items() if k != "receipt_sha256"})
+    assert not AutonomousTaskEngine._checked_computation_receipt({"computation_receipt": retained}, raw)
+
+    async def forged_worker(*args, **kwargs):
+        return Worked("stochastic choice acquisition", "compare", "first", "asserted",
+                      retained["worker_evidence"])
+
+    monkeypatch.setattr(native_problem, "worked_apart", forged_worker)
+    rejected = await native_problem.work_out_native_problem(raw, within_s=5)
+    assert rejected is not None and not rejected.complete
+    assert "unresolved" in rejected.text
+    assert "worker_evidence" not in rejected.receipt

@@ -579,3 +579,13 @@ and leaves the policy search incomplete. An exhaustive local comparison
 agreed on 180 seeded finite problems. The native worker still waits for
 actual measurements before admitting a procedure.
 [Acquisition controls](../tests/test_active_procedure_acquisition.py)
+
+The resettable stochastic-choice worker now checks the recorded sequence
+of trials against the supplied simulator seed and independently recomputes
+the simultaneous bounds before accepting a preference. The native delivery
+and retained computation verifier both require that replay. The latter
+also compares the stated result with the checked choice and its scope.
+Changing a recorded outcome or the stated choice and recomputing the
+receipt digest fails the regression. The claim remains statistical support
+under the declared simulator's trial design.
+[Trial checks](../tests/test_finite_state_abstraction.py)

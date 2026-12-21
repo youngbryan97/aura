@@ -2523,6 +2523,23 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             admitted = read_native_problem(source)
         else:
             return False
+        if admitted is not None and admitted[0] == "stochastic choice acquisition":
+            from core.cognition.stochastic_choice_acquisition import (
+                StochasticChoiceWorld, describe_stochastic_comparison, recheck_stochastic_snapshot,
+            )
+
+            spec = StochasticChoiceWorld.model_validate(admitted[2])
+            evidence = receipt.get("worker_evidence")
+            if (receipt.get("status") != "supported" or not isinstance(evidence, dict)
+                    or evidence.get("status") != "supported"
+                    or not recheck_stochastic_snapshot(
+                        spec, evidence.get("statistical_comparison"),
+                    )):
+                return False
+            if tuple(receipt.get(field) for field in ("asked", "answer", "method")) != describe_stochastic_comparison(
+                spec, evidence["statistical_comparison"],
+            ):
+                return False
         return (
             isinstance(receipt.get("source_roots"), (list, tuple))
             and tuple(receipt["source_roots"]) == roots

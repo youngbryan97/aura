@@ -118,9 +118,21 @@ async def work_out_native_problem(
     backend, way, inputs = admitted
     result = await worked_apart(backend, inputs, within_s=within_s - (time.monotonic() - started))
     worked = isinstance(result, Worked) and result.engine == backend
-    supported = (worked and backend == "stochastic choice acquisition"
-                 and result.evidence is not None and result.evidence.get("status") == "supported")
-    complete = worked and (result.established or supported)
+    supported = False
+    rejected_statistical_result = False
+    if worked and backend == "stochastic choice acquisition":
+        from core.cognition.stochastic_choice_acquisition import (
+            StochasticChoiceWorld, describe_stochastic_comparison, recheck_stochastic_snapshot,
+        )
+
+        spec = StochasticChoiceWorld.model_validate(inputs)
+        evidence = result.evidence or {}
+        comparison = evidence.get("statistical_comparison")
+        supported = evidence.get("status") == "supported" and recheck_stochastic_snapshot(spec, comparison)
+        rejected_statistical_result = not supported and evidence.get("status") != "unresolved"
+        if supported:
+            result = Worked(backend, *describe_stochastic_comparison(spec, comparison), evidence)
+    complete = worked and (supported if backend == "stochastic choice acquisition" else result.established)
     payload = {
         "schema": "aura.native_problem_result.v1", "backend": backend, "way": way, "complete": complete,
         "status": "supported" if supported else "checked" if complete else "unresolved",
@@ -131,6 +143,8 @@ async def work_out_native_problem(
     if isinstance(result, DeferredWork):
         payload.update(status="deferred", resource_admission=result.admission)
         words = result.explanation
+    elif rejected_statistical_result:
+        words = "The statistical comparison failed replay. The choice remains unresolved."
     elif isinstance(result, Worked) and result.engine == backend:
         payload.update(asked=result.asked, answer=result.answer, method=result.how, worker_evidence=result.evidence)
         words = f"{result.asked[:1].upper()}{result.asked[1:]} yielded {result.answer}. {result.how}"

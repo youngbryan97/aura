@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import math
 import random
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -108,3 +110,83 @@ def explore_stochastic_snapshot(spec: StochasticChoiceWorld) -> dict[str, Any]:
     body.update(observation_source="resettable_bernoulli_simulator",
                 simulator_sha256=canonical_request_hash(spec.model_dump(mode="json")))
     return {**body, "receipt_sha256": canonical_request_hash(body)}
+
+
+
+def recheck_stochastic_snapshot(spec: StochasticChoiceWorld, receipt: Any) -> bool:
+    """Replay sampled outcomes and simultaneous bounds before accepting a preference."""
+    if not isinstance(receipt, dict):
+        return False
+    body = {name: value for name, value in receipt.items() if name != "receipt_sha256"}
+    try:
+        if canonical_request_hash(body) != receipt.get("receipt_sha256"):
+            return False
+    except (TypeError, ValueError, RecursionError):
+        return False
+    choices = tuple(sorted(spec.success_per_10000))
+    samples = body.get("trials")
+    if (body.get("schema") != "aura.stochastic_choice_acquisition.v1"
+            or body.get("status") != "supported" or body.get("termination") != "intervals_separated"
+            or body.get("observation_source") != "resettable_bernoulli_simulator"
+            or body.get("simulator_sha256") != canonical_request_hash(spec.model_dump(mode="json"))
+            or body.get("trials_per_choice_budget") != spec.trials_per_choice
+            or body.get("simultaneous_confidence") != spec.confidence
+            or body.get("unobserved_choice") is not None or body.get("inconsistent_choice") is not None
+            or not isinstance(samples, dict) or samples.keys() != set(choices)
+            or any(not isinstance(series, list) or not 1 <= len(series) <= spec.trials_per_choice
+                   or any(type(sample) is not bool for sample in series) for series in samples.values())):
+        return False
+    selected = body.get("selected")
+    remaining = body.get("remaining")
+    if selected not in choices or not isinstance(remaining, (tuple, list)) or tuple(remaining) != (selected,):
+        return False
+    rng = random.Random(spec.seed)
+    bounds = dict.fromkeys(choices, (0.0, 1.0))
+    active = list(choices)
+    consumed = dict.fromkeys(choices, 0)
+    per_look_confidence = 1 - (1 - spec.confidence) / (spec.trials_per_choice * len(choices))
+    alpha = 1 - per_look_confidence
+    for count in range(1, spec.trials_per_choice + 1):
+        margin = math.sqrt(math.log(2 / alpha) / (2 * count))
+        for choice in active:
+            observations = samples[choice]
+            if len(observations) < count or observations[count - 1] != (
+                rng.randrange(10_000) < spec.success_per_10000[choice]
+            ):
+                return False
+            average = sum(observations[:count]) / count
+            lower, upper = bounds[choice]
+            bounds[choice] = max(lower, average - margin), min(upper, average + margin)
+            if bounds[choice][0] > bounds[choice][1]:
+                return False
+            consumed[choice] += 1
+        best = max(bounds[choice][0] for choice in active)
+        active = [choice for choice in active if bounds[choice][1] >= best]
+        if len(active) == 1:
+            break
+    reported = body.get("success_intervals")
+    return (
+        active == [selected] and all(len(samples[choice]) == consumed[choice] for choice in choices)
+        and isinstance(reported, Mapping) and reported.keys() == set(choices)
+        and all(isinstance(reported[choice], (list, tuple)) and tuple(reported[choice]) == bounds[choice]
+                for choice in choices)
+        and bounds[selected][0] > max(bounds[choice][1] for choice in choices if choice != selected)
+    )
+
+
+
+def describe_stochastic_comparison(spec: StochasticChoiceWorld, evidence: dict[str, Any]) -> tuple[str, str, str]:
+    """Render the verified comparison without relying on a worker's wording."""
+    selected = evidence["selected"]
+    trials = sum(map(len, evidence["trials"].values()))
+    asked = "compare the available choices in the supplied resettable simulator"
+    if not selected:
+        detail = {
+            "inconsistent_trial_intervals": "The trial bounds no longer share a common rate.",
+            "outcome_unavailable": "An experiment did not return a success or failure reading.",
+        }.get(evidence["termination"], "The success-rate bounds still overlap.")
+        return asked, "the choice is unresolved", f"{detail} Collected {trials} trials."
+    return asked, f"statistical support for {json.dumps(selected)}", (
+        f"Across {trials} trials its lower bound exceeded the upper bounds of its alternatives "
+        f"at {spec.confidence:.0%} simultaneous confidence under the simulator's independent trial design."
+    )
