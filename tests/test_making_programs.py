@@ -1444,7 +1444,8 @@ def test_work_waiting_for_a_program_type_resumes_only_with_an_explicit_choice(tm
     assert asyncio.run(chat.said_to_work(request.id, "An app.")) == "taken up again"
     assert question.answer == "An app." and request.waits_on() is None
     assert begun[0].endswith("An app.") and program_type_answer(question.answer, preview=False) == "app"
-    get_workbench().get(request.id).finished("done")
+    # Nothing shows of it until its execution is admitted, which the stand-in for ``begin`` does not do.
+    assert get_workbench().get(request.id) is None
 
 
 def test_a_program_type_question_survives_a_workbench_reconstruction(tmp_path):
