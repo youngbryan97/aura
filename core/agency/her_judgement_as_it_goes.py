@@ -91,12 +91,13 @@ class HerJudgement:
     waiting: tuple[Any, float, float] | None = None
     #: The judgement before the last one read, while that one may still be taken back (``taken_back``).
     _before: float | None = field(default=None, repr=False)
+    _can_take_back: bool = field(default=False, init=False, repr=False)
 
     def as_memory(self) -> dict[str, Any]:
         """Accumulated observations that govern the next decision in the same undertaking."""
         from dataclasses import asdict
 
-        record = {"unsteadiness": self.unsteadiness, "falls": self.falls, "last": self.last}
+        record = {"unsteadiness": list(self.unsteadiness), "falls": list(self.falls), "last": self.last}
         if self.waiting is not None:
             paused, value, unsteady = self.waiting
             if paused.chosen is not None and not paused.told:
@@ -152,13 +153,15 @@ class HerJudgement:
         if self.last is not None:
             self.falls.append(fell)
         self._before, self.last = self.last, value
+        self._can_take_back = True
         return reading
 
     def taken_back(self) -> None:
         """The last judgement read, taken back: it was made of a world misread, and neither how unsteady its look was
         nor how far it moved belongs among this task's."""
-        if not self.unsteadiness:
+        if not self._can_take_back:
             return
+        self._can_take_back = False
         self.unsteadiness.pop()
         if self._before is not None and self.falls:
             self.falls.pop()
@@ -189,17 +192,28 @@ class HerJudgement:
     async def at_a_judgement(self, value: float, unsteady: float, *, has_s: float, of_s: float, situation: str,
                              offered: tuple[Any, ...] = (), put_down: Callable[[], Any] | None = None,
                              holds_her_hands: bool = False, say: Callable[[str], Any] | None = None,
-                             details: dict[str, Any] | None = None, then: str = "") -> tuple[Reading, Any]:
+                             details: dict[str, Any] | None = None, then: str = "",
+                             confirm: Callable[[Reading], bool] | None = None) -> tuple[Reading, Any]:
         """A judgement she has made, and, with time to spare, what she does at it as a pause in this task: the
         reading, and what she did (core/agency/in_the_middle_of_something.Paused), or None where there was no time
         to spare. What she did at the last is told first whether her judgement held. The task tells this one what it
         went on with (``went_on_with``). ``then`` is what she was about to do next in it: the place she marks where
-        she leaves its course."""
+        she leaves its course. An instrument may reject the provisional reading before it can
+        reward the prior decision or open a new pause."""
         from core.agency.in_the_middle_of_something import Pause, at_a_pause, came_of_it
         from core.agency.what_she_does_next import CameOf
 
         waiting = self.waiting
         reading = self.read(value, unsteady)
+        if confirm is not None:
+            accepted = False
+            try:
+                accepted = confirm(reading)
+            finally:
+                if not accepted:
+                    self.taken_back()
+            if not accepted:
+                return reading, None
         self.waiting = None
         if waiting is not None and reading.held is not None:
             await came_of_it(waiting[0], CameOf(got=1.0 if reading.held else 0.0,

@@ -68,6 +68,13 @@ count advanced from 1,041 to 1,065. Its primary estimate was marked
 non-citable. The retained En Croissant checkpoint was readable and belonged
 to a different process from the one with the current window. The check
 left the game untouched. [Signed readback](evidence/F25_SIGNED_DESKTOP_READBACK_2026-12-19.json)
+
+The shared judgement reader can require a fresh instrument check before
+using a reading to reward the preceding decision or open another one.
+The board adapter applies that check to an unusually large change. When a
+reread identifies a different legal sequence, the rejected score leaves the
+retained judgement unchanged. The next accepted score can settle the
+preceding decision. [Judgement checks](../tests/test_a_judgement_moved_far_reads_the_board_again.py)
 Signed build `341fb9426` recovered the rehearsal reply from the preceding
 run within its original conversation. It returned 15,688 for the exact
 arithmetic request and completed the two-roll workshop handoff in 0.939 seconds.

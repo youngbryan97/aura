@@ -2117,8 +2117,16 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                                       set_aside=set_aside, threads=_cores_free(), wary=FIRST, expected=expected,
                                       endings=endings)
 
+                    corrected_change: list[Move] | None = None
+
+                    def confirm_position() -> bool:
+                        nonlocal corrected_change
+                        corrected_change = _the_last_change_read_with_its_sides(game, seat.as_rules(seen))
+                        return corrected_change is None
+
                     pause_began = monotonic_time()
-                    found = await _at_her_turn(game, found, spare, seconds, looking_longer, tell)
+                    found = await _at_her_turn(game, found, spare, seconds, looking_longer, tell,
+                                               confirm_position=confirm_position)
                     paused_s += monotonic_time() - pause_began
                     game.judged_position = decision_at
                     if game.put_down:
@@ -2127,14 +2135,12 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                                 "acts": game.did.as_record()}
                     # A judgement moved far more than a turn moves it is read against the board before it is acted
                     # on: the change last followed, read again with the sides the board shows.
-                    if game.moved_far and (again := _the_last_change_read_with_its_sides(
-                            game, seat.as_rules(seen))) is not None:
+                    if corrected_change is not None:
                         logger.info("her judgement moved to %.0f, far more than a turn has moved it in this game; the "
                                     "board read with the sides it shows is %s, not %s, and she goes on from that",
-                                    found.score, " then ".join(map(_named, again)),
+                                    found.score, " then ".join(map(_named, corrected_change)),
                                     " then ".join(map(_named, game.followed_last)))
-                        game.judgement.taken_back()
-                        _followed_again(game, again)
+                        _followed_again(game, corrected_change)
                         if session is not None:
                             await session.save()
                         read_again = True
@@ -3700,13 +3706,14 @@ LOOKING_LONGER = "looking longer at this decision"
 
 
 async def _at_her_turn(game: _Game, found: Any, spare_s: float, of_s: float,
-                       looking_longer: Callable[[float], Any], tell: Callable[[str], None]) -> Any:
+                       looking_longer: Callable[[float], Any], tell: Callable[[str], None], *,
+                       confirm_position: Callable[[], bool] | None = None) -> Any:
     """Her turn with time to spare, as a pause in what she is doing (core/agency/her_judgement_as_it_goes.py): her
     move's look, or what she found instead where she turned to a part of herself for it; and where she put the game
     down, it is marked so. Her judgement is her look's score, and how unsteady it is is how far that score moved between
     its last depths. Looking longer at this decision is the way the game offers, and a game of her own, owed to nobody,
     is hers to put down."""
-    from core.agency.her_judgement_as_it_goes import HerJudgement
+    from core.agency.her_judgement_as_it_goes import HerJudgement, Reading
     from core.agency.searching_by_kind import Found
     from core.cognition.invoking_herself import AWay, Concern
     from core.runtime.work_somebody_asked_for import under_way
@@ -3729,8 +3736,11 @@ async def _at_her_turn(game: _Game, found: Any, spare_s: float, of_s: float,
     def put_down() -> None:
         game.put_down = True
 
+    def confirmed(reading: Reading) -> bool:
+        return confirm_position is None or not (deciding and reading.moved_far) or confirm_position()
+
     reading, paused = await game.judgement.at_a_judgement(
-        score, unsteady, has_s=spare_s if deciding else 0.0, of_s=of_s,
+        score, unsteady, has_s=spare_s if deciding else 0.0, of_s=of_s, confirm=confirmed,
         situation=(f"{game.made} moves made; her look says {score:.0f} at depth {getattr(found, 'depth', 0)}, "
                    f"moving {abs(unsteady):.0f} between its last depths; {spare_s:.0f} s to spare"),
         offered=(way,), put_down=None if under_way() else put_down, holds_her_hands=True, say=tell,

@@ -9,6 +9,10 @@ on the square beside her king, and its look was unread there.
 """
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
+import pytest
+
 import core.agency.playing_pieces_by_kind as playing
 from core.agency.her_judgement_as_it_goes import HerJudgement
 from core.agency.how_the_pieces_move import moves_seen
@@ -113,3 +117,63 @@ def test_a_record_changed_since_those_moves_is_not_read_again() -> None:
     game = _misread_followed()
     game.earlier.append(game.believed)
     assert playing._the_last_change_read_with_its_sides(game, _as_she_read_it()) is None
+
+
+def test_taking_back_a_rejected_read_is_idempotent_and_does_not_mutate_a_saved_sample() -> None:
+    judgement = _judged(STEADY)
+    archive = judgement.as_memory()
+    restored = HerJudgement.from_memory("a task", "original", archive)
+    restored.taken_back()
+    assert restored.as_memory() == archive
+    judgement.read(9.0, 3.0)
+    assert archive == restored.as_memory()
+    judgement.taken_back()
+    judgement.taken_back()
+    assert judgement.as_memory() == archive
+
+
+@pytest.mark.asyncio
+async def test_rejected_measurement_cannot_reward_a_previous_choice_or_open_a_pause(monkeypatch) -> None:
+    from core.agency import in_the_middle_of_something as decisions
+    from core.agency.in_the_middle_of_something import Paused
+
+    rewarded, pause = AsyncMock(), AsyncMock(return_value=None)
+    monkeypatch.setattr(decisions, "came_of_it", rewarded)
+    monkeypatch.setattr(decisions, "at_a_pause", pause)
+    judgement = _judged(STEADY)
+    before = judgement.as_memory()
+    previous = Paused("a task", "inspection", "used an instrument")
+    judgement.went_on_with(previous, judgement.last, 0.0)
+
+    read, opened = await judgement.at_a_judgement(
+        8.5, 0.5, has_s=5.0, of_s=10.0, situation="after an inspection",
+        confirm=lambda observed: not observed.moved_far,
+    )
+    assert read.moved_far and opened is None
+    rewarded.assert_not_awaited()
+    pause.assert_not_awaited()
+    assert judgement.as_memory() == before
+    assert judgement.waiting[0] is previous
+
+    await judgement.at_a_judgement(0.0, 0.5, has_s=5.0, of_s=10.0, situation="after rereading")
+    rewarded.assert_awaited_once()
+    pause.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_board_turn_requires_the_rereading_before_deliberating(monkeypatch) -> None:
+    from core.agency import in_the_middle_of_something as decisions
+    from core.agency.searching_by_kind import Found
+
+    game = _misread_followed()
+    game.judgement = _judged(STEADY)
+    trusted = game.judgement.as_memory()
+    pause = AsyncMock()
+    monkeypatch.setattr(decisions, "at_a_pause", pause)
+    move = Found(STEPS_OUT, 8.5, 12, 100, [], unsteady=0)
+    assert await playing._at_her_turn(
+        game, move, 5.0, 30.0, None, lambda _: None,
+        confirm_position=lambda: playing._the_last_change_read_with_its_sides(game, _as_she_read_it()) is None,
+    ) is move
+    assert game.judgement.as_memory() == trusted
+    pause.assert_not_awaited()
