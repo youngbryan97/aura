@@ -234,6 +234,34 @@ def _turn_has_substance_beyond_memory_request(user_message: str) -> bool:
     return bool(_SECOND_REQUEST_AFTER_PIN_RE.search(tail))
 
 
+def _directed_pin_prefix(text: str, match: re.Match[str]) -> bool:
+    from core.conversation.request_coverage import protected_reply_material
+    from core.language.english_grammar import parse
+    from core.language.typography import quotation_spans
+    from core.language.what_she_is_asked_to_do import directed_predicates
+
+    start, end = match.start(), match.start(1)
+    line_start = text.rfind("\n", 0, start) + 1
+    if (text[line_start:start].lstrip().startswith(">")
+            or protected_reply_material(text, quote_overlap=True)(start, end)
+            or any(low <= start < high for low, high in quotation_spans(text, include_unclosed=True))):
+        return False
+    document = parse(text)
+    if document is None:
+        return False
+    for index in directed_predicates(document):
+        verb = document[index]
+        if verb.lemma_ != "remember" or not start <= verb.idx < end:
+            continue
+        # A declarative forecast with a modal can share the same
+        # dependency relations as an inverted question.
+        subjects = [child.i for child in verb.children if child.dep_ in ("nsubj", "nsubjpass")]
+        modals = [child.i for child in verb.children if child.dep_ == "aux" and child.tag_ == "MD"]
+        if not (subjects and modals and min(subjects) < min(modals)):
+            return True
+    return False
+
+
 def _extract_session_memory_pin_request(user_message: str) -> str | None:
     text = str(user_message or "").strip()
     if not text:
@@ -364,10 +392,11 @@ def _extract_session_memory_pin_request(user_message: str) -> str | None:
         rf"\b(?:please\s+)?remember\s+that{pin_scope}\s+(.+)$",
     )
     for pattern in prefixed_patterns:
-        match = re.search(pattern, original_matching, flags=re.IGNORECASE | re.DOTALL)
-        if not match:
+        match = re.search(pattern, text, flags=re.IGNORECASE | re.DOTALL)
+        if not match or not _directed_pin_prefix(text, match):
             continue
-        pinned = _clean_pinned_memory(match.group(1))
+        payload = " ".join(match.group(1).split()).replace("’", "'").replace("‘", "'")
+        pinned = _clean_pinned_memory(payload)
         if re.match(r"^(?:what|when|where|who|why|how)\b", pinned, flags=re.IGNORECASE):
             continue
         return pinned[:240] if pinned else None

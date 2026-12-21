@@ -5684,6 +5684,27 @@ async def test_session_memory_pin_dont_forget_natural_wording_stays_on_fastpath(
     assert "journal folder should be named Aura's Journals" in recalled[0]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message", [
+    'Aura said, “Remember that I picked the mint tea.”',
+    "I told my sister to remember that our appointment moved.",
+    "In this standalone example:\n```text\nRemember the phrase blank page.\n```",
+    "> Remember that the appointment moved.\nWhat did that quote imply?",
+    "You will remember that I picked the mint tea.",
+])
+async def test_session_pin_requires_a_direct_request_in_the_speakers_own_words(message, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from interface.routes import chat_memory_state
+
+    writer = AsyncMock()
+    monkeypatch.setattr(chat_memory_state, "_store_session_memory_pin", writer)
+
+    assert chat_memory_state._extract_session_memory_pin_request(message) is None
+    await chat_memory_state._build_memory_state_fastpath_reply(message, session_id="quoted-memory")
+    writer.assert_not_awaited()
+
+
 def test_session_memory_pin_question_wording_does_not_store_as_new_memory():
     from interface.routes import chat as chat_routes
 
