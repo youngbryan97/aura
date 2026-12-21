@@ -268,6 +268,7 @@ async def recover_runtime_answer(
     from core.conversation.answer_provenance import answer_provenance_from_turn
     from core.conversation.supporting_evidence import (
         has_actionable_supporting_gap,
+        public_search_readings,
         supporting_reading_status,
         supporting_reply_dispositions,
         supporting_reply_evidence,
@@ -289,12 +290,13 @@ async def recover_runtime_answer(
         text, status, confidence = answer.text, answer.status, answer.confidence
     else:
         support = supporting_reply_evidence(request)
-        read_status = supporting_reading_status(request)
+        sources_read = public_search_readings(request)
+        read_status = sources_read or supporting_reading_status(request)
         dispositions = supporting_reply_dispositions(request)
         if not (support or read_status) and (not dispositions or require_findings and not has_actionable_supporting_gap(request)):
             return None
         text = "\n\n".join(part for part in (
-            support, read_status, dispositions, "The rest of the request is still open." if support or read_status else "",
+            support, read_status, dispositions, "The rest of the request is still open." if (support or read_status) and not sources_read else "",
         ) if part)
         status = "supporting_evidence_delivered" if support or read_status else "supporting_computation_unresolved"
         confidence = "checked_findings" if support else "observed" if read_status else "unresolved"

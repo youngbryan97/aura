@@ -7,10 +7,12 @@ import re
 from fractions import Fraction
 from hashlib import sha256
 from typing import Literal
+from urllib.parse import quote, urlsplit
 
 from core.conversation.turn_evidence_custody import (
     current_turn_evidence_custody,
     record_turn_grounding,
+    turn_world_sources,
 )
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.turn_outcome import current_turn
@@ -18,6 +20,7 @@ from core.runtime.turn_outcome import current_turn
 _RECEIPT_KIND = "supporting_reply_evidence"
 _DISPOSITION_KIND = "supporting_computation_disposition"
 _SOURCE_READING_KIND = "source_reading_for_question"
+_PUBLIC_SEARCH_KIND = "public_search_disposition"
 
 
 def record_supporting_reply_evidence(
@@ -304,15 +307,50 @@ def supporting_reply_dispositions(request: str) -> str:
     return _render_support(_DISPOSITION_KIND, request)
 
 
-def record_public_search_disposition(request: str, query: str, *, status: Literal["failed", "empty", "unconfirmed"]) -> None:
+def record_public_search_disposition(
+    request: str, query: str, *, status: Literal["failed", "empty", "unconfirmed", "read"],
+    pages: tuple[tuple[str, str], ...] = (),
+) -> None:
     """Keep a bounded search disposition with the question that owned it."""
     turn, custody = current_turn(), current_turn_evidence_custody()
     if turn is not None and custody is not None and turn.turn_id == custody.turn_id and custody.admits_current_execution():
-        turn.record_receipt("public_search_disposition", {
+        turn.record_receipt(_PUBLIC_SEARCH_KIND, {
             "request_sha256": sha256(request.encode()).hexdigest(),
             "query_sha256": sha256(query.encode()).hexdigest(),
             "status": status,
+            "observed_pages": [(sha256(url.encode()).hexdigest(), material) for url, material in pages],
         }, once=True)
+
+
+def public_search_readings(request: str) -> str:
+    """Recover links to observed bodies when a search answer could not be composed."""
+    digest = sha256(request.encode()).hexdigest()
+    owned_pages = {
+        (address, material)
+        for item in _supporting_observations(_PUBLIC_SEARCH_KIND)
+        if item.get("request_sha256") == digest and item.get("status") == "read"
+        for address, material in item["observed_pages"]
+    }
+    if not owned_pages:
+        return ""
+    links = []
+    for page in turn_world_sources():
+        url = page["location"]
+        identity = sha256(url.encode()).hexdigest(), page.get("material_digest")
+        if identity not in owned_pages or page.get("evidence_kind") != "article_body":
+            continue
+        try:
+            parsed = urlsplit(url)
+        except ValueError:
+            continue
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+            continue
+        label = " ".join(page["title"].translate(str.maketrans("", "", "[]`")).split())[:120] or parsed.hostname
+        address = quote(url, safe=":/?#@!$&'*,;=+%~")
+        links.append(f"- [{label}]({address})")
+    if not links:
+        return ""
+    return "Sources read for this request. A checked synthesis is still open.\n\n" + "\n".join(dict.fromkeys(links))
 
 
 def _public_search_status(request: str) -> str:
@@ -323,7 +361,7 @@ def _public_search_status(request: str) -> str:
         "unconfirmed": "The web search did not finish within this turn.",
     }
     return "\n".join(dict.fromkeys(
-        summaries[item["status"]] for item in _supporting_observations("public_search_disposition")
+        summaries[item["status"]] for item in _supporting_observations(_PUBLIC_SEARCH_KIND)
         if item.get("request_sha256") == digest and item.get("status") in summaries
     ))
 

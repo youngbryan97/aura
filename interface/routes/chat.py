@@ -11347,6 +11347,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 )
                 if recovered is not None:
                     return recovered
+                _with_sources = ""
             if _with_sources != _final_reply:
                 _append_turn_text_mutation(
                     _live_turn_trace,

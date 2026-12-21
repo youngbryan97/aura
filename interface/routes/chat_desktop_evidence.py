@@ -1315,13 +1315,16 @@ async def _what_the_world_says_for_the_turn(
             continued_query = public_query = earlier_query
             current = outside = True
     ran: dict[str, tuple[dict[str, Any], int]] = {}
+    dispatched = False
 
     # What may be sent out for this turn: the question it is, and what its own act of looking up names.
     may_be_sent = {public_query} - {""}
 
     async def search(query: str) -> list[dict[str, Any]]:
+        nonlocal dispatched
         if _as_sent(query) not in may_be_sent:
             return []
+        dispatched = True
         result = await _chat_capability_inventory._execute_governed_live_skill(
             "web_search",
             {"query": query, "num_results": 5, "deep": False, "retain": True, "force_refresh": True},
@@ -1496,14 +1499,22 @@ async def _what_the_world_says_for_the_turn(
     evidence.saved = evidence.saved or any(result.get("retained") is True for result, _ in ran.values())
     answer_from_earlier_reading(evidence, user_message, prior_answer)
     evidence.sources = within_the_evidence_budget(evidence.sources)
-    if current and public_query and not evidence.sources and (ran or evidence.searched or search_failed):
+    if current and public_query and (dispatched or search_failed):
         from core.conversation.supporting_evidence import record_public_search_disposition
 
-        if ran:
-            status = "empty" if any(result.get("ok") is True for result, _ in ran.values()) else "failed"
-        else:
-            status = "failed" if search_failed else "unconfirmed"
-        record_public_search_disposition(user_message, public_query, status=status)
+        observed = set(evidence.read)
+        pages = tuple(
+            (source.location, source.material_digest) for source in evidence.sources
+            if source.location in observed and source.evidence_kind == "article_body" and source.material_digest
+        )
+        if pages:
+            record_public_search_disposition(user_message, public_query, status="read", pages=pages)
+        elif not evidence.sources:
+            if ran:
+                status = "empty" if any(result.get("ok") is True for result, _ in ran.values()) else "failed"
+            else:
+                status = "failed" if search_failed else "unconfirmed"
+            record_public_search_disposition(user_message, public_query, status=status)
     tool_during = (receipt.latency_s.get("tool", 0.0) if receipt is not None else 0.0) - tool_before
     record_latency("retrieval", max(0.0, time.monotonic() - looking_began - tool_during))
     rendered = evidence.render()

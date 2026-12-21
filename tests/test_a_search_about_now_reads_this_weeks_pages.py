@@ -231,3 +231,63 @@ async def test_fresh_question_and_its_scoped_followup_reach_source_execution(mon
         assert status == ("" if "my calendar" in original else "The web search returned no usable sources.")
         assert source_findings_for_delivery("What was yesterday's weather?", "") == ("", False)
     assert sent == ([] if "my calendar" in original else [("web_search", original.rstrip("?"), 7)])
+
+
+@pytest.mark.asyncio
+async def test_read_sources_reach_the_same_conversation_when_no_draft_answer_survives(monkeypatch):
+    import json
+    import time
+    from hashlib import sha256
+
+    from core.conversation import what_the_world_says as world
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_capability_inventory, chat_desktop_evidence as route, chat_no_reply, chat_preflight
+
+    question = "Any news today?"
+    page = {
+        "url": "https://example.org/news/today",
+        "title": "Today's public bulletin",
+        "text": "The public bulletin was released this morning.",
+        "evidence_kind": "article_body",
+        "fetched": True,
+        "fetched_at": time.time(),
+    }
+    page["document_sha256"] = page["material_digest"] = sha256(page["text"].encode()).hexdigest()
+    delivered = []
+
+    async def skill(name, params, *, extra_context, **_kwargs):
+        assert name == "web_search" and params["query"] == question.rstrip("?")
+        assert extra_context["recent_days"] == 7
+        return {"ok": True, "sources": [page]}
+
+    async def gather(message, *, search, progress, **_kwargs):
+        query = message.rstrip("?")
+        progress.searched.append(query)
+        found, = await search(query)
+        source = world.world_source_from_retrieval(found)
+        progress.sources.append(source)
+        progress.read.append(source.location)
+        return progress
+
+    async def deliver(exchange, request, reply, **_kwargs):
+        delivered.append((exchange, request, reply))
+
+    async def receipt(*_args, **_kwargs):
+        pass
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", skill)
+    monkeypatch.setattr(world, "gather_world_evidence", gather)
+    monkeypatch.setattr(chat_preflight, "_complete_logged_exchange", deliver)
+    monkeypatch.setattr("interface.routes.chat._emit_chat_output_receipt", receipt)
+    monkeypatch.setattr(route, "_should_collect_desktop_required_search_evidence", lambda _: (False, "", None))
+    with bind_turn(TurnOutcome()) as turn, bind_turn_evidence_custody(session_id="owner", turn_id=turn.turn_id):
+        await route._what_the_world_says_for_the_turn(question, question, session_id="owner")
+        options = dict(lane="test", failed_status="no_reply", exchange_id="exchange")
+        assert await chat_no_reply.recover_runtime_answer(question, session_id="other", **options) is None
+        assert await chat_no_reply.recover_runtime_answer("What did the mayor say?", session_id="owner", **options) is None
+        recovered = await chat_no_reply.recover_runtime_answer(question, session_id="owner", **options)
+    body = json.loads(recovered.body)
+    assert body["status"] == "supporting_evidence_delivered"
+    assert "[Today's public bulletin](https://example.org/news/today)" in body["response"]
+    assert delivered == [("exchange", question, body["response"])]
