@@ -26,6 +26,8 @@ include_rules = [
     "+core.perception.a_reference_pose_refined_in_current_pixels", # Pure pose-refinement boundary canary; no file or model access.
     "+core.perception.whole_referents_from_source_material", # Pure whole-observation identity/contact canary; no capture or input.
     "+core.perception.a_source_method_with_resolved_values", # Pure bounded source arithmetic canary; no source I/O or input.
+    "+core.agency.what_acts_are_worth", # The learner under her choices, held by offline creatures; none of what she learned.
+    "+core.agency.what_she_does_next", # Option and CameOf, how an offer is put and an outcome told; not her chooser.
     "+core.agency.a_contrast_that_meets_both_tests", # Pure paired-gate ranking canary; no input or model execution.
     "+core.agency.evidence_for_a_requested_relation", # Pure referent/contact-unknowns canary; no provider or input.
     "+core.agency.a_control_trial_and_its_observation_reserve", # Pure deadline/reserve canary; no input execution.

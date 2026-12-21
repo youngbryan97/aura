@@ -31,6 +31,7 @@ from typing import Any
 
 import numpy as np
 
+from core.agency.what_acts_are_worth import HERS, WhatActsAreWorth
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
@@ -39,15 +40,8 @@ logger = logging.getLogger("Aura.WhatSheDoesNext")
 
 __all__ = ["CameOf", "Chosen", "Done", "OUTCOMES_KEPT", "Option", "REST", "WhatSheDoesNext", "get_what_she_does_next", "how_sure", "reset_for_test"]
 
-#: How sure she is of an act's worth before any has been done: worth lies in [-1, 1], and this is the spread of a number
-#: that could be anywhere in it. And how far one outcome is from what the act is worth, as far as is known beforehand.
-UNSURE, NOISE = 1.0 / 3.0, 1.0 / 3.0
-#: How unsure she is at the start of what acts of every sort have in common: a quarter of it, since what one sort of act comes
-#: to says less of another sort than of its own. LIVE 25 November 2026, held as unsure of both, one search that came to nothing
-#: took as much off every goal, request and telling as off looking things up, and she rested.
-SHARED = UNSURE / 4.0
-#: How much the outcomes before still count when a new one comes: the last two or three hundred acts are what is learned from.
-KEEPS = 0.995
+#: How unsure she is at the start, how far one outcome is from what an act is worth, and how much the outcomes before still count.
+UNSURE, NOISE, KEEPS = HERS.unsure, HERS.noise, HERS.keeps
 #: How many choices are kept with their grounds, of every sort together.
 KEPT = 400
 #: How many outcomes of each sort of act are kept once the grounds it was chosen on are let go. What a change to one sort
@@ -206,11 +200,6 @@ def how_sure(acts: np.ndarray, mean: np.ndarray, spread: np.ndarray, rng: np.ran
     return likely, (worth.max(axis=1)[:, None] - worth).mean(axis=0)
 
 
-def _unsure_of(feature: str) -> float:
-    """How unsure she is at the start of what a feature is worth: less of what every sort of act has."""
-    return UNSURE if feature.startswith("kind:") or "/" in feature or "<" in feature else SHARED
-
-
 def _valid_feedback(came: CameOf, cost_s: float) -> bool:
     try:
         return (math.isfinite(cost_s) and cost_s >= 0 and math.isfinite(came.seconds) and came.seconds >= 0
@@ -219,16 +208,14 @@ def _valid_feedback(came: CameOf, cost_s: float) -> bool:
         return False
 
 
-class WhatSheDoesNext:
+class WhatSheDoesNext(WhatActsAreWorth):
     """What she has learned of what acts are worth, and her choices by it. Kept, and the same after she has been closed."""
 
     def __init__(self, path: Path | None = None, *, seed: int | None = None) -> None:
+        super().__init__(HERS)
         self._path = path
         self._lock = checked_lock("agency.what_she_does_next")
         self._write_lock = checked_lock("agency.what_she_does_next.writer")
-        self._names: dict[str, int] = {}
-        self._precision = np.zeros((0, 0))
-        self._pulled = np.zeros(0)
         self._rng = np.random.default_rng(seed)
         #: Its own stream for how sure she is of a choice, so that measuring it changes nothing she draws to choose.
         self._sure = np.random.default_rng(None if seed is None else [seed, 1])
@@ -244,31 +231,6 @@ class WhatSheDoesNext:
 
     # ── what is learned ──────────────────────────────────────────────
 
-    def _vector(self, features: Mapping[str, float], *, grow: bool) -> np.ndarray:
-        if grow:
-            for name in features:
-                if name not in self._names:
-                    self._names[name] = len(self._names)
-            n = len(self._names)
-            if n > len(self._pulled):
-                wider = self._at_the_start()
-                wider[: len(self._pulled), : len(self._pulled)] = self._precision
-                self._precision, self._pulled = wider, np.concatenate([self._pulled, np.zeros(n - len(self._pulled))])
-        x = np.zeros(len(self._names))
-        for name, value in features.items():
-            at = self._names.get(name)
-            if at is not None:
-                x[at] = value
-        return x
-
-    def _at_the_start(self) -> np.ndarray:
-        """How sure she is of each feature's worth before anything is done, as a precision."""
-        return np.diag([1.0 / _unsure_of(name) for name in self._names])
-
-    def _posterior(self) -> tuple[np.ndarray, np.ndarray]:
-        spread = np.linalg.inv(self._precision) if len(self._pulled) else np.zeros((0, 0))
-        return spread @ self._pulled, spread
-
     def expected(self, option: Option) -> tuple[float, float]:
         """What an act is expected to be worth, and how unsure that is."""
         if option.kind == REST:
@@ -277,7 +239,7 @@ class WhatSheDoesNext:
             self._load()
             x = self._vector(option.features(), grow=False)
             mean, spread = self._posterior()
-            unknown = sum(v * v * _unsure_of(n) for n, v in option.features().items() if n not in self._names)
+            unknown = sum(v * v * self.temper.unsure_of(n) for n, v in option.features().items() if n not in self._names)
             return float(x @ mean) if len(mean) else 0.0, math.sqrt(max(0.0, float(x @ spread @ x) if len(mean) else 0.0) + unknown)
 
     def best_expected(self, options: Iterable[Option]) -> Option | None:
@@ -340,10 +302,7 @@ class WhatSheDoesNext:
 
     def _weigh(self, chosen: Chosen, counts: float) -> None:
         """One outcome, into what acts are expected to be worth, as much as it counts."""
-        x = self._vector(chosen.features, grow=True)
-        # What was learned before counts for a little less, and never for less than was known at the start.
-        self._precision = KEEPS * self._precision + (1.0 - KEEPS) * self._at_the_start() + counts * np.outer(x, x) / NOISE
-        self._pulled = KEEPS * self._pulled + counts * x * float(chosen.reward or 0.0) / NOISE
+        self._take_in(chosen.features, float(chosen.reward or 0.0), counts)
         self._weighed += 1
         chosen.weighed, chosen.counts = self._weighed, counts
 
@@ -389,7 +348,7 @@ class WhatSheDoesNext:
         logger.info("Done another way than when she last chose: %s; what came of it before counts for less.", ", ".join(changed))
 
     def _rebuild_from_choices(self) -> None:
-        self._names, self._precision, self._pulled = {}, np.zeros((0, 0)), np.zeros(0)
+        self._forget()
         for chosen in self._choices:
             if chosen.reward is not None and chosen.kind != REST and chosen.features:
                 same = self._ways.get(chosen.kind, chosen.way) == chosen.way
@@ -414,7 +373,7 @@ class WhatSheDoesNext:
             for option in held:
                 self._vector(option.features(), grow=True)
             mean, spread = self._posterior()
-            theta = self._rng.multivariate_normal(mean, spread, method="cholesky") if len(mean) else mean
+            theta = self._drawn(mean, spread, self._rng)
             for option in held:
                 x = self._vector(option.features(), grow=False)
                 rows.append((float(x @ theta), float(x @ mean), math.sqrt(max(0.0, float(x @ spread @ x))), option))

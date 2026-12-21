@@ -8212,10 +8212,40 @@ needs her 27B free (her app down, or her app's own influence trials).
     proof that a system message's first words are a reading. The test that should have seen it deleted the line before it
     looked; its successor takes 14 kinds of desktop turn through the gate to what her model is handed, and fails on
     all 14 with the code as it was.
-- [ ] F07 Digital organism. Repair by selection has fitness and heredity (best
+- [x] F07 Digital organism. Repair by selection has fitness and heredity (best
   parent, child patch, lineage). Left: variants of her that reproduce, inherit
   and are selected over generations, with fitness measured. Lane: no, for the
   offline world.
+  - 21 December. The learner under her own choices is now a part by itself
+    (`core/agency/what_acts_are_worth.py`), and she chooses by it as before:
+    400 rounds of choosing and learning gave the same numbers to the last bit.
+    Creatures of her kind hold it too (`core/organism/her_kind.py`). They are
+    put offers as she is and learn by her own reckoning of what came. What
+    differs from one to the next is five numbers in how they learn, which in
+    her are set by hand. A creature lives on what its choices come to. With
+    food enough for two it splits, and with none it dies. Nothing ranks them
+    or picks a parent.
+  - Measured once on 24 worlds (301 to 324), code frozen first: 1,500 days,
+    10.6 generations. The slope of child on parent was 0.98. Put alone in 12
+    worlds none had lived in, those left came to 0.508 a day and their founders
+    to 0.328, better in 24 of 24. Where children got a founder's numbers and
+    not their parent's the gain was 0.036, and the first line was ahead of it
+    in 24 of 24. Where each ate what another's choice had earned the change was
+    -0.010, and the first line was ahead in all 20 worlds where both lasted.
+    `docs/evidence/F07_CREATURES_OF_HER_KIND.json`, made by
+    `tools/creatures_of_her_kind.py`.
+  - An earlier run (worlds 101 to 124) gave the same for the first line, but
+    its unselected population was fed the average of all and died out in 15 of
+    24, which was counted for the first line. That control was replaced and the
+    whole was run again on new worlds. The earlier run is kept beside it.
+  - It does no better for her. In the creatures' worlds the ones left are ahead
+    of her settings in 24 of 24. Over 362 choices of hers with what came of
+    them, the first run's median settings had a squared error of 0.193 and hers
+    0.159. Bred in worlds that do not change, which is what the first half of
+    her record shows, they came to remember 594 outcomes and not 5, and had
+    0.1435 on the second half to her 0.1389. So nothing of theirs is put in
+    her. What varies is how they learn what acts are worth, and no other part
+    of her.
 - [ ] F08 A way for it to be felt, with more than stress hormones. Not
   started. Left: an appraisal that sets her state from what happens to her and
   what she cares about, into the substrate, shaping her words by measure. No

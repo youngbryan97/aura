@@ -1,0 +1,1786 @@
+{
+ "hers": 0.4143,
+ "worlds": [
+  301,
+  302,
+  303,
+  304,
+  305,
+  306,
+  307,
+  308,
+  309,
+  310,
+  311,
+  312,
+  313,
+  314,
+  315,
+  316,
+  317,
+  318,
+  319,
+  320,
+  321,
+  322,
+  323,
+  324
+ ],
+ "days": 1500,
+ "lineages": {
+  "inherits and is selected": {
+   "founders": 0.3282,
+   "left": 0.5077,
+   "died_out": 0,
+   "gain": 0.1795,
+   "gain_give_or_take": 0.0058,
+   "better_in": 24,
+   "of": 24,
+   "by_sign_p": 1.1920928955078125e-07,
+   "generations": 10.6,
+   "child_on_parent": 0.983
+  },
+  "does not inherit": {
+   "founders": 0.3282,
+   "left": 0.3642,
+   "died_out": 0,
+   "gain": 0.036,
+   "gain_give_or_take": 0.0062,
+   "better_in": 22,
+   "of": 24,
+   "by_sign_p": 3.5881996154785156e-05,
+   "generations": 11.9,
+   "child_on_parent": -0.002,
+   "the_first_is_ahead_of_it_in": 24,
+   "of_those_where_both_lasted": 24,
+   "ahead_by_sign_p": 1.1920928955078125e-07
+  },
+  "is not selected": {
+   "founders": 0.3282,
+   "left": 0.316,
+   "died_out": 4,
+   "gain": -0.0104,
+   "gain_give_or_take": 0.0092,
+   "better_in": 8,
+   "of": 24,
+   "by_sign_p": 0.15158963203430176,
+   "generations": 11.0,
+   "child_on_parent": 0.984,
+   "the_first_is_ahead_of_it_in": 20,
+   "of_those_where_both_lasted": 20,
+   "ahead_by_sign_p": 1.9073486328125e-06
+  }
+ },
+ "ahead_of_hers_in": 24,
+ "rows": [
+  {
+   "world": 301,
+   "lineage": "inherits and is selected",
+   "founders": 0.3254283235729107,
+   "left": 0.5269008427547949,
+   "alive": 129,
+   "lives_ended": 1135,
+   "generations": 9.2,
+   "child_on_parent": 0.98,
+   "selection": {
+    "unsure": -0.0157,
+    "noise": -0.0414,
+    "shared": -0.0169,
+    "remembers": -0.0831,
+    "bold": -0.0441
+   },
+   "median_temper": {
+    "unsure": 0.1139,
+    "noise": 0.0381,
+    "shared": 0.0721,
+    "remembers": 8.2326,
+    "bold": 0.243
+   }
+  },
+  {
+   "world": 301,
+   "lineage": "does not inherit",
+   "founders": 0.3254283235729107,
+   "left": 0.36877017093717795,
+   "alive": 77,
+   "lives_ended": 1276,
+   "generations": 14.8,
+   "child_on_parent": 0.008,
+   "selection": {
+    "unsure": -0.1127,
+    "noise": -0.268,
+    "shared": -0.0553,
+    "remembers": -0.1932,
+    "bold": -0.5594
+   },
+   "median_temper": {
+    "unsure": 0.4723,
+    "noise": 0.093,
+    "shared": 0.3434,
+    "remembers": 102.8016,
+    "bold": 0.2051
+   }
+  },
+  {
+   "world": 301,
+   "lineage": "is not selected",
+   "founders": 0.3254283235729107,
+   "left": 0.3379376500872353,
+   "alive": 49,
+   "lives_ended": 666,
+   "generations": 10.7,
+   "child_on_parent": 0.983,
+   "selection": {
+    "unsure": 0.0255,
+    "noise": 0.0258,
+    "shared": -0.0159,
+    "remembers": -0.0533,
+    "bold": -0.0449
+   },
+   "median_temper": {
+    "unsure": 0.2905,
+    "noise": 0.328,
+    "shared": 0.1579,
+    "remembers": 255.2501,
+    "bold": 0.0924
+   }
+  },
+  {
+   "world": 302,
+   "lineage": "inherits and is selected",
+   "founders": 0.33143429081320813,
+   "left": 0.48572817563413134,
+   "alive": 115,
+   "lives_ended": 1210,
+   "generations": 8.3,
+   "child_on_parent": 0.988,
+   "selection": {
+    "unsure": 0.0594,
+    "noise": 0.0268,
+    "shared": -0.0538,
+    "remembers": -0.0079,
+    "bold": -0.0448
+   },
+   "median_temper": {
+    "unsure": 0.1594,
+    "noise": 0.1973,
+    "shared": 0.0997,
+    "remembers": 11.5472,
+    "bold": 0.1514
+   }
+  },
+  {
+   "world": 302,
+   "lineage": "does not inherit",
+   "founders": 0.33143429081320813,
+   "left": 0.4094815728454022,
+   "alive": 89,
+   "lives_ended": 1388,
+   "generations": 12.3,
+   "child_on_parent": -0.036,
+   "selection": {
+    "unsure": 0.2555,
+    "noise": -0.4268,
+    "shared": -0.1467,
+    "remembers": -0.1088,
+    "bold": -0.6956
+   },
+   "median_temper": {
+    "unsure": 0.5359,
+    "noise": 0.2095,
+    "shared": 0.157,
+    "remembers": 78.6039,
+    "bold": 0.3262
+   }
+  },
+  {
+   "world": 302,
+   "lineage": "is not selected",
+   "founders": 0.33143429081320813,
+   "left": 0.316539346061452,
+   "alive": 77,
+   "lives_ended": 785,
+   "generations": 10.6,
+   "child_on_parent": 0.984,
+   "selection": {
+    "unsure": -0.0132,
+    "noise": 0.0414,
+    "shared": 0.0564,
+    "remembers": 0.0235,
+    "bold": 0.0287
+   },
+   "median_temper": {
+    "unsure": 0.2524,
+    "noise": 1.5542,
+    "shared": 0.486,
+    "remembers": 55.1614,
+    "bold": 0.6331
+   }
+  },
+  {
+   "world": 303,
+   "lineage": "inherits and is selected",
+   "founders": 0.35033705598183684,
+   "left": 0.5051604177730583,
+   "alive": 108,
+   "lives_ended": 1156,
+   "generations": 9.2,
+   "child_on_parent": 0.982,
+   "selection": {
+    "unsure": 0.0769,
+    "noise": -0.0433,
+    "shared": -0.0046,
+    "remembers": -0.0626,
+    "bold": -0.0708
+   },
+   "median_temper": {
+    "unsure": 3.6661,
+    "noise": 0.1034,
+    "shared": 0.2275,
+    "remembers": 5.4475,
+    "bold": 0.0783
+   }
+  },
+  {
+   "world": 303,
+   "lineage": "does not inherit",
+   "founders": 0.35033705598183684,
+   "left": 0.317369645492558,
+   "alive": 59,
+   "lives_ended": 1189,
+   "generations": 9.3,
+   "child_on_parent": 0.001,
+   "selection": {
+    "unsure": 0.0826,
+    "noise": -0.4722,
+    "shared": -0.0542,
+    "remembers": -0.389,
+    "bold": -0.6288
+   },
+   "median_temper": {
+    "unsure": 0.2972,
+    "noise": 0.2937,
+    "shared": 0.3212,
+    "remembers": 44.1608,
+    "bold": 0.6099
+   }
+  },
+  {
+   "world": 303,
+   "lineage": "is not selected",
+   "founders": 0.35033705598183684,
+   "left": 0.31160971749062955,
+   "alive": 45,
+   "lives_ended": 658,
+   "generations": 10.7,
+   "child_on_parent": 0.983,
+   "selection": {
+    "unsure": 0.0107,
+    "noise": -0.0558,
+    "shared": 0.0345,
+    "remembers": 0.1206,
+    "bold": -0.041
+   },
+   "median_temper": {
+    "unsure": 0.5514,
+    "noise": 0.2707,
+    "shared": 0.2383,
+    "remembers": 853.0429,
+    "bold": 0.5185
+   }
+  },
+  {
+   "world": 304,
+   "lineage": "inherits and is selected",
+   "founders": 0.3047020583824393,
+   "left": 0.48151883262504347,
+   "alive": 80,
+   "lives_ended": 875,
+   "generations": 9.1,
+   "child_on_parent": 0.982,
+   "selection": {
+    "unsure": 0.0508,
+    "noise": -0.0826,
+    "shared": 0.0568,
+    "remembers": -0.1471,
+    "bold": -0.0055
+   },
+   "median_temper": {
+    "unsure": 0.9312,
+    "noise": 0.1167,
+    "shared": 0.8574,
+    "remembers": 5.7318,
+    "bold": 0.2804
+   }
+  },
+  {
+   "world": 304,
+   "lineage": "does not inherit",
+   "founders": 0.3047020583824393,
+   "left": 0.3464059886248266,
+   "alive": 73,
+   "lives_ended": 971,
+   "generations": 19.8,
+   "child_on_parent": 0.018,
+   "selection": {
+    "unsure": 0.2192,
+    "noise": -0.3541,
+    "shared": 0.1611,
+    "remembers": -0.2492,
+    "bold": -0.418
+   },
+   "median_temper": {
+    "unsure": 0.5977,
+    "noise": 0.1094,
+    "shared": 0.4308,
+    "remembers": 112.7381,
+    "bold": 0.3504
+   }
+  },
+  {
+   "world": 304,
+   "lineage": "is not selected",
+   "founders": 0.3047020583824393,
+   "left": 0.26920215246034873,
+   "alive": 64,
+   "lives_ended": 641,
+   "generations": 12.1,
+   "child_on_parent": 0.983,
+   "selection": {
+    "unsure": 0.0688,
+    "noise": -0.0184,
+    "shared": -0.0285,
+    "remembers": 0.0446,
+    "bold": -0.0813
+   },
+   "median_temper": {
+    "unsure": 1.6182,
+    "noise": 0.1186,
+    "shared": 0.1928,
+    "remembers": 445.5325,
+    "bold": 0.1049
+   }
+  },
+  {
+   "world": 305,
+   "lineage": "inherits and is selected",
+   "founders": 0.35146527148722057,
+   "left": 0.5324472453060903,
+   "alive": 112,
+   "lives_ended": 1165,
+   "generations": 10.2,
+   "child_on_parent": 0.984,
+   "selection": {
+    "unsure": 0.0581,
+    "noise": 0.0062,
+    "shared": -0.0757,
+    "remembers": -0.0952,
+    "bold": -0.0899
+   },
+   "median_temper": {
+    "unsure": 1.1998,
+    "noise": 0.4451,
+    "shared": 0.0319,
+    "remembers": 6.272,
+    "bold": 0.0648
+   }
+  },
+  {
+   "world": 305,
+   "lineage": "does not inherit",
+   "founders": 0.35146527148722057,
+   "left": 0.3818154555896453,
+   "alive": 86,
+   "lives_ended": 1430,
+   "generations": 11.8,
+   "child_on_parent": 0.006,
+   "selection": {
+    "unsure": 0.3596,
+    "noise": -0.5932,
+    "shared": 0.0957,
+    "remembers": 0.2005,
+    "bold": -0.745
+   },
+   "median_temper": {
+    "unsure": 0.2637,
+    "noise": 0.4158,
+    "shared": 0.3948,
+    "remembers": 32.3225,
+    "bold": 0.3241
+   }
+  },
+  {
+   "world": 305,
+   "lineage": "is not selected",
+   "founders": 0.35146527148722057,
+   "left": 0.2574178662271392,
+   "alive": 43,
+   "lives_ended": 661,
+   "generations": 10.8,
+   "child_on_parent": 0.985,
+   "selection": {
+    "unsure": -0.0127,
+    "noise": 0.0238,
+    "shared": 0.0883,
+    "remembers": 0.0429,
+    "bold": -0.0488
+   },
+   "median_temper": {
+    "unsure": 0.1172,
+    "noise": 0.5066,
+    "shared": 1.2326,
+    "remembers": 83.7249,
+    "bold": 0.4102
+   }
+  },
+  {
+   "world": 306,
+   "lineage": "inherits and is selected",
+   "founders": 0.31551959313863764,
+   "left": 0.5406990026768251,
+   "alive": 75,
+   "lives_ended": 817,
+   "generations": 15.1,
+   "child_on_parent": 0.971,
+   "selection": {
+    "unsure": -0.1049,
+    "noise": -0.0778,
+    "shared": -0.1173,
+    "remembers": -0.1696,
+    "bold": -0.0213
+   },
+   "median_temper": {
+    "unsure": 0.1015,
+    "noise": 0.0748,
+    "shared": 0.0277,
+    "remembers": 6.6181,
+    "bold": 0.2732
+   }
+  },
+  {
+   "world": 306,
+   "lineage": "does not inherit",
+   "founders": 0.31551959313863764,
+   "left": 0.3240166301852578,
+   "alive": 30,
+   "lives_ended": 748,
+   "generations": 12.3,
+   "child_on_parent": -0.039,
+   "selection": {
+    "unsure": -0.202,
+    "noise": -0.4128,
+    "shared": -0.4067,
+    "remembers": -0.2056,
+    "bold": -0.4824
+   },
+   "median_temper": {
+    "unsure": 0.5734,
+    "noise": 0.1628,
+    "shared": 0.1942,
+    "remembers": 31.4827,
+    "bold": 0.8867
+   }
+  },
+  {
+   "world": 306,
+   "lineage": "is not selected",
+   "founders": 0.31551959313863764,
+   "left": null,
+   "alive": 0,
+   "lives_ended": 82,
+   "generations": 0.0,
+   "child_on_parent": 0.983,
+   "selection": {
+    "unsure": -0.0795,
+    "noise": 0.3383,
+    "shared": 0.0013,
+    "remembers": -0.4628,
+    "bold": 0.1712
+   },
+   "median_temper": null
+  },
+  {
+   "world": 307,
+   "lineage": "inherits and is selected",
+   "founders": 0.3585556785200181,
+   "left": 0.4559482630158393,
+   "alive": 95,
+   "lives_ended": 1209,
+   "generations": 11.8,
+   "child_on_parent": 0.984,
+   "selection": {
+    "unsure": -0.0186,
+    "noise": -0.0336,
+    "shared": -0.0447,
+    "remembers": -0.012,
+    "bold": -0.0492
+   },
+   "median_temper": {
+    "unsure": 0.1646,
+    "noise": 0.0413,
+    "shared": 0.0388,
+    "remembers": 18.7385,
+    "bold": 0.1067
+   }
+  },
+  {
+   "world": 307,
+   "lineage": "does not inherit",
+   "founders": 0.3585556785200181,
+   "left": 0.3480888362533743,
+   "alive": 98,
+   "lives_ended": 1358,
+   "generations": 9.4,
+   "child_on_parent": -0.012,
+   "selection": {
+    "unsure": 0.183,
+    "noise": -0.4849,
+    "shared": 0.0408,
+    "remembers": -0.1864,
+    "bold": -0.5523
+   },
+   "median_temper": {
+    "unsure": 0.6073,
+    "noise": 0.2046,
+    "shared": 0.3169,
+    "remembers": 519.4103,
+    "bold": 0.2756
+   }
+  },
+  {
+   "world": 307,
+   "lineage": "is not selected",
+   "founders": 0.3585556785200181,
+   "left": 0.3239838905259554,
+   "alive": 64,
+   "lives_ended": 843,
+   "generations": 8.8,
+   "child_on_parent": 0.99,
+   "selection": {
+    "unsure": -0.0037,
+    "noise": -0.0311,
+    "shared": 0.027,
+    "remembers": -0.0305,
+    "bold": 0.0072
+   },
+   "median_temper": {
+    "unsure": 0.1912,
+    "noise": 0.1972,
+    "shared": 0.349,
+    "remembers": 114.441,
+    "bold": 0.3919
+   }
+  },
+  {
+   "world": 308,
+   "lineage": "inherits and is selected",
+   "founders": 0.29891054931832123,
+   "left": 0.49588059853408034,
+   "alive": 129,
+   "lives_ended": 1219,
+   "generations": 8.7,
+   "child_on_parent": 0.984,
+   "selection": {
+    "unsure": 0.0337,
+    "noise": -0.0451,
+    "shared": -0.0347,
+    "remembers": -0.0562,
+    "bold": -0.0309
+   },
+   "median_temper": {
+    "unsure": 1.1664,
+    "noise": 0.0607,
+    "shared": 0.0568,
+    "remembers": 9.2945,
+    "bold": 0.1168
+   }
+  },
+  {
+   "world": 308,
+   "lineage": "does not inherit",
+   "founders": 0.29891054931832123,
+   "left": 0.337905783488959,
+   "alive": 91,
+   "lives_ended": 1362,
+   "generations": 10.3,
+   "child_on_parent": 0.004,
+   "selection": {
+    "unsure": 0.2037,
+    "noise": -0.5948,
+    "shared": -0.1764,
+    "remembers": 0.024,
+    "bold": -0.6219
+   },
+   "median_temper": {
+    "unsure": 0.3337,
+    "noise": 0.1903,
+    "shared": 0.2099,
+    "remembers": 59.2936,
+    "bold": 0.3349
+   }
+  },
+  {
+   "world": 308,
+   "lineage": "is not selected",
+   "founders": 0.29891054931832123,
+   "left": null,
+   "alive": 0,
+   "lives_ended": 486,
+   "generations": 0.0,
+   "child_on_parent": 0.983,
+   "selection": {
+    "unsure": -0.0343,
+    "noise": -0.0261,
+    "shared": 0.0423,
+    "remembers": 0.019,
+    "bold": 0.011
+   },
+   "median_temper": null
+  },
+  {
+   "world": 309,
+   "lineage": "inherits and is selected",
+   "founders": 0.3627165976025535,
+   "left": 0.4899562907472998,
+   "alive": 108,
+   "lives_ended": 1107,
+   "generations": 9.7,
+   "child_on_parent": 0.984,
+   "selection": {
+    "unsure": 0.036,
+    "noise": -0.0427,
+    "shared": -0.0164,
+    "remembers": -0.1272,
+    "bold": -0.0387
+   },
+   "median_temper": {
+    "unsure": 0.8414,
+    "noise": 0.0799,
+    "shared": 0.2031,
+    "remembers": 7.0416,
+    "bold": 0.13
+   }
+  },
+  {
+   "world": 309,
+   "lineage": "does not inherit",
+   "founders": 0.3627165976025535,
+   "left": 0.4162929628440799,
+   "alive": 73,
+   "lives_ended": 1326,
+   "generations": 9.6,
+   "child_on_parent": 0.018,
+   "selection": {
+    "unsure": 0.1101,
+    "noise": -0.3287,
+    "shared": -0.2822,
+    "remembers": -0.5588,
+    "bold": -0.5082
+   },
+   "median_temper": {
+    "unsure": 0.1734,
+    "noise": 0.3583,
+    "shared": 0.1791,
+    "remembers": 55.3795,
+    "bold": 0.2289
+   }
+  },
+  {
+   "world": 309,
+   "lineage": "is not selected",
+   "founders": 0.3627165976025535,
+   "left": 0.3775126407046196,
+   "alive": 46,
+   "lives_ended": 851,
+   "generations": 17.9,
+   "child_on_parent": 0.976,
+   "selection": {
+    "unsure": 0.039,
+    "noise": 0.0312,
+    "shared": -0.0272,
+    "remembers": 0.0472,
+    "bold": -0.0306
+   },
+   "median_temper": {
+    "unsure": 0.4824,
+    "noise": 1.5679,
+    "shared": 0.0916,
+    "remembers": 254.214,
+    "bold": 0.0613
+   }
+  },
+  {
+   "world": 310,
+   "lineage": "inherits and is selected",
+   "founders": 0.32393878238679125,
+   "left": 0.480736188831641,
+   "alive": 75,
+   "lives_ended": 887,
+   "generations": 12.0,
+   "child_on_parent": 0.989,
+   "selection": {
+    "unsure": -0.0653,
+    "noise": -0.038,
+    "shared": 0.0138,
+    "remembers": -0.1604,
+    "bold": -0.0454
+   },
+   "median_temper": {
+    "unsure": 0.0542,
+    "noise": 0.2027,
+    "shared": 0.1401,
+    "remembers": 5.8316,
+    "bold": 0.2121
+   }
+  },
+  {
+   "world": 310,
+   "lineage": "does not inherit",
+   "founders": 0.32393878238679125,
+   "left": 0.3401845659306651,
+   "alive": 56,
+   "lives_ended": 823,
+   "generations": 16.4,
+   "child_on_parent": 0.015,
+   "selection": {
+    "unsure": 0.2465,
+    "noise": -0.3679,
+    "shared": -0.2231,
+    "remembers": -0.5761,
+    "bold": -0.6272
+   },
+   "median_temper": {
+    "unsure": 0.1518,
+    "noise": 0.2771,
+    "shared": 0.1901,
+    "remembers": 199.9012,
+    "bold": 0.4098
+   }
+  },
+  {
+   "world": 310,
+   "lineage": "is not selected",
+   "founders": 0.32393878238679125,
+   "left": 0.3509817485477815,
+   "alive": 17,
+   "lives_ended": 556,
+   "generations": 12.8,
+   "child_on_parent": 0.984,
+   "selection": {
+    "unsure": -0.067,
+    "noise": -0.0747,
+    "shared": 0.0238,
+    "remembers": 0.0584,
+    "bold": -0.0064
+   },
+   "median_temper": {
+    "unsure": 0.0891,
+    "noise": 0.0716,
+    "shared": 0.3681,
+    "remembers": 280.0582,
+    "bold": 0.5393
+   }
+  },
+  {
+   "world": 311,
+   "lineage": "inherits and is selected",
+   "founders": 0.31528216874101495,
+   "left": 0.5223133275257762,
+   "alive": 79,
+   "lives_ended": 1015,
+   "generations": 10.2,
+   "child_on_parent": 0.983,
+   "selection": {
+    "unsure": -0.0245,
+    "noise": -0.0776,
+    "shared": -0.0155,
+    "remembers": -0.1132,
+    "bold": -0.0343
+   },
+   "median_temper": {
+    "unsure": 0.3035,
+    "noise": 0.1629,
+    "shared": 0.0564,
+    "remembers": 5.1983,
+    "bold": 0.1678
+   }
+  },
+  {
+   "world": 311,
+   "lineage": "does not inherit",
+   "founders": 0.31528216874101495,
+   "left": 0.3738276047427667,
+   "alive": 100,
+   "lives_ended": 1149,
+   "generations": 11.7,
+   "child_on_parent": -0.004,
+   "selection": {
+    "unsure": -0.0238,
+    "noise": -0.9083,
+    "shared": -0.1402,
+    "remembers": -0.5937,
+    "bold": -0.7101
+   },
+   "median_temper": {
+    "unsure": 0.2587,
+    "noise": 0.2156,
+    "shared": 0.2544,
+    "remembers": 24.1755,
+    "bold": 0.2891
+   }
+  },
+  {
+   "world": 311,
+   "lineage": "is not selected",
+   "founders": 0.31528216874101495,
+   "left": 0.304799111001037,
+   "alive": 64,
+   "lives_ended": 642,
+   "generations": 12.9,
+   "child_on_parent": 0.987,
+   "selection": {
+    "unsure": 0.0357,
+    "noise": -0.0114,
+    "shared": -0.0271,
+    "remembers": -0.0681,
+    "bold": 0.0202
+   },
+   "median_temper": {
+    "unsure": 2.3678,
+    "noise": 0.4476,
+    "shared": 0.0846,
+    "remembers": 31.4937,
+    "bold": 0.9729
+   }
+  },
+  {
+   "world": 312,
+   "lineage": "inherits and is selected",
+   "founders": 0.31855560255412235,
+   "left": 0.5120223647789383,
+   "alive": 125,
+   "lives_ended": 1240,
+   "generations": 12.4,
+   "child_on_parent": 0.994,
+   "selection": {
+    "unsure": -0.0047,
+    "noise": -0.0202,
+    "shared": -0.0334,
+    "remembers": -0.0422,
+    "bold": -0.0488
+   },
+   "median_temper": {
+    "unsure": 0.4373,
+    "noise": 0.1909,
+    "shared": 0.0477,
+    "remembers": 9.9366,
+    "bold": 0.1468
+   }
+  },
+  {
+   "world": 312,
+   "lineage": "does not inherit",
+   "founders": 0.31855560255412235,
+   "left": 0.3346209222953145,
+   "alive": 71,
+   "lives_ended": 1115,
+   "generations": 14.3,
+   "child_on_parent": 0.01,
+   "selection": {
+    "unsure": 0.3133,
+    "noise": -0.6787,
+    "shared": 0.0282,
+    "remembers": -0.0496,
+    "bold": -0.5756
+   },
+   "median_temper": {
+    "unsure": 0.2128,
+    "noise": 0.3937,
+    "shared": 0.1692,
+    "remembers": 239.3216,
+    "bold": 0.6829
+   }
+  },
+  {
+   "world": 312,
+   "lineage": "is not selected",
+   "founders": 0.31855560255412235,
+   "left": 0.3141215608342601,
+   "alive": 5,
+   "lives_ended": 726,
+   "generations": 14.0,
+   "child_on_parent": 0.99,
+   "selection": {
+    "unsure": -0.03,
+    "noise": 0.0282,
+    "shared": -0.0262,
+    "remembers": -0.0008,
+    "bold": -0.0157
+   },
+   "median_temper": {
+    "unsure": 0.02,
+    "noise": 0.2279,
+    "shared": 1.0753,
+    "remembers": 102.3929,
+    "bold": 0.1293
+   }
+  },
+  {
+   "world": 313,
+   "lineage": "inherits and is selected",
+   "founders": 0.31403899848971045,
+   "left": 0.496305361127856,
+   "alive": 102,
+   "lives_ended": 1084,
+   "generations": 9.8,
+   "child_on_parent": 0.982,
+   "selection": {
+    "unsure": -0.0552,
+    "noise": -0.0399,
+    "shared": -0.0124,
+    "remembers": -0.0699,
+    "bold": -0.0604
+   },
+   "median_temper": {
+    "unsure": 0.0465,
+    "noise": 0.1583,
+    "shared": 0.1126,
+    "remembers": 12.7732,
+    "bold": 0.1027
+   }
+  },
+  {
+   "world": 313,
+   "lineage": "does not inherit",
+   "founders": 0.31403899848971045,
+   "left": 0.3331120992214989,
+   "alive": 76,
+   "lives_ended": 1237,
+   "generations": 9.8,
+   "child_on_parent": -0.007,
+   "selection": {
+    "unsure": 0.1324,
+    "noise": -0.4864,
+    "shared": -0.2931,
+    "remembers": -0.0661,
+    "bold": -0.6458
+   },
+   "median_temper": {
+    "unsure": 0.3673,
+    "noise": 0.2037,
+    "shared": 0.2161,
+    "remembers": 184.7273,
+    "bold": 0.4595
+   }
+  },
+  {
+   "world": 313,
+   "lineage": "is not selected",
+   "founders": 0.31403899848971045,
+   "left": 0.3146220110938773,
+   "alive": 51,
+   "lives_ended": 759,
+   "generations": 8.6,
+   "child_on_parent": 0.979,
+   "selection": {
+    "unsure": -0.0202,
+    "noise": 0.021,
+    "shared": 0.004,
+    "remembers": -0.0248,
+    "bold": 0.0014
+   },
+   "median_temper": {
+    "unsure": 0.1564,
+    "noise": 0.0602,
+    "shared": 0.2936,
+    "remembers": 31.6301,
+    "bold": 0.4633
+   }
+  },
+  {
+   "world": 314,
+   "lineage": "inherits and is selected",
+   "founders": 0.36631335858958014,
+   "left": 0.5323786157475122,
+   "alive": 78,
+   "lives_ended": 1089,
+   "generations": 10.5,
+   "child_on_parent": 0.979,
+   "selection": {
+    "unsure": -0.0322,
+    "noise": -0.0454,
+    "shared": -0.0475,
+    "remembers": -0.0886,
+    "bold": -0.0415
+   },
+   "median_temper": {
+    "unsure": 0.0779,
+    "noise": 0.0369,
+    "shared": 0.043,
+    "remembers": 7.913,
+    "bold": 0.1737
+   }
+  },
+  {
+   "world": 314,
+   "lineage": "does not inherit",
+   "founders": 0.36631335858958014,
+   "left": 0.37280525531206443,
+   "alive": 76,
+   "lives_ended": 1210,
+   "generations": 9.8,
+   "child_on_parent": -0.023,
+   "selection": {
+    "unsure": -0.0668,
+    "noise": -0.5258,
+    "shared": -0.1994,
+    "remembers": -0.3951,
+    "bold": -0.5224
+   },
+   "median_temper": {
+    "unsure": 0.1719,
+    "noise": 0.1684,
+    "shared": 0.1539,
+    "remembers": 52.3191,
+    "bold": 0.438
+   }
+  },
+  {
+   "world": 314,
+   "lineage": "is not selected",
+   "founders": 0.36631335858958014,
+   "left": 0.27960369233147636,
+   "alive": 85,
+   "lives_ended": 716,
+   "generations": 8.3,
+   "child_on_parent": 0.99,
+   "selection": {
+    "unsure": -0.0053,
+    "noise": -0.0068,
+    "shared": -0.0169,
+    "remembers": -0.0573,
+    "bold": 0.0182
+   },
+   "median_temper": {
+    "unsure": 0.3725,
+    "noise": 0.1442,
+    "shared": 0.2375,
+    "remembers": 80.0154,
+    "bold": 0.8428
+   }
+  },
+  {
+   "world": 315,
+   "lineage": "inherits and is selected",
+   "founders": 0.34218394263491464,
+   "left": 0.5246739882270227,
+   "alive": 128,
+   "lives_ended": 1134,
+   "generations": 8.0,
+   "child_on_parent": 0.975,
+   "selection": {
+    "unsure": -0.0133,
+    "noise": -0.0436,
+    "shared": -0.0618,
+    "remembers": -0.1309,
+    "bold": -0.0708
+   },
+   "median_temper": {
+    "unsure": 0.4688,
+    "noise": 0.1119,
+    "shared": 0.0429,
+    "remembers": 5.257,
+    "bold": 0.086
+   }
+  },
+  {
+   "world": 315,
+   "lineage": "does not inherit",
+   "founders": 0.34218394263491464,
+   "left": 0.39056639131510656,
+   "alive": 50,
+   "lives_ended": 1168,
+   "generations": 9.7,
+   "child_on_parent": 0.007,
+   "selection": {
+    "unsure": 0.1866,
+    "noise": -0.6173,
+    "shared": -0.4655,
+    "remembers": -1.0838,
+    "bold": -0.8328
+   },
+   "median_temper": {
+    "unsure": 0.6979,
+    "noise": 0.1216,
+    "shared": 0.1717,
+    "remembers": 55.975,
+    "bold": 0.2593
+   }
+  },
+  {
+   "world": 315,
+   "lineage": "is not selected",
+   "founders": 0.34218394263491464,
+   "left": 0.2714993190794771,
+   "alive": 14,
+   "lives_ended": 717,
+   "generations": 10.1,
+   "child_on_parent": 0.975,
+   "selection": {
+    "unsure": 0.0106,
+    "noise": -0.0754,
+    "shared": 0.012,
+    "remembers": 0.1074,
+    "bold": -0.0391
+   },
+   "median_temper": {
+    "unsure": 0.8078,
+    "noise": 0.0276,
+    "shared": 0.6921,
+    "remembers": 3488.0561,
+    "bold": 0.1789
+   }
+  },
+  {
+   "world": 316,
+   "lineage": "inherits and is selected",
+   "founders": 0.2826913964911954,
+   "left": 0.4974146537339223,
+   "alive": 140,
+   "lives_ended": 1248,
+   "generations": 9.7,
+   "child_on_parent": 0.979,
+   "selection": {
+    "unsure": 0.0573,
+    "noise": -0.0484,
+    "shared": -0.0702,
+    "remembers": -0.0581,
+    "bold": -0.0465
+   },
+   "median_temper": {
+    "unsure": 1.4191,
+    "noise": 0.0483,
+    "shared": 0.0312,
+    "remembers": 12.8818,
+    "bold": 0.1984
+   }
+  },
+  {
+   "world": 316,
+   "lineage": "does not inherit",
+   "founders": 0.2826913964911954,
+   "left": 0.32520086763572803,
+   "alive": 91,
+   "lives_ended": 1373,
+   "generations": 8.3,
+   "child_on_parent": -0.006,
+   "selection": {
+    "unsure": 0.2897,
+    "noise": -0.752,
+    "shared": -0.2879,
+    "remembers": -0.0398,
+    "bold": -0.6075
+   },
+   "median_temper": {
+    "unsure": 0.7139,
+    "noise": 0.2282,
+    "shared": 0.1108,
+    "remembers": 185.1401,
+    "bold": 0.4477
+   }
+  },
+  {
+   "world": 316,
+   "lineage": "is not selected",
+   "founders": 0.2826913964911954,
+   "left": 0.26658799325808996,
+   "alive": 34,
+   "lives_ended": 902,
+   "generations": 6.7,
+   "child_on_parent": 0.988,
+   "selection": {
+    "unsure": -0.0187,
+    "noise": -0.0015,
+    "shared": 0.0031,
+    "remembers": 0.054,
+    "bold": -0.0057
+   },
+   "median_temper": {
+    "unsure": 1.1606,
+    "noise": 0.1542,
+    "shared": 0.0638,
+    "remembers": 195.5218,
+    "bold": 0.9296
+   }
+  },
+  {
+   "world": 317,
+   "lineage": "inherits and is selected",
+   "founders": 0.34649374455014176,
+   "left": 0.5237215373414683,
+   "alive": 112,
+   "lives_ended": 1015,
+   "generations": 10.8,
+   "child_on_parent": 0.982,
+   "selection": {
+    "unsure": 0.0054,
+    "noise": 0.02,
+    "shared": -0.0757,
+    "remembers": -0.1237,
+    "bold": -0.0716
+   },
+   "median_temper": {
+    "unsure": 0.2154,
+    "noise": 0.2289,
+    "shared": 0.0288,
+    "remembers": 5.5305,
+    "bold": 0.0913
+   }
+  },
+  {
+   "world": 317,
+   "lineage": "does not inherit",
+   "founders": 0.34649374455014176,
+   "left": 0.3977716744600716,
+   "alive": 84,
+   "lives_ended": 1170,
+   "generations": 9.9,
+   "child_on_parent": -0.015,
+   "selection": {
+    "unsure": 0.428,
+    "noise": -0.3884,
+    "shared": -0.3239,
+    "remembers": -0.0318,
+    "bold": -0.9749
+   },
+   "median_temper": {
+    "unsure": 0.2017,
+    "noise": 0.1956,
+    "shared": 0.1535,
+    "remembers": 76.4691,
+    "bold": 0.3641
+   }
+  },
+  {
+   "world": 317,
+   "lineage": "is not selected",
+   "founders": 0.34649374455014176,
+   "left": 0.25272383777740126,
+   "alive": 85,
+   "lives_ended": 621,
+   "generations": 11.7,
+   "child_on_parent": 0.981,
+   "selection": {
+    "unsure": -0.0275,
+    "noise": -0.0218,
+    "shared": -0.033,
+    "remembers": 0.0142,
+    "bold": 0.0135
+   },
+   "median_temper": {
+    "unsure": 0.0566,
+    "noise": 0.273,
+    "shared": 0.0669,
+    "remembers": 170.9203,
+    "bold": 0.8323
+   }
+  },
+  {
+   "world": 318,
+   "lineage": "inherits and is selected",
+   "founders": 0.34654355477072785,
+   "left": 0.5111633952356379,
+   "alive": 103,
+   "lives_ended": 911,
+   "generations": 11.3,
+   "child_on_parent": 0.973,
+   "selection": {
+    "unsure": 0.0917,
+    "noise": -0.0956,
+    "shared": 0.001,
+    "remembers": -0.1951,
+    "bold": -0.0351
+   },
+   "median_temper": {
+    "unsure": 2.3318,
+    "noise": 0.0469,
+    "shared": 0.0999,
+    "remembers": 4.4249,
+    "bold": 0.2096
+   }
+  },
+  {
+   "world": 318,
+   "lineage": "does not inherit",
+   "founders": 0.34654355477072785,
+   "left": 0.3966040804255592,
+   "alive": 70,
+   "lives_ended": 1010,
+   "generations": 9.9,
+   "child_on_parent": -0.012,
+   "selection": {
+    "unsure": 0.2144,
+    "noise": -0.3696,
+    "shared": -0.1624,
+    "remembers": -0.6536,
+    "bold": -0.6417
+   },
+   "median_temper": {
+    "unsure": 0.2553,
+    "noise": 0.0857,
+    "shared": 0.2721,
+    "remembers": 40.8779,
+    "bold": 0.2255
+   }
+  },
+  {
+   "world": 318,
+   "lineage": "is not selected",
+   "founders": 0.34654355477072785,
+   "left": 0.403979506217978,
+   "alive": 65,
+   "lives_ended": 604,
+   "generations": 10.6,
+   "child_on_parent": 0.982,
+   "selection": {
+    "unsure": 0.0147,
+    "noise": -0.0225,
+    "shared": -0.0267,
+    "remembers": -0.0541,
+    "bold": -0.0583
+   },
+   "median_temper": {
+    "unsure": 0.3249,
+    "noise": 1.918,
+    "shared": 0.0403,
+    "remembers": 7.3242,
+    "bold": 0.0935
+   }
+  },
+  {
+   "world": 319,
+   "lineage": "inherits and is selected",
+   "founders": 0.3489980483402999,
+   "left": 0.5251297327041624,
+   "alive": 56,
+   "lives_ended": 823,
+   "generations": 12.9,
+   "child_on_parent": 0.985,
+   "selection": {
+    "unsure": 0.0361,
+    "noise": 0.0664,
+    "shared": -0.0452,
+    "remembers": -0.0875,
+    "bold": -0.0718
+   },
+   "median_temper": {
+    "unsure": 1.3621,
+    "noise": 2.2823,
+    "shared": 0.0412,
+    "remembers": 5.2615,
+    "bold": 0.0664
+   }
+  },
+  {
+   "world": 319,
+   "lineage": "does not inherit",
+   "founders": 0.3489980483402999,
+   "left": 0.36627370075998233,
+   "alive": 30,
+   "lives_ended": 792,
+   "generations": 16.7,
+   "child_on_parent": 0.026,
+   "selection": {
+    "unsure": 0.1152,
+    "noise": -0.0751,
+    "shared": -0.175,
+    "remembers": -0.6976,
+    "bold": -0.4223
+   },
+   "median_temper": {
+    "unsure": 0.3609,
+    "noise": 0.2369,
+    "shared": 0.4709,
+    "remembers": 125.4417,
+    "bold": 0.437
+   }
+  },
+  {
+   "world": 319,
+   "lineage": "is not selected",
+   "founders": 0.3489980483402999,
+   "left": null,
+   "alive": 0,
+   "lives_ended": 270,
+   "generations": 0.0,
+   "child_on_parent": 0.975,
+   "selection": {
+    "unsure": 0.3191,
+    "noise": 0.1386,
+    "shared": 0.1237,
+    "remembers": -0.0471,
+    "bold": -0.0791
+   },
+   "median_temper": null
+  },
+  {
+   "world": 320,
+   "lineage": "inherits and is selected",
+   "founders": 0.34421821989722784,
+   "left": 0.5296134802385012,
+   "alive": 72,
+   "lives_ended": 971,
+   "generations": 12.1,
+   "child_on_parent": 0.986,
+   "selection": {
+    "unsure": 0.0428,
+    "noise": 0.032,
+    "shared": -0.0224,
+    "remembers": -0.1199,
+    "bold": -0.0643
+   },
+   "median_temper": {
+    "unsure": 1.1242,
+    "noise": 0.3199,
+    "shared": 0.0803,
+    "remembers": 7.1859,
+    "bold": 0.1235
+   }
+  },
+  {
+   "world": 320,
+   "lineage": "does not inherit",
+   "founders": 0.34421821989722784,
+   "left": 0.34435482051712896,
+   "alive": 61,
+   "lives_ended": 1003,
+   "generations": 13.9,
+   "child_on_parent": -0.001,
+   "selection": {
+    "unsure": 0.0319,
+    "noise": -0.3477,
+    "shared": -0.2191,
+    "remembers": -0.543,
+    "bold": -0.8075
+   },
+   "median_temper": {
+    "unsure": 0.5664,
+    "noise": 0.2712,
+    "shared": 0.1578,
+    "remembers": 54.8013,
+    "bold": 0.6304
+   }
+  },
+  {
+   "world": 320,
+   "lineage": "is not selected",
+   "founders": 0.34421821989722784,
+   "left": null,
+   "alive": 0,
+   "lives_ended": 64,
+   "generations": 0.0,
+   "child_on_parent": 0.981,
+   "selection": {
+    "unsure": 0.4444,
+    "noise": 1.2911,
+    "shared": 0.3419,
+    "remembers": 0.465,
+    "bold": -0.034
+   },
+   "median_temper": null
+  },
+  {
+   "world": 321,
+   "lineage": "inherits and is selected",
+   "founders": 0.33163248122443717,
+   "left": 0.5166481952501931,
+   "alive": 78,
+   "lives_ended": 1246,
+   "generations": 10.5,
+   "child_on_parent": 0.983,
+   "selection": {
+    "unsure": -0.0219,
+    "noise": -0.0797,
+    "shared": -0.029,
+    "remembers": -0.0744,
+    "bold": -0.0141
+   },
+   "median_temper": {
+    "unsure": 0.0622,
+    "noise": 0.0579,
+    "shared": 0.041,
+    "remembers": 9.5737,
+    "bold": 0.3139
+   }
+  },
+  {
+   "world": 321,
+   "lineage": "does not inherit",
+   "founders": 0.33163248122443717,
+   "left": 0.3703423168269801,
+   "alive": 85,
+   "lives_ended": 1403,
+   "generations": 11.6,
+   "child_on_parent": -0.01,
+   "selection": {
+    "unsure": -0.2965,
+    "noise": -0.6797,
+    "shared": -0.4002,
+    "remembers": -0.3775,
+    "bold": -0.7779
+   },
+   "median_temper": {
+    "unsure": 0.1995,
+    "noise": 0.3246,
+    "shared": 0.2536,
+    "remembers": 60.2894,
+    "bold": 0.393
+   }
+  },
+  {
+   "world": 321,
+   "lineage": "is not selected",
+   "founders": 0.33163248122443717,
+   "left": 0.33434078468333245,
+   "alive": 79,
+   "lives_ended": 739,
+   "generations": 11.3,
+   "child_on_parent": 0.989,
+   "selection": {
+    "unsure": 0.0313,
+    "noise": -0.0136,
+    "shared": -0.0196,
+    "remembers": 0.0102,
+    "bold": 0.0026
+   },
+   "median_temper": {
+    "unsure": 0.1903,
+    "noise": 0.0717,
+    "shared": 0.2713,
+    "remembers": 138.9576,
+    "bold": 2.3818
+   }
+  },
+  {
+   "world": 322,
+   "lineage": "inherits and is selected",
+   "founders": 0.31391100941665034,
+   "left": 0.51344335539148,
+   "alive": 125,
+   "lives_ended": 1235,
+   "generations": 9.7,
+   "child_on_parent": 0.984,
+   "selection": {
+    "unsure": 0.04,
+    "noise": 0.0104,
+    "shared": -0.0317,
+    "remembers": -0.1109,
+    "bold": -0.053
+   },
+   "median_temper": {
+    "unsure": 1.0844,
+    "noise": 0.1655,
+    "shared": 0.0683,
+    "remembers": 8.0832,
+    "bold": 0.0939
+   }
+  },
+  {
+   "world": 322,
+   "lineage": "does not inherit",
+   "founders": 0.31391100941665034,
+   "left": 0.38456260965647177,
+   "alive": 98,
+   "lives_ended": 1293,
+   "generations": 9.4,
+   "child_on_parent": 0.008,
+   "selection": {
+    "unsure": 0.1435,
+    "noise": -0.7509,
+    "shared": -0.3343,
+    "remembers": -0.751,
+    "bold": -0.8261
+   },
+   "median_temper": {
+    "unsure": 0.6477,
+    "noise": 0.2076,
+    "shared": 0.3803,
+    "remembers": 84.8626,
+    "bold": 0.3925
+   }
+  },
+  {
+   "world": 322,
+   "lineage": "is not selected",
+   "founders": 0.31391100941665034,
+   "left": 0.3098543279131902,
+   "alive": 80,
+   "lives_ended": 672,
+   "generations": 8.3,
+   "child_on_parent": 0.986,
+   "selection": {
+    "unsure": -0.0138,
+    "noise": -0.0,
+    "shared": -0.0012,
+    "remembers": 0.0148,
+    "bold": 0.0337
+   },
+   "median_temper": {
+    "unsure": 1.0231,
+    "noise": 1.9926,
+    "shared": 0.2417,
+    "remembers": 24.999,
+    "bold": 0.8308
+   }
+  },
+  {
+   "world": 323,
+   "lineage": "inherits and is selected",
+   "founders": 0.30265972797737856,
+   "left": 0.5164012014151922,
+   "alive": 115,
+   "lives_ended": 1043,
+   "generations": 12.2,
+   "child_on_parent": 0.985,
+   "selection": {
+    "unsure": -0.0076,
+    "noise": -0.0707,
+    "shared": -0.0212,
+    "remembers": -0.1643,
+    "bold": -0.0462
+   },
+   "median_temper": {
+    "unsure": 0.0949,
+    "noise": 0.1058,
+    "shared": 0.0596,
+    "remembers": 6.2022,
+    "bold": 0.1704
+   }
+  },
+  {
+   "world": 323,
+   "lineage": "does not inherit",
+   "founders": 0.30265972797737856,
+   "left": 0.38630696365167566,
+   "alive": 77,
+   "lives_ended": 1049,
+   "generations": 11.5,
+   "child_on_parent": -0.014,
+   "selection": {
+    "unsure": 0.138,
+    "noise": -0.4588,
+    "shared": -0.1157,
+    "remembers": -0.3265,
+    "bold": -0.4538
+   },
+   "median_temper": {
+    "unsure": 0.1943,
+    "noise": 0.3662,
+    "shared": 0.0657,
+    "remembers": 85.834,
+    "bold": 0.1657
+   }
+  },
+  {
+   "world": 323,
+   "lineage": "is not selected",
+   "founders": 0.30265972797737856,
+   "left": 0.3826130827789112,
+   "alive": 67,
+   "lives_ended": 722,
+   "generations": 12.4,
+   "child_on_parent": 0.99,
+   "selection": {
+    "unsure": -0.0458,
+    "noise": -0.0177,
+    "shared": 0.0197,
+    "remembers": 0.0333,
+    "bold": 0.0168
+   },
+   "median_temper": {
+    "unsure": 0.1513,
+    "noise": 0.5092,
+    "shared": 0.276,
+    "remembers": 296.4431,
+    "bold": 0.3547
+   }
+  },
+  {
+   "world": 324,
+   "lineage": "inherits and is selected",
+   "founders": 0.28036665549703893,
+   "left": 0.4695836270368637,
+   "alive": 123,
+   "lives_ended": 1072,
+   "generations": 10.2,
+   "child_on_parent": 0.983,
+   "selection": {
+    "unsure": -0.0056,
+    "noise": -0.0612,
+    "shared": 0.0224,
+    "remembers": -0.0751,
+    "bold": -0.015
+   },
+   "median_temper": {
+    "unsure": 0.3926,
+    "noise": 0.1055,
+    "shared": 0.2114,
+    "remembers": 16.9317,
+    "bold": 0.276
+   }
+  },
+  {
+   "world": 324,
+   "lineage": "does not inherit",
+   "founders": 0.28036665549703893,
+   "left": 0.37479202590040117,
+   "alive": 63,
+   "lives_ended": 1129,
+   "generations": 12.1,
+   "child_on_parent": 0.004,
+   "selection": {
+    "unsure": 0.0872,
+    "noise": -1.0135,
+    "shared": -0.186,
+    "remembers": -0.2008,
+    "bold": -0.7568
+   },
+   "median_temper": {
+    "unsure": 0.5733,
+    "noise": 0.2649,
+    "shared": 0.1144,
+    "remembers": 92.4622,
+    "bold": 0.2167
+   }
+  },
+  {
+   "world": 324,
+   "lineage": "is not selected",
+   "founders": 0.28036665549703893,
+   "left": 0.3399111562128189,
+   "alive": 115,
+   "lives_ended": 716,
+   "generations": 10.4,
+   "child_on_parent": 0.982,
+   "selection": {
+    "unsure": -0.015,
+    "noise": -0.0454,
+    "shared": 0.0097,
+    "remembers": 0.0181,
+    "bold": -0.0311
+   },
+   "median_temper": {
+    "unsure": 0.997,
+    "noise": 0.0784,
+    "shared": 1.1312,
+    "remembers": 163.4645,
+    "bold": 0.1978
+   }
+  }
+ ],
+ "code": {
+  "core/organism/her_kind.py": "8b4b4ebf66acb78da63d8a2aaf7f206d7c1bc3a81cc953cca211c3742d52a68f",
+  "core/agency/what_acts_are_worth.py": "59cbbdd9ec774d69d6d8069178d24210fa79dc541145d6383dee492ff1c41cc6",
+  "tools/creatures_of_her_kind.py": "ccaffd288dea75ad48c7d0155a46be386afa592f718721c821c8cd69ad6278ff"
+ }
+}
