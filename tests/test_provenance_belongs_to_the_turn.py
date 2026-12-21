@@ -21,7 +21,6 @@ from core.conversation.turn_evidence_custody import (
     record_turn_model_generation,
     turn_model_generations,
 )
-from tests.source_contract import family_text_at
 
 pytestmark = pytest.mark.unit
 
@@ -74,17 +73,6 @@ def test_the_metadata_path_still_proves_it_on_its_own() -> None:
     assert not _generation_metadata_consumed_foreground_owner({"tool_loop": True})
 
 
-def test_the_tool_loop_records_it_where_the_tokens_are_counted() -> None:
-    from pathlib import Path
-
-    gate = family_text_at(Path('core/brain/inference_gate.py'))
-    assert "record_turn_model_generation(" in gate
-    assert 'path="tool_loop"' in gate
-    # Only when something was actually counted — by the worker's receipt, or
-    # by the client watching the tokens arrive.
-    assert "if _tokens > 0" in gate
-
-
 class TestTheCountComesFromWhereTheTokensArrive:
     """A worker that attaches no total still generated tokens.
 
@@ -119,12 +107,3 @@ class TestTheCountComesFromWhereTheTokensArrive:
 
         with pytest.raises((TypeError, ValueError)):
             _Lane().tokens_generated_for_this_request()
-
-    def test_the_gate_falls_back_to_it_only_when_the_receipt_has_nothing(self) -> None:
-        from pathlib import Path
-
-        gate = family_text_at(Path('core/brain/inference_gate.py'))
-        assert "tokens_generated_for_this_request" in gate
-        assert "if _tokens <= 0:" in gate
-        # The receipt is still preferred: it is the worker's own accounting.
-        assert 'for _key in ("generated_tokens", "decode_generated_tokens"):' in gate

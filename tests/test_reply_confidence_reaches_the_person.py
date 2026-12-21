@@ -160,8 +160,8 @@ def test_the_mark_reads_as_a_caveat_not_an_error():
     assert "border:" in block
 
 
-def test_a_reply_her_smaller_model_wrote_is_tagged_so():
+def test_a_reply_her_fallback_model_wrote_is_tagged_so():
     """The ladder's replies go out as "fallback"; the tag replaced a parenthesis in the text."""
     assert "fallback" in _server_vocabulary()
-    assert _badge_for(["fallback"]) == ["Smaller model"]
+    assert _badge_for(["fallback"]) == ["Fallback model"]
     assert ".aura-badge.smaller-model" in AURA_CSS.read_text(encoding="utf-8")
