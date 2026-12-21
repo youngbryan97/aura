@@ -182,12 +182,14 @@ _DATED = re.compile(r"\b(?:current(?:ly)?|now|today|latest|recent(?:ly)?|as of|t
 
 
 def checkable(claim: str) -> bool:
-    """A factual claim a source can settle: it names something, and it is not an opinion, an evaluation, a
-    prediction or a preference, nor a question."""
+    """A factual claim a source can settle: it names something, or says what is so of a kind of thing in general, and it is
+    not an opinion, an evaluation, a prediction or a preference, nor a question."""
+    from core.epistemics.what_a_sentence_says import is_of_a_kind_in_general
+
     text = " ".join(str(claim or "").split())
     if not text or text.endswith("?") or _NOT_A_FACT.search(text):
         return False
-    return bool(_NAMES_SOMETHING.search(text[1:] if text[:1].isupper() else text))
+    return bool(_NAMES_SOMETHING.search(text[1:] if text[:1].isupper() else text)) or is_of_a_kind_in_general(text)
 
 
 def dated(claim: str) -> bool:

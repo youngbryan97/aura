@@ -928,7 +928,8 @@ async def her_check_reads(request: str, previous_reply: str = "", *, timeout_s: 
     """
     from core.language.search_request import asks_to_check
 
-    asked = asks_to_check(request)
+    # Off the loop: her grammar cannot be loaded on it, and the first turn of a day may come before it is.
+    asked = await asyncio.to_thread(asks_to_check, request)
     if not asked.asked:
         return []
     from types import SimpleNamespace

@@ -47,6 +47,7 @@ from core.language.concepts import mentions_object_class
 from core.language.english_grammar import parse
 from core.language.learned_matcher import LearnedMatcher
 from core.language.model_features import model_hidden_features
+from core.language.whether_it_is_true import asked_if_true, what_was_said
 
 logger = logging.getLogger(__name__)
 
@@ -329,36 +330,6 @@ _ASKS_TO_CHECK = LearnedMatcher(
     features=model_hidden_features,
 )
 
-#: The grammar floor for it, each a sentence of the request: an instruction to check whose object is what was said
-#: ("check that", "verify it for me") or a whether-clause; or a question whether something is true.
-_CHECK_INSTRUCTION = re.compile(
-    r"^\s*(?:(?:please|so|ok(?:ay)?|and|can you|could you|would you|will you)[\s,]+)*"
-    r"(?:check|verify|fact[- ]?check|double[- ]?check|confirm)\b[\s,]*(?P<object>.*?)[\s.!?]*$",
-    re.IGNORECASE,
-)
-_POINTS_AT_WHAT_WAS_SAID = re.compile(
-    r"^(?:(?:that|this|it)(?:\s+(?:claim|fact|statement|one|part))?)?(?:\s+(?:for me|online|please|out|again))*$",
-    re.IGNORECASE,
-)
-_WHETHER = re.compile(r"^(?:for me\s+)?(?:whether|if)\s+(?P<claim>.+)$", re.IGNORECASE)
-_TRUE_THAT = re.compile(
-    r"^\s*(?:so\s+|but\s+)?(?:is|isn'?t)\s+it\s+(?:really\s+|actually\s+)?(?:true|right|correct|accurate|the case|a fact)"
-    r"\s+that\s+(?P<claim>.+?)[\s?.!]*$",
-    re.IGNORECASE,
-)
-#: Who said it, before what was said: "I read that X" asks about X, not about the reading.
-_REPORTED = re.compile(
-    r"^(?:i|we|someone|somebody|people|they|my\s+\w+)\s+(?:read|heard|saw|was told|were told|told me|said|say|says|"
-    r"claim(?:s|ed)?)\s+(?:somewhere\s+|online\s+)?that\s+",
-    re.IGNORECASE,
-)
-_IS_THAT_TRUE = re.compile(
-    r"^\s*(?:so\s+|but\s+)?(?:is|isn'?t)\s+(?:that|this|it)\s+(?:really\s+|actually\s+)?(?:true|right|correct|accurate|so)"
-    r"[\s?.!]*$",
-    re.IGNORECASE,
-)
-
-
 @dataclass(frozen=True)
 class CheckRequest:
     """Whether a request asks her to check something, the claim when it states one, and whether it points at what
@@ -375,25 +346,21 @@ def asks_to_check(text: str, *, explicit_only: bool = False) -> CheckRequest:
     message = re.sub(r"https?://\S+", " ", str(text or "")).strip()
     # Each sentence with its own end, so a question is still a question; a figure's comma or point does not end one.
     sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+(?=[A-Z\"'])", message) if part.strip()]
-    asked, claim, points_back = False, "", False
+    asked, claim, points_back, alone = False, "", False, False
     statements: list[str] = []
     for sentence in sentences:
-        instruction, said = _CHECK_INSTRUCTION.match(sentence), _TRUE_THAT.match(sentence)
-        if said:
-            asked, claim = True, claim or said["claim"].strip()
-        elif instruction and _WHETHER.match(instruction["object"]):
-            asked, claim = True, claim or _WHETHER.match(instruction["object"])["claim"].strip()
-        elif (instruction and _POINTS_AT_WHAT_WAS_SAID.match(instruction["object"])) or _IS_THAT_TRUE.match(sentence):
-            asked, points_back = True, True
+        if (found := asked_if_true(sentence)) is not None:
+            asked, claim, points_back = True, claim or found.claim, points_back or not found.claim
+            alone = found.alone
         elif not sentence.endswith("?"):
             statements.append(sentence.rstrip(" .!"))
     if not asked and message and not explicit_only and _ASKS_TO_CHECK.decide_without_waiting(message):
         asked, points_back = True, True
     if asked and not claim and statements:
         # "The speed of light is exactly c. Can you check that?": what it points at is said in the request itself.
-        claim, points_back = " ".join(statements), False
-    only_explicit_claim = bool(claim and not points_back and len(sentences) == 1 and message == str(text or "").strip())
-    return CheckRequest(asked, _REPORTED.sub("", claim), points_back and not claim, only_explicit_claim)
+        claim = " ".join(what_was_said(statement) for statement in statements)
+    points_back = points_back and not claim
+    return CheckRequest(asked, claim, points_back, bool(alone and claim and len(sentences) == 1 and message == str(text or "").strip()))
 
 
 def only_points_back(text: str) -> bool:

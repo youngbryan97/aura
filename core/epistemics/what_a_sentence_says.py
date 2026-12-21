@@ -23,6 +23,7 @@ __all__ = [
     "how_many",
     "hung_on",
     "is_a_kind",
+    "is_of_a_kind_in_general",
     "is_past",
     "measured",
     "named_acts_in",
@@ -362,6 +363,41 @@ def what_is_claimed(claim: str) -> Said | None:
     if any(word.pos_ == "PRON" for word in read):
         return None
     return found[0]
+
+
+def is_of_a_kind_in_general(claim: str) -> bool:
+    """Whether a claim is of a kind of thing and not of one the speaker has in mind: "whales are mammals" and "a spider has eight
+    legs" are, "the invoice arrived" and "my dog is asleep" are not. "The heart has four chambers" could be either, and is not
+    taken for one."""
+    from core.language.english_grammar import parse
+
+    # Begun with a capital, "honey never spoils" is of someone called Honey. Said inside another sentence it needs none.
+    text = claim.strip().rstrip(".")
+    read = parse(f"It is true that {text[:1].lower()}{text[1:]}.")
+    clause = child_of(read[0].sent.root, "ccomp") if read is not None and len(list(read.sents)) == 1 else None
+    subject = child_of(clause, *_SUBJECT) if clause is not None else None
+    if subject is None or subject.pos_ != "NOUN" or not _is_so_in_general(clause) or _points_at_one(subject):
+        return False
+    return not any(word.pos_ == "PRON" or word.tag_ == "PRP$" or word.pos_ == "NOUN" and not _is_the_only_one(word) and _points_at_one(word)
+                   for word in clause.subtree)
+
+
+def _is_so_in_general(verb: Any) -> bool:
+    """Whether a verb says what is so at any time ("have", "are found", "can swim"), not what is going on or has come about."""
+    helping = [one for one in verb.children if one.dep_ in ("aux", "auxpass")]
+    if not helping:
+        return verb.tag_ in ("VBZ", "VBP")
+    return verb.tag_ != "VBG" and helping[0].tag_ in ("VBZ", "VBP", "MD") and helping[0].lemma_ != "have"
+
+
+def _points_at_one(noun: Any) -> bool:
+    """Whether a noun is said with "the", "this" or "that"."""
+    return any("Def" in one.morph.get("Definite") or "Dem" in one.morph.get("PronType") for one in noun.children if one.dep_ == "det")
+
+
+def _is_the_only_one(noun: Any) -> bool:
+    """Whether "the" is said of a noun for what else is said of it: "the hardest mineral", "the capital of a country"."""
+    return bool(hung_on(noun)) or any(one.tag_ in ("JJS", "RBS") for one in noun.children)
 
 
 def measured(quality: Any) -> tuple[float, int, Any] | None:

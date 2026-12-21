@@ -11510,6 +11510,14 @@ needs her 27B free (her app down, or her app's own influence trials).
     handed the readings and worked the verdict out again. Where the sources settle nothing the turn goes on as before,
     with what was read beside it and without reading it twice (`core/conversation/what_her_check_found.py`,
     `tests/test_her_runtime_says_what_her_check_found.py`).
+  - 21 December: whether a message asks if something is true was read by six patterns of the words it opens with, which heard
+    52 of 70 ways of asking. "Hey Aura, is it true ..." and "can you check that ..." were not among them. It is now read from
+    the parts of the sentence and what its words are: a question whether "it" or "the claim that ..." is true, or an act of
+    checking and the clause it is of. On 35 phrasings kept back while it was built the patterns read 27 and this reads 35.
+    I wrote those phrasings myself; none are from people talking to her. A claim about a kind of thing ("penguins are birds")
+    can now be checked too, and one about a thing the speaker has in mind ("the invoice arrived") is still not looked up. "The
+    heart has four chambers" could be either and is not taken. What is an opinion is still told by a list of words
+    (`core/language/whether_it_is_true.py`, `tests/test_she_hears_that_she_is_asked_if_it_is_true.py`).
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act
