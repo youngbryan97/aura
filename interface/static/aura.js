@@ -2869,7 +2869,7 @@ function connect() {
         clearTimeout(state.reconnectTimer);
         state.reconnectTimer = null;
     }
-    const ws = new WebSocket(`${proto}//${hostname}${port}/ws`);
+    const ws = new WebSocket(`${proto}//${hostname}${port}/ws?reply_previews=1`);
     state.ws = ws;
 
     state.lastPong = Date.now();
@@ -2923,6 +2923,10 @@ function connect() {
         if (state.ws !== ws) return;
         try {
             const data = JSON.parse(e.data);
+            if (data.type === 'reply_preview_channel') {
+                ws.replyPreviewChannel = data.channel;
+                return;
+            }
             if (!state.connected) state.connected = true;
             markLiveSurfaceResponsive('websocket_message');
             const toast = $('conn-toast');
@@ -6468,6 +6472,9 @@ async function postChatDelivery(item, message) {
     };
     if (item.approvalResumeToken) {
         headers['X-Aura-Approval-Resume'] = item.approvalResumeToken;
+    }
+    if (state.ws?.readyState === WebSocket.OPEN && state.ws.replyPreviewChannel) {
+        headers['X-Aura-Reply-Preview'] = state.ws.replyPreviewChannel;
     }
     try {
         const response = await fetch('/api/chat', {

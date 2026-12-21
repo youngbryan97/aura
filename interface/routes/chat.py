@@ -7012,7 +7012,11 @@ async def api_chat(
                 from core.brain.llm_health_router_gate_owners import a_turn_is_live
                 from core.runtime.begun_early import in_a_turn
 
-                with reply_as_it_forms(), a_turn_is_live(f"typed:{exact_turn_id}"), in_a_turn():
+                preview_channel = (
+                    request.headers.get("X-Aura-Reply-Preview", "")
+                    if not request_profile.get("conversation_only") else ""
+                )
+                with reply_as_it_forms(preview_channel), a_turn_is_live(f"typed:{exact_turn_id}"), in_a_turn():
                     _turn = await _api_chat_turn(body, request)
                 _turn = _chat_delivery._no_empty_answer_leaves_this_boundary(_turn, only_owned_notice=True)
                 _served = await _apply_recorded_answer(visible_user_message, _turn)

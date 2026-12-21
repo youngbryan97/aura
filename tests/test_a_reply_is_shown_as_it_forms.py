@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import json
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -21,8 +23,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture
 def sent(monkeypatch):
+    from interface.websocket_manager import ws_manager
+
     out: list[dict] = []
-    monkeypatch.setattr(forms, "_send", lambda **facts: out.append(facts))
+    monkeypatch.setattr(
+        ws_manager, "reply_preview_sender",
+        lambda channel: (
+            lambda event: out.append({k: v for k, v in event.items() if k not in ("timestamp", "type")})
+        ) if channel == "window" else None,
+    )
     monkeypatch.setattr(forms, "SENT_EVERY_S", 0.0)
     return out
 
@@ -37,7 +46,7 @@ def test_her_words_reach_the_window_that_asked_as_they_are_written(monkeypatch, 
     _asked_from(monkeypatch, "k1")
 
     async def turn():
-        with forms.reply_as_it_forms():
+        with forms.reply_as_it_forms("window"):
             forms.tell_the_window(doing="Listening")
             channel = active_reply_stream()
             channel.publish_threadsafe("Yes. ")
@@ -55,11 +64,13 @@ def test_a_turn_asked_from_no_window_or_already_spoken_is_left_as_it_was(monkeyp
     _asked_from(monkeypatch, None)
 
     async def turn():
-        with forms.reply_as_it_forms():
+        with forms.reply_as_it_forms("window"):
             assert active_reply_stream() is None
         _asked_from(monkeypatch, "k2")
+        with forms.reply_as_it_forms("disconnected-window"):
+            assert active_reply_stream() is None
         spoken = ReplyStreamChannel()
-        with bind_reply_stream(spoken), forms.reply_as_it_forms():
+        with bind_reply_stream(spoken), forms.reply_as_it_forms("window"):
             assert active_reply_stream() is spoken
             forms.tell_the_window(doing="Listening")
 
@@ -72,7 +83,7 @@ def test_nothing_waits_in_a_stream_nobody_takes_from(monkeypatch, sent):
     monkeypatch.setattr(forms, "SENT_EVERY_S", 3600.0)
 
     async def turn():
-        with forms.reply_as_it_forms():
+        with forms.reply_as_it_forms("window"):
             channel = active_reply_stream()
             for n in range(400):
                 channel.publish(f"w{n} ")
@@ -86,6 +97,41 @@ def test_every_kind_of_request_has_something_she_is_said_to_be_doing():
     from core.understanding.effects import BY_NAME
 
     assert set(forms.DOING) >= set(BY_NAME)
+
+
+@pytest.mark.asyncio
+async def test_reply_preview_is_sent_to_one_socket_and_is_revoked_on_disconnect():
+    from interface.websocket_manager import WebSocketManager
+
+    class Window:
+        def __init__(self):
+            self.state = SimpleNamespace()
+            self.messages = asyncio.Queue()
+
+        async def send_text(self, payload):
+            self.messages.put_nowait(json.loads(payload))
+
+    manager = WebSocketManager(task_spawner=lambda coro, name: asyncio.create_task(coro, name=name))
+    asking, another, paired = Window(), Window(), Window()
+    try:
+        ticket = await manager.connect(asking, accepted=True, reply_previews=True)
+        another_ticket = await manager.connect(another, accepted=True, reply_previews=True)
+        assert ticket and another_ticket and ticket != another_ticket
+        assert not await manager.connect(paired, accepted=True, scope="conversation", reply_previews=True)
+        send = manager.reply_preview_sender(ticket)
+        assert send is not None
+        event = {"type": "aura_turn", "key": "same-request-key", "text": "Only the asking window sees this draft."}
+        send(event)
+        assert await asyncio.wait_for(asking.messages.get(), timeout=1) == event
+        assert another.messages.empty() and paired.messages.empty()
+
+        await manager.disconnect(asking)
+        assert manager.reply_preview_sender(ticket) is None
+        send({**event, "done": True})
+        assert asking.messages.empty()
+    finally:
+        for window in (asking, another, paired):
+            await manager.disconnect(window)
 
 
 def test_the_window_shows_only_the_turn_it_asked_and_puts_the_whole_reply_in_its_place():

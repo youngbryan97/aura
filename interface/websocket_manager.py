@@ -371,6 +371,7 @@ class WebSocketManager:
     def __init__(self, task_spawner: TaskSpawner | None = None) -> None:
         self.active_connections: dict[WebSocket, ClientQueue] = {}
         self._connection_scopes: dict[WebSocket, str] = {}
+        self._reply_preview_channels: dict[str, WebSocket] = {}
         self._pump_tasks: dict[WebSocket, asyncio.Task[Any]] = {}
         self._heartbeat_tasks: dict[WebSocket, asyncio.Task[Any]] = {}
         self._lock = asyncio.Lock()
@@ -427,18 +428,23 @@ class WebSocketManager:
         *,
         accepted: bool = False,
         scope: str = "owner",
-    ) -> None:
+        reply_previews: bool = False,
+    ) -> str:
         """Accept connection and start a dedicated message pump for this client."""
         if not accepted:
             await websocket.accept()
         if os.environ.get("AURA_TRACE_MODE") == "1":
             logger.info("[TRACE] WebSocket connected (ID: %s)", id(websocket))
         queue: ClientQueue = asyncio.PriorityQueue(maxsize=1000)
+        channel = uuid.uuid4().hex if reply_previews and scope == "owner" else ""
         async with self._lock:
             self.active_connections[websocket] = queue
             self._connection_scopes[websocket] = (
                 "conversation" if scope == "conversation" else "owner"
             )
+            if channel:
+                websocket.state.reply_preview_channel = channel
+                self._reply_preview_channels[channel] = websocket
 
         task = self._task_spawner(
             self._pump_messages(websocket, queue), name="ws_pump"
@@ -461,6 +467,22 @@ class WebSocketManager:
         )
 
         logger.info("WS: Client connected. Total: %d", len(self.active_connections))
+        return channel
+
+    def reply_preview_sender(self, channel: str) -> Callable[[dict[str, Any]], None] | None:
+        """Bind a chat request to the queue of the socket that received this channel."""
+        websocket = self._reply_preview_channels.get(channel)
+        queue = self.active_connections.get(websocket) if websocket is not None else None
+        if queue is None:
+            return None
+
+        def send(message: dict[str, Any]) -> None:
+            if self.active_connections.get(websocket) is not queue or queue.full():
+                return
+            payload = json.dumps(message, separators=(",", ":"))
+            queue.put_nowait((10, time.monotonic(), payload))
+
+        return send
 
     async def _pump_messages(self, websocket: WebSocket, queue: ClientQueue) -> None:
         """Hardened message pump with heartbeat and timeout protection."""
@@ -520,6 +542,9 @@ class WebSocketManager:
             if websocket in self.active_connections:
                 del self.active_connections[websocket]
             self._connection_scopes.pop(websocket, None)
+            channel = getattr(getattr(websocket, "state", None), "reply_preview_channel", "")
+            if channel:
+                self._reply_preview_channels.pop(channel, None)
         task = self._pump_tasks.pop(websocket, None)
         if task and task is not asyncio.current_task() and not task.done():
             task.cancel()

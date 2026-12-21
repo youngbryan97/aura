@@ -10,9 +10,8 @@ place of what was shown.
 """
 from __future__ import annotations
 
-import logging
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
@@ -22,16 +21,12 @@ from core.conversation.reply_stream import (
     active_reply_stream,
     bind_reply_stream,
 )
-from core.runtime.errors import record_degradation
-
-logger = logging.getLogger("Aura.Chat")
-
 __all__ = ["reply_as_it_forms", "tell_the_window"]
 
 #: How often what is written is sent, in seconds: as often as is seen as one movement.
 SENT_EVERY_S = 0.08
 #: The window the turn running here was asked from, by the key it asked with.
-_KEY: ContextVar[str] = ContextVar("aura_window_of_this_turn", default="")
+_TELL: ContextVar[Callable[..., None] | None] = ContextVar("aura_window_of_this_turn", default=None)
 
 #: What she is doing about a message, by what it was read as asking for, as a person would say it.
 DOING = {"talk": "Listening", "known": "Thinking it over", "computed": "Working it out", "found": "Looking into it", "program": "Getting started on it",
@@ -39,30 +34,21 @@ DOING = {"talk": "Listening", "known": "Thinking it over", "computed": "Working 
          "on_machine": "Getting to it", "sent": "Getting it ready", "kept": "Making a note of it"}
 
 
-def _send(**facts: Any) -> None:
-    from core.event_bus import get_event_bus
-
-    try:
-        get_event_bus().publish_threadsafe("telemetry", {"timestamp": time.time(), "type": "aura_turn", **facts})
-    except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
-        record_degradation("chat.reply_as_it_forms", exc, severity="debug", action="a reply was shown when it was whole, and not as it formed")
-
-
 def tell_the_window(**facts: Any) -> None:
     """Tell the window this turn was asked from something of it; nothing where it was asked from no window."""
-    key = _KEY.get()
-    if key:
-        _send(key=key, **facts)
+    tell = _TELL.get()
+    if tell is not None:
+        tell(**facts)
 
 
 class _ToTheWindow(ReplyStreamChannel):
     """A turn's reply, sent to its window as it forms. Nobody takes from it, so nothing waits in it."""
 
-    __slots__ = ("_key", "_sent_at", "_sent")
+    __slots__ = ("_tell", "_sent_at", "_sent")
 
-    def __init__(self, key: str) -> None:
+    def __init__(self, tell: Callable[..., None]) -> None:
         super().__init__()
-        self._key, self._sent_at, self._sent = key, 0.0, ""
+        self._tell, self._sent_at, self._sent = tell, 0.0, ""
 
     def publish(self, chunk: str) -> None:
         text = str(chunk or "")
@@ -72,28 +58,34 @@ class _ToTheWindow(ReplyStreamChannel):
         now = time.monotonic()
         if now - self._sent_at >= SENT_EVERY_S:
             self._sent_at, self._sent = now, self.published_text()
-            _send(key=self._key, text=self._sent)
+            self._tell(text=self._sent)
 
     def close(self) -> None:
         if not self._closed and self._published and self.published_text() != self._sent:
-            _send(key=self._key, text=self.published_text())
+            self._tell(text=self.published_text())
         super().close()
 
 
 @contextmanager
-def reply_as_it_forms() -> Iterator[None]:
+def reply_as_it_forms(channel: str = "") -> Iterator[None]:
     """For the turn running here: shown as it forms to the window that asked for it, where one did and nothing has its words already."""
     from core.runtime.chat_delivery_progress import current_chat_delivery_identity
+    from interface.websocket_manager import ws_manager
 
     identity = current_chat_delivery_identity()
     key = str((identity or {}).get("idempotency_key") or "")
-    if not key or active_reply_stream() is not None:
+    send = ws_manager.reply_preview_sender(channel) if channel and key else None
+    if send is None or active_reply_stream() is not None:
         yield
         return
-    token = _KEY.set(key)
+
+    def tell(**facts: Any) -> None:
+        send({"timestamp": time.time(), "type": "aura_turn", "key": key, **facts})
+
+    token = _TELL.set(tell)
     try:
-        with bind_reply_stream(_ToTheWindow(key)):
+        with bind_reply_stream(_ToTheWindow(tell)):
             yield
     finally:
-        _send(key=key, done=True)
-        _KEY.reset(token)
+        tell(done=True)
+        _TELL.reset(token)

@@ -114,7 +114,7 @@ def test_a_typed_turn_has_her_model_from_when_it_comes_to_when_it_is_answered(mo
         assert owners.a_person_is_waiting_for_her_model() and len(asked) == 1
         raise RuntimeError("the turn broke off")
     assert not owners.a_person_is_waiting_for_her_model()
-    assert "a_turn_is_live(" in inspect.getsource(chat) and "reply_as_it_forms(), a_turn_is_live(" in inspect.getsource(chat)
+    assert "reply_as_it_forms(preview_channel), a_turn_is_live(" in inspect.getsource(chat)
 
 
 def _a_gate(monkeypatch):

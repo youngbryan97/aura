@@ -1080,6 +1080,7 @@ app.add_middleware(
         "X-Aura-Surface",
         "X-Aura-Desktop-Request",
         "X-Aura-Require-CognitiveEngine",
+        "X-Aura-Reply-Preview",
     ],
 )
 
@@ -1650,11 +1651,14 @@ async def websocket_endpoint(ws: WebSocket):
         elif is_local and expected and local_browser_origin_allowed:
             await ws.send_text(json.dumps({"type": "auth_success", "note": "local_trust"}))
 
-        await ws_manager.connect(
+        reply_channel = await ws_manager.connect(
             ws,
             accepted=True,
             scope="conversation" if device_session is not None else "owner",
+            reply_previews=ws.query_params.get("reply_previews") == "1",
         )
+        if reply_channel:
+            await ws.send_json({"type": "reply_preview_channel", "channel": reply_channel})
 
         while not is_shutdown_requested():
             try:
