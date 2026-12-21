@@ -256,6 +256,15 @@ def test_a_reply_made_of_what_she_said_as_it_happened_is_not_shown_again():
         await renderChatDeliveryAnswer({idempotencyKey: 'two', turnId: 't2'}, {turn_id: 't2', response: 'I go first.'});
         assert.equal(shown().at(-1), 'I go first.');
         assert.equal(messages.children.length, before.length + 2);
+        // A reply stands after what she said at her work while they waited for it, and before what they wrote next.
+        appendMsg('user', 'Stop.', false, {chatRequestKey: 'three'});
+        appendMsg('aura', 'They took my pawn.', false, {narration: true});
+        appendMsg('aura', 'I moved my rook.', false, {narration: true});
+        appendMsg('user', 'Thanks.', false, {chatRequestKey: 'four'});
+        await renderChatDeliveryAnswer({idempotencyKey: 'three', turnId: 't3'}, {turn_id: 't3', response: 'Stopped.'});
+        await renderChatDeliveryAnswer({idempotencyKey: 'four', turnId: 't4'}, {turn_id: 't4', response: 'Any time.'});
+        assert.deepEqual(shown().slice(-6),
+            ['Stop.', 'They took my pawn.', 'I moved my rook.', 'Stopped.', 'Thanks.', 'Any time.']);
     })().catch(error => {
         console.error(error);
         process.exitCode = 1;

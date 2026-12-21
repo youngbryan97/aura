@@ -27,7 +27,13 @@ from interface.routes import chat_desktop_objective as _chat_desktop_objective
 from interface.routes import chat_desktop_repair as _chat_desktop_repair
 from interface.routes import chat_preflight as _chat_preflight
 from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
-from interface.routes.chat_work_beside import HANDS_FULL, UNDER_WAY, screen_is_occupied, under_way
+from interface.routes.chat_work_beside import (
+    HANDS_FULL,
+    UNDER_WAY,
+    let_go_of,
+    screen_is_occupied,
+    under_way,
+)
 
 logger = logging.getLogger("Aura.Chat")
 
@@ -84,6 +90,7 @@ async def _lifted_run_desktop_objective_tracked(
         # and the door after her reply served the first run's empty response over it.
         return None if first.get("status") in _HANDED_TO_HER_TURN else first
     _desktop_exec_state["attempted"] = True
+    await let_go_of()
     if screen_is_occupied():
         # A different conversation can learn that the screen is occupied, but cannot read or stop the work.
         from interface.routes.chat_carrying_out import read_from_her_record

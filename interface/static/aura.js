@@ -2107,7 +2107,7 @@ function hydrateRecentConversation(entries) {
             // duplicate it while its identity has not reached this snapshot.
             if (successor && !successor.dataset.historyTurnId
                 && successor.dataset.transcriptEvent !== 'true') continue;
-            appendMsg(item.role, item.text, false, item.metadata, successor);
+            appendMsg(item.role, item.text, false, item.metadata, isReply ? whereItsReplyGoes(children[at]) : successor);
             if (isReply && Array.from(messages.children).some(node => isHistoryMessage(node, item))) {
                 dismissSupersededChatNotice(messages, parentId);
             }
@@ -3541,6 +3541,15 @@ function linesThatAreTheReply(messages, user, reply) {
     return [];
 }
 
+// Where the reply to ``user`` goes: after what she has said at her work since they wrote, which was said before it, and
+// before what they wrote next. LIVE 21 December 2026 "Done, the game is stopped" stood above two moves she had made
+// while they waited for it, as if she had gone on playing.
+function whereItsReplyGoes(user) {
+    let next = user?.nextSibling || null;
+    while (next?.dataset?.saidAsItHappened) next = next.nextSibling;
+    return next;
+}
+
 async function renderChatDeliveryAnswer(item, data) {
     const messages = DOM.messages || $('messages');
     const formed = chatFormingBubble(item, messages);
@@ -3599,7 +3608,7 @@ async function renderChatDeliveryAnswer(item, data) {
     if (data.response_confidence) metadata.responseConfidence = data.response_confidence;
     // A file the turn wrote out of her reply is shown beneath her words.
     if (data.saved_file) metadata.savedFile = String(data.saved_file);
-    await appendMsg(role, notice ? String(data.notice) : data.response, false, metadata, user?.nextSibling || formed || null);
+    await appendMsg(role, notice ? String(data.notice) : data.response, false, metadata, formed || whereItsReplyGoes(user));
     if (!notice) dismissSupersededChatNotice(messages, exchangeId, identity);
     discardChatDraft(item);
     if (data.terminal_view) showTerminalFile(data.terminal_view);
@@ -7169,7 +7178,7 @@ function replyAsItForms(data) {
         forming.innerHTML = '<div class="aura-avatar"></div><div class="msg-content">'
             + '<div class="reply-preview-label">Draft</div><div class="reply-preview-text"></div></div>';
         const user = chatUserBubble(item, messages);
-        messages.insertBefore(forming, user?.nextSibling || null);
+        messages.insertBefore(forming, whereItsReplyGoes(user));
         $('typing-ind')?.classList.remove('show');
     }
     forming.querySelector('.reply-preview-text').innerHTML = renderMessageMarkdown(data.text, false);

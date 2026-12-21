@@ -7905,6 +7905,10 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
 
     _owner_text_turn = (_trusted_local_origin and not conversation_only_surface and not is_benchmark
                         and not body.attachments and _semantic_user_message == _original_user_message)
+    if _owner_text_turn and _typed_by_them.strip():
+        from interface.routes.chat_work_beside import end_at_once_if_asked
+
+        await end_at_once_if_asked(_typed_by_them)
     if (_trusted_local_origin and not conversation_only_surface and not is_benchmark and body.attachments
             and not body.pasted and body.binding_reply_to is None and _semantic_user_message == _original_user_message):
         from interface.routes.chat_floor_analysis import run_attached_native_problem

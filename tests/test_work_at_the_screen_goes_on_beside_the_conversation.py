@@ -177,6 +177,46 @@ async def test_work_that_reaches_no_step_is_ended_where_it_is(told, monkeypatch)
     assert beside.under_way() is None
 
 
+async def test_told_to_stop_she_has_stopped_before_the_turn_is_made_ready(told, monkeypatch):
+    """LIVE 21 December 2026: "Stop the game." was read 16 s after it was typed, and she had played another move."""
+    put_away = asyncio.Event()
+
+    async def game():
+        the_work_here().ends_where_it_is = True
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await put_away.wait()
+
+    monkeypatch.setattr(beside, "ENDS_ITSELF_S", 0.2)
+    await beside.carried_out(ASKED, game, _as_it_is, waits_s=0.05)
+    began = time.monotonic()
+    await beside.end_at_once_if_asked("How's the game going?")
+    assert beside.under_way() is not None
+    await beside.end_at_once_if_asked("Stop the game.")
+    assert beside.under_way() is None and "it has not ended" not in beside.what_i_am_in_the_middle_of()
+    assert beside.screen_is_occupied(), "it is still putting away what it learned"
+    assert await beside.end_if_asked("Stop the game.") == ASKED, "and the turn says what it was that they stopped"
+    assert time.monotonic() - began < 2.0
+    assert await beside.end_if_asked("Stop the game.") == "", "once"
+    letting_go = asyncio.create_task(beside.let_go_of())
+    await asyncio.sleep(0.02)
+    assert not letting_go.done()
+    put_away.set()
+    await letting_go
+    assert not beside.screen_is_occupied() and told == []
+
+
+async def test_only_what_was_told_to_stop_is_waited_for(told):
+    async def game():
+        await asyncio.Event().wait()
+
+    await beside.carried_out(ASKED, game, _as_it_is, waits_s=0.05)
+    async with asyncio.timeout(0.5):
+        await beside.let_go_of()
+    assert beside.under_way() is not None
+
+
 async def test_another_request_for_the_screen_does_not_take_her_off_it(told, monkeypatch):
     from interface.routes import chat_carrying_out, chat_desktop_objective
     from interface.routes.chat_desktop_objective_gates import _lifted_run_desktop_objective_tracked

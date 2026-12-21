@@ -81,6 +81,9 @@ class Work:
     _stop: bool = False
     #: Whether it was put down to be gone on with, as she does with work of her own, and not stopped by somebody.
     for_later: bool = False
+    #: Whether there is no step of its own to wait for when it is told to stop: a game is mostly the other side's turn,
+    #: and what she learned of it is put away however it ends.
+    ends_where_it_is: bool = False
 
     def __post_init__(self) -> None:
         if self.state != "held":

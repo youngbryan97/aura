@@ -61,6 +61,8 @@ class ReadyForTheirTurn:
             except asyncio.CancelledError:
                 raise
             # not a failure: what she could not get ready, she does not have, and their turn goes on as before.
+            except TimeoutError:
+                logger.info("what might be wanted next was not found in the time it had; their turn asks for itself")
             except Exception as why:  # noqa: BLE001 - getting ready is never the turn itself
                 logger.info("preparing for the next turn failed (%s)", type(why).__name__)
 

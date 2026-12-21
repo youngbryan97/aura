@@ -37,7 +37,7 @@ from core.utils.task_tracker import get_task_tracker
 logger = logging.getLogger("Aura.Chat")
 
 __all__ = [
-    "HANDS_FULL", "UNDER_WAY", "carried_out", "end_if_asked", "screen_is_occupied",
+    "HANDS_FULL", "UNDER_WAY", "carried_out", "end_at_once_if_asked", "end_if_asked", "let_go_of", "screen_is_occupied",
     "under_way", "what_i_am_in_the_middle_of",
 ]
 
@@ -49,6 +49,8 @@ UNDER_WAY, HANDS_FULL = "desktop_objective_under_way", "desktop_objective_hands_
 A_TURN_WAITS_S = 40.0
 #: How long work told to stop has to end at a step of its own before it is ended where it is.
 ENDS_ITSELF_S = 5.0
+#: How long a request for the screen waits for work told to stop to put away what it learned and let the screen go.
+LETS_GO_S = 40.0
 #: How long what it came to waits for a turn that is being answered to end before it is said.
 WAITS_FOR_THE_FLOOR_S = 180.0
 #: The transcript may finish its background write after screen work has already ended.
@@ -72,6 +74,9 @@ class _Going:
 
 
 _NOW: list[_Going] = []
+#: What the words of this turn ended, begun as the turn began, for where the turn is answered to say.
+_ENDED_BY_THIS_TURN: contextvars.ContextVar[tuple[_Going, asyncio.Task[None]] | None] = contextvars.ContextVar(
+    "ended_by_this_turn", default=None)
 _WORK_HISTORY_WAITERS: dict[tuple[str, str, str, str], asyncio.Event] = {}
 
 
@@ -103,11 +108,13 @@ def _in_this_conversation(going: _Going) -> bool:
 
 
 def _work_in_this_conversation() -> _Going | None:
-    return next((one for one in _NOW if one.beside and not one.task.done() and _in_this_conversation(one)), None)
+    return next((one for one in _NOW if one.beside and not one.task.done() and not one.work.stopped
+                 and _in_this_conversation(one)), None)
 
 
 def under_way() -> Work | None:
-    """Read ongoing screen work within the conversation that requested it."""
+    """Read ongoing screen work within the conversation that requested it. Work told to stop is not going on, though it
+    may still be putting away what it learned."""
     going = _work_in_this_conversation()
     return going.work if going is not None else None
 
@@ -250,27 +257,49 @@ def _read_in_every_turn() -> None:
 _read_in_every_turn()
 
 
-async def end_if_asked(said: str) -> str:
-    """Where ``said`` asks her to stop what she is in the middle of, it is stopped. Its title, or ""."""
+async def end_at_once_if_asked(said: str) -> None:
+    """Where ``said`` asks her to stop what she is in the middle of, begin stopping it: called as the turn begins, for
+    what a turn is made ready with takes seconds, and she would go on through them. LIVE 21 December 2026 "Stop the
+    game." was read 16 s after it was typed, and she had played another move."""
     from core.language.what_she_is_asked_to_do import asks_to_end
 
     going = _work_in_this_conversation()
     if going is None or not await asyncio.to_thread(asks_to_end, said, going.asked) or going.task.done():
+        return
+    going.work.stop()
+    _ENDED_BY_THIS_TURN.set((going, get_task_tracker().create_task(
+        _ended(going), name=f"desktop.ends.{going.work.id}")))
+
+
+async def end_if_asked(said: str) -> str:
+    """Where ``said`` asks her to stop what she is in the middle of, it is stopped. Its title, or ""."""
+    if _ENDED_BY_THIS_TURN.get() is None:
+        await end_at_once_if_asked(said)
+    if (ended := _ENDED_BY_THIS_TURN.get()) is None:
         return ""
-    await _ended(going)
+    _ENDED_BY_THIS_TURN.set(None)
+    going, ending = ended
+    await ending
     return going.work.title
 
 
+async def let_go_of() -> None:
+    """Wait for work that was told to stop to put away what it learned and let the screen go, so that asking for the
+    next thing straight after "stop" is not refused for the last."""
+    if stopping := {one.task for one in _NOW if one.work.stopped and not one.task.done()}:
+        await asyncio.wait(stopping, timeout=LETS_GO_S)
+
+
 async def _ended(going: _Going, *, at_once: bool = False) -> None:
-    """Stopped at its next step, or where it is if it reaches none in time."""
+    """Stopped at its next step, or where it is if it reaches none in time, or has none to reach."""
     going.work.stop()
-    if not at_once:
+    if not at_once and not going.work.ends_where_it_is:
         await asyncio.wait({going.task}, timeout=ENDS_ITSELF_S)
     if not going.task.done():
         going.task.cancel()
         await asyncio.wait({going.task}, timeout=ENDS_ITSELF_S)
     if not going.task.done():
-        logger.warning("Work %s was told to stop and has not ended yet.", going.work.id)
+        logger.info("Work %s was told to stop and does nothing more; it is putting away what it learned.", going.work.id)
 
 
 async def _said(

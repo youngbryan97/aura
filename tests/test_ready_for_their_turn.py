@@ -124,3 +124,20 @@ def test_a_turns_recall_that_comes_back_empty_is_stood_in_for_and_one_that_does_
             assert await bookkeeping._fetch_deep_memory_context("What is the weather?") == ""
 
     asyncio.run(run())
+
+
+def test_running_out_of_time_is_said_as_that_and_leaves_nothing_ready(caplog) -> None:
+    async def run():
+        ready = ReadyForTheirTurn()
+
+        async def recall():
+            async with asyncio.timeout(0.01):
+                await asyncio.sleep(5)
+
+        ready.get_ready("somebody", recall)
+        await asyncio.sleep(0.05)
+        return ready.take("somebody")
+
+    with caplog.at_level("INFO", logger="Aura.ReadyForTheirTurn"):
+        assert asyncio.run(run()) is None
+    assert "in the time it had" in caplog.text and "failed" not in caplog.text

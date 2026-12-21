@@ -745,8 +745,10 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                                                      by_rules=by_rules, first_is_hers=first_is_hers)
 
     from core.agency.thinking_before_it_comes import Prepared
+    from core.runtime.a_word_in import the_work_here
 
     prepared = kept.get("prepared") or Prepared()
+    asked_for = the_work_here()
     prepared.put_down = lambda: _keep_worked_out(target_app, prepared)
     came: dict[str, Any] = {}
     stopped = False
@@ -756,6 +758,8 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
             # This is a freshly admitted board. A previous game on the same window no longer owns it.
             await save(None)
         stretch_began = time.monotonic()
+        if asked_for is not None:
+            asked_for.ends_where_it_is = True
         came = await play_pieces_by_kind(seat, look, click, seconds=max(0.0, game_ends_at - time.monotonic()), say=tell,
                                          learned=learned, rehearsal=rehearsal, clock=clock, borrow=borrow,
                                          went_wrong=keep.get("pieces_went_wrong") or kept.get("went_wrong"),
@@ -782,6 +786,8 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         stopped = True
         raise
     finally:
+        if asked_for is not None:
+            asked_for.ends_where_it_is = False
         began.cancel()
         if reading is not None and not reading.done():
             reading.cancel()

@@ -30,6 +30,9 @@ SAYS_IT_IS_HELD_S = 5.0
 class SpokenTo(Protocol):
     """Work that somebody can speak to, hold, let go on and stop."""
 
+    #: Whether it has no step of its own to stop at, and is ended where it is.
+    ends_where_it_is: bool
+
     @property
     def stopped(self) -> bool: ...
 
