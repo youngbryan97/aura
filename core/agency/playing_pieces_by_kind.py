@@ -157,6 +157,7 @@ class Seat:
     opening_labels: dict[tuple[int, int], str] = field(default_factory=dict)
     #: Names her kinds' drawings are read as (core/perception/kinds_named_by_drawn_symbols.py), square by square.
     drawn_opening_labels: dict[tuple[int, int], str] = field(default_factory=dict)
+    written_opening_labels: dict[tuple[int, int], str] = field(default_factory=dict)
     visual_opening_labels: dict[tuple[int, int], tuple[str, ...]] = field(default_factory=dict)
     #: Where the game had already gone on when she sat down (core/agency/sitting_down_partway.py): what stands on the
     #: board then, and how far that is from ``start``, which is how the game begins. Empty and None at a beginning.
@@ -385,11 +386,16 @@ def _owned(what: str, whose: str) -> str:
 
 
 def _names_read_since(seat: Any, learned: HowThePiecesMove) -> None:
-    """Names read of her kinds since she last looked, taken into her record: first as their drawings are read, which
-    stand over what her eyes said, then as her eyes read what is still unnamed."""
+    """Names read of her kinds since she last looked, taken into her record: first as their drawings are read, then by
+    what is written of how each goes, both of which stand over what her eyes said, then as her eyes read what is still
+    unnamed."""
     if drawn := getattr(seat, "drawn_opening_labels", {}):
         learned.names_observed_at(seat.start, drawn, preserve_existing=True, by="drawn like", outranks=("told apart",))
         seat.drawn_opening_labels = {}
+    if written := getattr(seat, "written_opening_labels", {}):
+        learned.names_observed_at(seat.start, written, preserve_existing=True, by="goes as written",
+                                  outranks=("told apart",))
+        seat.written_opening_labels = {}
     if seen := getattr(seat, "visual_opening_labels", {}):
         learned.names_observed_at(seat.start, seen, preserve_existing=True, by="told apart")
         seat.visual_opening_labels = {}
@@ -398,7 +404,9 @@ def _names_read_since(seat: Any, learned: HowThePiecesMove) -> None:
 def said_of_a_move(family: Family, position: Position, move: Move, learned: HowThePiecesMove, first_is_hers: bool,
                    *, whose: str = "my") -> str:
     """A move in words: what moved, from where to where, what it took, what it became, whether it now attacks the
-    royal piece. A kind is named by what she has seen it do."""
+    royal piece. A kind is called by its name where she has one, else by what she has seen it do."""
+    others = "their" if whose == "my" else "my"
+
     def named(square: tuple[int, int]) -> str:
         return _square_named(square, first_is_hers, family.rows, family.columns)
 
@@ -409,15 +417,17 @@ def said_of_a_move(family: Family, position: Position, move: Move, learned: HowT
     _side, letter = position.cells[move.start]
     words = f"{_owned(kind_named(letter), whose)} from {named(move.start)} to {named(move.end)}"
     if move.partner is not None:
-        words += f", crossing with {kind_named(position.cells[move.partner[0]][1])}"
+        words += f", crossing with {_owned(kind_named(position.cells[move.partner[0]][1]), whose)}"
     if move.taken_at is not None and move.taken_at in position.cells:
-        words += f", taking {kind_named(position.cells[move.taken_at][1])}"
+        words += f", taking {_owned(kind_named(position.cells[move.taken_at][1]), others)}"
     if move.becomes:
         words += f", which becomes {kind_named(move.becomes)}"
     if any(k.royal for k in family.kinds.values()):
         made = after(family, position, move)
         if in_check(family, made, made.turn):
-            words += ", attacking the piece that must be kept safe"
+            royal = next((kind for side, kind in made.cells.values() if side == made.turn and family.kinds[kind].royal), "")
+            called = family.kinds[royal].name if royal else ""
+            words += f", attacking {_owned(called or 'the piece that must be kept safe', others)}"
     return words
 
 

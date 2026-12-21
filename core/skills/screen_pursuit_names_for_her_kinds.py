@@ -1,7 +1,8 @@
 """Names for the kinds of piece on a board she meets in a window, as her game there begins.
 
-Three things can name a kind, asked in this order: the name the window itself gives each image on the board, the symbol
-a font draws that her kinds' drawings are read as, and what her eyes call a piece they are shown. What the names are
+Four things can name a kind, asked in this order: the name the window itself gives each image on the board, the symbol
+a font draws that her kinds' drawings are read as, what is written of how the pieces of that name go, held against how
+she has seen her kinds go, and what her eyes call a piece they are shown. What the names are
 for, and which of them she keeps, is her rules' to say (core/agency/how_the_pieces_move.py).
 
 Nothing here knows a game or an application.
@@ -14,13 +15,16 @@ from typing import Any
 
 logger = logging.getLogger("Aura.ScreenPursuit.BoardOfPieces")
 
-__all__ = ["names_for_her_kinds", "named_by_their_drawings", "object_names_from_appearance",
+__all__ = ["named_by_their_drawings", "named_by_what_is_written", "names_for_her_kinds", "object_names_from_appearance",
            "object_names_on_the_board"]
 
 #: A piece is shown to her eyes in the whole window and again in a crop this many squares across round it, and a name
 #: is kept where both agree (HowThePiecesMove.names_observed_at). Measured 7 December 2026 on En Croissant's start, 18
 #: pieces: the whole window read 11 right, a crop three squares across 13, a crop two across 12.
 NAMING_CROP_SQUARES = 3.0
+#: How much of what is written of a piece is read: its opening, which says what it is and how it goes, and no more than
+#: her entailment reader takes in at once.
+WRITTEN_CHARS = 1200
 
 
 def object_names_on_the_board(window: Any, seat: Any, picture: Any) -> dict:
@@ -62,17 +66,41 @@ def named_by_their_drawings(seat: Any, picture: Any) -> Any:
     return named_apart(inks)
 
 
+def named_by_what_is_written(learned: Any, naming: Any) -> dict[str, str]:
+    """{kind: name} for her kinds read as a set of symbols, by how each goes as she has seen it and what her library's
+    article on each name says of it (core/agency/kinds_named_by_how_they_go.py): the article titled by the name and,
+    in its brackets, by the set's own words. {} where she has yet to learn how they go. Not on the event loop."""
+    from core.agency.kinds_named_by_how_they_go import named_by_how_they_go
+    from core.epistemics.what_her_record_refutes import how_far_each_follows
+    from core.knowledge.local_corpus import get_local_corpus_store
+
+    if learned is None:
+        return {}
+    goes = learned.family().kinds
+    names = {word for words in naming.given.values() for word in words} | set(naming.names.values())
+    of_the_set = {word.casefold() for word in naming.set_of}
+    written: dict[str, str] = {}
+    for name, articles in get_local_corpus_store().titled_many(sorted(names), passage_chars=WRITTEN_CHARS).items():
+        for article in articles:
+            title, _, sense = article.title.casefold().partition(" (")
+            if title == name.casefold() and of_the_set & set(sense.rstrip(")").split()) and article.snippet:
+                written.setdefault(name, article.snippet)
+    return named_by_how_they_go({kind: goes[kind].steps if kind in goes else () for kind in naming.given},
+                                {kind: set(words) for kind, words in naming.given.items()}, written,
+                                how_far_each_follows)
+
+
 async def names_for_her_kinds(target_app: str, seat: Any, picture: Any, known: set[str], learned: Any) -> None:
     """Names for her kinds as the game begins, put on the seat for her play to take in. Her kinds' drawings are read
-    first, unless the window or their drawings already named every kind; her eyes then read only the kinds still
-    unnamed.
+    first, unless every kind is named already by more than her eyes; then what is written of the pieces they are drawn
+    as; her eyes then read only the kinds still unnamed.
 
     Her eyes' readings are not held against the words each font gave a kind its drawings left unnamed. On her En
     Croissant window on 8 December 2026 the fonts gave her queen "king" and her king "queen", as her eyes do: her eyes
     read both "king", and that clash kept both unnamed. Throwing out the king's reading as one no font gave would have
     named her queen "king"."""
     by = getattr(learned, "named_by", {})
-    if any(by.get(kind) not in ("shown", "drawn like") for _side, kind in seat.start.values()):
+    if any(by.get(kind) not in ("shown", "drawn like", "goes as written") for _side, kind in seat.start.values()):
         try:
             naming = await asyncio.to_thread(named_by_their_drawings, seat, picture)
         except (ImportError, IndexError, KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
@@ -85,6 +113,15 @@ async def names_for_her_kinds(target_app: str, seat: Any, picture: Any, known: s
             seat.drawn_opening_labels = {square: naming.names[kind] for square, (_side, kind) in seat.start.items()
                                          if kind in naming.names}
             known = known | set(naming.names)
+            try:
+                written = await asyncio.to_thread(named_by_what_is_written, learned, naming)
+            except (ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
+                logger.info("what is written of her kinds in %r was not read: %r", target_app, exc)
+                written = {}
+            logger.info("her kinds in %r go as is written of: %s", target_app, written or "none")
+            seat.written_opening_labels = {square: written[kind] for square, (_side, kind) in seat.start.items()
+                                           if kind in written and kind not in naming.names}
+            known = known | set(written)
     seat.visual_opening_labels = await object_names_from_appearance(seat, picture, known)
 
 

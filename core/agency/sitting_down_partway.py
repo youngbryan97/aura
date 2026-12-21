@@ -141,6 +141,7 @@ def turned_with_the_board(seat: Any, held: Mapping[Any, Any], seen: Any, family:
     seat.opens = None if seat.opens is None else not seat.opens
     # Names read off the board's squares were read of one way round or the other, and which is not known.
     seat.opening_labels, seat.drawn_opening_labels, seat.visual_opening_labels = {}, {}, {}
+    seat.written_opening_labels = {}
     logger.info("the board has been turned round since she sat down: the other side of it is hers")
     return turned
 

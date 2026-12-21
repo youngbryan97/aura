@@ -106,11 +106,12 @@ def _square_along(side: int, start: Square, direction: Direction, times: int) ->
     return start[0] + direction[0] * ahead * times, start[1] + direction[1] * ahead * times
 
 
-#: How a kind's name was come by: the window said it, her eyes agreed on it among all the kinds, or it is drawn like a
-#: named symbol (core/perception/kinds_named_by_drawn_symbols.py).
+#: How a kind's name was come by: the window said it, her eyes agreed on it among all the kinds, it is drawn like a
+#: named symbol (core/perception/kinds_named_by_drawn_symbols.py), or it goes as is written of the piece so named
+#: (core/agency/kinds_named_by_how_they_go.py).
 #: "seen" was her eyes' agreement before 21 December 2026, kept though another kind had gone unread; a name kept so is
 #: read again.
-_NAMED_BY = ("shown", "told apart", "drawn like")
+_NAMED_BY = ("shown", "told apart", "drawn like", "goes as written")
 #: The counts of a way kept by distance.
 _COUNTED =("went_at", "took_at", "refused_going_at", "refused_taking_at", "looks_at", "before_looks_at", "jumped_at")
 

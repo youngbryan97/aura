@@ -249,9 +249,15 @@ def test_the_game_begins_with_names_from_her_drawings_and_her_eyes_read_only_the
 
     monkeypatch.setattr(naming_them, "named_by_their_drawings", lambda seat, picture: naming)
     monkeypatch.setattr(naming_them, "object_names_from_appearance", eyes)
+    monkeypatch.setattr(naming_them, "named_by_what_is_written", lambda learned, naming: {})
 
     asyncio.run(naming_them.names_for_her_kinds("app", seat, None, set(), SimpleNamespace(named_by={})))
 
     assert seat.drawn_opening_labels == {(0, 0): "club", (1, 0): "club"}
     assert asked == {"known": {"a"}}
     assert seat.visual_opening_labels == {(0, 1): ("spade", "spade")}
+
+    # What is written of how each goes names the rest before her eyes are asked, and never what its drawing named.
+    monkeypatch.setattr(naming_them, "named_by_what_is_written", lambda learned, naming: {"a": "heart", "b": "spade"})
+    asyncio.run(naming_them.names_for_her_kinds("app", seat, None, set(), SimpleNamespace(named_by={})))
+    assert seat.written_opening_labels == {(0, 1): "spade", (1, 1): "spade"} and asked == {"known": {"a", "b"}}
