@@ -19,7 +19,7 @@ def _reset_chat_route_state(monkeypatch):
     from interface.routes import chat as chat_routes
 
     cipher = SessionPinCipher(b"k" * 32)
-    monkeypatch.setattr(_chat_memory_state, "_session_memory_pin_cipher", lambda: cipher)
+    monkeypatch.setattr(_chat_memory_state, "_session_memory_pin_cipher", lambda **_kwargs: cipher)
     chat_routes._conversation_log.clear()
     chat_routes._session_memory_pins.clear()
     yield

@@ -671,6 +671,9 @@ async def _what_a_desktop_objective_came_to(
             **result, "ok": False, "status": "awaiting_reconciliation",
             "manual_reconciliation_required": True, "retryable": False, "retry_safe": False,
         }
+        if not her_reply_first and _what_the_pointing_came_to_goes_to_her_turn(result):
+            # Pointing changes nothing there is to check: whether it was drawn is in its receipt, and hers to say.
+            return {"ok": False, "status": "desktop_objective_pointing_read", "response": "", "result": result}
         return {
             "ok": False, "status": "desktop_objective_awaiting_reconciliation", "result": result,
             # Where her own record says what stopped her, that is what is said.

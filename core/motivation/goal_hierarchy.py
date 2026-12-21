@@ -19,7 +19,9 @@ _LEGACY_ROOTS = frozenset({
     "Improve Code Quality",
     "Serve the User",
 })
-_GOAL_STATUSES = frozenset({"pending", "active", "completed", "failed", "abandoned"})
+#: "retired" is what was never a goal of hers: requests of her model's once kept here as goals (cabebb3b7, 30cbd6d7f).
+#: 670 of them were read as damaged records at every start, and reported so.
+_GOAL_STATUSES = frozenset({"pending", "active", "completed", "failed", "abandoned", "retired"})
 
 
 def _finite(value: object) -> bool:
@@ -262,7 +264,7 @@ class GoalHierarchy:
         drive_budgets = motivation.get_drive_vector() if motivation is not None else {}
         goals = [
             goal for goal in tuple(self.goals.values())
-            if goal.parent_id is None and goal.description not in _LEGACY_ROOTS
+            if goal.parent_id is None and goal.description not in _LEGACY_ROOTS and goal.status != "retired"
         ]
         by_status: dict[str, int] = {}
         for goal in goals:

@@ -872,3 +872,24 @@ def test_where_her_store_cannot_be_read_the_hierarchy_is_left_as_it_was(her, mon
     ExecutiveClosureEngine()._settle_what_her_store_ended()
 
     assert hierarchy.goals[kept].status == "pending" and recorded == ["executive_closure"]
+
+
+def test_a_record_retired_as_never_a_goal_of_hers_is_read_as_that_and_not_as_damaged(tmp_path, monkeypatch) -> None:
+    """LIVE 21 December 2026, at every start: "670 malformed goal records"."""
+    import json
+
+    import core.motivation.goal_hierarchy as hierarchy
+
+    said: list[str] = []
+    monkeypatch.setattr(hierarchy, "record_degradation", lambda _where, exc, **_kw: said.append(str(exc)))
+
+    def row(key: str, status: str) -> dict:
+        return {"id": key, "description": f"what {key} is", "parent_id": None, "status": status, "priority": 0.5,
+                "created_at": 1.0, "subgoals": []}
+
+    path = tmp_path / "goals.json"
+    path.write_text(json.dumps({"a": row("a", "retired"), "b": row("b", "completed")}), encoding="utf-8")
+    kept = hierarchy.GoalHierarchy(str(path))
+    assert not said and set(kept.goals) == {"a", "b"}
+    path.write_text(json.dumps({"a": row("a", "no such ending")}), encoding="utf-8")
+    assert not hierarchy.GoalHierarchy(str(path)).goals and said == ["1 malformed goal records"]
