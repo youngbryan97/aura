@@ -165,3 +165,47 @@ async def test_a_possible_outcome_transfers_through_a_concrete_witness():
     changed = study.concrete.model_copy(update={"states": {**study.concrete.states, "waiting": waiting}})
     unknown = transfer_finite_outcome_law(study.model_copy(update={"concrete": changed}))
     assert unknown["status"] == "unresolved" and "path" not in unknown
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("question", ["force", "inevitable"])
+async def test_outcome_transfer_checks_a_reachable_concrete_counterstrategy(question):
+    abstract = {"start": "unfiled", "states": {
+        "unfiled": {"observation": "unfiled", "transitions": {"offer": "under review"}},
+        "under review": {"observation": "review", "owner": "against",
+                         "transitions": {"reject": "unfiled", "accept": "filed"}},
+        "filed": {"observation": "filed", "terminal": 1},
+    }}
+    spec = FiniteOutcomeTransfer.model_validate({
+        "concrete": {"start": "entry", "states": {
+            "entry": {"observation": "entry", "transitions": {"submit": "review"}},
+            "review": {"observation": "review", "owner": "against",
+                       "transitions": {"return": "entry", "approve": "done"}},
+            "done": {"observation": "done", "terminal": 1},
+        }},
+        "target_states": ["done"],
+        "abstraction": {"world": abstract, "targets": ["filed"], "question": question},
+        "state_map": {"entry": "unfiled", "review": "under review", "done": "filed"},
+    })
+    proof = transfer_finite_outcome_law(spec)
+    assert proof["status"] == "refuted"
+    assert proof["checked_region"] == ["entry", "review"]
+    assert proof["counterpolicy"] == (
+        {"entry": "submit", "review": "return"} if question == "inevitable" else {"review": "return"}
+    )
+    direct = FiniteOutcomeLaw.model_validate({
+        "world": spec.concrete, "targets": spec.target_states, "question": "possible",
+    })
+    assert prove_finite_outcome_law(direct)["status"] == "proved"
+    request = {"schema": "aura.native_problem.v1", "backend": "finite outcome transfer",
+               "inputs": spec.model_dump(mode="json")}
+    answer = await work_out_native_problem(json.dumps(request), within_s=5)
+    assert answer is not None and answer.complete
+    expected = "the target cannot be forced" if question == "force" else "there is a way the target can be avoided"
+    assert expected in answer.text
+
+    review = spec.concrete.states["review"].model_copy(update={"transitions": {"approve": "done"}})
+    changed = spec.concrete.model_copy(update={"states": {**spec.concrete.states, "review": review}})
+    rejected = transfer_finite_outcome_law(spec.model_copy(update={"concrete": changed}))
+    assert rejected["status"] == "unresolved" and rejected["witness"]["state"] == "review"
+    assert prove_finite_outcome_law(direct.model_copy(update={"world": changed, "question": question}))["status"] == "proved"

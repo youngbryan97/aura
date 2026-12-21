@@ -359,6 +359,40 @@ def _verify_concrete_path(
     return state in spec.target_states and spec.state_map[state] in spec.abstraction.targets
 
 
+def _lift_counterstrategy(
+    spec: FiniteOutcomeTransfer, passing: set[str], body: dict[str, Any],
+) -> dict[str, Any]:
+    """Check the reachable complement of the abstract attractor in the concrete world."""
+    state_map = spec.state_map
+    goals = set(spec.target_states)
+    start = spec.concrete.start
+    reached, remaining = {start}, [start]
+    counterpolicy = {}
+    while remaining:
+        name = remaining.pop()
+        if name in goals:
+            return {**body, "status": "unresolved", "witness": {"state": name, "reason": "target membership changed"}}
+        row = spec.concrete.states[name]
+        mapped_successors = set(spec.abstraction.world.states[state_map[name]].transitions.values())
+        safe = {action: target for action, target in row.transitions.items()
+                if state_map[target] not in passing and state_map[target] in mapped_successors}
+        selectable = spec.abstraction.question == "inevitable" or row.owner != spec.abstraction.side
+        if selectable and safe:
+            action = min(safe)
+            counterpolicy[name] = action
+            following = {safe[action]}
+        elif len(safe) == len(row.transitions):
+            following = set(safe.values())
+        else:
+            return {**body, "status": "unresolved", "witness": {
+                "state": name, "reason": "the mapped counterstrategy leaves its verified region",
+            }}
+        remaining.extend(sorted(following - reached))
+        reached.update(following)
+    body.update(status="refuted", counterpolicy=counterpolicy, checked_states=len(reached), checked_region=sorted(reached))
+    return {**body, "receipt_sha256": canonical_request_hash(body)}
+
+
 def transfer_finite_outcome_law(spec: FiniteOutcomeTransfer) -> dict[str, Any]:
     concrete = spec.concrete.checked()
     abstract = spec.abstraction.world.checked()
@@ -401,6 +435,8 @@ def transfer_finite_outcome_law(spec: FiniteOutcomeTransfer) -> dict[str, Any]:
         body.update(status="proved", path=path, checked_states=len(path) + 1)
         return {**body, "receipt_sha256": canonical_request_hash(body)}
 
+    if question in ("force", "inevitable") and certificate["status"] == "refuted":
+        return _lift_counterstrategy(spec, passing, body)
     if not lifts[question]:
         return {**body, "status": "unresolved", "reason": "the checked conclusion does not transfer in this direction"}
 
