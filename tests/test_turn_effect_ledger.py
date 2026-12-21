@@ -41,6 +41,7 @@ def test_verified_receipt_becomes_confirmed_evidence() -> None:
                 {
                     "action": "write_text_file",
                     "ok": True,
+                    "effect_verified": True,
                     "index": 0,
                     "effect_evidence": "path=/tmp/x.txt;bytes=12",
                 }
@@ -140,7 +141,7 @@ def test_asserted_grade_alone_does_not_confirm() -> None:
 
 def test_ledger_is_scoped_to_its_own_turn() -> None:
     with bind_turn(TurnOutcome("t-one", origin="test")):
-        record_verified_effects([{"action": "open_app", "ok": True, "index": 0}])
+        record_verified_effects([{"action": "open_app", "ok": True, "effect_verified": True, "index": 0}])
         assert turn_has_verified_effect() is True
     with bind_turn(TurnOutcome("t-two", origin="test")):
         assert turn_has_verified_effect() is False
@@ -191,3 +192,29 @@ def test_nested_uncertainty_cannot_be_projected_as_a_verified_desktop_effect():
     assert projected["verification"] == "unconfirmed" and not projected["effect_observed"]
     result = {"ok": True, "steps_requested": 1, "steps_completed": 1, "receipts": [step]}
     assert _verified_desktop_task_result(result) == (False, "effect_requires_reconciliation")
+
+
+
+def test_a_success_flag_without_an_observation_leaves_the_effect_open():
+    from core.epistemics.turn_effects import step_effect_custody
+
+    receipt = {"action": "write_text_file", "ok": True, "result": {"path": "/tmp/x"},
+               "effect_evidence": "file exists"}
+    with bind_turn(TurnOutcome("bare-success", origin="test")) as outcome:
+        assert record_verified_effects([receipt]) == 0
+        assert not turn_has_verified_effect()
+        assert render_effect_claims([receipt]) == ""
+        assert step_effect_custody(receipt)["verification"] == "unconfirmed"
+        assert outcome.finalize(subsystem="test").status is OutcomeStatus.UNKNOWN
+
+
+
+def test_step_identity_distinguishes_separate_operations_with_the_same_index():
+    with bind_turn(TurnOutcome("two-operations", origin="test")):
+        step = {"action": "write_text_file", "ok": True, "effect_verified": True, "index": 0,
+                "effect_evidence": "file exists"}
+        record_verified_effects([{**step, "durable_receipt_id": "receipt-a"}])
+        record_verified_effects([{**step, "durable_receipt_id": "receipt-b"}])
+        assert turn_effect_evidence()["verified_effects"] == 2
+        record_verified_effects([{**step, "durable_receipt_id": "receipt-b"}])
+        assert turn_effect_evidence()["verified_effects"] == 2

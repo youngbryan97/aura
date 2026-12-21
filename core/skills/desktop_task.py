@@ -2390,11 +2390,13 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
         tool: str = "computer_use",
     ) -> None:
         try:
+            from core.epistemics.turn_effects import step_effect_custody
             from core.runtime.receipts import ToolExecutionReceipt, get_receipt_store
 
             store = get_receipt_store()
-            unsettled = tool_requires_reconciliation(receipt)
-            status = "awaiting_reconciliation" if unsettled else "success_verified" if receipt.get("ok") is True else "failed"
+            observation = step_effect_custody(receipt)
+            unsettled = observation["verification"] == "unconfirmed"
+            status = "awaiting_reconciliation" if unsettled else "success_verified" if observation["effect_observed"] else "failed"
             durable = ToolExecutionReceipt(
                 cause=str(objective or "desktop_task")[:240],
                 tool=tool,
@@ -2414,7 +2416,7 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
                     "step_index": receipt.get("index"),
                     "action": receipt.get("action"),
                     "critical": receipt.get("critical", True),
-                    "effect_verified": receipt.get("effect_verified"),
+                    "effect_verified": observation["effect_observed"],
                     "effect_evidence": receipt.get("effect_evidence"),
                     "manual_reconciliation_required": unsettled,
                     "planner": planner,

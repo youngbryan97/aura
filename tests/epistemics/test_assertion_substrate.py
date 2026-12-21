@@ -102,7 +102,7 @@ def test_effects_lower_onto_the_substrate() -> None:
     from core.conversation.effect_claim import assertions_from_receipts
 
     lowered = assertions_from_receipts([
-        {"action": "write_text_file", "ok": True, "index": 0,
+        {"action": "write_text_file", "ok": True, "effect_verified": True, "index": 0,
          "result": {"path": "/tmp/a.txt"}},
         {"action": "create_folder", "ok": False, "index": 1,
          "result": {"path": "/tmp/nope"}},
@@ -208,7 +208,7 @@ def test_os_automation_effects_are_named_from_the_proven_criterion() -> None:
     from core.conversation.effect_claim import render_effect_claims
 
     assert render_effect_claims([
-        {"action": "os_automation", "ok": True, "index": 1,
+        {"action": "os_automation", "ok": True, "effect_verified": True, "index": 1,
          "effect_evidence": "clipboard_contains=ORION-7"},
     ]) == "put ORION-7 on the clipboard."
 
@@ -234,7 +234,7 @@ def test_each_proven_criterion_has_a_sentence(evidence: str, expected: str) -> N
     from core.conversation.effect_claim import render_effect_claims
 
     assert render_effect_claims([
-        {"action": "os_automation", "ok": True, "index": 1, "effect_evidence": evidence},
+        {"action": "os_automation", "ok": True, "effect_verified": True, "index": 1, "effect_evidence": evidence},
     ]) == expected
 
 
@@ -243,7 +243,7 @@ def test_an_unknown_criterion_is_not_invented() -> None:
     from core.conversation.effect_claim import render_effect_claims
 
     assert render_effect_claims([
-        {"action": "os_automation", "ok": True, "index": 1,
+        {"action": "os_automation", "ok": True, "effect_verified": True, "index": 1,
          "effect_evidence": "some_future_criterion=x"},
     ]) == ""
 

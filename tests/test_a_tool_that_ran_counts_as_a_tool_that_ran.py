@@ -72,7 +72,7 @@ def test_the_desktop_lane_does_not_record_the_same_effect_twice(bound_turn, admi
     from core.epistemics.turn_effects import record_verified_effects, turn_effect_evidence
 
     record_verified_effects(
-        [{"action": "write_file", "ok": True, "effect_evidence": "file exists"}],
+        [{"action": "write_file", "ok": True, "effect_verified": True, "effect_evidence": "file exists"}],
         lane="desktop_task",
     )
     evidence = turn_effect_evidence()

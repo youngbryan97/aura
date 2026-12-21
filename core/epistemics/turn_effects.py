@@ -74,8 +74,12 @@ def step_effect_custody(receipt: Mapping[str, Any]) -> dict[str, Any]:
     """Project the checked action, object and disposition out of a step receipt."""
     action = str(receipt.get("action") or "").strip()
     evidence = str(receipt.get("effect_evidence") or "").strip()
-    unsettled = tool_receipt_is_unconfirmed(receipt)
-    verified = receipt_verifies_effect(receipt)
+    verified = receipt_verifies_effect(receipt, adapter_output=True)
+    # A terminal success flag alone is insufficient. Older receipts with
+    # no affirmative postcondition measurement leave the effect open.
+    unsettled = tool_receipt_is_unconfirmed(receipt) or (
+        receipt.get("ok") is True and type(receipt.get("effect_verified")) is not bool
+    )
     result = receipt.get("result") if isinstance(receipt.get("result"), dict) else {}
     try:
         from core.epistemics.effect_registry import effect_spec
@@ -142,7 +146,8 @@ def record_verified_effects(receipts: Any, *, lane: str = "desktop_task") -> int
         action = str(receipt.get("action") or "").strip()
         if not action:
             continue
-        name = f"{lane}:{action}:{receipt.get('index', index)}"
+        identity = receipt.get("durable_receipt_id") or receipt.get("index", index)
+        name = f"{lane}:{action}:{identity}"
         fields = step_effect_custody(receipt)
         verified = fields["effect_observed"]
         unsettled = fields["verification"] == "unconfirmed"
@@ -160,8 +165,8 @@ def record_verified_effects(receipts: Any, *, lane: str = "desktop_task") -> int
             continue
         try:
             if verified:
-                # ok is the conjunction: the tool returned success AND the
-                # effect verified independently. That is what OBSERVED means.
+                # The adapter's terminal status and its explicit verified
+                # postcondition together support the observed grade.
                 outcome.observe_effect(
                     name,
                     evidence or f"{action} verified",

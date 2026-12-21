@@ -147,7 +147,7 @@ _PROVEN_CRITERION_VOCABULARY: dict[str, str] = {
 def _claims_from_os_automation(receipt: dict[str, Any]) -> list[EffectClaim]:
     """Effect claims for a script lane, read from the criteria it proved."""
 
-    if not receipt_verifies_effect(receipt):
+    if not receipt_verifies_effect(receipt, adapter_output=True):
         return []
     evidence = str(receipt.get("effect_evidence") or "")
     identifier = str(receipt.get("durable_receipt_id") or f"step:{receipt.get('index', 0)}")
@@ -172,8 +172,8 @@ def _claims_from_os_automation(receipt: dict[str, Any]) -> list[EffectClaim]:
 def claims_from_receipts(receipts: Any) -> list[EffectClaim]:
     """Turn step receipts into claims, completed only where they verified.
 
-    receipt["ok"] is the strong signal: the tool returned success AND
-    _verify_step_effect confirmed the effect. Anything short of that becomes an
+    The final step receipt must include both successful transport and
+    an affirmative effect verification. Anything short of that becomes an
     ATTEMPTED claim, which renders as nothing.
     """
 
@@ -219,7 +219,7 @@ def claims_from_receipts(receipts: Any) -> list[EffectClaim]:
                 if value:
                     obj = value
                     break
-        if receipt_verifies_effect(receipt):
+        if receipt_verifies_effect(receipt, adapter_output=True):
             identifier = str(
                 receipt.get("durable_receipt_id") or f"step:{receipt.get('index', index)}"
             )
