@@ -92,19 +92,5 @@ class GPUSentinel:
             self._holder_task = None
             self._lock_time_mono = 0.0
 
-    async def acquire_async(self, priority: GPUPriority = GPUPriority.REFLECTION, timeout: float = 60.0) -> bool:
-        """Asynchronous lock acquisition via to_thread."""
-        try:
-            acquired = await asyncio.to_thread(self.acquire, priority, timeout)
-            return acquired
-        except (RuntimeError, AttributeError, TypeError, ValueError) as e:
-            record_degradation('gpu_sentinel', e)
-            logger.error("GPU Sentinel: Error while acquiring lock: %s", e)
-            return False
-
-    async def release_async(self):
-        """Asynchronous lock release."""
-        self.release()
-
 def get_gpu_sentinel() -> GPUSentinel:
     return GPUSentinel()

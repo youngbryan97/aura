@@ -9,6 +9,7 @@ from typing import Any
 
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import LOOP_BLOCKED_CEILING_FRACTION, LOOP_HOLD_STARVED_FRACTION
+from core.runtime.taken_off_the_loop import taken_off_the_loop
 from core.utils.task_tracker import get_task_tracker, mark_task_protected
 
 # Use the centralized enhanced logger
@@ -187,7 +188,7 @@ class RobustLock:
 
         async def _await_threaded_acquire(acquire_timeout: float) -> bool:
             acquire_task = get_task_tracker().create_task(
-                asyncio.to_thread(self._lock.acquire, timeout=acquire_timeout),
+                taken_off_the_loop(lambda: self._lock.acquire(timeout=acquire_timeout), self._lock.release),
                 name=f"lock_acquire:{self.name}",
             )
             try:
@@ -204,25 +205,12 @@ class RobustLock:
                         break
                 return acquire_task.result()
             except asyncio.CancelledError:
-                # asyncio.to_thread cannot be cancelled safely; wait for the worker to
-                # finish and immediately release any lock it may have acquired so we
-                # don't strand the mutex or its watchdog entry forever.
-                try:
-                    acquired = await asyncio.wait_for(acquire_task, timeout=1.0)
-                except (RuntimeError, asyncio.CancelledError, TimeoutError, AttributeError) as exc:
-                    logger.warning(
-                        "%s unavailable (%s: %s); the acquire could not be joined, so the lock is reported unheld and may be stranded",
-                        "it",
-                        type(exc).__name__,
-                        exc,
-                    )
-                    acquired = False
-                if acquired:
-                    try:
-                        self._lock.release()
-                    except (RuntimeError, AttributeError, TypeError, ValueError) as _exc:
-                        record_degradation("concurrency", _exc)
-                        logger.debug("Suppressed Exception: %s", _exc)
+                # Taken already, it is given back here. Not yet, its own cancelling sees that whichever thread takes
+                # it gives it back (core/runtime/taken_off_the_loop.py): waited on for a second, as this did, one that
+                # came later was stranded.
+                if not acquire_task.cancel() and not acquire_task.cancelled() and acquire_task.exception() is None \
+                        and acquire_task.result():
+                    self._lock.release()
                 watchdog.report_release(self.id)
                 raise
 
@@ -965,10 +953,8 @@ class RobustSemaphore:
         can still acquire the permit after asyncio-side cancellation/timeout.
         """
         logger.debug("Attempting to acquire semaphore: '%s'", self.name)
-        if timeout is None:
-            acquired = await asyncio.to_thread(self._sem.acquire)
-        else:
-            acquired = await asyncio.to_thread(self._sem.acquire, True, max(0.0, float(timeout)))
+        waits = None if timeout is None else max(0.0, float(timeout))
+        acquired = await taken_off_the_loop(lambda: self._sem.acquire(True, waits), self._sem.release)
         if acquired:
             logger.debug("Acquired semaphore: '%s'", self.name)
         else:

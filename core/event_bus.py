@@ -21,6 +21,7 @@ except ImportError:
 
 from core.config import config
 from core.runtime.errors import record_degradation
+from core.runtime.taken_off_the_loop import taken_off_the_loop
 from core.utils.task_tracker import get_task_tracker
 
 logger = logging.getLogger("Kernel.EventBus")
@@ -645,7 +646,7 @@ class AuraEventBus:
         """
         if self._lock.acquire(blocking=False):
             return True
-        acquired = await asyncio.to_thread(self._lock.acquire, True, timeout)
+        acquired = await taken_off_the_loop(lambda: self._lock.acquire(True, timeout), self._lock.release)
         if not acquired:
             logger.error("[EVENTBUS] lock contention timeout in %s", where)
         return acquired

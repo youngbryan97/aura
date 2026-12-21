@@ -35,6 +35,7 @@ from core.runtime.subprocess_gateway import (
     AcceleratorCapability,
     PythonProcessSpec,
 )
+from core.runtime.taken_off_the_loop import taken_off_the_loop
 from core.runtime.wall_clock import monotonic_time
 
 from .mlx_worker import _mlx_worker_loop
@@ -1236,7 +1237,7 @@ class _KeepsTheWorkerAlive(OwnsDescriptors):
         # admission context and the global spawn gate are taken (CP126
         # 1effd581), so nothing sleeps while holding them.
 
-        acquired = await asyncio.to_thread(self._lock.acquire, True, 15.0)
+        acquired = await taken_off_the_loop(lambda: self._lock.acquire(True, 15.0), self._lock.release)
         if not acquired:
             logger.error(
                 "[MLX] DEADLOCK DETECTED: Could not acquire _lock within 15s for %s",
@@ -1545,15 +1546,14 @@ class _KeepsTheWorkerAlive(OwnsDescriptors):
             logger,
         )
 
-        acquired = await asyncio.to_thread(self._lock.acquire, True, 10.0)
+        acquired = await taken_off_the_loop(lambda: self._lock.acquire(True, 10.0), self._lock.release)
         if not acquired and expected_process is not None:
             # An optional eviction has no authority over a busy lifecycle.
             return False
         if not acquired:
             # Escalate the wait before considering anything unsynchronized.
-            acquired = await asyncio.to_thread(
-                self._lock.acquire, True, _REBOOT_LOCK_ESCALATED_WAIT_S
-            )
+            acquired = await taken_off_the_loop(
+                lambda: self._lock.acquire(True, _REBOOT_LOCK_ESCALATED_WAIT_S), self._lock.release)
         forced_unsynchronized = False
         if not acquired:
             self._reboot_lock_failures += 1

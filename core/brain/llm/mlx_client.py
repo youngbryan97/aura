@@ -94,6 +94,7 @@ from core.runtime.state_ownership import state_root
 from core.runtime.subprocess_gateway import (
     get_subprocess_gateway,
 )
+from core.runtime.taken_off_the_loop import taken_off_the_loop
 from core.runtime.tool_result_contracts import tool_execution_outcome as _tool_turn_outcome
 from core.runtime.wall_clock import monotonic_time
 from core.runtime.what_stops_it import interruptible_operation
@@ -4099,19 +4100,23 @@ async def _foreground_owner_context(
     try:
         yield
     finally:
-        acquired = await asyncio.to_thread(_FOREGROUND_OWNER_LOCK.acquire, True, 2.0)
-        if acquired:
+        acquired = False
+        try:
+            acquired = await taken_off_the_loop(
+                lambda: _FOREGROUND_OWNER_LOCK.acquire(True, 2.0), _FOREGROUND_OWNER_LOCK.release)
+        finally:
+            # Leaving our finished ownership registered blocks every later
+            # foreground turn until a stale-clear heuristic happens to fire.
+            # Self-clear WITHOUT the lock as a last resort, where it was not
+            # had in time or this was cancelled as it waited: we only remove
+            # our own entry, so the worst race (another waiter observing the
+            # cleared slot a moment early) is strictly better than a leak.
             try:
                 _release_owner_slot()
             finally:
-                _FOREGROUND_OWNER_LOCK.release()
-        else:
-            # Leaving our finished ownership registered blocks every later
-            # foreground turn until a stale-clear heuristic happens to fire.
-            # Self-clear WITHOUT the lock as a last resort: we only remove
-            # our own entry, so the worst race (another waiter observing the
-            # cleared slot a moment early) is strictly better than a leak.
-            _release_owner_slot()
+                if acquired:
+                    _FOREGROUND_OWNER_LOCK.release()
+        if not acquired:
             _record_mlx_degradation(
                 TimeoutError("foreground owner release lock timeout"),
                 action="self-cleared finished foreground ownership without the owner lock",
@@ -6756,10 +6761,10 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
                 lane_state = "recovering"
                 lane_error = recurrent_depth_blocker
                 self._set_lane_state(lane_state, lane_error)
-        with _FOREGROUND_OWNER_LOCK:
-            foreground_owner = _FOREGROUND_OWNER_NAME
-            foreground_owned_at = _FOREGROUND_OWNER_ACQUIRED_AT
-            foreground_user_waiting = foreground_owner is not None and _FOREGROUND_OWNER_IS_USER_FACING
+        # Read as it stands, without waiting for the lock: her event loop and her health reports ask this, and LIVE 21
+        # December 2026 all of them waited here for good on a lock nobody was left to release.
+        foreground_owner, foreground_owned_at = _FOREGROUND_OWNER_NAME, _FOREGROUND_OWNER_ACQUIRED_AT
+        foreground_user_waiting = foreground_owner is not None and _FOREGROUND_OWNER_IS_USER_FACING
         foreground_owned = foreground_owner is not None
         if self._warmup_in_flight:
             readiness_blockers.append("warmup_in_flight")
