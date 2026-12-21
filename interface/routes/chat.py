@@ -7831,6 +7831,19 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
 
     _interlocutor_turn = parse_interlocutor_introduction(_original_user_message)
     _semantic_user_message = _interlocutor_turn.utterance
+    # A pasted payload can be kept when the person supplied the directive.
+    # Map the original paste intervals through the speaker-introduction split.
+    _paste_in_utterance = ()
+    if body.pasted and _semantic_user_message:
+        _utterance_start = _original_user_message.index(_semantic_user_message, _interlocutor_turn.declaration_end)
+        _utterance_end = _utterance_start + len(_semantic_user_message)
+        if any(not 0 <= low < high <= len(_original_user_message) for low, high in body.pasted):
+            _paste_in_utterance = ((0, len(_semantic_user_message)),)
+        else:
+            _paste_in_utterance = tuple(
+                (max(low, _utterance_start) - _utterance_start, min(high, _utterance_end) - _utterance_start)
+                for low, high in body.pasted if low < _utterance_end and _utterance_start < high
+            )
     # Any visible user turn advances the conversation. Consume the exact cache
     # capability now so an early bounded/fallback exit cannot leave stale state
     # for a later turn to append onto.
@@ -9495,6 +9508,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                     session_id=_chat_session_id,
                     owner_session_restored=owner_session_restored,
                     as_evidence=True,
+                    pasted=_paste_in_utterance,
                 )
             )
 
@@ -9503,6 +9517,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 _semantic_user_message,
                 session_id=_chat_session_id,
                 owner_session_restored=owner_session_restored,
+                pasted=_paste_in_utterance,
             )
             if memory_state_reply:
                 memory_reply, memory_status = memory_state_reply

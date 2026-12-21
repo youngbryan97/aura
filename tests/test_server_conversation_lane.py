@@ -5705,6 +5705,41 @@ async def test_session_pin_requires_a_direct_request_in_the_speakers_own_words(m
     writer.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("message", "pasted_start", "expected"), [
+    ("Remember this: orchid blossom", 0, None),
+    ("Remember this: orchid blossom", 15, "orchid blossom"),
+    ("Remember the phrase orchid blossom", 0, None),
+    ("Remember the phrase orchid blossom", 20, "orchid blossom"),
+    ("Make a note that the greenhouse closes at six.", 0, None),
+    ("Don't forget that the greenhouse closes at six.", 18, "the greenhouse closes at six"),
+    ("For the workshop, remember that the greenhouse closes at six.", 18, None),
+    ("Hold this thought", 0, None),
+])
+async def test_a_paste_can_supply_a_pin_payload_but_cannot_authorize_the_write(
+    message, pasted_start, expected, monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    from interface.routes import chat_memory_state
+
+    writer = AsyncMock(return_value=True)
+    monkeypatch.setattr(chat_memory_state, "_store_session_memory_pin", writer)
+    monkeypatch.setattr(chat_memory_state, "_recent_completed_conversation_exchanges", AsyncMock(return_value=[
+        {"user": "An earlier topic", "aura": "An earlier reply"},
+    ]))
+
+    result = await chat_memory_state._build_memory_state_fastpath_reply(
+        message, session_id="paste-custody", pasted=((pasted_start, len(message)),),
+    )
+
+    if expected is None:
+        writer.assert_not_awaited()
+    else:
+        assert result and result[1] == "session_memory_pin"
+        writer.assert_awaited_once_with(expected, message, session_id="paste-custody")
+
+
 def test_session_memory_pin_question_wording_does_not_store_as_new_memory():
     from interface.routes import chat as chat_routes
 

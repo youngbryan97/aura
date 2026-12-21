@@ -193,6 +193,37 @@ async def test_what_was_pasted_is_not_taken_for_what_they_typed(chat, monkeypatc
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("paste_directive", [True, False])
+async def test_memory_write_admission_keeps_paste_scope_after_speaker_intro(chat, monkeypatch, paste_directive):
+    import asyncio
+
+    from interface.routes import chat_memory_state
+
+    _read_as(chat, monkeypatch, "talk", "talk")
+    monkeypatch.setattr(chat, "take_up_what_is_asked", AsyncMock(return_value=None))
+    writer = AsyncMock(return_value=True)
+    monkeypatch.setattr(chat_memory_state, "_store_session_memory_pin", writer)
+    build = AsyncMock(wraps=chat_memory_state._build_memory_state_fastpath_reply)
+    monkeypatch.setattr(chat_memory_state, "_build_memory_state_fastpath_reply", build)
+    monkeypatch.setattr(chat, "_api_chat_turn_crash_safe_persistence", AsyncMock(side_effect=asyncio.CancelledError))
+
+    message = "Bryan here: Remember this: lilac envelope"
+    start = message.index("Remember" if paste_directive else "lilac")
+    await chat.api_chat(
+        chat.ChatRequest(message=message, pasted=[[start, len(message)]], session_id="pin-custody"),
+        _sent("pin-custody"), None, None,
+    )
+    build.assert_awaited_once()
+
+    if paste_directive:
+        writer.assert_not_awaited()
+    else:
+        writer.assert_awaited_once_with(
+            "lilac envelope", "Remember this: lilac envelope", session_id="pin-custody",
+        )
+
+
+@pytest.mark.asyncio
 async def test_unspoken_desktop_work_returns_an_open_runtime_notice(chat, monkeypatch):
     from interface.routes import chat_desktop_objective as objective
     from interface.routes import chat_work_beside as beside

@@ -209,7 +209,7 @@ _SECOND_REQUEST_AFTER_PIN_RE = re.compile(
 )
 
 
-def _turn_has_substance_beyond_memory_request(user_message: str) -> bool:
+def _turn_has_substance_beyond_memory_request(user_message: str, *, pinned: str | None = None) -> bool:
     """Whether this turn asks for something the memory template cannot answer.
 
     The deterministic memory path ends the turn with one sentence. It may do
@@ -219,7 +219,8 @@ def _turn_has_substance_beyond_memory_request(user_message: str) -> bool:
     text = " ".join(str(user_message or "").split())
     if not text:
         return False
-    pinned = _extract_session_memory_pin_request(text)
+    if pinned is None:
+        pinned = _extract_session_memory_pin_request(user_message)
     if not pinned:
         return False
     # Only what comes AFTER the thing being remembered can be a second
@@ -262,10 +263,18 @@ def _directed_pin_prefix(text: str, match: re.Match[str]) -> bool:
     return False
 
 
-def _extract_session_memory_pin_request(user_message: str) -> str | None:
-    text = str(user_message or "").strip()
-    if not text:
+def _extract_session_memory_pin_request(
+    user_message: str, *, pasted: Sequence[tuple[int, int]] = (),
+) -> str | None:
+    raw = str(user_message or "")
+    text = raw.strip()
+    if not text or any(not 0 <= low < high <= len(raw) for low, high in pasted):
         return None
+    offset = len(raw) - len(raw.lstrip())
+
+    def authored(start: int, end: int) -> bool:
+        end = start + len(text[start:end].rstrip())
+        return not any(low < end + offset and start + offset < high for low, high in pasted)
     original = " ".join(text.split())
     original_matching = original.replace("’", "'").replace("‘", "'")
     original_matching = re.sub(
@@ -371,7 +380,7 @@ def _extract_session_memory_pin_request(user_message: str) -> str | None:
     )
     for pattern in patterns:
         match = re.match(pattern, normalized, flags=re.IGNORECASE | re.DOTALL)
-        if match:
+        if match and authored(0, len(head) + len(sep)):
             pinned = _clean_pinned_memory(match.group(1))
             return pinned[:240] if pinned else None
 
@@ -393,7 +402,8 @@ def _extract_session_memory_pin_request(user_message: str) -> str | None:
     )
     for pattern in prefixed_patterns:
         match = re.search(pattern, text, flags=re.IGNORECASE | re.DOTALL)
-        if not match or not _directed_pin_prefix(text, match):
+        if (not match or not authored(match.start(), match.start(1))
+                or not _directed_pin_prefix(text, match)):
             continue
         payload = " ".join(match.group(1).split()).replace("’", "'").replace("‘", "'")
         pinned = _clean_pinned_memory(payload)
@@ -404,14 +414,15 @@ def _extract_session_memory_pin_request(user_message: str) -> str | None:
     natural_patterns = (
         rf"^(?:please\s+)?remember\s+that{pin_scope}\s+(.+)$",
         r"^(?:please\s+)?remember\s+((?:my|the|our)\s+.+)$",
-        rf"^don't forget\s+that{pin_scope}\s+(.+)$",
+        rf"^don['’]?t forget\s+that{pin_scope}\s+(.+)$",
         rf"^make\s+(?:a\s+)?note\s+that{pin_scope}\s+(.+)$",
     )
     for pattern in natural_patterns:
-        match = re.match(pattern, original_matching, flags=re.IGNORECASE | re.DOTALL)
-        if not match:
+        match = re.match(pattern, text, flags=re.IGNORECASE | re.DOTALL)
+        if not match or not authored(0, match.start(1)):
             continue
-        pinned = _clean_pinned_memory(match.group(1))
+        payload = " ".join(match.group(1).split()).replace("’", "'").replace("‘", "'")
+        pinned = _clean_pinned_memory(payload)
         if re.match(r"^(?:what|when|where|who|why|how)\b", pinned, flags=re.IGNORECASE):
             continue
         return pinned[:240] if pinned else None
@@ -1307,6 +1318,7 @@ async def _build_memory_state_fastpath_reply(
     session_id: str = "",
     owner_session_restored: bool = False,
     as_evidence: bool = False,
+    pasted: Sequence[tuple[int, int]] = (),
 ) -> tuple[str, str] | None:
     """Return deterministic memory/continuity state.
 
@@ -1335,23 +1347,17 @@ async def _build_memory_state_fastpath_reply(
     #
     # Standing down is about the REPLY, not the memory: the fact is still
     # pinned, or "remember X, and separately Y" would answer Y and forget X.
-    if not as_evidence and _turn_has_substance_beyond_memory_request(user_message):
-        deferred_pin = _extract_session_memory_pin_request(user_message)
-        if deferred_pin:
-            await _store_session_memory_pin(
-                deferred_pin,
-                user_message,
-                session_id=session_id,
-            )
-            logger.info(
-                "Pinned an explicit memory item (chars=%d) and left "
-                "the reply to the mind: this turn asks for more than the memory "
-                "template can answer.",
-                len(deferred_pin),
-            )
+    session_pin = _extract_session_memory_pin_request(user_message, pasted=pasted)
+    if not as_evidence and session_pin and _turn_has_substance_beyond_memory_request(user_message, pinned=session_pin):
+        await _store_session_memory_pin(session_pin, user_message, session_id=session_id)
+        logger.info(
+            "Pinned an explicit memory item (chars=%d) and left "
+            "the reply to the mind: this turn asks for more than the memory "
+            "template can answer.",
+            len(session_pin),
+        )
         return None
-    session_pin = _extract_session_memory_pin_request(user_message)
-    if not session_pin and _is_anaphoric_session_memory_pin_request(user_message):
+    if not session_pin and not pasted and _is_anaphoric_session_memory_pin_request(user_message):
         exchanges = await _recent_completed_conversation_exchanges(
             current_user_message=user_message,
             session_id=session_id,
