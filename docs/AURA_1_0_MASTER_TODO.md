@@ -158,8 +158,11 @@ only a snippet. The follow-up reran the original query, read three pages,
 and linked a publisher homepage rather than an individual article. Both
 turns had durable HTTP 200 delivery in the original conversation and HTTP
 404 in a second conversation. The retrieval retry passed. A checked news
-summary remained open. Source now delivers the renewed lookup from the
-current search receipt with no generation. Signed adoption remains open.
+summary remained open. Signed revision `74a183c96` reran the query and
+reported only material from that turn's retrieval receipt. Both replies
+used zero model generations and remained open for synthesis. Both replayed
+only in their owning conversation. The follow-up linked the publisher
+homepage it had read. Article-level discovery remains open.
 
 The same signed build returned both a proved and a refuted measured-region
 claim against supplied captures. A separate scale comparison delivered

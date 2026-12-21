@@ -716,6 +716,8 @@ def _procedure_observation(given: Mapping[str, Any]) -> _EngineAnswer:
                        f"at most {result.worst_after_plan} would remain")
         if result.observation_budget is not None:
             method += f". This observation costs {result.probe_cost} of the {result.observation_budget} remaining units"
+        if result.minimum_plan_cost is not None:
+            method += f". The minimum worst-case cost for that reduction within the supplied pool is {result.minimum_plan_cost} units"
     elif result.budget_exhausted:
         value = "no affordable observation"
         method = f"Every remaining probe exceeds the budget of {result.observation_budget} {scope}"
@@ -747,6 +749,8 @@ def _procedure_observation(given: Mapping[str, Any]) -> _EngineAnswer:
     if result.observation_budget is not None or result.probe_cost is not None:
         evidence.update(probe_cost=result.probe_cost, observation_budget=result.observation_budget,
                         budget_exhausted=result.budget_exhausted)
+    if result.minimum_plan_cost is not None:
+        evidence["minimum_plan_cost"] = result.minimum_plan_cost
     return "choose the next observation", value, method, evidence
 
 

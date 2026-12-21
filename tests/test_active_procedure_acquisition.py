@@ -134,6 +134,41 @@ def test_a_bounded_policy_reuses_each_observation_across_an_adaptive_plan():
     assert not no_split.budget_exhausted and no_split.consensus is None
 
 
+def test_observation_planning_minimizes_total_cost_at_the_same_worst_case_remainder():
+    from core.learning.active_procedure import ProcedureObservationPool
+    from core.learning.procedure_induction import Program
+
+    rows = ((0,), (1,), (2,))
+    hypotheses = tuple(((index, first, second), Program(1, (), projection=0))
+                       for index, (first, second) in enumerate(product((0, 1), repeat=2)))
+    pool = ProcedureObservationPool(rows, hypotheses, 0, True)
+    costs = (8, 1, 2)
+
+    single = pool.choose((), observations_left=1, probe_costs=costs)
+    assert single.probe == (0,) and single.minimum_plan_cost == 8
+    plan = pool.choose((), observations_left=2, probe_costs=costs)
+    assert plan.probe == (1,) and plan.observations_planned == 2
+    assert plan.worst_after_plan == single.worst_after_plan == 1 and plan.minimum_plan_cost == 3
+    for vector, _ in hypotheses:
+        second = pool.choose((TaskInstance((1,), vector[1]),), probe_costs=costs,
+                             observation_budget=plan.minimum_plan_cost - plan.probe_cost)
+        assert second.probe == (2,) and second.minimum_plan_cost == second.probe_cost == 2
+
+
+def test_the_cost_of_a_reduction_does_not_require_resolving_every_cheaper_branch():
+    from core.learning.active_procedure import ProcedureObservationPool
+    from core.learning.procedure_induction import Program
+
+    rows = ((0,), (1,), (2,))
+    predictions = ((0, 0, 0), (0, 0, 1), (0, 0, 2), (1, 0, 0), (1, 1, 0))
+    pool = ProcedureObservationPool(rows, tuple((vector, Program(1, (), projection=0)) for vector in predictions), 0, True)
+    # The largest branch cannot be split with the affordable probes. The
+    # cheaper second probe would only split a branch already below the limit.
+    plan = pool.choose((), observations_left=2, probe_costs=(3, 1, 9), observation_budget=4)
+    assert plan.probe == (0,) and plan.worst_after_plan == 3
+    assert plan.minimum_plan_cost == 3 and plan.observations_planned == 1
+
+
 @pytest.mark.asyncio
 async def test_registered_worker_chooses_an_observation_without_witnessing_its_output():
     from core.cognition.native_problem import work_out_native_problem

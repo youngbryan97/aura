@@ -168,6 +168,22 @@ evaluator, authority policy and shutdown outside the subject's control.
 Use prompt-matched and underlying-model controls for expression claims.
 Use frozen learning and artifact-withheld arms for retention and transfer.
 
+A four-seed local pilot exercised five synthetic task families with two
+observations each. Fixed-order sampling scored 179/240 held-out predictions.
+The one-step selector scored 197/240 with both rebuilt and retained
+prediction pools. Retaining the pool halved candidate evaluations from
+1,208,556 to 604,278. The two-step policy scored 194/240 at the same
+retained-pool evaluation count. These fixtures and outcomes are local
+controls. Independent challenge design and delayed retention remain open.
+[Pilot runner](../tools/campaigns/observation_acquisition_pilot.py)
+
+When probe costs are supplied, the bounded planner now minimizes worst-case
+cost at the best reachable ambiguity bound. It can stop a branch once the
+branch meets the shared bound. In a controlled comparison, two probes costing
+three units together matched the fully separating eight-unit probe. The
+bound applies within the compiled observation pool and expression grammar.
+[Observation planning controls](../tests/test_active_procedure_acquisition.py)
+
 Start with a 24-hour unprompted run and a separate interruption study with 100
 randomized trials. The proposed resumption threshold is 95% with zero duplicate
 or unauthorized effects. Extend continuity evaluation to seven days with

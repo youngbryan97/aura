@@ -28,15 +28,22 @@ class _PolicyBudgetExhausted(Exception):
 
 def _observation_policy(
     partitions: dict[int, tuple[int, ...]], costs: tuple[int, ...], *,
-    budget: int | None, depth: int, immediate: dict[int, int],
-) -> dict[int, tuple[int, int]]:
-    """Find the minimum worst-case remainder and number of probes along each first choice."""
+    budget: int | None, depth: int, immediate: dict[int, int], minimize_cost: bool,
+) -> tuple[dict[int, tuple[int, int]], dict[int, int]]:
+    """Find the smallest worst-case remainder and optionally its least cost."""
     work = 0
     available = tuple(partitions)
 
+    def split(pool: int, probe: int) -> tuple[int, ...]:
+        nonlocal work
+        outcomes = partitions[probe]
+        work += len(outcomes)
+        if work > _MAX_POLICY_INTERSECTIONS:
+            raise _PolicyBudgetExhausted
+        return tuple(branch for mask in outcomes if (branch := pool & mask))
+
     @lru_cache(maxsize=65_536)
     def solve(pool: int, choices: tuple[int, ...], remaining: int | None, steps: int) -> tuple[int, int]:
-        nonlocal work
         count = pool.bit_count()
         best = count, 0
         if count < 2 or steps == 0:
@@ -44,11 +51,7 @@ def _observation_policy(
         for probe in choices:
             if remaining is not None and costs[probe] > remaining:
                 continue
-            outcomes = partitions[probe]
-            work += len(outcomes)
-            if work > _MAX_POLICY_INTERSECTIONS:
-                raise _PolicyBudgetExhausted
-            branches = tuple(branch for mask in outcomes if (branch := pool & mask))
+            branches = split(pool, probe)
             if len(branches) <= 1:
                 continue
             if steps == 1:
@@ -63,6 +66,27 @@ def _observation_policy(
                 break
         return best
 
+    @lru_cache(maxsize=65_536)
+    def least_cost(pool: int, choices: tuple[int, ...], steps: int, limit: int) -> tuple[int, int] | None:
+        if pool.bit_count() <= limit:
+            return 0, 0
+        if steps <= 0:
+            return None
+        best = None
+        for probe in choices:
+            branches = split(pool, probe)
+            if len(branches) <= 1:
+                continue
+            then = tuple(index for index in choices if index != probe)
+            continuations = [least_cost(branch, then, steps - 1, limit) for branch in branches]
+            if any(result is None for result in continuations):
+                continue
+            costs_and_steps = [result for result in continuations if result is not None]
+            candidate = (costs[probe] + max(cost for cost, _ in costs_and_steps),
+                         1 + max(used for _, used in costs_and_steps))
+            best = candidate if best is None else min(best, candidate)
+        return best
+
     scores = {}
     try:
         for first, branches in partitions.items():
@@ -73,9 +97,32 @@ def _observation_policy(
                 continue
             continuations = [solve(branch, then, left, depth - 1) for branch in branches]
             scores[first] = max(count for count, _ in continuations), 1 + max(used for _, used in continuations)
-        return scores
     finally:
         solve.cache_clear()
+    if not minimize_cost:
+        return scores, {}
+
+    # Use the global remainder bound on every branch. Solving a small branch
+    # further than that bound could spend resources without improving the plan.
+    limit = min(remainder for remainder, _ in scores.values())
+    priced = {}
+    counts = {}
+    try:
+        for first, branches in partitions.items():
+            if scores[first][0] != limit:
+                continue
+            then = tuple(index for index in available if index != first)
+            continuations = [least_cost(branch, then, depth - 1, limit) for branch in branches]
+            if any(result is None for result in continuations):
+                continue
+            costs_and_steps = [result for result in continuations if result is not None]
+            priced[first] = costs[first] + max(cost for cost, _ in costs_and_steps)
+            counts[first] = 1 + max(used for _, used in costs_and_steps)
+    except _PolicyBudgetExhausted:
+        return scores, {}
+    finally:
+        least_cost.cache_clear()
+    return {index: (remainder, counts.get(index, steps)) for index, (remainder, steps) in scores.items()}, priced
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +141,7 @@ class ObservationChoice:
     probe_cost: int | None = None
     observation_budget: int | None = None
     budget_exhausted: bool = False
+    minimum_plan_cost: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,19 +213,24 @@ class ProcedureObservationPool:
         options = informative or partitions
         complete_plan = True
         try:
-            scores = _observation_policy(
+            scores, priced = _observation_policy(
                 options, costs, budget=observation_budget, depth=observations_left, immediate=immediate,
+                minimize_cost=probe_costs is not None or observation_budget is not None,
             )
         except _PolicyBudgetExhausted:
             complete_plan = False
             scores = {index: (immediate[index], 1) for index in options}
-        index = min(options, key=lambda position: (scores[position][0], immediate[position], costs[position], position))
+            priced = {}
+        index = min(priced or options, key=lambda position: (
+            scores[position][0], priced.get(position, 0), immediate[position], costs[position], position,
+        ))
         worst_after_plan, planned = scores[index]
         return ObservationChoice(
             self.rows[index], len(viable), immediate[index], None, self.evaluated, self.complete,
             planned, worst_after_plan, complete_plan,
             probe_cost=costs[index] if probe_costs is not None or observation_budget is not None else None,
             observation_budget=observation_budget,
+            minimum_plan_cost=priced.get(index) if self.complete else None,
         )
 
 
