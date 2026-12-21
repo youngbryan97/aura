@@ -1722,6 +1722,9 @@ class ModelLaneController(LockedLaneSteps):
                 elif self._held_in_a_process_that_is_gone(payload):
                     disposition = "owner_process_gone"
                     event = "expired_compensation_unrecoverable"
+                elif self._displaced_and_held_by_processes_that_are_gone(record, payload):
+                    disposition = "owner_and_displacer_gone"
+                    event = "expired_compensation_unrecoverable"
                 else:
                     continue
                 record.setdefault("compensation", {})[owner_id] = False
@@ -1778,6 +1781,22 @@ class ModelLaneController(LockedLaneSteps):
         if identity.pid <= 0 or identity.started_at <= 0.0:
             return False
         return self._process_liveness(identity) is ProcessLiveness.DEAD
+
+    def _displaced_and_held_by_processes_that_are_gone(
+        self, reservation: Mapping[str, Any], owner: Mapping[str, Any],
+    ) -> bool:
+        """Whether an owner held in a worker process of its own, displaced by ``reservation``, can no longer be restored:
+        the worker that held it has ended, and so has the process that displaced it, whose adapter unloaded it and was
+        to load it back. LIVE 20 December 2026 her vision model's worker was displaced for her cortex, and the runtime
+        that displaced it was stopped before its restore. Both processes were gone, the owner stayed pending, and the
+        next runtime's cortex was refused a lane at every warmup. Unknown is not dead, for either process."""
+        if dict(owner.get("metadata") or {}).get("in_process_model_owner", False):
+            return False
+        held, displaced_by = self._identity_from_record(owner), self._identity_from_record(reservation, "controller_process")
+        if min(held.pid, displaced_by.pid) <= 0 or min(held.started_at, displaced_by.started_at) <= 0.0:
+            return False
+        return (self._process_liveness(held) is ProcessLiveness.DEAD
+                and self._process_liveness(displaced_by) is ProcessLiveness.DEAD)
 
     def _owner_process_tree_alive(self, record: Mapping[str, Any]) -> bool:
         return self._owner_process_tree_liveness(record) is ProcessLiveness.ALIVE

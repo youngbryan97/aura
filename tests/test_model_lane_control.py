@@ -14,6 +14,7 @@ import pytest
 import core.runtime.model_lane_control as model_lane_control
 from core.brain.lane_admission import QoSClass
 from core.brain.llm import model_registry
+from core.runtime.atomic_writer import interprocess_file_lock
 from core.runtime.model_lane_control import (
     InProcessModelLaneLease,
     LaneClaim,
@@ -1009,6 +1010,35 @@ async def test_a_reservation_made_without_a_drain_first_is_not_refused_for_an_ow
     )
     assert voice.request_id == "voice-first"
     assert _reservation(controller, decision.request_id)["compensation_pending_owner_ids"] == []
+
+
+def _displaced_by(controller: ModelLaneController, request_id: str, process: ProcessIdentity) -> None:
+    """Say that ``request_id`` was made by ``process``, as a reservation made by an earlier runtime is."""
+    with controller._thread_lock, interprocess_file_lock(controller.lock_path):
+        state = controller._load_locked()
+        state["reservations"][request_id]["controller_process"] = process.to_dict()
+        controller._save_locked(state)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ended", [{461, 470}, {470}, {461}])
+async def test_an_owner_in_a_worker_whose_displacer_has_ended_is_let_go_only_when_both_have_ended(
+    tmp_path: Path, ended: set[int],
+) -> None:
+    """LIVE 20 December 2026: her vision model's worker was displaced for her cortex, and the runtime that displaced it
+    was stopped before its restore. The next runtime's cortex was refused a lane at every warmup. Where either process
+    still runs, it may restore the owner, which stays pending."""
+    alive = AliveTable(459, 461, 470)
+    in_a_worker = LaneOwnerObservation(
+        owner_id="mlx-vision:461:worker", model_path="/m/qwen-vl-4b", declared_gb=25.0,
+        process=ProcessIdentity(470, 470.0), metadata={"modality": "vision"},
+    )
+    controller, decision = await _cancelled_with_owner_pending(tmp_path, alive, in_a_worker, "ended-displacer")
+    _displaced_by(controller, decision.request_id, ProcessIdentity(461, 461.0))
+    alive.alive -= ended
+    await controller.reconcile_expired_compensations(compensate=lambda *_args: False)
+    pending = _reservation(controller, decision.request_id)["compensation_pending_owner_ids"]
+    assert pending == ([] if ended == {461, 470} else [in_a_worker.owner_id])
 
 
 @pytest.mark.asyncio
