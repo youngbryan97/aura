@@ -475,7 +475,7 @@ def _verified_desktop_task_result(result: dict[str, Any]) -> tuple[bool, str]:
             return False, f"step_{index}_missing_effect_evidence"
         if evidence.startswith("receipt_id="):
             return False, f"step_{index}_audit_receipt_without_effect"
-        missing = _effect_claim_contradicted_by_disk(evidence)
+        missing = _effect_claim_contradicted_by_disk(evidence, receipt)
         if missing:
             return False, f"step_{index}_{missing}"
         verified_steps += 1
@@ -484,23 +484,37 @@ def _verified_desktop_task_result(result: dict[str, Any]) -> tuple[bool, str]:
     return True, "verified"
 
 
-def _effect_claim_contradicted_by_disk(evidence: str) -> str:
-    """Check a receipt's own claim against the filesystem, or "" if it holds.
+def _effect_claim_contradicted_by_disk(evidence: str, receipt: dict[str, Any]) -> str:
+    """Check the currently available artifact against the asserted receipt."""
+    from core.runtime.file_read_gateway import StableFileIdentity, StableFileReadError, open_stable_readonly_binary
 
-    A file receipt states "path=X;bytes=N", which is a claim anyone can check
-    — so this bridge checks it rather than taking the executor's word, on the
-    same reasoning that already stops it accepting a bare ok=True. The cost is
-    one stat() and it is the difference between "it is done" and "the executor
-    believes it is done".
-    """
     fields = dict(
         part.split("=", 1)
         for part in str(evidence or "").split(";")
         if "=" in part
     )
+    # The step's own typed readback is unambiguous even when a file's
+    # name contains a semicolon. The serialized text is a legacy fallback.
+    result = receipt.get("result")
+    if isinstance(result, dict) and isinstance(result.get("path"), str):
+        path = result["path"]
+        if receipt.get("action") == "create_folder":
+            fields["folder_path"] = path
+        elif receipt.get("action") in {"write_text_file", "render_text_pdf", "fetch_topic_image"}:
+            fields["path"] = path
+            if type(result.get("bytes")) is int:
+                fields["bytes"] = str(result["bytes"])
+            if isinstance(result.get("sha256"), str):
+                fields["sha256"] = result["sha256"]
+    if folder := fields.get("folder_path", "").strip():
+        try:
+            return "" if Path(folder).expanduser().is_dir() else "claimed_folder_is_not_on_disk"
+        except (OSError, ValueError):
+            return "claimed_folder_readback_unavailable"
     claimed_path = fields.get("path", "").strip()
     if not claimed_path:
         return ""
+    digest = fields.get("sha256", "").strip()
     try:
         target = Path(claimed_path).expanduser()
         if not target.is_file():
@@ -508,9 +522,23 @@ def _effect_claim_contradicted_by_disk(evidence: str) -> str:
         claimed_bytes = fields.get("bytes", "").strip()
         if claimed_bytes.isdigit() and target.stat().st_size != int(claimed_bytes):
             return "claimed_file_size_does_not_match"
+        if digest:
+            if not re.fullmatch(r"[0-9a-f]{64}", digest):
+                return "claimed_file_digest_invalid"
+            # Bound the repeated read to the same size admitted by the
+            # action verifier and check the stable descriptor and path.
+            with open_stable_readonly_binary(target, max_bytes=128 * 1024 * 1024) as (handle, identity):
+                actual = hashlib.file_digest(handle, "sha256").hexdigest()
+                if StableFileIdentity.from_stat(target.lstat()) != identity:
+                    return "claimed_file_changed_during_readback"
+            if actual != digest:
+                return "claimed_file_digest_does_not_match"
+    except StableFileReadError:
+        return "claimed_file_readback_unavailable"
     except (OSError, ValueError):
-        # An unreadable path is not proof of absence; the receipt stands.
-        return ""
+        # An inaccessible path cannot overturn a legacy existence-only
+        # observation. A current content claim needs its stable digest.
+        return "claimed_file_readback_unavailable" if digest else ""
     return ""
 
 

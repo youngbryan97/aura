@@ -395,14 +395,16 @@ async def test_work_that_raises_after_acknowledgement_reports_its_terminal_failu
 
 
 @pytest.mark.parametrize("verified", [True, False])
-def test_delayed_work_with_no_authored_reply_reports_only_checked_effects(verified):
+def test_delayed_work_with_no_authored_reply_reports_only_checked_effects(verified, tmp_path):
+    folder = tmp_path / "example-folder"
+    folder.mkdir()
     result = {"ok": True, "steps_requested": 1, "steps_completed": 1,
               "receipts": [{"action": "create_folder", "ok": True, "effect_verified": verified,
-                            "effect_evidence": "folder_path=/tmp/example-folder;verified=true",
-                            "result": {"path": "/tmp/example-folder"}}]}
+                            "effect_evidence": f"folder_path={folder};verified=true",
+                            "result": {"path": str(folder)}}]}
     answer = beside._told_of({"ok": True, "result": result}, None)
     if verified:
-        assert "/tmp/example-folder" in answer
+        assert str(folder) in answer
     else:
         assert answer == "Screen work ended without a confirmed result."
 

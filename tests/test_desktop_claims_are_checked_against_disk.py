@@ -20,6 +20,7 @@ Two holes, both in the same function:
 
 from __future__ import annotations
 
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -48,7 +49,7 @@ def test_a_truthful_file_receipt_verifies(written: Path) -> None:
         _result({
             "ok": True,
             "effect_verified": True,
-            "effect_evidence": f"path={written};bytes=5;sha256={'a' * 64}",
+            "effect_evidence": f"path={written};bytes=5;sha256={sha256(b'hello').hexdigest()}",
         })
     )
 
@@ -176,3 +177,31 @@ def test_an_unstatable_path_leaves_the_receipt_standing(monkeypatch) -> None:
     )
 
     assert ok is True
+
+
+
+def test_same_size_replacement_does_not_preserve_the_observed_file_digest(written):
+    receipt = {"ok": True, "effect_verified": True,
+               "effect_evidence": f"path={written};bytes=5;sha256={sha256(b'hello').hexdigest()}"}
+    assert _verified_desktop_task_result(_result(receipt)) == (True, "verified")
+    written.write_bytes(b"other")
+    assert _verified_desktop_task_result(_result(receipt)) == (False, "step_1_claimed_file_digest_does_not_match")
+
+
+def test_folder_receipt_requires_a_directory_in_place(tmp_path):
+    folder = tmp_path / "new-folder"
+    receipt = {"ok": True, "effect_verified": True, "effect_evidence": f"folder_path={folder};verified=true"}
+    assert _verified_desktop_task_result(_result(receipt)) == (False, "step_1_claimed_folder_is_not_on_disk")
+    folder.mkdir()
+    assert _verified_desktop_task_result(_result(receipt)) == (True, "verified")
+
+
+
+def test_typed_file_readback_preserves_a_filename_with_a_separator(tmp_path):
+    path = tmp_path / "one;two.txt"
+    path.write_bytes(b"hello")
+    digest = sha256(b"hello").hexdigest()
+    step = {"action": "write_text_file", "ok": True, "effect_verified": True,
+            "result": {"path": str(path), "bytes": 5, "sha256": digest},
+            "effect_evidence": f"path={path};bytes=5;sha256={digest}"}
+    assert _verified_desktop_task_result(_result(step)) == (True, "verified")
