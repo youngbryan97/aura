@@ -455,8 +455,9 @@ def _search_procedure_plans(
                 blocked.append(ProcedureFrontier(path, bindings, tuple(missing), observations, reason))
             else:
                 truncated = True
-        # Intersect the evidence before dropping the path's detailed report.
-        if reason == "no_predecessor" and common_gaps != {}:
+        # An observed seed could open a circular branch without the gaps of
+        # other branches. Count it even when its detailed report is truncated.
+        if reason in ("no_predecessor", "circular_predecessor") and common_gaps != {}:
             gaps = {_requirement_key(need.requirement): need.requirement for need in missing
                     if need.state == "unobserved" and not (
                         need.providers or need.unavailable_providers or need.excluded_providers

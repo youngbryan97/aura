@@ -440,8 +440,9 @@ with the acquired competency withheld. Record whether Aura independently
 identified the correct gap, produced a verified acquisition, resumed the
 original task, and reused the same revision after restart on a different
 task. Include a counterexample outside its conditions and a prerequisite
-cycle. Measure end-to-end success, acquisition time and cost, transfer, and
-wrong promotions. A second sealed trial can test improvement to the
+cycle. The dependency search preserves the option of an observed cycle seed
+when checking whether all branches need a new provider. Measure end-to-end
+success, acquisition time and cost, transfer, and wrong promotions. A second sealed trial can test improvement to the
 acquisition process itself. The repository has individual mechanisms for
 these stages. The self-triggered acquisition and resumption loop is proposed.
 

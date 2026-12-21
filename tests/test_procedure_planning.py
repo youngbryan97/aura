@@ -468,6 +468,28 @@ def test_owned_procedure_chain_delegates_only_declared_inputs_and_retains_actual
                                       require_owned_inputs=True).completed
 
 
+def test_a_cycle_seed_can_bypass_an_apparently_shared_missing_provider():
+    registry = ProcedureRegistry()
+    goal = Precondition("result", "integer")
+    calibration = Precondition("calibration", "integer")
+    seed = Precondition("seed", "integer")
+    _register(registry, "derive by calibration", reads=(calibration,),
+              writes=(Effect(goal.key, goal.kind),))
+    use_seed = _register(registry, "derive by seed", reads=(seed,),
+                         writes=(Effect(goal.key, goal.kind),))
+    _register(registry, "recover seed from result", reads=(goal,),
+              writes=(Effect(seed.key, seed.kind),))
+
+    unresolved = _plan(registry, {}, (goal,), max_steps=4, max_expansions=10)
+    assert not unresolved.found
+    assert unresolved.requirements_without_provider() == (calibration,)
+    assert unresolved.frontier_truncated
+    assert unresolved.shared_provider_gaps() == ()
+
+    grounded = _plan(registry, {seed.key: 7}, (goal,), max_steps=4, max_expansions=10)
+    assert grounded.found and grounded.procedure_ids == (use_seed.procedure_id,)
+
+
 def test_registry_refresh_supplies_recently_learned_procedures():
     registry = ProcedureRegistry()
     registry.keep_current_with(lambda: _register(registry, "new", writes=(Effect("answer", "integer"),)))
