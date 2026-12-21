@@ -482,6 +482,18 @@ def _integer_function_plot(given: Mapping[str, Any]) -> _EngineAnswer:
     return asked, f"{len(result['points'])} checked points", f"{description} {values}\n\n{rendered}", result
 
 
+def _scale_diagram(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.scale_diagram import ScaleDiagram, checked_scale_comparison
+
+    spec = ScaleDiagram.model_validate({key: value for key, value in given.items() if key != "within_s"})
+    try:
+        description, evidence = checked_scale_comparison(spec)
+    except ValueError as error:
+        return "Compare the circles", "an unresolved plot", str(error), {"status": "unresolved"}
+    rendered = f"```aura-plot\n{json.dumps(evidence['plot'], separators=(',', ':'))}\n```"
+    return "Compare the supplied circles", "a scale diagram", f"{description}\n\n{rendered}", evidence
+
+
 def _thermal_equilibration(given: Mapping[str, Any]) -> _EngineAnswer:
     from fractions import Fraction
 
@@ -1712,6 +1724,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "finite abstraction transfer": _finite_abstraction_transfer,
     "quantity bounds": bound_supplied_quantity, "python syntax": _python_syntax,
     "integer function plot": _integer_function_plot,
+    "scale diagram": _scale_diagram,
     "thermal equilibration": _thermal_equilibration,
     "numeric scale": _numeric_scale,
     "lattice path": _lattice_path, "lattice tiles": _lattice_tiles,

@@ -6,6 +6,61 @@ import json
 import re
 from collections.abc import Sequence
 from fractions import Fraction
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field
+
+_MAGNITUDE = r"[0-9]+(?:[./][0-9]+)?"
+type _ScaleNumber = Annotated[str, Field(min_length=1, max_length=64, pattern=f"^{_MAGNITUDE}$")]
+type _ObjectLabel = Annotated[str, Field(min_length=1, max_length=50, pattern=r"\S")]
+
+_WRITTEN_COMPARISON = re.compile(
+    rf"(?:please )?(?:draw|plot) two circles to scale with radii (?P<first>{_MAGNITUDE}) and "
+    rf"(?P<second>{_MAGNITUDE}) (?P<unit>[A-Za-zµ]+),? (?:with )?(?:their )?"
+    rf"cent(?:er|re)s (?P<separation>{_MAGNITUDE}) (?P=unit) apart[.!]?",
+    re.IGNORECASE,
+)
+
+
+class ScaleDiagram(BaseModel):
+    """Two exact radius measurements and a center distance in one unit."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    radii: list[_ScaleNumber] = Field(min_length=2, max_length=2)
+    separation: _ScaleNumber
+    unit: str = Field(min_length=1, max_length=14, pattern=r"^[A-Za-zµ]+$")
+    names: list[_ObjectLabel] = Field(default_factory=lambda: ["First circle", "Second circle"],
+                                      min_length=2, max_length=2)
+
+
+def read_written_scale_comparison(said: str) -> dict | None:
+    """Read a complete two-circle measurement directive."""
+    match = _WRITTEN_COMPARISON.fullmatch(" ".join(said.split()))
+    if match is None:
+        return None
+    return {"radii": [match["first"], match["second"]], "separation": match["separation"], "unit": match["unit"]}
+
+
+def checked_scale_comparison(spec: ScaleDiagram) -> tuple[str, dict]:
+    """Compute the gap and diameter ratio exactly, then serialize the diagram."""
+    try:
+        first, second = map(Fraction, spec.radii)
+        separation = Fraction(spec.separation)
+    except ZeroDivisionError as exc:
+        raise ValueError("Each dimension needs a nonzero denominator.") from exc
+    first_name, second_name = spec.names
+    plot = scale_comparison_plot(
+        (first_name, second_name), (first, second), separation, unit=spec.unit, title="Circles to scale",
+        caption="Both axes use the same scale. The diagram uses the supplied dimensions.",
+    )
+    gap = separation - first - second
+    ratio = second / first
+    facts = f"The surface gap is **{gap} {spec.unit}**. The second circle is **{ratio}** times the diameter of the first."
+    return facts, {
+        "status": "proved", "plot": plot,
+        "surface_gap": str(gap), "second_to_first_diameter_ratio": str(ratio), "unit": spec.unit,
+    }
 
 _EARTH_MOON_SIZE = re.compile(
     r"(?:how (?:big|large) is (?:the )?moon compared (?:to|with) (?:the )?earth\?\s*"
@@ -36,7 +91,9 @@ def scale_comparison_plot(
     """Represent two discs and their center separation with one physical scale."""
     first, second = radii
     if min(first, second) <= 0 or separation < first + second:
-        raise ValueError("positive radii and non-overlapping discs are required")
+        raise ValueError("The radii must be positive and the circles must not overlap.")
+    if separation > 2**53 - 1 or not min(float(first), float(second)):
+        raise ValueError("The supplied dimensions exceed the chart's coordinate range.")
     return {
         "title": title, "caption": caption, "basis": "computed", "scale": "equal", "interactive": False,
         "axes": [f"Distance ({unit})", f"Distance ({unit})"],
@@ -102,10 +159,8 @@ def earth_moon_diagram(view: str) -> tuple[str, dict]:
         )
     else:
         explanation += " An orbit-scale diagram would show the average distance using that same scale."
-    # Build fences without exposing any part of the data as raw HTML.
-    fence = chr(96) * 3
     explanation += (
-        f"\n\n{fence}aura-plot\n{json.dumps(plot, separators=(',', ':'))}\n{fence}"
+        f"\n\n```aura-plot\n{json.dumps(plot, separators=(',', ':'))}\n```"
         "\n\n[NASA size comparison](https://science.nasa.gov/moon/by-the-numbers/)"
         " · [NASA lunar distance and mean lunar radius](https://science.nasa.gov/wp-content/uploads/2023/05/ladee-press-kit-08292013.pdf#page=6)"
     )

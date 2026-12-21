@@ -75,6 +75,7 @@ from core.cognition.numeric_scale import NumericScale, read_numeric_scale_reques
 from core.cognition.observed_dynamics import MotionInvestigation
 from core.cognition.plot_integer_function import IntegerFunctionPlot
 from core.cognition.ranked_threshold_game import RankedThresholdGame
+from core.cognition.scale_diagram import ScaleDiagram, read_written_scale_comparison
 from core.cognition.stochastic_choice_acquisition import StochasticChoiceWorld
 from core.cognition.strict_comparisons import StrictComparisonProblem
 from core.cognition.symbolic_strategy import SymbolicStrategyInput, SymbolicStrategyTransfer
@@ -674,6 +675,13 @@ async def lattice_tiles(concern: Concern) -> Worked | DeferredWork | None:
             "samples a declared function over an integer interval and renders the settled values")
 async def integer_function_plot(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("integer function plot", IntegerFunctionPlot, concern)
+
+
+@_exact_way("scale diagram", ScaleDiagram, "drawing two discs at the same scale",
+            "computes exact gaps and diameter ratios from supplied measurements and draws them",
+            read_surface=read_written_scale_comparison)
+async def scale_diagram(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("scale diagram", ScaleDiagram, concern)
 
 
 @_exact_way("thermal equilibration", ThermalEquilibration, "checking a thermal relaxation model",

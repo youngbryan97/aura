@@ -276,3 +276,37 @@ async def test_scale_diagram_and_followup_are_delivered_in_the_requested_convers
         if view == "distance":
             assert spec["series"][1]["points"] == [[384400, 0]]
             assert "**108 Moon diameters**" in payload["response"]
+
+
+@pytest.mark.asyncio
+async def test_an_unfamiliar_scale_diagram_is_produced_by_native_chat(chat, monkeypatch):
+    from core.conversation.request_coverage import markdown_fences
+
+    async def forbidden(*args, **kwargs):
+        pytest.fail("The supplied geometry was routed to a model.")
+
+    monkeypatch.setattr(chat, "_run_cognitive_engine_chat_turn", forbidden)
+    message = "Draw two circles to scale with radii 9/2 and 2 cm, with centers 10 cm apart."
+    response = await chat.api_chat(
+        chat.ChatRequest(message=message, session_id="geometry"), _sent("geometry"), None, None,
+    )
+    payload = json.loads(response.body)
+    assert payload["live_turn_contract"]["model_generation_used"] is False
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is True
+    assert "**7/2 cm**" in payload["response"] and "**4/9**" in payload["response"]
+    block, = [item for item in markdown_fences(payload["response"]) if item.info == "aura-plot"]
+    plot = json.loads(block.body)
+    assert [(item["points"], item.get("radius")) for item in plot["series"]] == [
+        ([[0, 0]], 4.5), ([[10, 0]], 2), ([[4.5, 0], [8, 0]], None),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("radii, distance", [(["9/0", "2"], "10"), (["4", "2"], "5")])
+async def test_unsatisfiable_scale_inputs_leave_an_open_result(radii, distance):
+    from core.cognition.native_problem import work_out_native_problem
+
+    raw = json.dumps({"schema": "aura.native_problem.v1", "backend": "scale diagram",
+                      "inputs": {"radii": radii, "separation": distance, "unit": "cm"}})
+    answer = await work_out_native_problem(raw, within_s=5.0)
+    assert answer is not None and not answer.complete and "aura-plot" not in answer.text
