@@ -295,6 +295,7 @@ async def test_agency_goal_genesis_awaits_moral_reasoning(monkeypatch):
     moral = MoralReasoningProbe({"is_morally_acceptable": True})
     monkeypatch.setattr("core.morality.moral_reasoning.get_moral_reasoning", lambda: moral)
 
+    monkeypatch.setattr("core.agency.agency_core._something_of_hers_to_look_into", lambda _orch: "how tide pools form")
     result = await agency._pathway_goal_genesis(now=1200.0, idle_seconds=601.0)
 
     assert result is not None
@@ -387,33 +388,6 @@ async def test_structured_llm_treats_background_deferral_as_non_failure(router_r
     assert result is None
     assert len(router.calls) == 1
     assert structured.last_defer_reason == "background_deferred:cortex_startup_quiet"
-
-
-@pytest.mark.asyncio
-async def test_social_reflection_awaits_async_memory_search():
-    identity = IdentityServiceProbe()
-    ServiceContainer.register_instance("identity_service", identity)
-
-    memory = MemorySearchProbe([{"text": "Recent continuity note"}])
-    ServiceContainer.register_instance("memory_facade", memory)
-
-    agency = AgencyCore(orchestrator=OrchestratorProbe())
-    agency.swarm = None
-    agency._last_social_reflection = 0.0
-
-    result = await agency._pathway_social_reflection(now=9999.0, idle_seconds=1801.0)
-
-    assert result is not None
-    assert memory.calls == [{"query": "Bryan user interaction highlights", "limit": 5}]
-
-    # Reflecting is not believing, and a template is not a reflection: the
-    # sentence is filled in by code, so it never enters durable identity, not
-    # even for the winning proposal. On 18 October all nineteen such "insights"
-    # in her identity were this template with a record pasted into it.
-    assert identity.insights == []
-    effects = dict(result["_deferred_effects"])
-    await effects["social_reflection.commit"]()
-    assert identity.insights == []
 
 
 if __name__ == "__main__":

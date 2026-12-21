@@ -1,6 +1,4 @@
-import time
 import unittest
-import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,7 +9,6 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from core.brain.personality_engine import PersonalityEngine
-from core.agency_core import AgencyCore
 from core.container import ServiceContainer
 from core.orchestrator.main import RobustOrchestrator
 
@@ -80,30 +77,6 @@ class TestPhase5Evolution(unittest.IsolatedAsyncioTestCase):
         print(f"Orchestrator sovereign_swarm property: {orchestrator.sovereign_swarm}")
         self.assertEqual(orchestrator.sovereign_swarm, "SovereignSwarmInstance")
         print("✓ sovereign_swarm property correctly resolved via AgencyCore.")
-
-    async def test_social_reflection_rag(self):
-        print("\nTesting Social Reflection RAG...")
-        core = AgencyCore()
-        identity = IdentityProbe()
-        memory = MemoryProbe()
-        swarm = SwarmProbe()
-        core.swarm = swarm
-        ServiceContainer.register_instance("identity", identity)
-        ServiceContainer.register_instance("memory_facade", memory)
-
-        core._last_social_reflection = 0
-
-        insight = await core._pathway_social_reflection(time.time(), idle_seconds=3600.0)
-
-        if insight:
-            print(f"Social Insight: {insight.get('thought')}")
-            self.assertIn("Bryan", insight.get('thought'))
-            self.assertIn("recalled", insight.get('thought'))
-            self.assertEqual(len(memory.search_calls), 1)
-            self.assertEqual(len(swarm.spawn_calls), 1)
-            print("✓ Social reflection incorporates memory search.")
-        else:
-            self.fail("Social reflection pathway returned None")
 
 if __name__ == "__main__":
     unittest.main()

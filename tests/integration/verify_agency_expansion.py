@@ -1,4 +1,3 @@
-import asyncio
 import os
 import sys
 import unittest
@@ -8,7 +7,6 @@ from types import SimpleNamespace
 # Ensure we can import from the core directory
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
-from core.agency import agency_core as agency_module
 from core.container import ServiceContainer
 from core.brain.identity import IdentityService, KinshipMarker
 from core.agency_core import AgencyCore, EngagementMode
@@ -78,48 +76,6 @@ class TestAgencyExpansion(unittest.IsolatedAsyncioTestCase):
         self.knowledge_graph = KnowledgeGraphProbe()
         ServiceContainer.register_instance("knowledge_graph", self.knowledge_graph)
 
-    async def test_social_reflection_pathway(self):
-        """Verify that social reflection generates insights."""
-        now = time.time()
-        # Set idle_seconds to 2000 (> 1800)
-        action = await self.agency._pathway_social_reflection(now, 2000)
-        
-        self.assertIsNotNone(action)
-        self.assertEqual(action["type"], "internal_reflection")
-        self.assertTrue(len(self.identity.state.inner_insights) > 0)
-        print(f"✓ Social Reflection insight: {self.identity.state.inner_insights[0]}")
-
-    async def test_creative_synthesis_pathway(self):
-        """Verify that creative synthesis merges concepts into insights."""
-        now = time.time()
-        # Set idle_seconds to 1300 (> 1200)
-        action = await self.agency._pathway_creative_synthesis(now, 1300)
-        
-        self.assertIsNotNone(action)
-        self.assertEqual(action["type"], "internal_insight")
-        self.assertIn("Synthesis", action["thought"])
-        print(f"✓ Creative Synthesis insight: {action['thought']}")
-
-    async def test_autonomous_research_pathway(self):
-        """Verify that autonomous research proposes code analysis."""
-        now = time.time()
-        # Set idle_seconds to 700 (> 600)
-        original_random = agency_module.random.random
-        original_choice = agency_module.random.choice
-        try:
-            agency_module.random.random = lambda: 0.01
-            agency_module.random.choice = lambda options: options[0]
-            action = await self.agency._pathway_autonomous_research(now, 700)
-        finally:
-            agency_module.random.random = original_random
-            agency_module.random.choice = original_choice
-        
-        self.assertIsNotNone(action)
-        self.assertEqual(action["type"], "internal_reflection")
-        self.assertIn("shard", action["thought"])
-        self.assertTrue(len(self.agency.swarm.active_shards) > 0)
-        print(f"✓ Autonomous Research spawned shard: {action['thought']}")
-
     async def test_pulse_incorporates_new_pathways(self):
         """Verify that the main pulse loop evaluates the new pathways."""
         # Set all pathways to fire
@@ -127,7 +83,7 @@ class TestAgencyExpansion(unittest.IsolatedAsyncioTestCase):
         
         # Manually update the registry for the test since it's populated at __init__
         probe_action = {"type": "test", "priority": 1.5}
-        self.agency._pathway_registry = {"social_reflection": PathwayProbe(probe_action)}
+        self.agency._pathway_registry = {"world_monitor": PathwayProbe(probe_action)}
         
         winner = await self.agency.pulse()
         self.assertIsNotNone(winner)

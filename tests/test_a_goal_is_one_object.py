@@ -156,6 +156,7 @@ def test_an_unavailable_moral_review_forms_no_goal(monkeypatch):
     core.orch = None
     core.swarm = None
     core.state.curiosity_pressure = 0.95
+    monkeypatch.setattr("core.agency.agency_core._something_of_hers_to_look_into", lambda _orch: "how tide pools form")
     core.state.last_goal_genesis_time = 0.0
     core._approve_agency_state_mutation = lambda **_kw: True
 
@@ -186,6 +187,7 @@ def test_the_genesis_cooldown_does_not_advance_on_a_deferral(monkeypatch):
     core.orch = None
     core.swarm = None
     core.state.curiosity_pressure = 0.95
+    monkeypatch.setattr("core.agency.agency_core._something_of_hers_to_look_into", lambda _orch: "how tide pools form")
     core.state.last_goal_genesis_time = 0.0
 
     asyncio.run(AgencyCore._pathway_goal_genesis(core, now=10_000.0, idle_seconds=1200.0))

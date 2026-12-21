@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 from core.agency import agency_core
-from core.agency.agency_core import AgencyCore, SovereignSwarm
+from core.agency.agency_core import SovereignSwarm
 from core.agency.agency_shard_work import shard_messages
 from core.container import ServiceContainer
 from core.runtime.flags import declared_flags
@@ -163,26 +163,6 @@ async def test_her_reply_is_logged_and_kept_nowhere(monkeypatch, stores, caplog)
         ("pulse_hypha", ("collective", "distributed_agency"), {"success": True})
     ]
     assert "shard_test reply" in caplog.text
-
-
-@pytest.mark.asyncio
-async def test_a_reflection_sends_no_shard_while_shards_are_off():
-    asked = []
-
-    async def _spawn(**kwargs):
-        asked.append(kwargs)
-        return True
-
-    identity = SimpleNamespace(state=SimpleNamespace(kinship={"Bryan": "close"}), add_insight=lambda *a, **k: None)
-    ServiceContainer.register_instance("identity_service", identity)
-    agency = AgencyCore.__new__(AgencyCore)
-    agency.swarm = SimpleNamespace(takes_shards=False, spawn_shard=_spawn)
-    agency._last_social_reflection = 0.0
-
-    result = await agency._pathway_social_reflection(now=9999.0, idle_seconds=1801.0)
-    await dict(result["_deferred_effects"])["social_reflection.commit"]()
-
-    assert asked == []
 
 
 @pytest.mark.asyncio

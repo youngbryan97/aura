@@ -11,7 +11,6 @@ capacity gate refused still became a memory of work in flight.
 from __future__ import annotations
 
 import ast
-import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -75,7 +74,7 @@ def test_the_aesthetic_pathway_declares_rather_than_spends():
             curiosity_pressure=0.9,
             last_skill_use=0.0,
         ),
-        _resolve_component=lambda _name: None,
+        _resolve_component=lambda _name: SimpleNamespace(get_recent_nodes=lambda **_: [{"content": "tide pools"}]),
     )
 
     # 5% chance per evaluation; try until it proposes.
@@ -90,57 +89,6 @@ def test_the_aesthetic_pathway_declares_rather_than_spends():
     effects = dict(action["_deferred_effects"])
     effects["aesthetic_creation.cooldown"]()
     assert agency.state.last_skill_use == 9000.0
-
-
-def test_a_refused_shard_is_not_reported_as_dispatched():
-    """spawn_shard's result was discarded and the reflection claimed dispatch
-    either way."""
-    calls: list[bool] = []
-
-    class Swarm:
-        @staticmethod
-        async def spawn_shard(**_kwargs):
-            calls.append(False)
-            return False
-
-    agency = SimpleNamespace(
-        state=SimpleNamespace(curiosity_pressure=0.9, last_skill_use=0.0),
-        swarm=Swarm(),
-    )
-
-    action = None
-    for _ in range(500):
-        action = AgencyCore._pathway_autonomous_research(agency, now=7000.0, idle_seconds=600.0)
-        if asyncio.iscoroutine(action):
-            action = asyncio.run(action)
-        if action:
-            break
-    assert action is not None
-
-    # Nothing dispatched while merely proposing.
-    assert calls == []
-    assert "I've dispatched" not in action["thought"]
-
-    effects = dict(action["_deferred_effects"])
-    asyncio.run(effects["autonomous_research.dispatch"]())
-    assert calls == [False]
-
-
-def test_the_research_target_is_the_implementation_not_the_facade():
-    """core/agency_core.py is a 48-line re-export shim; the shard spent its
-    analysis on it while the implementation next door went unread."""
-    assert '"agency/agency_core.py"' in SOURCE
-    assert 'target_file = "core/agency/agency_core.py"' in SOURCE
-
-
-def test_the_self_architect_cooldown_is_set_on_every_branch():
-    """The assignment sat after every branch that returns, so it ran only when
-    the pathway proposed nothing — a cooldown that applied on failure alone."""
-    marker = SOURCE.index("async def _pathway_self_architect")
-    body = SOURCE[marker : SOURCE.index("def _pathway_environmental_explorer")]
-
-    assert body.count("_audit_cooldown") >= 5, body.count("_audit_cooldown")
-    assert "self._last_meta_audit = now\n        return None" not in body
 
 
 def test_the_shard_count_is_published_when_the_map_changes():
@@ -232,7 +180,7 @@ def test_the_internet_pulse_waits_for_the_research_to_win():
     might not even win. The network's picture of reachability was a record of
     how often Aura felt like looking."""
     marker = SOURCE.index("def _pathway_world_monitor")
-    block = SOURCE[marker : SOURCE.index("def _pathway_social_reflection")]
+    block = SOURCE[marker : SOURCE.index("def _pathway_metacognitive_audit")]
 
     assert "world_monitor.pulse" in block
     assert "_deferred_effects" in block
@@ -281,24 +229,3 @@ def test_an_insight_write_reads_its_own_disposition():
     block = SOURCE[marker : marker + 1400]
     assert 'disposition in {"saved", "duplicate"}' in block
     assert "not durable" in block
-
-
-def test_the_trust_claim_is_grounded_in_what_she_has():
-    """"Our interactions feel increasingly grounded in mutual trust" was
-    asserted from the mere existence of a kinship entry — no trend, no
-    comparison, nothing that could have come out the other way."""
-    # Checked against string literals, not the file text: the comment
-    # explaining the removal quotes the old sentence, and a substring search
-    # cannot tell an explanation from the thing it explains.
-    tree = ast.parse(SOURCE)
-    spoken = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            spoken.append(node.value)
-        elif isinstance(node, ast.JoinedStr):
-            for part in node.values:
-                if isinstance(part, ast.Constant) and isinstance(part.value, str):
-                    spoken.append(part.value)
-
-    assert not any("increasingly grounded in mutual trust" in t for t in spoken)
-    assert any("What I have to go on: kinship level" in t for t in spoken)

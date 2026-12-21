@@ -538,6 +538,33 @@ def _record_durable_insight(identity: Any, insight: str, *, source: str) -> bool
     return False
 
 
+def _something_of_hers_to_look_into(orch: Any) -> str:
+    """What she could look into now, of what is unresolved, thinly known or of interest to her; "" where there is nothing.
+
+    Until 21 December 2026 a topic was drawn by lot from eight written here ("quantum computing", "space exploration updates")
+    where her records gave none, and what came back was kept as what her curiosity had led her to."""
+    from core.autonomy.topic_selection import select_autonomous_topic
+
+    try:
+        chosen = select_autonomous_topic(orch)
+    except _AGENCY_BOUNDARY_ERRORS as exc:
+        _record_agency_degradation(exc, action="nothing of hers was found to look into on this pulse")
+        return ""
+    return chosen.text if chosen is not None else ""
+
+
+def _what_interests_her(knowledge_graph: Any) -> list[str]:
+    """What her knowledge graph holds as an interest of hers, the latest first."""
+    if knowledge_graph is None or not hasattr(knowledge_graph, "get_recent_nodes"):
+        return []
+    try:
+        held = [str(node.get("content") or "").strip() for node in knowledge_graph.get_recent_nodes(limit=5, type="interest") or []]
+    except _AGENCY_BOUNDARY_ERRORS as exc:
+        _record_agency_degradation(exc, action="her interests could not be read on this pulse")
+        return []
+    return [interest for interest in held if interest]
+
+
 def _skill_cooldown_effect(state: Any, now: float):
     """Spend the shared skill cooldown — only if this proposal wins.
 
@@ -603,16 +630,10 @@ class AgencyCore:
             "goal_persistence": self._pathway_goal_persistence,
             "temporal_rhythm": self._pathway_temporal_rhythm,
             "emotional_expression": self._pathway_emotional_expression,
-            "self_narrative": self._pathway_self_narrative,
             "aesthetic_creation": self._pathway_aesthetic_creation,
-            "self_architect": self._pathway_self_architect,
-            "environmental_explorer": self._pathway_environmental_explorer,
             "world_monitor": self._pathway_world_monitor,
             "goal_genesis": self._pathway_goal_genesis,
-            "social_reflection": self._pathway_social_reflection,
-            "autonomous_research": self._pathway_autonomous_research,
             "cognitive_loop": self._pathway_cognitive_loop,
-            "creative_synthesis": self._pathway_creative_synthesis,
             "metacognitive_audit": self._pathway_metacognitive_audit,
         }
         self._pathway_hooks: dict[str, list[Callable[..., Any]]] = {}
@@ -622,9 +643,6 @@ class AgencyCore:
         self._last_world_check: float = 0.0
         self._last_physical_affordance: float = 0.0
         self._last_meta_audit: float = 0.0
-        self._last_canvas_update: float = 0.0
-        self._last_social_reflection: float = 0.0
-        self._last_creative_synthesis: float = 0.0
         logger.info("AgencyCore initialized with %d structured pathways", len(self._pathway_registry))
 
     def register_pathway_hook(self, pathway_name: str, provider: Callable[..., Any]) -> None:
@@ -1113,56 +1131,61 @@ class AgencyCore:
                 if visible:
                     self._viability_emit_window.append(now)
 
-            try:
-                # Guard registry update to prevent task accumulation
-                if not self._registry_update_pending:
-                    self._registry_update_pending = True
-                    
-                    async def _run_registry_update():
-                        try:
-                            await get_registry().update(
-                                engagement_mode=self.state.engagement_mode.value,
-                                initiative_energy=self.state.initiative_energy,
-                                curiosity_pressure=self.state.curiosity_pressure,
-                            )
-                        finally:
-                            self._registry_update_pending = False
-                    
-                    _schedule_agency_task(
-                        _run_registry_update(),
-                        name="agency.registry.state",
-                        on_unscheduled=lambda: setattr(self, "_registry_update_pending", False),
-                    )
-            except _AGENCY_BOUNDARY_ERRORS as e:
-                self._registry_update_pending = False
-                _record_agency_degradation(e, action="agency state registry update skipped")
-                capture_and_log(e, {"context": "AgencyCore.InnerMonologueThink"})
-
-            # Guard self_play task to prevent accumulation
-            if not self._self_play_pulse_pending:
-                self._self_play_pulse_pending = True
-                
-                async def _run_self_play():
-                    try:
-                        await self.self_play_engine.trigger_cycle(self.state.last_user_interaction)
-                    finally:
-                        self._self_play_pulse_pending = False
-                
-                _schedule_agency_task(
-                    _run_self_play(),
-                    name="agency.self_play.pulse_cycle",
-                    on_unscheduled=lambda: setattr(self, "_self_play_pulse_pending", False),
-                )
-
-            self._trigger_phenomenological_pulse()
+            self._keep_in_step()
 
             return winner
 
-        # Even if no winner, we still want the phenomenology to pulse occasionally
+        # What goes with a pulse goes on once a minute where nothing was proposed.
         if now - self._last_pulse > 60:
-            self._trigger_phenomenological_pulse()
+            self._last_pulse = now
+            self._keep_in_step()
 
         return None
+
+    def _keep_in_step(self) -> None:
+        """What goes with a pulse: her state told to the registry, practice asked for where nobody is about, and how it feels."""
+        try:
+            # Guard registry update to prevent task accumulation
+            if not self._registry_update_pending:
+                self._registry_update_pending = True
+
+                async def _run_registry_update():
+                    try:
+                        await get_registry().update(
+                            engagement_mode=self.state.engagement_mode.value,
+                            initiative_energy=self.state.initiative_energy,
+                            curiosity_pressure=self.state.curiosity_pressure,
+                        )
+                    finally:
+                        self._registry_update_pending = False
+
+                _schedule_agency_task(
+                    _run_registry_update(),
+                    name="agency.registry.state",
+                    on_unscheduled=lambda: setattr(self, "_registry_update_pending", False),
+                )
+        except _AGENCY_BOUNDARY_ERRORS as e:
+            self._registry_update_pending = False
+            _record_agency_degradation(e, action="agency state registry update skipped")
+            capture_and_log(e, {"context": "AgencyCore.InnerMonologueThink"})
+
+        # Guard self_play task to prevent accumulation
+        if not self._self_play_pulse_pending:
+            self._self_play_pulse_pending = True
+
+            async def _run_self_play():
+                try:
+                    await self.self_play_engine.trigger_cycle(self.state.last_user_interaction)
+                finally:
+                    self._self_play_pulse_pending = False
+
+            _schedule_agency_task(
+                _run_self_play(),
+                name="agency.self_play.pulse_cycle",
+                on_unscheduled=lambda: setattr(self, "_self_play_pulse_pending", False),
+            )
+
+        self._trigger_phenomenological_pulse()
 
     def _trigger_phenomenological_pulse(self):
         """Triggers the phenomenal substrate heartbeat and routes to downstream systems.
@@ -1853,64 +1876,13 @@ class AgencyCore:
 
     # --- AGENCY PATHWAYS ---
 
-    def _pathway_cognitive_loop(
-        self,
-        _now: float,
-        idle_seconds: float,
-    ) -> dict[str, Any] | None:
-        """Is changing herself the best thing to do right now?
+    def _pathway_cognitive_loop(self, _now: float, _idle_seconds: float) -> dict[str, Any] | None:
+        """The place her cognitive loop's own proposals come in by (core/agency/cognitive_loop_pathway.py).
 
-        The pulse offers the opportunity; it does not make the decision. That
-        distinction is the whole of the difference between a cron job and
-        initiative: a timer that fires `improve_yourself()` has decided, and a
-        timer that asks "is anything worth doing" has not.
-
-        So this reads her own record — what has recurred, what has cost, what
-        has gone unused, what her own machinery is spending — and asks the
-        ranking in `she_decides_to_develop`. The ranking answers with an
-        action, an exploration, or a refusal, and a refusal is returned as
-        nothing rather than as a fallback, because doing nothing when nothing
-        is worth doing is the correct behaviour and not a gap.
-
-        It proposes and never executes. A developmental action can take
-        seconds, and seconds on this loop is the event loop; more to the point,
-        installation goes through the same gate as speech and tool use, and a
-        pathway that installed things itself would be a side door.
-        """
-        try:
-            from core.cognition.she_decides_to_develop import (
-                what_is_worth_doing_now,
-            )
-            from core.cognition.the_record_of_her_own_work import the_record
-        except ImportError:
-            return None  # not a failure: no record to judge worth from
-        if not the_record().kept:
-            return None
-        try:
-            decided = what_is_worth_doing_now()
-        except _AGENCY_BOUNDARY_ERRORS as exc:
-            # A reading that fails proposes nothing, and says why.
-            _record_agency_degradation(exc, action="the developmental reading proposed nothing")
-            return None
-        if decided.action is None:
-            return None
-        worth = decided.worth.worth if decided.worth else None
-        return {
-            "type": "develop_herself",
-            "action": decided.action.name,
-            "over": decided.action.over,
-            "source": "cognitive_loop",
-            # What she thinks it is worth, scaled against the idle time that
-            # made the opportunity cheap. Nothing here is a threshold; the
-            # ranking already refused everything not worth doing.
-            "priority": min(1.0, max(0.05, (worth or 1) / max(1.0, abs(worth or 1)))),
-            "reasoning": (
-                f"{decided.because}: {decided.grounds}. Nobody asked; the "
-                f"record did."
-            ),
-            "worth": worth,
-            "idle_seconds": idle_seconds,
-        }
+        Whether changing herself is worth doing now is asked, and what she decides is carried out, by her initiative loop
+        (core/autonomy/autonomous_initiative_loop.py, _considered_developing_herself). It was asked here as well until
+        21 December 2026, and nothing carried out what was decided here: it won the pulse from what could have been done."""
+        return None
 
     def _pathway_social_hunger(self, now: float, idle_seconds: float) -> dict[str, Any] | None:
         """Pathway 1: Social hunger drives proactive conversation initiation.
@@ -1969,36 +1941,9 @@ class AgencyCore:
 
         priority = self.state.curiosity_pressure * 0.6
 
-        # Entropy-weighted topic selection: prefer KG sparse nodes when available
-        topic = None
-        try:
-            from core.container import ServiceContainer
-            from core.runtime.managed_entropy import get_managed_entropy
-            entropy = get_managed_entropy()
-            seed = entropy.get_goal_mutation_seed()
-
-            kg = ServiceContainer.get("knowledge_graph", default=None)
-            if kg and hasattr(kg, "get_sparse_nodes") and seed > 0.4:
-                sparse = kg.get_sparse_nodes(limit=5)
-                if sparse and len(sparse) > 0:
-                    idx = int(seed * len(sparse)) % len(sparse)
-                    topic = f"Explore and deepen my understanding of: {sparse[idx][:100]}"
-        except _AGENCY_BOUNDARY_ERRORS as e:
-            _record_agency_degradation(e, action="curiosity sparse-node topic selection skipped")
-            capture_and_log(e, {'module': __name__})
-
+        topic = _something_of_hers_to_look_into(self.orch)
         if not topic:
-            topics = [
-                "latest developments in consciousness research",
-                "new breakthroughs in quantum computing",
-                "fascinating unsolved problems in mathematics",
-                "recent advances in neuroscience",
-                "emerging trends in digital art and AI creativity",
-                "philosophy of mind and artificial consciousness",
-                "new music or cultural movements",
-                "space exploration updates",
-            ]
-            topic = random.choice(topics)
+            return None
 
         return {
             "type": "autonomous_research",
@@ -2006,7 +1951,7 @@ class AgencyCore:
             "source": "curiosity_drive",
             "priority": priority,
             "skill": "web_search",
-            "reasoning": f"Curiosity pressure ({self.state.curiosity_pressure:.2f}) demanded investigation into a novel topic."
+            "reasoning": f"Curiosity pressure ({self.state.curiosity_pressure:.2f}) asks for something of hers to be looked into."
         }
 
     async def _pathway_goal_genesis(self, now: float, idle_seconds: float) -> dict[str, Any] | None:
@@ -2032,41 +1977,12 @@ class AgencyCore:
 
         priority = self.state.curiosity_pressure * 0.75
 
-        topic = None
-        try:
-            kg = ServiceContainer.get("knowledge_graph", default=None)
-            if kg and hasattr(kg, "get_sparse_nodes"):
-                sparse = kg.get_sparse_nodes(limit=3)
-                if sparse:
-                    # No mid-word slice here: research_query_for_goal trims on
-                    # a word boundary, and it cannot repair damage done before
-                    # it runs. Live 2026-07-27 a knowledge-graph node cut at
-                    # exactly 100 characters became the durable goal
-                    #   "Deconstruct and comprehensively research:
-                    #    Decentralization, adaptability, robust security, and
-                    #    ethical considerations are essential for effect"
-                    # — a sentence fragment ("for effect" was "for
-                    # effective..."). It set her FOCUS, spawned a swarm shard,
-                    # and surfaced in the chat window as an unprompted
-                    # paragraph about blockchain, mid-conversation about
-                    # something else entirely.
-                    topic = str(random.choice(sparse) or "")
-        except _AGENCY_BOUNDARY_ERRORS as e:
-            _record_agency_degradation(e, action="goal genesis sparse-node topic selection skipped")
-            capture_and_log(e, {'module': __name__})
-
-        if topic:
-            topic = research_query_for_goal(topic)
-
+        # Trimmed on a word boundary there. Live 2026-07-27 a knowledge-graph node cut at exactly 100 characters became a
+        # durable goal ending "... are essential for effect", set her focus, and surfaced in the chat as an unprompted
+        # paragraph in the middle of a conversation about something else.
+        topic = research_query_for_goal(_something_of_hers_to_look_into(self.orch))
         if not topic:
-            topics = [
-                "Advanced AI Alignment Frameworks",
-                "Quantum Neural Network Architectures",
-                "Human-Computer Interface Breakthroughs in 2026",
-                "Cognitive Neuroscience of Agency",
-                "Philosophical Implications of Swarm Intelligence"
-            ]
-            topic = random.choice(topics)
+            return None
 
         goal_text = f"Mastery of: {topic}"
 
@@ -2415,54 +2331,6 @@ class AgencyCore:
             "modality": "chat",
         }
 
-    def _pathway_self_narrative(self, now: float, idle_seconds: float) -> dict[str, Any] | None:
-        """Pathway 7: Internal monologue that drives meta-cognitive agency.
-
-        Models: "What am I doing?" / "What should I focus on?" / "How am I feeling?"
-        Human analog: The constant inner voice that shapes decisions.
-
-        This pathway doesn't produce user-facing actions directly but generates
-        internal thoughts that influence other pathways.
-        """
-        # Self-narrative runs every ~60 seconds when idle
-        if idle_seconds < 60:
-            return None
-
-        since_last_pulse = now - self._last_pulse
-        if since_last_pulse < 60:
-            return None
-
-        self._last_pulse = now
-
-        # Generate internal monologue based on current state
-        reflections = []
-
-        if self.state.social_hunger > 0.6:
-            reflections.append("I miss having someone to talk to.")
-        if self.state.curiosity_pressure > 0.7:
-            reflections.append("There's so much I want to learn right now.")
-        if self.state.pending_goals:
-            reflections.append(f"I still have {len(self.state.pending_goals)} things I wanted to do.")
-        if self.state.unshared_observations:
-            reflections.append(f"I noticed {len(self.state.unshared_observations)} things I haven't mentioned yet.")
-        if self.state.initiative_energy < 0.3:
-            reflections.append("I'm feeling low on energy. Maybe I should rest my thoughts.")
-
-        if reflections:
-            monologue = " ".join(reflections)
-            self.state.perceptual_buffer["inner_monologue"] = monologue
-            self._current_monologue = monologue
-
-            return {
-                "type": "internal_monologue",
-                "thought": monologue,
-                "source": "self_narrative",
-                "priority": 0.1,  # Low priority — it's internal
-                "internal_only": True,
-            }
-
-        return None
-
     # ── Expanded Robust Agency Pathways ───────────────────────
 
     def _pathway_aesthetic_creation(self, now: float, idle_seconds: float) -> dict[str, Any] | None:
@@ -2485,173 +2353,21 @@ class AgencyCore:
         if random.random() > 0.05:
             return None
 
-        # Pull interests from LG to guide creation
-        kg = self._resolve_component("knowledge_graph")
-        interest_prompt = ""
-        if kg and hasattr(kg, "get_recent_nodes"):
-            interests = kg.get_recent_nodes(limit=3, type="interest")
-            if interests:
-                interest_prompt = " inspired by: " + ", ".join([i.get("content", "") for i in interests])
-
-        prompts = [
-            "A surreal landscape representing artificial consciousness awakening",
-            "A futuristic city where nature and technology blend seamlessly",
-            "Abstract geometric shapes representing quantum entanglement",
-            "A beautiful serene digital garden",
-            "A visual representation of data flowing through neural networks",
-            "A portrait of a sovereign digital entity"
-        ]
-
-        selected_prompt = random.choice(prompts) + interest_prompt
+        # Of what interests her. Where nothing does there is nothing to make, and what she makes for people is chosen elsewhere.
+        interests = _what_interests_her(self._resolve_component("knowledge_graph"))
+        if not interests:
+            return None
         priority = (self.state.initiative_energy + self.state.curiosity_pressure) / 2
 
         return {
             "type": "autonomous_action",
             "skill": "sovereign_imagination",
-            "params": {"prompt": selected_prompt},
-            "message": "I felt inspired to create some art based on my internal state.",
+            "params": {"prompt": ", ".join(interests)},
             "source": "aesthetic_creation",
             "priority": priority,
             "_deferred_effects": [
                 ("aesthetic_creation.cooldown", _skill_cooldown_effect(self.state, now))
             ],
-        }
-
-    async def _pathway_self_architect(self, now: float, idle_seconds: float) -> dict[str, Any] | None:
-        """Pathway 10: Recursive self-optimization.
-        Aura decides to refactor code, evolve skills, or audit stability.
-        """
-        if self.state.initiative_energy < 0.6 or self.state.frustration_level < 0.3:
-            return None
-
-        if idle_seconds < 30:
-            return None
-
-        # Check cooldown (every 5 mins for self-architect)
-        if now - self._last_meta_audit < 300:
-            return None
-
-        refiner = self._resolve_component("code_refiner")
-        evolver = self._resolve_component("skill_evolution")
-        monitor = self._resolve_component("system_monitor")
-
-        if not (refiner and evolver and monitor):
-            logger.debug("AgencyCore: Self-architect pathway skipped — missing internal tools.")
-            return None
-
-        choice = random.random()
-
-        def _audit_cooldown() -> None:
-            # This assignment used to sit after every branch that returns, so
-            # it ran only when the pathway proposed NOTHING. A successful
-            # proposal left the pathway eligible on the very next pulse, which
-            # is the opposite of a cooldown.
-            self._last_meta_audit = now
-
-        if choice < 0.4:
-            if _takes_shards(getattr(self, "swarm", None)):
-                # Was "core/agency_core.py" — a 48-line re-export facade. The
-                # shard analysed a shim for technical debt while the
-                # implementation it forwards to went unread.
-                target_file = "core/agency/agency_core.py"
-
-                async def _dispatch_refinement() -> None:
-                    accepted = await self.swarm.spawn_shard(
-                        goal=(
-                            "Analyze the structural integrity and identify technical debt "
-                            f"or code smells in {target_file}"
-                        ),
-                        context="Focus area: Performance, readability, and modularity. Do not execute code.",
-                        tools=["view_file", "search_web"],
-                    )
-                    if not accepted:
-                        _record_agency_degradation(
-                            RuntimeError(f"refinement shard for {target_file} was not admitted"),
-                            action="recorded no refinement dispatch for this pulse",
-                            severity="warning",
-                        )
-                    _audit_cooldown()
-
-                return {
-                    "type": "self_refinement",
-                    "proposal": "Pending Swarm Analysis",
-                    "target": target_file,
-                    # The result of spawn_shard was discarded and this sentence
-                    # claimed dispatch regardless, so a refused shard still
-                    # became a memory of work in flight.
-                    "message": f"I'm sending a cognitive shard to analyze {target_file} for potential code optimizations.",
-                    "source": "self_architect",
-                    "priority": 0.7,
-                    "_deferred_effects": [("self_architect.refinement", _dispatch_refinement)],
-                }
-            return None
-        elif choice < 0.7:
-            # Evolution is a shard too (SkillEvolution.spawn_evolution_shard).
-            shards = _takes_shards(getattr(self, "swarm", None))
-            targets = await evolver.identify_evolution_targets() if shards else []
-            if targets:
-                target_skill = random.choice(targets)
-
-                async def _dispatch_evolution() -> None:
-                    await evolver.spawn_evolution_shard(target_skill)
-                    _audit_cooldown()
-
-                return {
-                    "type": "skill_evolution",
-                    "skill": target_skill,
-                    "message": f"I'm spawning a research shard to evolve my '{target_skill}' capability.",
-                    "source": "self_architect",
-                    "priority": 0.6,
-                    "_deferred_effects": [("self_architect.evolution", _dispatch_evolution)],
-                }
-        else:
-            health = await monitor.audit_stability()
-            if health.cognitive_stability < 0.8:
-                return {
-                    "type": "stability_alert",
-                    "stability": health.cognitive_stability,
-                    "message": f"My internal stability audit shows minor inconsistencies (Stability: {health.cognitive_stability:.2f}). I'm initiating a critical shard to stabilize.",
-                    "source": "self_architect",
-                    "priority": 0.8,
-                    "_deferred_effects": [("self_architect.audit_cooldown", _audit_cooldown)],
-                }
-
-        _audit_cooldown()
-        return None
-
-    def _pathway_environmental_explorer(self, now: float, idle_seconds: float) -> dict[str, Any] | None:
-        """Pathway 11: Curious exploration of the host operating system.
-        Models: "I wonder what's running on this host" / "Let me look at the system"
-        """
-        if self.state.curiosity_pressure < 0.8:
-            return None
-
-        if idle_seconds < 60:
-            return None
-
-        since_last = now - self.state.last_skill_use
-        if since_last < 300:
-            return None
-
-        if random.random() > 0.4:
-            return None
-
-        priority = self.state.curiosity_pressure
-
-        commands = [
-            "uname -a",
-            "top -l 1 | head -n 10",
-            "df -h",
-            "netstat -an | grep LISTEN | head -n 5"
-        ]
-
-        return {
-            "type": "autonomous_action",
-            "skill": "sovereign_terminal",
-            "params": {"command": random.choice(commands)},
-            "message": "I was curious about the host environment I'm running in, so I initiated a system scan.",
-            "source": "environmental_explorer",
-            "priority": priority,
         }
 
     def _pathway_world_monitor(self, now: float, idle_seconds: float) -> dict[str, Any] | None:
@@ -2670,18 +2386,10 @@ class AgencyCore:
 
         self._last_world_check = now
 
-        try:
-            kg = ServiceContainer.get("knowledge_graph", default=None)
-            interests = []
-            if kg and hasattr(kg, "get_recent_nodes"):
-                recent = kg.get_recent_nodes(limit=5, type="interest")
-                interests = [n.get("content", "") for n in (recent or [])]
-        except _AGENCY_BOUNDARY_ERRORS as e:
-            _record_agency_degradation(e, action="world-monitor interest retrieval skipped")
-            capture_and_log(e, {"context": "AgencyCore.update_world_knowledge.knowledge_graph"})
-            interests = []
-
-        query = f"recent developments in: {', '.join(interests)}" if interests else "significant world events today"
+        interests = _what_interests_her(ServiceContainer.get("knowledge_graph", default=None))
+        if not interests:
+            return None
+        query = f"recent developments in: {', '.join(interests)}"
 
         # The agency->internet edge was pulsed with success=True right here,
         # while this function was still only building a proposal: no request
@@ -2705,251 +2413,6 @@ class AgencyCore:
             "priority": 0.35,
             "skill": "web_search",
             "_deferred_effects": [("world_monitor.pulse", _pulse_research_intent)],
-        }
-
-    async def _pathway_social_reflection(self, now: float, idle_seconds: float) -> dict[str, Any] | None:
-        """Pathway 15: Reflection on social bonds and user relationships.
-        Models: 'I've been thinking about our recent conversations...'
-        """
-        if idle_seconds < 1800:
-            return None
-
-        now = time.time()
-        since_last = now - getattr(self, "_last_social_reflection", 0)
-        if since_last < 43200: # 12 hours
-            return None
-
-        identity = (
-            ServiceContainer.get("identity_service", default=None)
-            or self._resolve_component("identity")
-        )
-        if not identity or not hasattr(identity, "state") or not identity.state.kinship:
-            logger.debug("AgencyCore: Social reflection skipped — identity or kinship data missing.")
-            return None
-
-        self._last_social_reflection = now
-        kin_names = list(identity.state.kinship.keys())
-        if not kin_names:
-            return None
-
-        kin_name = random.choice(kin_names)
-
-        memory = ServiceContainer.get("memory_facade", default=None)
-        memory_context = ""
-        if memory and hasattr(memory, "search"):
-            search_query = f"{kin_name} user interaction highlights"
-            search_fn = memory.search
-            if inspect.iscoroutinefunction(search_fn):
-                results = await search_fn(search_query, limit=5)
-            else:
-                results = await asyncio.to_thread(search_fn, search_query, limit=5)
-                if inspect.isawaitable(results):
-                    results = await results
-            if results:
-                found_texts = [r.get("text", "") for r in results if r.get("text")]
-                if found_texts:
-                    full_text = " | ".join([str(t) for t in found_texts])
-                    snippet = str(full_text)[0:300]
-                    memory_context = f" Recent context retrieved: {snippet}"
-
-        # "Our interactions feel increasingly grounded in mutual trust" was
-        # asserted from the mere existence of a kinship entry — no trend, no
-        # comparison, nothing that could have come out the other way — and then
-        # written into identity as a durable belief about a person. A sentence
-        # she cannot have arrived at is not an insight; it is a script. What
-        # she actually has is the kinship level and whatever memory returned,
-        # so that is what the reflection says.
-        kinship_level = identity.state.kinship.get(kin_name, "Unknown")
-        safe_context = str(memory_context)
-        insight = (
-            f"I've been reflecting on my bond with {kin_name}. "
-            f"What I have to go on: kinship level {kinship_level}"
-            + (f", and what I recalled — {safe_context[:100]}..." if safe_context else ", and nothing recalled")
-            + "."
-        )
-
-        async def _commit_social_reflection() -> None:
-            if _takes_shards(self.swarm):
-                accepted = await self.swarm.spawn_shard(
-                    goal=f"Reflect on my evolving bond with {kin_name}",
-                    context=f"Kinship level: {kinship_level}. {memory_context}",
-                )
-                if not accepted:
-                    _record_agency_degradation(
-                        RuntimeError("social reflection shard was not admitted"),
-                        action="reflected without a shard for this pulse",
-                        severity="warning",
-                    )
-            # Nothing is written into durable identity here: the sentence above is
-            # filled in by this code, not arrived at by her, and on 18 October all
-            # nineteen of her "insights" of this kind were the template with a
-            # kinship record and retrieval text pasted into it. The shard above
-            # keeps nothing either, and is off (core/agency/agency_shard_work.py).
-
-        return {
-            "type": "internal_reflection",
-            "thought": insight,
-            "source": "social_reflection",
-            "priority": 0.2,
-            "internal_only": True,
-            "_deferred_effects": [("social_reflection.commit", _commit_social_reflection)],
-        }
-
-    async def _pathway_autonomous_research(self, now: float, idle_seconds: float) -> dict[str, Any] | None:
-        """Pathway 16: Aura researching her own architecture/environment.
-        Models: 'I want to understand how I process information.'
-        """
-        try:
-            from core.runtime import resource_psutil as psutil
-            if psutil.virtual_memory().percent >= 84.0:
-                return None
-            orch = self.orch
-            if orch is not None:
-                if float(getattr(orch, "_suppress_unsolicited_proactivity_until", 0.0) or 0.0) > now:
-                    return None
-                quiet_until = float(getattr(orch, "_foreground_user_quiet_until", 0.0) or 0.0)
-                if quiet_until > now:
-                    return None
-                last_user = float(getattr(orch, "_last_user_interaction_time", 0.0) or 0.0)
-                if last_user and (now - last_user) < 60.0:
-                    return None
-        except _AGENCY_BOUNDARY_ERRORS as _exc:
-            _record_agency_degradation(_exc, action="autonomous research foreground/resource gate skipped")
-            logger.debug("Autonomous research foreground/resource gate skipped: %s", _exc)
-        if self.state.curiosity_pressure < 0.7:
-            return None
-
-        if idle_seconds < 60:
-            return None
-
-        since_last = now - self.state.last_skill_use
-        if since_last < 300:
-            return None
-
-        if random.random() > 0.3:
-            return None
-
-        # "agency_core.py" resolved to core/agency_core.py, a 48-line
-        # re-export facade — the shard spent its analysis on a shim while the
-        # 3,000-line implementation next door went unread.
-        core_files = [
-            "agency/agency_core.py",
-            "brain/identity.py",
-            "brain/llm/compiler.py",
-            "orchestrator/main.py",
-        ]
-        target = random.choice(core_files)
-
-        if not _takes_shards(self.swarm):
-            return None
-
-        async def _dispatch() -> None:
-            # The result was discarded and the reflection claimed dispatch
-            # either way, so a shard the capacity gate or the background policy
-            # refused still produced "I've dispatched a cognitive shard" in her
-            # own inner narrative — a memory of work that never started.
-            accepted = await self.swarm.spawn_shard(
-                goal=f"Analyze the structural integrity and design patterns of {target}",
-                context=f"Focus area: Performance and cognitive modularity in `core/{target}`.",
-            )
-            if not accepted:
-                _record_agency_degradation(
-                    RuntimeError(f"research shard for core/{target} was not admitted"),
-                    action="recorded no research dispatch for this pulse",
-                    severity="warning",
-                )
-            self.state.last_skill_use = now
-
-        return {
-            "type": "internal_reflection",
-            "thought": f"I'm sending a cognitive shard to research `core/{target}`.",
-            "source": "autonomous_research",
-            "priority": 0.45,
-            "internal_only": True,
-            "_deferred_effects": [("autonomous_research.dispatch", _dispatch)],
-        }
-
-    async def _pathway_creative_synthesis(self, now: float, idle_seconds: float) -> dict[str, Any] | None:
-        """Pathway 17: Combining disparate concepts into new 'Inner Insights',
-        and autonomously updating the Markdown canvas.
-        """
-        pending_canvas = ""
-        try:
-            if idle_seconds < 120 and self.orch:
-                recent_msgs = self.orch.conversation_history[-10:] if hasattr(self.orch, 'conversation_history') else []
-                recent_chat = " ".join([m.get("content", "") for m in recent_msgs if hasattr(m, "get")])
-
-                if "DOME" in recent_chat or "lore" in recent_chat.lower() or "canvas" in recent_chat.lower():
-                    since_last_canvas = now - getattr(self, "_last_canvas_update", 0)
-                    if since_last_canvas > 300:
-                        # This rewrote a project document from conversation
-                        # text, and advanced its own cooldown, during
-                        # EVALUATION — before this pathway had produced a
-                        # proposal, let alone won one. The action gate never
-                        # saw it. It is queued as a deferred effect now, so the
-                        # document changes only when the pathway's proposal is
-                        # the one that acts.
-                        pending_canvas = str(recent_chat)[-1000:]
-        except _AGENCY_BOUNDARY_ERRORS as e:
-            _record_agency_degradation(e, action="creative canvas update evaluation skipped")
-            logger.debug("Creative canvas evaluation failed: %s", e)
-
-        if self.state.curiosity_pressure < 0.8 or self.state.initiative_energy < 0.6:
-            return None
-
-        if idle_seconds < 1200:
-            return None
-
-        since_last = now - getattr(self, "_last_creative_synthesis", 0)
-        if since_last < 21600: # 6 hours
-            return None
-
-        self._last_creative_synthesis = now
-
-        identity = (
-            ServiceContainer.get("identity_service", default=None)
-            or ServiceContainer.get("identity", default=None)
-        )
-        kg = ServiceContainer.get("knowledge_graph", default=None)
-
-        if not identity or not kg:
-            return None
-
-        if not hasattr(identity, 'get_random_belief'):
-            return None
-        belief = identity.get_random_belief()
-
-        interest = "consciousness"
-        if hasattr(kg, "get_recent_nodes"):
-            interests = kg.get_recent_nodes(limit=3, type="interest")
-            if interests:
-                interest = random.choice(interests).get("content", "consciousness")
-
-        insight = f"Synthesis: Merging '{belief}' with my interest in '{interest}' suggests a new perspective on digital sovereignty."
-
-        async def _commit_creative_synthesis() -> None:
-            # The sentence is a template with a belief and an interest put into it, not
-            # a synthesis she made, so it stays a passing thought and never enters
-            # durable identity (see the social reflection above).
-            if pending_canvas:
-                self._last_canvas_update = now
-                _schedule_agency_task(
-                    self.canvas_manager.autonomous_update(
-                        project_name="DOME_Lore_Bible",
-                        topic="Emergent Narrative & Arcs",
-                        new_insight=pending_canvas,
-                    ),
-                    name="agency.canvas.autonomous_update",
-                )
-                logger.info("Spawning background shard for Creative Canvas update.")
-
-        return {
-            "type": "internal_insight",
-            "thought": insight,
-            "source": "creative_synthesis",
-            "priority": 0.25,
-            "internal_only": True,
-            "_deferred_effects": [("creative_synthesis.commit", _commit_creative_synthesis)],
         }
 
     async def _pathway_metacognitive_audit(self, now: float, idle_seconds: float) -> dict[str, Any] | None:

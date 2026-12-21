@@ -10379,6 +10379,15 @@ needs her 27B free (her app down, or her app's own influence trials).
       finds is joined to what it was about, so no order is left to choose among them.
     - Left: no work of hers has been handed to an agent yet, so what that takes off her runtime is not measured; whether a
       dream insight is hers to send to a web search; and why part of her is hard to predict.
+  - 21 December: what her agency core took up by itself was drawn by lot from lists written in the code (eight things to be
+    curious about, five to master, six pictures, four shell commands, four files). It is now what her topic selector finds
+    in her own records, or nothing. Six pathways are gone: one put a set sentence in the place of her last thought, two
+    filled a template and called it her reflection, one ran a shell command and read nothing of what it said, one asked for
+    work on a file drawn by lot, and one proposed kinds of act that nothing carried out. A seventh asked whether to change
+    herself, which her initiative loop asks and carries out; here the answer won the turn and was dropped. Practice and how a moment feels were kept going each minute by that set sentence winning,
+    and now go on by themselves. In 21 days of her receipts none of these pathways carried out an act, and the last goal
+    one of them formed is of 24 August. What she does of her own accord is chosen by her own time, as measured above
+    (`core/agency/agency_core.py`, `tests/test_what_she_takes_up_is_hers.py`).
 - [ ] F21 Her loop from seeing to acting is tight. Added 24 November, Bryan, from Aura's own words: a channel that answers
     in 200 ms is more alive than five that answer in 5 s. Left: measured end to end, and each part of it brought down.
   - 25 November, measured on three typed turns at 19:20 the evening before: 102 s, the smaller model's words; 109 s; 62 s.
