@@ -46,6 +46,7 @@ class TraceVisit:
     rejection: ActionRejectionObservation | None = None
     action_hints: tuple[str, ...] = ()
     outcome_inventory: OutcomeInventoryObservation | None = None
+    prefix_action_hints: tuple[tuple[str, ...], ...] = ()
 
     def evidence(self) -> dict[str, Any]:
         return {
@@ -53,6 +54,8 @@ class TraceVisit:
             "reading": self.reading.model_dump(mode="json"),
             "transitions": [row.model_dump(mode="json") for row in self.transitions],
             "rejection": self.rejection.model_dump(mode="json") if self.rejection is not None else None,
+            **({"action_hints": self.action_hints} if self.action_hints else {}),
+            **({"prefix_action_hints": self.prefix_action_hints} if self.prefix_action_hints else {}),
             **({"outcome_inventory": self.outcome_inventory.model_dump(mode="json")}
                if self.outcome_inventory is not None else {}),
         }
@@ -74,6 +77,7 @@ class PublicTraceRead:
     readings: tuple[StateObservation, ...]
     action_hints: tuple[str, ...] = ()
     rejected_action: str | None = None
+    prefix_action_hints: tuple[tuple[str, ...], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,6 +213,7 @@ def acquire_finite_trace(
             and reading.transitions[-1].after != expected_path[traversed - 1].after
         )
         if (traversed > len(steps)
+                or (reading.prefix_action_hints and len(reading.prefix_action_hints) != traversed)
                 or (rejection is None and traversed != len(steps) and not stopped_at_branch)
                 or (rejection is not None and (traversed == len(steps) or rejection.action != steps[traversed]))
                 or any(trial.action != expected for trial, expected in zip(reading.transitions, steps, strict=False))):
@@ -255,10 +260,12 @@ def acquire_finite_trace(
         unavailable = list(spec.unavailable_actions)
         if rejection is not None and rejection not in unavailable:
             unavailable.append(rejection)
-        hints = spec.action_hints
-        if reading.action_hints:
-            offered = sorted(set(reading.action_hints).union(hints.get(reading.state, ())))
-            hints = {**hints, reading.state: offered}
+        hints = dict(spec.action_hints)
+        visible_at = [(edge.before, observed) for edge, observed in
+                      zip(reading.transitions, reading.prefix_action_hints, strict=False)]
+        for state, observed in (*visible_at, (reading.state, reading.action_hints)):
+            if observed:
+                hints[state] = sorted(set(observed).union(hints.get(state, ())))
         spec = FiniteTraceSpec(
             start=start, states={**spec.states, reading.state: merged},
             action_candidates=spec.action_candidates, unavailable_actions=unavailable, action_hints=hints,
@@ -469,6 +476,8 @@ def acquire_public_history(
         sample = instrument.reset()
         reconcile((), sample.reading)
         readings = [sample.reading]
+        prefix_hints = []
+        action_hints = sample.action_hints
         for index, action in enumerate(steps):
             accepted, sample = instrument.attempt(action)
             if type(accepted) is not bool:
@@ -478,14 +487,18 @@ def acquire_public_history(
             reached = steps[:index + int(accepted)]
             reconcile(reached, sample.reading)
             if not accepted:
-                return PublicTraceRead(tuple(readings), sample.action_hints, action)
+                hints = tuple(sorted(set(action_hints).union(sample.action_hints)))
+                return PublicTraceRead(tuple(readings), hints, action, tuple(prefix_hints))
+            prefix_hints.append(action_hints)
+            action_hints = sample.action_hints
             readings.append(sample.reading)
         if controls and instrument.read_controls is not None:
             instrument_activity["control_reads"] += 1
             sample = instrument.read_controls()
             reconcile(steps, sample.reading)
             readings[-1] = sample.reading
-        return PublicTraceRead(tuple(readings), sample.action_hints)
+            action_hints = tuple(sorted(set(action_hints).union(sample.action_hints)))
+        return PublicTraceRead(tuple(readings), action_hints, prefix_action_hints=tuple(prefix_hints))
 
     def visit(steps: tuple[str, ...], *, controls: bool = False) -> TraceVisit:
         if instrument is not None:
@@ -512,7 +525,7 @@ def acquire_public_history(
         return TraceVisit(state, histories[reached], tuple(
             TransitionObservation(before=name(steps[:i]), action=action, after=name(steps[:i + 1]))
             for i, action in enumerate(reached)
-        ), rejection, tuple(sorted(set(observed.action_hints))))
+        ), rejection, tuple(sorted(set(observed.action_hints))), prefix_action_hints=observed.prefix_action_hints)
 
     can_read_controls = read_controls is not None or (instrument is not None and instrument.read_controls is not None)
     result = acquire_finite_trace(name(()), visit, observation_budget=observation_budget,

@@ -559,7 +559,10 @@ instances.
 Public-history acquisition now reports actual resets, control reads,
 and accepted, rejected, and unconfirmed attempts separately from its
 transition budget. A replay that detects state drift records the calls
-made through that point. The held suffix remains unexecuted.
+made through that point. The held suffix remains unexecuted. Controls
+that appear while replaying an earlier state become candidates at that
+state. A resettable test used such a control to reach and replay the
+objective. The full inventory remained open.
 [Instrument controls](../tests/test_finite_state_abstraction.py)
 
 The 2D and 3D chat plot controls expose the supplied coordinates in a

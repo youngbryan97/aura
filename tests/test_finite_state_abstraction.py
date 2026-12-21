@@ -2815,6 +2815,39 @@ def test_a_stepwise_history_instrument_withholds_actions_after_public_state_chan
         assert calls == ([] if drift == "reset" else [(2, "open"), (3, "open")])
 
 
+def test_public_instrument_keeps_an_earlier_control_hint_at_the_state_that_showed_it():
+    from core.cognition.finite_trace_acquisition import PublicHistoryInstrument, PublicObservation, acquire_public_history
+    from core.cognition.finite_trace_model import StateObservation
+
+    episode = 0
+    calls = []
+
+    def reset():
+        nonlocal episode
+        episode += 1
+        hints = ("inspect",) if episode == 1 else ("inspect", "finish")
+        return PublicObservation(StateObservation(observation="workbench"), hints)
+
+    def attempt(action):
+        calls.append(action)
+        if action == "inspect":
+            return True, PublicObservation(StateObservation(observation="inspection showed no result", terminal=0))
+        assert action == "finish"
+        return True, PublicObservation(StateObservation(observation="verified finished work", terminal=1))
+
+    result = acquire_public_history(
+        instrument=PublicHistoryInstrument(reset, attempt), observation_budget=5,
+        transition_budget=4, history_depth=2, stop_at_success=True,
+    )
+
+    assert result["termination"] == "success_repeated"
+    assert calls == ["inspect", "finish", "finish"]
+    assert result["replayed_success"]["actions"] == ["finish"]
+    root = result["trace"]["start"]
+    assert result["trace"]["action_hints"] == {root: ["finish", "inspect"]}
+    assert result["model"]["status"] == "unresolved"
+
+
 def test_public_instrument_accounts_for_rejected_and_unconfirmed_trials():
     from core.cognition.finite_trace_acquisition import PublicHistoryInstrument, PublicObservation, acquire_public_history
     from core.cognition.finite_trace_model import StateObservation
