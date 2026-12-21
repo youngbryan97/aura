@@ -359,10 +359,10 @@ def _verify_concrete_path(
     return state in spec.target_states and spec.state_map[state] in spec.abstraction.targets
 
 
-def _lift_counterstrategy(
+def _lift_exclusion(
     spec: FiniteOutcomeTransfer, passing: set[str], body: dict[str, Any],
 ) -> dict[str, Any]:
-    """Check the reachable complement of the abstract attractor in the concrete world."""
+    """Check the concrete region that can stay outside the abstract attractor."""
     state_map = spec.state_map
     goals = set(spec.target_states)
     start = spec.concrete.start
@@ -376,7 +376,9 @@ def _lift_counterstrategy(
         mapped_successors = set(spec.abstraction.world.states[state_map[name]].transitions.values())
         safe = {action: target for action, target in row.transitions.items()
                 if state_map[target] not in passing and state_map[target] in mapped_successors}
-        selectable = spec.abstraction.question == "inevitable" or row.owner != spec.abstraction.side
+        selectable = spec.abstraction.question == "inevitable" or (
+            spec.abstraction.question == "force" and row.owner != spec.abstraction.side
+        )
         if selectable and safe:
             action = min(safe)
             counterpolicy[name] = action
@@ -434,16 +436,21 @@ def transfer_finite_outcome_law(spec: FiniteOutcomeTransfer) -> dict[str, Any]:
         body.update(status="proved", path=path, checked_states=len(path) + 1)
         return {**body, "receipt_sha256": canonical_request_hash(body)}
 
-    if question in ("force", "inevitable") and refuted:
-        return _lift_counterstrategy(spec, passing, body)
+    if refuted and not counter_to_avoidance:
+        return _lift_exclusion(spec, passing, body)
 
     checks_descent = question in ("force", "inevitable") or counter_to_avoidance
     policy = certificate["attractor_choices"] if checks_descent else certificate["defense"]
     concrete_policy = {}
-    for name, row in sorted(concrete.items()):
+    start = spec.concrete.start
+    reached, pending = {start}, [start]
+    for name in pending:
+        row = concrete[name]
         representative = state_map[name]
-        if representative not in passing and question != "possible":
-            continue
+        if representative not in passing:
+            return {**body, "status": "unresolved", "witness": {
+                "state": name, "reason": "the reachable state falls outside the verified region",
+            }}
         reduced = abstract[representative]
         if checks_descent:
             terminal_matches = representative not in abstract_goals or name in goals
@@ -460,7 +467,7 @@ def transfer_finite_outcome_law(spec: FiniteOutcomeTransfer) -> dict[str, Any]:
             if row.owner != reduced.owner or reduced.transitions[policy[representative]] not in children:
                 return {**body, "status": "unresolved", "witness": {"state": name, "reason": "a checked choice cannot be lifted"}}
             concrete_policy[name] = children[reduced.transitions[policy[representative]]][0]
-        elif question == "avoid" and not counter_to_avoidance and row.owner == spec.abstraction.side:
+        elif not checks_descent and row.owner == spec.abstraction.side:
             if row.transitions:
                 safe = [action for action, target in sorted(row.transitions.items()) if state_map[target] in passing]
                 if not safe:
@@ -468,8 +475,11 @@ def transfer_finite_outcome_law(spec: FiniteOutcomeTransfer) -> dict[str, Any]:
                 concrete_policy[name] = safe[0]
         elif children.keys() - set(reduced.transitions.values()) or (checks_descent and not children):
             return {**body, "status": "unresolved", "witness": {"state": name, "reason": "a response falls outside the verified transition scope"}}
+        following = {row.transitions[concrete_policy[name]]} if name in concrete_policy else set(row.transitions.values())
+        pending.extend(sorted(following - reached))
+        reached.update(following)
     body.update(status=certificate["status"], policy=concrete_policy,
-                checked_states=len(concrete) if question == "possible" else sum(state in passing for state in state_map.values()))
+                checked_states=len(reached), checked_region=sorted(reached))
     return {**body, "receipt_sha256": canonical_request_hash(body)}
 
 

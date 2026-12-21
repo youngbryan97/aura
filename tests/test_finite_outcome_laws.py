@@ -133,10 +133,35 @@ async def test_outcome_transfer_lifts_the_policy_across_a_many_to_one_mapping():
     )})
     original = eq.concrete.model_copy(update={"start": "other"})
     excluded = transfer_finite_outcome_law(eq.model_copy(update={"abstraction": enclosing, "concrete": original}))
-    assert excluded["status"] == "refuted" and excluded["checked_states"] == len(original.states)
+    assert excluded["status"] == "refuted" and excluded["checked_region"] == ["other"]
     raw = json.dumps({"schema": "aura.native_problem.v1", "backend": "finite outcome transfer", "inputs": eq.model_dump(mode="json")})
     answer = await work_out_native_problem(raw, within_s=5)
     assert answer is not None and answer.complete and answer.receipt["worker_evidence"] == proof
+
+
+def test_outcome_transfer_checks_only_the_reachable_region_of_a_lifted_policy():
+    spec = FiniteOutcomeTransfer.model_validate({
+        "concrete": {"start": "request", "states": {
+            "request": {"observation": "request", "transitions": {"send": "review", "wait": "stalled"}},
+            "review": {"observation": "review", "owner": "against", "transitions": {"accept": "success"}},
+            "stalled": {"observation": "secondary queue", "transitions": {"hold": "stalled"}},
+            "success": {"observation": "succeeded", "terminal": 1},
+        }},
+        "target_states": ["success"], "abstraction": {"world": WORLD, "targets": ["goal"], "question": "force"},
+        "state_map": {"request": "decision", "review": "response", "stalled": "detour", "success": "goal"},
+    })
+
+    checked = transfer_finite_outcome_law(spec)
+    assert checked["status"] == "proved"
+    assert checked["checked_region"] == ["request", "review", "success"]
+    assert checked["policy"] == {"request": "send"}
+
+    states = spec.concrete.states
+    review = states["review"].model_copy(update={"transitions": {"accept": "success", "send to queue": "stalled"}})
+    changed = spec.concrete.model_copy(update={"states": {**states, "review": review}})
+    withheld = transfer_finite_outcome_law(spec.model_copy(update={"concrete": changed}))
+    assert withheld["status"] == "unresolved"
+    assert withheld["witness"]["state"] == "stalled"
 
 
 @pytest.mark.asyncio

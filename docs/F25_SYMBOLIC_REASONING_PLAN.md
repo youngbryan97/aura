@@ -132,8 +132,13 @@ A strategic guarantee checks that each needed choice can be reproduced
 and that each opposing response stays within the verified relation. A
 counterstrategy can carry a refutation of forced arrival or inevitability
 through the same map. Refuting indefinite avoidance requires a checked
-strategy that brings the other side to the target. A failed check records
-the specific state and leaves the transfer open.
+strategy that brings the other side to the target. Transfer from a
+specified start checks every condition reachable under that claim. It
+can omit an unused choice of the side carrying the strategy, and must
+check all replies by the other side. The receipt names the concrete
+states it checked. An independent fixed-point comparison agreed with
+2,916 accepted transfers across 3,840 generated cases. The other
+cases remained unresolved.
 Between-game analysis can apply the same proof to the actual legal
 moves of a bounded board fragment. On a standard 8×8 king-and-rook
 ending, the deadline check closed 353 states and proved six first moves
