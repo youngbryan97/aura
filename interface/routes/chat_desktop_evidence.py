@@ -1295,11 +1295,14 @@ async def _what_the_world_says_for_the_turn(
 
     current = current or _has_public_time_anchor(public_query)
     outside = outside or current
+    asks_for_findings = not public_query and asks_what_was_found(user_message, grammar_only=True)
+    recent = []
     previous = previous_reply = ""
     prior_answer = None
     try:
         recent = await _chat_memory_state._recent_completed_conversation_exchanges(
-            current_user_message=user_message, session_id=session_id, limit=1, allow_cross_session=False,
+            current_user_message=user_message, session_id=session_id,
+            limit=6 if asks_for_findings else 1, allow_cross_session=False,
         )
         previous = str((recent[-1] if recent else {}).get("user") or "")
         previous_reply = str((recent[-1] if recent else {}).get("aura") or "")
@@ -1307,8 +1310,12 @@ async def _what_the_world_says_for_the_turn(
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat.world_evidence", exc, severity="info", action="read the request without the one before it")
     continued_query = ""
-    if not public_query and previous and asks_what_was_found(user_message, grammar_only=True):
-        earlier_query = await asyncio.to_thread(inferred_public_query, previous)
+    if asks_for_findings:
+        # Consecutive status questions refer to the same lookup. An intervening
+        # substantive turn ends that reference, even when an older search exists.
+        original = next((said for row in reversed(recent) if (said := str(row.get("user") or ""))
+                         and not asks_what_was_found(said, grammar_only=True)), "")
+        earlier_query = await asyncio.to_thread(inferred_public_query, original) if original else ""
         delivered_links = set(links_in(previous_reply))
         has_delivered_reading = bool(prior_answer and any(
             row.get("evidence_kind") == "article_body" and row.get("material_digest")

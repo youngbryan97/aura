@@ -234,6 +234,43 @@ async def test_fresh_question_and_its_scoped_followup_reach_source_execution(mon
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("intervening", "expected"), [
+    (["What did you find?"], ["Any news today"]),
+    (["Thanks for checking the logs."], []),
+    (["What did you find?", "What did you find?"], ["Any news today"]),
+])
+async def test_repeated_findings_question_continues_only_the_uninterrupted_lookup(monkeypatch, intervening, expected):
+    from core.conversation import what_the_world_says as world
+    from interface.routes import chat_capability_inventory, chat_desktop_evidence as route, chat_memory_state
+
+    followup = "What did you find?"
+    sent = []
+
+    async def recent(**options):
+        assert options["session_id"] == "original-conversation"
+        assert options["allow_cross_session"] is False and options["limit"] >= 3
+        return [{"user": said, "aura": "The result is still open."} for said in ["Any news today?", *intervening]]
+
+    async def search_skill(name, params, **_):
+        assert name == "web_search"
+        sent.append(params["query"])
+        return {"ok": True, "sources": []}
+
+    async def gather(message, *, search=None, progress, **_):
+        if search is not None:
+            await search(message)
+        return progress
+
+    monkeypatch.setattr(route, "_about_the_world_now", lambda *_: False)
+    monkeypatch.setattr(route, "_should_collect_desktop_required_search_evidence", lambda *_: (False, "", None))
+    monkeypatch.setattr(chat_memory_state, "_recent_completed_conversation_exchanges", recent)
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", search_skill)
+    monkeypatch.setattr(world, "gather_world_evidence", gather)
+    await route._what_the_world_says_for_the_turn(followup, followup, session_id="original-conversation")
+    assert sent == expected
+
+
+@pytest.mark.asyncio
 async def test_read_sources_reach_the_same_conversation_when_no_draft_answer_survives(monkeypatch):
     import json
     import time
