@@ -1,9 +1,9 @@
 {
-  "timestamp": "2026-06-06T09:10:10.539526+00:00",
+  "timestamp": "2026-12-21T23:00:18.206917+00:00",
   "total": 39,
   "passed": 39,
   "failed": 0,
-  "elapsed_seconds": 45.4,
+  "elapsed_seconds": 8.36,
   "tests": {
     "2.1 Cortisol \u2192 negative valence": {
       "status": "PASS",
@@ -71,28 +71,28 @@
     },
     "6.1 Idle drift after 100 ticks": {
       "status": "PASS",
-      "L2_drift": 5.2032
+      "L2_drift": 5.1464
     },
     "7.1 Perturbation divergence persists": {
       "status": "PASS",
-      "divergence": "0.5104"
+      "divergence": 0.5104
     },
     "5.4 Phi from real ODE transitions (tightly-coupled subnet)": {
       "status": "PASS",
-      "phi_s": 0.16144,
-      "is_complex": true,
-      "n_partitions": 33,
+      "phi_s": 0.24457,
+      "is_complex": false,
+      "n_partitions": 127,
       "tpm_samples": 299,
-      "unique_states": 22,
-      "compute_ms": 7253.52
+      "unique_states": 25,
+      "compute_ms": 2770.27
     },
     "18.1 Free energy monotonically increases with prediction error": {
       "status": "PASS",
-      "FE(pe=0.0)": "0.2630 [rest]",
-      "FE(pe=0.2)": "0.2668 [rest]",
-      "FE(pe=0.5)": "0.2768 [rest]",
-      "FE(pe=0.8)": "0.2937 [rest]",
-      "FE(pe=1.0)": "0.3194 [rest]"
+      "FE(pe=0.0)": "0.2625 [rest]",
+      "FE(pe=0.2)": "0.2675 [rest]",
+      "FE(pe=0.5)": "0.2775 [rest]",
+      "FE(pe=0.8)": "0.2944 [rest]",
+      "FE(pe=1.0)": "0.3201 [rest]"
     },
     "Prediction error reduces with repetition": {
       "status": "PASS",
@@ -124,33 +124,33 @@
     },
     "1000 ODE ticks take measurable time": {
       "status": "PASS",
-      "elapsed_ms": 79.11
+      "elapsed_ms": 248.49
     },
     "50 STDP recordings on 64 neurons": {
       "status": "PASS",
-      "elapsed_ms": 1.59
+      "elapsed_ms": 1.96
     },
     "State swap transfers behavioral bias": {
       "status": "PASS",
-      "A_pre": 0.3739,
-      "B_pre": -0.0182,
-      "A_post": -0.0182,
-      "B_post": 0.3739
+      "A_pre": 0.3695,
+      "B_pre": -0.0221,
+      "A_post": -0.0221,
+      "B_post": 0.3695
     },
     "Threat \u2192 lower temperature than reward": {
       "status": "PASS",
-      "threat_temp": 0.85,
-      "reward_temp": 0.672
+      "threat_temp": 0.842,
+      "reward_temp": 0.664
     },
     "Threat \u2192 fewer tokens than reward": {
       "status": "PASS",
-      "threat_tokens": 502,
-      "reward_tokens": 768
+      "threat_tokens": 284,
+      "reward_tokens": 668
     },
     "Threat narrative \u2260 reward narrative": {
       "status": "PASS",
-      "threat_narrative": "Somatically tense and overloaded.",
-      "reward_narrative": "Somatically comfortable and engaged."
+      "threat_narrative": "Somatically tense and overloaded (CPU at 79%).",
+      "reward_narrative": "Somatically calm and settled (CPU at 79%)."
     },
     "Homeostasis context blocks differ (degraded vs healthy)": {
       "status": "PASS",
@@ -180,13 +180,13 @@
     },
     "State corruption recovery (50% neurons \u2192 [-10,10])": {
       "status": "PASS",
-      "min_after": -1.0,
-      "max_after": 0.9375
+      "min_after": -0.9976,
+      "max_after": 0.9294
     },
     "Self-monitoring: stable\u2192low error, chaotic\u2192high error": {
       "status": "PASS",
       "stable_error": 0.0,
-      "chaotic_error": 0.8008
+      "chaotic_error": 0.8046
     },
     "Metacognitive accuracy: identifies chaotic focus dimension": {
       "status": "PASS",
@@ -194,15 +194,15 @@
     },
     "Phi across 5 seeds (mean \u00b1 std)": {
       "status": "PASS",
-      "mean": 0.25542,
-      "std": 0.02653,
+      "mean": 0.26851,
+      "std": 0.02491,
       "n_computed": 5,
       "values": [
-        0.30232,
-        0.23989,
-        0.23216,
-        0.23547,
-        0.26724
+        0.31431,
+        0.27433,
+        0.25865,
+        0.24867,
+        0.24662
       ]
     },
     "Non-circular: cortisol\u2192attention_span (indirect path)": {
@@ -213,8 +213,8 @@
     "FE action diversity over 30 sustained high-PE calls": {
       "status": "PASS",
       "unique_actions": [
-        "rest",
-        "reflect"
+        "reflect",
+        "rest"
       ],
       "n_unique": 2
     }

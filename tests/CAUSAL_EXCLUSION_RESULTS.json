@@ -1,13 +1,13 @@
 {
   "Param diversity: temperature std": {
     "ok": "True",
-    "temperature_std": 0.0201,
-    "temperature_range": "[0.668, 0.766]"
+    "temperature_std": 0.02,
+    "temperature_range": "[0.662, 0.760]"
   },
   "Param diversity: token budget std": {
     "ok": "True",
-    "token_std": 38.3,
-    "token_range": "[619, 768]"
+    "token_std": 46.8,
+    "token_range": "[400, 600]"
   },
   "Mood vector pairwise distance": {
     "ok": "True",
@@ -17,16 +17,16 @@
   },
   "Temperature tracks arousal": {
     "ok": true,
-    "calm_temp": 0.543,
-    "excited_temp": 0.886,
+    "calm_temp": 0.537,
+    "excited_temp": 0.88,
     "delta": 0.343
   },
   "State distance predicts param distance": {
     "ok": "True",
-    "pearson_r": 0.887,
+    "pearson_r": 0.9657,
     "p_value": 0.0,
     "mean_state_dist": 0.1992,
-    "mean_param_dist": 0.0957
+    "mean_param_dist": 0.1105
   },
   "Receptor adaptation attenuates DA": {
     "ok": true,
@@ -36,22 +36,22 @@
   },
   "Valence->tokens correlation": {
     "ok": true,
-    "pearson_r": 0.9957,
+    "pearson_r": 0.9984,
     "p_value": 0.0
   },
   "STDP trajectory divergence": {
     "ok": true,
-    "divergence": 0.3531
+    "divergence": 0.2827
   },
   "FE scales with prediction error": {
     "ok": true,
-    "fe_low_pe": 0.2646,
-    "fe_high_pe": 0.2816,
-    "urgency_low": 0.2665
+    "fe_low_pe": 0.2636,
+    "fe_high_pe": 0.2798,
+    "urgency_low": 0.2651
   },
   "Action urgency scales with FE": {
     "ok": true,
-    "urgency_high_pe": 0.3185
+    "urgency_high_pe": 0.3155
   },
   "Critical depletion changes inference": {
     "ok": true,
@@ -75,20 +75,20 @@
   "Circumplex produces diverse narratives": {
     "ok": true,
     "distinct_narratives": 4,
-    "examples": "['Somatically alert and energized.', 'Somatically calm and settled.', 'Somatically tired and withdrawn.']"
+    "examples": "['Somatically tired and withdrawn (CPU at 86% \u2014 carrying heavy load).', 'Somatically tense and overloaded (CPU at 86% \u2014 carrying heavy load).', 'Somatically calm and settled (CPU at 86% \u2014 carrying heavy load).']"
   },
   "State reversal: positive -> more tokens": {
     "ok": "True",
-    "pos_mean_tokens": 768.0,
-    "neg_mean_tokens": 634.0
+    "pos_mean_tokens": 606.0,
+    "neg_mean_tokens": 414.0
   },
   "Extreme states diverge from human baseline": {
     "ok": "True",
-    "mean_param_divergence": 0.285
+    "mean_param_divergence": 0.206
   },
   "Substrate idle drift (100 ticks)": {
     "ok": true,
-    "L2_drift": 6.0033
+    "L2_drift": 5.9443
   },
   "Homeostasis degradation changes context": {
     "ok": true,
@@ -97,8 +97,8 @@
   },
   "FE responds to prediction error": {
     "ok": true,
-    "fe_low": 0.2646,
-    "fe_high": 0.2748,
+    "fe_low": 0.2623,
+    "fe_high": 0.2706,
     "action_low": "rest",
     "action_high": "rest"
   },
@@ -110,8 +110,8 @@
   },
   "STDP surprise ratio": {
     "ok": true,
-    "low_surprise_change": 0.000323,
-    "high_surprise_change": 0.008501,
+    "low_surprise_change": 0.004865,
+    "high_surprise_change": 0.128206,
     "ratio": 26.35
   },
   "Threat vs reward produce different cascades": {
@@ -137,7 +137,7 @@
   },
   "Shuffled W produces different trajectory": {
     "ok": true,
-    "divergence": 6.85
+    "divergence": 6.9826
   },
   "State transfer carries behavioral bias": {
     "ok": true,
@@ -154,11 +154,11 @@
   },
   "Zero W produces degenerate dynamics": {
     "ok": true,
-    "divergence_vs_real": 2.3354
+    "divergence_vs_real": 2.29
   },
   "Full stack effective dimensionality": {
     "ok": true,
-    "full_stack_edim": 1.47,
+    "full_stack_edim": 1.42,
     "ncs_only_edim": 1.3
   },
   "All 6 theory indicators present": {
@@ -172,32 +172,32 @@
   },
   "Quality space has categorical structure": {
     "ok": "True",
-    "within_mean": 0.2274,
-    "between_mean": 0.3311,
-    "separation_ratio": 1.456
+    "within_mean": 0.2323,
+    "between_mean": 0.3348,
+    "separation_ratio": 1.441
   },
   "Quality space is multi-dimensional": {
     "ok": "True",
-    "pc1_var": 0.8901,
-    "pc2_var": 0.0894,
-    "pc3_var": 0.0131
+    "pc1_var": 0.8997,
+    "pc2_var": 0.0888,
+    "pc3_var": 0.0083
   },
   "Perturbation complexity (intact system)": {
     "ok": true,
-    "complexity": 0.3235
+    "complexity": 0.3266
   },
   "Intact vs shuffled divergence": {
     "ok": true,
-    "final_state_divergence": 4.9301
+    "final_state_divergence": 4.9242
   },
   "Phi=0 removes GWT boost (anesthesia)": {
     "ok": true,
-    "awake_priority": 0.68,
-    "anesthetized_priority": 0.6
+    "awake_priority": 0.6799,
+    "anesthetized_priority": 0.5999
   },
   "Will produces valid decisions": {
     "ok": true,
     "outcome": "proceed",
-    "receipt": "will_9923faf0d7f"
+    "receipt": "will_381b988087a"
   }
 }

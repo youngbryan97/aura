@@ -588,6 +588,8 @@ class PhiCore:
         self._mesh_state_visits: np.ndarray = np.ones(n_mesh_states, dtype=np.float32)
         self._mesh_last_result: PhiResult | None = None
         self._mesh_observation_lock = checked_lock("phi_core.mesh_observation")
+        self._observed_mesh: Any = None
+        self._observed_mesh_tick = 0
         self._mesh_epoch = 0
         self._mesh_sampling_cells: tuple[tuple[int, int], ...] = ()
         self._mesh_bipartitions = self._precompute_bipartitions(n_nodes=n_mesh_nodes)
@@ -729,7 +731,8 @@ class PhiCore:
             return False
 
         with self._mesh_observation_lock:
-            previous_mesh, previous_tick = getattr(self, "_last_mesh_observation", (None, 0))
+            # Two fields: a pair holding the live mesh cannot be copied, so a fork left the tick where the arm had it.
+            previous_mesh, previous_tick = self._observed_mesh, self._observed_mesh_tick
             if tick <= 0 or (mesh is previous_mesh and tick <= previous_tick):
                 return False
             if mesh is not previous_mesh or cells != self._mesh_sampling_cells:
@@ -742,7 +745,7 @@ class PhiCore:
                 self._mesh_last_result = None
             self._record_mesh_values(states)
             self._mesh_sampling_cells = cells
-            self._last_mesh_observation = mesh, tick
+            self._observed_mesh, self._observed_mesh_tick = mesh, tick
         return True
 
     def record_mesh_state(self, mesh_activations: np.ndarray) -> None:
