@@ -189,38 +189,58 @@ async def _tells_what_it_came_to(going: _Going, what_it_came_to: Callable[[Any],
         logger.info("Work %s was stopped: %s", going.work.id, going.work.title)
         return  # the turn that stopped it said so
     with bind_shared_past_scope(going.scope) if going.scope is not None else nullcontext():
+        episode = None
         try:
             executed = await what_it_came_to(going.task.result())
-            episode = await came_to(executed) if came_to is not None else None
-            words = str(executed.get("response") or "").strip() or await _told_of(going, executed)
+            if came_to is not None:
+                try:
+                    episode = await came_to(executed)
+                except _RECOVERABLE as exc:
+                    record_degradation("chat.work_beside", exc, severity="warning",
+                                       action="retained the result without its secondary episode")
+            words = str(executed.get("response") or "").strip() or await asyncio.to_thread(_told_of, executed, episode)
+        except _RECOVERABLE as exc:
+            record_degradation("chat.work_beside", exc, severity="warning", action="retained a terminal failure notice")
+            going.work.trouble(f"Result unavailable: {type(exc).__name__}")
+            executed = {"status": "desktop_result_unavailable"}
+            episode = None
+            words = "Screen work ended without a confirmed result."
+        try:
             if words:
                 going.work.happened("completion", words=words[:2000], status=executed.get("status"))
             kept = await _said(words, going.scope, going.work.id, action_episode=episode) if words else False
         except _RECOVERABLE as exc:
-            record_degradation("chat.work_beside", exc, severity="warning", action="what the work came to is in Work, and was not told")
-            going.work.trouble(f"What this came to was not told in the conversation: {type(exc).__name__}")
+            record_degradation("chat.work_beside", exc, severity="warning", action="what the work came to is in Work")
+            going.work.trouble(f"Conversation delivery failed: {type(exc).__name__}")
             return
     logger.info("Work %s ended (%s). %s", going.work.id, executed.get("status"),
                 "Result retained under its conversation." if kept else
                 "Result remains in Work." if words else "No result text was available.")
 
 
-async def _told_of(going: _Going, executed: dict[str, Any]) -> str:
-    """Her word on what it came to, where what it came to was to have been read in the turn."""
+def _told_of(executed: dict[str, Any], episode: dict[str, Any] | None) -> str:
+    """Serialize measured outcomes when the work has no authored answer to deliver."""
+    from core.conversation.action_episode import ActionEpisode, action_episode_reply
+    from interface.routes.chat_desktop_objective import (
+        _desktop_task_observation,
+        _verified_desktop_task_result,
+    )
+
+    if episode is not None and (recorded := ActionEpisode.from_dict(episode)) is not None:
+        if answer := action_episode_reply("What happened?", recorded, bound=True):
+            return answer
     result = executed.get("result")
     result = result if isinstance(result, dict) else {}
-    found = next((text for key in ("evidence", "observation", "summary", "error") if (text := str(result.get(key) or "").strip())), "")
-    return await _her_words(going.asked, f"what came of it, as her record of it has it: {found or executed.get('status')}", or_else=found)
+    if _verified_desktop_task_result(result)[0] and executed.get("ok") is True:
+        from core.conversation.effect_claim import render_effect_claims
 
-
-async def _her_words(asked: str, record: str, *, or_else: str) -> str:
-    from core.skills.watching_along import OBSERVATION_ROOM, her_turn
-
-    try:
-        return (await her_turn(asked, record[:OBSERVATION_ROOM], [])).strip() or or_else
-    except _RECOVERABLE as exc:
-        record_degradation("chat.work_beside", exc, severity="info", action="told her record of the work as it stands")
-        return or_else
+        observation = _desktop_task_observation(result)
+        return observation or render_effect_claims(result.get("receipts")) or "The recorded screen steps verified."
+    if executed.get("ok") is False and result.get("ok") is False:
+        detail = str(result.get("error") or "").strip()
+        if detail:
+            return f"Screen work ended with this recorded error: {detail[:400]}"
+    return "Screen work ended without a confirmed result."
 
 
 def _said_at(work: Work) -> list[str]:

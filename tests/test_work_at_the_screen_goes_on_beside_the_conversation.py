@@ -29,14 +29,10 @@ def told(monkeypatch):
     """What was said in the conversation after the turn; her words are the record she was handed."""
     said: list[str] = []
 
-    async def her_words(asked, record, *, or_else):
-        return f"mine: {record}"
-
     async def say(words, scope, work_id, *, action_episode=None):
         said.append(words)
         return True
 
-    monkeypatch.setattr(beside, "_her_words", her_words)
     monkeypatch.setattr(beside, "_said", say)
     beside._NOW.clear()
     with bind_shared_past_scope(OWNER_SCOPE):
@@ -381,3 +377,62 @@ def test_these_ask_for_it_to_end(said):
 ])
 def test_these_do_not(said):
     assert not asks_to_end(said, ASKED)
+
+
+
+async def test_work_that_raises_after_acknowledgement_reports_its_terminal_failure(told):
+    ends = asyncio.Event()
+
+    async def work():
+        await ends.wait()
+        raise OSError("runtime went away")
+
+    answer = await beside.carried_out("Inspect the dashboard.", work, _as_it_is, waits_s=0.01)
+    assert answer["status"] == beside.UNDER_WAY
+    ends.set()
+    await _until(lambda: told)
+    assert told == ["Screen work ended without a confirmed result."]
+
+
+@pytest.mark.parametrize("verified", [True, False])
+def test_delayed_work_with_no_authored_reply_reports_only_checked_effects(verified):
+    result = {"ok": True, "steps_requested": 1, "steps_completed": 1,
+              "receipts": [{"action": "create_folder", "ok": True, "effect_verified": verified,
+                            "effect_evidence": "folder_path=/tmp/example-folder;verified=true",
+                            "result": {"path": "/tmp/example-folder"}}]}
+    answer = beside._told_of({"ok": True, "result": result}, None)
+    if verified:
+        assert "/tmp/example-folder" in answer
+    else:
+        assert answer == "Screen work ended without a confirmed result."
+
+
+async def test_desktop_work_draft_cannot_promise_another_operation_after_ending(monkeypatch):
+    from core.epistemics import what_her_record_refutes as refutes
+    from interface.routes.chat_desktop_objective import _what_her_steps_leave
+
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("reader unavailable")
+
+    monkeypatch.setattr(refutes, "sentences_these_calls_refute", unavailable)
+    assert await _what_her_steps_leave(
+        "Collect the diagnostic report.",
+        "The report was unavailable. Let me collect it again.", [],
+    ) == "The report was unavailable."
+
+
+
+async def test_secondary_episode_failure_does_not_hide_the_original_result(told):
+    ends = asyncio.Event()
+
+    async def work():
+        await ends.wait()
+        return "The report arrived."
+
+    async def unavailable(_result):
+        raise OSError("episode write failed")
+
+    await beside.carried_out("Read the report.", work, _as_it_is, came_to=unavailable, waits_s=0.01)
+    ends.set()
+    await _until(lambda: told)
+    assert told == ["The report arrived."]

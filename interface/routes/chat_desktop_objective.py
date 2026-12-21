@@ -986,6 +986,7 @@ async def _what_her_steps_leave(objective: Any, response: Any, steps: Any) -> An
     """``response`` with each sentence the task's own steps refute taken out; what they say goes to her turn asked
     again (core/brain/her_turn_as_asked.py). The task is what she was handed the request with, so a task that ran no
     step is a record too: nothing asked for was done."""
+    from core.conversation.unbacked_work_claims import unbacked_work_claims
     from core.epistemics.turn_effects import step_effect_custody
     from core.epistemics.what_her_record_refutes import sentences_these_calls_refute
     from interface.routes.chat_turn_evidence import _correct_unevidenced_action_claims
@@ -995,15 +996,16 @@ async def _what_her_steps_leave(objective: Any, response: Any, steps: Any) -> An
              if isinstance(step, dict) and isinstance(step.get("action"), str) and step["action"].strip()]
     if not str(response or "").strip():
         return response
+    direct = await asyncio.to_thread(unbacked_work_claims, str(response), user_message=str(objective or ""))
     try:
         # A desktop task is work on the machine: what it was asked for is met only there.
         refuted = await asyncio.to_thread(sentences_these_calls_refute, str(response), calls, str(objective or ""),
                                           [] if calls else ["desktop_task"], True)
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat.desktop_steps_refute", exc, severity="warning",
-                           action="the task's reply went out without being held against its steps")
-        return response
-    return _correct_unevidenced_action_claims(response, objective, refuted)
+                           action="retained the grammatical commitment check")
+        refuted = []
+    return _correct_unevidenced_action_claims(response, objective, [*direct, *refuted])
 
 
 _STEP_BOOKKEEPING_RE = re.compile(
