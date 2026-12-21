@@ -75,6 +75,9 @@ def test_prepared_board_answers_are_read_off_the_live_loop(monkeypatch) -> None:
         def foretold_most(self, *args, **kwargs):
             return None
 
+        def thought_through(self, *args, **kwargs):
+            return False
+
     async def run() -> dict:
         seat = playing.a_board_of_two_sides_at_its_start(app.draw())
         assert seat is not None

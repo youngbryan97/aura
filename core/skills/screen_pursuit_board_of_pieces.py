@@ -744,6 +744,9 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         return await what_the_window_says_of_the_end(target_app, before=await began, as_it_went=went,
                                                      by_rules=by_rules, first_is_hers=first_is_hers)
 
+    from core.agency.thinking_before_it_comes import Prepared
+
+    prepared = kept.get("prepared") or Prepared()
     came: dict[str, Any] = {}
     stopped = False
     try:
@@ -756,7 +759,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                                          learned=learned, rehearsal=rehearsal, clock=clock, borrow=borrow,
                                          went_wrong=keep.get("pieces_went_wrong") or kept.get("went_wrong"),
                                          they_answered=keep.get("pieces_they_answered") or kept.get("they_answered"),
-                                         prepared=kept.get("prepared"), held=keep.get("pieces_held") or kept.get("held"),
+                                         prepared=prepared, held=keep.get("pieces_held") or kept.get("held"),
                                          endings=kept.get("endings"), read_end=read_end, session=playing.session,
                                          still_hers=still_hers, screen_back=screen_back, goes=goes,
                                          # A game is paced by its own time, not by the end it may run to.
@@ -805,7 +808,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                         # is back, to see what came of it meanwhile.
                         await read_as_it_goes()
                     await save(playing)
-                if stopped and await _kept_of_a_stopped_game(target_app, seat.looks, playing.session):
+                if stopped and await _kept_of_a_stopped_game(target_app, seat.looks, playing.session, prepared):
                     _SUSPENDED_GAMES.pop(app_key, None)
                     await save(None)
         finally:
@@ -848,7 +851,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         keep["pieces_rehearsal"] = rehearsal_now
     # Off the loop: what she gathered beside the record runs to megabytes.
     put_back = await asyncio.to_thread(_keep_what_she_learned, target_app, seat.looks, learned_now, rehearsal_now,
-                                       went_wrong_now, they_answered_now, held_now, endings_now)
+                                       went_wrong_now, they_answered_now, held_now, endings_now, prepared)
     _KEPT_BY_HER_GAMES[_her_record(target_app)] = await asyncio.to_thread(which_writing, _her_record(target_app))
     if put_back:
         # Her record went back as it last held: what this game left her in hand goes with it, and the next game here
@@ -1444,7 +1447,7 @@ def _against_how_they_last_held(target_app: str, learned: Any) -> Any:
 _LISTS_THAT_AGE = (("worth", "lengths"), ("worth", "trials", "*"))
 
 
-async def _kept_of_a_stopped_game(target_app: str, looks: Any, session: Any) -> bool:
+async def _kept_of_a_stopped_game(target_app: str, looks: Any, session: Any, prepared: Any = None) -> bool:
     """What a game stopped partway had shown her by then, kept as it is at a game's end; True where her record was put back
     as it last held, as there (``_keep_what_she_learned``). LIVE 20 December 2026 she was asked to stop a game after 123
     moves and stopped, and nothing it had shown her was in her record: what she learned was handed over where a game came
@@ -1455,13 +1458,14 @@ async def _kept_of_a_stopped_game(target_app: str, looks: Any, session: Any) -> 
     if game is None or not session.in_progress:
         return False
     put_back = await asyncio.to_thread(_keep_what_she_learned, target_app, looks, game.learned, session.rehearsal,
-                                       game.went_wrong, game.they_answered, game.held)
+                                       game.went_wrong, game.they_answered, game.held, None, prepared)
     _KEPT_BY_HER_GAMES[_her_record(target_app)] = await asyncio.to_thread(which_writing, _her_record(target_app))
     return bool(put_back)
 
 
 def _keep_what_she_learned(target_app: str, looks: Any, learned: Any, rehearsal: Any, went_wrong: Any = None,
-                           they_answered: Any = None, held: Any = None, endings: dict | None = None) -> bool:
+                           they_answered: Any = None, held: Any = None, endings: dict | None = None,
+                           prepared: Any = None) -> bool:
     """What she learned of this board this game, kept with her record of it; True where it was not kept, because her
     rules as this game leaves them hold up worse against what the game has shown than they did when her record last
     held, and her record was put back as it was then.
@@ -1539,6 +1543,13 @@ def _keep_what_she_learned(target_app: str, looks: Any, learned: Any, rehearsal:
     if they_answered is not None and they_answered.answered:
         # Kept beside the record: thousands of positions where a record holds sixty thousand characters.
         remember_beside(_her_record(target_app), _THEY_ANSWERED, they_answered.as_bytes())
+    if prepared is not None and prepared.in_play:
+        # With what her record holds now: practice between games keeps what it works out there too.
+        from core.agency.thinking_before_it_comes import Prepared
+
+        remember_beside(_her_record(target_app), _PREPARED, Prepared.from_bytes(
+            recall_beside(_her_record(target_app), _PREPARED)).with_the_game(prepared.in_play).as_bytes())
+        prepared.in_play.clear()
     if endings:
         from core.agency.what_a_small_ending_comes_to import endings_as_bytes
 

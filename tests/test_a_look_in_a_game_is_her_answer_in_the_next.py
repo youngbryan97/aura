@@ -1,0 +1,118 @@
+"""A situation she has given a full look in a game is answered from it in the next game that comes back to it
+(core/agency/thinking_before_it_comes.py, ``Prepared.thought_through``).
+
+LIVE 21 December 2026, asked to play Stockfish, she looked 68 s at the position every game begins from. Her judgement
+had not changed since 18 December nor her rules since the 19th, and she had looked at it as long in each game before.
+"""
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+
+from core.agency.how_the_pieces_move import HowThePiecesMove
+from core.agency.pieces_by_their_kind import after, moves
+from core.agency.playing_pieces_by_kind import (
+    _a_place,
+    _Game,
+    _kept_for_the_next_game,
+    _worked_out_ahead,
+)
+from core.agency.searching_by_kind import Found
+from core.agency.thinking_before_it_comes import KEPT_AT_MOST, Prepared
+from core.agency.what_a_kind_is_worth import first_weights
+from tests.fixtures.a_game_of_pieces_to_learn import CHESS
+
+pytestmark = pytest.mark.unit
+
+START, WEIGHTS = CHESS.the_start(), first_weights(CHESS)
+LEGAL = moves(CHESS, START)
+
+
+def _game() -> _Game:
+    return _Game(learned=HowThePiecesMove.from_the_start(CHESS.rows, CHESS.columns, dict(START.cells)), believed=START)
+
+
+def _look(*depths_ms: float, ran_ms: float, of_its_own_s: float | None = None, threads: int = 4) -> Found:
+    """A look at the start that finished a depth at each of ``depths_ms`` and ended at ``ran_ms``."""
+    own = threads * ran_ms / 1000.0 if of_its_own_s is None else of_its_own_s
+    return Found(LEGAL[3], 12, len(depths_ms), 1000, [LEGAL[3]], accounting={
+        "iterations": [(depth, 12, False, ms, 0.5) for depth, ms in enumerate(depths_ms, 1)],
+        "took": {"ms": ran_ms, "threads": threads, "own_s": own}})
+
+
+def _kept(look: Found, share: float) -> Prepared:
+    prepared = Prepared()
+    _kept_for_the_next_game(prepared, _game(), CHESS, WEIGHTS, LEGAL, LEGAL[3], look, look, share)
+    return prepared
+
+
+def _now(prepared: Prepared, share: float, family=CHESS, weights=WEIGHTS) -> str | None:
+    found = _worked_out_ahead(prepared, _game(), family, weights, moves(family, START), share)
+    return None if found is None else found.by
+
+
+def test_a_look_that_ran_its_share_is_her_answer_while_another_would_get_no_deeper() -> None:
+    # Depths done at 20 s and 45 s of a 60 s look: the next takes 25 s at least, so it is done at 70 s at the soonest.
+    prepared = _kept(_look(20_000, 45_000, ran_ms=60_000), share=60.0)
+    assert _now(prepared, 60.0) == "worked out ahead" and _now(prepared, 69.0) == "worked out ahead"
+    assert _now(prepared, 30.0) == "worked out ahead"
+    assert _now(prepared, 71.0) == "worked out ahead, to check"
+
+
+def test_a_look_that_ended_of_itself_stands_for_the_share_that_would_end_it_past_its_next_depth() -> None:
+    # It settled at 20 s of a 60 s share, a depth done as it ended and one 5 s before it: the next at 25 s.
+    prepared = _kept(_look(15_000, 20_000, ran_ms=20_000), share=60.0)
+    assert _now(prepared, 74.0) == "worked out ahead" and _now(prepared, 76.0) == "worked out ahead, to check"
+
+
+def test_a_look_the_machine_was_too_busy_for_is_not_kept() -> None:
+    # Four searchers for a minute: three processors' worth is a searcher going without, less is a look cut short.
+    assert not _kept(_look(20_000, 45_000, ran_ms=60_000, of_its_own_s=150.0), 60.0).answers
+    assert _kept(_look(20_000, 45_000, ran_ms=60_000, of_its_own_s=181.0), 60.0).answers
+    assert not _kept(_look(45_000, ran_ms=60_000), 60.0).answers
+    assert not _kept(Found(LEGAL[3], 0, 0, 0, [LEGAL[3]], by="the only move"), 60.0).answers
+
+
+def test_under_other_rules_or_another_judgement_it_is_only_checked() -> None:
+    prepared = _kept(_look(20_000, 45_000, ran_ms=60_000), share=60.0)
+    other = first_weights(CHESS)
+    other.worth = {kind: worth + 1.0 for kind, worth in other.worth.items()}
+    assert _now(prepared, 60.0, weights=other) == "worked out ahead, to check"
+    grown = replace(CHESS, count_to_draw=CHESS.count_to_draw + 1)
+    assert _now(prepared, 60.0, family=grown) == "worked out ahead, to check"
+
+
+def test_a_games_looks_join_what_her_record_holds_by_its_end(tmp_path, monkeypatch) -> None:
+    from core.runtime import what_she_learned
+    from core.skills import screen_pursuit_board_of_pieces as board
+
+    beside: dict[tuple[str, str], bytes] = {}
+    monkeypatch.setattr(what_she_learned, "recall_beside", lambda name, part: beside.get((name, part)))
+    monkeypatch.setattr(what_she_learned, "remember_beside",
+                        lambda name, part, data, **_kw: beside.__setitem__((name, part), data) or True)
+    monkeypatch.setattr(what_she_learned, "remember", lambda *_a, **_k: False)
+    before = Prepared(answers={"worked out between games": {"move": "a", "at": 1.0}})
+    record = board._her_record("a board")
+    beside[record, board._PREPARED] = before.as_bytes()
+
+    prepared = _kept(_look(20_000, 45_000, ran_ms=60_000), share=60.0)
+    looks = type("Looks", (), {"as_memory": lambda self: {}})()
+    board._keep_what_she_learned("a board", looks, None, None, prepared=prepared)
+
+    held = Prepared.from_bytes(beside[record, board._PREPARED])
+    assert set(held.answers) == {"worked out between games", *prepared.answers} and not prepared.in_play
+    assert _now(held, 60.0) == "worked out ahead"
+
+
+def test_more_than_are_kept_lets_the_oldest_go() -> None:
+    held = Prepared(answers={str(n): {"at": float(n)} for n in range(KEPT_AT_MOST)})
+    held.with_the_game({"new": {"at": 1e12}})
+    assert len(held.answers) == KEPT_AT_MOST and "new" in held.answers and "0" not in held.answers
+
+
+def test_a_position_further_on_is_kept_under_its_own_name() -> None:
+    prepared, game = _kept(_look(20_000, 45_000, ran_ms=60_000), share=60.0), _game()
+    game.believed = after(CHESS, after(CHESS, START, LEGAL[0]), moves(CHESS, after(CHESS, START, LEGAL[0]))[0])
+    assert _a_place(game.believed, dict(START.cells), CHESS) != _a_place(START, dict(START.cells), CHESS)
+    assert _worked_out_ahead(prepared, game, CHESS, WEIGHTS, moves(CHESS, game.believed), 60.0) is None

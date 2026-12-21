@@ -130,7 +130,7 @@ async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatc
     assert retained.made == 1 and len(retained.played) == 1 and retained.believed.turn == SECOND
     assert retained.did.as_record()["done"] == 1
     # What it had shown her by then is kept, though it was stopped before any end.
-    [(world, _looks, learned, _rehearsal, went_wrong, they_answered, held_so)] = kept
+    [(world, _looks, learned, _rehearsal, went_wrong, they_answered, held_so, *_worked_out)] = kept
     assert world == window.owner and learned is retained.learned and held_so is retained.held
     assert went_wrong is retained.went_wrong and they_answered is retained.they_answered
     # And the keep went through to its end: what went wrong in it would not be seen here, the turn being a stopped one.

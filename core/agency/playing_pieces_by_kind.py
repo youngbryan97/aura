@@ -2027,9 +2027,9 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 search_deadline = max(search_deadline, min(began + seconds, monotonic_time() + share))
             most = min(_the_most_a_look_may_take(thinks, on_her_clock, time_left),
                        search_deadline - monotonic_time())
-            ready = None
+            ready = looked_at = None
             if prepared is not None and not set_aside:
-                ready = await _in_her_games_thread(_worked_out_ahead, prepared, game, family, weights, legal)
+                ready = await _in_her_games_thread(_worked_out_ahead, prepared, game, family, weights, legal, thinks)
             decided, ready = _decided_with_no_look(game, family, legal, set_aside, ready, endings)
             if (decided is None and proof_record and not set_aside and 0 < len(game.believed.cells) <= 8
                     and most > 0.15):
@@ -2074,6 +2074,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                         unhurried=_looks_unhurried(game, on_her_clock),
                     )
                     look_s += monotonic_time() - look_began
+                    looked_at = found
 
                 def search_only(aside: list[Move], deepest: int = 0, at_least: int | None = None) -> Found:
                     left = min(max(0.2, thinks / 2), search_deadline - monotonic_time())
@@ -2300,6 +2301,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             await _record_confirmed_move(game, move, act, session, search=found)
             if found.by not in ("the only move", "worked out to the end", "nothing can change after it"):
                 _judged(game, here, move, found)
+                if prepared is not None and not set_aside and looked_at is not None:
+                    _kept_for_the_next_game(prepared, game, family, weights, legal, move, found, looked_at, thinks)
             mine = said_of_a_move(family, game.believed, move, game.learned, game.first_is_hers)
             # Why goes to what the turn is to her, and to her log, rather than after every move in a set form: Bryan,
             # 4 December 2026, "Not just make it a report. Real Aura saying how she feels and what she's thinking".
@@ -2575,8 +2578,22 @@ def _as_played(game: _Game, move: Move) -> str:
             + _square_named(move.end, game.first_is_hers, rows, columns))
 
 
-def _worked_out_ahead(prepared: Any, game: _Game, family: Family, weights: Any, legal: list[Move]) -> Any:
-    """Her answer to this situation, where she worked it out ahead among the choices it offers her now."""
+def _kept_for_the_next_game(prepared: Any, game: _Game, family: Family, weights: Any, legal: list[Move], move: Move,
+                            found: Any, looked_at: Any, share: float) -> None:
+    """What her look at this turn came to, kept for the next game that comes back to this situation
+    (core/agency/thinking_before_it_comes.py, ``thought_through``)."""
+    from core.agency.thinking_before_it_comes import among
+
+    position = game.believed
+    if prepared.thought_through(_a_place(position, game.learned.start, family), among(legal), move, found, looked_at,
+                                share, family, weights, position.count):
+        logger.info("what she found at turn %d is kept for the next game that comes back to it", game.made)
+
+
+def _worked_out_ahead(prepared: Any, game: _Game, family: Family, weights: Any, legal: list[Move],
+                      share: float = 0.0) -> Any:
+    """Her answer to this situation, where she worked it out ahead among the choices it offers her now. One from a look
+    in a game is checked where the ``share`` of seconds she has now would take a look deeper."""
     if prepared is None:
         return None
     from core.agency.searching_by_kind import Found
@@ -2592,7 +2609,8 @@ def _worked_out_ahead(prepared: Any, game: _Game, family: Family, weights: Any, 
     # can end: it is checked like any hint (suggestions of 23 November 2026: a key that leaves out repetitions).
     there = after(family, position, move)
     repeats = any(key == there.key() for key in there.seen)
-    by = "worked out ahead" if prepared.certified(held, family, weights) and not repeats else \
+    deeper = share > float(held.get("stands_for", "inf"))
+    by = "worked out ahead" if prepared.certified(held, family, weights) and not repeats and not deeper else \
         "worked out ahead, to check"
     return Found(move, int(held.get("score", 0)), int(held.get("depth", 0)), 0, [move], by=by)
 

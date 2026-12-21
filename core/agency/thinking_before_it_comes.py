@@ -59,6 +59,12 @@ MEASURED that night on her ten latest games against Stockfish at full strength, 
 moves a look at 20 million positions held within 0.2 of a pawn of its best, at 140 turns of hers, one drew an answer
 of the program's that cost it 0.3 of a pawn or more, and none drew one that cost it a pawn.
 
+A look she gives a situation in a game is thinking done ahead as well, for the next game that comes back to it: kept
+with the rest (``Prepared.thought_through``), it is her answer there where a look now would get no deeper. LIVE 21
+December 2026, asked to play Stockfish, she looked 68 s at the position every game begins from, and she had looked at
+it as long in each game before. Her judgement had not changed since 18 December nor her rules since the 19th, so the
+look gave the same move each time.
+
 Nothing here knows a game: a situation is a position written out, an answer a move named, and another player a way
 to choose among moves.
 """
@@ -198,6 +204,8 @@ class Prepared:
     #: The answers a copy of the other side gave, run as the world runs it, by situation of theirs: how many times it
     #: gave each, the choices it was asked among, and which copy, run how, gave them.
     foretold: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: Her answers from the looks of the game being played, by situation: what goes into her record as it ends.
+    in_play: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def answer(self, place: str, choices: str, *, count: int = 0, limit: int = 0) -> dict[str, Any] | None:
         """What she worked out for this situation among these choices (``among``), if she has. Where the rules end a
@@ -213,6 +221,40 @@ class Prepared:
             if then != count and (then is None or then + deep >= limit or count + deep >= limit):
                 return None
         return held
+
+    def thought_through(self, place: str, choices: str, move: Any, found: Any, looked: Any, share: float, family: Any,
+                        weights: Any, count: int) -> bool:
+        """The move she came to at this situation in a game (``found``), by a look (``looked``) given ``share``
+        seconds and what checked it, kept as her answer there. ``stands_for`` is the longest share under which a look would finish no deeper a depth: the next depth
+        was not done as this look ended, and takes at least as long as the last one did. A look whose searchers went
+        without more than one processor of those they asked for got less far than its time affords, and one that
+        finished fewer than two depths says nothing of the next: neither is kept. Whether it was."""
+        from core.agency.playing_pieces_by_kind import _named
+
+        did = getattr(looked, "accounting", None) or {}
+        took, depths = did.get("took") or {}, list(did.get("iterations") or [])
+        spent = float(took.get("ms") or 0.0)
+        if spent <= 0 or len(depths) < 2 or share <= 0:
+            return False
+        if float(took.get("own_s") or 0.0) * 1000.0 < (int(took.get("threads") or 1) - 1) * spent:
+            return False
+        last, before = float(depths[-1][3]), float(depths[-2][3])
+        line = list(found.line or [])
+        self.answers[_key(place)] = self.in_play[_key(place)] = {
+            "move": _named(move), "depth": int(found.depth), "score": int(found.score), "among": choices,
+            "reply": _named(line[1]) if len(line) > 1 and line[0] == move else None, "at": time.time(),
+            "seconds": spent / 1000.0, "ply": 0, "rules": the_rules_of(family), "judged_by": judged_by(weights),
+            "by_a_better_one": "", "count": int(count), "line": [_named(m) for m in line[:LINE_KEPT]],
+            "stands_for": share * max(spent, 2 * last - before) / spent,
+        }
+        return True
+
+    def with_the_game(self, in_play: dict[str, dict[str, Any]]) -> Prepared:
+        """These answers with those of a game just played, the oldest let go where there are more than are kept."""
+        self.answers.update(in_play)
+        for key in sorted(self.answers, key=lambda k: self.answers[k].get("at", 0.0))[:-KEPT_AT_MOST]:
+            del self.answers[key]
+        return self
 
     def foretold_most(self, place: str, choices: str) -> str | None:
         """The answer a copy of the other side gave most often in this situation of theirs among these choices
