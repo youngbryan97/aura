@@ -62,18 +62,23 @@ def bears_out(monkeypatch):
 
 @pytest.mark.parametrize("said, name", [
     ([("a", "Pablo Picasso painted Guernica in 1937."), ("b", "Pablo Picasso painted Guernica in Paris.")], "Pablo Picasso"),
+    ([("a", "Guernica was painted by Pablo Picasso in 1937."), ("b", "Picasso, who painted Guernica, was born Pablo Picasso.")], "Pablo Picasso"),
+    ([("a", "Guernica is a painting by Pablo Picasso."), ("b", "Pablo Picasso painted Guernica in Paris.")], "Pablo Picasso"),
+    ([("a", "Guernica painted Pablo Picasso."), ("b", "Pablo Picasso painted Guernica in Paris.")], None),  # the parts the other way round
+    # One sentence printed on two pages is one telling.
+    ([("a", "Pablo Picasso painted Guernica in Paris."), ("b", "Pablo Picasso painted Guernica in Paris.")], None),
     # One page's fuller name may be somebody else's.
     ([("a", "Paloma Picasso painted Guernica in Paris."), ("b", "Picasso painted Guernica for the pavilion.")], None),
     ([("a", "Pablo Picasso painted Guernica in 1937."), ("a", "Picasso painted Guernica in Paris.")], None),  # one page, twice
     ([("a", "Dora Maar photographed Guernica."), ("b", "Dora Maar was there for Guernica.")], None),
 ])
 def test_a_name_is_given_where_two_pages_bear_it_out(bears_out, said, name):
-    assert who.who_it_was("who painted Guernica", said, str.split) == name
+    assert who.who_it_was("who painted Guernica", said) == name
 
 
 def test_two_names_as_well_borne_out_come_to_neither(bears_out):
     said = [(page, f"{name} designed the bridge with others.") for page in "ab" for name in ("John Fowler", "Benjamin Baker")]
-    assert who.who_it_was("who designed the bridge", said, str.split) is None
+    assert who.who_it_was("who designed the bridge", said) is None
 
 
 @pytest.mark.parametrize("second", [
@@ -86,7 +91,7 @@ def test_two_names_as_well_borne_out_come_to_neither(bears_out):
 ])
 def test_a_dependent_lookup_requires_two_observed_assertions(bears_out, second):
     assert who.who_it_was("who painted Guernica", [
-        ("a", "Pablo Picasso painted Guernica in Paris."), ("b", second)], str.split) is None
+        ("a", "Pablo Picasso painted Guernica in Paris."), ("b", second)]) is None
 
 
 class Asked(BaseModel):

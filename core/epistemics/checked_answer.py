@@ -23,13 +23,17 @@ _PASSAGE_LIMIT = 9_000
 
 #: What stands in brackets inside a sentence: how a name is said, its plural, a footnote's number.
 _ASIDE = re.compile(r"\([^()\[\]]*\)|\[[^()\[\]]*\]")
+#: Space before a mark that closes or parts what stands before it, or before the "'s" of a name a page has set as a link.
+_BEFORE_A_MARK = re.compile(r"(?<=\S)\s+(?=[,.;:!?](?:\s|$)|['’]s\b)")
 
 
 def _past_asides(text: str) -> tuple[str, list[int]]:
-    """``text`` without its asides in brackets, and where each character left stood in it."""
+    """``text`` without its asides in brackets or the space a page leaves before a mark ("Pablo Picasso ."), and where each
+    character left stood in it."""
     while (blanked := _ASIDE.sub(lambda aside: " " * len(aside.group()), text)) != text:
         text = blanked
-    places = [at for at, char in enumerate(text) if not char.isspace() or at == 0 or not text[at - 1].isspace()]
+    loose = {at for gap in _BEFORE_A_MARK.finditer(text) for at in range(*gap.span())}
+    places = [at for at, char in enumerate(text) if at not in loose and (not char.isspace() or at == 0 or not text[at - 1].isspace())]
     return "".join(" " if text[at].isspace() else text[at] for at in places), places
 
 
@@ -54,7 +58,7 @@ def published_assertions(
     blocks = (passage,) if exact else passage.splitlines(keepends=True)
     for block in blocks:
         offset, start = start, start + len(block)
-        if not block.strip() or (exact and exact not in " ".join(block.split())) or (containing and containing not in block):
+        if not block.strip() or (exact and exact not in " ".join(block.split())) or (containing and containing.lower() not in block.lower()):
             continue
         read, places = _past_asides(block) if past_asides else (block, None)
         document = parse(read)

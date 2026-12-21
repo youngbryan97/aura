@@ -11490,6 +11490,21 @@ needs her 27B free (her app down, or her app's own influence trials).
     they are (`core/skills/desktop_task.py`, `tests/test_desktop_task_skill.py`). Found beside it and mended the
     same day (see F17): a request for a folder and nothing in it was read as a request for writing, by patterns of
     words, and with no writer free it made no folder.
+  - 21 December: she can tell that a source says what a claim says, however its sentence is put. Her check of a claim
+    knew it only in the claim's own words, so none of 60 looked up through her own search on 20 December, 30 of them
+    true, was settled by any of 416 pages. Her grammar now gives the parts of the claim and of each sentence: the act,
+    whom and what it joins, and every particular. A source bears a claim out where all of them are there in its own
+    voice, and refutes it where it denies it, dates it to another year only, names another holder of a single role or
+    gives another figure. On the 30 it was built on, one source that counts bears out 8 of 15 true claims and two bear
+    out 4; on 30 kept back and scored once, 4 and none. No false claim was borne out and no true one refuted in either.
+    So most checks still end without the two sources that settle one. Mended with it: a page was judged on the event
+    loop, where her grammar does not load, so the first check she made after starting kept every source as deciding
+    nothing; and a page whose deciding sentence is clean but which gives orders elsewhere is still refused
+    (`core/epistemics/what_a_source_says_of_it.py`, `core/epistemics/what_a_sentence_says.py`,
+    `tests/test_a_source_says_it_in_its_own_words.py`).
+  - 21 December: who did what is read from a sentence once, for her claim check and for a question about whoever it was
+    ("look up who painted Guernica and tell me when he died"): by verb, by a noun of the act or of what comes of it, and
+    said in passing (`core/language/who_did_what.py`, `tests/test_a_sentence_says_who_did_what.py`).
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act

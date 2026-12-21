@@ -44,7 +44,8 @@ from pathlib import Path
 
 from core.runtime.lockdep import checked_lock
 
-__all__ = ["can_name_a_thing", "degree_of", "gives_a_name", "noun_senses_of_kind", "opposites",
+__all__ = ["can_name_a_thing", "comes_of_doing", "degree_of", "gives_a_name", "leaves_it_the_kind_it_was", "name_one_thing",
+           "noun_senses_of_kind", "opposites",
            "says_it_goes_on", "says_it_is_ended", "senses_with_a_body"]
 
 logger = logging.getLogger("Language.WhatAWordNames")
@@ -55,6 +56,8 @@ _LOADING = checked_lock("language.what_a_word_names.loading")
 _IS_A = (b"@", b"@i")
 #: The pointer that says a word in one sense is the opposite of a word in another.
 _OPPOSITE = b"!"
+#: The pointer that says two words are made from one another: "painting" and "paint", "author" and "write".
+_MADE_FROM = b"+"
 #: WordNet's rules for an adjective's degrees, as its morphy applies them: an ending taken off, or put back as an "e".
 _DEGREE_ENDINGS = (("er", ""), ("est", ""), ("er", "e"), ("est", "e"))
 
@@ -125,17 +128,24 @@ class _Nouns:
 
     def kinds_above(self, offset: int) -> list[int]:
         """The senses this sense is said to be a kind or an instance of."""
+        return self._pointed_to(offset, _IS_A, self.pos)
+
+    def acts_at(self, offset: int) -> list[int]:
+        """The verbs' senses a word of this sense is made from, or that are made from it."""
+        return self._pointed_to(offset, (_MADE_FROM,), b"v")
+
+    def _pointed_to(self, offset: int, symbols: tuple[bytes, ...], pos_wanted: bytes) -> list[int]:
         end = self.data.find(b"\n", offset)
         fields = self.data[offset:end].split(b" | ", 1)[0].split()
         words = int(fields[3], 16)
         at = 4 + 2 * words
         pointers = int(fields[at])
-        above = []
+        found = []
         for k in range(pointers):
             symbol, target, pos = fields[at + 1 + 4 * k], fields[at + 2 + 4 * k], fields[at + 3 + 4 * k]
-            if symbol in _IS_A and pos == self.pos:
-                above.append(int(target))
-        return above
+            if symbol in symbols and pos == pos_wanted:
+                found.append(int(target))
+        return found
 
 
 def _where_wordnet_is() -> list[Path]:
@@ -174,6 +184,34 @@ def _nouns() -> _Nouns | None:
             logger.info("what_a_word_names: WordNet is not here; no noun is read as naming a thing or not")
             return None
         return _Nouns(*read)
+
+
+@functools.cache
+def _adjectives() -> tuple[dict[str, list[tuple[int, bool]]], dict[int, tuple[list[int], list[int]]]] | None:
+    """WordNet's adjectives, read once: each word's senses with whether it stands only before its noun there, and each sense's
+    near senses and opposites. None where its data is not on this machine."""
+    with _LOADING:
+        try:
+            read = _read(("data.adj",))
+        except (OSError, zipfile.BadZipFile) as exc:
+            logger.info("what_a_word_names: WordNet's adjectives could not be read (%s)", exc)
+            return None
+    if read is None:
+        return None
+    senses: dict[str, list[tuple[int, bool]]] = {}
+    rows: dict[int, tuple[list[int], list[int]]] = {}
+    for line in read[0].splitlines():
+        if line.startswith(b"  "):
+            continue
+        fields = line.split(b" | ", 1)[0].split()
+        sense, words = int(fields[0]), int(fields[3], 16)
+        for k in range(words):
+            word, _, mark = fields[4 + 2 * k].decode("latin-1").partition("(")
+            senses.setdefault(word.lower(), []).append((sense, mark == "a)"))
+        at = 4 + 2 * words
+        links = [(fields[at + 1 + 4 * k], int(fields[at + 2 + 4 * k])) for k in range(int(fields[at]))]
+        rows[sense] = [to for how, to in links if how == b"&"], [to for how, to in links if how == _OPPOSITE]
+    return senses, rows
 
 
 @functools.cache
@@ -371,6 +409,38 @@ def noun_senses_of_kind(noun: str, kind: str) -> tuple[int, int] | None:
     return sum(_has_ancestor(nouns, sense, roots) for sense in senses), len(senses)
 
 
+@functools.lru_cache(maxsize=4096)
+def leaves_it_the_kind_it_was(adjective: str) -> bool | None:
+    """Whether a thing so described is still one of its kind: a flightless bird is a bird, and a former capital need not be one.
+
+    Two marks of WordNet tell. An adjective used only before its noun ("former", "alleged", "future") describes how the noun
+    applies, never the thing. One whose opposite is "real", "genuine", "actual" or "true" ("fake", "potential", "imaginary") says
+    it may not be the thing at all. None where WordNet does not have the word. Of 31 adjectives that can cancel their noun, 24
+    are told so; "so-called", "unofficial", "prospective", "honorary", "temporary", "artificial" and "hypothetical" are not."""
+    read = _adjectives()
+    if read is None:
+        return None
+    senses, rows = read
+    key = adjective.lower().replace(" ", "_")
+    if key not in senses:
+        return None
+    being_it = {sense for word in ("real", "genuine", "actual", "true") for sense, _only_before in senses.get(word, ())}
+    for sense, only_before in senses[key]:
+        if only_before:
+            return False
+        for near in (sense, *rows[sense][0]):
+            if any({other, *rows[other][0]} & being_it for other in rows[near][1]):
+                return False
+    return True
+
+
+@functools.lru_cache(maxsize=4096)
+def name_one_thing(noun: str, other: str) -> bool:
+    """Whether two nouns share a sense: "m" and "metre", "ft" and "foot"."""
+    nouns = _nouns()
+    return nouns is not None and not set(nouns.senses(noun.lower())).isdisjoint(nouns.senses(other.lower()))
+
+
 @functools.lru_cache(maxsize=16384)
 def first_sense_is_a(noun: str, *kinds: str) -> bool | None:
     """Whether the sense ``noun`` is most often met in is, or is a kind of, a sense of any of ``kinds``; None where
@@ -422,3 +492,35 @@ def can_name_a_thing(noun: str) -> bool | None:
     """Whether ``noun`` has any sense that names a physical thing; None where WordNet does not have it or is not here."""
     counted = senses_with_a_body(noun)
     return None if counted is None else counted[0] > 0
+
+
+@functools.lru_cache(maxsize=16384)
+def comes_of_doing(noun: str, verb: str) -> frozenset[str]:
+    """How ``noun`` goes with the doing ``verb``: "who" where it names whoever does it ("author" and "write", "inventor" and
+    "invent"), "what" where it names what comes of it or the doing itself ("painting" and "paint", "novel", which is a kind of
+    writing, and "write"), and "itself" where that is so of the very word and not of a kind it belongs to. Empty where WordNet
+    joins them in none of these ways, or is not here."""
+    nouns, verbs = _nouns(), _verbs()
+    if nouns is None or verbs is None:
+        return frozenset()
+    doing = frozenset(verbs.senses("_".join(verb.lower().split())))
+    people = frozenset(nouns.senses("person")[:1])
+    found: set[str] = set()
+    for sense in nouns.senses("_".join(noun.lower().split())) if doing else ():
+        who = "who" if _has_ancestor(nouns, sense, people) else "what"
+        seen: set[int] = set()
+        todo = [sense]
+        while todo:
+            kind = todo.pop()
+            if kind in seen:
+                continue
+            seen.add(kind)
+            # A kind is joined through any sense of its words: "writing", what a novel is a kind of, is joined to "write" as an act.
+            if doing.intersection(nouns.acts_at(kind)):
+                found |= {who, "itself"} if kind == sense else {who}
+                break
+            if kind != sense and any(doing.intersection(nouns.acts_at(other)) for word in nouns.words_at(kind) for other in nouns.senses(word)):
+                found.add(who)
+                break
+            todo.extend(nouns.kinds_above(kind))
+    return frozenset(found)

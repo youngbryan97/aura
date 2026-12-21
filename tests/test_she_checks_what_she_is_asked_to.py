@@ -48,9 +48,11 @@ class _Source:
     def is_permitted(self, _policy) -> bool:
         return True
 
-    async def lookup(self, _gateway, _terms):
+    async def lookup_material(self, _gateway, _terms, *, claim):
+        from core.epistemics.what_she_has_verified import SourceReading
+
         self.asked += 1
-        return self.evidence, self.url
+        return SourceReading.from_material(self.evidence, self.url)
 
 
 def _engine(sources, monkeypatch):
@@ -164,7 +166,8 @@ def test_different_excerpts_from_one_document_cannot_corroborate_each_other(monk
     adapters = [MaterialSource("https://en.wikipedia.org/wiki/Eiffel_Tower", passages[0]),
                 MaterialSource("https://www.culture.gouv.fr/eiffel", passages[1])]
     reads = check_asked(CLAIM, timeout_s=5, reach=_engine(adapters, monkeypatch))
-    assert [item.evidence_excerpt for item in reads] == list(passages)
+    # The one document they both hold settles it for each, by the first of its sentences that does.
+    assert [item.evidence_excerpt for item in reads] == [passages[0]] * 2
     stored = store.get(CLAIM)
     assert stored.status == verified.SINGLE_SOURCE
     assert {item.source_digest for item in stored.attestations} == {verified.source_text_digest(material)}

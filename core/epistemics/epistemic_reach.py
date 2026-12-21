@@ -777,7 +777,8 @@ class EpistemicReachEngine:
         try:
             from core.runtime.injection_defense import classify_untrusted
 
-            injection = classify_untrusted(verdict.evidence_excerpt, source="webpage_text")
+            # The sentence that settles the claim may be clean on a page that also gives orders: both are looked at.
+            injection = classify_untrusted(f"{verdict.evidence_excerpt}\n{reading.excerpt}", source="webpage_text")
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation(
                 "epistemic_reach", exc, severity="warning",
@@ -817,14 +818,20 @@ class EpistemicReachEngine:
     def judge(claim: str, evidence: str, source_url: str, *, fingerprint: str = "") -> ReachVerdict:
         """Derive a verdict from an assertion in the publication."""
         from core.epistemics.checked_answer import publication_claim
+        from core.epistemics.what_a_source_says_of_it import what_a_source_says_of_it
 
         value, assertion = publication_claim(claim, evidence)
+        reason = "complete publication assertion" if value == "holds" else "explicit predicate negation"
+        if value is None:
+            # The claim's own words are not there; another sentence may say the same thing of the same things.
+            value, assertion = what_a_source_says_of_it(claim, evidence)
+            reason = "the source says it in its own words" if value == "holds" else "the source says otherwise"
         if value is not None:
             return ReachVerdict(
                 verdict=VERDICT_SUPPORTED if value == "holds" else VERDICT_CONTRADICTED,
                 claim=claim, fingerprint=fingerprint, source_url=source_url,
                 evidence_excerpt=assertion, overlap=1.0,
-                reason="complete publication assertion" if value == "holds" else "explicit predicate negation",
+                reason=reason,
             )
         return ReachVerdict(
             verdict=VERDICT_INCONCLUSIVE, claim=claim, fingerprint=fingerprint,
@@ -1098,7 +1105,8 @@ async def _readings(reach: EpistemicReachEngine, gateway: Any, claim: str, felt:
     terms = reach._query_terms(claim, felt)
     for source in reach._permitted_sources():
         async for reading in _what_it_says(source, gateway, terms, claim):
-            verdict = reach._judged_and_kept(claim, reading, fingerprint, source)
+            # Her grammar does not load on an event loop, and a page it could not read was kept as deciding nothing.
+            verdict = await asyncio.to_thread(reach._judged_and_kept, claim, reading, fingerprint, source)
             if verdict is not None:
                 yield verdict
 
