@@ -1045,7 +1045,7 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
         if from_a_window:
             from .screen_pursuit_the_way_back import took_the_way_back
 
-            if await took_the_way_back(target_app, keep, reading, read_screen, from_a_window):
+            if await took_the_way_back(target_app, keep, reading, read_screen, from_a_window, acts[act]):
                 return True
         # Nothing she can see shows her the way: she finds out how it is done, the step she is at where she read
         # steps, else what she is doing, and tries what she reads at once, before pressing anything only because of

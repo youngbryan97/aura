@@ -84,9 +84,9 @@ def test_bookkeeping_only_result_defers_only_when_nothing_happened() -> None:
     """
     import inspect
 
-    from interface.routes import chat
+    from interface.routes import chat_desktop_objective as route
 
-    source = inspect.getsource(chat._execute_desktop_objective_from_chat)
+    source = inspect.getsource(route._what_a_desktop_objective_came_to)
     marker = "elif _is_step_bookkeeping_only(summary):"
     assert marker in source
     branch = source[source.find(marker) : source.find(marker) + 3600]
@@ -154,9 +154,9 @@ def test_a_step_count_never_leads_a_real_deliverable() -> None:
     """
     import inspect
 
-    from interface.routes import chat
+    from interface.routes import chat_desktop_objective as route
 
-    source = inspect.getsource(chat._execute_desktop_objective_from_chat)
+    source = inspect.getsource(route._what_a_desktop_objective_came_to)
     marker = "Here is what I wrote:"
     assert marker in source
     window = source[max(0, source.find(marker) - 900) : source.find(marker) + 200]
@@ -244,9 +244,9 @@ def test_system_control_names_the_verified_goal_state(
 def test_the_done_branch_uses_the_effect_summary() -> None:
     import inspect
 
-    from interface.routes import chat
+    from interface.routes import chat_desktop_objective as route
 
-    source = inspect.getsource(chat._execute_desktop_objective_from_chat)
+    source = inspect.getsource(route._what_a_desktop_objective_came_to)
     assert '_desktop_effect_summary(result)' in source
     assert 'f"Done — {effect_line}"' in source
 
@@ -264,9 +264,9 @@ def test_a_question_is_never_answered_with_an_effect_receipt() -> None:
     """
     import inspect
 
-    from interface.routes import chat
+    from interface.routes import chat_desktop_objective as route
 
-    source = inspect.getsource(chat._execute_desktop_objective_from_chat)
+    source = inspect.getsource(route._what_a_desktop_objective_came_to)
     marker = "effect_line = _desktop_effect_summary(result)"
     assert marker in source
     window = source[source.find(marker) : source.find(marker) + 1400]

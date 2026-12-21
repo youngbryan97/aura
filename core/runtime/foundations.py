@@ -1395,7 +1395,9 @@ async def _activate_cognition(*, foreground_only: bool) -> ActivationResult:
     rules = install_runtime_rules()
     ServiceContainer.register_instance("metta", get_metta(), required=False)
 
-    validation = install_runtime_validation()
+    # It imports the modules every claim is about, seconds of them, and registers what each promises. On the loop, a
+    # registration held its lock 106 ms and marked every start of hers tainted (LIVE 21 December 2026).
+    validation = await asyncio.to_thread(install_runtime_validation)
     ServiceContainer.register_instance("validation_suite", get_suite(), required=False)
     # Foreground-only proof boots need the verdict before they proceed. The
     # The full desktop only installs the suite. Several empirical tests perform

@@ -46,6 +46,24 @@ def test_what_she_needs_is_read_from_the_pursuit_that_stopped_and_from_nothing_e
 
 
 @pytest.mark.asyncio
+async def test_a_press_not_confirmed_does_not_hide_what_she_needs():
+    """LIVE 21 December 2026 her run ended needing to be told how to begin, and "I couldn't verify what changed. Check
+    the desktop before retrying this action." was what she said."""
+    from interface.routes import chat_desktop_objective as route
+
+    async def came_to(result):
+        return await route._what_a_desktop_objective_came_to(
+            result, user_message="export the chart", objective="export the chart", cognitive_reply="",
+            her_reply_first=False, her_reply_stands=False, retained_board=None, turn_began_at=0.0)
+
+    stopped = await came_to({**STOPPED, "manual_reconciliation_required": True})
+    assert stopped["response"] == NEED and stopped["result"]["retry_safe"] is False
+    assert stopped["status"] == "desktop_objective_awaiting_reconciliation"
+    unknown = await came_to({"ok": False, "manual_reconciliation_required": True})
+    assert unknown["response"].startswith("I couldn't verify what changed.")
+
+
+@pytest.mark.asyncio
 async def test_a_task_stopped_to_be_told_something_is_answered_by_her_turn_on_what_she_needs(monkeypatch):
     from interface.routes import chat as chat_routes
     from interface.routes import chat_desktop_objective as route

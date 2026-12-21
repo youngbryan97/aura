@@ -92,6 +92,37 @@ def test_she_goes_back_by_the_menu_item_named_as_the_surface_she_left(app) -> No
     assert keep["last_control_transition"] == "File > New Tab"
 
 
+def test_an_item_she_has_seen_bring_that_surface_back_is_pressed_whatever_it_is_called(app) -> None:
+    """LIVE 21 December 2026 her record held "File > New Tab" bringing the start page back, and what took her from it
+    was not kept as having taken "New Tab" away, so no item had the name she looked for and she gave up."""
+    screen, chosen, read_screen = app
+    noted(APP, HOME[1:], "Train", PUZZLES)
+    keep: dict = {"last_control_transition": "Train"}
+    reading = asyncio.run(read_screen(APP))
+    assert not asyncio.run(way_back.took_the_way_back(APP, dict(keep), reading, read_screen, True))
+
+    noted(APP, PUZZLES, "View > Reload", PUZZLES[:-1])
+    noted(APP, ["Inbox", "Compose"], "File > New Tab", HOME)
+    assert way_back.brought_it_back(way_back._what_each_brings(APP, MENUS), HOME[1:]) == [("File", "New Tab")]
+    assert asyncio.run(way_back.took_the_way_back(APP, keep, reading, read_screen, True))
+    assert chosen == [["File", "New Tab"]] and screen["labels"] == HOME
+
+
+def test_where_she_does_not_know_how_she_came_here_an_item_that_brings_what_was_asked_is_pressed(app, monkeypatch) -> None:
+    from tests.test_a_way_on_drawn_to_be_pressed_is_taken_before_words_set_among_others import _words_in_common
+
+    screen, chosen, read_screen = app
+    monkeypatch.setattr("core.language.learned_matcher.embed_sentences", _words_in_common)
+    screen["labels"] = ["Databases", "Add a database to get started", "No databases installed", "Search"]
+    noted(APP, ["Inbox", "Compose"], "File > New Tab", HOME)
+    reading = asyncio.run(read_screen(APP))
+    # Nothing it brings means this more than what is here does.
+    assert not asyncio.run(way_back.took_the_way_back(APP, {}, reading, read_screen, True, "search the databases"))
+    assert chosen == []
+    assert asyncio.run(way_back.took_the_way_back(APP, {}, reading, read_screen, True, "Play Chess against an engine"))
+    assert chosen == [["File", "New Tab"]] and screen["labels"] == HOME
+
+
 def test_a_way_back_is_tried_once_and_one_that_asks_for_more_is_not_tried(app) -> None:
     screen, chosen, read_screen = app
     _she_pressed_train_from_home()

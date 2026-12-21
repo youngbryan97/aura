@@ -103,7 +103,8 @@ def _timed(phase: str, info: dict[str, Any]) -> None:
     row[2] = max(row[2], took)
     # A young collection runs every few thousand allocations; only an older one is looked up to see whether a line
     # asked for it, and a line asking for a young one says so in its argument.
-    asked = _asked_for_at(sys._getframe(1)) if generation >= 1 else ""
+    # The interpreter runs one with no frame beneath this, as it shuts down: ``_getframe(1)`` raised there.
+    asked = _asked_for_at(sys._getframe().f_back) if generation >= 1 else ""
     if asked:
         held = _ASKED_FOR.setdefault(asked, [])
         held.append((time.time(), took, generation, int(info.get("collected", 0) or 0)))
@@ -111,7 +112,7 @@ def _timed(phase: str, info: dict[str, Any]) -> None:
     if took > LOOP_BLOCKING_HOLD_S:
         row[3] += 1
         _UNSAID.put((generation, thread == the_loop_thread(), took, info.get("collected", "?"),
-                     info.get("uncollectable", "?"), _where_it_came_from(sys._getframe(1))))
+                     info.get("uncollectable", "?"), _where_it_came_from(sys._getframe().f_back)))
 
 
 def _say(measured: tuple[Any, ...]) -> None:

@@ -673,7 +673,9 @@ async def _what_a_desktop_objective_came_to(
         }
         return {
             "ok": False, "status": "desktop_objective_awaiting_reconciliation", "result": result,
-            "response": "I couldn't verify what changed. Check the desktop before retrying this action.",
+            # Where her own record says what stopped her, that is what is said.
+            "response": _what_she_needs_to_be_told(result)
+            or "I couldn't verify what changed. Check the desktop before retrying this action.",
         }
 
     if result.get("ok"):
