@@ -30,7 +30,7 @@ logger = logging.getLogger("Aura.ScreenPursuit.AWayOn")
 
 __all__ = ["took_a_way_on"]
 
-#: How often the window is read for a way on, in seconds.
+#: How often the window is read for a way on, in seconds, while nothing she did there has changed it.
 LOOKED_EVERY_S = 3.0
 #: How long a press is given to change the screen.
 SHOWS_IN_S = 1.0
@@ -687,6 +687,7 @@ async def took_a_way_on(target_app: str, goal: str, keep: dict[str, Any], *, not
         keep["surface_is_controls"] = True
 
     if await set_what_the_goal_sets(target_app, goal, keep, reading, read_screen, from_a_window):
+        keep.pop("way_on_looked_at", None)
         return True
     from .screen_pursuit_finding_out_how import how_much_she_has_found_out
 
@@ -701,6 +702,10 @@ async def took_a_way_on(target_app: str, goal: str, keep: dict[str, Any], *, not
         from .screen_pursuit_a_setting import note_a_way_on_pressed
 
         note_a_way_on_pressed(keep, reading, target_app)
+        # What the press brought has not been read yet, so it is not waited on. LIVE 21 December 2026 "Play" was pressed
+        # 1.2 s after the look that chose it, the form it brought was not read for being within the interval, and she
+        # pressed "Start game" 11 s after it came up.
+        keep.pop("way_on_looked_at", None)
     else:
         # Nothing she can see, has pressed or has found out leads on: what she needs to be told, where finding out how
         # has given all it can, is what the pursuit ends with (core/skills/screen_pursuit_finding_out_how.py).

@@ -255,3 +255,19 @@ def test_presses_that_changed_nothing_are_kept_as_leading_nowhere(screen, monkey
     pressed = len(screen)
     asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, {}, nothing_answered=True))
     assert not set(screen[pressed:]) & set(CARDS[0][1:]), "the next time she does not press it at all"
+
+
+def test_what_a_press_brought_is_read_at_once_and_a_page_nothing_changed_is_not(screen, monkeypatch) -> None:
+    """LIVE 21 December 2026 she pressed "Play" 1.2 s after the look that chose it. The form it brought was within the
+    interval between looks, was not read, and stood there 11 s before she pressed "Start game"."""
+    changes, looks = [True, True, False], []
+
+    async def pressed(*_args, **_kwargs) -> bool:
+        looks.append(True)
+        return changes[len(looks) - 1]
+
+    monkeypatch.setattr(way_on, "_a_way_on_pressed", pressed)
+    keep: dict = {}
+    for _look in range(5):
+        asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, keep, nothing_answered=True))
+    assert len(looks) == 3
