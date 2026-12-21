@@ -310,3 +310,32 @@ async def test_unsatisfiable_scale_inputs_leave_an_open_result(radii, distance):
                       "inputs": {"radii": radii, "separation": distance, "unit": "cm"}})
     answer = await work_out_native_problem(raw, within_s=5.0)
     assert answer is not None and not answer.complete and "aura-plot" not in answer.text
+
+
+@pytest.mark.asyncio
+async def test_a_search_without_an_article_delivers_the_observation_before_generation(chat, monkeypatch):
+    from core.conversation.supporting_evidence import record_public_search_disposition
+
+    message = "Any news today?"
+
+    async def collect(question, effective, **_):
+        assert question == message
+        record_public_search_disposition(question, "Any news today", status="snippets_only")
+        return None, effective
+
+    async def forbidden(*_args, **_kwargs):
+        pytest.fail("A snippet-only search was sent to generation.")
+
+    request = _sent("snippet-observed-terminal")
+    request.scope["headers"].append((b"x-aura-require-cognitiveengine", b"true"))
+    monkeypatch.setattr(chat, "_what_the_world_says_for_the_turn", collect)
+    monkeypatch.setattr(chat, "_run_cognitive_engine_chat_turn", forbidden)
+    response = await chat.api_chat(
+        chat.ChatRequest(message=message, session_id="snippet-observed-terminal"),
+        request, None, None,
+    )
+    payload = json.loads(response.body)
+    assert payload["status"] == "supporting_evidence_delivered", payload
+    assert "No article text was confirmed" in payload["response"]
+    assert payload["live_turn_contract"]["model_generation_used"] is False
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
