@@ -84,6 +84,7 @@ def _record(playing: WindowGame) -> dict[str, Any]:
         "turn_weights": getattr(playing, "turn_weights", []),
         "kept_for": dict(getattr(playing, "kept_for", {}) or {}),
         "lattice": asdict(seat.lattice),
+        "measured_on": list(seat.measured_on) if seat.measured_on is not None else None,
         "side": seat.her_seen_side,
         "looks": seat.looks.as_memory(),
         "learned": game.learned.as_memory(),
@@ -127,7 +128,8 @@ def _restore(data: dict[str, Any], owner: tuple[int, int]) -> WindowGame | None:
         return None
     shown = data["shown"]
     learned.shown = WhatTheGameShowed.from_bytes(shown.encode() if shown is not None else None)
-    seat = Seat(lattice, looks, data["side"], lattice.rows, lattice.columns, dict(learned.start))
+    seat = Seat(lattice, looks, data["side"], lattice.rows, lattice.columns, dict(learned.start),
+                measured_on=_tuples(data.get("measured_on")))
     game = _Game(
         learned=learned, believed=_position(data["position"], seen=_tuples(data["seen"])),
         earlier=[_position(position) for position in data["earlier"]], last_followed=_move(data["last_followed"]),

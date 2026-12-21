@@ -97,8 +97,10 @@ class BoardApplication:
                  answers_in_s: float = 0.05, seed: int = 0, keeps_it_picked: bool = False,
                  lags_looks: int = 0, leaves_it_going: bool = False, glows: bool = False,
                  smooth: bool = False, shown_at: float = 1.0, hers_is_dark: bool = False,
-                 keeps_early_moves: bool = False) -> None:
+                 keeps_early_moves: bool = False, light_side: tuple[int, int, int] = (250, 250, 250)) -> None:
         self.family = family
+        #: The fill of the lighter side's pieces: near enough the light squares, it shows as little but their lines.
+        self.light_side = light_side
         #: Whether her side is the darker one, as a board turned round for the other seat draws it.
         self.hers_is_dark = hers_is_dark
         #: Whether a piece of hers picked up on the other side's turn is shown where it might go, and a move made then
@@ -138,10 +140,17 @@ class BoardApplication:
         shapes = list(SHAPES)
         random.Random(seed).shuffle(shapes)
         self.shape = {kind: shapes[i % len(shapes)] for i, kind in enumerate(sorted(family.kinds))}
-        self.wide = family.columns * square + 2 * margin
-        self.tall = family.rows * square + 2 * margin
         self.clicks = 0
         self.made: list[Move] = []
+
+    #: The window's size follows its squares': an application drawn larger or smaller draws its board so.
+    @property
+    def wide(self) -> int:
+        return self.family.columns * self.square + 2 * self.margin
+
+    @property
+    def tall(self) -> int:
+        return self.family.rows * self.square + 2 * self.margin
 
     def _centre(self, square: tuple[int, int]) -> tuple[float, float]:
         row, column = square
@@ -183,7 +192,7 @@ class BoardApplication:
                 _glow_below(image, int(x - self.square / 2), int(y - self.square / 2), self.square)
         for square, (side, kind) in self.position.cells.items():
             x, y = self._centre(square)
-            fill = (250, 250, 250) if (side == FIRST) != self.hers_is_dark else (60, 55, 50)
+            fill = self.light_side if (side == FIRST) != self.hers_is_dark else (60, 55, 50)
             if self.smooth:
                 _smoothly(image, self.shape[kind], int(x - self.square / 2), int(y - self.square / 2), self.square,
                           fill)

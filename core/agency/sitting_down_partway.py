@@ -73,7 +73,7 @@ def a_board_under_way(picture: Any, looks: Any, learned: Any) -> Any:
             continue
         found = []
         for side in (0, 1):
-            seat = Seat(lattice, looks, side, lattice.rows, lattice.columns)
+            seat = Seat(lattice, looks, side, lattice.rows, lattice.columns, measured_on=tuple(picture.shape[:2]))
             # A look she cannot read on a square is the piece that begins there, where that side's piece stands on it.
             stands = seat.filled(seen, alike)
             gone_on = how_far_it_has_gone(ways, stands, may_become=learned.becomings,

@@ -19,6 +19,7 @@ import contextvars
 import logging
 import secrets
 import statistics
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -163,6 +164,8 @@ class Seat:
     gone_on: Any = None
     #: Whether her side opens the game, by her record of it; None where the record does not say.
     opens: bool | None = None
+    #: The size of the picture ``lattice`` was measured on: in a picture of another size the board stands elsewhere.
+    measured_on: tuple[int, ...] | None = None
 
     def rules_square(self, row: int, column: int) -> tuple[int, int]:
         """Rows counted from her back row, columns from her left: her side is the rules' first side."""
@@ -312,7 +315,8 @@ def a_board_of_two_sides_at_its_start(picture: Any, looks: Looks | None = None, 
         return None
     if min(one_rows) > lattice.rows // 3 or max(other_rows) < lattice.rows - 1 - lattice.rows // 3:
         return None
-    seat = Seat(lattice=lattice, looks=looks, her_seen_side=other, rows=lattice.rows, columns=lattice.columns)
+    seat = Seat(lattice=lattice, looks=looks, her_seen_side=other, rows=lattice.rows, columns=lattice.columns,
+                measured_on=tuple(np.asarray(picture).shape[:2]))
     seat.start = seat.as_rules(seen)
     # Nothing is marked on a board at its start: each piece is drawn here as it is drawn under any mark later.
     looks.learn_drawings(picture, lattice, seen)
@@ -626,6 +630,34 @@ def _where_they_are_going(game: _Game) -> str:
     return ""
 
 
+def _looks_on_its_grid(seat: Seat, look: Look) -> Look:
+    """``look``, with the board's squares found again wherever the picture has changed size: a window drawn larger or
+    smaller draws its board elsewhere in it, at another size. No picture while the board is not to be found in it, as
+    while the window is still being drawn at its new size.
+
+    LIVE 21 December 2026 the squares measured as she sat down were read for the whole game, whatever became of the
+    window."""
+    async def looked() -> Any:
+        picture = await look()
+        if picture is None:
+            return None
+        size = tuple(picture.shape[:2])
+        if seat.measured_on is None:
+            seat.measured_on = size
+        if size == seat.measured_on:
+            return picture
+        for found_by in (squares_of_one_ground, _ruled_by_its_period):
+            lattice = await _in_her_games_thread(found_by, picture)
+            if lattice is not None and (lattice.rows, lattice.columns) == (seat.rows, seat.columns):
+                logger.info("the window is drawn at another size, %s then and %s now: its board is at %s",
+                            seat.measured_on, size, lattice)
+                seat.lattice, seat.measured_on = lattice, size
+                return picture
+        return None
+
+    return looked
+
+
 async def _seen_still(seat: Seat, look: Look, *, within_s: float | None = None) -> tuple[Any, PiecesSeen] | None:
     """The board once it has stood still: two pictures that read the same, the second as long after the first as
     changes on this board have kept going. A change watched to its end is learned from. LIVE 21 November 2026, game
@@ -836,6 +868,21 @@ async def _as_it_was(seat: Seat, look: Look, picture: Any) -> bool:
     return now is not None and now.shape == picture.shape and not _marked(seat, picture, now, None)
 
 
+async def _the_same_board_drawn_anew(seat: Seat, look: Look, picture: Any, game: _Game) -> Any:
+    """The board as it is drawn now, where its window has changed size since ``picture`` and it stands as she holds it:
+    what she worked out from it holds, and only where to press has changed. None otherwise.
+
+    Without it a look finished as the window was resized was let go, and the turn begun again had spent its time: the
+    move it made was the best at a glance."""
+    now = await look()
+    if now is None or now.shape == picture.shape:
+        return None
+    still = await _seen_still(seat, look)
+    if still is None or still[0].shape == picture.shape:
+        return None
+    return still[0] if _matches_position(seat, still[1], game, game.believed, reply=False) else None
+
+
 @dataclass
 class _Game:
     learned: HowThePiecesMove
@@ -958,6 +1005,8 @@ class _Game:
     #: A look her rules outweighed, by the square it is on: the piece she holds there, and the kind it was read as
     #: (``_what_her_rules_outweigh``). Read so again while that piece stands there, it is read as unread.
     outweighed: dict[tuple[int, int], tuple[tuple[int, str], str]] = field(default_factory=dict)
+    #: What ``most_each_can_have`` last came to: the board it was read for, how many boards led to it, and the counts.
+    most: tuple[Position, int, Counter] | None = None
     #: How long each of their answers took.
     answers_s: list[float] = field(default_factory=list)
     #: What each of her turns took besides thinking: seeing their move, learning, and making hers.
@@ -1037,6 +1086,31 @@ class _Game:
         taken_there = Position(cells={**self.believed.cells, landed: (1 - piece[0], self.believed.cells[landed][1])},
                                turn=piece[0])
         return any(move.start in left and move.end == landed for move in possible(self.learned.family(), taken_there))
+
+    def most_each_can_have(self) -> Counter:
+        """The most of each kind each side can have on the board now, by (side, kind): what it had as she sat down, less
+        what has been taken of it since, and with what became another kind on its far row counted as what it became. A
+        change of kind anywhere else is a look read wrong, and counts for nothing: what she believes may be mistaken in
+        it, and what a side can have does not follow a mistake."""
+        positions = [*self.earlier, self.believed]
+        if self.most is not None and self.most[0] is self.believed and self.most[1] == len(positions):
+            return self.most[2]
+        can_have = Counter(positions[0].cells.values())
+        for before, now in zip(positions, positions[1:]):
+            had, has = Counter(before.cells.values()), Counter(now.cells.values())
+            if had == has:
+                continue
+            for side in (FIRST, SECOND):
+                gone = [held for held in (had - has).elements() if held[0] == side]
+                came = [held for held in (has - had).elements() if held[0] == side]
+                became = [held for held in came if any(
+                    held == now.cells[square] != before.cells.get(square)
+                    and self.learned._row_from_its_back(side, square) == self.learned.rows - 1 for square in now.cells)]
+                if len(became) == len(came):
+                    can_have.subtract(gone)
+                    can_have.update(became)
+        self.most = (self.believed, len(positions), can_have)
+        return can_have
 
     def became_on_landing(self, shown: dict) -> None:
         """The piece of the last move followed, shown on the square it came to as another kind than she holds: the
@@ -1144,7 +1218,7 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
     # What her eyes and hands cost, each look and each click timed: her turn's log says how long moving took, and not
     # which of the two it went on. LIVE 23 November 2026, game 21, moving took 52 s of her 194 and thinking 92.
     timed = _Timed()
-    look, click = timed.looking(look), timed.clicking(click)
+    look, click = _looks_on_its_grid(seat, timed.looking(look)), timed.clicking(click)
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rehearsal")
     # Her look on their time has a thread of its own: a round of rehearsal under way does not hold it up.
     ponder_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pondering")
@@ -1480,8 +1554,11 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                      went_wrong=went_wrong if went_wrong is not None else WhatFailedWhere(),
                      they_answered=they_answered if they_answered is not None else WhatTheyAnsweredWhere(),
                      instance=instance)
-        tell("Two sides facing each other on a board. I'll take the side nearest me, find out how the pieces move by "
-             "picking them up and watching, and search my moves.")
+        if learned is None:
+            # Said of a board she has yet to learn, where it is so. LIVE 21 December 2026 it opened every one of
+            # forty games of one she knew, and each run begun again said it again.
+            tell("Two sides facing each other on a board. I'll take the side nearest me, find out how the pieces move by "
+                 "picking them up and watching, and search my moves.")
         from core.agency.sitting_down_partway import turned_with_the_board
 
         # Who goes first: the other side, if it moves while she waits.
@@ -1590,7 +1667,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
         others = _only_the_others(game.learned)
         landed = game.last_followed.end if game.last_followed is not None else None
         shown = _read_against(seat.as_rules(seen), game.believed.cells, others, _held_by_each(game.learned),
-                              _where_it_may_have_become(game, landed))
+                              _where_it_may_have_become(game, landed), game.most_each_can_have())
         shown = _what_arrived_changed(seat, picture, shown, game.believed.cells, others, landed)
         shown = _without_what_was_outweighed(game, shown)
         game.became_on_landing(shown)
@@ -1637,13 +1714,18 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                     # person who has lost the thread of the moves looks at the position, rather than stopping with her
                     # clock running. LIVE 20 November 2026 she stopped 22 seconds after her tenth move against
                     # Stockfish, and her clock ran out seven seconds later on a board she could read square by square.
+                    # The board may stand elsewhere in its window than where she measured it, and is looked for there first.
+                    stood = seat.lattice
+                    recovered = await _read_at_a_fresh_grid(seat, look, picture, game, game.believed)
+                    if recovered is not None and seat.lattice != stood:
+                        misread, unexplained, more_since = 0, None, None
+                        continue
                     turn = await _whose_turn_by_the_clock(clock)
                     held = game.believed
                     cells = seat.filled(seen, held.cells)
                     if len(cells) > len(held.cells):
                         # The model moves pieces, swaps them, or changes their kind. A larger inventory is evidence
                         # of a bad reading until there is an independently verified transition that explains it.
-                        recovered = await _read_at_a_fresh_grid(seat, look, picture, game, held)
                         if recovered is not None:
                             misread, unexplained, more_since = 0, None, None
                             continue
@@ -2150,6 +2232,10 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                     f" My deeper search backed this move, which the small solver ranked {small['rank']}.")
         again_began = monotonic_time()
         as_it_was = await _as_it_was(seat, look, picture)
+        if not as_it_was and (drawn_anew := await _the_same_board_drawn_anew(seat, look, picture, game)) is not None:
+            picture, as_it_was = drawn_anew, True
+            if session is not None:
+                session.before_input = picture
         again_s += monotonic_time() - again_began
         if not as_it_was:
             continue
@@ -2431,7 +2517,7 @@ def _matches_position(seat: Seat, seen: PiecesSeen, game: _Game, position: Posit
     def fits(cells: dict) -> bool:
         # Read against the board it is matched with: read against another, a piece that took there has the side of
         # the piece it took (_with_the_sides_read).
-        shown = _read_against(read, cells, others, sure)
+        shown = _read_against(read, cells, others, sure, most=game.most_each_can_have())
         # A kind she holds a piece as that its side has never surely held may be a mark she took for a kind: the piece
         # is matched by its side alone there, and read as it is shown once the game goes on (_Game._held_as_shown_again).
         shown = {square: (held[0], None) if square in cells and cells[square][0] == held[0]
@@ -3071,7 +3157,7 @@ def _from_her_move_shown(seat: Seat, seen: PiecesSeen, game: _Game, session: Boa
     held = made.cells.get(confirmed.end)
     far = held is not None and game.learned._row_from_its_back(held[0], confirmed.end) == game.learned.rows - 1
     shown = _read_against(seat.as_rules(seen), made.cells, others, _held_by_each(game.learned),
-                          confirmed.end if far else None)
+                          confirmed.end if far else None, game.most_each_can_have())
     if _agrees(shown, made.cells):
         return [confirmed], shown
     answer = moves_seen(made, shown, made.turn, family)
@@ -3301,7 +3387,8 @@ def _a_move_beside_marks(believed: Position, shown: dict, family: Family) -> tup
 
 
 def _read_against(shown: dict, believed: dict, others: dict[int, set[str]] | None = None,
-                  held: dict[int, set[str]] | None = None, landed: tuple[int, int] | None = None) -> dict:
+                  held: dict[int, set[str]] | None = None, landed: tuple[int, int] | None = None,
+                  most: Counter | None = None) -> dict:
     """The board read, where a piece's look was unread taking its side from the board she holds: a mark that changes
     how a piece looks (a glow round a piece under attack) changes its colour as well, and a piece does not change side
     where it stands. A piece read as a kind only the other side has held (``others``) is read as unread: LIVE-like
@@ -3312,14 +3399,26 @@ def _read_against(shown: dict, believed: dict, others: dict[int, set[str]] | Non
     that side that did not just land there (``landed``), read as a kind its side has never held (``held``: at the start
     or by becoming), is a mark over it and read as unread. LIVE 25 November 2026 her royal piece, under attack, was
     drawn with a glow her kept looks held as a look of its own; read as that, it was no longer the piece the game
-    keeps safe, and twice she moved as if it were not attacked."""
+    keeps safe, and twice she moved as if it were not attacked.
+
+    And a side has no more of a kind than it can (``most``, _Game.most_each_can_have): a piece read where it stands as
+    one more of a kind than that is read wrong. LIVE 21 December 2026 her queen, come to e1, was read as a bishop at
+    every look: a third bishop, where she had begun with two. No move explained the board, and two games lost the
+    thread there."""
     out = dict(shown)
+    read_of = Counter(believed[at] if look[1] is None and believed.get(at, (None,))[0] == look[0] else look
+                      for at, look in shown.items())
     for square, (side, kind) in shown.items():
         if others is not None and kind is not None and kind in others.get(side, set()):
             out[square] = (side, None)
             kind = None
         elif (held is not None and kind is not None and square != landed and square in believed
               and believed[square][0] == side and believed[square][1] != kind and kind not in held.get(side, set())):
+            out[square] = (side, None)
+            kind = None
+        elif (most is not None and kind is not None and square != landed and square in believed
+              and believed[square][0] == side and believed[square][1] != kind
+              and read_of[(side, kind)] > most[(side, kind)]):
             out[square] = (side, None)
             kind = None
         if kind is None and square in believed:
@@ -3415,6 +3514,11 @@ async def _comes_to_show(seat: Seat, look: Look, game: _Game, move: Move) -> boo
     ends_at = monotonic_time() + MOVE_SHOWS_S
     family = game.learned.family(unseen_go_every_way=True)
     expected = after(family, game.believed, move)
+    # Where her piece lands, a look of another kind is a mark over it or read wrong, as anywhere else, but on its far
+    # row, the one row her rules make a piece another kind on.
+    came = expected.cells.get(move.end)
+    may_become = (move.end if came is not None
+                  and game.learned._row_from_its_back(came[0], move.end) == game.learned.rows - 1 else None)
     while monotonic_time() < ends_at:
         # One look that shows her move's squares as her move leaves them is enough; a board still moving cannot show
         # that. Waiting for it to read the same twice first took 2.1 s a move, a third of game 11's clock.
@@ -3422,14 +3526,14 @@ async def _comes_to_show(seat: Seat, look: Look, game: _Game, move: Move) -> boo
         seen = None if picture is None else seat.looks.read(picture, seat.lattice, settled=True)
         if seen is not None:
             shown = _read_against(seat.as_rules(seen), expected.cells, _only_the_others(game.learned),
-                                  _held_by_each(game.learned), move.end)
+                                  _held_by_each(game.learned), may_become, game.most_each_can_have())
             if _agrees(_without_marks_where_nothing_stood(shown, expected.cells), expected.cells):
                 return True
             # Or her move and the answer to it, already made: what the board shows came of her move first. LIVE 5
             # December 2026, game 6, a look took most of the time her move is given to show, the reply was on the
             # board by then, and three moves in a row were made and answered and never counted as hers.
             shown = _read_against(seat.as_rules(seen), game.believed.cells, _only_the_others(game.learned),
-                                  _held_by_each(game.learned), move.end)
+                                  _held_by_each(game.learned), move.end, game.most_each_can_have())
             shown = _without_marks_where_nothing_stood(shown, expected.cells | game.believed.cells)
             if not _agrees(shown, game.believed.cells):
                 seen_moves, _shown = _what_she_did_and_the_sides_read(
@@ -3441,7 +3545,7 @@ async def _comes_to_show(seat: Seat, look: Look, game: _Game, move: Move) -> boo
             await asyncio.sleep(0.15)
             continue
         shown = _read_against(seat.as_rules(still[1]), game.believed.cells, _only_the_others(game.learned),
-                              _held_by_each(game.learned), move.end)
+                              _held_by_each(game.learned), move.end, game.most_each_can_have())
         shown = _without_marks_where_nothing_stood(shown, expected.cells | game.believed.cells)
         if not _agrees(shown, game.believed.cells):
             seen_moves, _shown = _what_she_did_and_the_sides_read(

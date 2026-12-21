@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import time
 from collections.abc import Iterable, Mapping
 from functools import partial
@@ -79,6 +80,36 @@ def _what_boards_did_among(target_app: str, words: tuple[str, ...]) -> tuple[int
         if here and there and not _the_words_differ(here, there):
             refused, took = refused + int(surface.get("refused", 0)), took + int(surface.get("took", 0))
     return refused, took
+
+
+def _no_game_is_on_yet(target_app: str, words: tuple[str, ...], pressed: Iterable[str]) -> str:
+    """The control that, by her record, leads on from a surface like this one, where the words here are ones a board has
+    been shown among and taken no move; "" where they are not, or none here does, or each has been pressed already.
+
+    Each word speaks by how often it stood round a board that took moves and round one that never did, so a surface
+    she has not met in just these words is read by the words it shares with the ones she has. Judged as a whole, by
+    more than two words in three alike, each new size of a window made a new surface of the same form, and a board on
+    it was tried again. LIVE 20 and 21 December 2026 she clicked twelve times on the picture of a board on En
+    Croissant's form before pressing "Start game", though 21 surfaces with those words on them had taken no move.
+    MEASURED on the 40 surfaces kept of En Croissant, each read by the other 39: every surface of that form but one was
+    told from the boards in play, and no board in play was taken for one."""
+    from core.runtime.what_she_learned import recall
+
+    from .screen_pursuit_what_a_control_led_to import transitions_known_here
+
+    pressed = {text for done in pressed for text in str(done).split(" / ")}
+    leads_on = next((label for label in transitions_known_here(target_app, words) if label not in pressed), "")
+    if not leads_on:
+        return ""
+    kept = recall(WHERE_BOARDS_TOOK_NO_MOVE).get(target_app.casefold().strip()) or []
+    never = [set(one.get("words") or []) for one in kept if not int(one.get("took", 0))]
+    has = [set(one.get("words") or []) for one in kept if int(one.get("took", 0))]
+    for_none = math.log((len(never) + 1) / (len(has) + 1))
+    for word in dict.fromkeys(words):
+        among_never, among_has = sum(word in one for one in never), sum(word in one for one in has)
+        if among_never or among_has:
+            for_none += math.log((among_never + 1) / (len(never) + 2)) - math.log((among_has + 1) / (len(has) + 2))
+    return leads_on if for_none > 0 else ""
 
 
 def _noted_what_the_board_did(target_app: str, words: tuple[str, ...], took: bool) -> None:
@@ -408,6 +439,15 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                         "on is looked for instead", target_app, refused)
             keep["board_would_not_take"] = True
             keep["board_refused_with_words"] = words
+            return None
+        if not resume and (leads_on := await asyncio.to_thread(
+                _no_game_is_on_yet, target_app, words,
+                [*keep.get("ways_on_taken", []), *keep.get("ways_on_answered", [])])):
+            logger.info("the board in %r stands among words no board has taken a move among, and %r leads on from "
+                        "them: that comes first", target_app, leads_on)
+            # The controls round it are the way on (screen_pursuit.nothing_has_answered). Once this one is pressed the
+            # board is met afresh, whatever came of the press.
+            keep["board_would_not_take"] = True
             return None
     if seen is not None and a_finished_board_is_showing(seen):
         # The result belongs to the board that was already open. A fresh

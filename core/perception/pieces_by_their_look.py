@@ -134,6 +134,16 @@ def _ground_of(square: np.ndarray) -> np.ndarray:
     return np.median(np.concatenate([c.reshape(-1, c.shape[-1])[:, :3] for c in corners]).astype(np.float32), axis=0)
 
 
+def _ground_varies(square: np.ndarray) -> float:
+    """The furthest any pixel of a square's four corners is from its ground: how much the ground itself varies."""
+    side = min(square.shape[:2])
+    inset, patch = max(1, side // 30), max(2, side // 12)
+    near, far = slice(inset, inset + patch), slice(-inset - patch, -inset)
+    ground = _ground_of(square)
+    return max(float(np.abs(square[rows, columns][..., :3].astype(np.float32) - ground).max())
+               for rows in (near, far) for columns in (near, far))
+
+
 def _corners_flat(square: np.ndarray) -> bool:
     """Whether a square's corners are one flat ground, as a board square's are."""
     side = min(square.shape[:2])
@@ -853,10 +863,19 @@ class Looks:
         """The pixels a piece draws on its square: those off its flat ground by more than one level, as flat ground
         never is; or unlike the nearest of the board's empty squares where they are drawn with more than flat ground.
         Off by less than a piece must be to be told from ground while the ground is unknown, a light piece's fill on a
-        light square is still its own: drawn where nothing is marked, the ground is known."""
+        light square is still its own: drawn where nothing is marked, the ground is known.
+
+        What a piece's lines enclose is its own wherever it is off its ground by more than the ground itself varies: a
+        hole the ground shows through is off by no more. LIVE 21 December 2026 a queen's fill was six levels off the
+        one square she began on. Her drawing was kept as her outline, 115 cells where a king had 730, and once she
+        moved she was read as a bishop: two games lost the board at the same move."""
         alike = [e for e in self.empty if e.shape == square[..., :3].shape]
         if not alike:
-            return np.abs(square[..., :3].astype(np.float32) - _ground_of(square)).max(axis=2) > (1 << LEVELS_SHIFT)
+            from scipy import ndimage
+
+            off = np.abs(square[..., :3].astype(np.float32) - _ground_of(square)).max(axis=2)
+            lines = off > (1 << LEVELS_SHIFT)
+            return lines | (ndimage.binary_fill_holes(lines) & (off > _ground_varies(square)))
         pixels = square[..., :3].astype(np.float32)
         nearest = min(alike, key=lambda e: float(np.abs(pixels - e).mean()))
         return np.abs(pixels - nearest).max(axis=2) > UNLIKE_GROUND
