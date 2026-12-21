@@ -36,7 +36,7 @@ import time
 import uuid
 from collections import deque
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -84,6 +84,10 @@ class CarriedOut:
     tools: tuple[str, ...]
     #: What she said it came to, where a step said.
     said: str = ""
+    #: How many times it was carried out, asked in these words.
+    times: int = 1
+    #: When it was last begun, in seconds since the epoch.
+    last_at: float = 0.0
 
 
 def _recorded_result(result: Any) -> dict[str, Any] | None:
@@ -1022,16 +1026,16 @@ class IntentionLoop:
                 return kept[1]
             try:
                 rows = self._conn.execute(
-                    "SELECT intention, actions_json FROM intentions ORDER BY intended_at DESC"
+                    "SELECT intention, actions_json, intended_at FROM intentions ORDER BY intended_at DESC"
                 ).fetchall()
             except (sqlite3.Error, OSError) as exc:
                 record_degradation("intention_loop", exc, severity="info", action="what she carried out was not read")
                 return ()
             written = self._persist_count
         seen: dict[str, CarriedOut] = {}
-        for intention, actions_json in rows:
+        for intention, actions_json, intended_at in rows:
             asked = " ".join(str(intention or "").split())
-            if not asked or asked in seen:
+            if not asked:
                 continue
             try:
                 actions = json.loads(actions_json or "[]")
@@ -1040,9 +1044,14 @@ class IntentionLoop:
             acted = [(str(action.get("tool_name") or ""), result) for action in actions if isinstance(action, dict)
                      if (result := _recorded_result(action.get("result"))) is not None
                      and (result.get("ok") is True or observed_input_dispatch(result) is True)]
-            if acted:
-                said = next((str(result.get("said")) for _tool, result in acted if result.get("said")), "")
-                seen[asked] = CarriedOut(asked, tuple(dict.fromkeys(tool for tool, _result in acted if tool)), said)
+            if not acted:
+                continue
+            if asked in seen:
+                seen[asked] = replace(seen[asked], times=seen[asked].times + 1)
+                continue
+            said = next((str(result.get("said")) for _tool, result in acted if result.get("said")), "")
+            seen[asked] = CarriedOut(asked, tuple(dict.fromkeys(tool for tool, _result in acted if tool)), said,
+                                     last_at=float(intended_at or 0.0))
         found = tuple(seen.values())
         with self._lock:
             self._carried_out = (written, found)

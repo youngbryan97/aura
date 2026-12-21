@@ -19,6 +19,7 @@ parse that reads this is the one her claims checking already uses (core/epistemi
 """
 from __future__ import annotations
 
+import functools
 import logging
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass
@@ -29,7 +30,7 @@ from core.language.typography import quotation_spans
 
 logger = logging.getLogger("Aura.WhatSheIsAsked")
 
-__all__ = ["JointActionQuestion", "act_named_in", "asked_clause", "asks_only_to_be_in", "asks_to_end", "asks_to_go_on_with", "grammatical_move", "joint_action_questions", "referential_action_predicate",
+__all__ = ["JointActionQuestion", "act_named_in", "sentences_of", "words_asked_in", "words_of_the_act", "asked_clause", "asks_only_to_be_in", "asks_to_end", "asks_to_go_on_with", "grammatical_move", "joint_action_questions", "referential_action_predicate",
            "the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her",
            "the_verbs_asked_of_her"]
 
@@ -487,27 +488,50 @@ def act_named_in(clause: str, asked: str) -> bool:
     Stockfish" is not, nor "I can't continue the current game" in "Continue the game against Stockfish", nor "I can't do
     that", which names nothing it is done to. A clause put as a condition ("if I can't read my own state") says nothing
     is so, and names no act here."""
-    document = _parse(clause.strip()) if clause.strip() else None
-    request = _parse(asked.strip()) if asked.strip() else None
-    if document is None or request is None:
+    act = words_of_the_act(" ".join(str(clause or "").split()))
+    if not act:
         return False
+    its_words = words_asked_in(" ".join(str(asked or "").split()))
+    return all(lemma in its_words or text in its_words for lemma, text in act)
+
+
+@functools.lru_cache(maxsize=4096)
+def words_of_the_act(clause: str) -> tuple[tuple[str, str], ...]:
+    """The act ``clause`` speaks of, as ``act_named_in`` reads it: each of its words as (lemma, text), folded; none where
+    it names no act."""
+    document = _parse(clause.strip()) if clause.strip() else None
+    if document is None:
+        return ()
     act = next(iter(document.sents)).root
     while act.pos_ != "VERB":
         completing = next((c for c in act.children if c.dep_ in ("xcomp", "acomp", "ccomp")), None)
         if completing is None:
-            return False
+            return ()
         act = completing
     if any(child.dep_ == "mark" for child in act.children):
-        return False
+        return ()
     of_their_own = {word.i for child in act.children if child.dep_ in ("ccomp", "advcl", "conj", "parataxis", "relcl")
                     for word in child.subtree}
     done_to = [word for word in act.subtree if word.i not in of_their_own and word.pos_ in ("NOUN", "PROPN")]
     if not done_to:
-        return False
+        return ()
     which = [child for word in done_to for child in word.children if child.dep_ in ("amod", "compound", "nummod")]
-    its_words = {word.lemma_.casefold() for word in request} | {word.text.casefold() for word in request}
-    return all(word.lemma_.casefold() in its_words or word.text.casefold() in its_words
-               for word in (act, *done_to, *which))
+    return tuple((word.lemma_.casefold(), word.text.casefold()) for word in (act, *done_to, *which))
+
+
+@functools.lru_cache(maxsize=4096)
+def words_asked_in(asked: str) -> frozenset[str]:
+    """Every word of ``asked``, as written and as its lemma, folded."""
+    request = _parse(asked.strip()) if asked.strip() else None
+    if request is None:
+        return frozenset()
+    return frozenset({word.lemma_.casefold() for word in request} | {word.text.casefold() for word in request})
+
+
+def sentences_of(text: str) -> tuple[str, ...]:
+    """The sentences of ``text`` as her grammar splits them."""
+    document = _parse(str(text or "").strip()) if str(text or "").strip() else None
+    return tuple(sentence.text.strip() for sentence in document.sents if sentence.text.strip()) if document else ()
 
 
 def task_status_target(text: str) -> str | None:
