@@ -523,6 +523,7 @@ from interface.routes.chat_runtime_proof import (  # noqa: E402
 )
 from interface.routes import chat_carrying_out as _chat_carrying_out  # noqa: E402
 from core.agency import her_acts_in_time as _her_acts_in_time  # noqa: E402
+from core.conversation import what_her_check_found as _what_her_check_found  # noqa: E402
 
 
 def _what_is_under_way_at_the_screen() -> str:
@@ -5316,6 +5317,10 @@ _VERIFIED_STATE_PROJECTION_AUTHORITIES: dict[str, tuple[str, str]] = {
         "acts_on_record_serialization",
         "intention_record_and_screen_work",
     ),
+    "verified_claim_check": (
+        "claim_check_serialization",
+        "attested_source_readings",
+    ),
     "observed_named_work_gap": (
         "named_work_record_serialization",
         "requested_work_evidence_absent",
@@ -7740,6 +7745,25 @@ async def _api_chat_turn_part_12(_delivery_timing, _final_reply, _final_status, 
     except (ImportError, AttributeError, TypeError, ValueError) as _cost_exc:
         logger.debug("Delivery cost not recorded: %s", _cost_exc)
 
+async def _what_her_runtime_says_itself(said: str) -> tuple[str, str]:
+    """What her runtime answers a message with from its own records, and the status it goes out as; ("", "") where it has no
+    answer. A turn read as asking for an act is the runtime's to carry out, and what it does is said as it is done."""
+    from core.runtime.what_this_turn_asks import not_theirs, this_turn
+
+    from core.conversation.our_shared_past import owner_profile_available
+
+    acting = this_turn()
+    if acting is not None and acting.acts:
+        return "", ""
+    # What it did, and did not do, of what a message asks about (core/agency/her_acts_in_time.report).
+    if owner_profile_available() and (told := await _her_acts_in_time.tell(
+            said, under_way=_what_is_under_way_at_the_screen(), not_theirs=not_theirs())):
+        return told, "verified_acts_on_record"
+    # Whether something is true, by what her sources say of it.
+    found = await _what_her_check_found.tell(said)
+    return (found, "verified_claim_check") if found else ("", "")
+
+
 async def _api_chat_turn(body: ChatRequest, request: Request):
     request_started_at = time.monotonic()
     # When her answer's time starts: the request's start, unless a page she worked through for it was handed to her
@@ -9443,19 +9467,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 _chat_carrying_out.read_from_her_record(_semantic_user_message, stopped)
         if (not taken_up and stopped is None and not is_benchmark and not conversation_only_surface
                 and not _qualified_state_serialization_owner and not body.attachments):
-            # What her runtime did, and did not do, of what a message asks or asks about is said by her runtime from its
-            # records, not worked out by her model from a reading of them (core/agency/her_acts_in_time.report).
-            # A turn read as asking for an act is the runtime's to carry out, and what it does is said as it is done.
-            from core.runtime.what_this_turn_asks import not_theirs, this_turn
-
-            from core.conversation.our_shared_past import owner_profile_available
-
-            acting = this_turn()
-            if owner_profile_available() and (acting is None or not acting.acts):
-                told = await _her_acts_in_time.tell(
-                    _semantic_user_message, under_way=_what_is_under_way_at_the_screen(), not_theirs=not_theirs())
-                if told:
-                    return await _finalize_fastpath(told, status="verified_acts_on_record")
+            told, told_as = await _what_her_runtime_says_itself(_semantic_user_message)
+            if told:
+                return await _finalize_fastpath(told, status=told_as)
 
         if not _qualified_state_serialization_owner and not taken_up:
             try:

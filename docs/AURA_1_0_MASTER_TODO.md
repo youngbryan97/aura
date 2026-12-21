@@ -11505,6 +11505,11 @@ needs her 27B free (her app down, or her app's own influence trials).
   - 21 December: who did what is read from a sentence once, for her claim check and for a question about whoever it was
     ("look up who painted Guernica and tell me when he died"): by verb, by a noun of the act or of what comes of it, and
     said in passing (`core/language/who_did_what.py`, `tests/test_a_sentence_says_who_did_what.py`).
+  - 21 December: a message that only asks whether something is true is answered by her runtime from what her sources said:
+    two independent ones agree, they disagree, or one that counts says so, each quoted with its page. Her model used to be
+    handed the readings and worked the verdict out again. Where the sources settle nothing the turn goes on as before,
+    with what was read beside it and without reading it twice (`core/conversation/what_her_check_found.py`,
+    `tests/test_her_runtime_says_what_her_check_found.py`).
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act

@@ -358,6 +358,9 @@ def what_is_claimed(claim: str) -> Said | None:
     found = [one for one in found if one.kind != "is at" or len(found) == 1 and particulars(one)]
     if not found or any(word.dep_ in ("conj", "relcl", "acl", "advcl", "ccomp", "xcomp", "neg") for word in read):
         return None
+    # "You love me" on a page is of somebody else.
+    if any(word.pos_ == "PRON" for word in read):
+        return None
     return found[0]
 
 

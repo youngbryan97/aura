@@ -933,7 +933,8 @@ async def her_check_reads(request: str, previous_reply: str = "", *, timeout_s: 
         return []
     from types import SimpleNamespace
 
-    from core.epistemics.epistemic_reach import check_asked, get_epistemic_reach
+    from core.conversation.what_her_check_found import read_for_this_turn
+    from core.epistemics.epistemic_reach import get_epistemic_reach
     from core.epistemics.what_she_has_verified import (
         UNSETTLED,
         her_verified_facts,
@@ -946,7 +947,7 @@ async def her_check_reads(request: str, previous_reply: str = "", *, timeout_s: 
                             if asked.points_back and previous_reply else "")
     if not claim:
         return []
-    read = await asyncio.to_thread(check_asked, claim, timeout_s=timeout_s, reach=reach)
+    read = await read_for_this_turn(claim, timeout_s=timeout_s)
     fact = her_verified_facts().get(claim) if read else None
     standing = fact.status if fact is not None else UNSETTLED
     logger.info("Asked to check %r: %s", claim[:120],
