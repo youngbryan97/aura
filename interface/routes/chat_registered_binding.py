@@ -453,7 +453,10 @@ async def _execute_operation_group(
     deadline = loop.time() + time_for_supporting_read(_MAX_GROUP_SECONDS)
     outputs: list[OperationOutput] = []
     body_limit = 12_000 // len(members)
-    for (clause, operation), reading in zip(members, readings, strict=True):
+    ancestors: list[set[int]] = []
+    for reading in readings:
+        ancestors.append(set().union(reading.prerequisites, *(ancestors[i] for i in reading.prerequisites)))
+    for ordinal, ((clause, operation), reading) in enumerate(zip(members, readings, strict=True)):
         if loop.time() >= deadline:
             break
         if any(not outputs[index].complete for index in reading.prerequisites):
@@ -463,14 +466,21 @@ async def _execute_operation_group(
             output = OperationOutput("The registration changed before this operation could run.",
                                      status="operation_registration_changed")
         else:
+            # Reserve time for work that could still proceed if this read times out.
+            unavailable = {ordinal, *(index for index, result in enumerate(outputs) if not result.complete)}
+            independent = sum(not parents & unavailable for parents in ancestors[ordinal + 1:])
+            now = loop.time()
+            step_deadline = now + (deadline - now) / (1 + independent)
             try:
-                async with asyncio.timeout_at(deadline):
+                async with asyncio.timeout_at(step_deadline):
                     if isinstance(operation, SourceComputationRequest):
-                        output = await execute_source_computation(operation, budget_s=deadline - loop.time(), show_receipt=False)
+                        output = await execute_source_computation(
+                            operation, budget_s=max(0.0, step_deadline - loop.time()), show_receipt=False,
+                        )
                     else:
                         output = await execute_bound_operation(clause, reading, body_limit=body_limit)
             except TimeoutError:
-                output = OperationOutput("This operation did not return before the group deadline.", status="timeout")
+                output = OperationOutput("This operation did not return within its allotted time.", status="timeout")
             except _CHAT_RECOVERABLE_ERRORS as exc:
                 record_degradation("chat.bound_operation_group", exc, enforce_failure_policy=False,
                                    action="retained observations from completed group members")
@@ -489,7 +499,7 @@ async def _execute_operation_group(
             "status": output.status, "complete": output.complete,
             **({"computation_evidence": output.computation_evidence} if output.computation_evidence else {}),
         }, once=True)
-        if output.status in {"approval_required", "delivery_ambiguous", "timeout"}:
+        if output.status in {"approval_required", "delivery_ambiguous"}:
             break
 
     if question_at is not None:

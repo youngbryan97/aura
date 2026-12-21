@@ -4352,6 +4352,49 @@ def test_a_prerequisite_cannot_be_replaced_by_a_direct_dispatch(said):
 
 
 @pytest.mark.asyncio
+async def test_a_timed_out_read_leaves_time_for_unrelated_work(monkeypatch):
+    import asyncio
+
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_preflight, chat_registered_binding
+    from interface.routes.chat_http_shapes import OperationOutput
+    from tests.fixtures.binder_transfer_capabilities import DeviceEnergy, PanelGeometry
+
+    _registry(monkeypatch, _registration(PanelGeometry), _registration(DeviceEnergy))
+    attempted = []
+    cancelled = False
+
+    async def perform(_clause, reading, **_kwargs):
+        nonlocal cancelled
+        panel = reading.arguments["panel"]
+        attempted.append(panel)
+        if panel == "birch panel":
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled = True
+        return OperationOutput(f"Measured {panel}.", complete=True, status="checked")
+
+    async def log(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(chat_registered_binding, "_MAX_GROUP_SECONDS", 0.4)
+    monkeypatch.setattr(chat_registered_binding, "execute_bound_operation", perform)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", log)
+    turn = TurnOutcome()
+    said = "Measure 'birch panel'. Then survey 'kiln'. Then measure 'maple panel'. Measure 'cedar panel'."
+    with _owned_turn(turn.turn_id), bind_turn(turn):
+        response = await chat_registered_binding.run_registered_binding(said)
+
+    assert cancelled and attempted == ["birch panel", "cedar panel"]
+    members = [row["payload"]["status"] for row in turn.receipts() if row["kind"] == "operation_group_member"]
+    assert members == ["timeout", "operation_prerequisite_unmet", "operation_prerequisite_unmet", "checked"]
+    payload = json.loads(response.body)
+    assert not payload["live_turn_contract"]["semantic_completion_satisfied"]
+    assert "Measured cedar panel." in payload["response"]
+
+
+@pytest.mark.asyncio
 async def test_a_removed_capability_blocks_its_dependency_without_stopping_other_reads(monkeypatch):
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from interface.routes import chat_preflight, chat_registered_binding
