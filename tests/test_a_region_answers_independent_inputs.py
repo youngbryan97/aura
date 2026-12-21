@@ -72,6 +72,17 @@ def test_confirmation_requires_the_selected_channels_current_support():
     assert region_from_press_features(**data, available=available) is None
 
 
+def test_an_unselected_channel_cannot_veto_a_confirmed_region():
+    data = features()
+    available = np.ones(data["features"].shape, dtype=bool)
+    available[-1, 3:5, 4:6, 0] = False
+    result = region_from_press_features(**data, available=available)
+    assert result is not None and result.bounds == (48, 36, 72, 60)
+    assert result.discovery_p == pytest.approx(2 / 924)
+    assert result.confirmation_p == pytest.approx(1 / 924)
+    assert region_from_press_features(**data, available=available, seed=137) == result
+
+
 def test_translation_can_be_confirmed_without_claiming_unseen_angle():
     data = features()
     data["features"][..., 0] = data["features"][..., 2]

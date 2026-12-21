@@ -220,6 +220,14 @@ Owner ingress tests cover containment, a disjoint reading with a missing
 second input, and a straddling interval that requires a finer measurement.
 The tests use an instrumented accessibility tree. [Grounding controls](../tests/test_grounded_finite_trace.py)
 
+In isolated Chromium trials, the visual search failed to localize two
+moving scenes despite 24 acknowledged inputs in each. The search now
+checks all 924 balanced assignments for each 12-input cohort. Discovery
+corrects for testing multiple cells and channels and freezes the selected
+channels before confirmation. Both moving scenes yield a search region on
+replay. The stationary control yields none. The region guides where to look
+next. [Chromium replay](../tests/test_independent_pixel_trials_in_chromium.py)
+
 The [interrupted-goal tests](../tests/test_a_goal_ends_and_does_not_come_back.py)
 show that putting an objective down leaves no completed-action observation
 and preserves another subsystem's prediction. The [consequence tests](../tests/test_choice_follows_what_she_expects_to_happen.py)
