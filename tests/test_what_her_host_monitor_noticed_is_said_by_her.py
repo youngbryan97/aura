@@ -5,6 +5,8 @@ hot. Want me to check what's consuming resources?" A sentence written in code, s
 """
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from core.fictional.jarvis import ProactiveAnticipationEngine
@@ -21,8 +23,6 @@ class _Orch:
 
 @pytest.fixture
 def engine(monkeypatch):
-    import time
-
     from core.conversation import sitting
 
     monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", sitting.DeskConversation(
@@ -121,3 +121,64 @@ async def test_a_condition_that_cleared_is_news_when_it_returns(engine, monkeypa
     _host_reads(engine, **full)
     await engine._check_system_anomalies()
     assert len(asked) == 2
+
+
+_DISK_FULL = dict(cpu_percent=20.0, memory_percent=40.0, memory_available_gb=30.0, disk_percent=92.0)
+
+
+@pytest.mark.asyncio
+async def test_what_she_noticed_of_something_else_waits_for_the_work_she_was_asked_for(engine, monkeypatch):
+    """LIVE 21 December 2026 it came three minutes into a game somebody had asked her for."""
+    from core.runtime import work_somebody_asked_for
+
+    monkeypatch.setattr(work_somebody_asked_for, "_UNDER_WAY", set())
+    asked = _her_turn(monkeypatch, "The disk is nearly full.")
+    _host_reads(engine, **_DISK_FULL)
+    work_somebody_asked_for.begun("a game")
+    await engine._check_system_anomalies()
+    assert asked == [] and engine.orch.said == []
+    work_somebody_asked_for.ended("a game")
+    await engine._check_system_anomalies()
+    assert engine.orch.said == ["The disk is nearly full."], "it is raised once the work is done"
+
+
+@pytest.mark.asyncio
+async def test_what_was_begun_before_the_work_is_not_said_in_the_middle_of_it(engine, monkeypatch):
+    from core.runtime import work_somebody_asked_for
+
+    monkeypatch.setattr(work_somebody_asked_for, "_UNDER_WAY", set())
+
+    async def her_turn_on(*_a, **_k):
+        work_somebody_asked_for.begun("a game")
+        return "The disk is nearly full."
+
+    monkeypatch.setattr("core.brain.her_unprompted_turn.her_turn_on", her_turn_on)
+    _host_reads(engine, **_DISK_FULL)
+    await engine._check_system_anomalies()
+    assert engine.orch.said == [] and not engine._condition_last_value, "and it is still to be raised"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words, said", [
+    ("The disk is at 92%; worth clearing some room.", True),
+    ("1. e4. The classic. Stockfish, if you're ready, I'm in.", False),
+])
+@pytest.mark.parametrize("can_tell", [True, False])
+async def test_what_is_said_of_a_reading_is_of_the_reading(engine, monkeypatch, words, said, can_tell):
+    """Given her host's figures beside a conversation about a game, her model wrote of the game."""
+    monkeypatch.setattr("core.together.remarks.said_since", lambda _began: [
+        (time.time(), "user", "Play a game of chess against Stockfish."),
+        (time.time(), "assistant", "I played my pawn from e2 to e4.")])
+
+    def embed_sentences(sentences):
+        def of(text):
+            game = any(word in text for word in ("chess", "e4", "Stockfish"))
+            return [1.0, 0.1] if game else [0.1, 1.0]
+
+        return [of(text) for text in sentences] if can_tell else []
+
+    monkeypatch.setattr("core.language.learned_matcher.embed_sentences", embed_sentences)
+    _her_turn(monkeypatch, words)
+    _host_reads(engine, **_DISK_FULL)
+    await engine._check_system_anomalies()
+    assert engine.orch.said == ([words] if said and can_tell else [])

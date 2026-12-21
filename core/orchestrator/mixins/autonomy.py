@@ -978,20 +978,23 @@ class AutonomyMixin:
         return await self._on_her_own_time()
 
     async def _express_agency_reading(self, agency, raw_action, action, conversation) -> None:
-        """Put the already selected reading into words under its original conversation."""
+        """Put the already selected reading into words under its original conversation. It is of her and not of what she
+        was asked to do, so while that is under way it is not said, and what moved her to it still stands."""
         from core.brain.her_unprompted_turn import her_turn_at_the_desk
         from core.conversation.sitting import bind_desk_conversation, current_desk_conversation
         from core.conversation.unbacked_work_claims import unbacked_work_claims
         from core.runtime.foreground_guard import foreground_activity_reason
+        from core.runtime.work_somebody_asked_for import under_way
 
         decision = None
         try:
             with bind_desk_conversation(conversation):
-                if current_desk_conversation() != conversation or foreground_activity_reason():
+                if current_desk_conversation() != conversation or foreground_activity_reason() or under_way():
                     return
                 reading = {"purpose": action["type"], **action["expression_reading"]}
                 message = await her_turn_at_the_desk("SELECTED EXPRESSION", json.dumps(reading, ensure_ascii=False), least_s=5.0)
-                if not message or current_desk_conversation() != conversation or foreground_activity_reason():
+                if (not message or current_desk_conversation() != conversation or foreground_activity_reason()
+                        or under_way()):
                     return
                 if unbacked_work_claims(message):
                     return

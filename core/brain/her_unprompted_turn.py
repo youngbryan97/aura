@@ -202,20 +202,58 @@ async def her_turn_at_the_desk(heading: str, reading: str, *, least_s: float) ->
                              runtime_evidence=True, to_someone_here=True)
 
 
+async def is_of_the_reading(words: str, heading: str, reading: str) -> bool:
+    """Whether ``words`` are of what she noticed: nearer in meaning to the reading than to the conversation it was put
+    beside. False where that cannot be told: nobody asked, so nobody is owed it, and what was noticed is still there.
+
+    LIVE 21 December 2026, three minutes into a game somebody had asked her for, she was given her host's processor and
+    memory, and what came back was "1. e4 King's pawn forward two squares", of a game going on and nothing she had
+    read. MEASURED that day on 19 invented remarks on four readings beside three conversations: the 9 of the reading
+    were all kept and 8 of the 10 that were not were held back; the other two were of neither ("What can I help you
+    with?")."""
+    import asyncio
+
+    import numpy as np
+
+    from core.language.learned_matcher import embed_sentences
+    from core.memory.vector_memory_engine import EmbeddingWorkDeferredError
+
+    beside = [str(one.get("content") or "") for one in her_conversation_now_with(heading, reading, runtime_evidence=True)]
+    of_it = [f"{heading}\n{reading}", *(line for line in reading.splitlines() if line.strip())]
+    others = [text for text in beside[:-1] if text.strip()]
+    if not others:
+        return True
+    try:
+        vectors = np.asarray(await asyncio.to_thread(embed_sentences, [words, *of_it, *others]), dtype=float)
+    except (EmbeddingWorkDeferredError, ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        logger.info("Whether a remark is of what she noticed could not be told, so it is not said: %s", exc)
+        return False
+    if vectors.ndim != 2 or len(vectors) != 1 + len(of_it) + len(others):
+        logger.info("Whether a remark is of what she noticed could not be told, so it is not said: no encoder")
+        return False
+    vectors /= np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-12)
+    near = vectors[1:] @ vectors[0]
+    return bool(near[:len(of_it)].max() > near[len(of_it):].max())
+
+
 async def speak_reading(heading: str, reading: str, *, origin: str, least_s: float,
                         emit: Callable[..., Awaitable[Any]] | None,
                         urgency: float | None = None, metadata: dict[str, Any] | None = None,
                         still_current: Callable[[], bool] | None = None) -> bool:
-    """Express an already selected observation within its authenticated exchange."""
+    """Express an already selected observation within its authenticated exchange.
+
+    It is of something other than what she was asked to do, so while that is under way it waits: the one who noticed it
+    is told nothing was said, and raises it again. What is said is of what was noticed (``is_of_the_reading``)."""
     from core.conversation.said_unasked import primary_remark_delivered
     from core.conversation.sitting import bind_desk_conversation, current_desk_conversation
     from core.runtime.foreground_guard import foreground_activity_reason
+    from core.runtime.work_somebody_asked_for import under_way as work_is_under_way
 
     conversation = current_desk_conversation()
 
     def admitted() -> bool:
         return (conversation is not None and current_desk_conversation() == conversation
-                and not foreground_activity_reason() and (still_current is None or still_current()))
+                and not foreground_activity_reason() and not work_is_under_way() and (still_current is None or still_current()))
 
     if not admitted() or not callable(emit):
         return False
@@ -223,6 +261,11 @@ async def speak_reading(heading: str, reading: str, *, origin: str, least_s: flo
         words = await her_turn_on(heading, reading, origin=origin, least_s=least_s,
                                   runtime_evidence=True, to_someone_here=True)
         if not words or not admitted():
+            return False
+        if not await is_of_the_reading(words, heading, reading):
+            logger.info("%s: what came back was not of what she noticed; nothing is said", origin)
+            return False
+        if not admitted():
             return False
         decision = await emit(words, origin=origin, modality="chat", urgency=urgency,
                               metadata={**(metadata or {}), "keep_in_transcript": True, "visible_presence": True})

@@ -172,6 +172,30 @@ async def test_selected_expression_is_worded_once_and_stays_with_the_chosen_exch
 
 
 @pytest.mark.asyncio
+async def test_an_expression_of_her_own_waits_for_the_work_she_was_asked_for(approve_agency, monkeypatch):
+    """A long game is quiet, and she is at what they asked of her: that is no reason to say it has been quiet."""
+    import time
+
+    from core.conversation import sitting
+    from core.runtime import work_somebody_asked_for
+
+    proposal = {"type": "emotional_expression", "source": "social_hunger", "expression_reading": {"quiet_for_s": 5400}}
+    harness = _AgencyHarness(proposal)
+    harness.emit_spontaneous_message = _AsyncRecorder({"action": "released"})
+    harness._agency_core.settle_expression = _AsyncRecorder()
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION",
+                        sitting.DeskConversation("127.0.0.1:desk:one", "owner", "first", time.time()))
+    monkeypatch.setattr("core.runtime.foreground_guard.foreground_activity_reason", lambda: "")
+    monkeypatch.setattr(work_somebody_asked_for, "_UNDER_WAY", {"a game"})
+    composed = _AsyncRecorder("It has been quiet.")
+    monkeypatch.setattr("core.brain.her_unprompted_turn.her_turn_at_the_desk", composed)
+    await harness._pulse_agency_core()
+    await harness.scheduled[-1][1]
+    assert not composed.calls and not harness.emit_spontaneous_message.calls
+    assert harness._agency_core.settle_expression.calls == [((proposal, None), {})], "what moved her still stands"
+
+
+@pytest.mark.asyncio
 async def test_structured_embodiment_choice_executes_without_phrase_rerouting(approve_agency):
     harness = _AgencyHarness(
         {

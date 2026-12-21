@@ -253,12 +253,16 @@ class ProactiveAnticipationEngine:
 
     def _can_initiate_locked(self) -> bool:
         """Caller must hold ``self._lock``."""
+        from core.runtime.work_somebody_asked_for import under_way
+
         self._reset_daily_count_if_needed()
         now = time.time()
         idle_seconds = now - self._last_user_activity
 
         if idle_seconds < 30:
             return False  # User is active — don't interrupt
+        if under_way():
+            return False  # What they asked her for comes first, and this is of something else: it is raised after
         if now - self._last_initiation_time < self.MIN_INITIATION_INTERVAL_S:
             return False
         if self._daily_initiation_count >= self.MAX_DAILY_INITIATIONS:
