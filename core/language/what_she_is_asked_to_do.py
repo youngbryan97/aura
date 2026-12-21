@@ -30,7 +30,7 @@ from core.language.typography import quotation_spans
 
 logger = logging.getLogger("Aura.WhatSheIsAsked")
 
-__all__ = ["JointActionQuestion", "act_named_in", "asks_her_of_an_act", "puts_a_question", "sentences_of", "words_asked_in", "words_of_the_act", "asked_clause", "asks_only_to_be_in", "asks_to_end", "asks_to_go_on_with", "grammatical_move", "joint_action_questions", "referential_action_predicate",
+__all__ = ["JointActionQuestion", "act_named_in", "asks_her_of_an_act", "her_act_named_by_a_noun", "puts_a_question", "sentences_of", "words_asked_in", "words_of_the_act", "asked_clause", "asks_only_to_be_in", "asks_to_end", "asks_to_go_on_with", "grammatical_move", "joint_action_questions", "referential_action_predicate",
            "the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her",
            "the_verbs_asked_of_her"]
 
@@ -552,6 +552,24 @@ def asks_her_of_an_act(clause: str) -> bool:
             return False
         subject = _subject(act) or subject
     return _the_addressee(subject)
+
+
+@functools.lru_cache(maxsize=4096)
+def her_act_named_by_a_noun(clause: str) -> tuple[tuple[str, str], ...]:
+    """Where ``clause`` is a question that names an act of hers by a noun the one spoken to possesses ("How did your last
+    game against Stockfish go?", "Is your essay on whales finished?"): that noun and the nouns and names below it, each as
+    (lemma, text), folded, as ``act_named_in`` reads an act's words. The words that pick which one it was ("last",
+    "first") are left out, since the record says which. () where it names none."""
+    words = " ".join(str(clause or "").split())
+    document = _parse(words) if words else None
+    if document is None or not puts_a_question(words):
+        return ()
+    for word in next(iter(document.sents)):
+        if word.pos_ in ("NOUN", "PROPN") and any(c.dep_ == "poss" and _person(c) == "2" for c in word.children):
+            of_their_own = {w.i for c in word.children if c.dep_ in ("relcl", "acl") for w in c.subtree}
+            below = [w for w in word.subtree if w.i != word.i and w.i not in of_their_own and w.pos_ in ("NOUN", "PROPN")]
+            return tuple((w.lemma_.casefold(), w.text.casefold()) for w in (word, *below))
+    return ()
 
 
 @functools.lru_cache(maxsize=4096)

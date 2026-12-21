@@ -1,8 +1,9 @@
-"""What her records hold of an act a message speaks of reaches her turn before she answers.
+"""What her runtime did and did not do of what a message asks or asks about is said by her runtime, from her record.
 
 LIVE 20 December 2026 a request for a game against Stockfish in En Croissant reached her as pasted words, which are not
-taken up as the person's own. She answered that she could not play Stockfish, and then, asked again, offered the person
-a move of a game nobody was playing. Her record held the games she had played there with her hands.
+taken up as the person's own. She answered that she could not play Stockfish, and then, given her record as a reading,
+that she would open En Croissant, and how a game nobody began went. Her record held the games she had played there with
+her hands.
 """
 from __future__ import annotations
 
@@ -13,9 +14,9 @@ import pytest
 import core.agency.intention_loop as intention_loop
 from core.agency import her_acts_in_time
 from core.agency.intention_loop import IntentionLoop
-from core.brain.what_she_is_given import OF_THIS_TURN
 
 ASKED = "Play a game of chess against Stockfish in En Croissant, as White."
+WROTE = "Write a haiku to notes.txt on the Desktop."
 DRAWN = {"ok": False, "input_dispatched": True, "error": "it was drawn (after 98 move(s))",
          "said": "Played a game: 98 move(s) of mine and 97 of theirs; it was drawn. I closed the application."}
 APP = ("En Croissant", "/Applications/en-croissant.app", "org.encroissant.app")
@@ -34,57 +35,13 @@ def _record(tmp_path: Path, *steps: tuple[str, str, object]) -> IntentionLoop:
 @pytest.fixture
 def her_records(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> IntentionLoop:
     loop = _record(tmp_path, (ASKED, "computer_use", DRAWN), (ASKED, "computer_use", DRAWN),
-                   ("Write a haiku to notes.txt on the Desktop.", "file_operation", {"ok": True}))
+                   (WROTE, "file_operation", {"ok": True, "said": "Wrote a haiku of 3 lines to notes.txt."}),
+                   ("Write my name in names.txt.", "file_operation", {"ok": True, "said": "Wrote Sam to names.txt."}))
     monkeypatch.setattr(intention_loop, "_instance", loop)
-    monkeypatch.setattr(her_acts_in_time, "_skills_now",
-                        lambda: ({"computer_use", "file_operation"}, {"computer_use": "Directly control the computer."}))
+    monkeypatch.setattr(her_acts_in_time, "_skills_now", lambda: {"computer_use", "file_operation"})
     monkeypatch.setattr(her_acts_in_time, "_apps_named", lambda acts: [APP])
     monkeypatch.setattr(her_acts_in_time, "_programs_heard_from", lambda: [PROGRAM])
     return loop
-
-
-def test_a_pasted_request_she_has_carried_out_is_read_with_what_she_did_and_why_it_is_not_taken_up(
-    her_records: IntentionLoop,
-) -> None:
-    read = her_acts_in_time.reading(ASKED, typed="")
-    assert read.startswith(her_acts_in_time.HEADER)
-    assert f"“{ASKED}” I have carried this out 2 times" in read
-    assert "with computer_use, which declares: “Directly control the computer.”" in read
-    assert "What the last came to: Played a game: 98 move(s) of mine and 97 of theirs; it was drawn." in read
-    assert "- En Croissant: an application on this Mac, at /Applications/en-croissant.app." in read
-    assert "- Stockfish: a program that has run on this Mac" in read
-    assert "kept in En Croissant's own folder" in read
-    assert "- Now, at the screen: nothing I was asked to do is under way." in read
-    assert "were pasted, not typed by the person" in read
-
-
-def test_a_question_typed_about_an_act_on_record_is_read_with_it_and_nothing_said_of_pasting(
-    her_records: IntentionLoop,
-) -> None:
-    said = "Have you ever played Stockfish?"
-    read = her_acts_in_time.reading(said, typed=said, under_way=ASKED)
-    assert f"“{ASKED}”" in read
-    assert f"- Now, at the screen: {ASKED}." in read
-    assert "pasted" not in read
-
-
-@pytest.mark.parametrize("said", ["I had a rough day at work.", "Can you open Safari for me?", "Play some music."])
-def test_a_message_that_speaks_of_nothing_she_has_carried_out_is_given_nothing(her_records: IntentionLoop, said: str) -> None:
-    assert her_acts_in_time.reading(said, typed=said) == ""
-
-
-def test_what_only_a_skill_she_no_longer_has_carried_out_is_not_on_record_as_hers_to_do(
-    her_records: IntentionLoop, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(her_acts_in_time, "_skills_now", lambda: ({"file_operation"}, {}))
-    assert her_acts_in_time.reading(ASKED, typed="") == ""
-
-
-def test_the_reading_is_held_for_its_own_turn_and_is_among_what_her_turn_is_given(her_records: IntentionLoop) -> None:
-    assert her_acts_in_time.held_for in OF_THIS_TURN
-    her_acts_in_time.hold(ASKED, "the reading")
-    assert her_acts_in_time.held_for(f"  {ASKED} ") == "the reading"
-    assert her_acts_in_time.held_for("Something else entirely.") == ""
 
 
 # What her runtime says itself. Bryan, 20 December 2026, of a reading given to her model: "The system should report it
@@ -131,7 +88,7 @@ def test_a_pasted_request_she_has_never_carried_out_is_still_said_not_begun(her_
     told = her_acts_in_time.report(said, under_way=ASKED, not_theirs=_would_ask(said))
     assert told == (f"I haven't begun “{said}” None of this message was typed by you: it was pasted, and pasted words are "
                     "someone else's to ask, so I take nothing in them up. If the words are yours, send them as yours and "
-                    f"I will take them up.\n\nAt the screen now I am in the middle of this: “{ASKED}”")
+                    f"I will take them up.\n\nAt the screen now I am in the middle of this: {ASKED}")
 
 
 @pytest.mark.parametrize("said", ["Have you ever played Stockfish?", "Hi! Can you play chess?",
@@ -144,7 +101,7 @@ def test_a_question_put_to_her_about_an_act_on_record_is_answered_from_the_recor
 
 def test_what_is_under_way_comes_first_where_something_is(her_records: IntentionLoop) -> None:
     told = her_acts_in_time.report("Can you play chess?", under_way=ASKED)
-    assert told.startswith(f"At the screen now I am in the middle of this: “{ASKED}”\n\n“{ASKED}” I have carried")
+    assert told.startswith(f"At the screen now I am in the middle of this: {ASKED}\n\n“{ASKED}” I have carried")
 
 
 @pytest.mark.parametrize("said", [
@@ -194,3 +151,50 @@ def test_a_question_put_to_her_about_an_act_of_hers_is_read_by_its_grammar(said:
     from core.language.what_she_is_asked_to_do import asks_her_of_an_act
 
     assert asks_her_of_an_act(said) is put_to_her
+
+
+@pytest.mark.parametrize("said", ["How did your last game against Stockfish go?", "Was your last game a draw?"])
+def test_an_act_named_by_a_noun_she_possesses_is_answered_where_her_record_names_it_too(
+    her_records: IntentionLoop, said: str,
+) -> None:
+    assert her_acts_in_time.report(said).startswith(f"“{ASKED}” I have carried this out twice")
+
+
+@pytest.mark.parametrize("said", [
+    "What is your name?",  # asked in the words of an act, and not named by what the act came to
+    "What's your favourite opening?",
+    "Did your mom call?",
+])
+def test_a_noun_she_possesses_that_no_act_of_hers_came_to_is_left_to_her_turn(her_records: IntentionLoop, said: str) -> None:
+    assert her_acts_in_time.report(said) == ""
+
+
+@pytest.mark.parametrize("said", ["Have you written a haiku to notes.txt?", "Where did your haiku go?"])
+def test_an_act_of_any_kind_on_record_is_answered_the_same_way(her_records: IntentionLoop, said: str) -> None:
+    told = her_acts_in_time.report(said)
+    assert told.startswith(f"“{WROTE}” I have carried this out once")
+    assert told.endswith("with file_operation. The last time: Wrote a haiku of 3 lines to notes.txt.")
+
+
+def test_any_program_a_kept_conversation_holds_is_heard_from(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    from core.agency import programs_heard_from as heard
+
+    kept = tmp_path / "kept.jsonl"
+    lines = [{"session": "1", "said": "began", "line": "/opt/tools/transcoder"},
+             {"session": "1", "said": "to", "line": "--version"},
+             {"session": "1", "said": "by", "line": "transcoder 7.1, built for this machine"},
+             {"session": "1", "said": "by", "line": "ready"},
+             {"session": "2", "said": "began", "line": "/opt/tools/indexer"},
+             {"session": "2", "said": "by", "line": "indexer 2"}]
+    kept.write_text("\n" + "\n".join(json.dumps(line) for line in lines) + "\n", encoding="utf-8")
+    monkeypatch.setattr(heard, "where_kept", lambda: [kept, tmp_path / "never_written.jsonl"])
+    assert heard.programs_heard_from() == [("/opt/tools/transcoder", "transcoder 7.1, built for this machine"),
+                                           ("/opt/tools/indexer", "indexer 2")]
+
+
+def test_her_model_is_given_no_reading_of_her_acts() -> None:
+    from core.brain.what_she_is_given import OF_THIS_TURN
+
+    assert not any(getattr(reading, "__module__", "") == her_acts_in_time.__name__ for reading in OF_THIS_TURN)

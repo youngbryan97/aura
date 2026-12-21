@@ -526,7 +526,8 @@ from core.agency import her_acts_in_time as _her_acts_in_time  # noqa: E402
 
 
 def _what_is_under_way_at_the_screen() -> str:
-    """What she was asked for and is doing at the screen now, for the reading of her acts; "" where nothing is."""
+    """What she was asked for and is doing at the screen now, for her runtime's account of her acts; "" where nothing
+    is."""
     from interface.routes.chat_work_beside import screen_is_occupied, under_way
 
     work = under_way()
@@ -7978,10 +7979,6 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
     # A complete expression already establishes the whole requested effect.
     # Everything else still needs its ordinary reading beside the conversation.
     _turns_session = _chat_preflight.the_turns_session(body, request, conversation_only_surface=conversation_only_surface)
-    # What her records hold of the acts this message speaks of, read beside the reading of what it asks, typed or pasted.
-    _her_acts = None if is_benchmark else asyncio.ensure_future(_her_acts_in_time.read(
-        _semantic_user_message, typed=_typed_by_them if body.pasted is not None else None,
-        under_way=_what_is_under_way_at_the_screen()))
     _asked_this_turn = await read_what_this_turn_asks(
         _semantic_user_message, session_id=_turns_session, attachments=list(body.attachments or []),
         skip=is_benchmark, closed_request=calculation is not None or floor_input is not None, typed=_typed_by_them,
@@ -7989,8 +7986,6 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
     body.attachments = await files_meant(
         _asked_this_turn, _turns_session, list(body.attachments or []), typed=_typed_by_them,
     )
-    if _her_acts is not None:
-        _her_acts_in_time.hold(_semantic_user_message, await _her_acts)
     record_latency("preparation", time.monotonic() - read_started)
     _grounded_recall_context, _preflight = await _api_chat_turn__grounded_recall_context(
         _chat_session_id, _defensive_context, _original_user_message, _profile_user_id, _semantic_user_message,
