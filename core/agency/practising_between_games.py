@@ -812,6 +812,7 @@ def _work_out_an_ending(name: str, written: tuple[int, int]) -> int:
     from collections import Counter
 
     from core.agency.playing_pieces_by_kind import _position_from_place
+    from core.agency.retained_ending_proofs import retained_endings
     from core.agency.searching_by_kind import _compiled
     from core.agency.what_a_small_ending_comes_to import (
         ENDING_PRACTICE_MAX_PIECES,
@@ -833,6 +834,12 @@ def _work_out_an_ending(name: str, written: tuple[int, int]) -> int:
     rules = kept["rules"]
     family = rules.family(unseen_go_every_way=True)
     endings = kept.setdefault("endings", {})
+    if not kept.get("indexed_endings_opened") and not _called_away():
+        # Reviewed tables may have been published independently of this board's practice.
+        for material, retained in retained_endings(family).items():
+            if _stands(endings.get(material), family) is None:
+                endings[material] = retained
+        kept["indexed_endings_opened"] = True
 
     def keep_completed_endings() -> None:
         if (kept.get("endings_pending_save") and not _PLAYING
@@ -943,7 +950,7 @@ def _held(name: str, written: tuple[int, int]) -> dict[str, Any] | None:
                     current[material] = ending
                     kept["endings_pending_save"] = True
         _HELD.clear()
-        _HELD.update(name=name, kept=kept, rehearsal=kept["rehearsal"])
+        _HELD.update(name=name, written=written, kept=kept, rehearsal=kept["rehearsal"])
     return _HELD["kept"]
 
 

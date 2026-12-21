@@ -972,6 +972,8 @@ def test_a_foreground_game_can_stop_a_practice_proof_without_marking_it_complete
 
 
 def test_a_game_record_refresh_keeps_compatible_unpublished_capture_proofs(monkeypatch):
+    import pytest
+
     import core.agency.practising_between_games as practice
     import core.skills.screen_pursuit_board_of_pieces as pursuit
 
@@ -988,6 +990,45 @@ def test_a_game_record_refresh_keeps_compatible_unpublished_capture_proofs(monke
     assert practice._held("board", (2, 2)) is refreshed
     assert refreshed["endings"][material] is ending
     assert refreshed["endings_pending_save"] is True
+    monkeypatch.setattr(pursuit, "_kept_under", lambda _name: pytest.fail("reopened the same board revision"))
+    assert practice._held("board", (2, 2)) is refreshed
+
+
+def test_practice_builds_the_curriculum_from_reopened_indexed_proofs(monkeypatch):
+    import numpy as np
+
+    import core.agency.practising_between_games as practice
+    import core.agency.retained_ending_proofs as retained
+    import core.agency.what_a_small_ending_comes_to as endings
+
+    start = {(0, 0): (FIRST, "K"), (0, 1): (FIRST, "Q"), (0, 2): (FIRST, "Q"),
+             (3, 3): (SECOND, "K"), (3, 2): (SECOND, "Q")}
+    rules = _learned(4, 4, start)
+    material = tuple(sorted(start.values()))
+    family = rules.family(unseen_go_every_way=True)
+    proof = Ending(material, 4, 4, rules_of_the_ending(family, material), np.empty(0, dtype=np.int16), complete=True)
+    calls = []
+    tiers = []
+    kept = {"rules": rules}
+
+    def reopen(family):
+        calls.append(family)
+        return {material: proof}
+
+    def curriculum(_rules, *, through, **_kwargs):
+        tiers.append(through)
+        return []
+
+    monkeypatch.setattr(practice, "_held", lambda *_args: kept)
+    monkeypatch.setattr(practice, "_called_away", lambda: False)
+    monkeypatch.setattr(retained, "retained_endings", reopen)
+    monkeypatch.setattr(endings, "endings_worth_working_out", curriculum)
+    for _ in range(2):
+        assert practice._work_out_an_ending("Practice", (0, 0)) == 0
+    assert len(calls) == 1
+    assert kept["endings"][material] is proof
+    assert tiers == [7, 7]
+    assert "endings_pending_save" not in kept
 
 
 def test_exact_result_under_speculative_movements_is_not_a_checked_play_policy():
