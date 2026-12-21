@@ -211,6 +211,10 @@ On signed revision `36e7ecdfa`, a missing file in a compound request
 left its dependent read open. Two independent reads finished. All four
 reads finished on the control request with the source present. Both
 replies replayed from durable delivery with zero model generations.
+The source group executor now keeps a complete instrument read available
+to dependent steps when only the chat preview is shortened. A read that
+reached its own output limit still blocks its dependent steps.
+[Operation group controls](../tests/test_chat_binding_clarification.py)
 
 The same signed runtime reported a healthy MindTick loop while its
 operational evidence endpoint returned zero closed background

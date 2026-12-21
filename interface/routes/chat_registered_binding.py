@@ -459,7 +459,7 @@ async def _execute_operation_group(
     for ordinal, ((clause, operation), reading) in enumerate(zip(members, readings, strict=True)):
         if loop.time() >= deadline:
             break
-        if any(not outputs[index].complete for index in reading.prerequisites):
+        if any(not outputs[index].prerequisite_complete for index in reading.prerequisites):
             output = OperationOutput("A required earlier operation did not finish, so this operation was held.",
                                      status="operation_prerequisite_unmet")
         elif discoverable_skills().get(reading.name) is not reading.registration:
@@ -467,7 +467,7 @@ async def _execute_operation_group(
                                      status="operation_registration_changed")
         else:
             # Reserve time for work that could still proceed if this read times out.
-            unavailable = {ordinal, *(index for index, result in enumerate(outputs) if not result.complete)}
+            unavailable = {ordinal, *(index for index, result in enumerate(outputs) if not result.prerequisite_complete)}
             independent = sum(not parents & unavailable for parents in ancestors[ordinal + 1:])
             now = loop.time()
             step_deadline = now + (deadline - now) / (1 + independent)
@@ -492,11 +492,13 @@ async def _execute_operation_group(
             text = literal_tool_output(content)
             if truncated:
                 text += "\n\nThe displayed preview is truncated."
-            output = replace(output, text=text, complete=output.complete and not truncated, terminal_view=None)
+            output = replace(output, text=text, complete=output.complete and not truncated, terminal_view=None,
+                             execution_complete=output.prerequisite_complete)
         outputs.append(output)
         turn.record_receipt("operation_group_member", {
             "ordinal": len(outputs), "capability": reading.name, "operation": reading.operation,
             "status": output.status, "complete": output.complete,
+            "prerequisite_complete": output.prerequisite_complete,
             **({"computation_evidence": output.computation_evidence} if output.computation_evidence else {}),
         }, once=True)
         if output.status in {"approval_required", "delivery_ambiguous"}:

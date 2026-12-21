@@ -43,6 +43,11 @@ class OperationOutput:
     http_text: ObservedHttpText | None = None
     computation_deferred: bool = False
     computation_evidence: tuple[str, ...] = ()
+    execution_complete: bool | None = None
+
+    @property
+    def prerequisite_complete(self) -> bool:
+        return self.complete if self.execution_complete is None else self.execution_complete
 
 
 def record_observed_response(said: str, text: str, *, status: str, complete: bool) -> None:

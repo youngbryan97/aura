@@ -173,6 +173,7 @@ async def execute_bound_operation(
         if operation == "search":
             return _inbox_search_output(arguments, result, body_limit=body_limit)
     complete = result.get("effect_verified") is True
+    execution_complete = None
     terminal_view = None
     if reading.observation is not None and name != HttpRequestSkill.name:
         return _observed_property_output(said, reading, result, verified=complete, body_limit=body_limit)
@@ -193,6 +194,7 @@ async def execute_bound_operation(
             complete = http.succeeded
             if operation == "head" and (http.headers is None or http.headers_limited):
                 complete = False
+            execution_complete = complete
             if operation == "get" and len(http.body) > body_limit:
                 complete = False
         text = http.render(
@@ -229,7 +231,7 @@ async def execute_bound_operation(
         text = str(result.get("message") or "The requested action completed and its effect was verified.")
     else:
         text = "The capability returned successfully. Its effect is unverified."
-    return OperationOutput(text, complete, terminal_view=terminal_view)
+    return OperationOutput(text, complete, terminal_view=terminal_view, execution_complete=execution_complete)
 
 
 async def run_bound_operation(said: str, *, readings: list[_OperationReading] | None = None) -> JSONResponse | None:

@@ -4352,6 +4352,47 @@ def test_a_prerequisite_cannot_be_replaced_by_a_direct_dispatch(said):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("source_truncated", [False, True])
+async def test_a_display_limit_cannot_hold_an_operation_after_a_complete_read(monkeypatch, tmp_path, source_truncated):
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.skills.file_operation import FileOperationSkill
+    from interface.routes import chat_capability_inventory, chat_preflight, chat_registered_binding
+    from tests.fixtures.binder_transfer_capabilities import DeviceEnergy
+
+    notes = tmp_path / "notes.txt"
+    _registry(monkeypatch, _registration(FileOperationSkill, "state_mutation"), _registration(DeviceEnergy, "pure_compute"))
+    attempted = []
+
+    async def invoke(name, arguments, *, objective, extra_context):
+        attempted.append(name)
+        if name == FileOperationSkill.name:
+            assert arguments["path"] == str(notes)
+            return {"ok": True, "path": str(notes), "verification": "observed",
+                    "truncated": source_truncated, "content": "A measured line.\n" * 500}
+        return await DeviceEnergy().execute(DeviceEnergy.input_model.model_validate(arguments), extra_context)
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", invoke)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", AsyncMock())
+    turn = TurnOutcome()
+    with _owned_turn(turn.turn_id), bind_turn(turn):
+        answer = await chat_registered_binding.run_registered_binding(f"Read `{notes}`. Then survey 'kiln'.")
+
+    payload = json.loads(answer.body)
+    assert payload["status"] == "bound_operation_group_observed"
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
+    first, second = [entry["payload"] for entry in turn.receipts() if entry["kind"] == "operation_group_member"]
+    assert first["complete"] is False
+    assert first["prerequisite_complete"] is (not source_truncated)
+    if source_truncated:
+        assert attempted == [FileOperationSkill.name]
+        assert second["status"] == "operation_prerequisite_unmet"
+    else:
+        assert attempted == [FileOperationSkill.name, DeviceEnergy.name]
+        assert second["prerequisite_complete"] is True
+        assert '"watts": 1200' in payload["response"]
+
+
+@pytest.mark.asyncio
 async def test_a_timed_out_read_leaves_time_for_unrelated_work(monkeypatch):
     import asyncio
 

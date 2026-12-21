@@ -162,6 +162,7 @@ async def execute_bound_file_operation(
 
     text = result.get("summary")
     truncated = read_only and result.get("truncated") is True
+    complete_observation = read_only and result.get("verification") == "observed" and result.get("truncated") is False
     if read_only and result.get("path") != args["path"]:
         return OperationOutput("The file capability did not confirm the requested path.", status="file_output_unverified")
     disposition = FileDisposition.OBSERVED if read_only else FileDisposition.EFFECT_VERIFIED
@@ -221,6 +222,8 @@ async def execute_bound_file_operation(
             "operation": operation,
             "clause_digest": sha256(said.encode()).hexdigest(),
             "disposition": disposition.value,
+            **({"complete_observation": True} if complete_observation else {}),
         }, once=True)
         offer_activity(FILE_OBSERVATION_SOURCE, disposition.workspace_payload(), "Observed the requested file operation")
-    return OperationOutput(text, not truncated, status=status, file_text=file_text)
+    return OperationOutput(text, not truncated, status=status, file_text=file_text,
+                           execution_complete=True if complete_observation else None)
