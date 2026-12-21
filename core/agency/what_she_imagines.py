@@ -44,6 +44,7 @@ from uuid import uuid4
 from core.agency import trying_on_her_board as on_her_board
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
+from core.runtime.the_laboratory import seeded
 
 Link = tuple[str, str]
 Name = tuple[str, str]
@@ -801,7 +802,7 @@ def imagined_once(spark: Name | None = None) -> Any:
         except (OSError, ValueError, TypeError, KeyError, RuntimeError) as why:
             record_degradation("what_she_imagines", why, action="she started from what she holds, not from what she is doing")
             doing = {}
-        ideas = imagine(holding.held, imagined, random.Random(), spark=spark, room=_room(), doing=doing)
+        ideas = imagine(holding.held, imagined, seeded("imagining"), spark=spark, room=_room(), doing=doing)
         if not keep(imagined):
             # Nothing outside stopped it, so it came to nothing and is learned from as that. Kept as put down it taught her
             # nothing, and LIVE 17 and 18 December 2026 she chose it 56 times.
@@ -1018,7 +1019,7 @@ def tried_once(idea_id: str, budget_s: float) -> Any:
         if not keep(imagined):
             return CameOf(got=0.0, what="the prediction could not be retained", seconds=time.monotonic() - began)
     try:
-        came = try_it.run(kept, times, budget_s, random.Random())
+        came = try_it.run(kept, times, budget_s, seeded("trying an idea"))
     except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, RuntimeError) as why:
         # Only what kind of failure it was is kept: what it says may hold what was being counted.
         record_degradation("what_she_imagines", why, action="the idea was tried and nothing came of it")
