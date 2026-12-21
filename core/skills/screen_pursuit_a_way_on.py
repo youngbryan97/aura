@@ -788,11 +788,27 @@ def _has_led_on_each_time(target_app: str, act: str, texts: list[str]) -> int | 
     return texts.index(led[0]) if len(led) == 1 else None
 
 
+async def _known_way_on(target_app: str, act: str, controls: list[list[dict[str, Any]]], texts: list[str],
+                        keep: dict[str, Any], taken: list[str]) -> tuple[int, Any] | None:
+    """The control that has led on to ``act`` each time (``_has_led_on_each_time``), with her whole mind's word on it;
+    None where there is none, where it has answered in this pursuit already, or where her mind says another. Nothing is
+    read by its meaning for it: LIVE 21 December 2026 she knew the way on by her record, and still waited 9 s to have
+    every label here read, while what she had asked her sources held the reader."""
+    known = await asyncio.to_thread(_has_led_on_each_time, target_app, act, texts)
+    if known is None or _answered(keep, taken, " / ".join(r["text"] for r in controls[known])):
+        return None
+    logger.info("%r in %r has led on to %r each time it was pressed for it", texts[known][:60], target_app, act[:60])
+    heard = await _which_leads_on(target_app, act, texts, "", by_her_record=True)
+    return (known, heard) if heard.chosen == texts[known] else None
+
+
 async def _which_leads_on(target_app: str, act: str, texts: list[str], meant: str,
-                          meaning: Mapping[str, Any] | None = None, *, step: str = "", step_names: str = "") -> Any:
+                          meaning: Mapping[str, Any] | None = None, *, step: str = "", step_names: str = "",
+                          by_her_record: bool = False) -> Any:
     """Which control leads on to ``act``, as her whole mind reads it: what the words mean, her memory of where each
     control led when it was pressed for this in this application before, or for something like it, and the control the
-    step she read of how it is done names (``step_names``)."""
+    step she read of how it is done names (``step_names``). ``by_her_record`` where what each came to for this very act
+    is enough, and requests like it are not looked for."""
     from core.cognition.a_decision_asked_of_her_mind import Asked, ask_her_mind
 
     situation = {"application": target_app, "meant": meant, "meaning": meaning or {}}
@@ -801,7 +817,7 @@ async def _which_leads_on(target_app: str, act: str, texts: list[str], meant: st
     # Given up after as many presses as one pursuit gives a way on, across pursuits as within one.
     return await ask_her_mind(Asked(kind=WAY_ON, options=tuple(dict.fromkeys(texts)), key=f"{target_app}|{act}",
                                     situation=situation, given_up_after=PRESSES_OF_A_WAY_ON,
-                                    within_s=DECIDE_WITHIN_S))
+                                    same_situation_only=by_her_record, within_s=DECIDE_WITHIN_S))
 
 
 def ways_on_came_to(keep: dict[str, Any], *, led_on: bool | None) -> None:
@@ -934,6 +950,11 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
         # A step she looked up in place of one she was told is how that one is done: it adds the control it names, and
         # what she does now is still what she was told.
         acts = [how.what_it_is_part_of(keep, doing, step[0]), *acts]
+    known = await _known_way_on(target_app, acts[0], controls, texts, keep, taken)
+    if known is not None:
+        return await _press_a_way_on(target_app, keep, reading, read_screen, from_a_window, regions, controls[known[0]],
+                                     texts[known[0]], acts[0], known[1],
+                                     (doing, step[0]) if step is not None and step[2] == known[0] else None)
     transitions = transitions or {}
     spent = {text for done in [*taken, *keep.get("ways_on_answered", []), *_refused_as_often(keep)]
              for text in str(done).split(" / ")}
@@ -958,16 +979,10 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
             region = next(r for r in regions if r["text"] == label)
             logger.info("a way on in %r by its observed outcome: %r for %r", target_app, label, acts[act][:60])
             return await _pressed(region, regions, target_app, reading, keep, read_screen, from_a_window)
-    known = await asyncio.to_thread(_has_led_on_each_time, target_app, acts[act], texts)
-    if known is not None and not _answered(keep, taken, " / ".join(r["text"] for r in controls[known])):
-        logger.info("%r in %r has led on to %r each time it was pressed for it", texts[known][:60], target_app,
-                    acts[act][:60])
-    else:
-        known = None
     # What each control says it does, read against what was asked; how near its words are where that cannot be read.
-    said = await asyncio.to_thread(what_each_says_it_does, acts[act], controls) if known is None else None
+    said = await asyncio.to_thread(what_each_says_it_does, acts[act], controls)
     scores = said if said is not None else near
-    chosen = known if known is not None else _the_one_that_says_it(scores, said is not None)
+    chosen = _the_one_that_says_it(scores, said is not None)
     # The controls the choice is made among, and so those the words speak for when her whole mind is asked.
     among_these = list(range(len(texts)))
     # What is drawn to be pressed first. A person looking for the way on looks at the buttons and the cards, and reads
@@ -977,7 +992,7 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
     # against Stockfish" (0.77) than the "New Game" button (0.60); pressing it laid "Player not found" over the board.
     native = [i for i, control in enumerate(controls) if any(region.get("native_button") for region in control)]
     boxed = native or [i for i, control in enumerate(controls) if _a_box_of_its_own(control, controls)]
-    if known is None and (native or len(boxed) >= 2):
+    if native or len(boxed) >= 2:
         among = _the_one_that_says_it([scores[i] for i in boxed], said is not None)
         if among is not None and scores[boxed[among]] > float(np.median(scores)):
             if boxed[among] != chosen and chosen is not None:
@@ -1091,17 +1106,31 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
         logger.info("no way on stands out in %r for %r, and nothing she has pressed here has led toward it",
                     target_app, acts[act][:60])
         return False
-    control = controls[chosen]
+    logger.info("a way on in %r by what it means: %r for %r (%.2f, next %.2f)", target_app, texts[chosen][:80],
+                acts[act][:60], scores[chosen], sorted(scores)[-2])
+    return await _press_a_way_on(target_app, keep, reading, read_screen, from_a_window, regions, controls[chosen],
+                                 texts[chosen], acts[act], heard,
+                                 (doing, step[0]) if step is not None and named == chosen else None)
+
+
+async def _press_a_way_on(target_app: str, keep: dict[str, Any], reading: dict[str, Any], read_screen: Any,
+                          from_a_window: bool, regions: list[dict[str, Any]], control: list[dict[str, Any]], text: str,
+                          act: str, heard: Any, does_a_step: tuple[str, int] | None) -> bool:
+    """The control chosen as the way on, pressed, and what came of it kept; whether the screen changed for it. ``heard``
+    is the decision that chose it, and ``does_a_step`` the step she read that names it."""
+    from core.language.learned_matcher import embed_sentences
+
+    from . import screen_pursuit_finding_out_how as how
+    from .screen_pursuit import _tell
+
+    taken: list[str] = keep.setdefault("ways_on_taken", [])
     control_label = " / ".join(r["text"] for r in control)
     retry = control_label in taken
     taken.append(control_label)
-    logger.info("a way on in %r by what it means: %r for %r (%.2f, next %.2f)", target_app, texts[chosen][:80],
-                acts[act][:60], scores[chosen], sorted(scores)[-2])
-    from .screen_pursuit import _tell
-
     # Within it, the words nearest the act first: on a card its button or its heading, in a column of settings the
-    # one that starts what was asked rather than one that changes how.
-    own = await asyncio.to_thread(embed_sentences, [acts[act], *(r["text"] for r in control)])
+    # one that starts what was asked rather than one that changes how. A card with one button is pressed there.
+    own = [] if sum(bool(region.get("native_button")) for region in control) == 1 else (
+        await asyncio.to_thread(embed_sentences, [act, *(r["text"] for r in control)]))
     order = list(control)
     if len(own) == len(control) + 1:
         near = np.asarray(own, dtype=np.float64)
@@ -1123,13 +1152,13 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
             keep.setdefault("ways_on_answered", []).append(control_label)
             keep["last_control_transition"] = region["text"]
             if heard is not None:
-                keep.setdefault("ways_on_heard", []).append((heard, texts[chosen]))
-            if step is not None and named == chosen:
-                how.the_step_took(keep, doing, step[0], True)
+                keep.setdefault("ways_on_heard", []).append((heard, text))
+            if does_a_step is not None:
+                how.the_step_took(keep, *does_a_step, True)
             _tell(f"I pressed \"{region['text']}\": it's the nearest thing here to what you asked.")
             return True
     if not made:
         _never_made(keep, control_label)
     elif heard is not None:
-        keep.setdefault("ways_on_without_an_answer", []).append((heard, texts[chosen]))
+        keep.setdefault("ways_on_without_an_answer", []).append((heard, text))
     return False

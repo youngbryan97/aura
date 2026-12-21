@@ -191,6 +191,20 @@ def test_what_led_on_every_time_is_pressed_without_reading_every_control_again(s
     assert not [premise for premise, _runs in reader.read if premise.startswith("Could you play")]
 
 
+def test_what_led_on_every_time_waits_for_no_reading_by_meaning(screen, monkeypatch, tmp_path) -> None:
+    """LIVE 21 December 2026 her record knew the way on, and she waited 9 s for the labels to be read by meaning, by a
+    reader her question to her sources held. The card has one button here, as its application says."""
+    act = _it_came_to(monkeypatch, tmp_path, Play=[7, 7], Analysis=[0, 1])
+    read: list[list[str]] = []
+    monkeypatch.setattr("core.language.learned_matcher.embed_sentences", lambda texts: read.append(list(texts)) or [])
+    regions = [{**region, "x": region["center_x"], "y": region["center_y"], "native_button": region["text"] == "Play"}
+               for region in _start_page()]
+    monkeypatch.setattr(way_on, "_regions", lambda reading: [
+        dict(r) for r in regions] if len(reading.get("layout") or []) > 1 else [])
+    assert asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, {}, nothing_answered=True))
+    assert screen == ["Play"] and read == [], (act, read)
+
+
 @pytest.mark.parametrize("came", [
     {"Play": [6, 7]},                        # it has failed once: weighed again
     {"Play": [1, 1]},                        # once is no more than it might have been
