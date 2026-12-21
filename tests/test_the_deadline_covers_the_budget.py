@@ -121,7 +121,7 @@ def test_a_turn_that_must_fetch_is_given_two_generations() -> None:
     body = family_text_at(_GATE)
     start = body.index("A turn that has to go and fetch something")
     window = body[start : start + 1200]
-    assert "points_at_something_real(initial_visible_user_prompt)" in window
+    assert "points_at_something_real(unserved)" in window
     assert "_generations = 2" in window
     assert "(_decode_s + _read_s) * _generations" in body
 
