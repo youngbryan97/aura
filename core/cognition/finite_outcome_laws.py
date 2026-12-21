@@ -441,6 +441,7 @@ def transfer_finite_outcome_law(spec: FiniteOutcomeTransfer) -> dict[str, Any]:
 
     checks_descent = question in ("force", "inevitable") or counter_to_avoidance
     policy = certificate["attractor_choices"] if checks_descent else certificate["defense"]
+    rank = certificate["attractor_order"]
     concrete_policy = {}
     start = spec.concrete.start
     reached, pending = {start}, [start]
@@ -464,9 +465,20 @@ def transfer_finite_outcome_law(spec: FiniteOutcomeTransfer) -> dict[str, Any]:
         for action, target in sorted(row.transitions.items()):
             children.setdefault(state_map[target], []).append(action)
         if representative in policy:
-            if row.owner != reduced.owner or reduced.transitions[policy[representative]] not in children:
+            preferred = reduced.transitions[policy[representative]]
+            choices = children.get(preferred)
+            if choices is None:
+                # The certificate proves a rank or a safe region, so a
+                # missing preferred action can use another checked edge.
+                allowed_targets = set(reduced.transitions.values()) & passing
+                choices = [
+                    actions[0] for target, actions in children.items()
+                    if target in allowed_targets
+                    and (not checks_descent or rank[target] < rank[representative])
+                ]
+            if row.owner != reduced.owner or not choices:
                 return {**body, "status": "unresolved", "witness": {"state": name, "reason": "a checked choice cannot be lifted"}}
-            concrete_policy[name] = children[reduced.transitions[policy[representative]]][0]
+            concrete_policy[name] = choices[0]
         elif not checks_descent and row.owner == spec.abstraction.side:
             if row.transitions:
                 safe = [action for action, target in sorted(row.transitions.items()) if state_map[target] in passing]

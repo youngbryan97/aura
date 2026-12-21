@@ -265,3 +265,43 @@ def test_refuted_avoidance_transfers_the_opposing_side_policy():
     world = scenario.concrete.model_copy(update={"states": {**scenario.concrete.states, "junction": changed}})
     withheld = transfer_finite_outcome_law(scenario.model_copy(update={"concrete": world}))
     assert withheld["status"] == "unresolved" and withheld["witness"]["state"] == "junction"
+
+
+@pytest.mark.parametrize("question", ["force", "avoid"])
+def test_outcome_lifts_an_available_choice_checked_by_the_same_certificate(question):
+    defending = question == "avoid"
+    source = {
+        "start": "decision",
+        "states": {
+            "decision": {"observation": "entry", "transitions": {
+                "a preferred": "first", "b alternate": "second", "c bad": "stall",
+            }},
+            "first": {"observation": "first", "terminal": 0},
+            "second": {"observation": "second", "terminal": 0},
+            "stall": {"observation": "stall", "transitions": {"stay": "stall"}},
+        },
+    }
+    destinations = ["stall"] if defending else ["first", "second"]
+    spec = FiniteOutcomeTransfer.model_validate({
+        "concrete": {"start": "start", "states": {
+            "start": {"observation": "entry", "transitions": {"alternate": "allowed", "wrong": "stalled"}},
+            "allowed": {"observation": "arrival", "terminal": 0},
+            "stalled": {"observation": "stall", "transitions": {"stay": "stalled"}},
+        }},
+        "target_states": ["stalled"] if defending else ["allowed"],
+        "abstraction": {"world": source, "targets": destinations, "question": question},
+        "state_map": {"start": "decision", "allowed": "second", "stalled": "stall"},
+    })
+    retained = prove_finite_outcome_law(spec.abstraction)
+    assert retained["defense" if defending else "attractor_choices"]["decision"] == "a preferred"
+    reread = transfer_finite_outcome_law(spec.model_copy(update={"certificate": retained}))
+    assert reread["status"] == "proved"
+    assert reread["policy"] == {"start": "alternate"}
+    assert reread["checked_region"] == ["allowed", "start"]
+
+    changed = spec.concrete.model_copy(update={"states": {
+        **spec.concrete.states, "start": spec.concrete.states["start"].model_copy(
+            update={"transitions": {"wrong": "stalled"}},
+        ),
+    }})
+    assert transfer_finite_outcome_law(spec.model_copy(update={"concrete": changed}))["status"] == "unresolved"

@@ -138,7 +138,11 @@ can omit an unused choice of the side carrying the strategy, and must
 check all replies by the other side. The receipt names the concrete
 states it checked. An independent fixed-point comparison agreed with
 2,916 accepted transfers across 3,840 generated cases. The other
-cases remained unresolved.
+cases remained unresolved. If a transferred policy's preferred action is
+unavailable, the checker can use another action whose mapped edge still
+decreases the certified rank or stays inside the certified safe region.
+The regression checks both cases and leaves the transfer open when only
+the nonqualifying action remains.
 Between-game analysis can apply the same proof to the actual legal
 moves of a bounded board fragment. On a standard 8×8 king-and-rook
 ending, the deadline check closed 353 states and proved six first moves
