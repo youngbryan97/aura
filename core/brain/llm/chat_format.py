@@ -8,6 +8,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, NamedTuple
 
 from core.brain.llm.context_budget import split_on_volatility
+from core.utils.words_not_markup import as_words, messages_as_words, only_words
 
 logger = logging.getLogger("Aura.ChatFormat")
 
@@ -20,10 +21,6 @@ _ROLE_ALIASES = {
     "model": "assistant",
 }
 
-# [STABILITY v53] Core identity guard injected into EVERY system message
-# at the ChatML template level — the deepest possible injection point.
-# This runs BEFORE the model sees anything. It's the last line of defense
-# against the base model's RLHF training overriding Aura's identity.
 #: The formatter writes nothing of its own. It added an identity rule to the
 #: first system message, and a whole system message when there was none, so a
 #: turn the gate had cleared of system text was told who to be all the same.
@@ -348,7 +345,8 @@ def for_this_template(tokenizer: object, messages: object) -> object:
     Warmup failed on every boot with ``warmup_readiness_no_text``, classified
     foreground_blocking.
 
-    Call this instead of composing the three by hand.
+    What a message says is made words before any of that (core/utils/words_not_markup.py), so nothing she reads can end
+    its turn and open another. Call this instead of composing them by hand.
     ``tests/test_one_way_to_render_a_transcript.py`` fails when a render site
     passes anything else.
     """
@@ -356,7 +354,7 @@ def for_this_template(tokenizer: object, messages: object) -> object:
     return normalize_tool_transcript_for_template(
         tokenizer,
         normalize_runtime_evidence_for_template(
-            tokenizer, system_first(_wire_roles(messages))
+            tokenizer, system_first(_wire_roles(messages_as_words(tokenizer, messages)))
         ),
     )
 
@@ -768,7 +766,7 @@ def render_chat_template(
     """
     apply = tokenizer.apply_chat_template
     kwargs = {
-        "tools": tools,
+        "tools": only_words(tools),
         "add_generation_prompt": add_generation_prompt,
         "tokenize": False,
     }
@@ -858,7 +856,7 @@ def conversation_resume_context_digest(
         "template_sha256": _hashlib.sha256(
             template.encode("utf-8", "replace")
         ).hexdigest(),
-        "tools": tools,
+        "tools": only_words(tools),
     }
     encoded = json.dumps(
         material,
@@ -907,7 +905,7 @@ def render_chat_append_template(
         {"role": "assistant", "content": "AURA_APPEND_ANCHOR_ASSISTANT"},
     ]
     apply = tokenizer.apply_chat_template
-    shared_kwargs = {"tools": tools, "tokenize": False}
+    shared_kwargs = {"tools": only_words(tools), "tokenize": False}
     if enable_thinking is not None and template_supports_thinking(tokenizer):
         shared_kwargs["enable_thinking"] = bool(enable_thinking)
     shared_kwargs.update(_reasoning_effort_kwargs(tokenizer, reasoning_effort))
@@ -979,13 +977,14 @@ def render_chat_continuation_template(
     final = messages[-1]
     if not isinstance(final, dict) or _normalize_role(final.get("role")) != "assistant":
         raise ValueError("continuation transcript must end with an assistant message")
-    partial = str(final.get("content") or "")
+    messages = messages_as_words(tokenizer, messages)
+    partial = str(messages[-1].get("content") or "")
     if not partial:
         raise ValueError("continuation assistant prefix must be non-empty")
 
     apply = tokenizer.apply_chat_template
     kwargs = {
-        "tools": tools,
+        "tools": only_words(tools),
         "add_generation_prompt": False,
         "tokenize": False,
         "continue_final_message": True,
@@ -1002,7 +1001,7 @@ def render_chat_continuation_template(
         )
     except (TypeError, ValueError, KeyError, RuntimeError, AttributeError) as exc:
         fallback_kwargs = {
-            "tools": tools,
+            "tools": only_words(tools),
             "add_generation_prompt": False,
             "tokenize": False,
         }
@@ -1456,7 +1455,7 @@ def _format_grok_messages(
             label = "Assistant"
         else:
             label = "Human"
-        prompt_parts.append(f"{label}: {content}<|separator|>\n\n")
+        prompt_parts.append(f"{label}: {as_words(content)}<|separator|>\n\n")
 
     prompt_parts.append("Assistant:")
     if require_json:
@@ -1509,7 +1508,7 @@ def format_chatml_messages(
         if not content:
             continue
         role = _normalize_role(message.get("role"))
-        prompt_parts.append(f"<|im_start|>{role}\n{content}<|im_end|>\n")
+        prompt_parts.append(f"<|im_start|>{role}\n{as_words(content)}<|im_end|>\n")
 
     prompt_parts.append("<|im_start|>assistant\n")
     if require_json:

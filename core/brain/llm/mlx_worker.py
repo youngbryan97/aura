@@ -46,6 +46,7 @@ from core.runtime.state_ownership import shared_asset_root, state_root
 from core.runtime.wall_clock import monotonic_time, wall_time
 from core.runtime.what_this_turn_asks import begin_request_reading
 from core.runtime.what_this_turn_asks import take as take_what_is_asked
+from core.utils.words_not_markup import as_words
 
 from .mlx_worker_loop_steps import (  # noqa: F401  (re-exported: they were defined here)
     _add_the_bound_logits_processor,
@@ -1259,7 +1260,7 @@ def _build_strict_answer_prompt(messages: Any, fallback_prompt: Any) -> str:
         "Return the final answer now. Output exactly one XML envelope and no "
         "other text. Continue after the prefix with non-empty answer content."
     )
-    user_text = "\n".join(user_parts).strip()
+    system_text, user_text = as_words(system_text), as_words("\n".join(user_parts).strip())
     return (
         f"<|im_start|>system\n{system_text}\n<|im_end|>\n"
         f"<|im_start|>user\n{user_text}\n<|im_end|>\n"
@@ -1321,8 +1322,7 @@ def _build_proof_evaluation_prompt(messages: Any, fallback_prompt: Any) -> str:
     if not user_parts and fallback_prompt is not None:
         user_parts.append(str(fallback_prompt))
 
-    system_text = "\n".join(system_parts).strip()
-    user_text = "\n".join(user_parts).strip()
+    system_text, user_text = as_words("\n".join(system_parts).strip()), as_words("\n".join(user_parts).strip())
     # An answer in prose opens on its own first words, so the decode does not drift into the next role after a fragment.
     # A task that names an artifact or its own format opens on neither.
     opening = "" if _proof_prompt_expects_artifact(user_text) or _proof_prompt_declares_format(user_text) else "Complete answer:\n"

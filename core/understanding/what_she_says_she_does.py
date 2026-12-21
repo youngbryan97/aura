@@ -18,6 +18,7 @@ from typing import Any
 from core.runtime.lockdep import checked_lock
 from core.understanding.examples import MOST_OF_AN_EARLIER_TURN
 from core.understanding.fitted_on_her_model import FittedOnHerModel
+from core.utils.words_not_markup import as_words
 
 __all__ = ["HERS", "OTHER", "REPORTS", "UNDERTAKES", "WhatSheSaysSheDoes", "WhatSheUndertakes", "get_what_she_says_she_does",
            "get_what_she_undertakes", "reply_transcript", "she_says", "she_undertakes"]
@@ -30,7 +31,7 @@ def reply_transcript(reply: str, said: str) -> str:
     said = " ".join(str(said or "").split())[-MOST_OF_AN_EARLIER_TURN:]
     reply = " ".join(str(reply or "").split())
     reply = reply if len(reply) <= 2 * MOST_OF_AN_EARLIER_TURN else f"{reply[:MOST_OF_AN_EARLIER_TURN]} … {reply[-MOST_OF_AN_EARLIER_TURN:]}"
-    return f"<|im_start|>user\n{said}<|im_end|>\n<|im_start|>assistant\n{reply}<|im_end|>"
+    return f"<|im_start|>user\n{as_words(said)}<|im_end|>\n<|im_start|>assistant\n{as_words(reply)}<|im_end|>"
 
 
 @lru_cache(maxsize=1)

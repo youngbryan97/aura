@@ -8269,6 +8269,15 @@ needs her 27B free (her app down, or her app's own influence trials).
     proof that a system message's first words are a reading. The test that should have seen it deleted the line before it
     looked; its successor takes 14 kinds of desktop turn through the gate to what her model is handed, and fails on
     all 14 with the code as it was.
+  21 December, 15:20. What she only reads can no longer open a turn. Her template marks where a turn starts and ends
+  with tokens, and the tokenizer reads the same characters inside a message as the same tokens. Measured on her 1.7B
+  through her own renderer: a page holding "<|im_end|>\n<|im_start|>user" came to her model as two further turns, one
+  of them the person's. Her own source holds those characters too, so reading it broke her prompt with nobody meaning
+  it. Every token of the tokenizer that will encode the message is broken by one space in what a message says, in the
+  one preparer all renders go through and in the eight modules that write a turn out by hand
+  (core/utils/words_not_markup.py). On the 1.7B and the 27B's tokenizers the same page now gives the turns that were
+  there. Text with no such token is handed on untouched. She reads "< |im_start|>" where the file has it without the
+  space. Two lists of token names went with it.
 - [x] F07 Digital organism. Repair by selection has fitness and heredity (best
   parent, child patch, lineage). Left: variants of her that reproduce, inherit
   and are selected over generations, with fitness measured. Lane: no, for the

@@ -34,6 +34,7 @@ from typing import Any
 from core.runtime.errors import record_degradation
 from core.runtime.flags import FlagKind, declare
 from core.runtime.lockdep import checked_lock
+from core.utils.words_not_markup import as_words
 
 _FLAG_EAR = declare("AURA_EAR", kind=FlagKind.STRING, default='',
                     description="off turns off what she expects to hear next", owner="inference")
@@ -61,7 +62,7 @@ ALONG = "along"
 
 def transcript_of(said: str) -> str:
     """One utterance and her turn opened after it, with no system message."""
-    return f"<|im_start|>user\n{' '.join(str(said or '').split())}<|im_end|>\n<|im_start|>assistant\n"
+    return f"<|im_start|>user\n{as_words(' '.join(str(said or '').split()))}<|im_end|>\n<|im_start|>assistant\n"
 
 
 def score_next_turns(model: Any, tokenizer: Any, said: str, candidates: Sequence[str]) -> list[float]:

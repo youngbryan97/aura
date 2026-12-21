@@ -25,6 +25,7 @@ from typing import Any
 from core.conversation.unbacked_work_claims import unbacked_work_claims
 from core.runtime.wall_clock import monotonic_time
 from core.utils.text_after_removal import without_spans
+from core.utils.words_not_markup import as_words
 
 logger = logging.getLogger("Aura.Voice.LiveContext")
 
@@ -38,7 +39,7 @@ def rendered(exchanges: Sequence[dict[str, Any]]) -> str:
     for exchange in exchanges:
         said, answered = str(exchange.get("user") or "").strip(), str(exchange.get("aura") or "").strip()
         if said and answered:
-            turns.append(f"<|im_start|>user\n{said}{_TURN_ENDS}<|im_start|>assistant\n{answered}{_TURN_ENDS}")
+            turns.append(f"<|im_start|>user\n{as_words(said)}{_TURN_ENDS}<|im_start|>assistant\n{as_words(answered)}{_TURN_ENDS}")
     return "".join(turns)
 
 
@@ -274,7 +275,7 @@ class HerLiveContext:
             except (TimeoutError, asyncio.CancelledError, RuntimeError):
                 logger.debug("the read-ahead did not finish; the turn reads what is left itself")
         opening = self._opening or self._turn_opening()
-        prompt = self.text + opening + words + _ANSWER_OPENS
+        prompt = self.text + opening + as_words(words) + _ANSWER_OPENS
         self._said_into, self._governed, self._replied, self._cut = prompt, "", "", ""
         self._stream = reply_stream
         try:
@@ -301,8 +302,8 @@ class HerLiveContext:
         if not self.ready and said and answered:
             self._unread.append({"user": said, "aura": answered})
         if self.ready and said and answered:
-            self._said_into = self.text + f"<|im_start|>user\n{said}{_TURN_ENDS}<|im_start|>assistant\n"
-            self.text, self._replied = self._said_into + answered + _TURN_ENDS, answered
+            self._said_into = self.text + f"<|im_start|>user\n{as_words(said)}{_TURN_ENDS}<|im_start|>assistant\n"
+            self.text, self._replied = self._said_into + as_words(answered) + _TURN_ENDS, answered
         self._opening, self._reading, self._speaking = "", None, False
 
     def cut_off(self, said: str) -> None:

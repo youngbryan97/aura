@@ -26,9 +26,10 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from core.understanding.workbench import PutDown, this_work
 from core.runtime.who_asks_her_model import an_ask_of_her_model
 from core.runtime.work_somebody_asked_for import WORK_ORIGIN as ORIGIN
+from core.understanding.workbench import PutDown, this_work
+from core.utils.words_not_markup import as_words
 
 logger = logging.getLogger("Aura.Understanding")
 
@@ -65,7 +66,7 @@ def _messages(asked: str, given: str) -> list[dict[str, str]]:
 
 def _going_on(asked: str, so_far: str, given: str = "") -> str:
     """The exchange with what she had written of her answer in her turn: what she writes next goes on from it."""
-    before = "".join(f"<|im_start|>user\n{message['content']}<|im_end|>\n" for message in _messages(asked, given))
+    before = "".join(f"<|im_start|>user\n{as_words(message['content'])}<|im_end|>\n" for message in _messages(asked, given))
     return f"{before}<|im_start|>assistant\n<think>\n\n</think>\n\n{so_far}"
 
 

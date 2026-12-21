@@ -17,6 +17,7 @@ import logging
 from typing import Any
 
 from core.runtime.wall_clock import monotonic_time
+from core.utils.words_not_markup import as_words
 
 logger = logging.getLogger("Aura.Chat.WhileWaking")
 
@@ -54,7 +55,7 @@ async def her_reply_while_waking(words: str, *, session_id: str, timeout_s: floa
         (f"- Retained conversation: {len(retained)} completed exchanges are available above this request.",)
         if retained else ()
     )
-    prompt = rendered(retained) + "<|im_start|>user\n" + the_turns_evidence(also=readings) + said + _ANSWER_OPENS
+    prompt = rendered(retained) + "<|im_start|>user\n" + the_turns_evidence(also=readings) + as_words(said) + _ANSWER_OPENS
     remaining = deadline - monotonic_time()
     if remaining <= 0:
         return None

@@ -36,6 +36,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.utils.words_not_markup import without_markup
+
 logger = logging.getLogger("Aura.LivingMindContext")
 
 def render_affect_observation(observation: dict[str, Any]) -> str:
@@ -65,18 +67,6 @@ TRUST_LEARNED = "learned"
 PRIORITY_GATING = 90
 PRIORITY_STATE = 50
 PRIORITY_COLOUR = 20
-
-#: Chat-template control tokens. Inside a context block these do not describe
-#: anything; they forge a role boundary in the assembled prompt.
-_CONTROL_TOKENS = (
-    "<|im_start|>",
-    "<|im_end|>",
-    "<|separator|>",
-    "<|endoftext|>",
-    "<|system|>",
-    "<|user|>",
-    "<|assistant|>",
-)
 
 #: A line that opens with one of these impersonates a section of the system
 #: contract rather than sitting inside the block it belongs to.
@@ -125,8 +115,7 @@ def neutralize_learned_text(text: str) -> str:
     body = str(text or "")
     if not body:
         return ""
-    for token in _CONTROL_TOKENS:
-        body = body.replace(token, " ")
+    body = without_markup(body)
     # A fence marker inside the block would close the region early and put the
     # remainder back at system level.
     body = body.replace(_LEARNED_FENCE_CLOSE, " ").replace(_LEARNED_FENCE_OPEN, " ")

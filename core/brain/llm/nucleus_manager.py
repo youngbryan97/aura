@@ -34,6 +34,7 @@ from core.runtime.lockdep import checked_async_lock, checked_lock
 from core.runtime.task_ownership import fire_and_forget
 from core.utils.exceptions import capture_and_log
 from core.utils.task_tracker import get_task_tracker
+from core.utils.words_not_markup import as_words
 
 from .provider import LLMProvider
 
@@ -868,20 +869,6 @@ class NucleusManager(LLMProvider):
             logger.error("Failed to load internal model %s: %s", name, e)
             return False
 
-    @staticmethod
-    def _strip_chatml_tokens(text: Any) -> str:
-        """Remove ChatML control tokens from untrusted content.
-
-        System/user/prefill text is interpolated directly between ChatML
-        markers. An embedded ``<|im_end|>`` or ``<|im_start|>`` could
-        prematurely terminate a role or forge a new one (role-token
-        injection), so those control tokens are stripped from the content.
-        """
-        cleaned = str(text or "")
-        for token in ("<|im_start|>", "<|im_end|>", "<|endoftext|>"):
-            cleaned = cleaned.replace(token, "")
-        return cleaned
-
     def last_lane_receipt(self) -> dict[str, Any]:
         """Which model answered the last request, and whether that was the one
         lane selection chose.
@@ -914,11 +901,8 @@ class NucleusManager(LLMProvider):
         else:
             s_msg = system_prompt or self._anchor_text
 
-        # Strip ChatML control tokens from every interpolated segment so
-        # untrusted content cannot break out of its role.
-        s_msg = self._strip_chatml_tokens(s_msg)
-        safe_prompt = self._strip_chatml_tokens(prompt)
-        safe_prefill = self._strip_chatml_tokens(prefill) if prefill else ""
+        # What each segment says is words, so none can end its turn and open another.
+        s_msg, safe_prompt, safe_prefill = (as_words(str(part or "")) for part in (s_msg, prompt, prefill))
 
         # Base ChatML structure
         formatted = f"<|im_start|>system\n{s_msg}<|im_end|>\n"

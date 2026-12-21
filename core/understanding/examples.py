@@ -15,6 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from core.understanding.effects import BY_NAME
+from core.utils.words_not_markup import as_words
 
 __all__ = ["Example", "Turn", "attached", "examples", "transcript"]
 
@@ -62,8 +63,8 @@ def transcript(said: str, before: Sequence[Turn] = ()) -> str:
     for turn in before:
         kept = " ".join(str(turn.said or "").split())[-MOST_OF_AN_EARLIER_TURN:]
         if kept:
-            parts.append(f"<|im_start|>{turn.role}\n{kept}<|im_end|>\n")
-    parts.append(f"<|im_start|>user\n{_kept(said)}<|im_end|>\n<|im_start|>assistant\n")
+            parts.append(f"<|im_start|>{turn.role}\n{as_words(kept)}<|im_end|>\n")
+    parts.append(f"<|im_start|>user\n{as_words(_kept(said))}<|im_end|>\n<|im_start|>assistant\n")
     return "".join(parts)
 
 
