@@ -29,6 +29,14 @@ def _free(lock: threading.Lock, within_s: float = 2.0) -> bool:
     return had
 
 
+def _keep_the_loop_busy_until_taken(lock: threading.Lock, within_s: float = 2.0) -> None:
+    """Hold the thread the loop runs on, as a long step on it does, until another thread has the lock."""
+    until = time.monotonic() + within_s
+    while not lock.locked() and time.monotonic() < until:
+        time.sleep(0.001)
+    time.sleep(0.02)
+
+
 async def _waiting(lock: threading.Lock) -> asyncio.Task:
     task = asyncio.create_task(taken_off_the_loop(lambda: lock.acquire(True, 2.0), lock.release))
     await asyncio.sleep(0.05)
@@ -62,11 +70,8 @@ async def test_a_waiter_cancelled_after_it_is_taken_and_before_it_is_told_leaves
     lock = threading.Lock()
     task = asyncio.create_task(taken_off_the_loop(lambda: lock.acquire(True, 2.0), lock.release))
     await asyncio.sleep(0)
-    until = time.monotonic() + 2.0
-    while not lock.locked() and time.monotonic() < until:
-        time.sleep(0.001)       # the loop is busy: the thread has it, and the waiter has not heard
+    _keep_the_loop_busy_until_taken(lock)    # the thread has it, and the waiter has not heard
     assert lock.locked()
-    time.sleep(0.02)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
