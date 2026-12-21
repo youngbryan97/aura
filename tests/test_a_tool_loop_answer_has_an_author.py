@@ -6,41 +6,14 @@ foreground_model_generation_ownership_unproven" with generations=0
 consumed=False. Ownership is proven by a surface-control receipt carrying a
 token count, and this path recorded that a tool loop had run and nothing about
 the generation inside it. The turn failed closed on bookkeeping for work it
-had done.
+had done. The loop itself went on 2 December 2026 (73a3b1607); what proves who wrote a reply is still read so.
 """
 
 from __future__ import annotations
 
 import pytest
-from tests.source_contract import family_text_at
 
 pytestmark = pytest.mark.unit
-
-
-def test_the_receipt_travels_with_the_tool_loop_record() -> None:
-    """Read from the client, which is where the token count lives."""
-
-    import ast
-    from pathlib import Path
-
-    source = family_text_at(Path('core/brain/inference_gate.py'))
-    tree = ast.parse(source)
-    found = False
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
-            continue
-        target = node.targets[0]
-        if not (isinstance(target, ast.Name) and target.id == "tool_loop_metadata"):
-            continue
-        found = True
-        keys = {
-            k.value
-            for k in getattr(node.value, "keys", [])
-            if isinstance(k, ast.Constant)
-        }
-        assert "tool_loop" in keys
-    assert found, "the tool loop no longer builds its own generation metadata"
-    assert '"live_mind_surface_control_receipt"] = dict(receipt)' in source
 
 
 def test_a_receipt_with_tokens_proves_the_foreground_owner() -> None:

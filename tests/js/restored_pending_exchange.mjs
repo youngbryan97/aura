@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 const source = readFileSync(process.argv[2], 'utf8');
 const visibleLimit = Number(source.match(/const VISIBLE_CHAT_EXCHANGES = (\d+);/)[1]);
 assert.equal(visibleLimit, 100);
-const start = source.indexOf('function hydrateRecentConversation(');
+const start = source.indexOf('function successorOfExchange(');
 const end = source.indexOf('\nfunction applyVoiceSummary', start);
 assert(start >= 0 && end > start);
 const messages = { children: [], innerHTML: '' };

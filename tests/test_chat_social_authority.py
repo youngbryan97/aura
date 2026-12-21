@@ -424,7 +424,7 @@ async def test_http_humor_uses_delivered_receipt_and_the_same_session_on_reactio
     from core.conversational.humor_engine import HumorEngine
 
     authority = _authority(tmp_path)
-    engine = HumorEngine(tmp_path / "legacy-humor.json", authority=authority)
+    engine = HumorEngine(tmp_path / "legacy-humor.json", authority=authority, now_fn=lambda: 101.0)
     reset_receipt_store()
     store = get_receipt_store(tmp_path / "receipts")
     monkeypatch.setattr("core.runtime.receipts.get_receipt_store", lambda: store)
