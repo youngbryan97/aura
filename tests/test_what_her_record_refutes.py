@@ -414,6 +414,31 @@ def test_terminal_action_check_retains_the_authored_remainder(monkeypatch):
     assert asyncio.run(chat_reply_repair._what_her_record_leaves(NOTIFY, SENT)) == ""
 
 
+def test_a_typed_operands_attempts_settle_a_completed_work_claim_without_inference(monkeypatch):
+    def no_reader():
+        pytest.fail("A bindable effect must not ask the entailment model to decide")
+
+    monkeypatch.setattr(refutes, "_reader", no_reader)
+    failed = {"tool": "desktop_task", "action": "open_app", "object_ref": "Notes", "ok": False,
+              "effect_observed": False, "input_dispatched": False, "verification": "failed"}
+    competing = {**failed, "object_ref": "Calculator", "ok": True, "effect_observed": True,
+                 "input_dispatched": True, "verification": "postcondition_verified"}
+    for sentence in ("I opened Notes.", "I have opened Notes.", "Notes was opened by me."):
+        found, = what_her_record_refutes([sentence], [failed, competing])
+        assert found.sentence == sentence and found.inference_used is False
+        assert found.record[0].acted_on == "Notes"
+
+    assert what_her_record_refutes(["I opened Calculator."], [failed, competing]) == []
+    assert what_her_record_refutes(["I opened Notes."], [failed, {**competing, "object_ref": "Notes"}]) == []
+    unresolved = {**failed, "verification": "unconfirmed", "input_dispatched": True}
+    assert what_her_record_refutes(["I opened Notes."], [failed, unresolved]) == []
+    assert what_her_record_refutes([
+        "I opened Notes yesterday.", "I didn't open Notes.", "I will open Notes.",
+        "You opened Notes.", "If I opened Notes, the window was blank.",
+        "I opened Notes and fixed the display.", "I opened the shared Notes.", "I opened Notes on my phone.",
+    ], [failed], allow_inference=False) == []
+
+
 def test_a_desktop_task_reply_is_held_against_the_steps_it_ran(monkeypatch):
     from interface.routes import chat_desktop_objective
 

@@ -117,7 +117,12 @@ after reopening the store.
 The reduced-model fallback leaves first-person affect and self-description
 to the primary and native evidence paths. The delivery trace records
 inference-assisted excision separately from independently checked edits.
-Inference-assisted excision remains an open F25 authority dependency.
+A completed first-person action can now bind to its declared runtime
+predicate and exact operand. Failed attempts refute that claim when every
+matching attempt failed. A successful or unconfirmed alternative leaves it
+alone. The tested cases bypass the entailment reader, including when the
+claim uses passive voice. Inference-assisted excision for other claims
+remains an open F25 authority dependency.
 [Fallback controls](../tests/runtime/test_fallback_ladder_answers.py)
 · [Delivery claim checks](../tests/test_what_her_record_refutes.py)
 
@@ -155,6 +160,15 @@ turns had durable HTTP 200 delivery in the original conversation and HTTP
 404 in a second conversation. The retrieval retry passed. A checked news
 summary remained open. Source now delivers the renewed lookup from the
 current search receipt with no generation. Signed adoption remains open.
+
+The same signed build returned both a proved and a refuted measured-region
+claim against supplied captures. A separate scale comparison delivered
+the two circles and their measured separation in chat. All three turns
+used zero model generations and replayed only in their original
+conversations. Chromium replayed the saved visualization with the signed
+revision's source assets at 1,240 and 390 pixels. It preserved the 2.25
+radius ratio within both viewports. The app had shut down by the browser
+replay, which used the retained response and local assets.
 
 The signed runtime subsequently reported a lock-order taint. The trace
 identified the speech preview parser running on the worker response

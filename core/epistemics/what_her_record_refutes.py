@@ -500,6 +500,57 @@ def _the_look_it_denies(looks: list[RecordLine], sentence: str) -> RecordLine | 
     return next((line for line in looks if reports_effect_absent(sentence, f"I {line.act}") is not None), None)
 
 
+def _bound_effect_attempts(lines: Iterable[RecordLine]) -> dict[tuple[str, str], list[RecordLine]]:
+    """Index recorded attempts by their declared predicate and named operand."""
+    from core.epistemics.what_a_sentence_says import with_its_particle
+    from core.language.english_grammar import parse
+    from core.language.typography import fold_typography
+
+    attempts: dict[tuple[str, str], list[RecordLine]] = {}
+    for line in lines:
+        if not (line.act and line.acted_on):
+            continue
+        statement = parse(f"I {line.act}.")
+        if statement is None:
+            continue
+        sentences = list(statement.sents)
+        if len(sentences) == 1 and sentences[0].root.pos_ == "VERB":
+            key = with_its_particle(sentences[0].root), fold_typography(line.acted_on).casefold()
+            attempts.setdefault(key, []).append(line)
+    return attempts
+
+
+def _the_bound_effect_it_claims(
+    attempts: Mapping[tuple[str, str], list[RecordLine]], sentence: str,
+) -> tuple[RecordLine, ...] | None:
+    """Refute a plain completed act only when every bound attempt failed."""
+    from core.epistemics.what_a_sentence_says import acts_in, is_past, named_in_full, with_its_particle
+    from core.language.english_grammar import parse
+    from core.language.typography import fold_typography
+
+    parsed = parse(fold_typography(sentence))
+    if parsed is None or len(list(parsed.sents)) != 1:
+        return None
+    # Extra clauses, time and other adjuncts can describe a different act.
+    if any(token.dep_ in {"conj", "advcl", "relcl", "npadvmod", "ccomp", "xcomp"} for token in parsed):
+        return None
+    claims = list(acts_in(parsed))
+    if len(claims) != 1:
+        return None
+    claim, = claims
+    if (claim.denied or not is_past(claim) or claim.of is None or claim.to is None
+            or claim.of.morph.get("Person") != ["1"] or claim.of.morph.get("Number") != ["Sing"]
+            or any(token.dep_ == "prep" for token in (*claim.act.children, *claim.to.children))):
+        return None
+    operand = " ".join(token.text.casefold() for token in named_in_full(claim.to))
+    competing = attempts.get((with_its_particle(claim.act), operand), ())
+    if not competing:
+        return None
+    if all(line.outcome == "failed" for line in competing):
+        return tuple(competing)
+    return ()
+
+
 def _says_it_was_done(read: Callable[[str, str], str], asked: str, sentence: str) -> bool:
     return read(f"You asked: {asked} I said: {sentence}", ASKED_IS_DONE) == "entailment"
 
@@ -538,11 +589,11 @@ def what_her_record_refutes(
     seen = _looks_said(observations, time.time() if now is None else now)
     if not lines and not seen:
         return []
+    attempts = _bound_effect_attempts(lines)
     settled = [line for line in lines if line.outcome != "unconfirmed"]
     if not allow_inference:
         read = None
-    elif settled and read is None:
-        read = _reader()
+    may_load_reader = allow_inference and bool(settled) and read is None
     asked = " ".join(str(asked or "").split())
     nothing_done = all(line.outcome in {"failed", "not called"} for line in lines)
     refuted: list[Refuted] = []
@@ -553,6 +604,13 @@ def what_her_record_refutes(
         if look := _the_look_it_denies(seen, said):
             refuted.append(Refuted(str(sentence).strip(), (look,), inference_used=False))
             continue
+        if attempts and (bound := _the_bound_effect_it_claims(attempts, said)) is not None:
+            if bound:
+                refuted.append(Refuted(str(sentence).strip(), bound, inference_used=False))
+            continue
+        if may_load_reader:
+            read = _reader()
+            may_load_reader = False
         if read is not None and settled and asked and met_only_in_the_world and nothing_done and _says_it_was_done(read, asked, said):
             if not _says_how_it_failed(read, lines, said):
                 refuted.append(Refuted(str(sentence).strip(), tuple(lines)))
@@ -641,7 +699,7 @@ def sentences_these_calls_refute(reply: str, receipts: Iterable[Mapping[str, Any
 def sentences_her_record_refutes(reply: str, asked: str = "", *, allow_inference: bool = True) -> list[Any]:
     """The sentences of ``reply`` this turn's own record refutes. Reads models: call it off her event loop.
 
-    The direct mode uses scoped sensor observations and recomputed figures. The delivery
+    The direct mode uses scoped sensor observations, bound effect attempts and recomputed figures. The delivery
     boundary may use it without loading the inferential readers. Review modes are cached separately.
     """
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
