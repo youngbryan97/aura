@@ -48,7 +48,7 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 from core.intent.opaque_spans import NAMED_URL_RE, named_web_addresses
 from core.runtime.lockdep import checked_async_lock, checked_semaphore
@@ -447,6 +447,55 @@ def _from_corpus(
     return candidates
 
 
+def _exact_encyclopedia_topics(question: str, *, store: Any) -> list[WorldSource]:
+    """Read lower-case nominal topics from the public shelf, without a web search."""
+    from core.knowledge.local_corpus import CONVERSATION_SEARCH_DEADLINE_S
+    from core.knowledge.passages_about import scored_passages
+    from core.language.english_grammar import UNIVERSAL, parse
+
+    document = parse(question, UNIVERSAL)
+    if document is None:
+        document = parse(question)
+    if document is None or not any(word.tag_ in {"WP", "WRB", "WDT"} for word in document):
+        return []
+    topics = []
+    for noun in document:
+        if noun.pos_ != "NOUN" or noun.dep_ not in {"nsubj", "nsubjpass", "dobj", "obj", "pobj", "obl", "nmod", "attr"}:
+            continue
+        if any(says_whose_it_is(word) for word in noun.children):
+            continue
+        modifiers = [word for word in noun.children if word.dep_ in {"compound", "amod", "nummod"} and word.i < noun.i]
+        if modifiers:
+            topics.append(tuple(word.text for word in (*modifiers[-4:], noun)))
+    terms = {word.text.lower() for word in document if word.pos_ in {"NOUN", "VERB", "ADJ", "NUM"}}
+    candidates = []
+    visited = set()
+    for topic in sorted(topics, key=lambda words: -len(words))[:2]:
+        # Try the full phrase and the head with its final modifier. A bare
+        # noun (e.g. "hole" in "black hole") changes the meaning too far.
+        for words in dict.fromkeys((topic, topic[-2:])):
+            title = " ".join(words)
+            title = title[:1].upper() + title[1:]
+            if title in visited:
+                continue
+            visited.add(title)
+            hit = store.by_title(title, deadline_s=CONVERSATION_SEARCH_DEADLINE_S)
+            if hit is None or hit.source != "wikipedia":
+                continue
+            if body := store.body(hit.doc_id):
+                url = f"https://en.wikipedia.org/wiki/{quote(hit.title.replace(' ', '_'))}"
+                ranked = sorted(scored_passages(terms, body), key=lambda row: (-row[0], row[1]))
+                selected = [passage_of(part, limit=450) for _, _, part in ranked[:6]]
+                excerpt = "\n\n".join(selected) if selected else passage_of(body)
+                candidates.append(WorldSource(
+                    "offline Wikipedia" + _as_of(store), hit.title, url,
+                    excerpt[:2 * _PASSAGE_CHARS], full_text=body,
+                    evidence_kind="offline_reference_snapshot", material_digest=getattr(hit, "document_digest", ""),
+                ))
+                break
+    return candidates
+
+
 def _observed_corpus_passage(store: Any, hit: Any, terms: Sequence[str]) -> WorldSource | None:
     """Recover the actual passage before a research note can stand for its publisher."""
     from core.utils.readable_text import source_text_digest
@@ -747,12 +796,16 @@ async def gather_world_evidence(
     phrases = [*carried, *(phrase for phrase in referent_phrases(asked_for or question) if phrase not in carried)]
     # An archived corpus passage cannot establish an explicitly fresh answer.
     # Keep the live budget for the read that could satisfy the time scope.
-    local = [] if now_wanted else await asyncio.to_thread(
-        _judge,
-        f"{previous_request}\n{question}" if carried else question,
-        await asyncio.to_thread(_from_corpus, phrases, terms, store=store, read_since=read_since),
-        solicited=asked_for is not None,
-    )
+    local = []
+    if not now_wanted:
+        if phrases:
+            candidates = await asyncio.to_thread(_from_corpus, phrases, terms, store=store, read_since=read_since)
+        else:
+            candidates = await asyncio.to_thread(_exact_encyclopedia_topics, question, store=store)
+        local = await asyncio.to_thread(
+            _judge, f"{previous_request}\n{question}" if carried else question, candidates,
+            solicited=asked_for is not None,
+        )
     evidence.sources.extend(local[:3])
 
     wanted = bool(asked_for or (outside_wanted and (not local or now_wanted)))

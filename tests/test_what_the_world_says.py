@@ -54,7 +54,7 @@ class _Corpus:
     def body(self, doc_id, **_):
         return self.docs[doc_id][1]
 
-    def by_title(self, title):
+    def by_title(self, title, **_):
         return next((_Hit(t, d) for d, (t, _x) in self.docs.items() if t == title), None)
 
 
@@ -997,3 +997,38 @@ async def test_supplied_documents_publish_completed_reads_before_siblings_finish
                 await pending
     assert first_closed.is_set()
     assert not evidence.unreadable
+
+
+@pytest.mark.asyncio
+async def test_an_ordinary_topic_can_reach_exact_local_titles_without_egress(monkeypatch):
+    from core.conversation.what_the_world_says import inferred_public_query
+
+    class PublicShelf(_Corpus):
+        docs = {
+            1: ("Black hole", "The first black hole image was supplied by the Event Horizon Telescope in 2019."),
+            2: ("Solar sail", "A solar sail gains momentum when sunlight reflects from its surface."),
+            3: ("Account settings", "Private material from another conversation."),
+        }
+
+        def by_title(self, title, **_):
+            self.queries.append(title)
+            return super().by_title(title)
+
+    def relevant(question, passages):
+        return [evidence_relevance.EvidenceAlignment(True, True, 0.9, 0.5, (), "stand-in") for _ in passages]
+
+    monkeypatch.setattr(evidence_relevance, "assess_evidence_alignments", relevant)
+    corpus = PublicShelf()
+    for question, title in (
+        ("Can you tell me how we took a picture of the first black hole", "Black hole"),
+        ("How does a solar sail work?", "Solar sail"),
+    ):
+        evidence = await gather_world_evidence(question, store=corpus)
+        source, = evidence.sources
+        assert source.title == title and source.location.startswith("https://en.wikipedia.org/wiki/")
+        assert source.evidence_kind == "offline_reference_snapshot"
+        assert not evidence.searched and not evidence.read
+    private = "What is under my account settings?"
+    assert not (await gather_world_evidence(private, store=corpus)).sources
+    assert inferred_public_query("Can you tell me how we took a picture of the first black hole") == ""
+    assert "Account settings" not in corpus.queries

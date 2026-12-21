@@ -31,7 +31,7 @@ import time
 from collections.abc import Callable, Sequence
 from typing import Any
 
-__all__ = ["named_spans", "passages_about"]
+__all__ = ["named_spans", "passages_about", "scored_passages"]
 
 #: Words that join the parts of one name ("Bank of England", "Leonardo da Vinci", "Ibn al-Haytham").
 _JOINING = frozenset("of de da del della di du la le von van der den al el bin ibn y and for the".split())
@@ -144,13 +144,8 @@ def passages_about(question: str, *, store: Any = None, limit: int | None = None
         if order and time.monotonic() > expires:
             break
         # The whole article: an answer is often well past its opening.
-        paragraphs = list(_paragraphs(store.body(article.doc_id, max_chars=10**7)))
-        held = [asked & _terms(p) for p in paragraphs]
-        df = {term: sum(term in h for h in held) for term in asked}
-        for position, (paragraph, carried) in enumerate(zip(paragraphs, held, strict=True)):
-            weight = sum(math.log(len(paragraphs) / df[term]) for term in carried)
-            if weight > 0:
-                scored.append((-weight, order * 10**6 + position, article.title, paragraph))
+        for weight, position, paragraph in scored_passages(asked, store.body(article.doc_id, max_chars=10**7)):
+            scored.append((-weight, order * 10**6 + position, article.title, paragraph))
     scored.sort()
     if rerank is None or not scored:
         return [(title, paragraph) for _carried, _where, title, paragraph in scored[:max(1, limit)]]
@@ -158,6 +153,19 @@ def passages_about(question: str, *, store: Any = None, limit: int | None = None
     similarity = list(rerank(question, [f"{title}: {paragraph}" for _c, _w, title, paragraph in pool]))
     order = sorted(range(len(pool)), key=lambda i: -similarity[i])
     return [(pool[i][2], pool[i][3]) for i in order[:max(1, limit)]]
+
+
+def scored_passages(terms: set[str], body: str) -> list[tuple[float, int, str]]:
+    """Score each paragraph by the scarcity of its matching words in this document."""
+    paragraphs = _paragraphs(body)
+    held = [terms & _terms(paragraph) for paragraph in paragraphs]
+    df = {term: sum(term in matching for matching in held) for term in terms}
+    scored = []
+    for position, (paragraph, matching) in enumerate(zip(paragraphs, held, strict=True)):
+        weight = sum(math.log(len(paragraphs) / df[term]) for term in matching)
+        if weight > 0:
+            scored.append((weight, position, paragraph))
+    return scored
 
 
 def _paragraphs(body: str) -> Sequence[str]:
