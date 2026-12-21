@@ -2042,6 +2042,13 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             most = min(most, search_deadline - monotonic_time())
             if decided is not None:
                 found = decided
+                if found.accounting.get("judged") and getattr(game, "judged_position", "") != decision_at:
+                    # A look of hers kept from another game is this turn's judgement too. What a draw is worth to her
+                    # rests on how unsteady her looks in the game were: LIVE 21 December 2026 it was one thing at her
+                    # second turn where the first was looked at and another where it was answered from her record, so
+                    # no kept answer past the first stood as it was.
+                    found = await _at_her_turn(game, found, 0.0, seconds, None, tell)
+                    game.judged_position = decision_at
             elif most <= 0:
                 # No time left for a look: a glance at each move her rules leave her, not the first the game offers.
                 found = await _in_her_games_thread(_a_glance_at_each, family, game.believed, legal, set_aside, weights,
@@ -2585,8 +2592,9 @@ async def _kept_for_the_next_game(prepared: Any, game: _Game, family: Family, we
     from core.agency.thinking_before_it_comes import among
 
     position = game.believed
+    unsteady = list(getattr(game.judgement, "unsteadiness", None) or [])
     if prepared.thought_through(_a_place(position, game.learned.start, family), among(legal), move, found, looked_at,
-                                share, family, weights, position.count):
+                                share, family, weights, position.count, unsteady[-1] if unsteady else None):
         if prepared.put_down is not None:
             await asyncio.to_thread(prepared.put_down)
         logger.info("what she found at turn %d is kept for the next game that comes back to it", game.made)
@@ -2614,7 +2622,9 @@ def _worked_out_ahead(prepared: Any, game: _Game, family: Family, weights: Any, 
     deeper = share > float(held.get("stands_for", "inf"))
     by = "worked out ahead" if prepared.certified(held, family, weights) and not repeats and not deeper else \
         "worked out ahead, to check"
-    return Found(move, int(held.get("score", 0)), int(held.get("depth", 0)), 0, [move], by=by)
+    known = held.get("unsteady")
+    return Found(move, int(held.get("score", 0)), int(held.get("depth", 0)), 0, [move], by=by,
+                 unsteady=int(known or 0), accounting={} if known is None else {"judged": "in a game"})
 
 
 def _held_to_what_can_change(game: _Game, family: Family, legal: list[Move], set_aside: list[Move], found: Any,

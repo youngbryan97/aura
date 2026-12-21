@@ -226,12 +226,14 @@ class Prepared:
         return held
 
     def thought_through(self, place: str, choices: str, move: Any, found: Any, looked: Any, share: float, family: Any,
-                        weights: Any, count: int) -> bool:
+                        weights: Any, count: int, unsteady: float | None = None) -> bool:
         """The move she came to at this situation in a game (``found``), by a look (``looked``) given ``share``
-        seconds and what checked it, kept as her answer there. ``stands_for`` is the longest share under which a look would finish no deeper a depth: the next depth
-        was not done as this look ended, and takes at least as long as the last one did. A look whose searchers went
-        without more than one processor of those they asked for got less far than its time affords, and one that
-        finished fewer than two depths says nothing of the next: neither is kept. Whether it was."""
+        seconds and what checked it, kept as her answer there. ``stands_for`` is the longest share under which a look
+        would finish no deeper a depth: the next depth was not done as this look ended, and takes at least as long as
+        the last one did. A look whose searchers went without more than one processor of those they asked for got less
+        far than its time affords, and one that finished fewer than two depths says nothing of the next: neither is
+        kept. ``unsteady`` is how unsteady her judgement there was, which how she judges the rest of the game rests on.
+        Whether it was kept."""
         from core.agency.playing_pieces_by_kind import _named
 
         did = getattr(looked, "accounting", None) or {}
@@ -249,6 +251,7 @@ class Prepared:
             "seconds": spent / 1000.0, "ply": 0, "rules": the_rules_of(family), "judged_by": judged_by(weights),
             "by_a_better_one": "", "count": int(count), "line": [_named(m) for m in line[:LINE_KEPT]],
             "stands_for": share * max(spent, 2 * last - before) / spent,
+            **({} if unsteady is None else {"unsteady": float(unsteady)}),
         }
         return True
 
