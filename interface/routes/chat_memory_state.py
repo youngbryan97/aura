@@ -1688,6 +1688,35 @@ def _work_episode(remarks: Sequence[dict[str, Any]], work_subject_id: str | None
     return {"action_episode": episodes[0].to_dict()} if len(episodes) == 1 else {}
 
 
+def _keep_identified_dialogue(
+    text: list[str], remarks: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Carry occurrence identities only when every displayed remark has one."""
+    if len(remarks) != len(text) or not remarks or any(not item.get("id") for item in remarks):
+        return {}
+    return {"identified_dialogue": tuple((item["id"], item["at"], words)
+                                         for item, words in zip(remarks, text, strict=True))}
+
+
+def _merge_identified_dialogue(live: dict[str, Any], durable: dict[str, Any]) -> dict[str, Any]:
+    from core.conversation.sitting import when
+
+    if (live.get("session_id"), live.get("user"), live.get("aura")) != (
+        durable.get("session_id"), durable.get("user"), durable.get("aura")
+    ):
+        return live
+    stored = durable.get("identified_dialogue")
+    if not stored or (live.get("said_after") and not live.get("identified_dialogue")):
+        return live
+    by_id = {item[0]: item for item in live.get("identified_dialogue", ())}
+    by_id.update((item[0], item) for item in stored)
+    ordered = tuple(sorted(by_id.values(), key=lambda item: (when(item[1]) or 0.0, item[0])))
+    return stamp_runtime_payload({
+        **live, "said_after": [item[2] for item in ordered],
+        "last_said_at": max(when(item[1]) or 0.0 for item in ordered), "identified_dialogue": ordered,
+    })
+
+
 async def _recent_completed_conversation_exchanges(
     *,
     current_user_message: str,
@@ -1770,13 +1799,18 @@ async def _recent_completed_conversation_exchanges(
             if len(completed) >= limit:
                 break
 
-    exchanges: list[dict[str, str]] = []
+    from core.runtime.work_somebody_asked_for import WORK_ORIGIN
+
+    exchanges: list[dict[str, Any]] = []
     for entry in completed:
         user_text = str(entry.get("user") or "").strip()
         aura_text = str(entry.get("aura") or "").strip()
         if not user_text and not aura_text:
             continue
         metadata = delivered_history_metadata(entry.get("metadata"), original_answer=not entry.get("regenerated"))
+        words_after = _said_after(entry)
+        remarks = [item for item in entry.get("said_after") or ()
+                   if isinstance(item, dict) and item.get("origin") != WORK_ORIGIN and item.get("words")]
         exchanges.append(
             # Stamped per entry: the cognitive engine promotes these straight
             # into chat roles, so a forged entry mixed into a real list would
@@ -1793,8 +1827,9 @@ async def _recent_completed_conversation_exchanges(
                     **_work_episode(entry.get("said_after") or (), metadata.get("work_subject_id")),
                     # Only where she said something after it: an exchange's shape is otherwise unchanged.
                     **(
-                        {"said_after": _said_after(entry), "last_said_at": _last_said_at(entry)}
-                        if _said_after(entry)
+                        {"said_after": words_after, "last_said_at": _last_said_at(entry),
+                         **_keep_identified_dialogue(words_after, remarks)}
+                        if words_after
                         else {}
                     ),
                     **({"work_notices": notices} if (notices := _said_after(entry, from_work=True)) else {}),
@@ -1816,9 +1851,8 @@ async def _recent_completed_conversation_exchanges(
         **({"include_unanswered_work": True} if include_unanswered_work else {}),
     )
     in_memory_ids = {
-        str(entry.get("exchange_id") or "").strip()
-        for entry in exchanges
-        if str(entry.get("exchange_id") or "").strip()
+        (entry.get("session_id"), entry["exchange_id"]): index
+        for index, entry in enumerate(exchanges) if entry.get("exchange_id")
     }
     in_memory_content_keys = {
         (
@@ -1828,7 +1862,7 @@ async def _recent_completed_conversation_exchanges(
         for entry in exchanges
     }
     merged: list[dict[str, str]] = []
-    seen_ids: set[str] = set()
+    seen_ids: set[tuple[str | None, str]] = set()
     seen_legacy_keys: set[tuple[str, str]] = set()
     for entry in durable:
         exchange_id = str(entry.get("exchange_id") or "").strip()
@@ -1838,9 +1872,14 @@ async def _recent_completed_conversation_exchanges(
         if not user_text and not aura_text:
             continue
         if exchange_id:
-            if exchange_id in in_memory_ids or exchange_id in seen_ids:
+            scoped_id = entry.get("session_id"), exchange_id
+            if scoped_id in in_memory_ids:
+                index = in_memory_ids[scoped_id]
+                exchanges[index] = _merge_identified_dialogue(exchanges[index], entry)
                 continue
-            seen_ids.add(exchange_id)
+            if scoped_id in seen_ids:
+                continue
+            seen_ids.add(scoped_id)
         else:
             if key in in_memory_content_keys or key in seen_legacy_keys:
                 continue
@@ -2175,6 +2214,7 @@ def _load_durable_conversation_exchanges_sync(
                         if work_notices
                         else {}
                     ),
+                    **_keep_identified_dialogue([remark["words"] for remark in dialogue], dialogue),
                 },
             )
         )

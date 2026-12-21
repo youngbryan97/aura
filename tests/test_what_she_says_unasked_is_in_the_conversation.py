@@ -159,6 +159,46 @@ async def test_durable_replay_keeps_distinct_occurrences_with_identical_words(st
 
 
 @pytest.mark.asyncio
+async def test_dialogue_read_merges_persisted_occurrences_into_the_same_live_exchange(store):
+    import time
+
+    from core.runtime.work_somebody_asked_for import WORK_ORIGIN
+
+    row = _exchange("e1", "What are you doing?", "Checking the result.")
+    session = row["session_id"]
+    store.record_exchange(row["user"], row["aura"], cid="e1", session_id=session,
+                          principal_id="owner-a", principal_surface="owner")
+    live, persisted, notice, other = (said_unasked.new_remark_id() for _ in range(4))
+    now = time.time()
+    row["said_after"] = [{"id": live, "words": "Still waiting.", "origin": "her_own_time", "at": now - 2}]
+    chat_memory_state._conversation_log.append(row)
+    for remark_id, words, origin, at, session_id in (
+        (live, "Still waiting.", "her_own_time", now - 2, session),
+        (persisted, "Still waiting.", "her_own_time", now - 1, session),
+        (notice, "A private work notice.", WORK_ORIGIN, now, session),
+        (other, "Another conversation.", "her_own_time", now, f"{session}-other"),
+    ):
+        store.record_turn("aura", words, origin=origin, cid=f"e1:after:{remark_id}", session_id=session_id,
+                          metadata={"unasked": True, "remark_at": at},
+                          principal_id="owner-a", principal_surface="owner")
+    principal = _CHAT_REQUEST_PRINCIPAL.set("owner-a")
+    surface = _CHAT_REQUEST_SURFACE.set("owner")
+    try:
+        exchanges = await chat_memory_state._recent_completed_conversation_exchanges(
+            current_user_message="Are you still waiting?", session_id=session, limit=5, allow_cross_session=False,
+        )
+    finally:
+        _CHAT_REQUEST_SURFACE.reset(surface)
+        _CHAT_REQUEST_PRINCIPAL.reset(principal)
+    exchange, = exchanges
+    assert exchange["said_after"] == ["Still waiting.", "Still waiting."]
+    assert [entry[0] for entry in exchange["identified_dialogue"]] == [live, persisted]
+    assert delivered_exchange_messages(exchanges)[1]["content"] == (
+        "Checking the result.\n\nStill waiting.\n\nStill waiting."
+    )
+
+
+@pytest.mark.asyncio
 async def test_scoped_followup_keeps_its_exchange_before_publishing_and_survives_retry(store, monkeypatch):
     import time
     from dataclasses import replace
