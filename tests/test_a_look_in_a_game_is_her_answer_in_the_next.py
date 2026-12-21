@@ -171,7 +171,10 @@ def test_in_a_game_the_turn_a_kept_look_answers_is_among_her_judgements(monkeypa
             await answering
 
     asyncio.run(run())
-    assert judged and judged[0] == [7.0] and [len(row) for row in judged] == list(range(1, len(judged) + 1))
+    assert judged and judged[0] == [7.0], "the kept look counts as soon as it is played"
+    # Each later turn adds its own to it, or nothing where there was one move to make and so no look.
+    assert all(after[:len(before)] == before and len(after) - len(before) in (0, 1)
+               for before, after in zip(judged, judged[1:], strict=False)), judged
 
 
 def test_an_answer_with_no_look_of_hers_behind_it_is_no_judgement_of_the_game() -> None:
