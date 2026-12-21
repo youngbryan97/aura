@@ -747,6 +747,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     from core.agency.thinking_before_it_comes import Prepared
 
     prepared = kept.get("prepared") or Prepared()
+    prepared.put_down = lambda: _keep_worked_out(target_app, prepared)
     came: dict[str, Any] = {}
     stopped = False
     try:
@@ -1463,6 +1464,19 @@ async def _kept_of_a_stopped_game(target_app: str, looks: Any, session: Any, pre
     return bool(put_back)
 
 
+def _keep_worked_out(target_app: str, prepared: Any) -> None:
+    """Her answers from the looks of the game being played, put into her record with what it holds now: practice between
+    games keeps what it works out there too. Not on the event loop."""
+    from core.agency.thinking_before_it_comes import Prepared
+    from core.runtime.what_she_learned import recall_beside, remember_beside
+
+    if prepared is None or not prepared.in_play:
+        return
+    held = Prepared.from_bytes(recall_beside(_her_record(target_app), _PREPARED)).with_the_game(prepared.in_play)
+    if remember_beside(_her_record(target_app), _PREPARED, held.as_bytes()):
+        prepared.in_play.clear()
+
+
 def _keep_what_she_learned(target_app: str, looks: Any, learned: Any, rehearsal: Any, went_wrong: Any = None,
                            they_answered: Any = None, held: Any = None, endings: dict | None = None,
                            prepared: Any = None) -> bool:
@@ -1543,13 +1557,7 @@ def _keep_what_she_learned(target_app: str, looks: Any, learned: Any, rehearsal:
     if they_answered is not None and they_answered.answered:
         # Kept beside the record: thousands of positions where a record holds sixty thousand characters.
         remember_beside(_her_record(target_app), _THEY_ANSWERED, they_answered.as_bytes())
-    if prepared is not None and prepared.in_play:
-        # With what her record holds now: practice between games keeps what it works out there too.
-        from core.agency.thinking_before_it_comes import Prepared
-
-        remember_beside(_her_record(target_app), _PREPARED, Prepared.from_bytes(
-            recall_beside(_her_record(target_app), _PREPARED)).with_the_game(prepared.in_play).as_bytes())
-        prepared.in_play.clear()
+    _keep_worked_out(target_app, prepared)
     if endings:
         from core.agency.what_a_small_ending_comes_to import endings_as_bytes
 

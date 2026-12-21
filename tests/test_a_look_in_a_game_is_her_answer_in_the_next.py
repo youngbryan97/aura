@@ -6,6 +6,7 @@ had not changed since 18 December nor her rules since the 19th, and she had look
 """
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 
 import pytest
@@ -41,9 +42,9 @@ def _look(*depths_ms: float, ran_ms: float, of_its_own_s: float | None = None, t
         "took": {"ms": ran_ms, "threads": threads, "own_s": own}})
 
 
-def _kept(look: Found, share: float) -> Prepared:
-    prepared = Prepared()
-    _kept_for_the_next_game(prepared, _game(), CHESS, WEIGHTS, LEGAL, LEGAL[3], look, look, share)
+def _kept(look: Found, share: float, prepared: Prepared | None = None) -> Prepared:
+    prepared = Prepared() if prepared is None else prepared
+    asyncio.run(_kept_for_the_next_game(prepared, _game(), CHESS, WEIGHTS, LEGAL, LEGAL[3], look, look, share))
     return prepared
 
 
@@ -83,7 +84,9 @@ def test_under_other_rules_or_another_judgement_it_is_only_checked() -> None:
     assert _now(prepared, 60.0, family=grown) == "worked out ahead, to check"
 
 
-def test_a_games_looks_join_what_her_record_holds_by_its_end(tmp_path, monkeypatch) -> None:
+@pytest.fixture
+def record(monkeypatch):
+    """What her record holds beside it, with an answer worked out between games there; and what reads it again."""
     from core.runtime import what_she_learned
     from core.skills import screen_pursuit_board_of_pieces as board
 
@@ -92,15 +95,31 @@ def test_a_games_looks_join_what_her_record_holds_by_its_end(tmp_path, monkeypat
     monkeypatch.setattr(what_she_learned, "remember_beside",
                         lambda name, part, data, **_kw: beside.__setitem__((name, part), data) or True)
     monkeypatch.setattr(what_she_learned, "remember", lambda *_a, **_k: False)
-    before = Prepared(answers={"worked out between games": {"move": "a", "at": 1.0}})
-    record = board._her_record("a board")
-    beside[record, board._PREPARED] = before.as_bytes()
+    where = board._her_record("a board"), board._PREPARED
+    beside[where] = Prepared(answers={"worked out between games": {"move": "a", "at": 1.0}}).as_bytes()
+    return lambda: Prepared.from_bytes(beside[where])
+
+
+def test_each_look_is_in_her_record_as_soon_as_it_is_made(record) -> None:
+    """LIVE 21 December 2026 a game was cut short by a restart and what she had thought through in it was lost, so the
+    next one began with the same look: 84 s before her first move."""
+    from core.skills import screen_pursuit_board_of_pieces as board
+
+    prepared = Prepared()
+    prepared.put_down = lambda: board._keep_worked_out("a board", prepared)
+    _kept(_look(20_000, 45_000, ran_ms=60_000), share=60.0, prepared=prepared)
+    assert set(record().answers) == {"worked out between games", *prepared.answers} and not prepared.in_play
+    assert _now(record(), 60.0) == "worked out ahead"
+
+
+def test_a_games_looks_join_what_her_record_holds_by_its_end(record) -> None:
+    from core.skills import screen_pursuit_board_of_pieces as board
 
     prepared = _kept(_look(20_000, 45_000, ran_ms=60_000), share=60.0)
     looks = type("Looks", (), {"as_memory": lambda self: {}})()
     board._keep_what_she_learned("a board", looks, None, None, prepared=prepared)
 
-    held = Prepared.from_bytes(beside[record, board._PREPARED])
+    held = record()
     assert set(held.answers) == {"worked out between games", *prepared.answers} and not prepared.in_play
     assert _now(held, 60.0) == "worked out ahead"
 

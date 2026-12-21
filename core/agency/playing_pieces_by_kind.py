@@ -2302,7 +2302,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             if found.by not in ("the only move", "worked out to the end", "nothing can change after it"):
                 _judged(game, here, move, found)
                 if prepared is not None and not set_aside and looked_at is not None:
-                    _kept_for_the_next_game(prepared, game, family, weights, legal, move, found, looked_at, thinks)
+                    await _kept_for_the_next_game(prepared, game, family, weights, legal, move, found, looked_at, thinks)
             mine = said_of_a_move(family, game.believed, move, game.learned, game.first_is_hers)
             # Why goes to what the turn is to her, and to her log, rather than after every move in a set form: Bryan,
             # 4 December 2026, "Not just make it a report. Real Aura saying how she feels and what she's thinking".
@@ -2578,8 +2578,8 @@ def _as_played(game: _Game, move: Move) -> str:
             + _square_named(move.end, game.first_is_hers, rows, columns))
 
 
-def _kept_for_the_next_game(prepared: Any, game: _Game, family: Family, weights: Any, legal: list[Move], move: Move,
-                            found: Any, looked_at: Any, share: float) -> None:
+async def _kept_for_the_next_game(prepared: Any, game: _Game, family: Family, weights: Any, legal: list[Move], move: Move,
+                                  found: Any, looked_at: Any, share: float) -> None:
     """What her look at this turn came to, kept for the next game that comes back to this situation
     (core/agency/thinking_before_it_comes.py, ``thought_through``)."""
     from core.agency.thinking_before_it_comes import among
@@ -2587,6 +2587,8 @@ def _kept_for_the_next_game(prepared: Any, game: _Game, family: Family, weights:
     position = game.believed
     if prepared.thought_through(_a_place(position, game.learned.start, family), among(legal), move, found, looked_at,
                                 share, family, weights, position.count):
+        if prepared.put_down is not None:
+            await asyncio.to_thread(prepared.put_down)
         logger.info("what she found at turn %d is kept for the next game that comes back to it", game.made)
 
 

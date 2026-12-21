@@ -204,8 +204,11 @@ class Prepared:
     #: The answers a copy of the other side gave, run as the world runs it, by situation of theirs: how many times it
     #: gave each, the choices it was asked among, and which copy, run how, gave them.
     foretold: dict[str, dict[str, Any]] = field(default_factory=dict)
-    #: Her answers from the looks of the game being played, by situation: what goes into her record as it ends.
+    #: Her answers from the looks of the game being played, by situation: what has yet to go into her record.
     in_play: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: How those are put into her record, as the one who has it gives it. LIVE 21 December 2026 a game was cut short by a
+    #: restart, and what she had thought through in it was gone: it was kept only where a game came to an end.
+    put_down: Callable[[], None] | None = field(default=None, repr=False, compare=False)
 
     def answer(self, place: str, choices: str, *, count: int = 0, limit: int = 0) -> dict[str, Any] | None:
         """What she worked out for this situation among these choices (``among``), if she has. Where the rules end a
