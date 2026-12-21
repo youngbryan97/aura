@@ -250,7 +250,9 @@ def test_the_refusal_path_asks_whether_the_runtime_holds_the_answer() -> None:
     # top of a result it was holding.
     assert source.count("_chat_no_reply.what_a_turn_with_no_reply_returns(") == 2
     held = source.split("def what_the_runtime_held", 1)[1].split("\ndef ", 1)[0]
-    assert "_what_the_tools_found" in held, "a site that gives up without asking what its tools returned"
+    remaining = source.split("def _remaining_evidence", 1)[1].split("\ndef ", 1)[0]
+    assert "_remaining_evidence(message)" in held and "_what_the_tools_found()" in remaining, (
+        "a site that gives up without asking what its tools returned")
     assert "_self_health_answer_or_empty" in held, (
         "a refusal site stopped asking whether the runtime holds the answer"
     )

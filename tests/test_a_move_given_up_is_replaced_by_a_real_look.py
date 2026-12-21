@@ -126,6 +126,7 @@ def _played(monkeypatch, app: BoardApplication, given: list[float], *, share: fl
                                                                say=lambda _line: None, thinks_s=share))
         while not play.done() and not until():  # noqa: ASYNC110 - what is waited for is hers to do
             await asyncio.sleep(0.02)
+        assert until(), f"her play ended before it came to that: {play.result()}"
         play.cancel()
         stop.set()
         await asyncio.gather(play, answering, return_exceptions=True)

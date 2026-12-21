@@ -177,4 +177,5 @@ def test_the_route_passes_the_message_as_the_query() -> None:
     call = source[max(0, index - 600) : index]
 
     assert "build_file_context_block" in call
-    assert "query=body.message" in call
+    # What is left of the message to answer, or the whole of it.
+    assert "query=remaining_question or body.message" in call
