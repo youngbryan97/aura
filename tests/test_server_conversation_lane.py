@@ -9167,6 +9167,7 @@ async def test_api_chat_desktop_required_tells_an_unfounded_voice_intrusion(monk
                     "live_mind_snapshot_ready": True,
                     "live_mind_required_subsystems_ok": True,
                     **_bound_live_mind_controls_trace(),
+                    "semantic_completion_satisfied": True,
                     "response_path": "cognitive_engine",
                 }
             )
@@ -9228,6 +9229,9 @@ async def test_api_chat_desktop_required_tells_an_unfounded_voice_intrusion(monk
     assert response.status_code == 200
     assert b"desktop_response_quality_failed" in response.body
     assert b"served_repairable_draft" in response.body and b'"response_confidence":"degraded"' in response.body
+    contract = json.loads(response.body)["live_turn_contract"]
+    assert contract["semantic_completion_satisfied"] is False
+    assert contract["authored_answer_completion_proven"] is False
     assert all(kept["record_experience"] is False for _exchange, kept in completed_exchanges)
     assert b"53 * 296" not in response.body
     assert all("53 * 296" not in str(args) for args, _metadata in completed_exchanges)

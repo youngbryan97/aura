@@ -8098,6 +8098,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         response_confidence: str = "",
         status: str = "",
         reply_source: str = "",
+        terminal_draft_served: bool = False,
     ) -> dict[str, Any]:
         return _chat_turn_contract._build_live_turn_contract_payload(
             desktop_required=bool(desktop_requires_cognitive_engine),
@@ -8107,6 +8108,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             status=status,
             reply_source=reply_source,
             turn_trace=_live_turn_trace,
+            terminal_draft_served=terminal_draft_served,
         )
 
     def _enforce_main_requested_output_contract(reply_text: Any) -> tuple[str, bool]:
@@ -8841,7 +8843,10 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                         "reason": reason,
                         "conversation_lane": salvage_lane,
                         "response_confidence": "degraded",
-                        "live_turn_contract": salvage_contract,
+                        "live_turn_contract": _live_turn_contract(
+                            lane_status=salvage_lane, response_confidence="degraded",
+                            status=response_path, terminal_draft_served=True,
+                        ),
                     },
                     status_code=200,
                 )
@@ -10564,7 +10569,10 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                         "status": "cognitive_engine_served_repairable_draft",
                         "conversation_lane": lane,
                         "response_confidence": "bounded",
-                        "live_turn_contract": salvage_contract,
+                        "live_turn_contract": _live_turn_contract(
+                            lane_status=lane, response_confidence="bounded",
+                            status="cognitive_engine_served_repairable_draft", terminal_draft_served=True,
+                        ),
                     }
                 )
 

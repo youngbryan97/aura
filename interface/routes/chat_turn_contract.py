@@ -682,6 +682,7 @@ def _build_live_turn_contract_payload(
     status: str,
     reply_source: str = "",
     turn_trace: dict[str, Any] | None = None,
+    terminal_draft_served: bool = False,
 ) -> dict[str, Any]:
     """Machine-readable evidence for whether a live desktop turn used the full mind path."""
     lane = dict(lane_status or {})
@@ -1142,9 +1143,8 @@ def _build_live_turn_contract_payload(
         trace.get("semantic_completion_receipt_present")
         or qualified_recurrent_path_proven
     )
-    semantic_completion_satisfied = bool(
-        trace.get("semantic_completion_satisfied")
-        or qualified_recurrent_path_proven
+    semantic_completion_satisfied = not terminal_draft_served and bool(
+        trace.get("semantic_completion_satisfied") or qualified_recurrent_path_proven
     )
     state_native_output = bool(
         (qualified_recurrent_path_proven or response_authority_proven)
@@ -1152,7 +1152,9 @@ def _build_live_turn_contract_payload(
         and not unreceipted_runtime_replacement
         and not authorship_replacement_applied
     )
-    if "authored_answer_completion_proven" in trace:
+    if terminal_draft_served:
+        authored_answer_completion_proven = False
+    elif "authored_answer_completion_proven" in trace:
         # A merged append-only answer is assessed as one semantic object after
         # the final segment, so it may carry a stronger route-level proof than
         # the receipt for that final segment alone.
