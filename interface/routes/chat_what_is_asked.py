@@ -194,10 +194,13 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
                     return reading
                 client = her_client()
                 if client is None:
+                    logger.info("A turn asking for something was not read for what it asks: her model has no client yet.")
                     not_read(said)
                     return None
                 reads = get_what_is_asked()
                 if not await asyncio.to_thread(reads.ready, client):
+                    logger.info("A turn asking for something was not read for what it asks: the reading is not fitted on the "
+                                "model she runs (%s).", reads.model_of(client) or "it names none")
                     begin_reading_what_is_asked()
                     not_read(said)
                     return None

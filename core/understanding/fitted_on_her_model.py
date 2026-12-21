@@ -361,7 +361,11 @@ class FittedOnHerModel:
         """The probability of each kind for one transcript, or None where it is not read."""
         with self._lock:
             fitted, model = self._held.fitted, self._held.model
-        if fitted is None or model != await asyncio.to_thread(self.model_of, client):
+        now = await asyncio.to_thread(self.model_of, client)
+        if fitted is None or model != now:
+            logger.info("%s did not read a turn: %s.", self.name,
+                        "it is not fitted yet" if fitted is None else f"it was fitted on {model or 'no model'}, and her model "
+                        f"reads as {now or 'nothing'} now")
             return None
         observations = _TRANSCRIPT_STATES.get()
         key = (id(client), model, self._key(text))
@@ -371,9 +375,11 @@ class FittedOnHerModel:
                 return None
             got = await client.states_at_turn([text], in_a_turn=True)
             if len(got) != 1:
+                logger.info("%s did not read a turn: her model gave %d states for it.", self.name, len(got))
                 return None
             state = got[0]
         if model != self.model_of(client):
+            logger.info("%s did not read a turn: her model changed while it was read.", self.name)
             return None
         if observations is not None:
             observations[key] = state
