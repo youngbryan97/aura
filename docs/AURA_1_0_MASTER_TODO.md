@@ -141,16 +141,32 @@ The source regression now distinguishes search snippets from observed
 article text. In an isolated owner conversation, the follow-up renews
 only its own prior admissible public search. Without a confirmed article
 body, the runtime reports the recorded limitation without generation.
-The repair still needs a fresh signed replay.
+
+On December 21, signed revision `36e7ecdfa` searched for current news,
+fetched a market-data vendor's homepage, and provided zero news links.
+The follow-up reused that page and made no fresh search. The source
+regression now requires a delivered link to a body observed in the earlier
+turn before a page can suppress a retry. It covers a linked snippet, an
+uncited observed body, and a linked observed body. A failed retry reports
+its own result. The updated retry still needs a signed replay.
 
 The signed runtime subsequently reported a lock-order taint. The trace
 identified the speech preview parser running on the worker response
 listener's event loop. The grammar and quotation checks now run off that
 loop, and a finished or cancelled request cannot publish a preview after
 the check returns. A concurrency test cancels a request during the read and
-observes zero speech for it. Live certification still requires a clean run
-of this revision.
+observes zero speech for it. After a clean shutdown and signed launch of
+`36e7ecdfa`, three owner chat turns produced 6, 15 and 3 text preview frames.
+No lock-order violation appeared during the turns, and certification stayed
+ready. All three replies completed in their own conversation, with HTTP 404
+from a different conversation. This exercised typed previews.
 [Preview regression](../tests/test_governed_reply_previews.py)
+
+Typed previews now travel through a channel issued to the requesting
+WebSocket. The channel expires on disconnect. The transport regression
+exercises two owner sockets and a paired socket, and verifies that a preview
+reaches only the requesting one. The signed deployment of this transport
+change remains open. [Transport regression](../tests/test_a_reply_is_shown_as_it_forms.py)
 
 The owner-ingress regression now exercises a named retained game whose
 application window belongs to a different process, with and without a

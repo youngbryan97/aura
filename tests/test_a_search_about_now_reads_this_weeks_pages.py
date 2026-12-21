@@ -294,8 +294,12 @@ async def test_read_sources_reach_the_same_conversation_when_no_draft_answer_sur
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["search_snippet", "article_body"])
-async def test_only_an_observed_article_satisfies_the_prior_search(monkeypatch, kind):
+@pytest.mark.parametrize(("kind", "linked", "expected_retry"), [
+    ("search_snippet", True, True),
+    ("article_body", False, True),
+    ("article_body", True, False),
+])
+async def test_followup_needs_a_delivered_link_to_an_observed_article(monkeypatch, kind, linked, expected_retry):
     from types import SimpleNamespace
 
     from core.conversation import what_the_world_says as world
@@ -310,14 +314,17 @@ async def test_only_an_observed_article_satisfies_the_prior_search(monkeypatch, 
     reading = {"evidence_kind": kind, "material_digest": "a" * 64 if kind == "article_body" else "",
                "origin": "web", "title": "Today's bulletin", "location": "https://example.org/",
                "passage": "First bulletin of the day."}
+    unrelated = "https://example.net/other"
 
     async def recent(**_):
-        return [{"user": asked, "aura": "The earlier search returned a result."}]
+        site = reading["location"] if linked else unrelated
+        return [{"user": asked, "aura": f"The earlier search came back thin. [Page]({site})"}]
 
     async def search_skill(name, params, **_):
         assert name == "web_search"
         calls.append(params["query"])
-        return {"ok": True, "sources": [reading | {"url": reading["location"], "snippet": reading["passage"]}]}
+        sources = [reading | {"url": reading["location"], "snippet": reading["passage"]}] if kind == "search_snippet" else []
+        return {"ok": True, "sources": sources}
 
     async def gather(message, *, search=None, progress, **_):
         if search is not None:
@@ -335,9 +342,10 @@ async def test_only_an_observed_article_satisfies_the_prior_search(monkeypatch, 
     monkeypatch.setattr(world, "gather_world_evidence", gather)
     with bind_turn(TurnOutcome()) as turn, bind_turn_evidence_custody(session_id="followup", turn_id=turn.turn_id):
         await route._what_the_world_says_for_the_turn(followup, followup, session_id="followup")
-        if kind == "search_snippet":
+        if expected_retry:
             assert calls == [asked.rstrip("?")]
-            assert "No article text was confirmed" in supporting_reading_status(followup)
+            expected = "No article text was confirmed" if kind == "search_snippet" else "The web search returned no usable sources"
+            assert expected in supporting_reading_status(followup)
         else:
             assert not calls
             assert not supporting_reading_status(followup)
