@@ -79,13 +79,18 @@ def reply_as_it_forms(channel: str = "") -> Iterator[None]:
         yield
         return
 
+    closed = False
+
     def tell(**facts: Any) -> None:
-        send({"timestamp": time.time(), "type": "aura_turn", "key": key, **facts})
+        if not closed:
+            send({"timestamp": time.time(), "type": "aura_turn", "key": key, **facts})
 
     token = _TELL.set(tell)
     try:
         with bind_reply_stream(_ToTheWindow(tell)):
             yield
     finally:
-        tell(done=True)
+        # A child task can still carry this turn's context after the reply ends.
+        closed = True
         _TELL.reset(token)
+        send({"timestamp": time.time(), "type": "aura_turn", "key": key, "done": True})

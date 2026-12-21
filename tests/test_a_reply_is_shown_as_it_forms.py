@@ -78,6 +78,23 @@ def test_a_turn_asked_from_no_window_or_already_spoken_is_left_as_it_was(monkeyp
     assert sent == []
 
 
+@pytest.mark.asyncio
+async def test_a_child_with_copied_context_cannot_announce_work_after_the_reply_closed(monkeypatch, sent):
+    _asked_from(monkeypatch, "k1")
+    turn_finished = asyncio.Event()
+
+    async def delayed_status():
+        await turn_finished.wait()
+        forms.tell_the_window(doing="Looking into it")
+
+    with forms.reply_as_it_forms("window"):
+        child = asyncio.create_task(delayed_status())
+    turn_finished.set()
+    await child
+
+    assert sent == [{"key": "k1", "done": True}]
+
+
 def test_nothing_waits_in_a_stream_nobody_takes_from(monkeypatch, sent):
     _asked_from(monkeypatch, "k3")
     monkeypatch.setattr(forms, "SENT_EVERY_S", 3600.0)
