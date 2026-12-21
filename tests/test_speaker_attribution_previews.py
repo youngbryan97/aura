@@ -17,7 +17,7 @@ _MISATTRIBUTED = _SAFE_PREFIX + f'I said "{_USER_WORDS}" '
 _CORRECTED = _SAFE_PREFIX + f'You said "{_USER_WORDS}" '
 
 
-def test_only_the_requesting_turns_admitted_speech_controls_preview():
+async def test_only_the_requesting_turns_admitted_speech_controls_preview():
     spoken = []
     job = {
         "user_surface_validation_prompt": "What do you remember about our conversation?",
@@ -38,13 +38,13 @@ def test_only_the_requesting_turns_admitted_speech_controls_preview():
     with bind_turn_evidence_custody(session_id="different", turn_id="second"):
         assert record_turn_transcript([stamp_runtime_payload({"user": "How are you?", "aura": _USER_WORDS})])
         for text in (_SAFE_PREFIX, _MISATTRIBUTED, _MISATTRIBUTED + "There was more. ", _CORRECTED):
-            publish_owned_reply_preview(pending, deliveries, dict(frame, reply_preview=text))
+            await publish_owned_reply_preview(pending, deliveries, dict(frame, reply_preview=text))
 
     assert spoken == [_SAFE_PREFIX, _CORRECTED[len(_SAFE_PREFIX):]]
     assert delivery.delivered == _CORRECTED
 
 
-def test_missing_admitted_transcript_never_fabricates_speaker_evidence_from_prompt():
+async def test_missing_admitted_transcript_never_fabricates_speaker_evidence_from_prompt():
     spoken = []
     job = {
         "user_surface_validation_prompt": "What do you remember?",
@@ -54,11 +54,11 @@ def test_missing_admitted_transcript_never_fabricates_speaker_evidence_from_prom
     channel = SimpleNamespace(publish_threadsafe=spoken.append)
     delivery = ReplyPreviewDelivery.for_current_turn(channel, job)
     assert delivery.dialogue == ()
-    delivery.publish(_MISATTRIBUTED)
+    await delivery.publish(_MISATTRIBUTED)
     assert spoken == [_MISATTRIBUTED]
 
 
-def test_protected_examples_and_hypothetical_speech_remain_streamable():
+async def test_protected_examples_and_hypothetical_speech_remain_streamable():
     spoken = []
     examples = (
         f'If I said "{_USER_WORDS}" that would be a strange example. ',
@@ -70,30 +70,30 @@ def test_protected_examples_and_hypothetical_speech_remain_streamable():
             delivery = ReplyPreviewDelivery.for_current_turn(SimpleNamespace(publish_threadsafe=spoken.append), {
                 "user_surface_validation_prompt": "Can you illustrate this with a hypothetical quote?",
             })
-            delivery.publish(text)
+            await delivery.publish(text)
     assert spoken == list(examples)
 
 
-def test_explicitly_requested_fiction_can_contain_the_same_words_as_the_transcript():
+async def test_explicitly_requested_fiction_can_contain_the_same_words_as_the_transcript():
     spoken = []
     with bind_turn_evidence_custody(session_id="home", turn_id="first"):
         assert record_turn_transcript([stamp_runtime_payload({"user": _USER_WORDS, "aura": _REPLY_WORDS})])
         delivery = ReplyPreviewDelivery.for_current_turn(SimpleNamespace(publish_threadsafe=spoken.append), {
             "user_surface_validation_prompt": "Write a monologue for a theater teacher.",
         })
-        delivery.publish(_MISATTRIBUTED)
+        await delivery.publish(_MISATTRIBUTED)
     assert spoken == [_MISATTRIBUTED]
 
 
-def test_a_quote_cut_at_an_internal_sentence_waits_until_its_attribution_can_be_read():
+async def test_a_quote_cut_at_an_internal_sentence_waits_until_its_attribution_can_be_read():
     spoken = []
     with bind_turn_evidence_custody(session_id="home", turn_id="first"):
         assert record_turn_transcript([stamp_runtime_payload({"user": _USER_WORDS, "aura": _REPLY_WORDS})])
         delivery = ReplyPreviewDelivery.for_current_turn(SimpleNamespace(publish_threadsafe=spoken.append), {
             "user_surface_validation_prompt": "What did we say?",
         })
-        delivery.publish(f'I said "{_USER_WORDS} ')
-        delivery.publish(f'I said "{_USER_WORDS}" ')
+        await delivery.publish(f'I said "{_USER_WORDS} ')
+        await delivery.publish(f'I said "{_USER_WORDS}" ')
     assert spoken == []
 
 
@@ -113,7 +113,7 @@ def test_preview_keeps_the_same_complete_admitted_pairs_as_terminal_delivery():
     )
 
 
-def test_unavailable_speaker_reader_leaves_existing_preview_checks_in_charge(monkeypatch):
+async def test_unavailable_speaker_reader_leaves_existing_preview_checks_in_charge(monkeypatch):
     from core.conversation import quoted_speech_attribution
 
     spoken = []
@@ -128,11 +128,11 @@ def test_unavailable_speaker_reader_leaves_existing_preview_checks_in_charge(mon
 
     monkeypatch.setattr(quoted_speech_attribution, "quoted_speech_attribution_conflicts", unavailable)
     ordinary = 'That was an "important evening" in many respects. '
-    delivery.publish(ordinary)
+    await delivery.publish(ordinary)
     assert spoken == [ordinary]
 
 
-def test_mlx_captures_speaker_evidence_when_registering_the_preview(monkeypatch):
+async def test_mlx_captures_speaker_evidence_when_registering_the_preview(monkeypatch):
     from core.brain.llm.mlx_client import MLXLocalClient
     from core.conversation.reply_stream import ReplyStreamChannel, bind_reply_stream
 
@@ -154,6 +154,6 @@ def test_mlx_captures_speaker_evidence_when_registering_the_preview(monkeypatch)
                                           {"stream_user_surface": True,
                                            "user_surface_validation_prompt": "What do you remember?"}, "current")
             frame = {"id": "current", "action": "generate", "status": "progress", "reply_preview": _MISATTRIBUTED}
-            publish_owned_reply_preview(client._pending_generations, client._pending_reply_previews, frame)
+            await publish_owned_reply_preview(client._pending_generations, client._pending_reply_previews, frame)
             assert channel.stats.published == 0
     channel.close()

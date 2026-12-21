@@ -54,11 +54,11 @@ async def test_checked_worker_prefix_reaches_speech_before_the_answer_finishes(m
     async def cognition():
         with bind_reply_stream(channel):
             preview = ready_reply_preview(job, "Hello. I'm still composing", thinking=False, attempt=0)
-            publish_owned_reply_preview(pending, deliveries, {
+            await publish_owned_reply_preview(pending, deliveries, {
                 'id': 'current', 'action': 'generate', 'status': 'progress', 'reply_preview': preview,
             })
             await finish_cognition.wait()
-            deliveries['current'].publish("Hello. I'm still composing the rest. ")
+            await deliveries['current'].publish("Hello. There is another option. ")
 
     def speak(text):
         spoken.append(text)
@@ -75,7 +75,7 @@ async def test_checked_worker_prefix_reaches_speech_before_the_answer_finishes(m
         finish_cognition.set()
         await asyncio.wait_for(producer, timeout=1.)
         outcome = await asyncio.wait_for(consumer, timeout=1.)
-        assert outcome.spoken == "Hello. I'm still composing the rest."
+        assert outcome.spoken == "Hello. There is another option."
         assert not outcome.refused
     finally:
         finish_cognition.set()

@@ -143,6 +143,15 @@ only its own prior admissible public search. Without a confirmed article
 body, the runtime reports the recorded limitation without generation.
 The repair still needs a fresh signed replay.
 
+The signed runtime subsequently reported a lock-order taint. The trace
+identified the speech preview parser running on the worker response
+listener's event loop. The grammar and quotation checks now run off that
+loop, and a finished or cancelled request cannot publish a preview after
+the check returns. A concurrency test cancels a request during the read and
+observes zero speech for it. Live certification still requires a clean run
+of this revision.
+[Preview regression](../tests/test_governed_reply_previews.py)
+
 The owner-ingress regression now exercises a named retained game whose
 application window belongs to a different process, with and without a
 recorded interruption. Both cases report unavailable before governed

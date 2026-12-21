@@ -8738,7 +8738,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 # The warning above is the only place a gate veto over a real generation is visible.
                 logger.debug("Could not report the gate veto: %s", exc)
 
-            salvaged = _servable_draft_or_none(
+            salvaged = await asyncio.to_thread(
+                _servable_draft_or_none,
                 rejected_reply,
                 _semantic_user_message,
                 _live_turn_trace.get("turn_id") or _live_turn_trace.get("idempotency_key") or "",
@@ -10426,7 +10427,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             # below judged servable is served rather than traded for an
             # apology. The engine produced no ACCEPTABLE reply, which is not
             # the same as producing nothing.
-            salvaged_no_reply = _servable_draft_or_none(
+            salvaged_no_reply = await asyncio.to_thread(
+                _servable_draft_or_none,
                 "",
                 _semantic_user_message,
                 _live_turn_trace.get("turn_id") or _live_turn_trace.get("idempotency_key") or "",

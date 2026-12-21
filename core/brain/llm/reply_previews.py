@@ -1,9 +1,11 @@
 """Carry checked public sentences from one governed generation to its surface."""
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from core.conversation.unbacked_work_claims import unbacked_work_claims
 from core.voice.duplex.clause_chunker import completed_sentence_prefix
@@ -139,23 +141,33 @@ class ReplyPreviewDelivery:
             logger.debug("Preview speech record unavailable (%s).", type(exc).__name__)
             return cls(channel)
 
-    def publish(self, candidate: Any) -> None:
+    async def publish(self, candidate: Any, *, owned: Callable[[], bool] | None = None) -> None:
         if self.revised or not isinstance(candidate, str) or not candidate:
             return
         if not candidate.startswith(self.delivered):
-            # Final reconciliation owns a revised answer. Never concatenate it
-            # onto the earlier branch as though it were the next sentence.
+            # Final reconciliation owns a revised answer.
             self.revised = True
             return
         if self.withheld_prefix and candidate.startswith(self.withheld_prefix):
             return
-        # Provisional speech has no operation admission or execution receipt.
-        # Hold it for terminal delivery if the same claim check would cut it.
-        if unbacked_work_claims(candidate, user_message=self.user_message):
+        verdict = await asyncio.to_thread(self._read_preview, candidate)
+        # Ownership and the published prefix may have changed during the read.
+        if (owned is not None and not owned()) or self.revised or not candidate.startswith(self.delivered):
+            return
+        if verdict == "withhold":
             self.withheld_prefix = candidate
             return
-        # The listener runs outside the originating turn. Only the record
-        # captured when this request began can verify who said the words.
+        if verdict == "wait" or (self.withheld_prefix and candidate.startswith(self.withheld_prefix)):
+            return
+        delta = candidate[len(self.delivered):]
+        if delta:
+            self.channel.publish_threadsafe(delta)
+            self.delivered = candidate
+
+    def _read_preview(self, candidate: str) -> Literal["say", "wait", "withhold"]:
+        # Provisional speech carries no admission or execution receipt.
+        if unbacked_work_claims(candidate, user_message=self.user_message):
+            return "withhold"
         if self.user_message and any(mark in candidate for mark in ('"', "'", '“', '‘')):
             try:
                 from core.conversation.quoted_speech_attribution import (
@@ -164,26 +176,25 @@ class ReplyPreviewDelivery:
                 )
 
                 if unfinished_quoted_speech_attribution(candidate, user_message=self.user_message):
-                    return
+                    return "wait"
                 if self.dialogue and quoted_speech_attribution_conflicts(
                     candidate, self.dialogue, user_message=self.user_message,
                 ):
-                    # The terminal path can retain all independently supported
-                    # sentences. Do not publish the disputed quotation meanwhile.
-                    self.withheld_prefix = candidate
-                    return
+                    return "withhold"
             except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
                 logger.debug("Preview speaker check unavailable (%s).", type(exc).__name__)
-        delta = candidate[len(self.delivered):]
-        if delta:
-            self.channel.publish_threadsafe(delta)
-            self.delivered = candidate
+        return "say"
 
 
-def publish_owned_reply_preview(pending: dict, deliveries: dict, frame: dict) -> None:
+async def publish_owned_reply_preview(pending: dict, deliveries: dict, frame: dict) -> None:
     """Late, cancelled and unrelated IPC frames cannot speak into a turn."""
     request_id = frame.get('id')
     future, delivery = pending.get(request_id), deliveries.get(request_id)
-    if (frame.get('action') == 'generate' and frame.get('status') == 'progress'
-            and future is not None and not future.done() and delivery is not None):
-        delivery.publish(frame.get('reply_preview'))
+    if frame.get('action') != 'generate' or frame.get('status') != 'progress' or future is None or delivery is None:
+        return
+
+    def owned() -> bool:
+        return pending.get(request_id) is future and deliveries.get(request_id) is delivery and not future.done()
+
+    if owned():
+        await delivery.publish(frame.get('reply_preview'), owned=owned)

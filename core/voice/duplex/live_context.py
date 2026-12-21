@@ -282,7 +282,7 @@ class HerLiveContext:
                                          timeout_s=timeout_s)
         finally:
             self._opening, self._reading, self._speaking = "", None, False
-        if reply and (claims := unbacked_work_claims(reply, user_message=words)):
+        if reply and (claims := await asyncio.to_thread(unbacked_work_claims, reply, user_message=words)):
             reply = without_spans(reply, ((claim.start, claim.end) for claim in claims))
         if not reply or not reply.strip():
             self._said_into = ""

@@ -9004,7 +9004,7 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
                     if owned_response and res.get('reply_preview'):
                         from core.brain.llm.reply_previews import publish_owned_reply_preview
 
-                        publish_owned_reply_preview(
+                        await publish_owned_reply_preview(
                             self._pending_generations,
                             getattr(self, '_pending_reply_previews', {}), res,
                         )

@@ -65,12 +65,12 @@ def test_no_preview_without_a_valid_user_request_binding(validator):
     assert not validator
 
 
-def test_cumulative_previews_emit_only_the_new_prefix_and_stop_at_a_revision():
+async def test_cumulative_previews_emit_only_the_new_prefix_and_stop_at_a_revision():
     spoken = []
     delivery = ReplyPreviewDelivery(SimpleNamespace(publish_threadsafe=spoken.append))
     for text in ['Hello.', 'Hello.', "Hello. I'm here.", 'A different answer.',
                  "Hello. I'm here. This must not follow the revised branch."]:
-        delivery.publish(text)
+        await delivery.publish(text)
     assert spoken == ['Hello.', " I'm here."]
     assert delivery.revised
 
@@ -80,43 +80,43 @@ def test_cumulative_previews_emit_only_the_new_prefix_and_stop_at_a_revision():
     "I'll calculate `53 * 296`. ",
     "I will save the document. ",
 ])
-def test_a_work_promise_stays_buffered_until_terminal_delivery(claim):
+async def test_a_work_promise_stays_buffered_until_terminal_delivery(claim):
     spoken = []
     prefix = "The project has an index. "
     delivery = ReplyPreviewDelivery.for_current_turn(SimpleNamespace(publish_threadsafe=spoken.append), {
         'user_surface_validation_prompt': "Can you inspect the project?",
     })
 
-    delivery.publish(prefix)
-    delivery.publish(prefix + claim)
-    delivery.publish(prefix + claim + "There is also a README. ")
-    delivery.publish(prefix + "You can run `ls -l` in the project directory. ")
+    await delivery.publish(prefix)
+    await delivery.publish(prefix + claim)
+    await delivery.publish(prefix + claim + "There is also a README. ")
+    await delivery.publish(prefix + "You can run `ls -l` in the project directory. ")
 
     assert spoken == [prefix, "You can run `ls -l` in the project directory. "]
 
 
-def test_a_requested_monologue_can_stream_its_characters_promise():
+async def test_a_requested_monologue_can_stream_its_characters_promise():
     spoken = []
     delivery = ReplyPreviewDelivery.for_current_turn(SimpleNamespace(publish_threadsafe=spoken.append), {
         'user_surface_validation_prompt': "Write a monologue for a cartographer.",
     })
-    delivery.publish("I'll calculate `53 * 296`. ")
+    await delivery.publish("I'll calculate `53 * 296`. ")
     assert spoken == ["I'll calculate `53 * 296`. "]
 
 
-def test_stale_and_foreign_frames_never_reach_another_requests_channel():
+async def test_stale_and_foreign_frames_never_reach_another_requests_channel():
     spoken = []
     delivery = ReplyPreviewDelivery(SimpleNamespace(publish_threadsafe=spoken.append))
     future = Future()
     pending = {'current': future}
     deliveries = {'current': delivery, 'retired': delivery}
     frame = {'action': 'generate', 'status': 'progress', 'reply_preview': 'Hello.'}
-    publish_owned_reply_preview(pending, deliveries, dict(frame, id='retired'))
+    await publish_owned_reply_preview(pending, deliveries, dict(frame, id='retired'))
     assert not spoken
-    publish_owned_reply_preview(pending, deliveries, dict(frame, id='current'))
+    await publish_owned_reply_preview(pending, deliveries, dict(frame, id='current'))
     assert spoken == ['Hello.']
     future.cancel()
-    publish_owned_reply_preview(pending, deliveries, dict(frame, id='current', reply_preview='Hello. Late.'))
+    await publish_owned_reply_preview(pending, deliveries, dict(frame, id='current', reply_preview='Hello. Late.'))
     assert spoken == ['Hello.']
 
 
@@ -161,11 +161,11 @@ async def test_client_captures_the_callers_channel_and_releases_it_with_request_
                                       {'stream_user_surface': True}, 'current')
         frame = {'id': 'current', 'action': 'generate', 'status': 'progress', 'reply_preview': 'Hello. '}
         with bind_reply_stream(another_turn):
-            publish_owned_reply_preview(client._pending_generations, client._pending_reply_previews, frame)
+            await publish_owned_reply_preview(client._pending_generations, client._pending_reply_previews, frame)
             assert owner.stats.published == 1
             assert another_turn.stats.published == 0
             await client._finish_generation_ownership('current', future, None, release_lane=False)
-            publish_owned_reply_preview(client._pending_generations, client._pending_reply_previews,
+            await publish_owned_reply_preview(client._pending_generations, client._pending_reply_previews,
                                         dict(frame, reply_preview='Hello. Too late. '))
     assert client._pending_reply_previews == {}
     assert client._pending_generations == {}
@@ -188,7 +188,7 @@ def test_a_prompt_sent_rendered_says_itself_whether_thinking_was_closed(validato
     assert (preview == 'Hello. ') is ready
 
 
-def test_a_rejected_streamed_reply_is_retried_from_what_she_already_said(validator):
+async def test_a_rejected_streamed_reply_is_retried_from_what_she_already_said(validator):
     """LIVE 11 November 2026: a draft's checked sentences were spoken, a later one failed her self-claim check, and the
     whole draft was rewritten from nothing with nothing streamed: 38.8 s and 46 s of silence, then a "correction"."""
     from core.brain.llm.reply_previews import continuing_after, her_retry_continues
@@ -204,7 +204,7 @@ def test_a_rejected_streamed_reply_is_retried_from_what_she_already_said(validat
     delivery = ReplyPreviewDelivery(SimpleNamespace(publish_threadsafe=lambda chunk: published.append(chunk)),
                                     delivered=said)
     published = []
-    delivery.publish(preview)
+    await delivery.publish(preview)
     assert published == ['Good to hear you. ']
 
 
@@ -247,3 +247,35 @@ def test_the_token_loop_ends_the_draft_where_its_sentence_failed():
     loop = Path(__file__).resolve().parents[1].joinpath('core/brain/llm/mlx_worker.py').read_text()
     published = loop.index("'status': 'progress', 'reply_preview': preview,")
     assert loop.index('if a_sentence_failed(job):\n', published) - published < 400
+
+
+@pytest.mark.asyncio
+async def test_preview_check_leaves_the_event_loop_free_and_rechecks_ownership(monkeypatch):
+    import asyncio
+    import threading
+
+    loop = asyncio.get_running_loop()
+    in_reader = asyncio.Event()
+    release_reader = threading.Event()
+    read_threads = []
+    spoken = []
+
+    def read(*_args, **_kwargs):
+        read_threads.append(threading.get_ident())
+        loop.call_soon_threadsafe(in_reader.set)
+        assert release_reader.wait(3)
+        return ()
+
+    monkeypatch.setattr("core.brain.llm.reply_previews.unbacked_work_claims", read)
+    pending = {"current": Future()}
+    deliveries = {"current": ReplyPreviewDelivery(SimpleNamespace(publish_threadsafe=spoken.append))}
+    frame = {"id": "current", "action": "generate", "status": "progress", "reply_preview": "Hello. "}
+    preview = asyncio.create_task(publish_owned_reply_preview(pending, deliveries, frame))
+    try:
+        await asyncio.wait_for(in_reader.wait(), timeout=2)
+        assert len(read_threads) == 1 and read_threads[0] != threading.get_ident()
+        pending.pop("current").cancel()
+    finally:
+        release_reader.set()
+        await preview
+    assert spoken == []

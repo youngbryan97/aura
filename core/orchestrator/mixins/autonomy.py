@@ -996,7 +996,8 @@ class AutonomyMixin:
                 if (not message or current_desk_conversation() != conversation or foreground_activity_reason()
                         or under_way()):
                     return
-                if unbacked_work_claims(message):
+                if (await asyncio.to_thread(unbacked_work_claims, message)
+                        or current_desk_conversation() != conversation or foreground_activity_reason() or under_way()):
                     return
                 decision = await self.emit_spontaneous_message(
                     message, origin=f"agency_core.{action['source']}", modality="chat",
