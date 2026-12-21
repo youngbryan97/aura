@@ -12,6 +12,8 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
+import pytest
+
 from core.brain.inference_gate import InferenceGate
 from core.brain.what_instructs import instructing_sentences
 
@@ -64,3 +66,40 @@ def test_her_dream_is_a_reading_of_what_she_dreams_from(monkeypatch):
     assert asked and "Bryan laughed at the hula hoop story" in asked[0]
     assert instructing_sentences(asked[0]) == [], asked[0]
     assert "SYSTEM ROLE" not in asked[0] and "TASK" not in asked[0]
+
+
+@pytest.mark.parametrize("hold", ["foreground_reserved", ""])
+def test_dream_fallback_only_retries_an_unexplained_empty_generation(monkeypatch, hold):
+    from core.adaptation import dream_journal
+    from core.brain.types import ThinkingMode
+
+    seed = SimpleNamespace(description="A lamp was switched on", full_description="",
+                           emotional_valence=0.6, arousal=0.7, importance=0.8, timestamp=0.0, participants=[])
+    modes = []
+    incidents = []
+
+    async def think(prompt, *, mode, **kwargs):
+        modes.append(mode)
+        return SimpleNamespace(content="", metadata={"deferred_reason": hold} if hold else {})
+
+    async def seeds():
+        return [seed]
+
+    journal = object.__new__(dream_journal.DreamJournal)
+    journal.memory = SimpleNamespace(episodic=None)
+    journal.brain = SimpleNamespace(think=think)
+    monkeypatch.setattr(journal, "retrieve_dream_seeds", seeds)
+    monkeypatch.setattr(journal, "_save_dream", lambda *_: pytest.fail("Empty dream journaled"))
+    monkeypatch.setattr(dream_journal.ServiceContainer, "get", lambda name, default=None: default)
+    monkeypatch.setattr(dream_journal, "record_degraded_event", lambda subsystem, cause, **kwargs: incidents.append(cause))
+
+    result = asyncio.run(journal.synthesize_dream())
+
+    if hold:
+        assert result == {"status": "deferred", "reason": hold}
+        assert modes == [ThinkingMode.CREATIVE]
+        assert incidents == []
+    else:
+        assert result is None
+        assert modes == [ThinkingMode.CREATIVE, ThinkingMode.DEEP, ThinkingMode.FAST]
+        assert incidents == ["empty_dream_output"]

@@ -165,6 +165,9 @@ class DreamJournal:
                     dream_content = str(dream_content or "").strip()
                     if dream_content:
                         break
+                    metadata = getattr(res, "metadata", None)
+                    if isinstance(metadata, dict) and (reason := metadata.get("deferred_reason")):
+                        return {"status": "deferred", "reason": reason}
                 except (RuntimeError, AttributeError, TypeError) as exc:
                     record_degradation('dream_journal', exc)
                     last_exc = exc

@@ -2396,17 +2396,21 @@ class CognitiveEngine(_RunsTheThinkingLoop, _AnswersTheDesktopDirectly, _RunsIts
         )
         context["cognitive_execution_scope"] = execution_scope.value
 
-        if is_background:
-            suppression_reason = self._background_suppression_reason()
-            if suppression_reason:
-                _note_refused_thought(origin, suppression_reason)
-                return self._empty_thought(
-                    mode, f"background_thought_suppressed:{suppression_reason}"
-                )
+        suppression_reason = self._background_suppression_reason() if is_background else ""
+        suppressed_as = f"background_thought_suppressed:{suppression_reason}"
+        if not suppression_reason and self._should_suppress_background_reflection(mode, is_background):
+            suppression_reason = f"active_service_window:{mode.name}"
+            suppressed_as = "background_reflection_suppressed"
+        if suppression_reason:
+            from core.runtime.turn_origin import a_person_is_waiting
 
-        if self._should_suppress_background_reflection(mode, is_background):
-            _note_refused_thought(origin, f"active_service_window:{mode.name}")
-            return self._empty_thought(mode, "background_reflection_suppressed")
+            _note_refused_thought(origin, suppression_reason)
+            held = self._empty_thought(mode, suppressed_as)
+            turn = current_turn()
+            if turn is not None and not (a_person_is_waiting(turn.origin) or a_person_is_waiting(origin)):
+                turn.record_deferral(reason=suppression_reason, authority="cognitive_engine_admission")
+                held.metadata["deferred_reason"] = suppression_reason
+            return held
 
         # The first 50 characters of every objective went to the log sink as
         # typed. A person's message can open with an address, a token, or a

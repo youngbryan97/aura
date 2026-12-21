@@ -479,6 +479,8 @@ def test_cognitive_engine_uses_canonical_context_assembler():
 
 @pytest.mark.asyncio
 async def test_cognitive_engine_suppresses_background_thoughts_when_background_policy_blocks(monkeypatch):
+    from core.runtime.turn_outcome import OutcomeStatus, TurnOutcome, bind_turn
+
     engine = CognitiveEngine()
     state = AuraState.default()
     repo = StateRepositoryFixture(state)
@@ -492,15 +494,19 @@ async def test_cognitive_engine_suppresses_background_thoughts_when_background_p
         lambda *args, **kwargs: "failure_lockdown_0.20",
     )
 
-    thought = await engine.think(
-        "Distill this memory to its essential insight.",
-        mode=ThinkingMode.FAST,
-        origin="sovereign_pruner",
-        is_background=True,
-    )
+    outcome = TurnOutcome(origin="sovereign_pruner")
+    with bind_turn(outcome):
+        thought = await engine.think(
+            "Distill this memory to its essential insight.",
+            mode=ThinkingMode.FAST,
+            origin="sovereign_pruner",
+            is_background=True,
+        )
 
     assert thought.metadata["suppressed"] is True
     assert "background_thought_suppressed" in thought.reasoning[0]
+    assert thought.metadata["deferred_reason"] == "failure_lockdown_0.20"
+    assert outcome.finalize().status is OutcomeStatus.DEFERRED
 
 
 @pytest.mark.asyncio

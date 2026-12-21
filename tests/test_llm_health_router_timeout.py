@@ -1078,6 +1078,37 @@ async def test_background_requests_are_suppressed_during_router_high_pressure_mo
     assert client.calls == 0
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_lane_fails", [False, True])
+async def test_background_router_preserves_admission_outcome_in_request_metadata(monkeypatch, first_lane_fails):
+    from core.brain.llm_health_router import BRAINSTEM_ENDPOINT, FALLBACK_ENDPOINT
+
+    router = HealthAwareLLMRouter()
+    for name, tier in ((BRAINSTEM_ENDPOINT, "local_fast"), (FALLBACK_ENDPOINT, "emergency")):
+        router.register(name=name, url="internal", model="test", is_local=True,
+                        tier=tier, client=_NeverCalledClient())
+    monkeypatch.setattr(router, "_desktop_background_local_disabled", lambda: False)
+    monkeypatch.setattr(router, "_cortex_startup_quiet_window_active", lambda: False)
+    monkeypatch.setattr(router, "_foreground_quiet_window_active", lambda: False)
+    monkeypatch.setattr("core.runtime.service_access.resolve_inference_gate", lambda: None)
+    monkeypatch.setattr(
+        router, "_desktop_background_endpoint_deferral_reason",
+        lambda ep: None if first_lane_fails and ep.name == BRAINSTEM_ENDPOINT else "process_footprint",
+    )
+    dispatch = AsyncMock(return_value={"ok": False, "text": "", "error": "worker crashed"})
+    monkeypatch.setattr(router, "_call_endpoint", dispatch)
+    monkeypatch.setattr(router, "generate_with_metadata", router._generate_core)
+    sink = {}
+
+    result = await router.think("Consider this observation.", origin="dream_journal",
+                                is_background=True, _generation_metadata_sink=sink)
+
+    assert result is None
+    assert dispatch.await_count == int(first_lane_fails)
+    assert sink["error"] == ("worker crashed" if first_lane_fails else "process_footprint")
+    assert sink.get("deferred_reason") == (None if first_lane_fails else "process_footprint")
+
+
 class _FailedLocalClient:
     def __init__(self):
         self.calls = 0

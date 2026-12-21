@@ -157,14 +157,15 @@ class DreamerV2:
                 journal = DreamJournal(dual_memory=self.vector_memory, brain=self.brain)
                 logger.info("Attempting Qualia-Driven Dream Journaling...")
                 results["qualia_dream"] = await journal.synthesize_dream()
-                if emitter and results["qualia_dream"]:
-                    emitter.emit("Dream Journal", f"Abstract metaphor synthesized from {results['qualia_dream'].get('seed_count', 0)} episodic events.", level="info")
+                dream = results["qualia_dream"] or {}
+                if emitter and dream.get("dream_content"):
+                    emitter.emit("Dream Journal", f"Abstract metaphor synthesized from {dream.get('seed_count', 0)} episodic events.", level="info")
                     
                     # Inject the dream back into the waking consciousness stream
                     from core.container import ServiceContainer
                     agency = ServiceContainer.get("agency", default=None)
                     if agency and hasattr(agency, 'on_visual_change'):
-                        dream_txt = results['qualia_dream'].get('dream_content', '')
+                        dream_txt = dream["dream_content"]
                         agency.on_visual_change(f"[INTERNAL DREAM MEMORY]: {dream_txt[:200]}...")
                         logger.info("Dream injected into waking consciousness stream.")
                         

@@ -2003,6 +2003,13 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
                         **final_generation_kwargs,
                     )
                     generation_metadata, response_text = await self._execute_tenth_clock_same(is_background, latent_trace, ordinary_timeout, origin, router, router_generation_metadata_sink, think_coro)
+                    if (
+                        is_background
+                        and not response_text
+                        and (reason := router_generation_metadata_sink.get("deferred_reason"))
+                    ):
+                        state.response_modifiers["background_suppression"] = reason
+                        return state
 
                 from core.phases.kept_procedures_in_a_turn import planted_for
 

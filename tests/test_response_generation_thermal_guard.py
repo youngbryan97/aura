@@ -1404,6 +1404,37 @@ async def test_response_generation_suppresses_background_identity_refresh_when_r
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("current_hold", [True, False])
+async def test_background_response_records_only_its_own_router_deferral(monkeypatch, current_hold):
+    class EmptyRouter(_Router):
+        async def think(self, **kwargs):
+            self.calls.append(kwargs)
+            if current_hold:
+                kwargs["_generation_metadata_sink"]["deferred_reason"] = "process_footprint"
+            return None
+
+        def get_last_generation_metadata(self):
+            return {"deferred_reason": "other_call"}
+
+    state = AuraState()
+    state.cognition.current_objective = "Reflect on an earlier observation."
+    state.cognition.current_origin = "dream_journal"
+    state.cognition.current_mode = CognitiveMode.REACTIVE
+    router = EmptyRouter()
+    phase = ResponseGenerationPhase(_Container({"llm_router": router}))
+    monkeypatch.setattr("core.runtime.response_policy.background_response_suppression_reason", lambda *args, **kwargs: "")
+    monkeypatch.setattr(
+        "core.phases.response_generation.ContextAssembler.build_messages",
+        lambda *args, **kwargs: [{"role": "user", "content": "Reflect on an earlier observation."}],
+    )
+
+    result = await phase.execute(state)
+
+    assert router.calls and router.calls[0]["is_background"] is True
+    assert result.response_modifiers.get("background_suppression") == ("process_footprint" if current_hold else None)
+
+
+@pytest.mark.asyncio
 async def test_response_generation_suppresses_background_noise_objective(monkeypatch):
     state = AuraState()
     state.cognition.current_objective = "Task exception: database is locked while background cognitive state retries."

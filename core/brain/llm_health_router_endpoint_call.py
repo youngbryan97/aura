@@ -868,34 +868,26 @@ class _CallsTheEndpoint:
                 chain_entry["status"] = "skipped"
                 chain_entry["skip_reason"] = "background_only_tier_for_foreground"
                 continue
-            if (
-                is_bg
-                and ep.is_local
-                and self._tier_is_background_only(tier_name)
-            ):
-                last_error = (
+            if is_bg and ep.is_local and self._tier_is_background_only(tier_name):
+                admission_hold = (
                     "desktop_background_local_disabled"
                     if self._desktop_background_local_disabled()
                     else "foreground_quiet_window"
                     if self._cortex_startup_quiet_window_active()
                     else self._desktop_background_endpoint_deferral_reason(ep)
                 )
-            if (
-                is_bg
-                and ep.is_local
-                and self._tier_is_background_only(tier_name)
-                and last_error
-            ):
-                self.last_background_error = last_error
-                self._log_background_deferral(
-                    scope="local_endpoint",
-                    origin=origin,
-                    reason=last_error,
-                    endpoint=ep.name,
-                )
-                chain_entry["status"] = "skipped"
-                chain_entry["skip_reason"] = last_error
-                continue
+                if admission_hold:
+                    self.last_background_error = admission_hold
+                    self._log_background_deferral(
+                        scope="local_endpoint",
+                        origin=origin,
+                        reason=admission_hold,
+                        endpoint=ep.name,
+                    )
+                    chain_entry["status"] = "skipped"
+                    chain_entry["skip_reason"] = admission_hold
+                    chain_entry["admission_hold"] = admission_hold
+                    continue
             # Dispatch-time admission: candidate enumeration used the
             # non-mutating probe_eligible, so grant the (single) half-open
             # probe lease here — and never dispatch to a circuit that is not
@@ -1018,6 +1010,15 @@ class _CallsTheEndpoint:
                 else:
                     self.last_user_error = last_error
 
+        eligible_chain = [
+            entry for entry in fallback_chain
+            if entry.get("skip_reason") != "background_blocked_from_primary_lane"
+        ]
+        admission_deferred = bool(
+            is_bg and eligible_chain and all(entry.get("admission_hold") for entry in eligible_chain)
+        )
+        if admission_deferred:
+            last_error = eligible_chain[0]["admission_hold"]
         if last_error == "unknown":
             # Every endpoint was SKIPPED, and each skip recorded why.
             #
@@ -1044,6 +1045,7 @@ class _CallsTheEndpoint:
             "model": "",
             "is_local": True,
             "fallback_chain": fallback_chain,
+            **({"deferred": True} if admission_deferred else {}),
         }
 
     @staticmethod

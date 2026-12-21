@@ -114,7 +114,9 @@ class DreamSkill(BaseSkill):
         if dream_journal and hasattr(dream_journal, "synthesize_dream"):
             try:
                 dream_result = await _maybe_await(dream_journal.synthesize_dream())
-                if dream_result:
+                if dream_result and dream_result.get("status") == "deferred":
+                    _set_status(results, "dream_journal", "deferred", reason=dream_result["reason"])
+                elif dream_result:
                     _set_status(
                         results,
                         "dream_journal",

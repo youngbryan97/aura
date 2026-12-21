@@ -2282,7 +2282,6 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
                 **kwargs,
             )
             if isinstance(result, dict):
-                self._publish_generation_metadata(result)
                 origin = str(kwargs.get("origin", "") or "").lower()
                 is_background = self._is_background_request(
                     origin=origin,
@@ -2291,13 +2290,15 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
                     explicit_foreground=bool(kwargs.get("foreground_request", False))
                     or bool(kwargs.get("health_probe", False)),
                 )
-                if is_background:
+                if is_background and not str(result.get("text") or "").strip():
                     deferral_reason = _declared_background_deferral_reason(result)
                     if deferral_reason:
+                        result = {**result, "deferred_reason": deferral_reason}
                         record_deferral(
                             origin=origin or "background",
                             reason=deferral_reason,
                         )
+                self._publish_generation_metadata(result)
             text = result.get("text", "") if isinstance(result, dict) else str(result)
             # GUARD: Never call .strip() on None
             stripped = text.strip() if text is not None else ""

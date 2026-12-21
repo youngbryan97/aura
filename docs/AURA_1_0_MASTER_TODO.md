@@ -199,6 +199,16 @@ offline regression coverage. A verified autonomous transformation and
 live mend remain open.
 [Runtime regression](../tests/test_mind_tick_runtime_contract.py)
 
+Later on that launch, certification reported ten recent empty cognitive
+turns while conversation and vault readiness remained available. The dream
+journal retried across reasoning modes after resource admission held it back.
+The source now carries the router's request-specific admission decision to
+the turn receipt and stops the journal's fallback chain on a deferral.
+Tests distinguish an entirely deferred cascade from one that attempted a
+worker and failed. The signed runtime still needs this revision.
+[Router regression](../tests/test_llm_health_router_timeout.py)
+· [Journal regression](../tests/test_nothing_tells_her_who_to_be_in_the_background.py)
+
 The owner-ingress regression now exercises a named retained game whose
 application window belongs to a different process, with and without a
 recorded interruption. Both cases report unavailable before governed
