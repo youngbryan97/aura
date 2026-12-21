@@ -99,6 +99,8 @@ class ActivityEvidence:
 
     goal_delta: Reading
     outcome_likelihood: Reading
+    #: Where the turn took some of what she had, the chance that it comes back before the end.
+    comes_back: Reading = field(default_factory=lambda: absent(source="activity:comes-back"))
 
 
 @dataclass(frozen=True)
@@ -174,6 +176,7 @@ class InteriorEvent:
             record["activity_evidence"] = {
                 "goal_delta": self.activity_evidence.goal_delta.to_dict(),
                 "outcome_likelihood": self.activity_evidence.outcome_likelihood.to_dict(),
+                "comes_back": self.activity_evidence.comes_back.to_dict(),
             }
         return record
 

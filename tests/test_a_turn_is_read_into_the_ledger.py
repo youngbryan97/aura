@@ -96,14 +96,13 @@ def test_nothing_read_leaves_the_event_as_it_was():
 
 
 def test_a_ledger_write_to_the_notes_is_not_dropped():
-    from core.interiority.service import InteriorityService
+    from core.interiority.service import _absorb_ledger_writes
 
-    service = InteriorityService.__new__(InteriorityService)
-    service.ledger = RelationalLedger()
-    service._absorb_ledger_writes(SimpleNamespace(ledger=(
+    ledger = RelationalLedger()
+    _absorb_ledger_writes(ledger, SimpleNamespace(ledger=(
         LedgerWrite("note_expectation", {"kind": "compliance", "subject": "bryan", "value": 0.4}),
     )))
-    assert service.ledger.notes.expectation("compliance", "bryan") == 0.4
+    assert ledger.notes.expectation("compliance", "bryan") == 0.4
 
 
 def test_the_exchange_before_a_turn_is_found_in_her_history():

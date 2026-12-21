@@ -8328,6 +8328,16 @@ needs her 27B free (her app down, or her app's own influence trials).
     (core/advanced_cognition/world_model.py), and custody is taken only by the harnesses. Each would need a judgement
     of what an event means, which her model may not make and a word list must not, so the gap is left open. Left:
     a reader of what an event does to what she or another holds, from her own records.
+  - 21 December. Irreversibility is read from her own record now, for whatever she measures as she goes
+    (`core/cognition/what_comes_back.py`). Where a level of hers falls, her chance of a game, it says how often such a
+    fall has been back before the end: the share that was left, bent by one number fitted on how her undertakings went
+    on. On her 43 kept games, each read by the others, 237 falls: squared error 0.190, against 0.246 for the share
+    alone and 0.259 for how often falls come back at all. Of a gain it says nothing, since there it did no better (0.186
+    against 0.179), and nothing where her undertakings do not foretell one another. What ended does not come back.
+    Over 415 turns of those games appraised offline, irreversibility was read on 25 and on none before, and gentleness
+    answered them. Stewardship, irony, landscape and pretense still wait on vulnerability or publicity, and despair
+    recognition and bereavement on a person's loss. Left: vulnerability, urgency and norm endorsement; the same reading
+    for a person she knows, whose state she keeps no path of; and the share of faculties that fire, live.
 - [ ] F09 Integration measures pass on every run. Not started. The system
   changes, never the battery. Lane: no, but the battery needs the machine to
   itself for hours.

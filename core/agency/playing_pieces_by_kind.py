@@ -3765,6 +3765,11 @@ def _her_chance(game: _Game, judgement: float) -> float | None:
     return game.held.chance(judgement) if game.held.says(judgement) else None
 
 
+def _comes_back(game: _Game, now: float | None) -> float | None:
+    """How likely what her chance has lost since her last turn is to come back before the end, by her own games."""
+    return None if game.chance_was is None or now is None else game.held.comes_back(game.chance_was, now)
+
+
 def _goes_on(game: _Game, family: Family, move: Move, found: Any, mine: str, because: str) -> None:
     """Her turn, as her systems hold it, to where it is felt and perhaps said (core/together/as_it_goes.py): what they
     did and whether she foresaw it, her chance before it and now, her move and her search's reason, and what she
@@ -3780,7 +3785,8 @@ def _goes_on(game: _Game, family: Family, move: Move, found: Any, mine: str, bec
             observed = {"unresolved_transition": "No intervening opposing move was verified from the observations."}
         try:
             game.goes(**observed, foresaw=(game.foreseen, game.foreseeable), chance_before=game.chance_was,
-                      chance_now=chance, mine=mine, because=because, expects=expects, hard=game.hard,
+                      chance_now=chance, comes_back=_comes_back(game, chance), mine=mine, because=because,
+                      expects=expects, hard=game.hard,
                       record=game.held.record())
         except (TypeError, ValueError, RuntimeError) as exc:
             record_degradation("playing_pieces_by_kind", exc, severity="info", action="a turn of the game went unfelt")
@@ -4157,6 +4163,8 @@ def _the_end(ended: str, game: _Game, tell: Callable[[str], None], *,
         # How it ended, to what it is to her, against the chance she gave it at her last move and her record before it.
         try:
             game.goes(ended=result, chance_before=game.chance_was, chance_now=outcome,
+                      # It is over, so nothing it took comes back.
+                      comes_back=0.0 if game.chance_was is not None and outcome < game.chance_was else None,
                       foresaw=(game.foreseen, game.foreseeable), record=game.held.record())
         except (TypeError, ValueError, RuntimeError) as exc:
             record_degradation("playing_pieces_by_kind", exc, severity="info", action="how the game ended went unfelt")

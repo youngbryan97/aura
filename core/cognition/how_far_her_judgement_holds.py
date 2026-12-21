@@ -41,6 +41,8 @@ from typing import Any
 
 import numpy as np
 
+from core.cognition.what_comes_back import WhatComesBack
+
 __all__ = ["ENOUGH_TO_SAY", "HowFarItHolds"]
 
 #: Judgements kept at most, the latest: an undertaking adds one for each decision in it.
@@ -113,6 +115,9 @@ class HowFarItHolds:
     #: How far off each undertaking's judgements were, read by the curve fitted on all the others, on average: None
     #: until there are enough to leave one out.
     held_out: float | None = None
+    #: The curve fitted on all the undertakings but one, by which one it was, and what they show of falls coming back.
+    _without: dict[int, tuple[float, float]] = field(default_factory=dict, repr=False, compare=False)
+    _comes_back: WhatComesBack | None = field(default=None, repr=False, compare=False)
 
     def now_against(self, strength: float | None, scale: float = 0.0) -> None:
         """She faces another side this strong (None where it is not known), and ``scale`` is what her judgement moves her
@@ -163,6 +168,7 @@ class HowFarItHolds:
         undertaking weighed as one."""
         undertakings = sorted(self.bearing())
         self.level, self.slope, self.held_out = 0.0, 0.0, None
+        self._without, self._comes_back = {}, None
         if not undertakings:
             return
         self.level, self.slope = self._fitted(facing=self.facing)
@@ -170,7 +176,7 @@ class HowFarItHolds:
             return
         errors = []
         for left_out in undertakings:
-            level, slope = self._fitted(facing=self.against.get(left_out), without=left_out)
+            level, slope = self._without[left_out] = self._fitted(facing=self.against.get(left_out), without=left_out)
             mine = [(j, o) for j, o, u in self.pairs if u == left_out]
             errors.append(sum((_read(level, slope, j) - o) ** 2 for j, o in mine) / len(mine))
         self.held_out = sum(errors) / len(errors)
@@ -181,6 +187,20 @@ class HowFarItHolds:
         if len(self.bearing()) < ENOUGH_TO_SAY:
             return None
         return _read(self.level, self.slope, judgement)
+
+    def comes_back(self, was: float, now: float) -> float | None:
+        """How likely her chance, fallen from ``was`` to ``now``, is to get back there before the end, as her undertakings
+        have shown (core/cognition/what_comes_back.py); None where it did not fall or they do not say. Each undertaking's
+        judgements are read by the curve fitted on all the others."""
+        if self._comes_back is None:
+            levels: dict[int, list[float]] = {}
+            came_to: dict[int, float] = {}
+            for judgement, outcome, undertaking in self.pairs:
+                if undertaking in self._without:
+                    levels.setdefault(undertaking, []).append(_read(*self._without[undertaking], judgement))
+                    came_to[undertaking] = outcome
+            self._comes_back = WhatComesBack.seen_in([seen + [came_to[u]] for u, seen in levels.items()])
+        return self._comes_back.chance(was, now)
 
     def even_at(self, scale: float) -> float:
         """The judgement at which her chance against this side is even: what a drawn game is worth to her, in her

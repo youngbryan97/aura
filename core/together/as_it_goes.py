@@ -82,6 +82,8 @@ class ATurnOfIt:
     #: Her chance of what she wants, read off what her judgements have come to, before the other's turn and now.
     chance_before: float | None = None
     chance_now: float | None = None
+    #: Where that chance fell, how likely it is to be back where it was before the end; None where nothing of hers says.
+    comes_back: float | None = None
     #: What she did, and the reason her systems give for it.
     mine: str = ""
     because: str = ""
@@ -156,6 +158,8 @@ def what_it_is_to_her(turn: ATurnOfIt, service: Any = None) -> Any:
             else measured(moved, source="activity:goal-progress"),
             outcome_likelihood=absent(source="activity:outcome-likelihood") if expected is None
             else measured(expected, source="activity:outcome-likelihood"),
+            comes_back=absent(source="activity:comes-back") if turn.comes_back is None
+            else measured(max(0.0, min(1.0, turn.comes_back)), source="activity:comes-back"),
         ),
     )
     evaluated = service.appraise_event(event, include_ambient=False)

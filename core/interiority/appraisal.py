@@ -359,6 +359,9 @@ class AppraisalEngine:
             return event.channel("context").at_least(
                 measured(1.0, source="event:loss-kind")
             )
+        if event.activity_evidence is not None and event.activity_evidence.comes_back.present:
+            back = event.activity_evidence.comes_back
+            return replace(back, value=1.0 - _clamp(back.value))
         undo = self._ledger.notes.undo_cost(event.object)
         if undo is None:
             return absent(source="ledger:no-undo-cost")
