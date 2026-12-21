@@ -213,3 +213,31 @@ def test_what_led_on_every_time_and_answered_without_it_here_is_not_pressed_on_h
     label = " / ".join(CARDS[0][1:])
     asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, {"ways_on_answered": [label]}, nothing_answered=True))
     assert reader.read and reader.read[-1][0].startswith("Could you play")
+
+
+def test_presses_that_changed_nothing_are_kept_as_leading_nowhere(screen, monkeypatch, tmp_path) -> None:
+    """LIVE 21 December 2026 at a finished game she pressed the tab she was in already, "Player vs. Stockfish", twice in
+    every pursuit. Nothing changed for it, and nothing was kept of it, so she had it to learn again each time."""
+    from core.cognition import a_decision_asked_of_her_mind as mind
+
+    act = _it_came_to(monkeypatch, tmp_path, Puzzles=[0, 1])
+    monkeypatch.setattr(what_her_record_refutes, "how_far_each_follows",
+                        _a_reader({"play against an engine or a friend"}))
+    here = {(r["center_x"], r["center_y"]): r["text"] for r in _start_page()}
+
+    async def changes_nothing(x, y, **_kwargs):
+        screen.append(here[(x, y)])
+        return True
+
+    monkeypatch.setattr(surface, "click_normalized", changes_nothing)
+    keep: dict = {}
+    for _look in range(way_on.PRESSES_OF_A_WAY_ON + 1):
+        keep["way_on_looked_at"] = -1e9
+        asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, keep, nothing_answered=True))
+    cards = [f"{heading} {line} {button}" for _left, heading, line, button in CARDS]
+    came = mind.what_each_came_to(mind.Asked(kind=way_on.WAY_ON, options=tuple(cards), key=f"en-croissant|{act}"))
+    assert dict(came) == {cards[0]: (0, way_on.PRESSES_OF_A_WAY_ON),
+                          next(card for card in cards if card.startswith("Puzzles")): (0, 1)}
+    pressed = len(screen)
+    asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, {}, nothing_answered=True))
+    assert not set(screen[pressed:]) & set(CARDS[0][1:]), "the next time she does not press it at all"

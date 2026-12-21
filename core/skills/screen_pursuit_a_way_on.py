@@ -1012,9 +1012,15 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
     if exhausted:
         logger.info("the way on in %r, %r, has answered without what was asked coming of it; which other control does "
                     "the next step is put to her", target_app, texts[chosen][:80])
-        # It led nowhere: her memory of where it leads keeps that past this pursuit.
+        # It led nowhere: her memory of where it leads keeps that past this pursuit, for each press it was given. A press
+        # that changed nothing was kept nowhere. LIVE 21 December 2026 at a finished game she pressed the tab she was in
+        # already, "Player vs. Stockfish", twice in every pursuit, ten seconds each time.
         from core.cognition.a_decision_asked_of_her_mind import came_of_it
 
+        unanswered = keep.get("ways_on_without_an_answer", [])
+        for heard, text in [one for one in unanswered if one[1] == texts[chosen]]:
+            came_of_it(heard, text, False)
+        keep["ways_on_without_an_answer"] = [one for one in unanswered if one[1] != texts[chosen]]
         heard_ways = keep.get("ways_on_heard", [])
         for at, (heard, text) in enumerate(list(heard_ways)):
             if text == texts[chosen]:
@@ -1124,4 +1130,6 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
             return True
     if not made:
         _never_made(keep, control_label)
+    elif heard is not None:
+        keep.setdefault("ways_on_without_an_answer", []).append((heard, texts[chosen]))
     return False
