@@ -533,8 +533,10 @@ class ProactiveAnticipationEngine:
 
 def _the_host_as_read(state: dict[str, float | None]) -> str:
     """The machine she runs on as read this cycle: each figure that was read, and none that was not."""
+    from core.runtime.work_somebody_asked_for import under_way
+
     figures = (
-        ("processor in use", state.get("cpu_percent"), "{:.0f}%"),
+        ("processor in use by other work" if under_way() else "processor in use", state.get("cpu_percent"), "{:.0f}%"),
         ("memory in use", state.get("memory_percent"), "{:.0f}%"),
         ("memory available", state.get("memory_available_gb"), "{:.1f} GB"),
         ("data volume in use", state.get("disk_percent"), "{:.0f}%"),
@@ -543,7 +545,7 @@ def _the_host_as_read(state: dict[str, float | None]) -> str:
 
 
 def _a_cpu_reading() -> float | None:
-    """The host's processor use, or None when there is no reading to give.
+    """The host's processor use by other work than what somebody asked her for, or None when there is no reading to give.
 
     Read through the psutil shim, an unavailable or not-yet-taken figure came back as 100%. LIVE 15 November 2026,
     16:11: "CPU usage is at 100% — something is running hot" in her conversation, in her voice, five seconds after her
@@ -552,4 +554,4 @@ def _a_cpu_reading() -> float | None:
     from core.runtime.resource_observation import get_resource_observer
 
     compute = get_resource_observer().compute()
-    return float(compute.cpu_percent) if compute.cpu_percent_readable else None
+    return float(compute.straining_cpu_percent) if compute.cpu_percent_readable else None

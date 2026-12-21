@@ -15,6 +15,7 @@ from typing import Any
 
 import psutil
 
+from core.runtime import work_somebody_asked_for
 from core.runtime.lockdep import LockRank, checked_lock, get_validator
 from core.runtime.walks_on_one_thread import done_by_the_walker
 
@@ -70,6 +71,68 @@ _YIELDING_LOAD = 0.0
 #: The cores that work competing with this process keeps busy, its own among it, averaged over the same span: none
 #: until a reading has been taken, and the first is where the average begins.
 _COMPETING_CORES: float | None = None
+
+
+#: What work somebody asked her for takes of the processors: her own process, the application that work goes on in, and
+#: what either began. She is thinking, or the other side of a game is, because she was asked to play it. LIVE 21
+#: December 2026, asked for a game, her search was flagged every 15 s as an attack on the machine and put her in
+#: minimal mode; it had her read as failing; and it was told her as something noticed, for which her model wrote an
+#: opening move nobody had made. Only the readers that ask what strains her take it out: how many cores her search may
+#: have (``measured_competing_cores``) counts her own among what is busy, as before.
+_ASKED_SECONDS = 0.0
+_ASKED_SEEN: dict[tuple[int, float], float] = {}
+_ASKED_SCANNED_AT = 0.0
+_CPU_STRAINING_LAST_VALUE = 0.0
+
+
+def _asked_seconds_since_last_scan() -> float:
+    """The processor seconds that work somebody asked for took since the last scan, by processes at this one's priority
+    or above it: those below are counted as yielding. 0.0 where none is under way, and on the first scan of one, for
+    what was spent before it began was not spent on it."""
+    global _ASKED_SEEN, _ASKED_SCANNED_AT
+    if not work_somebody_asked_for.under_way():
+        _ASKED_SEEN, _ASKED_SCANNED_AT = {}, 0.0
+        return 0.0
+    applications = work_somebody_asked_for.the_applications_it_goes_on_in()
+    since, first, me = _ASKED_SCANNED_AT, not _ASKED_SCANNED_AT, os.getpid()
+    began: dict[int, list[psutil.Process]] = {}
+    of_it: list[psutil.Process] = []
+    try:
+        mine = os.getpriority(os.PRIO_PROCESS, 0)
+        for process in psutil.process_iter():
+            try:
+                with process.oneshot():
+                    if process.pid == me or (applications and process.name().casefold() in applications):
+                        of_it.append(process)
+                    else:
+                        began.setdefault(process.ppid(), []).append(process)
+            # not a failure: a process that has ended, or that this user may not read, is none of hers.
+            except (psutil.Error, OSError):
+                continue
+    except (AttributeError, OSError, psutil.Error) as exc:
+        logger.debug("The processes could not be read, so nothing is taken as work she was asked for: %s", exc)
+        return 0.0
+    seen: dict[tuple[int, float], float] = {}
+    added = 0.0
+    while of_it:
+        process = of_it.pop()
+        of_it.extend(began.pop(process.pid, ()))
+        try:
+            with process.oneshot():
+                if process.nice() > mine:
+                    continue
+                key, spent = (process.pid, process.create_time()), process.cpu_times()
+        # not a failure: as above, and what it began is still looked at.
+        except (psutil.Error, OSError):
+            continue
+        seen[key] = float(spent.user) + float(spent.system)
+        before = _ASKED_SEEN.get(key)
+        if before is not None:
+            added += max(0.0, seen[key] - before)
+        elif not first and key[1] >= since:
+            added += seen[key]
+    _ASKED_SEEN, _ASKED_SCANNED_AT = seen, time.time()
+    return added
 
 
 def _yielding_seconds_since_last_scan() -> float:
@@ -134,7 +197,7 @@ _CPU_SAMPLE_LOCK = checked_lock("resource_observation.cpu_sampler", rank=LockRan
 def _read_against_the_snapshot(now: float) -> float | None:
     """A reading over the time since the last snapshot, which then moves here. Called holding the lock."""
     global _CPU_SAMPLED_AT, _CPU_TIMES_AT, _CPU_LAST_VALUE, _CPU_EVER_MEASURED, _CPU_COMPETING_LAST_VALUE
-    global _COMPETING_CORES, _YIELDING_SECONDS, _YIELDING_LOAD
+    global _COMPETING_CORES, _YIELDING_SECONDS, _YIELDING_LOAD, _ASKED_SECONDS, _CPU_STRAINING_LAST_VALUE
     times = psutil.cpu_times()
     before = _CPU_TIMES_AT
     reading = _busy_percent(before, times) if before is not None else None
@@ -144,11 +207,14 @@ def _read_against_the_snapshot(now: float) -> float | None:
         return None
     yielded = _yielding_seconds_since_last_scan()
     _YIELDING_SECONDS += yielded
+    asked = _asked_seconds_since_last_scan()
+    _ASKED_SECONDS += asked
     passed = now - _CPU_SAMPLED_AT
     elapsed = float(sum(times)) - float(sum(before))
     _CPU_TIMES_AT, _CPU_SAMPLED_AT = times, now
     _CPU_LAST_VALUE, _CPU_EVER_MEASURED = reading, True
     _CPU_COMPETING_LAST_VALUE = max(0.0, reading - (100.0 * yielded / elapsed if elapsed > 0.0 else 0.0))
+    _CPU_STRAINING_LAST_VALUE = max(0.0, _CPU_COMPETING_LAST_VALUE - (100.0 * asked / elapsed if elapsed > 0.0 else 0.0))
     if passed > 0.0:
         kept = math.exp(-passed / LOAD_SPAN_S)
         _YIELDING_LOAD = _YIELDING_LOAD * kept + yielded / passed * (1.0 - kept)
@@ -163,6 +229,12 @@ def measured_competing_cpu_percent() -> float | None:
     yields to it. Read over the same window as ``measured_cpu_percent``, and on her event loop just as that is. None
     means no reading has been taken yet."""
     return None if measured_cpu_percent() is None else _CPU_COMPETING_LAST_VALUE
+
+
+def measured_straining_cpu_percent() -> float | None:
+    """Processor use by work that competes with this process and is not what somebody asked her for: what may be wrong
+    with the machine, rather than what she is doing with it. None where no reading has been taken yet."""
+    return None if measured_cpu_percent() is None else _CPU_STRAINING_LAST_VALUE
 
 
 def measured_yielding_load() -> float:
@@ -189,6 +261,12 @@ def yielding_cpu_seconds() -> float:
     """The processor seconds taken, since this process began reading them, by processes running at a lower priority
     than it: what a reader of the host's own counters takes out of their busy time over a period of its own."""
     return _YIELDING_SECONDS
+
+
+def asked_work_cpu_seconds() -> float:
+    """The processor seconds that work somebody asked for has taken, since this process began reading them: taken out
+    of busy time as ``yielding_cpu_seconds`` is."""
+    return _ASKED_SECONDS
 
 
 def measured_cpu_percent() -> float | None:

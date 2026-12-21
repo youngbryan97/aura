@@ -262,7 +262,8 @@ class ResourceMonitor:
             return float(compute.cpu_percent) if compute.cpu_percent_readable else None
         busy = float(compute.cpu_user_seconds) + float(compute.cpu_system_seconds)
         idle = float(compute.cpu_idle_seconds)
-        yielding = float(getattr(compute, "cpu_yielding_seconds", 0.0) or 0.0)
+        yielding = (float(getattr(compute, "cpu_yielding_seconds", 0.0) or 0.0)
+                    + float(getattr(compute, "cpu_asked_work_seconds", 0.0) or 0.0))
         before, self._cpu_counters_at = self._cpu_counters_at, (busy, idle, yielding)
         if before is None:
             return None
@@ -270,7 +271,8 @@ class ResourceMonitor:
         if busy_since < 0.0 or idle_since < 0.0 or busy_since + idle_since <= 0.0:
             return None
         # What ran at a lower priority yielded the processors to her, so it is no strain on her (Bryan, 10 December
-        # 2026): a test at nice 19 beside her had raised this to her minimal mode and been felt as damage.
+        # 2026): a test at nice 19 beside her had raised this to her minimal mode and been felt as damage. Nor is the
+        # work somebody asked her for: her own search in a game was flagged every 15 s of it (LIVE 21 December 2026).
         competing_since = max(0.0, busy_since - max(0.0, yielding - before[2]))
         return 100.0 * competing_since / (busy_since + idle_since)
 

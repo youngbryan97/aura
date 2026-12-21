@@ -375,7 +375,8 @@ def _sample_from_container() -> ViabilitySample:
     runtime_uptime = 0.0
     try:
         from core.runtime import resource_psutil as psutil
-        cpu = psutil.cpu_percent(interval=None)
+        # Thinking hard at what somebody asked her for is not failing.
+        cpu = psutil.straining_cpu_percent(interval=None)
         ram = psutil.virtual_memory().percent
         try:
             from core.runtime.disk_budget import state_volume_percent

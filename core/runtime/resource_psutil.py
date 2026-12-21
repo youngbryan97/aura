@@ -173,6 +173,14 @@ def competing_cpu_percent(interval: float | None = None) -> float:
     return float(compute.competing_cpu_percent) if compute.cpu_percent_readable else 100.0
 
 
+def straining_cpu_percent(interval: float | None = None) -> float:
+    """Processor use that may be something wrong with the machine: what competes with her and is not the work somebody
+    asked her for. 100 where nothing could be read, as ``cpu_percent`` is."""
+    del interval
+    compute = get_resource_observer().compute()
+    return float(compute.straining_cpu_percent) if compute.cpu_percent_readable else 100.0
+
+
 def cpu_count(logical: bool = True) -> int:
     del logical
     return int(get_resource_observer().compute().cpu_count)
@@ -536,6 +544,7 @@ __all__ = [
     "process_iter",
     "sensors_temperatures",
     "sensors_battery",
+    "straining_cpu_percent",
     "swap_memory",
     "virtual_memory",
     "wait_procs",

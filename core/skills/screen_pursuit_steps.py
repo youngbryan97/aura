@@ -484,9 +484,12 @@ async def _wait_for_a_screen_or_stop(
 
 
 async def _keep_the_screen_awake(display: AsyncExitStack, target_app: str) -> None:
-    """Keep the display awake while the pursuit looks and acts."""
+    """Keep the display awake while the pursuit looks and acts, and what it does there known as part of the work."""
+    from core.runtime.work_somebody_asked_for import goes_on_in
+
     from .screen_pursuit import record_degradation
 
+    display.enter_context(goes_on_in(target_app))
     try:
         from core.capabilities.keeping_the_screen_awake import keeping_it_awake_async
 

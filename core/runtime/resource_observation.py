@@ -33,10 +33,14 @@ from typing import Any, Protocol, runtime_checkable
 
 import psutil
 
+from core.runtime.cpu_sampler import asked_work_cpu_seconds as _asked_work_cpu_seconds
 from core.runtime.cpu_sampler import (
     measured_competing_cpu_percent as _measured_competing_cpu_percent,
 )
 from core.runtime.cpu_sampler import measured_cpu_percent as _measured_cpu_percent
+from core.runtime.cpu_sampler import (
+    measured_straining_cpu_percent as _measured_straining_cpu_percent,
+)
 from core.runtime.cpu_sampler import measured_yielding_load as _measured_yielding_load
 from core.runtime.cpu_sampler import yielding_cpu_seconds as _yielding_cpu_seconds
 from core.runtime.lockdep import LockRank, checked_lock
@@ -371,6 +375,10 @@ class ComputeObservation:
     #: The processor seconds that work at a lower priority took since this process began reading: what a reader of
     #: the counters above takes out of their busy time over a period of its own.
     cpu_yielding_seconds: float = 0.0
+    #: What of ``cpu_percent_competing`` is not work somebody asked her for, and the processor seconds that work took
+    #: since this process began reading: see ``straining_cpu_percent``.
+    cpu_percent_straining: float | None = None
+    cpu_asked_work_seconds: float = 0.0
     #: How much of ``load_1m`` is work at a lower priority than hers: see ``competing_load_1m``.
     load_1m_yielding: float = 0.0
 
@@ -390,6 +398,12 @@ class ComputeObservation:
         """What strains her: processor use by work that competes with her for the processors. ``cpu_percent`` is what
         the machine is doing, and says so where she reports it."""
         return self.cpu_percent if self.cpu_percent_competing is None else self.cpu_percent_competing
+
+    @property
+    def straining_cpu_percent(self) -> float:
+        """What may be wrong with the machine: processor use that competes with her and is not the work somebody asked
+        her for, her own or that of the application it goes on in."""
+        return self.competing_cpu_percent if self.cpu_percent_straining is None else self.cpu_percent_straining
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -1285,12 +1299,15 @@ class HostResourceObserver:
             cpu_times = psutil.cpu_times()
             cpu = _measured_cpu_percent()
             competing = _measured_competing_cpu_percent() if cpu is not None else None
+            straining = _measured_straining_cpu_percent() if cpu is not None else None
             return ComputeObservation(
                 provenance=provenance,
                 cpu_percent=0.0 if cpu is None else cpu,
                 cpu_percent_measured=cpu is not None,
                 cpu_percent_competing=competing,
                 cpu_yielding_seconds=_yielding_cpu_seconds(),
+                cpu_percent_straining=straining,
+                cpu_asked_work_seconds=_asked_work_cpu_seconds(),
                 load_1m_yielding=_measured_yielding_load(),
                 cpu_count=max(1, int(psutil.cpu_count() or os.cpu_count() or 1)),
                 load_1m=max(0.0, load_1m),
