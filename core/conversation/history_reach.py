@@ -191,7 +191,15 @@ def _read_as_it_goes(exchanges: Sequence[Any], sitting: range, sizes: Sequence[i
     exchange on that stays where it is until what has been said since is as much again."""
     if sum(sizes[index] for index in sitting) <= READ_AS_IT_GOES_CHARS:
         return sitting
-    marks = {index: hash(_exchange_text(exchanges[index])) for index in sitting}
+    from core.conversation.our_shared_past import current_shared_past_scope
+
+    scope = current_shared_past_scope()
+    audience = (scope.principal_id, scope.principal_surface, scope.session_id) if scope is not None else ()
+    marks = {}
+    for index in sitting:
+        exchange = exchanges[index]
+        identity = exchange.get("exchange_id")
+        marks[index] = hash((audience, identity or _exchange_text(exchange)))
     since, began = 0, {}
     for index in reversed(sitting):
         since += sizes[index]

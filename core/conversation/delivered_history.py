@@ -87,6 +87,8 @@ def _attested_pairs(
         remarks = _remarks(entry.get("said_after"))
         pair = {"user": user_text, "aura": "\n\n".join([aura_text, *remarks]),
                 "reply": aura_text, "remarks": remarks}
+        if isinstance(identity := entry.get("exchange_id"), str) and identity:
+            pair["exchange_id"] = identity
         # When it was last active, for where a sitting begins (core/conversation/sitting.py): when it was completed, or
         # when she last said something after it.
         completed = when(entry.get("timestamp"))

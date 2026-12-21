@@ -84,3 +84,30 @@ def test_the_conversation_is_not_cut_again_by_what_an_answer_affords():
     messages = [m for i in range(8) for m in ({"role": "user", "content": f"q{i} " + "w" * 300}, {"role": "assistant", "content": f"a{i} " + "w" * 900})]
     kept, note = _fit_history_to_what_is_left(messages, max_tokens=64)
     assert kept == messages and note == ""
+
+
+def test_a_stable_history_boundary_belongs_to_the_admitted_conversation(monkeypatch):
+    from collections import deque
+
+    from core.conversation import history_reach
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    monkeypatch.setattr(history_reach, "READ_AS_IT_GOES_CHARS", 100)
+    monkeypatch.setattr(history_reach, "LEFT_WHEN_LET_GO_CHARS", 50)
+    monkeypatch.setattr(history_reach, "_BEGAN_WITH", deque(maxlen=64))
+    now = time.time()
+    turns = [{"user": str(i), "aura": "a" * 19, "at": now - 12 + i, "exchange_id": f"turn-{i}"}
+             for i in range(8)]
+
+    original_scope = SharedPastScope("original", "one", "owner")
+    with bind_shared_past_scope(original_scope):
+        assert measure_reach(turns[:6], now=now).kept == (4, 5)
+        changed = [*turns[:4], {**turns[4], "aura": "b" * 19}, *turns[5:]]
+        assert measure_reach(changed, now=now).kept == (4, 5, 6, 7)
+    for scope in (
+        SharedPastScope("other", "one", "owner"),
+        SharedPastScope("original", "other", "owner"),
+        SharedPastScope("original", "one", "paired_device"),
+    ):
+        with bind_shared_past_scope(scope):
+            assert measure_reach(turns, now=now).kept == (6, 7)
