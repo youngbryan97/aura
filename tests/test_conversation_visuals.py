@@ -158,7 +158,7 @@ async def test_capture_releases_its_overlay_suspension_after_losing_the_acknowle
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("engine", "dimension"), [("chromium", 2), ("webkit", 3)])
+@pytest.mark.parametrize(("engine", "dimension"), [("chromium", 2), ("webkit", 3), ("chromium", 0)])
 async def test_plot_coordinates_are_readable_on_a_narrow_screen(engine, dimension):
     playwright = pytest.importorskip("playwright.async_api")
     static = ROOT / "interface" / "static"
@@ -175,6 +175,12 @@ async def test_plot_coordinates_are_readable_on_a_narrow_screen(engine, dimensio
             "points": [[-123.25, 0.0625, 1][:dimension], [9200.25, 24.0625, -14][:dimension]],
         }],
     }
+    if dimension == 0:
+        from core.cognition.scale_diagram import earth_moon_diagram
+
+        reply, _ = earth_moon_diagram("distance")
+    else:
+        reply = "```aura-plot\n" + json.dumps(plot) + "\n```"
     async with playwright.async_playwright() as app:
         try:
             browser = await getattr(app, engine).launch()
@@ -194,7 +200,19 @@ async def test_plot_coordinates_are_readable_on_a_narrow_screen(engine, dimensio
                 const content = document.querySelector('.msg-content');
                 content.innerHTML = window.AuraChatReading.render(reply);
                 window.AuraConversationVisuals.enhance(content);
-            }""", "```aura-plot\n" + json.dumps(plot) + "\n```")
+            }""", reply)
+            if dimension == 0:
+                circles = page.locator(".conversation-plot-series circle")
+                assert await circles.count() == 2
+                assert await circles.first.is_visible()
+                assert await circles.last.is_visible()
+                earth_radius = float(await circles.first.get_attribute("r"))
+                moon_radius = float(await circles.last.get_attribute("r"))
+                centers = [float(await circles.nth(index).get_attribute("cx")) for index in range(2)]
+                assert moon_radius / earth_radius == pytest.approx(1737.4 / 6371)
+                assert (centers[1] - centers[0]) / earth_radius == pytest.approx(384400 / 6371)
+                assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                return
             assert await page.locator(".conversation-plot-data").count() == 0
             await page.get_by_text("View coordinates", exact=True).click()
             data = page.get_by_role("region", name="Plot coordinates")

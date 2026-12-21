@@ -7947,8 +7947,10 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
     if _owner_text_turn and body.binding_reply_to is None and floor_input is None and calculation is None:
         from interface.routes.chat_bound_self import run_bound_self_description
 
-        from interface.routes.chat_floor_analysis import run_explicit_native_problem
+        from interface.routes.chat_floor_analysis import run_explicit_native_problem, run_scale_diagram
 
+        if not body.pasted and (diagram := await run_scale_diagram(_semantic_user_message)) is not None:
+            return diagram
         if (native_problem := await run_explicit_native_problem(
             _semantic_user_message, allow_named=not body.pasted,
         )) is not None:
@@ -11392,6 +11394,21 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                     authorship_effect="augmented_by_runtime",
                 )
                 _final_reply = _with_plots
+        if _final_reply and not (_qualified_exact_delivery or is_benchmark):
+            from interface.routes.chat_reply_assessment import _replayed_reply_abandons_the_question
+
+            if _replayed_reply_abandons_the_question(_semantic_user_message, _final_reply):
+                _append_turn_text_mutation(
+                    _live_turn_trace,
+                    stage="chat.replayed_reply_scope",
+                    method="hold_replayed_reply_from_different_topic",
+                    reasons=["reply_reused_across_unrelated_questions"],
+                    before=_final_reply,
+                    after="",
+                    deterministic=True,
+                    authorship_effect="replaced_by_runtime",
+                )
+                _final_reply = ""
         _bind_public_latent_output_quality(
             _live_turn_trace,
             user_message=_semantic_user_message,

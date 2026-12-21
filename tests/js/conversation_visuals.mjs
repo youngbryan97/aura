@@ -67,3 +67,18 @@ for (const faces of [[[0, 0, 2]], [[0, 1, 3]], [[0, 1, 1.5]], []]) {
     assert.equal(readPlot(JSON.stringify({ ...geometry, series: [{ ...triangle, faces }] })), null);
 }
 assert.equal(readPlot(JSON.stringify({ ...geometry, axes: ['X', 'Y'], series: [triangle] })), null);
+
+const equalScale = {
+    title: 'Circular objects',
+    caption: 'Both objects are drawn using the same physical scale.',
+    basis: 'computed',
+    axes: ['X', 'Y'],
+    scale: 'equal',
+    interactive: false,
+    series: [{ label: 'First', mode: 'circle', points: [[0, 0]], radius: 4 },
+             { label: 'Second', mode: 'circle', points: [[40, 0]], radius: 2 }],
+};
+assert.equal(readPlot(JSON.stringify(equalScale)).series[0].radius, 4);
+assert.equal(readPlot(JSON.stringify({ ...equalScale, scale: 'axis' })), null);
+assert.equal(readPlot(JSON.stringify({ ...equalScale, axes: ['X', 'Y', 'Z'] })), null);
+assert.equal(readPlot(JSON.stringify({ ...equalScale, series: [{ ...equalScale.series[0], radius: -1 }] })), null);

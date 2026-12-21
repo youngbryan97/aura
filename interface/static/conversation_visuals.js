@@ -209,17 +209,22 @@
             || !['computed', 'observed', 'illustrative'].includes(plot.basis)
             || !Array.isArray(plot.axes) || ![2, 3].includes(plot.axes.length)
             || !plot.axes.every(axis => label(axis, 40))
-            || (plot.scale !== undefined && (plot.scale !== 'axis' || plot.axes.length !== 3))
+            || (plot.scale !== undefined && plot.scale !== (plot.axes.length === 3 ? 'axis' : 'equal'))
             || typeof plot.interactive !== 'boolean'
             || !Array.isArray(plot.series) || !plot.series.length || plot.series.length > 6) return null;
         for (const series of plot.series) {
-            if (!hasOnly(series, ['label', 'points', 'mode', 'labels', 'faces']) || !label(series.label)
-                || !['line', 'points', 'surface'].includes(series.mode)
+            if (!hasOnly(series, ['label', 'points', 'mode', 'labels', 'faces', 'radius']) || !label(series.label)
+                || !['line', 'points', 'surface', 'circle'].includes(series.mode)
                 || !Array.isArray(series.points) || !series.points.length || series.points.length > 128
                 || series.points.some(point => !Array.isArray(point) || point.length !== plot.axes.length
                     || point.some(value => !Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER))
                 || (series.labels !== undefined && (!Array.isArray(series.labels)
                     || series.labels.length !== series.points.length || !series.labels.every(value => label(value))))) return null;
+            if (series.mode === 'circle') {
+                if (plot.scale !== 'equal' || series.points.length !== 1
+                    || !Number.isFinite(series.radius) || series.radius <= 0
+                    || series.radius > Number.MAX_SAFE_INTEGER) return null;
+            } else if (series.radius !== undefined) return null;
             if (series.mode === 'surface') {
                 if (plot.axes.length !== 3 || !Array.isArray(series.faces) || !series.faces.length || series.faces.length > 192
                     || series.faces.some(face => !Array.isArray(face) || face.length !== 3 || new Set(face).size !== 3
@@ -250,10 +255,18 @@
         const picture = svg('svg', { viewBox: spatial ? '0 0 440 316' : '0 0 540 300', role: 'img' });
         picture.setAttribute('aria-label', plot.title + '. ' + plot.caption);
         figure.append(picture);
-        const points = plot.series.flatMap(series => series.points);
+        const equalScale = plot.scale === 'equal';
         const bounds = plot.axes.map((_, axis) => [
-            Math.min(...points.map(point => point[axis])), Math.max(...points.map(point => point[axis])),
+            Math.min(...plot.series.flatMap(series => series.points.map(point => point[axis] - (series.radius ?? 0)))),
+            Math.max(...plot.series.flatMap(series => series.points.map(point => point[axis] + (series.radius ?? 0)))),
         ]);
+        const pixels = [450, 211];
+        const unitsPerPixel = equalScale ? Math.max(...bounds.map(([lo, hi], axis) => (hi - lo) / pixels[axis])) || 1 : 0;
+        if (equalScale) for (const [axis, [lo, hi]] of bounds.entries()) {
+            const middle = (lo + hi) / 2;
+            const half = unitsPerPixel * pixels[axis] / 2;
+            bounds[axis] = [middle - half, middle + half];
+        }
         const halves = bounds.map(([low, high]) => (high - low) / 2);
         const radius = Math.hypot(...halves) || 1;
         const scales = plot.scale === 'axis' ? halves.map(half => (half || 1) * Math.sqrt(3)) : halves.map(() => radius);
@@ -326,7 +339,13 @@
                     faces.sort((a, b) => depth(a) - depth(b));
                     for (const face of faces) group.append(svg('polygon', { points: xy(face), 'aria-hidden': 'true' }));
                 }
-                projected.forEach(([cx, cy], pointIndex) => {
+                if (series.mode === 'circle') {
+                    const [[cx, cy]] = projected;
+                    const shape = svg('circle', { cx, cy, r: series.radius / unitsPerPixel });
+                    shape.append(svg('title', {}, series.label + ' · radius ' + format(series.radius)));
+                    group.append(shape);
+                }
+                if (series.mode !== 'circle' && !(equalScale && series.mode === 'line')) projected.forEach(([cx, cy], pointIndex) => {
                     const selected = plot.interactive && index === samples[sample][0] && pointIndex === samples[sample][1];
                     const point = svg('circle', { cx, cy, r: selected ? 6 : 3 });
                     point.append(svg('title', {}, series.labels?.[pointIndex] || series.points[pointIndex].join(', ')));

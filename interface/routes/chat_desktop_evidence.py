@@ -1178,6 +1178,15 @@ def _only_hands_her_something_to_keep(user_message: str) -> bool:
 #: What a turn can ask for that a search of the web would only stand other people's pages beside.
 
 
+def _has_public_time_anchor(query: str) -> bool:
+    from core.conversation.word_markers import names_any
+
+    return names_any(query, {
+        "today", "yesterday", "tonight", "tomorrow", "right now", "this morning",
+        "this afternoon", "this evening", "last night", "this week", "latest news",
+    })
+
+
 async def _what_the_world_says_for_the_turn(
     user_message: str,
     effective_user_message: str,
@@ -1282,6 +1291,10 @@ async def _what_the_world_says_for_the_turn(
         outside = should_collect or current or seeks
     except _CHAT_RECOVERABLE_ERRORS:
         current, outside = False, should_collect
+    from core.language.search_request import asks_what_was_found
+
+    current = current or _has_public_time_anchor(public_query)
+    outside = outside or current
     previous = previous_reply = ""
     prior_answer = None
     try:
@@ -1293,6 +1306,14 @@ async def _what_the_world_says_for_the_turn(
         prior_answer = select_prior_delivered_answer(recent, session_id=session_id)
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat.world_evidence", exc, severity="info", action="read the request without the one before it")
+    continued_query = ""
+    if not public_query and previous and asks_what_was_found(user_message, grammar_only=True):
+        earlier_query = await asyncio.to_thread(inferred_public_query, previous)
+        if _has_public_time_anchor(earlier_query) and not (prior_answer and prior_answer.world_readings):
+            # The same conversation asked this public, time-sensitive question
+            # and retained no source answer. Reuse only its admissible query.
+            continued_query = public_query = earlier_query
+            current = outside = True
     ran: dict[str, tuple[dict[str, Any], int]] = {}
 
     # What may be sent out for this turn: the question it is, and what its own act of looking up names.
@@ -1349,7 +1370,7 @@ async def _what_the_world_says_for_the_turn(
     clock = the_turn_clock()
     reserve = _DESKTOP_COGNITIVE_MIN_REQUIRED_BUDGET_S + _DESKTOP_COGNITIVE_RESPONSE_RESERVE_S
     if clock is not None and (
-        instructed or bool(contract) or asks_for_sources(user_message) or links_in(user_message)
+        instructed or current or bool(contract) or asks_for_sources(user_message) or links_in(user_message)
     ):
         clock.ask_for(time.monotonic() - clock.started_at + LOOKING_UP_S + reserve,
                       "the requested source read and the answer each need time")
@@ -1430,7 +1451,7 @@ async def _what_the_world_says_for_the_turn(
             if look_ups:
                 await look_each_up(look_ups, look_up)
             evidence = progress if look_ups else await gather_world_evidence(
-                user_message, previous_request=previous, fetch=already_read_or_fetch,
+                continued_query or user_message, previous_request=previous, fetch=already_read_or_fetch,
                 search=None if contracted or search_failed or on_her_disk or not public_query else search,
                 outside_wanted=outside, read_since=turn_began,
                 render=_read_a_page_as_shown if current else None, now_wanted=current,
@@ -1475,6 +1496,14 @@ async def _what_the_world_says_for_the_turn(
     evidence.saved = evidence.saved or any(result.get("retained") is True for result, _ in ran.values())
     answer_from_earlier_reading(evidence, user_message, prior_answer)
     evidence.sources = within_the_evidence_budget(evidence.sources)
+    if current and public_query and not evidence.sources and (ran or evidence.searched or search_failed):
+        from core.conversation.supporting_evidence import record_public_search_disposition
+
+        if ran:
+            status = "empty" if any(result.get("ok") is True for result, _ in ran.values()) else "failed"
+        else:
+            status = "failed" if search_failed else "unconfirmed"
+        record_public_search_disposition(user_message, public_query, status=status)
     tool_during = (receipt.latency_s.get("tool", 0.0) if receipt is not None else 0.0) - tool_before
     record_latency("retrieval", max(0.0, time.monotonic() - looking_began - tool_during))
     rendered = evidence.render()

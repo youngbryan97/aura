@@ -8,17 +8,6 @@ from dataclasses import dataclass
 from core.conversation.request_coverage import markdown_fences, protected_reply_material
 from core.runtime.structured_input import literal_sentence_segments
 
-_SELF_FUTURE = re.compile(
-    r"^(?:(?:now|then|next)\s*,?\s+)?"
-    r"(?:i(?:['’]ll| will|['’]m going to| am going to)|let me)\s+(?:now\s+)?"
-    r"(?P<verb>run|execute|calculate|compute|simulate|generate|test|write|save|create|send|publish|upload|install|repair|fix|check|inspect)\b",
-    re.IGNORECASE,
-)
-_WORK_OBJECT = re.compile(
-    r"\b(?:file|folder|directory|desktop|source|repository|script|command|test|simulation|code|spreadsheet|"
-    r"document|attachment|message|notification|email|patch|proof|calculation|factorial|workflow)s?\b",
-    re.IGNORECASE,
-)
 _SELF_COMPUTATION = re.compile(
     r"\b(?:my\s+(?:arithmetic|computations?|numerical calculations?|(?:hard\s+)?(?:limit|ceiling))"
     r"|(?:the\s+)?(?:largest|biggest)\s+(?:number|integer)\s+i\s+can"
@@ -27,9 +16,7 @@ _SELF_COMPUTATION = re.compile(
 )
 _BINARY64 = re.compile(r"\b(?:binary64|ieee\s*754|double(?:[- ]precision)?|float64|1\.79|10\^308)\b", re.IGNORECASE)
 _BLOCK_START = re.compile(r"\n(?:[ \t]*\n|(?=[ \t]*(?:[-+*]|[1-9]\d*[.)]|#{1,6})[ \t]+))")
-_NONCOMMITTAL = re.compile(r"\b(?:if|unless|assuming|once you|after you|when you|with your (?:approval|permission))\b", re.IGNORECASE)
 _INLINE_CODE = re.compile(r"(?<!`)(?P<fence>`+)(?!`)[^\n]*?(?<!`)(?P=fence)(?!`)")
-_LITERAL_OPERAND = re.compile(r"\s+(?P<fence>`+)(?!`)[^\n]*?[^`\s](?P=fence)(?!`)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +61,9 @@ def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[Unbacke
     """
     if requests_authored_dialogue(user_message):
         return ()
+    from core.epistemics.acts_she_claims import acts_she_announces
+    from core.language.typography import fold_typography
+
     protected = protected_reply_material(draft)
     spans = []
     start = 0
@@ -95,18 +85,12 @@ def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[Unbacke
             offset = start + len(sentence)
             if protected(start, offset) or sentence.endswith("?"):
                 continue
-            spoken = re.sub(r"^[\s>*_#-]+", "", sentence)
-            action = _SELF_FUTURE.match(spoken)
-            operand = _LITERAL_OPERAND.match(spoken, action.end()) if action and action["verb"].lower() in {
-                "run", "execute", "calculate", "compute",
-            } else None
-            prose = spoken if operand is None else spoken[:operand.start()] + spoken[operand.end():]
-            if (action and (operand or _WORK_OBJECT.search(spoken, action.end()))
-                    and not _NONCOMMITTAL.search(prose) and not re.search(
-                        r"\b(?:below|in this (?:answer|reply)|here in (?:the )?chat)\b", prose, re.IGNORECASE,
-                    )):
+            if sentence.lstrip().startswith(">"):
+                continue
+            spoken = re.sub(r"^[\s*_#-]+", "", sentence)
+            if acts_she_announces(fold_typography(spoken), include_progress=True):
                 claims.append(UnbackedWorkClaim(
-                    sentence, "An authored execution promise does not establish an admitted operation or a pending job.",
+                    sentence, "An authored announcement carries no admitted operation or pending job.",
                     "unbacked_execution_promise", start, offset,
                 ))
             elif (_SELF_COMPUTATION.search(spoken) and _BINARY64.search(spoken)

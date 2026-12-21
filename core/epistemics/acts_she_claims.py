@@ -177,7 +177,30 @@ def _announced(verb: Any) -> bool:
     return False
 
 
-def acts_she_announces(text: str) -> list[tuple[str, str]]:
+def _in_progress(verb: Any) -> bool:
+    if verb.tag_ != "VBG" or verb.dep_ != "ROOT":
+        return False
+    subject = _whose(verb)
+    helpers = tuple(child for child in verb.children if child.dep_ in ("aux", "auxpass"))
+    if subject == "her":
+        return len(helpers) == 1 and helpers[0].lemma_ == "be" and helpers[0].tag_ == "VBP"
+    # A subjectless, standalone present-participle clause is the speaker's
+    # progress report. A gerund naming an activity has a different root.
+    return not subject and not helpers
+
+
+def _contingent(verb: Any) -> bool:
+    for clause in (verb, *verb.ancestors):
+        for child in clause.children:
+            if child.dep_ == "advcl" and any(
+                marker.dep_ == "mark" and marker.lower_ in {"if", "unless", "once", "after", "when", "provided"}
+                for marker in child.children
+            ):
+                return True
+    return False
+
+
+def acts_she_announces(text: str, *, include_progress: bool = False) -> list[tuple[str, str]]:
     """Each act ``text`` puts as hers and about to happen, as (sentence, act); [] when there is no parser. A reply
     whose sentences are mostly these, in a turn where none of them can happen, says what she would do in place of an
     answer."""
@@ -193,7 +216,12 @@ def acts_she_announces(text: str) -> list[tuple[str, str]]:
         if said.endswith("?"):
             continue
         for verb in sentence:
-            if verb.pos_ == "VERB" and _announced(verb) and not protected(verb.idx, verb.idx + len(verb)):
+            if verb.pos_ != "VERB" or protected(verb.idx, verb.idx + len(verb)):
+                continue
+            if include_progress and (_contingent(verb) or _said_by_another(verb)
+                                     or any(child.dep_ == "neg" for child in verb.children)):
+                continue
+            if _announced(verb) or (include_progress and _in_progress(verb)):
                 found.append((said, _the_act(verb)))
                 break
     return found

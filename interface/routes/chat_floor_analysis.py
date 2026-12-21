@@ -153,6 +153,38 @@ async def _work_observed_problem(
     )
 
 
+async def run_scale_diagram(said: str) -> JSONResponse | None:
+    from core.cognition.scale_diagram import earth_moon_diagram, earth_moon_view, might_continue_scale_diagram
+    from core.conversation.our_shared_past import current_shared_past_scope
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+    from core.runtime.turn_outcome import current_turn
+    from interface.routes.chat_http_shapes import OperationOutput
+    from interface.routes.chat_inquiry_clarification import _active_owner
+    from interface.routes.chat_memory_state import _recent_completed_conversation_exchanges
+
+    scope = current_shared_past_scope()
+    if scope is None or not _active_owner(said):
+        return None
+    view = earth_moon_view(said)
+    if view is None and might_continue_scale_diagram(said):
+        exchanges = await _recent_completed_conversation_exchanges(
+            current_user_message=said, session_id=scope.session_id, limit=2, allow_cross_session=False,
+        )
+        view = earth_moon_view(said, [(str(row.get("user") or ""), str(row.get("aura") or "")) for row in exchanges])
+    if view is None:
+        return None
+    reply, plot = earth_moon_diagram(view)
+    utterance_digest = sha256(said.encode()).hexdigest()
+    plot_digest = canonical_request_hash(plot)
+    if (turn := current_turn()) is not None:
+        turn.record_receipt("checked_scale_diagram", {
+            "utterance_digest": utterance_digest, "plot_sha256": plot_digest, "view": view,
+        }, once=True)
+    output = OperationOutput(reply, True, status="checked_scale_diagram",
+                             computation_evidence=(utterance_digest, plot_digest))
+    return await _deliver_source_computation(said, output, "the NASA reference dimensions", scope.session_id)
+
+
 async def run_explicit_native_problem(said: str, *, allow_named: bool = True) -> JSONResponse | None:
     """Deliver a whole typed problem through the same checked path as a source read."""
     from core.cognition.native_problem import read_native_request

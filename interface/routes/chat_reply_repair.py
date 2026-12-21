@@ -239,7 +239,8 @@ async def _through_the_record(user_message: str, reply_text: Any, refuted: Any =
     reply_text = await _correct_unfulfilled_write_claims(reply_text, user_message)
     from core.conversation.unbacked_work_claims import unbacked_work_claims
 
-    refuted = (*tuple(refuted or ()), *unbacked_work_claims(str(reply_text or ""), user_message=user_message))
+    announcements = await asyncio.to_thread(unbacked_work_claims, str(reply_text or ""), user_message=user_message)
+    refuted = (*tuple(refuted or ()), *announcements)
     # After the path check, so a reply that names a missing file is caught by that instrument first; this one catches
     # the completion claims that name no path and reach no lane with receipts.
     reply_text = _correct_unevidenced_action_claims(reply_text, user_message, refuted)
@@ -270,7 +271,7 @@ async def _what_her_record_leaves(
 
     if not str(reply_text or "").strip():
         return reply_text
-    direct = list(unbacked_work_claims(str(reply_text), user_message=user_message))
+    direct = list(await asyncio.to_thread(unbacked_work_claims, str(reply_text), user_message=user_message))
     inferred = []
     try:
         from core.epistemics.what_her_record_refutes import sentences_her_record_refutes

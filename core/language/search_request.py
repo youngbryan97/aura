@@ -289,13 +289,15 @@ def asks_about_grounds(text: str, *, grammar_only: bool = False) -> bool | None:
     return _ASKS_ABOUT_GROUNDS.decide_without_waiting(message)
 
 
-def asks_what_was_found(text: str) -> bool | None:
+def asks_what_was_found(text: str, *, grammar_only: bool = False) -> bool | None:
     """Whether ``text`` asks what a lookup found; None when neither reader can tell."""
     message = str(text or "").strip()
     if not message:
         return False
     if _FOUND_QUESTION.match(message):
         return True
+    if grammar_only:
+        return False
     return _ASKS_WHAT_WAS_FOUND.decide_without_waiting(message)
 
 

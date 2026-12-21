@@ -185,3 +185,49 @@ async def test_desktop_evidence_does_not_read_the_same_named_address_twice(monke
     question = f"Compare the dates given by {first} and {second}."
     await route._what_the_world_says_for_the_turn(question, question, session_id="scope", named_url_evidence=received)
     assert addresses == [second]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("original", "latest"), [
+    ("What's happening in the world today?", "What's happening in the world today?"),
+    ("What's happening in the world today?", "What did you find"),
+    ("Any news today?", "Any news today?"),
+    ("Any news today?", "What did you find"),
+    ("What is on my calendar today?", "What did you find"),
+])
+async def test_fresh_question_and_its_scoped_followup_reach_source_execution(monkeypatch, original, latest):
+    from core.conversation import what_the_world_says as world
+    from interface.routes import chat_capability_inventory, chat_desktop_evidence as route, chat_memory_state
+
+    sent = []
+
+    async def skill(name, params, *, extra_context, **_kwargs):
+        sent.append((name, params["query"], extra_context["recent_days"]))
+        return {"ok": True, "results": []}
+
+    async def gather(message, *, search=None, outside_wanted, now_wanted, progress, **_kwargs):
+        if search and outside_wanted and now_wanted:
+            query = message.rstrip("?")
+            progress.searched.append(query)
+            await search(query)
+        return progress
+
+    async def recent(**kwargs):
+        assert kwargs["allow_cross_session"] is False
+        return [{"user": original, "aura": "I haven't found sources."}]
+
+    monkeypatch.setattr(route, "_about_the_world_now", lambda *_: False)
+    monkeypatch.setattr(route, "_should_collect_desktop_required_search_evidence", lambda *_: (False, "", None))
+    monkeypatch.setattr(chat_memory_state, "_recent_completed_conversation_exchanges", recent)
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", skill)
+    monkeypatch.setattr(world, "gather_world_evidence", gather)
+    from core.conversation.supporting_evidence import source_findings_for_delivery
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    with bind_turn(TurnOutcome()) as turn, bind_turn_evidence_custody(session_id="followup", turn_id=turn.turn_id):
+        await route._what_the_world_says_for_the_turn(latest, latest, session_id="followup")
+        status, _ = source_findings_for_delivery(latest, "")
+        assert status == ("" if "my calendar" in original else "The web search returned no usable sources.")
+        assert source_findings_for_delivery("What was yesterday's weather?", "") == ("", False)
+    assert sent == ([] if "my calendar" in original else [("web_search", original.rstrip("?"), 7)])

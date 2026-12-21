@@ -67,3 +67,47 @@ def test_an_answer_that_says_what_she_will_do_once_is_served() -> None:
 ])
 def test_an_announced_act_is_read_from_the_grammar(sentence: str, announced: bool) -> None:
     assert bool(acts_she_announces(sentence)) is announced
+
+
+@pytest.mark.parametrize("wording", [
+    "Searching now.",
+    "Cataloguing the survey records.",
+    "Let me make sure I actually have the facts right before I tell you this — pulling the EHT details.",
+    "Let me run them properly now instead of guessing.",
+    "I’ll measure the coefficient with an instrument.",
+    "I'll execute `ls -l`.",
+])
+def test_draft_announcements_have_no_execution_authority(wording):
+    from core.conversation.unbacked_work_claims import unbacked_work_claims
+
+    first = "The source has not returned evidence."
+    draft = first + " " + wording
+    claim, = unbacked_work_claims(draft)
+    assert claim.sentence == wording and draft[claim.start:claim.end] == wording
+
+
+@pytest.mark.parametrize("wording", [
+    "I’ll check that if you want.",
+    "Let me explain what that means: the light has bent around the object.",
+    "She said, “Searching now.”",
+    "Searching online takes time.",
+    "The source has not returned evidence.",
+])
+def test_draft_check_respects_quotations_and_contingent_speech(wording):
+    from core.conversation.unbacked_work_claims import unbacked_work_claims
+
+    assert not unbacked_work_claims(wording)
+
+
+
+def test_prior_chess_reply_does_not_answer_a_named_artifact_request(monkeypatch):
+    from interface.routes import chat_reply_assessment
+
+    monkeypatch.setattr(chat_reply_assessment, "_is_same_answer_different_prompt", lambda *_: True)
+    request = "Sure, I’d love an orbit-scale diagram"
+    wrong = ('I pressed "Play": it’s the nearest thing I have to what you asked. '
+             'It’s their move now, so they go first, and they played their pawn from c7 to c5.')
+    assert chat_reply_assessment._replayed_reply_abandons_the_question(request, wrong)
+    assert not chat_reply_assessment._replayed_reply_abandons_the_question(
+        request, "The diagram shows both bodies at orbit scale.",
+    )

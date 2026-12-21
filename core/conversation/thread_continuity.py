@@ -129,6 +129,7 @@ def assess_thread_continuity(
     recent_thread: Sequence[str] | Iterable[str] | None = None,
     min_turn_overlap: float = 0.08,
     min_thread_overlap: float = 0.05,
+    measure_meaning: bool = True,
 ) -> ThreadContinuityVerdict:
     """Report whether ``reply_text`` engages ``user_message`` or the thread.
 
@@ -175,7 +176,7 @@ def assess_thread_continuity(
             False, "engaged", turn_overlap, thread_overlap, shared
         )
 
-    if _bears_on_the_turn_by_meaning(turn, reply):
+    if measure_meaning and _bears_on_the_turn_by_meaning(turn, reply):
         return ThreadContinuityVerdict(
             False, "engaged_by_meaning", turn_overlap, thread_overlap, shared
         )

@@ -245,3 +245,34 @@ async def test_unspoken_desktop_work_returns_an_open_runtime_notice(chat, monkey
     assert payload["data"]["desktop_result"]["work_id"] == "desktop:abc123def456"
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
     execute.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_scale_diagram_and_followup_are_delivered_in_the_requested_conversation(chat, monkeypatch):
+    from core.conversation.request_coverage import markdown_fences
+
+    async def forbidden(*args, **kwargs):
+        pytest.fail("A checked scale diagram was routed through unconstrained expression or desktop execution.")
+
+    monkeypatch.setattr(chat, "_run_cognitive_engine_chat_turn", forbidden)
+    monkeypatch.setattr(chat, "_lifted_apply_desktop_objective_chokepoint", forbidden)
+    prompts = [
+        ("How big is the moon compared to the earth? Could you model it?", "size"),
+        ("Sure, I’d love an orbit-scale diagram", "distance"),
+    ]
+    for index, (prompt, view) in enumerate(prompts):
+        response = await chat.api_chat(
+            chat.ChatRequest(message=prompt, session_id="moon-geometry"),
+            _sent(f"diagram-{index}"), None, None,
+        )
+        payload = json.loads(response.body)
+        assert payload["status"] == "checked_scale_diagram", payload
+        assert payload["live_turn_contract"]["model_generation_used"] is False
+        assert payload["live_turn_contract"]["semantic_completion_satisfied"] is True
+        block, = [item for item in markdown_fences(payload["response"]) if item.info == "aura-plot"]
+        spec = json.loads(block.body)
+        assert spec["scale"] == "equal"
+        assert [series["radius"] for series in spec["series"][:2]] == [6371, 1737.4]
+        if view == "distance":
+            assert spec["series"][1]["points"] == [[384400, 0]]
+            assert "**108 Moon diameters**" in payload["response"]

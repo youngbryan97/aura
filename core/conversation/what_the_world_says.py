@@ -601,6 +601,12 @@ def inferred_public_query(request: str) -> str:
         return ""
     sentence, = sentences
     root = sentence.root
+    # A standalone request for news can be a noun phrase with a time
+    # modifier and no question verb. Keep the same whole-question boundary.
+    if (request.rstrip().endswith("?") and root.pos_ == "NOUN" and root.lemma_ == "news"
+            and all(word.dep_ in {"det", "amod", "npadvmod", "punct"} for word in root.children)
+            and all(word == root or word.head == root for word in sentence)):
+        return " ".join(request.strip().rstrip("?").split())
     if not any(word.tag_ in {"WDT", "WP", "WP$", "WRB"} and word.head == root and word.i <= root.i
                for word in sentence):
         subject = next((word for word in root.children if word.dep_ == "nsubj"), None)
@@ -739,7 +745,9 @@ async def gather_world_evidence(
         if points_back(question):
             carried = referent_phrases(previous_request)
     phrases = [*carried, *(phrase for phrase in referent_phrases(asked_for or question) if phrase not in carried)]
-    local = await asyncio.to_thread(
+    # An archived corpus passage cannot establish an explicitly fresh answer.
+    # Keep the live budget for the read that could satisfy the time scope.
+    local = [] if now_wanted else await asyncio.to_thread(
         _judge,
         f"{previous_request}\n{question}" if carried else question,
         await asyncio.to_thread(_from_corpus, phrases, terms, store=store, read_since=read_since),

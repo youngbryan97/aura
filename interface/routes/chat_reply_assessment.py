@@ -229,6 +229,14 @@ def _is_actionably_stale_response(user_message: str, text: str) -> bool:
     return True
 
 
+def _replayed_reply_abandons_the_question(user_message: str, reply: str) -> bool:
+    """Separate a reused answer to another topic from ordinary wording issues."""
+    from core.conversation.thread_continuity import assess_thread_continuity
+
+    return (_is_same_answer_different_prompt(user_message, reply)
+            and assess_thread_continuity(user_message, reply, measure_meaning=False).abandoned)
+
+
 def _is_same_answer_different_prompt(user_message: str, text: str) -> bool:
     """Detect when different user prompts are getting the same response."""
     from .chat import (
