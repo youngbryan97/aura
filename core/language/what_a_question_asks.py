@@ -51,6 +51,9 @@ class WhatIsAsked:
     #: The clause's subject, as (lemma, text), where it is a noun, and an ordinal on it.
     subject: tuple[str, str] | None = None
     subject_nth: int | None = None
+    #: An ordinal on a distinct possessed activity, as "first" in
+    #: "What was the second line of your first haiku?"
+    occasion_nth: int | None = None
     #: For "whether": the clause's words beyond its subject, as (lemma, text).
     holds: tuple[tuple[str, str], ...] = ()
 
@@ -169,6 +172,10 @@ def _read(sentence: str) -> WhatIsAsked | None:
         clause_subject = next((child for child in clause.children if child.dep_ in {"nsubj", "nsubjpass"}), None)
     addressed = clause_subject is not None and "2" in clause_subject.morph.get("Person")
     subject = clause_subject if clause_subject is not None and clause_subject.pos_ in _NOUNS else None
+    occurrence = next((word for word in document if word.pos_ in _NOUNS
+                       and (noun is None or word.i != noun.i)
+                       and any(child.dep_ == "poss" and "2" in child.morph.get("Person") for child in word.children)),
+                      None)
     holds: tuple[tuple[str, str], ...] = ()
     if kind == "whether":
         left_out = {word.i for word in subject.subtree} if subject is not None else set()
@@ -178,10 +185,11 @@ def _read(sentence: str) -> WhatIsAsked | None:
         kind=kind, measures=measures,
         noun=_folded(noun) if noun is not None else None,
         noun_is_adverbial=noun is not None and noun.dep_ in {"npadvmod", "obl", "advmod"},
-        nth=_ordinal_on(noun, ("amod",)) if noun is not None else None,
+        nth=_ordinal_on(noun, ("amod", "nummod")) if noun is not None else None,
         nth_of_clause=_ordinal_on(clause, ("advmod",)),
         verb=_folded(clause) if addressed and clause.pos_ == "VERB" else None,
         subject=_folded(subject) if subject is not None else None,
-        subject_nth=_ordinal_on(subject, ("amod",)) if subject is not None else None,
+        subject_nth=_ordinal_on(subject, ("amod", "nummod")) if subject is not None else None,
+        occasion_nth=_ordinal_on(occurrence, ("amod", "nummod")) if occurrence is not None else None,
         holds=holds,
     )

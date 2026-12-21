@@ -341,16 +341,16 @@ def _answered(words: str, acts: tuple[OfAnAct, ...], now: float) -> list[str]:
     if not occasions:
         return []
     noun = asked.noun[0] if asked.noun else None
-    latest = occasions[0][1][2]
-    listed = _listed(latest, noun) if noun else None
-    counted = _counted(latest, noun) if noun and not listed else []
     the_act_itself = bool((asked.verb and asked.verb[0] in asked_in) or (asked.subject and asked.subject[0] in act_nouns)
                           or (noun and (noun in act_nouns or noun in asked_in)))
-    if not (the_act_itself or listed or counted):
+    refers_to_recorded_detail = bool(noun and act_nouns)
+    if not (the_act_itself or refers_to_recorded_detail):
         return []
-    if asked.subject and asked.subject[0] in act_nouns and not listed:
+    if asked.occasion_nth is not None:
+        nth = asked.occasion_nth
+    elif asked.subject and asked.subject[0] in act_nouns:
         nth = asked.subject_nth
-    elif noun and noun in act_nouns and not listed:
+    elif noun and noun in act_nouns:
         nth = asked.nth
     else:
         nth = asked.nth_of_clause
@@ -359,21 +359,27 @@ def _answered(words: str, acts: tuple[OfAnAct, ...], now: float) -> list[str]:
         return [f"I have carried out what this asks of {len(occasions)} time(s) on record, not {_nth_word(nth)}."]
     act, (began, ended, account) = picked
     which = _nth_word(nth)
+    listed = _listed(account, noun) if noun else None
+    counted = _counted(account, noun) if noun and (asked.kind == "degree" or not listed) else []
+    if not the_act_itself and not listed and not counted and asked.kind not in {"which", "degree"}:
+        return []
     if asked.kind == "degree" and asked.measures & _HOW_MANY and (noun is None or asked.noun_is_adverbial
                                                                   or noun in asked_in or noun in act_nouns):
         lines = [f"“{one.asked}” I have carried this out {_times(one.times)}." for one in acts]
         return [*lines, f"That is {len(occasions)} times in all."] if len(acts) > 1 else lines
     if asked.kind == "degree" and asked.measures & _HOW_MANY and noun:
-        held = _counted(account, noun)
-        if held:
-            return [f"“{act.asked}” The {which} time: {' '.join(held)}"]
+        if counted:
+            return [f"“{act.asked}” The {which} time: {' '.join(counted)}"]
+        if listed:
+            label, items = listed
+            return [f"“{act.asked}” The {which} time: {label.rstrip(',')} lists {len(items)} entries."]
     if asked.kind == "degree" and asked.measures & _HOW_LONG_IT_TOOK and began > 0 and ended > began:
         return [f"“{act.asked}” The {which} time I carried this out, I began it on {_clock(began)}, and its last step "
                 f"was recorded on {_clock(ended)}, {_length(ended - began)} later."]
     if asked.kind == "when" and began > 0:
         return [f"“{act.asked}” I {which} carried this out {_ago(now - began)}, beginning on {_clock(began)}."]
     if asked.kind == "which" and noun:
-        of_this = _listed(account, noun) if listed else None
+        of_this = listed
         if of_this is not None:
             label, items = of_this
             if asked.nth is None:
@@ -382,7 +388,7 @@ def _answered(words: str, acts: tuple[OfAnAct, ...], now: float) -> list[str]:
             index = asked.nth - 1 if asked.nth > 0 else len(items) - 1
             if 0 <= index < len(items):
                 return [f"“{act.asked}” The {which} time: {label}: {index + 1}. {items[index]}"]
-        elif held := _sentences_holding(account, {noun}):
+        elif asked.nth is None and (held := _sentences_holding(account, {noun})):
             return [f"“{act.asked}” The {which} time: {' '.join(held)}"]
     if asked.kind in {"how", "whether", "who", "where"} or (asked.kind == "which" and not noun):
         # The words she was asked it in and what it came to are what her record holds of whom, where and how.

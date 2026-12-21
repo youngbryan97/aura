@@ -243,6 +243,35 @@ def test_what_a_question_asks_for_is_answered_from_what_her_record_holds_of_it(
     assert her_acts_in_time.report(said) == told
 
 
+def test_an_item_ordinal_is_separate_from_the_ordinal_of_its_recorded_occasion(monkeypatch):
+    from types import SimpleNamespace
+
+    first = (
+        "Wrote a haiku of 3 lines to haiku.txt. "
+        "The lines, in order: 1. Moss grips the old stone 2. Morning creeps across the pond 3. The first light stays."
+    )
+    latest = "Wrote a haiku of 5 lines to haiku.txt."
+    act = SimpleNamespace(
+        asked=POEM, tools=("file_operation",), times=2, said=latest, last_at=BEGAN + 10_000,
+        occasions=(
+            SimpleNamespace(began_at=BEGAN + 10_000, ended_at=ENDED + 10_000, said=latest),
+            SimpleNamespace(began_at=BEGAN, ended_at=ENDED, said=first),
+        ),
+    )
+    record = SimpleNamespace(carried_out=lambda: (act,))
+    monkeypatch.setattr(her_acts_in_time, "_what_it_names", lambda _: [])
+    monkeypatch.setattr(her_acts_in_time, "_skills_now", lambda: {"file_operation"})
+    assert her_acts_in_time.report("What was the second line of your first haiku?", record=record) == (
+        f"“{POEM}” The first time: The lines, in order: 2. Morning creeps across the pond"
+    )
+    assert her_acts_in_time.report("How many lines did your first haiku have?", record=record) == (
+        f"“{POEM}” The first time: Wrote a haiku of 3 lines to haiku.txt."
+    )
+    missing = her_acts_in_time.report("What was the second line of your last haiku?", record=record)
+    assert "does not hold what this asks" in missing and "5 lines" in missing
+    assert "Morning creeps" not in missing
+
+
 def test_when_is_answered_by_when_she_began(a_poem_on_record: IntentionLoop) -> None:
     told = her_acts_in_time.report("When did you write your haiku about snow?", now=BEGAN + 7_200.0)
     assert told == f"“{POEM}” I last carried this out 2.0 h ago, beginning on {her_acts_in_time._clock(BEGAN)}."
