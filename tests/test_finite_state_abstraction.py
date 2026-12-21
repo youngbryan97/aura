@@ -2387,6 +2387,11 @@ async def test_outcome_proofs_compose_across_regions_and_feed_the_next_solve():
     proof = result["certificate"]
     assert (result["reused_classes"], result["resolved_classes"], result["reused_states"]) == (3, 1, 3)
     assert sorted(result["source_coverage"].values()) == [2, 2]
+    assert sorted(result["exclusive_source_coverage"].values()) == [1, 1]
+    assert compose_finite_outcomes([*sources, sources[0]], joined) == result
+    inconsistent = sources[1].model_copy(update={"receipt": sources[0].receipt})
+    with pytest.raises(ValueError, match="does not verify"):
+        compose_finite_outcomes([*sources, inconsistent], joined)
     assert proof["outcomes"][proof["start_class"]] == [1, 2]
     assert recheck_finite_outcomes(joined, proof)
     reply = await work_out_native_problem(json.dumps({

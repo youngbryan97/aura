@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import combinations
@@ -843,6 +843,7 @@ class _OutcomeBoundaries:
     target_classes: dict[str, int]
     checked_outcomes: dict[int, Outcome]
     source_coverage: dict[str, int]
+    exclusive_source_coverage: dict[str, int]
     source_states_checked: int
     representatives_compared: int
 
@@ -862,10 +863,19 @@ def _outcome_source_boundaries(
         for name, row in states.items()
     }
     source_states_checked = 0
-    for number, source in enumerate(sources):
+    checked_sources: dict[str, FiniteOutcomeSource] = {}
+    for source in sources:
+        digest = source.receipt.get("receipt_sha256")
+        if isinstance(digest, str) and digest in checked_sources:
+            prior_source = checked_sources[digest]
+            if canonical_request_hash(prior_source.model_dump(mode="json")) != canonical_request_hash(source.model_dump(mode="json")):
+                raise ValueError("the retained outcome certificate does not verify against its source world")
+            continue
         snapshot = FiniteObservationWorld.model_validate(source.world.model_dump(mode="json"))
         if not recheck_finite_outcomes(snapshot, source.receipt):
             raise ValueError("the retained outcome certificate does not verify against its source world")
+        prefix = f"source{len(checked_sources)}:"
+        checked_sources[source.receipt["receipt_sha256"]] = source
         prior = source.receipt["class_by_state"]
         # The source partition already establishes behavioral equivalence.
         # Admit one representative per checked class into the joint search.
@@ -873,7 +883,6 @@ def _outcome_source_boundaries(
         for name, row in sorted(snapshot.states.items()):
             representatives.setdefault(prior[name], row)
         source_states_checked += len(snapshot.states)
-        prefix = f"source{number}:"
         for group, row in sorted(representatives.items()):
             joined[prefix + str(group)] = row.model_copy(update={"transitions": {
                 action: prefix + str(prior[successor]) for action, successor in row.transitions.items()
@@ -883,8 +892,9 @@ def _outcome_source_boundaries(
     renumbered: dict[int, int] = {}
     groups = {name: renumbered.setdefault(shared["target:" + name], len(renumbered)) for name in states}
     boundary: dict[int, Outcome] = {}
-    source_coverage = {}
-    for number, source in enumerate(sources):
+    matched_sources: dict[str, set[int]] = {}
+    class_support: Counter[int] = Counter()
+    for number, (digest, source) in enumerate(checked_sources.items()):
         receipt = source.receipt
         admitted = set()
         for prior_group, row in enumerate(receipt["outcomes"]):
@@ -895,8 +905,14 @@ def _outcome_source_boundaries(
             outcome = tuple(row)
             if boundary.setdefault(group, outcome) != outcome:
                 raise ValueError("the verified source outcomes disagree in the target class")
-        source_coverage[receipt["receipt_sha256"]] = len(admitted)
-    return _OutcomeBoundaries(groups, boundary, source_coverage, source_states_checked, len(joined) - len(states))
+        matched_sources[digest] = admitted
+        class_support.update(admitted)
+    return _OutcomeBoundaries(
+        groups, boundary,
+        {digest: len(admitted) for digest, admitted in matched_sources.items()},
+        {digest: sum(class_support[group] == 1 for group in admitted) for digest, admitted in matched_sources.items()},
+        source_states_checked, len(joined) - len(states),
+    )
 
 
 def compose_finite_outcomes(
@@ -914,6 +930,7 @@ def compose_finite_outcomes(
     body = {
         "schema": "aura.finite_outcome_composition.v1", "status": "proved", "certificate": certificate,
         "source_coverage": matched.source_coverage,
+        "exclusive_source_coverage": matched.exclusive_source_coverage,
         "source_states_checked": matched.source_states_checked,
         "source_representatives_compared": matched.representatives_compared,
         "reused_states": sum(group in boundary for group in groups.values()),
