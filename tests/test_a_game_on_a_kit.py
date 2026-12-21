@@ -178,7 +178,7 @@ def test_without_a_course_the_program_is_made_as_before(tmp_path):
     assert _COURSE.player.picture == "hedgehog"
 
 
-def _designed_with(tmp_path, monkeypatch, read, played, begun=True):
+def _designed_with(tmp_path, monkeypatch, read, played, begun=True, kind="game"):
     """A fox's run designed by a stand-in for her model as played ``played``, with her readers reading what was asked as
     ``read`` (an option, or None where they cannot be had); the kits it was put on, the maker, and what was designed."""
     from core.cognition import a_decision_asked_of_her_mind as mind
@@ -192,12 +192,12 @@ def _designed_with(tmp_path, monkeypatch, read, played, begun=True):
     monkeypatch.setattr(which_kit, "came_of_it", mind.came_of_it)
     monkeypatch.setattr(which_kit, "read_as_wanted",
                         lambda _asked: None if read is None else {o: 0.9 if o == read else 0.1 / 8 for o in which_kit.OPTIONS})
-    design = Design(name="Fox Run", kind="game", about="A fox runs through a forest for acorns.", played=played, pieces=["scene", "bodies"],
+    design = Design(name="Fox Run", kind=kind, about="A fox runs through a forest for acorns.", played=played, pieces=["scene", "bodies"],
                     rules=[Rule(says="the fox jumps over logs"), Rule(says="the fox collects acorns")],
                     pictures=[Picture(name="icon", kind="icon", shows="a fox"), Picture(name="fox", kind="thing", shows="a fox")])
 
     async def ask(prompt, shape, _room):
-        return Asked(asks=["a fox game"]) if shape is Asked else design.model_copy(deep=True) if shape is Design else None
+        return Asked(asks=["a fox game"]) if shape is Asked else design.model_copy(deep=True) if issubclass(shape, Design) else None
 
     put = []
 
@@ -211,6 +211,8 @@ def _designed_with(tmp_path, monkeypatch, read, played, begun=True):
     monkeypatch.setattr(maker._Maker, "_on_a_kit", on_the_kit)
     monkeypatch.setattr(maker._Maker, "_what_her_sources_say", nothing)
     made = maker._Maker("a fox game", ask=ask, write=None, work=Work("w", "fox"), folder=tmp_path, browser=object())
+    # What kind of program it is is settled here, as somebody settles it who is asked; which kit is what is tested.
+    made.confirmed_kind = kind
     return put, made, asyncio.run(made.designed()), told
 
 
@@ -228,10 +230,9 @@ def test_which_kit_it_is_built_on_is_her_minds_and_her_models_design_decides_not
     assert model and not model[0].decides, "her model's design is heard, and has no part in what is chosen"
 
 
-def test_a_kit_chosen_for_an_app_makes_it_one(tmp_path, monkeypatch):
-    """What her mind chose decides what kind of program is built on it: a kit for keeping things makes the program an app,
-    whatever her model designed it as."""
-    put, _made, got, _told = _designed_with(tmp_path, monkeypatch, "keeping things and what is so of each", ONWARD)
+def test_a_kit_chosen_for_an_app_is_one_that_makes_apps(tmp_path, monkeypatch):
+    """The kit chosen for an app is one that makes apps: a kit for keeping things, whatever her model says it is played as."""
+    put, _made, got, _told = _designed_with(tmp_path, monkeypatch, "keeping things and what is so of each", ONWARD, kind="app")
     assert put == [("records", "app")] and got.kind == "app"
 
 
