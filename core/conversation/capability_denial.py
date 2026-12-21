@@ -30,7 +30,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, NamedTuple
 
 from core.runtime.errors import record_degradation
@@ -257,6 +257,9 @@ class CapabilityDenial:
     #: The ability itself is what the sentence denies. "I can't find it" holds
     #: a word of `find_in_source`, and "I have no memory evidence" a word of memory.
     named_in_full: bool = True
+    #: Where her record of what she has done contradicts it: what she was asked
+    #: in the words of that request, and what she said it came to.
+    done: str = ""
 
 
 def _enabled_skill_names(engine: Any) -> set[str]:
@@ -351,8 +354,58 @@ def denied_registered_capabilities(
                     named_in_full=whole and _named_in_full(mention, denied),
                 )
             )
+            claimed = True
             break
+        if claimed and found[-1].named_in_full:
+            continue
+        # What she has done is the other record of what she can do. A request
+        # is asked in its own words, and the skill that carried it out is named
+        # in none of them: "play a game against Stockfish" was done by
+        # computer_use. LIVE 20 December 2026 that denial was tied to memory_ops
+        # by one word, too little to take it out, and so it was served. Her
+        # record names the act whole, and is asked where the registry does not.
+        for denial in denials:
+            done = _done_before(denial.clause, available)
+            if done is not None:
+                if claimed:
+                    found.pop()
+                found.append(
+                    CapabilityDenial(
+                        subject=done.asked,
+                        sentence=sentence.strip(),
+                        skills=done.tools,
+                        standing=standing,
+                        named_in_full=True,
+                        done=f"{done.asked} {_its_first_sentence(done.said)}".strip(),
+                    )
+                )
+                break
     return tuple(found)
+
+
+def _its_first_sentence(text: str) -> str:
+    """What a record says first, which is what it came to; the rest is its detail."""
+    from core.language.english_grammar import parse
+
+    parsed = parse(text) if text.strip() else None
+    return next(iter(parsed.sents)).text.strip() if parsed is not None else ""
+
+
+def _done_before(clause: str, available: set[str]) -> Any:
+    """The newest thing she carried out, by a skill that is here now, whose request names the act ``clause`` denies whole."""
+    try:
+        from core.agency.intention_loop import open_intention_loop
+        from core.language.what_she_is_asked_to_do import act_named_in
+
+        record = open_intention_loop()
+        for done in record.carried_out() if record is not None else ():
+            tools = tuple(tool for tool in done.tools if tool in available)
+            if tools and act_named_in(clause, done.asked):
+                return replace(done, tools=tools)
+    except _READ_ERRORS as exc:
+        record_degradation("capability_denial", exc, severity="info",
+                           action="the denial was held to the registry alone; her record of what she has done was not read")
+    return None
 
 
 def _sentence_spans(text: str) -> list[tuple[int, int]]:

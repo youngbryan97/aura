@@ -29,7 +29,7 @@ from core.language.typography import quotation_spans
 
 logger = logging.getLogger("Aura.WhatSheIsAsked")
 
-__all__ = ["JointActionQuestion", "asked_clause", "asks_only_to_be_in", "asks_to_end", "asks_to_go_on_with", "grammatical_move", "joint_action_questions", "referential_action_predicate",
+__all__ = ["JointActionQuestion", "act_named_in", "asked_clause", "asks_only_to_be_in", "asks_to_end", "asks_to_go_on_with", "grammatical_move", "joint_action_questions", "referential_action_predicate",
            "the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her",
            "the_verbs_asked_of_her"]
 
@@ -475,6 +475,39 @@ def asks_to_end(text: str, doing: str) -> bool:
         if all(word.lemma_.casefold() in its_words or word.text.casefold() in its_words for word in named):
             return True
     return False
+
+
+def act_named_in(clause: str, asked: str) -> bool:
+    """Whether the act ``clause`` speaks of is named whole in ``asked``, the words a task was asked of her in.
+
+    The act is the clause's own verb, reached from its root through what completes it ("I am unable to play chess"), with
+    the things it is done to: the nouns and names below it and the words that say which they are, leaving out clauses of
+    their own. It is named in ``asked`` where that verb and every one of those words are among its words. "I can't play a
+    game against Stockfish" is named in "Play a game of chess against Stockfish in En Croissant"; "I can't beat
+    Stockfish" is not, nor "I can't continue the current game" in "Continue the game against Stockfish", nor "I can't do
+    that", which names nothing it is done to. A clause put as a condition ("if I can't read my own state") says nothing
+    is so, and names no act here."""
+    document = _parse(clause.strip()) if clause.strip() else None
+    request = _parse(asked.strip()) if asked.strip() else None
+    if document is None or request is None:
+        return False
+    act = next(iter(document.sents)).root
+    while act.pos_ != "VERB":
+        completing = next((c for c in act.children if c.dep_ in ("xcomp", "acomp", "ccomp")), None)
+        if completing is None:
+            return False
+        act = completing
+    if any(child.dep_ == "mark" for child in act.children):
+        return False
+    of_their_own = {word.i for child in act.children if child.dep_ in ("ccomp", "advcl", "conj", "parataxis", "relcl")
+                    for word in child.subtree}
+    done_to = [word for word in act.subtree if word.i not in of_their_own and word.pos_ in ("NOUN", "PROPN")]
+    if not done_to:
+        return False
+    which = [child for word in done_to for child in word.children if child.dep_ in ("amod", "compound", "nummod")]
+    its_words = {word.lemma_.casefold() for word in request} | {word.text.casefold() for word in request}
+    return all(word.lemma_.casefold() in its_words or word.text.casefold() in its_words
+               for word in (act, *done_to, *which))
 
 
 def task_status_target(text: str) -> str | None:

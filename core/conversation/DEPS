@@ -16,6 +16,8 @@ include_rules = [
     # What this package reaches for today.
     # Owner self-reports read receipts for Aura's own repair work.
     "+core.agency.her_goal_at_work",
+    # A denial of an act is held to her record of what she has carried out.
+    "+core.agency.intention_loop",
     "+core.autonomy",
     "+core.brain",
     "+core.capability_engine",

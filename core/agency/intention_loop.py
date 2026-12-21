@@ -18,10 +18,15 @@ The loop provides:
 """
 from __future__ import annotations
 from core.runtime.errors import record_degradation
-from core.runtime.tool_result_contracts import tool_receipt_is_unconfirmed, tool_result_is_deferred
+from core.runtime.tool_result_contracts import (
+    observed_input_dispatch,
+    tool_receipt_is_unconfirmed,
+    tool_result_is_deferred,
+)
 from core.utils.task_tracker import get_task_tracker
 
 
+import ast
 import hashlib
 import json
 import logging
@@ -68,6 +73,30 @@ class ActionRecord:
             isinstance(self.result, dict)
             and (tool_receipt_is_unconfirmed(self.result) or tool_result_is_deferred(self.result))
         )
+
+
+@dataclass(frozen=True)
+class CarriedOut:
+    """A thing she was asked to do and acted on."""
+    #: The words it was asked in.
+    asked: str
+    #: The tools whose steps acted on it.
+    tools: tuple[str, ...]
+    #: What she said it came to, where a step said.
+    said: str = ""
+
+
+def _recorded_result(result: Any) -> dict[str, Any] | None:
+    """A step's result as it was recorded: kept as itself, or as the text Python writes for it."""
+    if isinstance(result, dict):
+        return result
+    if not isinstance(result, str) or not result.startswith("{"):
+        return None
+    try:
+        read = ast.literal_eval(result)
+    except (SyntaxError, ValueError, MemoryError, RecursionError):
+        return None
+    return read if isinstance(read, dict) else None
 
 
 @dataclass
@@ -219,6 +248,8 @@ class IntentionLoop:
         self._selfhood_tokens: dict[str, str | None] = {}
         self._completed_intentions: deque[IntentionRecord] = deque(maxlen=self.COMPLETED_HISTORY)
         self._persist_count: int = 0
+        #: What she has carried out, as last read, and the count of writes it was read at.
+        self._carried_out: tuple[int, tuple[CarriedOut, ...]] | None = None
         # What she has set in motion and not seen land (core/cognition/what_she_has_set_in_motion.py), and for an open
         # intention, how many calls made inside it have joined it rather than starting it again, and what was in
         # motion when it began.
@@ -976,6 +1007,47 @@ class IntentionLoop:
             if rec.belief_updates or rec.self_model_updates
         ]
 
+    def carried_out(self) -> tuple[CarriedOut, ...]:
+        """Each thing she was asked to do and carried out, newest first, once for each way it was asked.
+
+        Carried out is acted on: a step of it reached what it acts on (its input was sent) or reported that it was done,
+        whatever the request's own end came to. LIVE 20 December 2026 every game she had played against Stockfish was
+        recorded as failed, one of them with "it was drawn (after 141 move(s))", while its own step said "Played a game:
+        141 move(s)" and that its input was sent. Read again only once something new has been written."""
+        if self._conn is None:
+            return ()
+        with self._lock:
+            kept = self._carried_out
+            if kept is not None and kept[0] == self._persist_count:
+                return kept[1]
+            try:
+                rows = self._conn.execute(
+                    "SELECT intention, actions_json FROM intentions ORDER BY intended_at DESC"
+                ).fetchall()
+            except (sqlite3.Error, OSError) as exc:
+                record_degradation("intention_loop", exc, severity="info", action="what she carried out was not read")
+                return ()
+            written = self._persist_count
+        seen: dict[str, CarriedOut] = {}
+        for intention, actions_json in rows:
+            asked = " ".join(str(intention or "").split())
+            if not asked or asked in seen:
+                continue
+            try:
+                actions = json.loads(actions_json or "[]")
+            except (TypeError, ValueError):
+                continue
+            acted = [(str(action.get("tool_name") or ""), result) for action in actions if isinstance(action, dict)
+                     if (result := _recorded_result(action.get("result"))) is not None
+                     and (result.get("ok") is True or observed_input_dispatch(result) is True)]
+            if acted:
+                said = next((str(result.get("said")) for _tool, result in acted if result.get("said")), "")
+                seen[asked] = CarriedOut(asked, tuple(dict.fromkeys(tool for tool, _result in acted if tool)), said)
+        found = tuple(seen.values())
+        with self._lock:
+            self._carried_out = (written, found)
+        return found
+
     def get_intention(self, intention_id: str) -> Optional[IntentionRecord]:
         """Look up a specific intention by ID (active or completed)."""
         with self._lock:
@@ -1276,6 +1348,11 @@ def reset_intention_loop_for_test() -> None:
     except (sqlite3.Error, OSError, AttributeError) as exc:
         record_degradation("intention_loop", exc)
         logger.debug("IntentionLoop test reset close failed: %s", exc)
+
+
+def open_intention_loop() -> IntentionLoop | None:
+    """The IntentionLoop where it has been opened, and None where it has not: a reader of her record opens none."""
+    return _instance
 
 
 def get_intention_loop() -> IntentionLoop:

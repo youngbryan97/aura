@@ -1460,7 +1460,9 @@ def _correct_false_capability_denials(reply: object) -> object:
             continue
         named = ", ".join(offered or denial.skills)
         the_record_says(
-            f"Registered and enabled now: {named}."
+            f"Done before, by {named}, as it was asked: {denial.done}"
+            if denial.done
+            else f"Registered and enabled now: {named}."
             if denial.named_skill
             else f"Registered and enabled now, to {denial.subject}: {named}."
         )
