@@ -72,6 +72,25 @@ def test_retained_endgame_rejects_corrupted_or_incompletely_sized_values() -> No
     assert Ending.from_bytes(len(old_header).to_bytes(4, "big") + old_header + values) is not None
 
 
+def test_an_ending_read_back_is_kept_again_without_packing_it_again(monkeypatch) -> None:
+    from core.agency import what_a_small_ending_comes_to as ending_module
+
+    worked_out = an_ending_worked_out(SMALL, HER_ROYAL_AND_STRONGEST_AGAINST_A_ROYAL)
+    first = worked_out.as_bytes()
+    read = Ending.from_bytes(memoryview(first))
+    packings: list[int] = []
+    packs = lzma.compress
+    monkeypatch.setattr(ending_module.lzma, "compress", lambda data: packings.append(1) or packs(data))
+    assert read.as_bytes() == first and worked_out.as_bytes() == first and not packings
+    # One made from it with anything else said of it, or other values, is packed as what it is.
+    other = replace(read, worked_under="other rules")
+    turned = replace(read, values=-read.values)
+    assert Ending.from_bytes(other.as_bytes()).worked_under == "other rules"
+    assert (Ending.from_bytes(turned.as_bytes()).values == -read.values).all() and len(packings) == 2
+    read.rules = "rules it was not worked out under"
+    assert Ending.from_bytes(read.as_bytes()).rules == read.rules and len(packings) == 3
+
+
 def test_retained_volume_keeps_complete_tables_and_rejects_a_truncated_frame() -> None:
     from core.agency.what_a_small_ending_comes_to import endings_as_bytes, endings_from_bytes
 

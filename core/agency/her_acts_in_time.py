@@ -272,7 +272,8 @@ def _nth_word(nth: int | None) -> str:
     return str(_ordinal_words[nth - 1]) if nth <= len(_ordinal_words) else f"number {nth}"
 
 
-def _picked(occasions: list[tuple[OfAnAct, tuple[float, float, str]]], nth: int | None):
+def _picked(occasions: list[tuple[OfAnAct, tuple[float, float, str]]],
+            nth: int | None) -> tuple[OfAnAct, tuple[float, float, str]] | None:
     """The occasion an ordinal picks, of all of them newest first: the last where none is given."""
     if not occasions or nth is None or nth < 0:
         return occasions[0] if occasions else None

@@ -1565,6 +1565,9 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
         waited = monotonic_time()
         while monotonic_time() - waited < WAITS_FOR_THE_FIRST_MOVE_S:
             now = await _seen_still(seat, look, within_s=2.0)
+            if seat.opens and now is not None and _agrees(seat.as_rules(now[1]), game.believed.cells):
+                # A game that begins as this one does is hers to open, by her record, and the board stands as it began.
+                break
             if now is not None and not _agrees(seat.as_rules(now[1]), game.believed.cells):
                 if moves_seen(Position(cells=game.believed.cells, turn=SECOND, unmoved=game.believed.unmoved),
                               seat.as_rules(now[1]), SECOND, game.learned.family()):
@@ -1894,7 +1897,11 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             kind = game.believed.cells[square][1]
             if probes >= PROBES_A_TURN:
                 break
-            if _times_offered(game.learned, kind) >= SEEN_ENOUGH and game.made and not settles[square]:
+            # Before her first move one is picked up whatever she knows of it, and until one is offered somewhere: a
+            # board that offers nothing has no game on. LIVE 21 December 2026 she picked six up at the start of her
+            # 42nd game on a board, 5 s of clicks from which she learned nothing.
+            if (_times_offered(game.learned, kind) >= SEEN_ENOUGH and (game.made or any(offered.values()))
+                    and not settles[square]):
                 continue
             if on_her_clock and not _room_to_learn(game, monotonic_time() - turn_began, share, probes):
                 break

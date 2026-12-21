@@ -22,9 +22,11 @@ import json
 import logging
 import lzma
 import math
+import os
 import time
 from collections import Counter
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from graphlib import CycleError, TopologicalSorter
@@ -117,6 +119,12 @@ class Ending:
     named_by: tuple[Piece, ...] = ()
     #: The account of the game's rules it was worked out under, as the compiled search reads one; "" where not kept.
     worked_under: str = field(default="", repr=False)
+    #: The bytes it is kept as and what it held when it was packed so, once it has been read back or packed.
+    _kept_as: tuple[bytes, np.ndarray, tuple[Any, ...]] | None = field(default=None, init=False, repr=False, compare=False)
+
+    def _said_of_it(self) -> tuple[Any, ...]:
+        """All it is kept with besides its values."""
+        return self.pieces, self.rows, self.columns, self.rules, self.complete, self.worked_under
 
     def value_of(self, position: Any) -> int | None:
         """What a situation of this ending comes to for her; None where it is not of this ending."""
@@ -153,9 +161,15 @@ class Ending:
 
     def as_bytes(self) -> bytes:
         """Kept packed (lzma): the royal and the strongest piece against a lone royal, 1 MB as it stands, keeps in
-        64 KB, and an ending of four pieces in a few MB where it stands at 67 (measured 3 December 2026)."""
+        64 KB, and an ending of four pieces in a few MB where it stands at 67 (measured 3 December 2026).
+
+        An ending worked out does not change, and is packed once. LIVE 20 December 2026 her game ended at 23:47:34 and
+        she said so at 23:50:45: the 33 endings she keeps were packed again from the beginning, for the bytes they had
+        been read from. MEASURED 21 December on a copy of them, 183 s."""
         if self.paged_values is not None:
             raise ValueError("an indexed file must be retained with its proof manifest")
+        if self._kept_as is not None and self._kept_as[1] is self.values and self._kept_as[2] == self._said_of_it():
+            return self._kept_as[0]
         values = np.ascontiguousarray(self.values, dtype="<i2")
         info = {"pieces": self.pieces, "rows": self.rows, "columns": self.columns,
                 "rules": self.rules, "complete": self.complete, "packed": "lzma",
@@ -166,7 +180,10 @@ class Ending:
             info.update(compact_rules=description, stored_bytes=values.nbytes, compact_schema=schema,
                         compact_scope_sha256=hashlib.sha256(description.encode()).hexdigest())
         head = json.dumps(info).encode()
-        return len(head).to_bytes(4, "big") + head + lzma.compress(memoryview(values))
+        packed = len(head).to_bytes(4, "big") + head + lzma.compress(memoryview(values))
+        if self.complete and not self.values.flags.writeable:
+            self._kept_as = (packed, self.values, self._said_of_it())
+        return packed
 
     @classmethod
     def from_indexed_file(
@@ -258,9 +275,12 @@ class Ending:
                     return None
                 options = {"distinct": True} if compact_schema == "distinct-geometry-v2" else {}
                 body = engine.restore_compact_ending(description, list(pieces), body, **options)
-            return cls(pieces=pieces, rows=rows, columns=columns, rules=str(head["rules"]),
+            read = cls(pieces=pieces, rows=rows, columns=columns, rules=str(head["rules"]),
                        values=np.frombuffer(body, dtype="<i2"), complete=complete,
                        worked_under=str(head.get("worked_under") or ""))
+            if complete and digest is not None and head.get("packed") == "lzma" and not read.values.flags.writeable:
+                read._kept_as = (bytes(data), read.values, read._said_of_it())
+            return read
         # not a failure: nothing kept, or nothing readable, is an ending not worked out.
         except (ValueError, KeyError, TypeError, AttributeError, EOFError, OSError, lzma.LZMAError):
             return None
@@ -599,16 +619,20 @@ def endings_from_bytes(data: bytes | None) -> dict[tuple, Ending]:
     if not data:
         return endings
     packed = memoryview(data)
+    each: list[memoryview] = []
     at = 0
     while at + 8 <= len(packed):
         size = int.from_bytes(packed[at:at + 8], "big")
         at += 8
         if not 0 < size <= len(packed) - at:
             break
-        ending = Ending.from_bytes(packed[at:at + size])
+        each.append(packed[at:at + size])
         at += size
-        if ending is not None:
-            endings[ending.pieces] = ending
+    # Side by side: they are read back as she sits down to a game, and unpacking holds no lock.
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 1, thread_name_prefix="endings-read") as pool:
+        for ending in pool.map(Ending.from_bytes, each):
+            if ending is not None:
+                endings[ending.pieces] = ending
     return endings
 
 

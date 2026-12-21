@@ -400,6 +400,16 @@ def _ages(path: tuple[str, ...], ages: tuple[tuple[str, ...], ...]) -> bool:
                for pattern in ages)
 
 
+def _without_what_ages(value: Any, ages: tuple[tuple[str, ...], ...], path: tuple[str, ...] = ()) -> Any:
+    """``value`` with every list in it that ages emptied: the least that shortening them can leave of it."""
+    if isinstance(value, list):
+        return [] if _ages(path, ages) else [_without_what_ages(inner, ages, (*path, str(n)))
+                                             for n, inner in enumerate(value)]
+    if isinstance(value, dict):
+        return {key: _without_what_ages(inner, ages, (*path, str(key))) for key, inner in value.items()}
+    return value
+
+
 def _the_longest_list(value: Any, path: tuple[str, ...] = (), *, relations: tuple[_IndexedTable, ...] = (),
                       ages: tuple[tuple[str, ...], ...] | None = None) -> tuple[tuple[str, ...], list] | None:
     """The longest history that can be shortened without changing structure: of a record that names the lists in it
@@ -530,14 +540,42 @@ def _fitted(what: dict[str, Any], most: int) -> tuple[dict[str, Any], dict[str, 
     for relation in relations:
         _check_relation(fitted, relation)
     let_go: list[str] = []
-    while len(json.dumps(fitted)) > most:
-        found = _the_longest_list(fitted, relations=relations, ages=ages)
+    beside: dict[str, Any] = {}
+
+    def shortened(held: dict[str, Any]) -> bool:
+        found = _the_longest_list(held, relations=relations, ages=ages)
         if found is None or len(found[1]) < 8:
-            break
+            return False
         path, longest = found
         dropped = len(longest) // 2
         del longest[:dropped]
         let_go.append(f"{'.'.join(path) or 'the record'} lost its oldest {dropped}")
+        return True
+
+    def the_biggest(of: dict[str, Any]) -> str | None:
+        return max((part for part in of if part not in (_INDEXED_TABLES, _LISTS_THAT_AGE) and not _is_mark(of[part])),
+                   key=lambda part: len(json.dumps(of[part])), default=None)
+
+    def set_beside(part: str) -> None:
+        name = _part_name(part, fitted[part])
+        beside[name] = fitted[part]
+        let_go.append(f"{part} ({len(json.dumps(fitted[part]))}) is kept beside the record")
+        fitted[part] = {_BESIDE: name}
+
+    # Where the record is over without the lists in it that age, shortening them cannot fit it, and the parts that make
+    # it so are kept beside it first; the lists in those are shortened to what a record holds, so none grows for ever.
+    # LIVE 21 December 2026 a trial's weights, 1.3 MB beside a bound of 60 KB, had cost her how long her games run at
+    # every keep: of four hundred lengths, the last seven.
+    while ages is not None and not relations and len(json.dumps(least := _without_what_ages(fitted, ages))) > most:
+        biggest = the_biggest(least)
+        if biggest is None:
+            break
+        while (len(json.dumps(fitted[biggest])) - len(json.dumps(least[biggest])) > most
+               and shortened({biggest: fitted[biggest]})):
+            pass
+        set_beside(biggest)
+    while len(json.dumps(fitted)) > most and shortened(fitted):
+        pass
     while len(json.dumps(fitted)) > most:
         released = _compact_one(fitted, relations)
         if released is None:
@@ -549,16 +587,11 @@ def _fitted(what: dict[str, Any], most: int) -> tuple[dict[str, Any], dict[str, 
     # holds a mark where it stood. Refusing the record for one part lost everything else a two-hour run had learned
     # (live, 26 Sep, "too big to keep (1364611)" at the end of the run that reached 2048), and letting the part go lost
     # the part: her board's rules, 6 December 2026.
-    beside: dict[str, Any] = {}
     while len(json.dumps(fitted)) > most:
-        biggest = max((part for part in fitted if part not in (_INDEXED_TABLES, _LISTS_THAT_AGE)
-                       and not _is_mark(fitted[part])), key=lambda part: len(json.dumps(fitted[part])), default=None)
+        biggest = the_biggest(fitted)
         if biggest is None:
             break
-        name = _part_name(biggest, fitted[biggest])
-        beside[name] = fitted[biggest]
-        let_go.append(f"{biggest} ({len(json.dumps(fitted[biggest]))}) is kept beside the record")
-        fitted[biggest] = {_BESIDE: name}
+        set_beside(biggest)
     if len(json.dumps(fitted)) > most:
         raise ValueError("the knowledge budget cannot hold an empty record")
     return fitted, beside, let_go

@@ -63,6 +63,28 @@ def test_a_part_that_cannot_be_shortened_is_kept_beside_and_the_rest_in_the_reco
     assert "places (" in caplog.text and "kept beside" in caplog.text, "what was kept beside is named"
 
 
+def test_no_history_is_shortened_for_a_part_that_shortening_cannot_fit(kept_in, monkeypatch, caplog):
+    """LIVE 21 December 2026: how long her games run, four hundred lengths, came back as seven after every game."""
+    monkeypatch.setattr(what_she_learned, "_MOST_KEPT", 2_000)
+    ages = (("worth", "lengths"), ("rounds",))
+    record = {"worth": {"lengths": list(range(100, 400)), "trial": {str(n): n for n in range(900)}},
+              "rounds": list(range(50)), "note": "as it was"}
+    with caplog.at_level("INFO", logger=what_she_learned.logger.name):
+        assert what_she_learned.remember("a board", record, lists_that_age=ages) is True
+    back = what_she_learned.recall("a board")
+    assert {name: back[name] for name in record} == record and "lost its oldest" not in caplog.text
+    # A history does not grow for ever in a part kept beside: it holds as much as a record does, its newest.
+    record["worth"]["lengths"] = list(range(100, 999)) * 4
+    assert what_she_learned.remember("a board", record, lists_that_age=ages) is True
+    kept = what_she_learned.recall("a board")["worth"]["lengths"]
+    assert len(json.dumps(kept)) <= 2_000 and kept == record["worth"]["lengths"][-len(kept):] and len(kept) > 200
+    # And where shortening does fit the record, it is shortened as before.
+    record = {"rounds": list(range(2_000)), "worth": {"trial": {"1": 1}, "lengths": [4, 5]}, "note": "as it was"}
+    assert what_she_learned.remember("a board", record, lists_that_age=ages) is True
+    back = what_she_learned.recall("a board")
+    assert back["worth"] == record["worth"] and back["rounds"][-1] == 1_999 and 7 < len(back["rounds"]) < 2_000
+
+
 def test_recall_reopens_a_revision_when_its_sidecars_were_retired(kept_in, monkeypatch):
     monkeypatch.setattr(what_she_learned, "_MOST_KEPT", 200)
     old, new = {"revision": 1, "note": "x" * 400}, {"revision": 2, "note": "y" * 400}

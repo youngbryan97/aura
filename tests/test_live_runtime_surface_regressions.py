@@ -3109,7 +3109,8 @@ def test_every_chokepoint_door_attaches_desktop_receipts():
 
     src = chat_lane_source()
     doors = src.count("await _apply_desktop_objective_chokepoint(")
-    attachments = src.count('"desktop_result": _json_safe_payload')
+    # The notice given while the work goes on is no reply of hers and passes no door; it hands on what is under way.
+    attachments = src.count('"desktop_result": _json_safe_payload(_desktop_exec_state["result"])')
     assert doors >= 2, f"expected both reply doors, found {doors}"
     assert attachments == doors, (
         f"{doors} chokepoint doors but {attachments} receipt attachments — "

@@ -36,12 +36,19 @@ def _quiet(family, position):
     return legal[0]
 
 
-def _a_game(monkeypatch, family, went_on_count):
+def _to_a_quick_end(family, position):
+    """The four moves that end a game soonest: each side's in turn, by how far the pawns have come."""
+    moved = len(set(CHESS.the_start().cells) - set(position.cells))
+    from_to = (((1, 5), (2, 5)), ((6, 4), (4, 4)), ((1, 6), (3, 6)), ((7, 3), (3, 7)))[moved]
+    return next(move for move in moves(family, position) if (move.start, move.end) == from_to)
+
+
+def _a_game(monkeypatch, family, went_on_count, way=_quiet):
     import core.agency.endings_on_their_time as endings_on_their_time
     import core.agency.playing_pieces_by_kind as pieces
 
     def her_turn(game, family, rehearsing, *, thinks, threads, prepared=None, endings=None, proof_record=""):
-        return SimpleNamespace(move=_quiet(family, game.believed), by="a look", score=0, mate=False)
+        return SimpleNamespace(move=way(family, game.believed), by="a look", score=0, mate=False)
 
     class NoEndings:
         def __init__(self, kept) -> None:
@@ -65,7 +72,7 @@ def _a_game(monkeypatch, family, went_on_count):
     monkeypatch.setattr(endings_on_their_time, "EndingsOnTheirTime", NoEndings)
     rules = SimpleNamespace(start=dict(CHESS.the_start().cells), went_on_count=went_on_count)
     return unseen.a_game_unseen({"rules": rules}, None, family=family, first=FIRST,
-                                answering=lambda position, earlier, legal: _quiet(family, position),
+                                answering=lambda position, earlier, legal: way(family, position),
                                 against="a program", threads=1, called_away=lambda: False)
 
 
@@ -84,8 +91,10 @@ def test_rules_that_know_the_count_end_the_game_by_it(monkeypatch) -> None:
 
 
 def test_a_game_within_what_she_has_seen_is_played_to_its_end(monkeypatch) -> None:
-    came = _a_game(monkeypatch, dataclasses.replace(CHESS, count_to_draw=0), went_on_count=10_000)
-    assert came is not None and not came.past_what_she_has_seen and came.points is not None
+    came = _a_game(monkeypatch, dataclasses.replace(CHESS, count_to_draw=0), went_on_count=10_000,
+                   way=_to_a_quick_end)
+    assert came is not None and not came.past_what_she_has_seen
+    assert came.points == 0.0 and came.plies == 4
 
 
 def test_its_moves_are_kept_as_her_logs_name_them(monkeypatch) -> None:
