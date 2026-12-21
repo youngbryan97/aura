@@ -131,7 +131,7 @@ def test_recovered_history_and_delivery_share_the_same_reply_identity():
     end = AURA_JS.index("// The lane-status text", start)
     rendered = AURA_JS.index("function successorOfExchange")
     rendered_end = AURA_JS.index("\n}\n", AURA_JS.index("function hydrateRecentConversation", rendered)) + 3
-    delivery = AURA_JS.index("async function renderChatDeliveryAnswer")
+    delivery = AURA_JS.index("function linesThatAreTheReply")
     delivery_end = AURA_JS.index("function showTerminalFile", delivery)
     program = AURA_JS[start:end] + AURA_JS[rendered:rendered_end] + AURA_JS[delivery:delivery_end]
     program += """
@@ -198,6 +198,64 @@ def test_recovered_history_and_delivery_share_the_same_reply_identity():
         assert.deepEqual(entries().slice(0, 2),
             [['user', oldId, answered.user], ['aura', oldId, answered.aura]]);
 
+    })().catch(error => {
+        console.error(error);
+        process.exitCode = 1;
+    });
+    """
+    result = subprocess.run(["node", "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is needed for the browser contract test")
+def test_a_reply_made_of_what_she_said_as_it_happened_is_not_shown_again():
+    """LIVE 21 December 2026, asked for a game, she said which button she had pressed, and the turn that asked ended a
+    few seconds later with that line as its reply: it stood in the conversation twice."""
+    rendered = AURA_JS.index("function successorOfExchange")
+    rendered_end = AURA_JS.index("\n}\n", AURA_JS.index("function dismissSupersededChatNotice", rendered)) + 3
+    delivery = AURA_JS.index("function linesThatAreTheReply")
+    program = AURA_JS[rendered:rendered_end] + AURA_JS[delivery:AURA_JS.index("function showTerminalFile", delivery)]
+    program += """
+    const assert = require('node:assert/strict');
+    const messages = {children: []};
+    const DOM = {messages};
+    const $ = () => null;
+    const chatFormingBubble = () => null;
+    const markReplyConfidence = () => {};
+    const discardChatDraft = () => {};
+    const chatUserBubble = item => messages.children.find(node => node.dataset.chatRequestKey === item.idempotencyKey);
+    function appendMsg(role, text, isHtml, metadata = {}, before = null) {
+        const node = {text, dataset: {historyRole: role}, querySelector: () => null, remove() {},
+            get nextSibling() { return messages.children[messages.children.indexOf(this) + 1] || null; }};
+        if (metadata.chatRequestKey) node.dataset.chatRequestKey = metadata.chatRequestKey;
+        if (metadata.historyTurnId) node.dataset.historyTurnId = metadata.historyTurnId;
+        if (metadata.narration) Object.assign(node.dataset, {saidAsItHappened: text, transcriptEvent: 'true'});
+        messages.children.splice(before ? messages.children.indexOf(before) : messages.children.length, 0, node);
+        return node;
+    }
+    const shown = () => messages.children.map(node => node.text);
+    const exchange = 'c'.repeat(32);
+    (async () => {
+        appendMsg('user', 'An earlier game', false, {chatRequestKey: 'before'});
+        appendMsg('aura', 'I pressed Play.', false, {narration: true});
+        appendMsg('user', 'A game', false, {chatRequestKey: 'one'});
+        appendMsg('aura', 'Opening it.', false, {narration: true});
+        appendMsg('aura', 'I pressed Play.', false, {narration: true});
+        appendMsg('aura', 'I go  first.', false, {narration: true});
+        const before = shown();
+        await renderChatDeliveryAnswer({idempotencyKey: 'one', turnId: 't1'},
+            {turn_id: 't1', history_exchange_id: exchange, response: 'I pressed Play. I go first.'});
+        assert.deepEqual(shown(), before);
+        const reply = messages.children.at(-1);
+        assert.equal(reply.dataset.historyTurnId, exchange);
+        assert.equal(reply.dataset.transcriptEvent, undefined);
+        assert.equal(messages.children[1].dataset.historyTurnId, undefined, 'another message had the same line');
+        assert.equal(successorOfExchange(messages, exchange), null);
+        // Words she had not said are a reply of their own, and so is a line said under another message.
+        appendMsg('user', 'And then?', false, {chatRequestKey: 'two'});
+        await renderChatDeliveryAnswer({idempotencyKey: 'two', turnId: 't2'}, {turn_id: 't2', response: 'I go first.'});
+        assert.equal(shown().at(-1), 'I go first.');
+        assert.equal(messages.children.length, before.length + 2);
     })().catch(error => {
         console.error(error);
         process.exitCode = 1;

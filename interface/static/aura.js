@@ -3522,6 +3522,25 @@ function renderBindingReply(node, key) {
     node.querySelector('.msg-content')?.append(section);
 }
 
+// Work that goes on past its turn is answered with what she has said at it so far
+// (interface/routes/chat_work_beside.py), and each of those lines is on the page
+// already, said as it happened. The run of them that makes up the reply, or none.
+function linesThatAreTheReply(messages, user, reply) {
+    const plain = words => String(words || '').split(/\s+/).filter(Boolean).join(' ');
+    const whole = plain(reply);
+    const children = Array.from(messages.children);
+    const lines = user && whole
+        ? children.slice(children.indexOf(user) + 1).filter(node => node.dataset.saidAsItHappened) : [];
+    for (let from = 0; from < lines.length; from += 1) {
+        let said = '';
+        for (let to = from; to < lines.length && said.length < whole.length; to += 1) {
+            said = plain(`${said} ${lines[to].dataset.saidAsItHappened}`);
+            if (said === whole) return lines.slice(from, to + 1);
+        }
+    }
+    return [];
+}
+
 async function renderChatDeliveryAnswer(item, data) {
     const messages = DOM.messages || $('messages');
     const formed = chatFormingBubble(item, messages);
@@ -3561,6 +3580,16 @@ async function renderChatDeliveryAnswer(item, data) {
             renderBindingChoices(existing, data.binding_choices);
             renderBindingReply(existing, bindingReplyTo);
         }
+        discardChatDraft(item);
+        return;
+    }
+    const reported = notice ? null : linesThatAreTheReply(messages, user, data.response).at(-1);
+    if (reported) {
+        // The last of them stands for the reply from here, so a later read of the history finds it answered.
+        reported.dataset.deliveryTurnId = identity;
+        if (historyId) reported.dataset.historyTurnId = historyId;
+        delete reported.dataset.transcriptEvent;
+        dismissSupersededChatNotice(messages, exchangeId, identity);
         discardChatDraft(item);
         return;
     }
@@ -7154,6 +7183,7 @@ async function appendMsg(role, text, isHtml = false, metadata = {}, beforeNode =
     const div = document.createElement('div');
     div.className = `msg ${role} typing`;
     if (metadata.transcriptEvent === true) div.dataset.transcriptEvent = 'true';
+    if (metadata.narration && !remarkId) div.dataset.saidAsItHappened = text;
     if (remarkId) div.dataset.transcriptRemarkId = remarkId;
     if (metadata.deliveryTurnId) div.dataset.deliveryTurnId = String(metadata.deliveryTurnId);
     if (metadata.chatRequestKey) div.dataset.chatRequestKey = String(metadata.chatRequestKey);
