@@ -1234,7 +1234,7 @@ def test_worker_releases_request_reading_before_the_next_queue_read(monkeypatch,
 
     monkeypatch.setattr(requests, "get", pending)
     monkeypatch.setattr(mlx_worker, "states_as_a_job", produce)
-    mlx_worker._mlx_worker_loop(str(tmp_path), requests, responses, device="cpu")
+    mlx_worker._mlx_worker_loop(str(tmp_path), requests, responses, device="gpu")
 
     assert states == ["first", None]
     assert at_queue == [None, None, None]

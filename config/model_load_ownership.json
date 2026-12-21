@@ -51,6 +51,19 @@
     "mlx_lm"
    ],
    "ownership_mode": "worker_component",
+   "path": "core/brain/llm/a_model_on_the_cpu.py"
+  },
+  {
+   "allowed_importers": [
+    "core/brain/llm/mlx_worker.py"
+   ],
+   "expected_load_references": 1,
+   "guard_path": "core/brain/llm/mlx_client.py",
+   "guard_symbol": "_model_load_admission_context",
+   "modules": [
+    "mlx_lm"
+   ],
+   "ownership_mode": "worker_component",
    "path": "core/brain/llm/contrastive_decoding.py"
   },
   {
@@ -75,7 +88,7 @@
    "worker_entrypoint": "_mlx_vision_worker_loop"
   },
   {
-   "expected_load_references": 3,
+   "expected_load_references": 1,
    "guard_path": "core/brain/llm/mlx_client.py",
    "guard_symbol": "_model_load_admission_context",
    "modules": [

@@ -20,6 +20,7 @@ from typing import Any
 from core.brain.live_mind_contract import (
     append_text_mutation,
 )
+from core.brain.llm.a_model_on_the_cpu import reading_step
 from core.brain.llm.her_sampler import sampler_of
 from core.brain.llm.her_states_at_a_turn import as_a_job_of_the_worker as states_as_a_job
 from core.brain.llm.latent_cortex.action_state_capture import (
@@ -2052,7 +2053,7 @@ def _runtime_prefill_step_size(model_path: str) -> int:
             str(getattr(pressure_snapshot, "level", "unknown") or "unknown"),
             float(getattr(pressure_snapshot, "available_gb", 0.0) or 0.0),
         )
-    return selected
+    return reading_step(selected)
 
 
 class _GenerationPasses:
@@ -6111,7 +6112,7 @@ def _mlx_worker_loop(
         # Import the model stack only after the process-local device contract
         # is established. Import-time tensors must never inherit the desktop
         # parent's CPU ownership.
-        from mlx_lm import load as _mlx_lm_load
+        from core.brain.llm.a_model_on_the_cpu import load_for_this_device as _mlx_lm_load
 
         def load(model_path, adapter_path=None):
             """Load a checkpoint, including packs mlx_lm cannot read itself.

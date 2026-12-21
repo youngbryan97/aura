@@ -11624,6 +11624,13 @@ needs her 27B free (her app down, or her app's own influence trials).
     It had also been stopping her smallest model's worker: from 16 to 21 December her log has 383 of these timing out,
     361 calls to that model cancelled by the narrative that made them, 376 cancellations the worker did not acknowledge,
     and its crash-loop breaker tripping 254 times. Whether that stops is to be read from her log once she runs on this.
+  - 21 December, found beside it: her smallest model could not answer on the CPU, where it is her emergency lane. Its
+    packed weights keep their scales in bfloat16, which on the CPU gave each layer an error of 5 to 8.5 parts in 100 and
+    took some 25 times as long as float32: 13.5 seconds a token. It also read a prompt 512 tokens at a time, so a cancel
+    was not seen. In float32, and reading as many tokens as it can in two seconds, it answers a 24-token question rightly
+    with its first word after 9.4 seconds, and a cancel waits 1.6 seconds at most. It reads 2 to 3 tokens a second, so a
+    long prompt is still beyond it. Unpacked, a layer reads 64 tokens in a fiftieth of the time, for about 7 GB of memory;
+    that is not done (`core/brain/llm/a_model_on_the_cpu.py`, `tests/test_a_model_on_the_cpu_is_right_and_can_be_stopped.py`).
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act
