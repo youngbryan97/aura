@@ -1309,7 +1309,11 @@ async def _what_the_world_says_for_the_turn(
     continued_query = ""
     if not public_query and previous and asks_what_was_found(user_message, grammar_only=True):
         earlier_query = await asyncio.to_thread(inferred_public_query, previous)
-        if _has_public_time_anchor(earlier_query) and not (prior_answer and prior_answer.world_readings):
+        has_read_article = bool(prior_answer and any(
+            row.get("evidence_kind") == "article_body" and row.get("material_digest")
+            for row in prior_answer.world_readings
+        ))
+        if _has_public_time_anchor(earlier_query) and not has_read_article:
             # The same conversation asked this public, time-sensitive question
             # and retained no source answer. Reuse only its admissible query.
             continued_query = public_query = earlier_query
@@ -1499,7 +1503,7 @@ async def _what_the_world_says_for_the_turn(
     evidence.saved = evidence.saved or any(result.get("retained") is True for result, _ in ran.values())
     answer_from_earlier_reading(evidence, user_message, prior_answer)
     evidence.sources = within_the_evidence_budget(evidence.sources)
-    if current and public_query and (dispatched or search_failed):
+    if current and public_query and (contracted or dispatched or search_failed):
         from core.conversation.supporting_evidence import record_public_search_disposition
 
         observed = set(evidence.read)
@@ -1509,8 +1513,12 @@ async def _what_the_world_says_for_the_turn(
         )
         if pages:
             record_public_search_disposition(user_message, public_query, status="read", pages=pages)
-        elif not evidence.sources:
-            if ran:
+        else:
+            if any(source.evidence_kind == "search_snippet" for source in evidence.sources):
+                status = "snippets_only"
+            elif contracted:
+                status = "empty" if contracted.get("ok") is True else "failed"
+            elif ran:
                 status = "empty" if any(result.get("ok") is True for result, _ in ran.values()) else "failed"
             else:
                 status = "failed" if search_failed else "unconfirmed"

@@ -291,3 +291,53 @@ async def test_read_sources_reach_the_same_conversation_when_no_draft_answer_sur
     assert body["status"] == "supporting_evidence_delivered"
     assert "[Today's public bulletin](https://example.org/news/today)" in body["response"]
     assert delivered == [("exchange", question, body["response"])]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["search_snippet", "article_body"])
+async def test_only_an_observed_article_satisfies_the_prior_search(monkeypatch, kind):
+    from types import SimpleNamespace
+
+    from core.conversation import what_the_world_says as world
+    from core.conversation.supporting_evidence import supporting_reading_status
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_capability_inventory, chat_desktop_evidence as route, chat_memory_state
+
+    asked = "Any news today?"
+    followup = "What did you find?"
+    calls = []
+    reading = {"evidence_kind": kind, "material_digest": "a" * 64 if kind == "article_body" else "",
+               "origin": "web", "title": "Today's bulletin", "location": "https://example.org/",
+               "passage": "First bulletin of the day."}
+
+    async def recent(**_):
+        return [{"user": asked, "aura": "The earlier search returned a result."}]
+
+    async def search_skill(name, params, **_):
+        assert name == "web_search"
+        calls.append(params["query"])
+        return {"ok": True, "sources": [reading | {"url": reading["location"], "snippet": reading["passage"]}]}
+
+    async def gather(message, *, search=None, progress, **_):
+        if search is not None:
+            progress.searched.append(message)
+            progress.sources.extend(world.world_source_from_retrieval(row) for row in await search(message))
+        return progress
+
+    monkeypatch.setattr("core.conversation.answer_provenance.select_prior_delivered_answer", lambda *_args, **_kwargs: SimpleNamespace(
+        world_readings=(reading,),
+    ))
+    monkeypatch.setattr(route, "_about_the_world_now", lambda *_: False)
+    monkeypatch.setattr(route, "_should_collect_desktop_required_search_evidence", lambda *_: (False, "", None))
+    monkeypatch.setattr(chat_memory_state, "_recent_completed_conversation_exchanges", recent)
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", search_skill)
+    monkeypatch.setattr(world, "gather_world_evidence", gather)
+    with bind_turn(TurnOutcome()) as turn, bind_turn_evidence_custody(session_id="followup", turn_id=turn.turn_id):
+        await route._what_the_world_says_for_the_turn(followup, followup, session_id="followup")
+        if kind == "search_snippet":
+            assert calls == [asked.rstrip("?")]
+            assert "No article text was confirmed" in supporting_reading_status(followup)
+        else:
+            assert not calls
+            assert not supporting_reading_status(followup)

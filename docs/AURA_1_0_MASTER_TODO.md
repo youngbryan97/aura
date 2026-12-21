@@ -121,6 +121,28 @@ Inference-assisted excision remains an open F25 authority dependency.
 [Fallback controls](../tests/runtime/test_fallback_ladder_answers.py)
 · [Delivery claim checks](../tests/test_what_her_record_refutes.py)
 
+Signed revision `25f8fa46d` served each of the Earth–Moon diagrams and a
+scale drawing from supplied dimensions through owner chat with zero model
+generations. All three deliveries replayed in their owning conversation
+and returned HTTP 404 in a second conversation. The live shell assets
+displayed both bodies proportionally at the stated separation. The same
+signed runtime returned a replayed statistical preference. It reported
+conversation and certification ready, with an empty integrity blocker
+list.
+
+Two live conversation gaps remained visible. A current-news search produced
+a snippet and no confirmed article body. Its follow-up carried the snippet
+rather than renewing the read. A local reference brought the first black
+hole image question to a substantive answer, but the answer gave the wrong
+distance to Messier 87. ESO reports approximately 55 million light-years.
+[ESO release](https://www.eso.org/public/news/eso1907/)
+
+The source regression now distinguishes search snippets from observed
+article text. In an isolated owner conversation, the follow-up renews
+only its own prior admissible public search. Without a confirmed article
+body, the runtime reports the recorded limitation without generation.
+The repair still needs a fresh signed replay.
+
 The owner-ingress regression now exercises a named retained game whose
 application window belongs to a different process, with and without a
 recorded interruption. Both cases report unavailable before governed

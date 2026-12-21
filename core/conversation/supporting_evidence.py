@@ -308,7 +308,7 @@ def supporting_reply_dispositions(request: str) -> str:
 
 
 def record_public_search_disposition(
-    request: str, query: str, *, status: Literal["failed", "empty", "unconfirmed", "read"],
+    request: str, query: str, *, status: Literal["failed", "empty", "unconfirmed", "read", "snippets_only"],
     pages: tuple[tuple[str, str], ...] = (),
 ) -> None:
     """Keep a bounded search disposition with the question that owned it."""
@@ -353,11 +353,13 @@ def public_search_readings(request: str) -> str:
     return "Sources read for this request. A checked synthesis is still open.\n\n" + "\n".join(dict.fromkeys(links))
 
 
-def _public_search_status(request: str) -> str:
+def public_search_gap(request: str) -> str:
+    """Describe the limited outcome of the current authorized search."""
     digest = sha256(request.encode()).hexdigest()
     summaries = {
         "failed": "The web search failed before returning usable sources.",
         "empty": "The web search returned no usable sources.",
+        "snippets_only": "The search surfaced snippets. No article text was confirmed for this request.",
         "unconfirmed": "The web search did not finish within this turn.",
     }
     return "\n".join(dict.fromkeys(
@@ -371,7 +373,7 @@ def supporting_reading_status(request: str) -> str:
     digest = sha256(request.encode()).hexdigest()
     statuses = [_source_reading_status(item) for item in _supporting_observations(_SOURCE_READING_KIND)
                 if item["request_sha256"] == digest]
-    if search := _public_search_status(request):
+    if search := public_search_gap(request):
         statuses.append(search)
     return "\n".join(statuses)
 
@@ -625,7 +627,7 @@ def source_findings_for_delivery(request: str, reply: str) -> tuple[str, bool]:
     observations = tuple(item for item in checked_specialist_observations() if item["request_sha256"] == digest)
     findings = _checked_clause_findings(request, observations) if reply.strip() else ()
     known = [item["observation"] for item in findings]
-    if search := _public_search_status(request):
+    if search := public_search_gap(request):
         known.append(search)
     if question_after_bound_sources(request):
         if _unexecuted_source_effect_packet(reply):
