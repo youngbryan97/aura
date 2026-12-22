@@ -532,8 +532,9 @@ async def run_registered_binding(said: str) -> JSONResponse | None:
     ]
     identified_count = len(identified_operations) + int(identified_file) + len(identified_inquiries) + len(clarifications)
     from core.cognition.operation_requests import has_operation_prerequisite
+    from core.cognition.reading_a_request import waits_for_nothing
 
-    requires_prior = await asyncio.to_thread(has_operation_prerequisite, said)
+    requires_prior = await asyncio.to_thread(has_operation_prerequisite, said) and not await asyncio.to_thread(waits_for_nothing, said)
     if not requires_prior and not (identified_operations or identified_file or clarifications) and not any(
         item[3] is not None for item in identified_inquiries
     ):
