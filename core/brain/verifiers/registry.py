@@ -14,7 +14,7 @@ from typing import Any
 
 from core.runtime.errors import record_degradation
 
-from .base import VerificationResult, Verifier, combine_results
+from .base import VerificationResult, Verifier, combine_results, could_reach_the_answer
 from .citation_engine import CitationEngine
 from .code_engine import CodeTruthEngine
 from .engineering_engine import EngineeringTruthEngine
@@ -79,6 +79,10 @@ class VerifierRegistry:
         if not any(getattr(v, "name", "") == "logic" for v in selected):
             selected.extend(v for v in self._verifiers if getattr(v, "name", "") == "logic")
         return selected
+
+    def could_reach(self, task_type: str | None, context: dict[str, Any] | None) -> bool:
+        """Whether any engine for this kind of task could say of some answer that it is right."""
+        return any(could_reach_the_answer(engine, context) for engine in self.select(task_type))
 
     async def verify(
         self,

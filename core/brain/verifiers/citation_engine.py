@@ -150,6 +150,8 @@ def _contradicts(sentence: str, evidence_items: list[str]) -> bool:
 class CitationEngine:
     name = "citation"
     domains = ("factual", "architecture", "self_claim", "repo_audit")
+    #: It finds faults. A pass of it says nothing for the answer.
+    could_reach = False
 
     def handles(self, task_type: str) -> bool:
         return task_type in self.domains

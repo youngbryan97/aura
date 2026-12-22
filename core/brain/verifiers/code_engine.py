@@ -340,6 +340,10 @@ class CodeTruthEngine:
             self._sandbox = None
         return self._sandbox
 
+    def could_reach(self, context: dict[str, Any] | None) -> bool:
+        """Examples of what the program is to give are there to run it against."""
+        return bool((context or {}).get("function_examples"))
+
     async def verify(self, candidate: str, *, context: dict[str, Any] | None = None) -> VerificationResult:
         blocks = extract_code_blocks(candidate)
         if not blocks:

@@ -15,6 +15,17 @@ def verifies_answer(verdict: Any) -> bool:
     )
 
 
+def could_reach_the_answer(verifier: Any, context: dict[str, Any] | None) -> bool:
+    """Whether ``verifier`` could ever say of some answer to this request that it is right.
+
+    Asked before a second answer is written, since one that no check can vouch for is never put in the draft's place. An
+    engine that has a value or examples to compare with says so itself (``could_reach``); one that only finds faults says
+    it never does (``could_reach = False``); one that says neither is taken to be able to.
+    """
+    says = getattr(verifier, "could_reach", True)
+    return bool(says(context)) if callable(says) else bool(says)
+
+
 @dataclass
 class VerificationResult:
     """The verdict of one truth engine over a candidate answer.

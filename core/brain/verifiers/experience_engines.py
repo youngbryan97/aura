@@ -89,6 +89,8 @@ class PredictionResolutionVerifier:
 
     name = "prediction"
     domains = ("prediction", "forecast")
+    #: It finds faults. A pass of it says nothing for the answer.
+    could_reach = False
 
     def __init__(self, *, ledger: Any | None = None,
                  clock: Callable[[], float] = lambda: time.time()) -> None:
@@ -206,6 +208,8 @@ class OutcomeLedgerVerifier:
 
     name = "outcome"
     domains = ("planning", "plan", "action")
+    #: It finds faults. A pass of it says nothing for the answer.
+    could_reach = False
 
     _MIN_HISTORY = 5
     # A family is hard-failed only when we are statistically CONFIDENT it is
@@ -301,6 +305,8 @@ class RubricEnsembleVerifier:
 
     name = "rubric"
     domains = ("writing", "quality", "open_ended", "explanation")
+    #: It finds faults. A pass of it says nothing for the answer.
+    could_reach = False
 
     # Runtime bounds so a slow/blocking scorer cannot stall the event loop:
     # each sample is offloaded to a thread with a per-call timeout, and the

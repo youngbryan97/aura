@@ -52,6 +52,8 @@ def _iter_referenced_symbols(text: str) -> list[str]:
 class RepoEvidenceEngine:
     name = "repo_evidence"
     domains = ("repo", "repo_audit", "architecture", "code_audit", "self_claim")
+    #: It finds faults. A pass of it says nothing for the answer.
+    could_reach = False
 
     def __init__(self, root: Path | None = None) -> None:
         self._root = Path(root or PROJECT_ROOT)

@@ -55,6 +55,10 @@ class EngineeringTruthEngine:
     def handles(self, task_type: str) -> bool:
         return task_type in self.domains
 
+    def could_reach(self, context: dict[str, Any] | None) -> bool:
+        """Figures a design computed are there to compare an answer's with."""
+        return bool(_findings_from(context))
+
     async def verify(
         self, candidate: str, *, context: dict[str, Any] | None = None
     ) -> VerificationResult:

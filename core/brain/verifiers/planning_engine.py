@@ -27,6 +27,8 @@ _VERIFY_RE = re.compile(r"\b(?:verify|test|check|validate|confirm|assert|review|
 class PlanningEngine:
     name = "planning"
     domains = ("planning", "plan", "action", "tool")
+    #: It finds faults. A pass of it says nothing for the answer.
+    could_reach = False
 
     def handles(self, task_type: str) -> bool:
         return task_type in self.domains

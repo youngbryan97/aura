@@ -1076,10 +1076,24 @@ class ReasoningAmplifierV2:
             if (native := await _answer_from_native_worker(request, started=start, deadline=deadline)) is not None:
                 return native
 
-        guard_text, guards = await self._amplify_retrieve_failure_mode(deadline, fallbacks, incumbent_is_clean, problem, read_only_evaluation, request, sealed_evaluation, start)
+        # LIVE 21 December 2026: her plan for a stacking puzzle was written at 188 s, and a second one was written until 392 s.
+        # Nothing of hers can say that a plan is right, so the second could never have been served.
+        nothing_would_be_served = bool(
+            seed_candidates and not incumbent_is_clean and request.context.get("live_response_phase")
+            and not await asyncio.to_thread(self._a_check_could_reach_it, problem, request.context)
+        )
+        if nothing_would_be_served:
+            fallbacks.append("no_check_reaches_this_answer")
+            guard_text, guards = "", []
+        else:
+            guard_text, guards = await self._amplify_retrieve_failure_mode(deadline, fallbacks, incumbent_is_clean, problem, read_only_evaluation, request, sealed_evaluation, start)
 
         # 3-8. produce a synthesized, verified answer per mode.
-        if incumbent_is_clean:
+        if nothing_would_be_served:
+            answer, agreement, verdict, n_cand, strategy = (
+                seed_candidates[0], 0.0, incumbent_verdict, 1, "draft_no_check_could_replace"
+            )
+        elif incumbent_is_clean:
             answer = seed_candidates[0]
             agreement = 0.0
             verdict = incumbent_verdict
@@ -1113,7 +1127,8 @@ class ReasoningAmplifierV2:
         # evidence that a stronger tier is unnecessary. Escalation now turns
         # on the same conjunction the final verdict uses.
         if (
-            not self._executable_verdict_is_authoritative(verdict)
+            not nothing_would_be_served
+            and not self._executable_verdict_is_authoritative(verdict)
             and self._escalate_generate is not None
             and mode in (ReasoningMode.DEEP, ReasoningMode.EXTREME, ReasoningMode.PROOF)
             and time.monotonic() < deadline
@@ -1674,6 +1689,18 @@ class ReasoningAmplifierV2:
         if guard_text:
             parts.append(guard_text)
         return "\n\n".join(parts)
+
+    def _a_check_could_reach_it(self, problem: ProblemRepresentation, context: dict[str, Any]) -> bool:
+        """Whether some check could say of an answer to ``problem`` that it is right. A checker that cannot be asked may."""
+        ask = getattr(self._ensure_verifier(), "could_reach", None)
+        if ask is None:
+            return True
+        try:
+            return bool(ask(problem.task_type, {**(context or {}), "objective": problem.objective}))
+        except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
+            record_degradation("amplifier_v2_could_reach", exc, severity="warning",
+                               action="searched past the draft without knowing whether a check could vouch for an answer")
+            return True
 
     async def _verify(self, candidate: str, problem: ProblemRepresentation, context: dict[str, Any]) -> Any:
         try:

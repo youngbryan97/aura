@@ -200,6 +200,11 @@ class MathTruthEngine:
     def handles(self, task_type: str) -> bool:
         return task_type in self.domains
 
+    def could_reach(self, context: dict[str, Any] | None) -> bool:
+        """An exact value to compare an answer with is given, or can be derived from the question."""
+        given = context or {}
+        return bool(given.get("verify_expression")) or _derive_exact_answer(str(given.get("objective", ""))) is not None
+
     async def verify(self, candidate: str, *, context: dict[str, Any] | None = None) -> VerificationResult:
         return await asyncio.to_thread(self._verify_in_worker, candidate, context)
 

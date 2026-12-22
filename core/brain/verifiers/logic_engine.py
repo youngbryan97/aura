@@ -17,6 +17,8 @@ from .base import VerificationResult
 class LogicTruthEngine:
     name = "logic"
     domains = ("*",)
+    #: It finds faults. A pass of it says nothing for the answer.
+    could_reach = False
 
     def handles(self, task_type: str) -> bool:  # noqa: ARG002 - always-on
         return True

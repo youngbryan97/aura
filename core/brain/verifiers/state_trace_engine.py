@@ -22,7 +22,6 @@ from typing import Any, Iterable
 
 from .base import VerificationResult
 
-
 _STEP_RE = re.compile(
     r"(?ms)^\s*(?P<number>\d{1,3})[.)]\s*(?P<body>.*?)(?=^\s*\d{1,3}[.)]\s|\Z)"
 )
@@ -141,6 +140,8 @@ def _assignments(body: str) -> Iterable[tuple[str, float, str]]:
 class StateTraceTruthEngine:
     name = "state_trace"
     domains = ("*",)
+    #: It finds faults. A pass of it says nothing for the answer.
+    could_reach = False
 
     def handles(self, task_type: str) -> bool:  # noqa: ARG002 - always-on
         return True
