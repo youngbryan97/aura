@@ -1,0 +1,147 @@
+"""A bounded instrument learns effects from SQLite and checks persisted work."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import closing
+from dataclasses import replace
+from pathlib import Path
+
+from core.cognition.finite_trace_acquisition import PublicHistoryInstrument, PublicObservation, acquire_public_history
+from core.cognition.finite_trace_model import FiniteTraceSpec, StateObservation
+from core.cognition.observed_task_learning import ObservedTask, fit_observed_task_evaluator, replay_observed_task
+
+
+class _Transaction:
+    """A fresh database with one attempt per exposed control in an episode."""
+
+    def __init__(self, database: Path, record: int) -> None:
+        self.database = database
+        self.record = record
+        self.connection: sqlite3.Connection | None = None
+        self.attempts: list[tuple[str, bool]] = []
+        self.commands = {
+            "commit": ("COMMIT", ()),
+            "defer checks": ("PRAGMA defer_foreign_keys=ON", ()),
+            "write invoice": ("INSERT INTO invoice(account) VALUES (?)", (record,)),
+            "write account": ("INSERT INTO account(id) VALUES (?)", (record,)),
+        }
+
+    def reset(self) -> PublicObservation:
+        if self.connection is not None:
+            self.connection.close()
+        self.database.unlink(missing_ok=True)
+        self.connection = sqlite3.connect(self.database, isolation_level=None)
+        self.connection.executescript(
+            "PRAGMA foreign_keys=ON;"
+            "CREATE TABLE account(id INTEGER PRIMARY KEY);"
+            "CREATE TABLE invoice(account INTEGER NOT NULL REFERENCES account(id));"
+            "BEGIN;"
+        )
+        self.attempts.clear()
+        return self.read()
+
+    def read(self, *, controls: bool = False) -> PublicObservation:
+        assert self.connection is not None
+        tried = dict(self.attempts)
+        committed = "commit" in tried
+        invoice = self.connection.execute("SELECT count(*) FROM invoice").fetchone()[0]
+        account = self.connection.execute("SELECT count(*) FROM account").fetchone()[0]
+        body = {"record": self.record, "invoice": invoice, "account": account, "tried": tried}
+        offered = [] if committed else sorted(self.commands.keys() - tried.keys())
+        goal = bool(invoice and account and not self.connection.in_transaction)
+        return PublicObservation(StateObservation(
+            observation=json.dumps(body, separators=(",", ":"), sort_keys=True),
+            legal_actions=offered if controls else None,
+            terminal=(1 if goal else -1) if committed else None,
+        ))
+
+    def attempt(self, action: str) -> tuple[bool, PublicObservation]:
+        assert self.connection is not None
+        if action not in self.read(controls=True).reading.legal_actions:
+            return False, self.read()
+        sql, parameters = self.commands[action]
+        try:
+            self.connection.execute(sql, parameters)
+        except sqlite3.IntegrityError:
+            self.attempts.append((action, False))
+        else:
+            self.attempts.append((action, True))
+        return True, self.read()
+
+    def persisted(self) -> bool:
+        with closing(sqlite3.connect(self.database)) as reader:
+            rows = reader.execute(
+                "SELECT account.id FROM account JOIN invoice ON account.id = invoice.account"
+            ).fetchall()
+        return rows == [(self.record,)]
+
+    def instrument(self) -> PublicHistoryInstrument:
+        return PublicHistoryInstrument(self.reset, self.attempt, lambda: self.read(controls=True))
+
+    def close(self) -> None:
+        if self.connection is not None:
+            self.connection.close()
+
+
+def _learn(port: PublicHistoryInstrument) -> tuple[ObservedTask, dict]:
+    result = acquire_public_history(instrument=port, history_depth=4, observation_budget=160, transition_budget=600)
+    assert result["status"] == "proved", result["termination"]
+    return ObservedTask.from_trace(FiniteTraceSpec.model_validate(result["trace"])), result
+
+
+def _features(sample: StateObservation) -> tuple[int, bool]:
+    reading = json.loads(sample.observation)
+    return reading["invoice"], "write invoice" in reading["tried"]
+
+
+def test_learns_transaction_rules_and_replays_a_verified_commit(tmp_path: Path) -> None:
+    db = _Transaction(tmp_path / "training.sqlite", 31)
+    holdout = _Transaction(tmp_path / "unseen.sqlite", 97)
+    try:
+        task, evidence = _learn(db.instrument())
+        assert evidence["instrument_activity"]["control_reads"] > 0
+        assert evidence["instrument_activity"]["accepted_actions"] > 3
+        evaluator = fit_observed_task_evaluator(task, _features)
+        start = holdout.reset()
+        assert start.reading.observation != task.world.states[task.world.start].observation
+        assert evaluator[_features(start.reading)].mean == 1
+        failed = holdout.attempt("write invoice")[1]
+        assert evaluator[_features(failed.reading)].mean == -1
+        assert not holdout.persisted()
+        completed = replay_observed_task(task, db.instrument(), db.persisted, max_actions=4)
+        assert completed["status"] == "verified"
+        assert completed["actions"] == ["write account", "write invoice", "commit"]
+        assert db.persisted()
+        unconfirmed = replay_observed_task(task, db.instrument(), lambda: False, max_actions=4)
+        assert unconfirmed["reason"] == "independent_goal_unconfirmed"
+        assert unconfirmed["status"] == "unresolved"
+        rejected = replay_observed_task(task, holdout.instrument(), holdout.persisted, max_actions=4)
+        assert rejected["reason"] == "start_observation_changed"
+        assert rejected["actions"] == []
+        plan_for_holdout, _ = _learn(holdout.instrument())
+        assert replay_observed_task(plan_for_holdout, holdout.instrument(), holdout.persisted, max_actions=4)[
+            "status"
+        ] == "verified"
+    finally:
+        db.close()
+        holdout.close()
+
+
+def test_replay_stops_before_next_action_when_a_reading_changes(tmp_path: Path) -> None:
+    db = _Transaction(tmp_path / "changed.sqlite", 31)
+    try:
+        port = db.instrument()
+        task, _ = _learn(port)
+
+        def changed(action: str) -> tuple[bool, PublicObservation]:
+            accepted, sample = port.attempt(action)
+            return accepted, replace(sample, reading=sample.reading.model_copy(update={"observation": "changed"}))
+
+        observed = replay_observed_task(task, replace(port, attempt=changed), db.persisted, max_actions=4)
+        assert observed["reason"] == "action_or_observation_changed"
+        assert observed["actions"] == ["write account"]
+        assert not db.persisted()
+    finally:
+        db.close()

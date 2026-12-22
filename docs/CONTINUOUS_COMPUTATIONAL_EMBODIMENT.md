@@ -603,6 +603,18 @@ state. A resettable test used such a control to reach and replay the
 objective. The full inventory remained open.
 [Instrument controls](../tests/test_finite_state_abstraction.py)
 
+A bounded SQLite transaction checks the same acquisition path in a
+software task. Public readings expose counts and attempted operations.
+The learner reads the available controls, tries them, and derives a
+transition model from the reported effects. A replayed proof supplies
+outcome labels for a categorical evaluator. Its training predictions
+carry sample counts, and a second record exercises both a winning
+state and a failed write. The checked plan replays against fresh
+readings and requires a separate database connection to see the
+committed result. A changed reading stops the replay before the next
+action. This instrument provides a reset, bounded controls, and task
+measurements. [Transaction controls](../tests/test_observed_task_learning.py)
+
 The 2D and 3D chat plot controls expose the supplied coordinates in a
 keyboard-accessible data table and preserve the plot specification.
 Chromium and WebKit checked the data, point selection, and width at
