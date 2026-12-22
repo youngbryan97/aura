@@ -303,3 +303,35 @@ def test_an_enum_member_travels_as_itself_and_can_be_a_key() -> None:
     filled = fill_from(loads(dumps(written)), own)
     assert list(filled.organs["store"].adapters) == [_Kind.SOCIAL]
     assert filled.organs["store"].adapters[_Kind.SOCIAL]() == "reader's own"
+
+
+def test_a_compiled_pattern_and_what_is_taken_from_it_travel_as_themselves() -> None:
+    """A pattern refuses a pickle for itself and has a registered way to be written, which the pickler uses."""
+    import re
+
+    pattern = re.compile(r"in (\d+) minutes")
+    travelled = loads(dumps({"pattern": pattern, "find": pattern.search}))
+    assert travelled["pattern"] == pattern
+    assert travelled["find"]("in 10 minutes").group(1) == "10"
+
+
+class _Counter:
+    def __init__(self) -> None:
+        import threading
+
+        self.lock = threading.Lock()
+        self.take = self.lock.acquire
+
+
+def test_a_method_of_something_that_stays_behind_stays_with_it() -> None:
+    travelled = loads(dumps({"counter": _Counter()}))
+    assert isinstance(travelled["counter"].take, LiveFunction)
+    own = _Counter()
+    assert fill_from(travelled, {"counter": own})["counter"].take == own.take
+
+
+def test_a_method_of_something_that_travels_goes_with_it() -> None:
+    rows = [1, 2]
+    travelled = loads(dumps({"rows": rows, "add": rows.append}))
+    travelled["add"](3)
+    assert travelled["rows"] == [1, 2, 3] and rows == [1, 2]

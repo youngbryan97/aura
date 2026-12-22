@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import copyreg
 import dataclasses
 import enum
 import functools
@@ -154,6 +155,12 @@ def _refuses_to_reduce(obj: Any) -> bool:
     judged one piece at a time.
     """
     kind = type(obj)
+    if kind in copyreg.dispatch_table:
+        # The pickler asks this table before it asks the object. A compiled
+        # pattern refuses for itself and is written from here, so asking only
+        # the object left every pattern behind as a marker, and on 22 December
+        # a kept `pattern.search` could not be opened at all.
+        return False
     known = _REFUSES.get(kind)
     if known is None:
         try:
@@ -203,6 +210,14 @@ class _Writer(pickle.Pickler):
             return ("live-function", getattr(obj, "__qualname__", "?"))
         if isinstance(obj, types.MethodType) and not _importable(obj.__func__):
             return ("live-function", getattr(obj.__func__, "__qualname__", "?"))
+        # A bound method is written as "take this name from that object", so one
+        # whose object stays behind would ask a marker for it as the file is
+        # opened. The method stays behind with its object.
+        if isinstance(obj, (types.MethodType, types.BuiltinMethodType)):
+            owner = getattr(obj, "__self__", None)
+            if owner is not None and not isinstance(owner, (type, types.ModuleType)) \
+                    and self.persistent_id(owner) is not None:
+                return ("live-function", getattr(obj, "__qualname__", "?"))
         # A class made inside a function, and anything made from one: a model
         # built from a schema at runtime (`_a_model_from_a_schema`). The reader
         # builds the same one the same way, and has it in the same place.
