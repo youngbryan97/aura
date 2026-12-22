@@ -2678,11 +2678,16 @@ class PhiCore:
     # ── Public Interface ───────────────────────────────────────────────────────
 
     @property
+    def measured_phi(self) -> float | None:
+        """Read the last selected result without running a surrogate or inventing a sample."""
+        result = self._last_result
+        return None if result is None else result.phi_s
+
+    @property
     def current_phi(self) -> float:
-        """Current φs value (from last computation)."""
-        if self._last_result is None:
-            return 0.0
-        return self._last_result.phi_s
+        """Numeric display value, including the legacy zero before the first sample."""
+        measured = self.measured_phi
+        return 0.0 if measured is None else measured
 
     @property
     def is_complex(self) -> bool:

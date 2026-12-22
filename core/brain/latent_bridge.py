@@ -38,6 +38,8 @@ the sampling-parameter modulation continues to work.
 from __future__ import annotations
 
 import logging
+import math
+from collections.abc import Mapping
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -74,18 +76,6 @@ DEFAULT_SUBSTRATE_STATE: dict[str, float] = {
 # ---------------------------------------------------------------------------
 # Live substrate read-through
 # ---------------------------------------------------------------------------
-
-
-def _safe_get(eng: Any, attr: str, default: float) -> float:
-    try:
-        v = getattr(eng, attr, None)
-        if callable(v):
-            v = v()
-        if isinstance(v, dict):
-            return float(v.get(attr.replace("get_", ""), default) or default)
-        return float(v) if v is not None else default
-    except (OSError, ConnectionError, TimeoutError):
-        return default
 
 
 @dataclass(frozen=True)
@@ -151,9 +141,19 @@ def _read_substrate_detailed() -> SubstrateReading:
 
     def _channel(keys: tuple[str, ...], reader: Any) -> None:
         try:
-            if reader():
-                sourced.update(keys)
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, KeyError) as exc:
+            observed = reader()
+            for key in keys:
+                value = observed.get(key)
+                if value is None or isinstance(value, (str, bytes)):
+                    continue
+                try:
+                    number = float(value)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if math.isfinite(number):
+                    out[key] = number
+                    sourced.add(key)
+        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, KeyError, OSError, OverflowError) as exc:
             record_degradation(
                 "latent_bridge",
                 exc,
@@ -173,81 +173,62 @@ def _read_substrate_detailed() -> SubstrateReading:
         )
         return SubstrateReading(out, frozenset(), time.time())
 
-    def _homeo() -> bool:
+    def _homeo() -> dict:
         homeo = ServiceContainer.get("homeostasis_engine", default=None) or ServiceContainer.get("homeostatic_engine", default=None)
-        if homeo is None:
-            return False
-        out["vitality"] = _safe_get(homeo, "vitality", out["vitality"])
-        return True
+        value = getattr(homeo, "vitality", None)
+        return {"vitality": value() if callable(value) else value}
 
-    def _phi() -> bool:
-        phi_engine = ServiceContainer.get("phi_core", default=None)
-        if phi_engine is None:
-            return False
-        out["phi"] = _safe_get(phi_engine, "phi_s", out["phi"])
-        return True
+    def _phi() -> dict:
+        engine = ServiceContainer.get("phi_core", default=None)
+        return {"phi": getattr(engine, "measured_phi", None)}
 
-    def _free_energy() -> bool:
-        fe_engine = ServiceContainer.get("free_energy_engine", default=None)
-        if fe_engine is None or getattr(fe_engine, "current", None) is None:
-            return False
-        cur = fe_engine.current
-        out["free_energy"] = float(getattr(cur, "free_energy", out["free_energy"]) or out["free_energy"])
-        out["valence"] = float(getattr(cur, "valence", 0.0) or 0.0)
-        out["arousal"] = float(getattr(cur, "arousal", 0.5) or 0.5)
-        return True
+    def _free_energy() -> dict:
+        current = getattr(ServiceContainer.get("free_energy_engine", default=None), "current", None)
+        return {key: getattr(current, key, None) for key in ("free_energy", "valence", "arousal")}
 
-    def _neuro() -> bool:
-        nc = ServiceContainer.get("neurochemical_regulator", default=None)
-        if nc is None or not hasattr(nc, "snapshot"):
-            return False
-        d = nc.snapshot() or {}
-        seen = False
-        for k in ("acetylcholine", "serotonin", "norepinephrine", "cortisol"):
-            if k in d:
-                out[k] = float(d[k])
-                seen = True
-        return seen
+    def _neuro() -> Mapping:
+        system = ServiceContainer.get("neurochemical_system", default=None)
+        if system is not None:
+            return {name: entry.get("effective") for name, entry in system.get_snapshot().items()
+                    if isinstance(entry, Mapping)}
+        regulator = ServiceContainer.get("neurochemical_regulator", default=None)
+        return regulator.snapshot() if regulator is not None else {}
 
-    def _affect() -> bool:
+    def _affect() -> Mapping:
         affect = ServiceContainer.get("affect_engine", default=None)
-        if affect is None or not hasattr(affect, "snapshot"):
-            return False
-        d = affect.snapshot() or {}
-        seen = False
-        for k in ("frustration", "curiosity"):
-            if k in d:
-                out[k] = float(d[k])
-                seen = True
-        return seen
+        if callable(getattr(affect, "get_snapshot", None)):
+            return affect.get_snapshot().get("emotions", {})
+        if callable(getattr(affect, "snapshot", None)):
+            return affect.snapshot()
+        return {}
 
-    def _active() -> bool:
+    def _active() -> dict:
         advisor = ServiceContainer.get("spiking_active_inference", default=None)
-        if advisor is None or not hasattr(advisor, "snapshot"):
-            return False
+        if advisor is None:
+            return {}
         active = advisor.snapshot() or {}
+        if active.get("status") == "idle":
+            return {}
         routing = active.get("routing_bias") or {}
         features = active.get("features") or {}
-        if isinstance(routing, dict):
-            out["active_reduce_load"] = 1.0 if routing.get("reduce_load") else 0.0
-            out["active_seek_information"] = 1.0 if routing.get("seek_information") else 0.0
-        if isinstance(features, dict):
-            out["active_tool_pressure"] = float(features.get("tool_pressure", 0.0) or 0.0)
-            out["active_error_pressure"] = float(features.get("error_pressure", 0.0) or 0.0)
-        out["active_uncertainty"] = float(active.get("uncertainty", 0.0) or 0.0)
-        return True
+        return {
+            "active_reduce_load": routing.get("reduce_load"),
+            "active_seek_information": routing.get("seek_information"),
+            "active_tool_pressure": features.get("tool_pressure"),
+            "active_error_pressure": features.get("error_pressure"),
+            "active_uncertainty": active.get("uncertainty"),
+        }
 
-    def _causal() -> bool:
-        being_runtime = ServiceContainer.get("being_runtime", default=None)
-        causal_vector = getattr(being_runtime, "_last_causal_self_vector", None)
-        if causal_vector is None or not hasattr(causal_vector, "value"):
-            return False
-        out["organismal_coherence"] = float(causal_vector.value("organismal_coherence", out["organismal_coherence"]))
-        out["causal_verification_need"] = float(causal_vector.value("verification_need", out["causal_verification_need"]))
-        out["causal_governance_pressure"] = float(causal_vector.value("governance_pressure", out["causal_governance_pressure"]))
-        out["causal_metabolic_budget"] = float(causal_vector.value("metabolic_budget", out["causal_metabolic_budget"]))
-        out["sentience_candidate_strength"] = float(causal_vector.value("sentience_candidate_strength", out["sentience_candidate_strength"]))
-        return True
+    def _causal() -> dict:
+        runtime = ServiceContainer.get("being_runtime", default=None)
+        vector = getattr(runtime, "_last_causal_self_vector", None)
+        signals = getattr(vector, "signals", {})
+        return {
+            key: signal.value
+            for key in ("organismal_coherence", "causal_verification_need", "causal_governance_pressure",
+                        "causal_metabolic_budget", "sentience_candidate_strength")
+            if (signal := signals.get(key.removeprefix("causal_"))) is not None and signal.status == "observed"
+        }
 
     _channel(("vitality",), _homeo)
     _channel(("phi",), _phi)
@@ -268,67 +249,7 @@ def _read_substrate_detailed() -> SubstrateReading:
 
 
 def _read_substrate_legacy() -> dict[str, float]:
-    out: dict[str, float] = dict(DEFAULT_SUBSTRATE_STATE)
-    try:
-        from core.container import ServiceContainer
-        homeo = ServiceContainer.get("homeostasis_engine", default=None) or ServiceContainer.get("homeostatic_engine", default=None)
-        if homeo is not None:
-            out["vitality"] = _safe_get(homeo, "vitality", out["vitality"])
-        phi_engine = ServiceContainer.get("phi_core", default=None)
-        if phi_engine is not None:
-            out["phi"] = _safe_get(phi_engine, "phi_s", out["phi"])
-        fe_engine = ServiceContainer.get("free_energy_engine", default=None)
-        if fe_engine is not None and getattr(fe_engine, "current", None) is not None:
-            cur = fe_engine.current
-            out["free_energy"] = float(getattr(cur, "free_energy", out["free_energy"]) or out["free_energy"])
-            out["valence"] = float(getattr(cur, "valence", 0.0) or 0.0)
-            out["arousal"] = float(getattr(cur, "arousal", 0.5) or 0.5)
-        nc = ServiceContainer.get("neurochemical_regulator", default=None)
-        if nc is not None and hasattr(nc, "snapshot"):
-            d = nc.snapshot() or {}
-            for k in ("acetylcholine", "serotonin", "norepinephrine", "cortisol"):
-                if k in d:
-                    out[k] = float(d[k])
-        affect = ServiceContainer.get("affect_engine", default=None)
-        if affect is not None and hasattr(affect, "snapshot"):
-            d = affect.snapshot() or {}
-            for k in ("frustration", "curiosity"):
-                if k in d:
-                    out[k] = float(d[k])
-        advisor = ServiceContainer.get("spiking_active_inference", default=None)
-        if advisor is not None and hasattr(advisor, "snapshot"):
-            active = advisor.snapshot() or {}
-            routing = active.get("routing_bias") or {}
-            features = active.get("features") or {}
-            if isinstance(routing, dict):
-                out["active_reduce_load"] = 1.0 if routing.get("reduce_load") else 0.0
-                out["active_seek_information"] = 1.0 if routing.get("seek_information") else 0.0
-            if isinstance(features, dict):
-                out["active_tool_pressure"] = float(features.get("tool_pressure", 0.0) or 0.0)
-                out["active_error_pressure"] = float(features.get("error_pressure", 0.0) or 0.0)
-            out["active_uncertainty"] = float(active.get("uncertainty", 0.0) or 0.0)
-        being_runtime = ServiceContainer.get("being_runtime", default=None)
-        causal_vector = getattr(being_runtime, "_last_causal_self_vector", None)
-        if causal_vector is not None and hasattr(causal_vector, "value"):
-            out["organismal_coherence"] = float(
-                causal_vector.value("organismal_coherence", out["organismal_coherence"])
-            )
-            out["causal_verification_need"] = float(
-                causal_vector.value("verification_need", out["causal_verification_need"])
-            )
-            out["causal_governance_pressure"] = float(
-                causal_vector.value("governance_pressure", out["causal_governance_pressure"])
-            )
-            out["causal_metabolic_budget"] = float(
-                causal_vector.value("metabolic_budget", out["causal_metabolic_budget"])
-            )
-            out["sentience_candidate_strength"] = float(
-                causal_vector.value("sentience_candidate_strength", out["sentience_candidate_strength"])
-            )
-    except (ImportError, AttributeError, RuntimeError) as exc:
-        record_degradation('latent_bridge', exc)
-        logger.debug("latent_bridge substrate read failed: %s", exc)
-    return out
+    return _read_substrate_detailed().values
 
 
 def _read_substrate() -> dict[str, float]:

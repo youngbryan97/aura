@@ -100,3 +100,48 @@ class TestValuesStayUsable:
         params = lb.current_inference_params()
         assert params["temperature"] > 0
         assert params["max_tokens"] > 0
+
+
+def test_selected_phi_moves_sampling_and_an_observed_zero_is_not_a_missing_sample(monkeypatch):
+    from core.consciousness.phi_core import PhiCore, PhiResult
+    from core.container import ServiceContainer
+
+    engine = PhiCore()
+    services = {"phi_core": engine}
+    monkeypatch.setattr(ServiceContainer, "get", classmethod(lambda cls, name, default=None: services.get(name, default)))
+    assert "phi" in lb._read_substrate_detailed().defaulted
+    for measured in (0.0, 0.42):
+        engine._last_result = PhiResult(measured, [0], [1], measured, [measured], 64)
+        reading = lb._read_substrate_detailed()
+        assert reading.sourced == {"phi"}
+        assert reading.values["phi"] == lb._read_substrate_legacy()["phi"] == measured
+        assert lb.compute_inference_params().top_p == pytest.approx(0.95 - 0.2 * measured)
+    engine._last_result = None
+    assert "phi" in lb._read_substrate_detailed().defaulted
+
+
+def test_each_field_requires_its_own_finite_reading(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.being.causal_self_state import CausalSelfVector, CausalSignal
+    from core.container import ServiceContainer
+
+    services = {
+        "phi_core": SimpleNamespace(measured_phi=float("nan")),
+        "free_energy_engine": SimpleNamespace(current=SimpleNamespace(arousal=0.0, free_energy=0.0)),
+        "affect_engine": SimpleNamespace(get_snapshot=lambda: {"emotions": {"curiosity": 0.34}}),
+        "neurochemical_system": SimpleNamespace(get_snapshot=lambda: {
+            "serotonin": {"level": 0.5, "effective": 0.87}, "cortisol": {"effective": float("inf")},
+        }),
+        "spiking_active_inference": SimpleNamespace(snapshot=lambda: {"status": "idle"}),
+        "being_runtime": SimpleNamespace(_last_causal_self_vector=CausalSelfVector({
+            "verification_need": CausalSignal("verification_need", 0.75, "test", 1.0),
+            "metabolic_budget": CausalSignal("metabolic_budget", 0.05, "test", 0.0, status="unobserved"),
+        })),
+    }
+    monkeypatch.setattr(ServiceContainer, "get", classmethod(lambda cls, name, default=None: services.get(name, default)))
+    reading = lb._read_substrate_detailed()
+    assert {key: reading.values[key] for key in reading.sourced} == {
+        "free_energy": 0.0, "arousal": 0.0, "curiosity": 0.34, "serotonin": 0.87, "causal_verification_need": 0.75,
+    }
+    assert all(reading.values[key] == lb.DEFAULT_SUBSTRATE_STATE[key] for key in reading.defaulted)
