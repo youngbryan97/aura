@@ -54,6 +54,72 @@ async def test_a_software_identity_question_is_answered_by_its_own_runtime(monke
     assert "language model handles language" in body["response"]
 
 
+@pytest.mark.asyncio
+async def test_owner_chat_reads_forecast_calibration_from_settled_outcomes(monkeypatch):
+    from core.cognition import the_record_of_her_own_work as work
+    from core.cognition import what_she_expects_of_herself as prediction
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_bound_self, chat_preflight
+
+    monkeypatch.setattr(work, "_RECORD", work.Record())
+    monkeypatch.setattr(work, "_remember_what_she_had", lambda: None)
+    monkeypatch.setattr(prediction, "_EXPECTED", [
+        prediction.WhatSheExpected("review evidence", 10, 0.8, 1),
+        prediction.WhatSheExpected("collect evidence", 20, 0.6, 1),
+        prediction.WhatSheExpected("compare evidence", 50, 1.0, 1),
+    ])
+    prediction.what_actually_happened("review evidence", cost=12, kept=True)
+    prediction.what_actually_happened("collect evidence", cost=None, kept=False)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", AsyncMock())
+    with (bind_shared_past_scope(SharedPastScope("session", "principal", "owner")),
+          bind_turn_evidence_custody(session_id="session", turn_id="forecast"),
+          bind_turn(TurnOutcome()) as turn):
+        reply = await chat_bound_self.run_bound_self_description("How well can you predict your own choices?")
+        proof, = [item["payload"] for item in turn.receipts() if item["kind"] == "operational_self_description"]
+        assert [record["kind"] for record in proof["questions"]] == ["self_prediction"]
+    assert reply is not None
+    payload = json.loads(reply.body)
+    assert payload["live_turn_contract"]["model_generation_used"] is False
+    assert "1 of 2 cases" in payload["response"]
+    assert "70.0%" in payload["response"] and "50.0%" in payload["response"]
+    assert "20.0% of the estimated cost" in payload["response"]
+
+
+def test_retained_forecast_sample_remains_readable_after_current_run_is_empty(monkeypatch):
+    from core.cognition import the_record_of_her_own_work as work
+    from core.cognition import what_she_expects_of_herself as prediction
+
+    monkeypatch.setattr(work, "_RECORD", work.Record(forecasts=[
+        prediction.WhatSheExpected("review", 10, 0.8, 1, 12, True),
+    ]))
+    monkeypatch.setattr(work, "_remember_what_she_had", lambda: None)
+    monkeypatch.setattr(prediction, "_EXPECTED", [])
+    answer, complete = her.read_operational_identity("How accurately do you forecast your actions?")
+    assert complete and "My retained record contains" in answer
+    assert "1 of 1 cases" in answer
+
+
+def test_self_forecast_reading_keeps_the_target_and_other_clauses(monkeypatch):
+    from core.cognition import the_record_of_her_own_work as work
+    from core.cognition import what_she_expects_of_herself as prediction
+
+    monkeypatch.setattr(work, "_RECORD", work.Record())
+    monkeypatch.setattr(work, "_remember_what_she_had", lambda: None)
+    monkeypatch.setattr(prediction, "_EXPECTED", [])
+    for question in (
+        "How accurate are your forecasts of your own actions?",
+        "How accurately have you predicted your own decisions?",
+    ):
+        answer, complete = her.read_operational_identity(question)
+        assert complete and "no settled forecasts" in answer
+    assert her.read_operational_identity("How well can you predict my choices?") == ("", False)
+    assert her.read_operational_identity("How accurately do you forecast your actions while the network is down?") == ("", False)
+    answer, complete = her.read_operational_identity("How well can you predict your own choices? How tired are you?")
+    assert not complete and "no settled forecasts" in answer
+
+
 def test_a_self_question_does_not_take_custody_of_a_separate_external_question():
     assert her.operational_self_questions("Who are you, and what is OpenAI?") == ()
     assert her.operational_self_questions("How would you define yourself as software?") == (her.SelfQuestion.IDENTITY,)

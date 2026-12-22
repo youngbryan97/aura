@@ -426,6 +426,20 @@ def test_a_developmental_prediction_only_records_observed_cost_and_gain(monkeypa
     assert what_it_has_cost("observed action") == 7
 
 
+def test_an_action_awaiting_observation_does_not_count_as_a_failed_forecast(monkeypatch):
+    from core.cognition.what_a_change_measured_about_itself import changes_nothing
+    from core.cognition.what_she_expects_of_herself import what_she_expected
+
+    action = "needs another observation"
+    what_she_could_do(action, over="the words", kind="a word", price=1,
+                      do_it=lambda _: changes_nothing("A further observation is needed."))
+    monkeypatch.setattr("core.cognition.what_she_could_do_next._held_out_says_it_paid", lambda *_: True)
+    decided, _ = she_decides_to_develop("f", costs_now=1000, asked_for=action)
+    assert decided.action is not None
+    assert what_she_expected()[-1].about == action and not what_she_expected()[-1].settled
+    assert not the_record().forecasts
+
+
 def test_an_episode_is_written_down_whatever_happened():
     what_she_could_do(
         "gives nothing", over="the words", kind="a word", do_it=lambda s: None, price=1
@@ -440,11 +454,17 @@ def test_the_record_survives_a_restart():
         keep_the_record,
         recall_the_record,
     )
+    from core.cognition.what_she_expects_of_herself import WhatSheExpected, retained_forecast_calibration
 
-    note_an_episode("f", route="a head", walked=42, used=("here",), admitted="a way")
+    note_an_episode("f", route="a head", walked=42, used=("here",), admitted="a way",
+                    forecast=WhatSheExpected("a head", 40, 0.8, 2, 42, True))
     if not keep_the_record():
         pytest.skip("this machine would not let the record be written")
     forget_the_record()
     assert recall_the_record() >= 1
     assert how_often("f") >= 1
     assert any(one.walked == 42 for one in episodes())
+    calibration = retained_forecast_calibration()
+    assert calibration["predictions"] == calibration["measured costs"] == 1
+    assert calibration["observed keep fraction"] == 1.0
+    assert calibration["predicted keep fraction"] == 0.8

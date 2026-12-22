@@ -74,6 +74,7 @@ class SelfQuestion(StrEnum):
     CAPABILITY = "capability"
     SELF_PRESENCE = "self_presence"
     REPAIR_PROGRESS = "repair_progress"
+    SELF_PREDICTION = "self_prediction"
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,6 +194,38 @@ def _qualifies_understanding(sentence: Any) -> bool:
     )
 
 
+def _asks_about_predicting_own_actions(root: Any, subject: Any, *, inverted: bool) -> bool:
+    if not inverted or any(word.dep_ in {"conj", "neg"} for word in root.subtree):
+        return False
+
+    def own_action(noun: Any) -> bool:
+        return (noun.lemma_ in {"action", "behavior", "choice", "decision"}
+                and any(word.dep_ == "poss" and "2" in word.morph.get("Person") for word in noun.children)
+                and all(word.dep_ == "poss" or (word.dep_ == "amod" and word.lemma_ == "own")
+                        for word in noun.children))
+
+    def extent(word: Any) -> bool:
+        return any(child.tag_ == "WRB" and child.lemma_ == "how" for child in word.children)
+
+    if root.lemma_ in {"predict", "forecast"} and "2" in subject.morph.get("Person"):
+        manner = [word for word in root.children if word.dep_ == "advmod" and extent(word)
+                  and word.lemma_ in {"accurately", "well", "reliably"}]
+        outcomes = [word for word in root.children if word.dep_ in {"obj", "dobj"}]
+        return (len(manner) == len(outcomes) == 1 and own_action(outcomes[0])
+                and all(word in (subject, *manner, *outcomes) or word.dep_ == "aux" or word.is_punct
+                        for word in root.children))
+    if root.lemma_ == "be" and subject.lemma_ in {"prediction", "forecast"}:
+        measured = [word for word in root.children if word.dep_ == "acomp"
+                    and word.lemma_ in {"accurate", "reliable"} and extent(word)]
+        frames = [edge for edge in subject.children if edge.dep_ == "prep" and edge.lemma_ in {"of", "about"}]
+        about = [noun for edge in frames for noun in edge.children if noun.dep_ == "pobj"]
+        owners = [word for word in subject.children if word.dep_ == "poss" and "2" in word.morph.get("Person")]
+        return (len(measured) == len(owners) == len(frames) == len(about) == 1 and own_action(about[0])
+                and all(word in (*owners, *frames) for word in subject.children)
+                and all(word in (subject, *measured) or word.is_punct for word in root.children))
+    return False
+
+
 def _self_question_clauses(objective: str) -> tuple[tuple[tuple[SelfQuestion, str], ...], bool]:
     """Read questions whose grammatical subject and evidence owner are Aura."""
     from core.conversation.what_the_world_says import links_in
@@ -268,6 +301,9 @@ def _self_question_clauses(objective: str) -> tuple[tuple[tuple[SelfQuestion, st
         owned = any(word.dep_ == "poss" and "2" in word.morph.get("Person") for word in subject.children)
         inverted = any(word.i < subject.i and word.dep_ == "aux" for word in root.children)
         if not (addressed or owned) or not (sentence.text.rstrip().endswith("?") or inverted or root.i < subject.i):
+            continue
+        if _asks_about_predicting_own_actions(root, subject, inverted=inverted or root.i < subject.i):
+            readings.append((SelfQuestion.SELF_PREDICTION, sentence.text))
             continue
         if (owned and subject.lemma_ in {"repair", "mend"} and root.lemma_ in {"go", "progress", "be"}
                 and any(word.lemma_ in {"self", "code"} and word.dep_ == "compound" for word in subject.children)
@@ -368,6 +404,31 @@ def read_operational_identity(objective: str) -> tuple[str, bool]:
     return evidence.text, evidence.complete
 
 
+def _describe_self_predictions() -> str:
+    from core.cognition.what_she_expects_of_herself import how_well_she_knows_herself, retained_forecast_calibration
+
+    retained = retained_forecast_calibration()
+    history = retained if retained["predictions"] else how_well_she_knows_herself()
+    count = history["predictions"]
+    if not count:
+        return "I have no settled forecasts of my developmental actions to measure my accuracy."
+    correct = history["keep decisions correctly forecast"]
+    scope = "one developmental action" if count == 1 else f"{count:,} developmental actions"
+    record = "My retained record contains" if retained["predictions"] else "In this run I recorded"
+    lines = [
+        f"{record} a forecast and an outcome for {scope}. "
+        f"I correctly predicted whether the change would be kept in {correct:,} of {count:,} cases.",
+        f"The mean forecast probability of keeping a change was {history['predicted keep fraction']:.1%}. "
+        f"The observed fraction kept was {history['observed keep fraction']:.1%}.",
+    ]
+    if history["measured costs"]:
+        lines.append(
+            f"Across {history['measured costs']:,} measured costs, "
+            f"the mean absolute error was {history['cost out by']:.1%} of the estimated cost.",
+        )
+    return " ".join(lines)
+
+
 def _read_operational_self(objective: str) -> OperationalSelfEvidence:
     """Return owned self-evidence with the clauses that requested it."""
     from core.self.belief_history import describe_belief_changes
@@ -375,6 +436,8 @@ def _read_operational_self(objective: str) -> OperationalSelfEvidence:
     clauses, complete = _self_question_clauses(objective)
     questions = {kind for kind, _ in clauses}
     parts = _communication_evidence(questions)
+    if SelfQuestion.SELF_PREDICTION in questions:
+        parts.append(_describe_self_predictions())
     if SelfQuestion.BELIEF_HISTORY in questions:
         parts.append(describe_belief_changes() or "I do not have enough dated observations to establish a change in my beliefs.")
     if SelfQuestion.SELF_PRESENCE in questions:

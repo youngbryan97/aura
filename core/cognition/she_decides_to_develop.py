@@ -480,9 +480,10 @@ def _carry_it_out(
             replaced=stood,
             asked_from_outside=asked_for,
         )
+    forecast = None
     if not staged and not waiting:
         note_what_it_did(decided.action.name, kept=kept)
-    what_actually_happened(decided.action.name, cost=walked or None, kept=kept)
+        forecast = what_actually_happened(decided.action.name, cost=walked or None, kept=kept)
     note_an_episode(
         family,
         route=decided.action.name if kept else None,
@@ -493,6 +494,7 @@ def _carry_it_out(
         # everything she has was tried and nothing held reads the same as one
         # she never tried, and only the first calls for a new operator.
         tried=decided.action.name,
+        forecast=forecast,
     )
     return came_of_it
 

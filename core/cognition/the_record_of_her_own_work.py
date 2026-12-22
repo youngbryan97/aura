@@ -38,10 +38,11 @@ import threading
 import time
 from collections import Counter
 from contextvars import ContextVar
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Sequence
 
+from core.cognition.what_she_expects_of_herself import WhatSheExpected
 from core.runtime.errors import record_degradation
 
 __all__ = [
@@ -50,6 +51,7 @@ __all__ = [
     "HOW_MANY_EPISODES_ARE_KEPT",
     "attribution",
     "candidate_steps_in_context",
+    "developmental_forecasts",
     "episodes",
     "forget_the_record",
     "how_long_since",
@@ -89,6 +91,7 @@ def _checked_lock(name: str, *, reentrant: bool=False) -> Any:
 #: Read off what a decision needs rather than chosen: the estimates below use
 #: counts, and only the attribution reads whole episodes.
 HOW_MANY_EPISODES_ARE_KEPT = 512
+_MAX_DEVELOPMENT_FORECASTS = 256
 
 #: Set to send it somewhere else. Left alone in the live runtime; a test that
 #: wants its own file names one here.
@@ -165,6 +168,9 @@ class Record:
     last_used: dict[str, int] = field(default_factory=dict)
     #: How many episodes there have ever been.
     seen: int = 0
+    #: Settled forecast pairs have their own retention within this record.
+    #: Unrelated degradation events do not erase the calibration sample.
+    forecasts: list[WhatSheExpected] = field(default_factory=list)
 
     def note(self, episode: Episode) -> None:
         self.seen += 1
@@ -277,6 +283,11 @@ def episodes() -> tuple[Episode, ...]:
     return tuple(_RECORD.kept)
 
 
+def developmental_forecasts() -> tuple[WhatSheExpected, ...]:
+    _remember_what_she_had()
+    return tuple(replace(one) for one in _RECORD.forecasts)
+
+
 def note_an_episode(
     family: str,
     *,
@@ -287,6 +298,7 @@ def note_an_episode(
     tried: str | None = None,
     about: Sequence[Any] = (),
     work_observed: bool = True,
+    forecast: WhatSheExpected | None = None,
 ) -> Episode:
     """Write down one occasion. Called from the answering path, not from a test."""
     made = Episode(
@@ -303,7 +315,13 @@ def note_an_episode(
     )
     _remember_what_she_had()
     _RECORD.note(made)
-    _maybe_write()
+    settled = WhatSheExpected.read_settled(asdict(forecast)) if forecast is not None else None
+    if settled is not None and settled.about == made.tried:
+        _RECORD.forecasts.append(settled)
+        del _RECORD.forecasts[:-_MAX_DEVELOPMENT_FORECASTS]
+        _maybe_write(soon=True)
+    else:
+        _maybe_write()
     return made
 
 
@@ -394,6 +412,7 @@ def keep_the_record() -> bool:
         "families": dict(_RECORD.families),
         "uses": dict(_RECORD.uses),
         "last_used": dict(_RECORD.last_used),
+        "forecasts": [asdict(one) for one in _RECORD.forecasts],
         "kept": [
             {
                 "family": one.family,
@@ -459,6 +478,11 @@ def recall_the_record() -> int:
     _RECORD.last_used = {
         str(k): int(v) for k, v in (held.get("last_used") or {}).items()
     }
+    raw_forecasts = held.get("forecasts")
+    _RECORD.forecasts = [
+        pair for row in raw_forecasts[-_MAX_DEVELOPMENT_FORECASTS:]
+        if (pair := WhatSheExpected.read_settled(row)) is not None
+    ] if isinstance(raw_forecasts, list) else []
     _RECORD.kept = []
     for row in held.get("kept") or ():
         if not isinstance(row, dict):
@@ -485,6 +509,7 @@ def recall_the_record() -> int:
 def forget_the_record() -> None:
     """Start again. Used by tests, and by nothing else."""
     _RECORD.kept.clear()
+    _RECORD.forecasts.clear()
     _RECORD.families.clear()
     _RECORD.uses.clear()
     _RECORD.last_used.clear()
@@ -609,12 +634,12 @@ def _write_it_out_now() -> bool:
     return keep_the_record()
 
 
-def _maybe_write() -> None:
-    """Ask the writer to run, at most once every HOW_OFTEN_IT_IS_WRITTEN."""
+def _maybe_write(*, soon: bool = False) -> None:
+    """Queue a coalesced write after the usual batch or a settled forecast."""
 
     with _WRITING:
         _UNWRITTEN[0] += 1
-        if _UNWRITTEN[0] < HOW_OFTEN_IT_IS_WRITTEN:
+        if not soon and _UNWRITTEN[0] < HOW_OFTEN_IT_IS_WRITTEN:
             return
         _UNWRITTEN[0] = 0
     _ASKED_TO_WRITE.set()

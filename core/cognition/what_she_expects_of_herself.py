@@ -29,13 +29,14 @@ from __future__ import annotations
 
 import logging
 import statistics
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 __all__ = [
     "WhatSheExpected",
     "forget_what_she_expected",
     "how_long_this_will_take",
+    "retained_forecast_calibration",
     "how_well_she_knows_herself",
     "what_actually_happened",
     "what_she_expects",
@@ -61,6 +62,21 @@ class WhatSheExpected:
     @property
     def settled(self) -> bool:
         return self.was_kept is not None
+
+    @classmethod
+    def read_settled(cls, row: Any) -> WhatSheExpected | None:
+        if not isinstance(row, dict) or row.keys() != {
+            "about", "will_cost", "will_be_kept", "will_gain", "did_cost", "was_kept", "did_gain",
+        }:
+            return None
+        if (not isinstance(row["about"], str) or not 1 <= len(row["about"]) <= 256
+                or type(row["will_cost"]) is not int or row["will_cost"] < 0
+                or type(row["will_be_kept"]) not in {int, float} or not 0 <= row["will_be_kept"] <= 1
+                or type(row["will_gain"]) is not int
+                or (row["did_cost"] is not None and (type(row["did_cost"]) is not int or row["did_cost"] < 0))
+                or type(row["was_kept"]) is not bool or (row["did_gain"] is not None and type(row["did_gain"]) is not int)):
+            return None
+        return cls(**row)
 
     def describes(self) -> str:
         if not self.settled:
@@ -123,8 +139,8 @@ def what_actually_happened(
     for one in reversed(_EXPECTED):
         if one.about == str(name) and not one.settled:
             one.did_cost = int(cost) if cost is not None else None
-            one.was_kept = bool(kept)
             one.did_gain = int(gained) if gained is not None else None
+            one.was_kept = bool(kept)
             return one
     return None
 
@@ -142,7 +158,18 @@ def how_well_she_knows_herself() -> dict[str, Any]:
     her self-model can be checked, and so that a self-model getting worse is
     visible rather than quiet.
     """
-    settled = [one for one in _EXPECTED if one.settled]
+    return _calibration(what_she_expected())
+
+
+def retained_forecast_calibration() -> dict[str, Any]:
+    """Read a bounded sample of forecasts and outcomes across runtime restarts."""
+    from core.cognition.the_record_of_her_own_work import developmental_forecasts
+
+    return _calibration(developmental_forecasts())
+
+
+def _calibration(forecasts: tuple[WhatSheExpected, ...]) -> dict[str, Any]:
+    settled = [one for one in forecasts if one.settled]
     if not settled:
         return {"predictions": 0}
     cost_out = [
@@ -166,6 +193,10 @@ def how_well_she_knows_herself() -> dict[str, Any]:
     return {
         "predictions": len(settled),
         "cost out by": round(statistics.fmean(cost_out), 3) if cost_out else None,
+        "measured costs": len(cost_out),
+        "keep decisions correctly forecast": right_side,
+        "predicted keep fraction": round(statistics.fmean(one.will_be_kept for one in settled), 3),
+        "observed keep fraction": round(statistics.fmean(bool(one.was_kept) for one in settled), 3),
         "keep on the right side": round(right_side / len(settled), 3),
         "gain tracks outcome": round(together, 3) if together is not None else None,
     }
