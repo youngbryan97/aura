@@ -100,6 +100,8 @@ def _features(sample: StateObservation) -> tuple[int, bool]:
 
 
 def test_learns_transaction_rules_and_replays_a_verified_commit(tmp_path: Path) -> None:
+    from core.cognition.observed_task_learning import ObservedTaskEvaluation, evaluate_observed_task
+
     db = _Transaction(tmp_path / "training.sqlite", 31)
     holdout = _Transaction(tmp_path / "unseen.sqlite", 97)
     try:
@@ -123,7 +125,14 @@ def test_learns_transaction_rules_and_replays_a_verified_commit(tmp_path: Path) 
         rejected = replay_observed_task(task, holdout.instrument(), holdout.persisted, max_actions=4)
         assert rejected["reason"] == "start_observation_changed"
         assert rejected["actions"] == []
-        plan_for_holdout, _ = _learn(holdout.instrument())
+        plan_for_holdout, held_evidence = _learn(holdout.instrument())
+        frozen = evaluate_observed_task(ObservedTaskEvaluation.model_validate({
+            "trace": evidence["trace"], "discover_feature_fields": True,
+            "holdout": {"trace": held_evidence["trace"]},
+        }))
+        scored = frozen["holdout"]
+        assert scored["scored"] == scored["observations"] > 0
+        assert scored["mean_absolute_error"] < scored["baseline_mean_absolute_error"]
         assert replay_observed_task(plan_for_holdout, holdout.instrument(), holdout.persisted, max_actions=4)[
             "status"
         ] == "verified"
