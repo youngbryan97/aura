@@ -232,12 +232,14 @@ def _read_operation_group(
             part, allow_numbered_results=True, allow_result_pair=True,
         )
         if consumer is not None and consumer.result_number is not None:
-            computation = computation_from_prior_results(consumer, member_indices, readings, prerequisites)
+            computation = computation_from_prior_results(
+                consumer, member_indices, readings, prerequisites, max_steps=_MAX_GROUP_MEMBERS - len(readings),
+            )
             if isinstance(computation, str):
                 return computation
             if computation is not None:
-                member_indices.append(len(readings))
-                readings.append((part, computation))
+                readings.extend((part, step) for step in computation)
+                member_indices.append(len(readings) - 1)
                 continue
         if consumer is not None and consumer.result_number is None:
             candidates = [(ordinal, candidate) for ordinal, (clause, earlier) in enumerate(readings)
@@ -257,7 +259,7 @@ def _read_operation_group(
             return None
         member_indices.append(len(readings))
         readings.append((part, replace(identified[0], prerequisites=prerequisites)))
-    if len(clauses.parts) > _MAX_GROUP_MEMBERS:
+    if len(clauses.parts) > _MAX_GROUP_MEMBERS or len(readings) > _MAX_GROUP_MEMBERS:
         return f"This request has more than {_MAX_GROUP_MEMBERS} operations. Split it into smaller requests."
     if clauses.denied and group_source(readings[0]).arguments is None:
         return None
@@ -495,6 +497,9 @@ async def _execute_operation_group(
                 record_source_computation_for_question(said, f"{member.source_clause} {consumer}", medium,
                                                        question_at, output, ordinal=index + 1)
             elif isinstance(member, ResultComputation):
+                if member.intermediate:
+                    # Only the terminal computation answers the owner's clause.
+                    continue
                 record_source_computation_for_question(said, consumer, "file", question_at, output, ordinal=index + 1)
             else:
                 from core.conversation.supporting_evidence import (

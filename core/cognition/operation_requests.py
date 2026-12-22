@@ -371,6 +371,7 @@ class ResultConsumer:
     predicate: str
     result_number: int | None = None
     peer_result_number: int | None = None
+    projection: str = ""
 
 
 # Recognize an explicitly written relative path in a destination slot. The
@@ -425,15 +426,35 @@ def result_consumer(
     determiner = [word for word in modifiers if word.dep_ == "det" and "Def" in word.morph.get("Definite")]
     names_result = operand.lemma_ == "result" and len(determiner) == 1 and len(modifiers) == 1
     result_number = _ordinal_result(operand, modifiers) if allow_numbered_results else None
+    covered = {root.i, operand.i, *(word.i for word in modifiers)}
+    projection = ""
+    if (allow_result_pair and allow_numbered_results and not destination_relation and result_number is None
+            and operand.pos_ == "NOUN" and operand.lemma_ != "result" and len(determiner) == 1):
+        # "Apply the procedure from the first result to the second result."
+        attached = [word for word in modifiers if word.dep_ == "prep"]
+        if len(modifiers) != 1 + len(attached):
+            return None
+        links = [word for word in (*root.children, *attached) if word.dep_ == "prep" and word.lemma_ == "from"]
+        if len(links) != 1:
+            return None
+        link, = links
+        sources = [word for word in link.children if word.dep_ == "pobj"]
+        if len(sources) != 1:
+            return None
+        source, = sources
+        parts = tuple(word for word in source.children if not word.is_punct)
+        result_number = _ordinal_result(source, parts)
+        projection = operand.lemma_.casefold()
+        covered.update({link.i, source.i, *(word.i for word in parts)})
     if not (points_back or names_result or result_number is not None):
         return None
 
-    covered = {root.i, operand.i, *(word.i for word in modifiers)}
     covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
     destination = None
     peer_result_number = None
     if allow_result_pair and result_number is not None and not destination_relation:
-        peers = [word for word in root.children if word.dep_ == "prep" and word.lemma_ in {"with", "to"}]
+        anchors = (root, operand) if projection else (root,)
+        peers = [word for anchor in anchors for word in anchor.children if word.dep_ == "prep" and word.lemma_ in {"with", "to"}]
         if len(peers) == 1:
             connector, = peers
             targets = [word for word in connector.children if word.dep_ == "pobj"]
@@ -468,7 +489,9 @@ def result_consumer(
             covered.update(word.i for word in locator.subtree)
     if any(word.i not in covered and not (word.is_punct or word.is_space) for word in document if word.idx >= ahead):
         return None
-    return ResultConsumer(destination, root.lemma_, result_number, peer_result_number)
+    if projection and peer_result_number is None:
+        return None
+    return ResultConsumer(destination, root.lemma_, result_number, peer_result_number, projection)
 
 
 @dataclass(frozen=True, slots=True)

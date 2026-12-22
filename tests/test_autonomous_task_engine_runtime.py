@@ -838,7 +838,8 @@ async def test_two_observed_results_feed_a_comparison_after_plan_recovery(monkey
 
 
 @pytest.mark.asyncio
-async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monkeypatch, tmp_path):
+@pytest.mark.parametrize("implicit", [False, True])
+async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monkeypatch, tmp_path, implicit):
     from core.cognition import invoking_herself
     from core.learning.observed_procedure import EXAMPLES_SCHEMA, INPUTS_SCHEMA
     from core.runtime.chat_delivery_journal import canonical_request_hash
@@ -872,15 +873,21 @@ async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monke
     engine._persist_plan_state = AsyncCallRecorder(return_value=True)
     goal = (f"Read {examples}. Then derive the first result. Read {new_inputs}. "
             "Then apply the second result to the third result.")
-    plan = await engine._decompose_goal(goal, "apply", None)
-    assert [step.tool for step in plan.steps] == ["read_file", "derive_procedure", "read_file", "apply_retained_procedure"]
     unsafe = await engine._decompose_goal(goal.replace("second result to", "first result to"), "wrong", None)
     assert not unsafe.steps and "no unique compatible output" in unsafe.context["unbound_result"]
+    if implicit:
+        goal = (f"Read {examples}. Read {new_inputs}. "
+                "Then apply the procedure from the first result to the second result.")
+    plan = await engine._decompose_goal(goal, "apply", None)
+    expected = ["read_file", "read_file", "derive_procedure"] if implicit else ["read_file", "derive_procedure", "read_file"]
+    assert [step.tool for step in plan.steps] == [*expected, "apply_retained_procedure"]
 
     plan.token_id = engine._capability_manager.generate_token([step.tool for step in plan.steps]).token_id
     await engine._execute_step_with_retry(plan.steps[0], plan)
     await engine._execute_step_with_retry(plan.steps[1], plan)
-    artifact = plan.steps[1].observed_outputs["procedure"]
+    if implicit:
+        await engine._execute_step_with_retry(plan.steps[2], plan)
+    artifact = plan.steps[2 if implicit else 1].observed_outputs["procedure"]
     restored = TaskPlan.from_runtime_dict(json.loads(json.dumps(plan.to_runtime_dict())))
     application_receipts = []
     verify_step = engine._verify_step

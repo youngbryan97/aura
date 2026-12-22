@@ -18,7 +18,7 @@ import re
 from collections.abc import Collection
 from typing import Any
 
-from core.agency.task_result_bindings import ResultPort, ResultTransform, unique_result_binding
+from core.agency.task_result_bindings import ResultBinding, ResultPort, ResultTransform, unique_result_binding
 
 
 def _what_it_has_to_come_to(scope: Any) -> str:
@@ -428,6 +428,7 @@ class _BuildsAPlanWithoutTheModel:
         context: dict[str, Any] | None,
     ) -> TaskPlan | None:
         from core.cognition.native_problem import native_directive_input
+        from core.agency.result_planning import CalculationContract, plan_result_pair
         from core.cognition.operation_requests import OperationClauses, operation_clauses, result_consumer
         from core.runtime.structured_input import literal_sentence_segments
 
@@ -475,8 +476,10 @@ class _BuildsAPlanWithoutTheModel:
         steps = [source_step(0, producer, supplied, [])]
         active = steps.copy()
         produced = steps.copy()
+        # Internal calculations do not renumber results or ordering clauses.
+        requested_steps = steps.copy()
         for index, clause in enumerate(later, start=1):
-            ordering = [steps[prior].step_id for prior in clauses.dependencies(index)]
+            ordering = [requested_steps[prior].step_id for prior in clauses.dependencies(index)]
             save = result_consumer(clause, predicate="save", destination_relation="to", allow_numbered_results=True)
             if save is None:
                 save = result_consumer(clause, predicate="write", destination_relation="to", allow_numbered_results=True)
@@ -502,6 +505,7 @@ class _BuildsAPlanWithoutTheModel:
                     step = source_step(index, reader, arguments, ordering)
                     active.append(step)
                     produced.append(step)
+                    requested_steps.append(step)
                     steps.append(step)
                     continue
             selected = active
@@ -523,23 +527,39 @@ class _BuildsAPlanWithoutTheModel:
                 for prior in selected
             )
             bound = []
-            for tool, field in candidates.items():
-                input_types = getattr(registry.get(tool), "result_input_types", {})
-                expected = input_types.get(field)
-                transform = transforms.get(tool)
-                peer_field = transform.peer_field if transform is not None else None
-                if (peer is None) != (peer_field is None):
-                    continue
-                if expected is None or (binding := unique_result_binding(expected, ports)) is None:
-                    continue
-                operands = {field: binding}
-                if peer is not None and peer_field is not None:
-                    peer_ports = getattr(registry.get(peer.tool), "result_ports", {})
-                    other = unique_result_binding(input_types[peer_field], ((peer.step_id, peer_ports),))
-                    if other is None:
+            if peer is not None:
+                calculations = {
+                    name: CalculationContract(declared, registry[name].result_input_types, getattr(registry[name], "result_ports", {}))
+                    for name, declared in transforms.items()
+                }
+                route = plan_result_pair(
+                    request.predicate, request.projection, ports[0][1], getattr(registry.get(peer.tool), "result_ports", {}),
+                    calculations, max_steps=self.MAX_STEPS - len(steps) - (len(clauses.parts) - index - 1),
+                )
+                current = selected[0]
+                for number, calculation in enumerate(route):
+                    tool = calculation.tool
+                    transform = transforms[tool]
+                    operands = {transform.input_field: ResultBinding(current.step_id, calculation.source_port)}
+                    if transform.peer_field:
+                        operands[transform.peer_field] = ResultBinding(peer.step_id, calculation.peer_port)
+                        bound.append((tool, operands))
+                    else:
+                        current = TaskStep(
+                            f"{plan_id}_s{index}_derive{number}", transform.description, tool, {},
+                            "The calculation returned verified evidence",
+                            depends_on=list(dict.fromkeys([current.step_id, *ordering])), result_bindings=operands,
+                            bound_transform_digest=transform.identity(registry[tool]),
+                        )
+                        steps.append(current)
+            else:
+                for tool, field in candidates.items():
+                    expected = getattr(registry.get(tool), "result_input_types", {}).get(field)
+                    transform = transforms.get(tool)
+                    if transform is not None and transform.peer_field is not None:
                         continue
-                    operands[peer_field] = other
-                bound.append((tool, operands))
+                    if expected is not None and (binding := unique_result_binding(expected, ports)) is not None:
+                        bound.append((tool, {field: binding}))
             if len(bound) != 1:
                 if len(bound) > 1:
                     gap = "More than one calculation accepts this result. Which calculation should run?"
@@ -575,9 +595,13 @@ class _BuildsAPlanWithoutTheModel:
                             result_bindings=operands,
                             bound_transform_digest=transforms[tool].identity(registry[tool]) if tool in transforms else "")
             steps.append(step)
+            requested_steps.append(step)
             # A performed calculation supersedes its input as the active result.
             if getattr(registry.get(tool), "result_ports", None) and self._tool_is_read_only(tool):
-                active = [prior for prior in active if prior.step_id not in sources]
+                consumed = set(sources)
+                if peer is not None:
+                    consumed.add(selected[0].step_id)
+                active = [prior for prior in active if prior.step_id not in consumed]
                 active.append(step)
                 produced.append(step)
 
@@ -773,7 +797,6 @@ class _BuildsAPlanWithoutTheModel:
                                without: Collection[tuple[str, str]] = ()) -> TaskPlan | None:
         """The steps of an objective in any words (core/agency/steps_worked_out.py), or what is still open in them. With what
         came to nothing given as ``without``, they are the steps of doing it another way, and all of them only read."""
-        from core.agency.task_result_bindings import ResultBinding
         from core.cognition.floor_execution import FLOOR_TASK_TOOL
         from core.cognition.invoking_herself import skills_ready_to_be_asked_for
         from core.cognition.operation_requests import registered_operation_contract

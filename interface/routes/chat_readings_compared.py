@@ -31,6 +31,7 @@ class ResultComputation:
     reading: _OperationReading
     adapter: Callable[..., Awaitable[dict[str, Any]]]
     inputs: tuple[tuple[str, int, str], ...]
+    intermediate: bool = False
 
 
 Readings = tuple[list[_OperationReading], FileReading | None, list[InquiryReading], list[BindingClarification]]
@@ -90,8 +91,10 @@ def group_source(member: GroupMember) -> _OperationReading:
 
 def computation_from_prior_results(
     consumer: ResultConsumer, member_indices: list[int], members: list[GroupMember], prerequisites: tuple[int, ...],
-) -> ResultComputation | str | None:
+    *, max_steps: int,
+) -> tuple[ResultComputation, ...] | str | None:
     """Resolve explicit references through the registered input and output types."""
+    from core.agency.result_planning import CalculationContract, plan_result_pair
     from core.agency.task_procedure_transforms import OBSERVED_PROCEDURE_TRANSFORMS, observed_procedure_result_ports
     from core.agency.task_result_bindings import ObservedFileText, ResultPort, observed_file_text
 
@@ -119,6 +122,30 @@ def computation_from_prior_results(
             ports.append({"file_text": ResultPort(ObservedFileText, observed_file_text)})
         else:
             return "One of the requested operations supplies no usable observation."
+    if len(sources) == 2:
+        catalogue = {
+            adapter.__name__: CalculationContract(op, types, observed_procedure_result_ports(adapter))
+            for op, adapter, types in OBSERVED_PROCEDURE_TRANSFORMS
+        }
+        adapters = {adapter.__name__: adapter for _, adapter, _ in OBSERVED_PROCEDURE_TRANSFORMS}
+        route = plan_result_pair(consumer.predicate, consumer.projection, ports[0], ports[1], catalogue, max_steps=max_steps)
+        if not route:
+            return "No unique checked calculation accepts the selected results."
+        sequence = []
+        current = sources[0]
+        for calculation in route:
+            transform = catalogue[calculation.tool].operation
+            adapter = adapters[calculation.tool]
+            inputs = [(transform.input_field, current, calculation.source_port)]
+            if transform.peer_field:
+                inputs.append((transform.peer_field, sources[1], calculation.peer_port))
+            required = set(prerequisites).union(index for _, index, _ in inputs)
+            reading = _OperationReading(calculation.tool, adapter, transform.predicate, "pure_compute", {}, "",
+                                        prerequisites=tuple(sorted(required)))
+            current = len(members) + len(sequence)
+            sequence.append(ResultComputation(reading, adapter, tuple(inputs), intermediate=transform.peer_field is None))
+        return tuple(sequence)
+
     matching = []
     for transform, adapter, input_types in transforms:
         outputs = [tuple(name for name, port in available.items() if port.annotation == input_types[field])
@@ -130,7 +157,7 @@ def computation_from_prior_results(
     (transform, adapter, outputs), = matching
     reading = _OperationReading(adapter.__name__, adapter, transform.predicate, "pure_compute", {}, "",
                                 prerequisites=tuple(sorted(set(prerequisites + sources))))
-    return ResultComputation(reading, adapter, tuple(zip(transform.input_fields, sources, outputs, strict=True)))
+    return (ResultComputation(reading, adapter, tuple(zip(transform.input_fields, sources, outputs, strict=True))),)
 
 
 def source_computation(clause: str, source: _OperationReading, consumer: str) -> SourceComputationRequest | None:

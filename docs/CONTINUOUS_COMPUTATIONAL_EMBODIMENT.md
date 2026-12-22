@@ -532,6 +532,17 @@ input observation. The test uses a separate file with a typed input
 document and checks that a plain file observation cannot fill the
 procedure slot.
 
+When the owner requests a named result such as “the procedure from the
+first result”, the desktop and task planners search backward from the
+requested calculation. Only pure calculations that declare an intermediate
+output can supply it. Multiple routes or an exhausted search leave the
+request open. The task test reopens the four-step plan after the derivation.
+The desktop API test checks both input digests and repeats the delivery
+without repeating either read. A separate [planning test](../tests/test_result_planning.py)
+uses new port types to plan two intermediate calculations before a third
+combines the results. It checks planning only. Most installed skills still
+lack these contracts.
+
 For count inputs, a tool's declared question can supply the grammatical
 role of the number. The reader retains that role with the exact number
 from the request and uses it to rule out incompatible inputs. The
@@ -570,6 +581,12 @@ run on the 20 public BBEH Mini delimiter questions matched 19 labels
 using an adapter to the explicit trace format. One label disagreed, and
 the original benchmark wording still requires a reader for its narrative
 steps.
+
+The desktop API test also checks that a copied token in the wrong order
+reaches the auditor without model generation. Short requests can expand
+into internal statements longer than the inline JSON limit. Task recovery
+and inquiry now reapply the same size bound used by the reader when they
+check the original wording against a receipt.
 
 An interrupted read-only alternative now retains the replacement plan, the
 verified steps it carried forward, and the attempted reads for each clause.

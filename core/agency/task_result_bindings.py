@@ -73,6 +73,8 @@ class ResultTransform:
     description: str
     contract_version: str = "1"
     peer_field: str | None = None
+    # Only this named projection may be derived on the way to a requested result.
+    derived_output: str = ""
 
     @property
     def input_fields(self) -> tuple[str, ...]:

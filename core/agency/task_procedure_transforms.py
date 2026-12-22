@@ -89,7 +89,7 @@ async def compare_observed_text(left: ObservedFileText, right: ObservedFileText)
 
 
 OBSERVED_PROCEDURE_TRANSFORMS = (
-    (ResultTransform("derive", "source", "Derive and check an exact procedure from the observed examples."),
+    (ResultTransform("derive", "source", "Derive and check an exact procedure from the observed examples.", derived_output="procedure"),
      derive_procedure, {"source": ObservedFileText}),
     (ResultTransform("apply", "source", "Reverify and run the supplied procedure on the observed inputs."),
      apply_procedure, {"source": ObservedFileText}),
