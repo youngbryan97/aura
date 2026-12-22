@@ -224,7 +224,7 @@ class _RunsTheThinkingLoop:
             success = True
         return success, temp_state
 
-    async def _feel_the_quick_turn(self, state: Any, objective: str) -> Any:
+    async def _feel_the_quick_turn(self, state: Any, objective: str, *, current_reply: str = "") -> Any:
         """What a message meant to her, on a turn the quick lane answered.
 
         The quick lane answers before any phase runs, so a typed message was
@@ -250,7 +250,8 @@ class _RunsTheThinkingLoop:
             started = time.time()
             transformation = _begin_provenance(name, state)
             try:
-                state = await phase.execute(state, objective=objective)
+                extras = {"current_reply": current_reply} if component == "discourse" and current_reply else {}
+                state = await phase.execute(state, objective=objective, **extras)
             except Exception as exc:  # noqa: BLE001 - the reply is given; a feeling not read is reported, not raised
                 _complete_provenance(transformation, state, error=type(exc).__name__, objective=objective)
                 record_degradation(
@@ -999,14 +1000,19 @@ class _RunsTheThinkingLoop:
                 context,
                 timeout_s=cycle_timeout,
             )
-        success, temp_state = self._run_thinking_loop_part_3(direct_quick_reply, origin, state, success, temp_state)
         if direct_quick_reply is not None and self._is_user_facing_origin(origin) and not is_background:
             from core.conversation.user_surface_contract import resolve_user_surface_prompt
 
             said = resolve_user_surface_prompt(context)
             if said.valid:
-                temp_state = await self._feel_the_quick_turn(temp_state, said.prompt)
+                # The person could only be reacting to an earlier utterance.
+                # Let the phases read the incoming turn before recording this
+                # reply. Only the exchange recorder also needs the new words.
+                state.cognition.current_origin = origin
+                state.transition_origin = origin
+                temp_state = await self._feel_the_quick_turn(temp_state, said.prompt, current_reply=direct_quick_reply.content)
                 state = temp_state
+        success, temp_state = self._run_thinking_loop_part_3(direct_quick_reply, origin, state, success, temp_state)
         # A turn of hers that her own lane did not say goes unsaid. Nobody is waiting on an answer to it, and the whole
         # pipeline run again for it is the costliest thing she can do while she watches: LIVE 7 November 2026, dress
         # rehearsal, her word on a video ran on through the phases with a 106,407-character prompt, on two smaller

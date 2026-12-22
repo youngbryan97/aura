@@ -273,3 +273,19 @@ it was acquired. If another observation lands during that interval,
 the delayed reading cannot replace the activity's current view or
 enter the turn's grounding. A subsequent fresh capture can still
 contribute. [Shared activity controls](../tests/test_being_with_somebody_is_not_doing_a_task_for_them.py)
+
+
+### Which message a person is answering
+
+On the desktop quick path the conversation and affect phases now read
+the incoming turn before the new answer enters working memory. Their
+history is filtered by the admitted conversation identity. The exchange
+recorder gets the current answer separately. Before generation it leaves
+the answer empty instead of borrowing one from a previous turn.
+
+The [thinking loop test](../tests/test_a_reply_survives_its_bookkeeping.py)
+supplies a completed reply and checks both the previous utterance and the
+recorded exchange. The [history tests](../tests/test_a_typed_message_reaches_her_feelings.py)
+mix speakers, sessions and surfaces. This covers the order of observation
+and recording. It leaves open whether the observations change a reply
+during generation.

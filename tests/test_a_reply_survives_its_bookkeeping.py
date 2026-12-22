@@ -122,12 +122,16 @@ def test_quick_reply_commits_the_derived_state_and_reads_the_admitted_user_words
     ])
     visible = "The shoreline disappeared behind the fog."
     spoken = []
+    previous = []
     committed = []
     exchanges = []
 
     class ConversationalDynamicsPhase:
-        async def execute(self, state, *, objective):
+        async def execute(self, state, *, objective, **kwargs):
+            from core.phases.conversational_dynamics_phase import ConversationalDynamicsPhase as RealPhase
+
             spoken.append(objective)
+            previous.append((RealPhase._last_said_by_her(state), kwargs.get("current_reply")))
             derived = state.derive("discourse")
             derived.cognition.discourse_depth = 4
             return derived
@@ -152,5 +156,6 @@ def test_quick_reply_commits_the_derived_state_and_reads_the_admitted_user_words
         precomputed_direct_reply=reply,
     ))
     assert thought.content == REPLY
+    assert previous == [("An old answer", REPLY)]
     assert spoken == [visible] and committed == [4]
     assert exchanges == [(visible, REPLY)]

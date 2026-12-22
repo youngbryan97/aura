@@ -13,6 +13,7 @@ import hashlib
 import logging
 from typing import TYPE_CHECKING, Any
 
+from core.conversation.session_scope import entries_in_current_conversation
 from core.kernel.bridge import Phase
 from core.runtime.conversation_support import (
     relational_memory_allows,
@@ -62,6 +63,12 @@ def _record_conversational_degradation(
 
 
 
+def _conversation(state: Any) -> list[dict]:
+    """The history available to this participant on this surface."""
+    memory = getattr(getattr(state, "cognition", None), "working_memory", ()) or ()
+    return entries_in_current_conversation(memory)
+
+
 def _let_theory_of_mind_watch(engine: object, who: str, dynamics: object, state: object) -> None:
     """Hand theory of mind what the person just did, facing her last move."""
     if not relational_memory_allows(who, "derived_profile", "recall"):
@@ -72,7 +79,7 @@ def _let_theory_of_mind_watch(engine: object, who: str, dynamics: object, state:
         her_last = next(
             (
                 str(entry.get("content", "") or "")
-                for entry in reversed(list(getattr(state.cognition, "working_memory", []) or []))
+                for entry in reversed(_conversation(state))
                 if isinstance(entry, dict) and str(entry.get("role", "")).lower() in {"assistant", "aura"}
             ),
             "",
@@ -346,7 +353,7 @@ class ConversationalDynamicsPhase(Phase):
             from core.social.made_minor import get_account_ledger
             from core.social.togetherness import last_said
 
-            history = list(getattr(state.cognition, "working_memory", []) or [])
+            history = _conversation(state)
             relived = getattr(state.cognition, "relived", None) or {}
             shared = bool(isinstance(relived, dict) and relived.get("shared"))
             reading = get_account_ledger().read(
@@ -372,7 +379,7 @@ class ConversationalDynamicsPhase(Phase):
             from core.social.civility import get_civility_ledger
             from core.social.togetherness import last_said
 
-            history = list(getattr(state.cognition, "working_memory", []) or [])
+            history = _conversation(state)
             said = last_said(history, ("assistant", "aura"))
             if not said:
                 return
@@ -387,7 +394,7 @@ class ConversationalDynamicsPhase(Phase):
     @staticmethod
     def _last_said_by_her(state: AuraState) -> str:
         """The last thing she put out, which is the broadcast they may be reading."""
-        history = list(getattr(getattr(state, "cognition", None), "working_memory", []) or [])
+        history = _conversation(state)
         for item in reversed(history):
             if not isinstance(item, dict):
                 continue
@@ -422,7 +429,7 @@ class ConversationalDynamicsPhase(Phase):
         try:
             from core.social.togetherness import read_togetherness
 
-            history = list(getattr(state.cognition, "working_memory", []) or [])
+            history = _conversation(state)
             state.cognition.togetherness = read_togetherness(history).as_dict()
         except (AttributeError, ImportError, TypeError, ValueError) as exc:
             logger.debug("no we read from this exchange: %s", exc)
@@ -439,7 +446,7 @@ class ConversationalDynamicsPhase(Phase):
         try:
             from core.expression.entrainment import cadence, placement
 
-            history = list(getattr(state.cognition, "working_memory", []) or [])
+            history = _conversation(state)
             theirs = cadence(history)
             mine = ""
             for entry in reversed(history):
@@ -533,7 +540,7 @@ class ConversationalDynamicsPhase(Phase):
 
     @staticmethod
     async def _let_the_record_see_this_turn(
-        state: AuraState, message: str, partner: str
+        state: AuraState, message: str, partner: str, *, current_reply: str = ""
     ) -> None:
         """Let the person record observe the exchange, on whichever lane it came.
 
@@ -552,19 +559,13 @@ class ConversationalDynamicsPhase(Phase):
 
             if not partner:
                 return
-            said = ""
-            for entry in reversed(list(getattr(state.cognition, "working_memory", []) or [])):
-                if isinstance(entry, dict) and str(entry.get("role", "")).lower() in {
-                    "assistant",
-                    "aura",
-                }:
-                    said = str(entry.get("content", "") or "")
-                    break
+            # A phase running before generation knows no answer yet. A
+            # previous turn cannot supply the other half of this exchange.
             await get_interpersonal_store().observe_turn(
                 partner,
                 episode_id=f"turn:{getattr(state, 'version', 0)}",
                 user_text=str(message or ""),
-                assistant_text=said,
+                assistant_text=current_reply,
             )
         except (AttributeError, ImportError, RuntimeError, TypeError, ValueError) as exc:
             logger.debug("the person record did not see this turn: %s", exc)
@@ -620,7 +621,7 @@ class ConversationalDynamicsPhase(Phase):
         except (AttributeError, ImportError, RuntimeError, TypeError, ValueError) as exc:
             logger.debug("the entity record did not see this turn: %s", exc)
 
-    async def _execute_compute_dynamics_latest(self, active_user_id, engine, new_state, objective, state):
+    async def _execute_compute_dynamics_latest(self, active_user_id, engine, new_state, objective, state, *, current_reply=""):
         # Whose turn this is, from the origin the turn was opened with. The
         # role was the constant "user", so `_process_aura_message` was never
         # reached from here and `turns_since_user_spoke` was set to zero on
@@ -633,7 +634,7 @@ class ConversationalDynamicsPhase(Phase):
         dynamics = engine.update(
             message=objective,
             role="user",
-            working_memory=state.cognition.working_memory
+            working_memory=_conversation(state)
         )
 
         # The shape of what arrived, separately from what it said. Who it
@@ -641,7 +642,7 @@ class ConversationalDynamicsPhase(Phase):
         # which together tell somebody testifying from somebody asking.
         # Assistance is the wrong response to testimony and nothing here
         # could tell the difference before. See core/expression/register.py.
-        await self._let_the_record_see_this_turn(new_state, objective, active_user_id)
+        await self._let_the_record_see_this_turn(new_state, objective, active_user_id, current_reply=current_reply)
         _let_theory_of_mind_watch(engine, active_user_id, dynamics, state)
         # Reading the register also records social evidence and mirrors
         # the entity ledger into this phase's private derived state.
@@ -983,11 +984,13 @@ class ConversationalDynamicsPhase(Phase):
             )
             return
 
-    async def _execute_new_state(self, engine, objective, origin, state):
+    async def _execute_new_state(self, engine, objective, origin, state, *, current_reply=""):
         new_state = state.derive("conversational_dynamics", origin="ConversationalDynamicsPhase")
         active_user_id = resolve_primary_user_id(new_state)
 
-        cog, dynamics = await self._execute_compute_dynamics_latest(active_user_id, engine, new_state, objective, state)
+        cog, dynamics = await self._execute_compute_dynamics_latest(
+            active_user_id, engine, new_state, objective, state, current_reply=current_reply,
+        )
 
         try:
             from core.container import ServiceContainer
@@ -1036,7 +1039,7 @@ class ConversationalDynamicsPhase(Phase):
             dynamics = engine.update(
                 message=objective,
                 role="assistant",
-                working_memory=state.cognition.working_memory,
+                working_memory=_conversation(state),
             )
             state.cognition.turns_since_user_spoke = int(
                 getattr(dynamics, "turns_since_user_spoke", 0) or 0
@@ -1070,7 +1073,9 @@ class ConversationalDynamicsPhase(Phase):
             return state
 
         try:
-            new_state = await self._execute_new_state(engine, objective, origin, state)
+            new_state = await self._execute_new_state(
+                engine, objective, origin, state, current_reply=str(kwargs.get("current_reply") or ""),
+            )
 
             return new_state
 
