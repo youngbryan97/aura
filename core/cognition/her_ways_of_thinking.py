@@ -79,6 +79,7 @@ from core.cognition.observed_dynamics import MotionInvestigation
 from core.cognition.plot_integer_function import IntegerFunctionPlot
 from core.cognition.ranked_threshold_game import RankedThresholdGame
 from core.cognition.settled_from_the_words import (
+    BY_DEFINITION,
     FILLING_IN,
     PUT_TOGETHER,
     RULE_OF_EXAMPLES,
@@ -178,6 +179,22 @@ class _Statements(Form):
         if not all(map(is_a_statement, self.claims)):
             raise ValueError("what is said is given as statements")
         return self
+
+
+class _Case(Form):
+    when: str = Field("", description="The condition, as mathematics, or empty for what holds otherwise.")
+    then: str
+
+
+class _Definition(Form):
+    written: str = Field(description="What is defined, with its own letters: a # b, f(x, y), or a name such as A.")
+    cases: list[_Case] = Field(min_length=1, description="What it comes to, the last under no condition.")
+
+
+class _Definitions(Form):
+    definitions: list[_Definition] = Field(min_length=1)
+    examples: list[list[str]] = Field(default_factory=list, description="Pairs of lines given as equal, which have to come out so.")
+    asked: list[str] = Field(min_length=1, description="Each line whose value is wanted.")
 
 
 class _Piece(Form):
@@ -383,7 +400,7 @@ def _problem(engine: str, form: type[BaseModel], concern: Concern) -> dict[str, 
         if puzzle is not None:
             given = {"rows": [list(puzzle.cells[start:start + puzzle.side])
                               for start in range(0, len(puzzle.cells), puzzle.side)]}
-    if given is None and engine in ("strict comparison order", "statements"):
+    if given is None and engine in ("strict comparison order", "statements", "definitions"):
         given = _NATIVE_SURFACES[engine](concern.what)
     if given is None and engine == "integer list function":
         from core.cognition.integer_list_function import read_integer_list_function
@@ -440,6 +457,15 @@ def _statements_read(said: str) -> dict[str, Any] | None:
     if read is None or read.unread:
         return None
     return read.problem(said) if asks_nothing_else(said, read.asked) else None
+
+
+def _definitions_read(said: str) -> dict[str, Any] | None:
+    """What ``said`` defines and the value it asks for, where that is all it asks."""
+    from core.cognition.settled_from_the_words import asks_nothing_else
+    from core.cognition.what_is_defined import what_is_defined
+
+    read = what_is_defined(said)
+    return read.problem() if read is not None and asks_nothing_else(said, BY_DEFINITION.parts(said)) else None
 
 
 def _comparisons_read(said: str) -> dict[str, Any] | None:
@@ -544,6 +570,13 @@ async def what_follows_from_them(concern: Concern) -> Worked | DeferredWork | No
     return await _put_to("statements", _Statements, concern)
 
 
+@_exact_way("definitions", _Definitions, BY_DEFINITION.producer,
+            "works out exactly the value of an expression from operations, functions and names that have just been defined",
+            read_surface=_definitions_read)
+async def what_a_definition_gives(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("definitions", _Definitions, concern)
+
+
 async def _read_and_settled(reader: Reader, concern: Concern) -> Worked | None:
     """What ``reader`` makes of a concern put in words, for a way whose engine keeps what it learns and so runs here."""
     parts = await asyncio.to_thread(reader.parts, concern.what)
@@ -564,7 +597,7 @@ async def every_seating(concern: Concern) -> Worked | None:
     return await _read_and_settled(SEATED, concern)
 
 
-for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER):
+for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, BY_DEFINITION):
     _reads_words(_reader)
 
 

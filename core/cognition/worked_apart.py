@@ -1285,6 +1285,19 @@ def _finite_abstraction_result(
     )
 
 
+def _definitions(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.what_is_defined import worked_out
+    from core.reasoning.defined_operations import UnreadError
+
+    asked = "; ".join(given["asked"])
+    evidence = {"schema": "aura.defined_values.v1", "definitions": len(given["definitions"]), "examples": len(given["examples"])}
+    try:
+        values = worked_out(given)
+    except UnreadError as why:
+        return asked, "unresolved", f"The definitions do not settle this: {why}.", {**evidence, "status": "unresolved"}
+    return asked, "; ".join(values), "It is worked out exactly from the definitions given.", {**evidence, "status": "proved", "values": values}
+
+
 def _statements(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.reasoning.what_is_said import NOT_SETTLED, what_follows
 
@@ -1722,7 +1735,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "mathematics": _mathematics, "inequalities": _inequalities, "logic": _logic, "together": _together,
     "strict comparison order": _strict_comparison_order,
     "integer list function": _integer_list_function,
-    "arrangement": _arrangement, "statements": _statements, "grid": _grid, "game": _game, "total": _total, "sequence": _sequence,
+    "arrangement": _arrangement, "statements": _statements, "definitions": _definitions, "grid": _grid, "game": _game, "total": _total, "sequence": _sequence,
     "how many": _how_many, "how sure": _how_sure, "quantity": _quantity, "floor": _floor,
     "observed_procedure": _observed_procedure,
     "procedure observation": _procedure_observation,

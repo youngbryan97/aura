@@ -30,7 +30,7 @@ from typing import Any, Protocol
 
 logger = logging.getLogger("Aura.Cognition.SettledFromTheWords")
 
-__all__ = ["FILLING_IN", "PUT_TOGETHER", "RULE_OF_EXAMPLES", "SEATED", "ReadsWords", "Reader", "SettledPart", "asks_nothing_else",
+__all__ = ["BY_DEFINITION", "FILLING_IN", "PUT_TOGETHER", "RULE_OF_EXAMPLES", "SEATED", "ReadsWords", "Reader", "SettledPart", "asks_nothing_else",
            "seating_worked_out", "settled_parts"]
 
 #: The longest request put to an engine whose reading is measured, in characters: as much as her other readers of a whole request
@@ -265,10 +265,17 @@ class _Placed(Protocol):
 
 
 def asks_nothing_else(request: str, parts: Collection[_Placed]) -> bool:
-    """Whether ``parts`` answer everything ``request`` asks. A question joined to one of them is another."""
+    """Whether ``parts`` answer everything ``request`` asks. A question joined to one of them is another, and "let f(x) = 2x" is
+    none where a part was worked out from it."""
+    read = [part.span for part in parts]
+    for given in {given for part in parts for given in getattr(part, "premises", ())}:
+        at = request.find(given)
+        while given and at >= 0:
+            read.append((at, at + len(given)))
+            at = request.find(given, at + 1)
     for start, end in _sentences(request):
         stop = start + len(request[start:end].rstrip(" .!?"))
-        if not any(left <= start and stop <= right for left, right in (part.span for part in parts)) and (
+        if not any(left <= start and stop <= right for left, right in read) and (
                 _asks(request[start:end]) is not False):
             return False
     return True
@@ -340,6 +347,32 @@ def _grid_answer(text: str) -> str:
     return describe_grid_answer(puzzle, settled) if settled.proven or len(settled.solutions) > 1 else ""
 
 
+@dataclass(frozen=True, slots=True)
+class _ByDefinition:
+    """Operations, functions and names a text defines, and the value it asks for by them (core/cognition/what_is_defined.py)."""
+
+    producer: str
+
+    def parts(self, request: str) -> tuple[SettledPart, ...]:
+        from core.cognition.what_is_defined import what_is_defined, worked_out
+        from core.reasoning.defined_operations import UnreadError
+
+        said = what_is_defined(request) if len(request) <= LONGEST_READ_ONCE else None
+        if said is None:
+            return ()
+        try:
+            values = worked_out(said.problem())
+        except UnreadError as why:
+            logger.info("the definitions of a request do not settle what it asks: %s", type(why).__name__)
+            return ()
+        premises = tuple(one.rstrip(" .!?") for one in said.premises)
+        return tuple(
+            SettledPart(self.producer, request[start:stop].rstrip(" .!?"), (start, start + len(request[start:stop].rstrip(" .!?"))),
+                        premises, f"{written} = {value}.", "It is worked out exactly from the definitions given.")
+            for ((start, stop), written), value in zip(said.asked, values, strict=True)
+        )
+
+
 RULE_OF_EXAMPLES = Reader("working out the rule behind examples", _sequence, lambda _problem: (), _sequence_answer,
                           "The rule is the one that accounts for every example given.")
 SEATED = Reader("trying every seating the clues allow", _seating, lambda problem: [one for one in problem[0] if one.isalpha()],
@@ -347,3 +380,4 @@ SEATED = Reader("trying every seating the clues allow", _seating, lambda problem
 FILLING_IN = Reader("filling in a grid puzzle", _grid, lambda _problem: (), _grid_answer,
                     "This is worked from the grid as it was given.")
 PUT_TOGETHER = _PutTogether("working out what follows from what is said")
+BY_DEFINITION = _ByDefinition("working out what a definition gives")
