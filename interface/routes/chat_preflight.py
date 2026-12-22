@@ -60,6 +60,10 @@ from interface.routes.chat_preflight_senses import (  # noqa: E402
     _run_chat_preflight_sight_how_many,
 )
 
+if TYPE_CHECKING:
+    from core.conversation.our_shared_past import SharedPastScope
+
+
 _CHAT_EVIDENCE_PROFILE_CONTEXTUAL_LANGUAGE = "contextual_language_generation"
 _CHAT_EVIDENCE_PROFILE_QUALIFIED_RECURRENT = (
     "qualified_recurrent_state_serialization"
@@ -1045,16 +1049,42 @@ def _active_task_count_by_name(tracker: Any, task_name: str) -> int:
 async def _run_chat_turn_memory_log_item(
     payload: dict[str, Any],
 ) -> tuple[str, str]:
-    user_message = str(payload.get("user_content") or "")
-    aura_response = str(payload.get("aura_content") or "")
+    """Drain one exchange without borrowing a foreground question or its authority."""
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.session_scope import conversation_turn_var, user_question_var
+    from core.runtime.principal_context import relational_principal_scope
+
     session_id = str(payload.get("session_id") or "")
-    chat_origin = str(payload.get("origin") or "unknown")
     user_id = str(payload.get("principal_id") or "").strip()[:160]
     principal_surface = str(payload.get("principal_surface") or "").strip().casefold()[:32]
+    scope = SharedPastScope(
+        session_id, user_id, principal_surface, desktop_continuity=principal_surface == "owner",
+        exchange_id=str(payload.get("exchange_id") or "")[:128],
+    )
+    # The queue can wake under a different request, including during shutdown.
+    # Its reader needs the original conversation but nobody is speaking now.
+    bindings = (
+        (_CHAT_REQUEST_SESSION, session_id), (conversation_turn_var, ""), (user_question_var, ""),
+        (_CHAT_REQUEST_PRINCIPAL, ""), (_CHAT_REQUEST_SURFACE, ""), (_TERMINAL_EXCHANGES, None),
+    )
+    tokens = [(var, var.set(value)) for var, value in bindings]
+    try:
+        with bind_shared_past_scope(scope), relational_principal_scope(user_id):
+            return await _apply_chat_memory_log_item(payload, scope)
+    finally:
+        for var, token in reversed(tokens):
+            var.reset(token)
+
+
+async def _apply_chat_memory_log_item(payload: dict[str, Any], scope: SharedPastScope) -> tuple[str, str]:
+    user_message = str(payload.get("user_content") or "")
+    aura_response = str(payload.get("aura_content") or "")
+    session_id, user_id, principal_surface = scope.session_id, scope.principal_id, scope.principal_surface
+    chat_origin = str(payload.get("origin") or "unknown")
     operation_id = str(payload.get("operation_id") or "")[:160]
     revision = int(payload.get("revision") or 1)
     claimed_at = payload.get("claimed_at")
-    exchange_id = str(payload.get("exchange_id") or "")[:128]
+    exchange_id = scope.exchange_id
     try:
         window = ()
         relational = None
@@ -1127,28 +1157,18 @@ async def _run_chat_turn_memory_log_item(
         from core.runtime.conversation_support import record_conversation_experience
 
         if not bool(payload.get("experience_recorded")):
-            from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
-            from core.runtime.principal_context import relational_principal_scope
+            if window and (appraisal := getattr(window[-1], "appraisal", None)):
+                from core.phases.learning_phase import read_delivered_exchange
 
-            # The worker can drain turns from a different request than the one that started it.
-            scope = SharedPastScope(
-                session_id, user_id, principal_surface,
-                desktop_continuity=principal_surface == "owner",
-                exchange_id=exchange_id,
+                await read_delivered_exchange(scope, operation_id, (user_message, aura_response), appraisal)
+            await record_conversation_experience(
+                user_message, aura_response, principal_id=user_id, tool_receipts=receipts,
             )
-            with bind_shared_past_scope(scope), relational_principal_scope(user_id):
-                if window and (appraisal := getattr(window[-1], "appraisal", None)):
-                    from core.phases.learning_phase import read_delivered_exchange
-
-                    await read_delivered_exchange(scope, operation_id, (user_message, aura_response), appraisal)
-                await record_conversation_experience(
-                    user_message, aura_response, principal_id=user_id, tool_receipts=receipts,
+            if window:
+                await asyncio.to_thread(
+                    watch_a_typed_exchange, user_id, user_message, aura_response,
+                    previous_reply=window[-2].reply if len(window) > 1 else "",
                 )
-                if window:
-                    await asyncio.to_thread(
-                        watch_a_typed_exchange, user_id, user_message, aura_response,
-                        previous_reply=window[-2].reply if len(window) > 1 else "",
-                    )
             await asyncio.to_thread(hear_what_she_said_she_cannot, user_message, aura_response, receipts)
             if admission.ok and not local_rejection and relational is not None and len(window) > 1:
                 from core.conversation.shared_ground_observations import keep_observed_reuse

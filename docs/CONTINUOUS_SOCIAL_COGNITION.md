@@ -247,3 +247,11 @@ native selection and scoped expression path. No delivery slot or restatement
 history is consumed by an unconfirmed host observation. The developmental
 ladder records native Will receipts for consent decisions, without asking its
 language model to approve a modification.
+
+Delayed turn learning uses the conversation recorded with the delivered
+exchange. The background worker clears the foreground question and binds
+the stored speaker for recall. The activity uses the transcript's reply
+time, so a delayed write cannot move a reply into a replacement activity
+or settle a newer remark. The [outbox regression](../tests/test_a_turn_with_somebody_in_it_is_read_for_what_it_was_worth.py)
+runs the same participant in two conversations and reopens the saved
+record before replaying the first item.

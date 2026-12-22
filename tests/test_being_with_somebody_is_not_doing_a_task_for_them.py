@@ -419,6 +419,19 @@ def test_their_turns_and_hers_are_the_withs_talk_and_leaving_ends_it(record):
     assert not taking.left(INES, by=THEM, at=601.0)
 
 
+def test_deferred_chat_cannot_move_to_a_new_activity_or_settle_a_later_remark(record):
+    taking, activities = _taking(record)
+    original = activities.begin(INES, FILM, at=1.0)
+    replacement = activities.begin(INES, HERON, at=5.0)
+    taking.she_said("The heron landed.", who=INES, admitted_at=2.0, at=6.0)
+    assert not original.turns and not replacement.turns
+    replacement.said(HER, 12.0, about=[HERON], until=13.0, unprompted=True)
+    taking.she_said("The heron landed.", who=INES, admitted_at=7.0, at=10.0)
+    assert len(replacement.turns) == 1 and replacement.went_by == 0
+    replacement.said(THEM, 14.0, about=[HERON], until=15.0)
+    assert replacement.taken_up == 1
+
+
 def test_the_shared_thing_speaking_is_not_a_turn_of_theirs():
     held = With(who=INES, what=FILM, began=0.0)
     ended = _talked(held)

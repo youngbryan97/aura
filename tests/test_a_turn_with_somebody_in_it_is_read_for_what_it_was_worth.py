@@ -317,6 +317,8 @@ def test_delivered_appraisal_uses_the_served_revision_and_survives_outbox_replay
     from core.phases import learning_phase
     from core.runtime import conversation_support
     from core.together import taking_it_up
+    from core.together.a_with import HER, THEM, Together
+    from core.conversation.session_scope import current_conversation_session, current_conversation_turn
     from interface.routes import chat_preflight
     from tests.fixtures.things_her_library_names import NamesThese
 
@@ -329,9 +331,19 @@ def test_delivered_appraisal_uses_the_served_revision_and_survives_outbox_replay
     ledger = tmp_path / "wants.json"
     record = what_she_wants.WhatSheWants(ledger, engine=ConationEngine())
     subjects_read = []
-    took_up = []
+    activities = Together()
+    person = "person:ines"
+    held = activities.begin(person, "gardening", session_id=session)
+    other = activities.begin(person, "gardening", session_id="visitor")
+    held.said(THEM, held.began, about=["topic:anemone"], until=held.began)
+    other.said(THEM, other.began, about=["topic:anemone"], until=other.began)
 
     class Library:
+        def read_soon(self, *words):
+            assert current_conversation_session() == session
+            assert not current_conversation_turn()
+            return NamesThese("anemone", "light").read(*words)
+
         def read(self, *words):
             subjects_read.append(words)
             return NamesThese("anemone").read(*words)
@@ -346,8 +358,8 @@ def test_delivered_appraisal_uses_the_served_revision_and_survives_outbox_replay
     monkeypatch.setattr(what_she_wants, "_RECORD", record)
     monkeypatch.setattr(learning_phase, "_recall_her_talk", lambda: 0)
     monkeypatch.setattr(learning_phase, "_how_they_are_reaches_her", no_op)
-    monkeypatch.setattr(taking_it_up, "get_taking_it_up",
-                        lambda: SimpleNamespace(she_said=lambda words, *, who: took_up.append((words, who))))
+    taking = taking_it_up.TakingItUp(record=record, together=activities)
+    monkeypatch.setattr(taking_it_up, "get_taking_it_up", lambda: taking)
     monkeypatch.setattr(what_it_was_worth, "disabled", lambda: False)
     monkeypatch.setattr(what_it_was_worth, "read_turn", lambda state: what_it_was_worth.Worth(
         payoff={"valence": 0.1}, worth=0.45, size=0.5, measured=True,
@@ -388,8 +400,13 @@ def test_delivered_appraisal_uses_the_served_revision_and_survives_outbox_replay
         await deliver("one", answer)
         assert subjects_read == []
         work, = store.claim_memory_log_batch(limit=1)
-        outcome, error = await chat_preflight._run_chat_turn_memory_log_item({**work, "consciousness_updated": True})
-        assert (outcome, error) == ("completed", "")
+        with bind_turn_evidence_custody(session_id="visitor", turn_id="new-request"):
+            outcome, error = await chat_preflight._run_chat_turn_memory_log_item({**work, "consciousness_updated": True})
+            assert (outcome, error) == ("completed", "")
+            assert current_conversation_session() == "visitor" and current_conversation_turn() == "new-request"
+        assert held.in_common("topic:anemone") and not other.in_common("topic:anemone")
+        assert [turn.by for turn in other.turns] == [THEM]
+        assert held.turns[-1].at < work["claimed_at"]
         assert subjects_read == [(user, answer)]
         assert record.thing("person:ines").contacts == 1
         assert record.thing("topic:anemone").contacts == 1
@@ -410,6 +427,7 @@ def test_delivered_appraisal_uses_the_served_revision_and_survives_outbox_replay
         assert (outcome, error) == ("completed", "")
         assert subjects_read == [(user, answer), (user, replaced_answer)]
         assert reloaded.thing("person:ines").contacts == 1
-        assert took_up == [(answer, "person:ines"), (replaced_answer, "person:ines")]
+        assert [turn.by for turn in held.turns] == [THEM, HER, HER]
+        assert [turn.about for turn in held.turns] == [("topic:anemone",), ("topic:anemone",), ("topic:light",)]
 
     asyncio.run(run())

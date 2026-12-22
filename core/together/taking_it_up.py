@@ -130,13 +130,23 @@ class TakingItUp:
 
     # ── her turn ──────────────────────────────────────────────────────
 
-    def she_said(self, said: str, *, who: str, at: float | None = None, unprompted: bool = False) -> None:
+    def she_said(
+        self, said: str, *, who: str, at: float | None = None, unprompted: bool = False,
+        admitted_at: float | None = None,
+    ) -> None:
         """Her turn in the with she is in with `who`, if she is in one."""
         held = self._activity_for_turn(who)
         if held is None:
             return
         at = time.time() if at is None else at
+        if admitted_at is not None and not held.began <= admitted_at <= at:
+            return
         about = [f"topic:{subject.title}" for subject in self._her_record().about.read_soon(str(said or "")) or []]
+        if self._activity_for_turn(who) is not held:
+            return
+        # A delayed memory write cannot settle a newer remark or interrupt a later turn.
+        if admitted_at is not None and any(turn.at > at for turn in held.turns):
+            return
         held.said(HER, at, about=about, until=at, unprompted=unprompted)
 
     async def take_what_it_needs(self, read: dict[str, Any] | None = None) -> None:

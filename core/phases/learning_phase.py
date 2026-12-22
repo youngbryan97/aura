@@ -328,7 +328,7 @@ async def read_what_the_turn_was_worth(
 
 async def _read_the_exchange(
     record: Any, about: list[str], reading: Any, said: list[str], conversation: tuple[str, float] | None,
-    *, defer_persistence: bool = False, operation_id: str = "",
+    *, defer_persistence: bool = False, operation_id: str = "", delivered_at: float | None = None,
 ) -> float:
     from core.conation.what_she_wants import read_turn as met_this_turn
 
@@ -342,7 +342,12 @@ async def _read_the_exchange(
         # Her turn in whatever she and they are doing together.
         from core.together.taking_it_up import get_taking_it_up
 
-        await asyncio.to_thread(get_taking_it_up().she_said, said[1], who=who)
+        if not operation_id:
+            await asyncio.to_thread(get_taking_it_up().she_said, said[1], who=who)
+        elif conversation is not None and delivered_at is not None:
+            await asyncio.to_thread(
+                get_taking_it_up().she_said, said[1], who=who, admitted_at=conversation[1], at=delivered_at,
+            )
     relationship_at = time.monotonic()
     # Off the loop, as her other reads of this record are: it held her loop 225 ms under its lock, live
     # 13 November 2026 (lockdep).
@@ -369,7 +374,10 @@ async def read_delivered_exchange(
         record_degradation("learning_phase.appraisal", exc, action="read the delivered words without a payoff")
         reading = None
     about = [f"person:{scope.principal_id}"]
-    await _read_the_exchange(record, about, reading, list(words), conversation, operation_id=operation_id)
+    await _read_the_exchange(
+        record, about, reading, list(words), conversation, operation_id=operation_id,
+        delivered_at=appraisal.get("delivered_at"),
+    )
 
 
 class LearningPhase(Phase):

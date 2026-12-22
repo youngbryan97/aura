@@ -55,7 +55,12 @@ def test_the_chat_hands_each_typed_exchange_over_from_its_post_reply_step():
     tree = ast.parse(Path("interface/routes/chat_preflight.py").read_text(encoding="utf-8"))
     step = next(node for node in ast.walk(tree)
                 if isinstance(node, ast.AsyncFunctionDef) and node.name == "_run_chat_turn_memory_log_item")
-    handed = [call for call in ast.walk(step) if isinstance(call, ast.Call)
+    assert any(isinstance(call, ast.Await) and isinstance(call.value, ast.Call)
+               and isinstance(call.value.func, ast.Name) and call.value.func.id == "_apply_chat_memory_log_item"
+               for call in ast.walk(step))
+    apply = next(node for node in ast.walk(tree)
+                 if isinstance(node, ast.AsyncFunctionDef) and node.name == "_apply_chat_memory_log_item")
+    handed = [call for call in ast.walk(apply) if isinstance(call, ast.Call)
               and any(isinstance(arg, ast.Name) and arg.id == "watch_a_typed_exchange" for arg in call.args)]
     assert len(handed) == 1, "the post-reply step hands each typed exchange over once"
     call = handed[0]

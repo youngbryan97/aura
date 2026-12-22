@@ -1684,6 +1684,9 @@ class ConversationPersistence:
             appraisal = _turn_metadata(current["answer_metadata"]).get("delivered_appraisal")
             if not isinstance(appraisal, dict) or appraisal.get("reply_sha256") != _content_sha256(reply):
                 appraisal = None
+            else:
+                # Timings for shared activity come from the stored reply revision.
+                appraisal["delivered_at"] = current["revised_at"]
             if limit == 1 or (max_context_chars is not None and len(user) + len(reply) >= max_context_chars):
                 return (DeliveredExchange(exchange_id, revision, user, reply, appraisal),)
             # A deliberately withheld period is a boundary for a contiguous
