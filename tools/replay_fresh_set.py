@@ -230,6 +230,8 @@ def main() -> int:
         return 0
     if options.output is None:
         parser.error("--output is needed for a run")
+    from core.runtime.resource_observation import SimulatedResourceObserver, resource_observer_scope
+
     token = uuid4().hex
     with TemporaryDirectory(prefix="aura-fresh-set-") as directory:
         root = Path(directory)
@@ -242,7 +244,9 @@ def main() -> int:
                 from core.language import pointing_at_words
 
                 pointing_at_words._LOADED["read"] = pointing_at_words._loaded(options.pointing_reader.resolve(strict=True))
-            rows = asyncio.run(run(given, root, token))
+            # What she makes of a line does not turn on how busy this machine is. Nothing heavy is loaded here for its guard to refuse.
+            with resource_observer_scope(SimulatedResourceObserver()):
+                rows = asyncio.run(run(given, root, token))
     counts: dict[str, Counter[str]] = {}
     for row in rows:
         counts.setdefault(row["part"] + (", unfinished" if row["unfinished"] else ""), Counter())[row["came"]] += 1

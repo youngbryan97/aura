@@ -8263,12 +8263,12 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         # Memory admission belongs to the generation lease, not to the time
         # before a potentially long lock wait. A queued turn can cross from
         # healthy to unsafe while waiting; sample only after exclusive custody.
-        memory_admission_response = await _foreground_memory_admission_response(
-            is_benchmark=is_benchmark,
-            phase="foreground_generation_admission",
-        )
+        memory_admission_response = await _foreground_memory_admission_response(is_benchmark=is_benchmark, phase="foreground_generation_admission")
         if memory_admission_response is not None:
-            return memory_admission_response
+            # Her model may not start. What this turn has already done or worked out is still told.
+            return await _chat_no_reply.recover_runtime_answer(
+                _original_user_message, lane=_chat_preflight._collect_conversation_lane_status(), failed_status="foreground_memory_admission",
+                exchange_id=pending_exchange_id, session_id=_chat_session_id, evidence_message=_semantic_user_message) or memory_admission_response
 
         allow_chat_fastpaths, allow_memory_state_fastpath = _api_chat_turn_notify_proactive_presence(_semantic_user_message, conversation_only_surface, desktop_requires_cognitive_engine, is_benchmark)
         allow_governed_action_fastpaths = (

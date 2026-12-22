@@ -4868,6 +4868,45 @@ _OBSERVED_NATIVE_WORLD = json.dumps({
 
 
 @pytest.mark.asyncio
+async def test_what_a_turn_has_done_is_told_when_memory_keeps_her_model_from_starting(monkeypatch, tmp_path, resource_observer):
+    """SEEN 22 December 2026 in a replay: a file was written, her model was refused for want of memory, and the refusal was the
+    whole answer. Nobody was told that the file had been written."""
+    from uuid import uuid4
+
+    from core.ethics.conscience import Verdict
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills.file_operation import FileOperationSkill
+    from interface.routes import chat, chat_capability_inventory
+    from tests.chat_lane_support import patch_chat_lane
+
+    rota = tmp_path / "rota.txt"
+    rota.write_text("Ivo has the keys on Monday.\n")
+    skill = FileOperationSkill()
+    skill.root_dir = str(tmp_path)
+    _registry(monkeypatch, _registration(FileOperationSkill, "state_mutation"))
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_kwargs: SimpleNamespace(verdict=Verdict.APPROVE)))
+
+    async def execute(_name, arguments, *, objective, extra_context):
+        return await skill.execute(arguments, extra_context)
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    lanes = [AsyncMock(return_value=None) for _ in range(2)]
+    for name, lane in zip(("_run_cognitive_engine_chat_turn", "_answer_from_fallback_ladder"), lanes, strict=True):
+        patch_chat_lane(monkeypatch, name, lane)
+    resource_observer.configure_memory(total_bytes=64 * 1024**3, available_bytes=2 * 1024**3, percent=96.0)
+    request = SimpleNamespace(headers={"X-Idempotency-Key": f"no-memory-{uuid4().hex}"}, client=SimpleNamespace(host="test"))
+    body = chat.ChatRequest(message=f"Read `{rota}`. How should we plan for spare capacity?")
+    payload = json.loads((await chat.api_chat(body, request, None, None)).body)
+    assert payload["status"] == "supporting_evidence_delivered", payload
+    assert payload["live_turn_contract"]["recovered_from"] == "foreground_memory_admission"
+    assert "The rest of the request is still open." in payload["response"]
+    assert not any(lane.await_count for lane in lanes)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("message", "expected"), [
     (_OBSERVED_NATIVE_QUANTITY, "yielded 1 m/s"),
     ("Plot t^2 - 1 for t in [-2, 2]", '"points":[[-2,3],[-1,0],[0,-1],[1,0],[2,3]]'),
