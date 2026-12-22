@@ -6,7 +6,15 @@ from collections.abc import Mapping
 from itertools import combinations
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from core.cognition.finite_outcome_laws import (
     FiniteOutcomeLaw,
@@ -71,7 +79,7 @@ class CapturedMeasurement(BaseModel):
         return self
 
     @model_serializer(mode="wrap")
-    def _serialize(self, serialize):
+    def _serialize(self, serialize: SerializerFunctionWrapHandler) -> dict[str, Any]:
         result = serialize(self)
         if not self.action_hints:
             result.pop("action_hints", None)
