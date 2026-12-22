@@ -827,7 +827,7 @@ async def test_trace_policy_accounts_for_every_independently_enumerated_outcome(
     }), within_s=5.0)
     assert native is not None and native.complete
     assert native.receipt["worker_evidence"]["receipt_sha256"] == proved["receipt_sha256"]
-    assert "```mermaid\nflowchart TD" in native.text
+    assert "```aura-policy\nflowchart TD" in native.text
     assert "-->|try|" in native.text and "-->|reserve|" not in native.text
     assert "-->|outcome 1|" in native.text and "-->|outcome 2|" in native.text
     assert "bonus (goal)" in native.text and "shortfall (goal)" in native.text

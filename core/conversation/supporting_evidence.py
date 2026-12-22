@@ -22,6 +22,7 @@ _RECEIPT_KIND = "supporting_reply_evidence"
 _DISPOSITION_KIND = "supporting_computation_disposition"
 _SOURCE_READING_KIND = "source_reading_for_question"
 _PUBLIC_SEARCH_KIND = "public_search_disposition"
+_NATIVE_VISUAL_FORMATS = ("aura-plot", "aura-policy")
 
 
 def record_supporting_reply_evidence(
@@ -259,8 +260,8 @@ def complete_supported_reply(request: str) -> str:
     return "\n\n".join(f"{answer}\n\n{scope}" for answer, scope in ordered)
 
 
-def restore_checked_reply_plots(request: str, reply: str) -> str:
-    """Restore checked visuals and reserve computed attribution for native plot data."""
+def restore_checked_reply_visuals(request: str, reply: str) -> str:
+    """Attach checked visuals to the reply and keep authored visuals in their own scope."""
     from core.cognition.structured_operation_arguments import read_json_literal
     from core.conversation.request_coverage import markdown_fences
 
@@ -274,45 +275,53 @@ def restore_checked_reply_plots(request: str, reply: str) -> str:
             return None
         return value if isinstance(value, dict) else None
 
-    def plot_key(plot: dict) -> str:
-        return json.dumps(plot, separators=(",", ":"), sort_keys=True)
+    def visual_key(kind: str, body: str, plot: dict | None) -> tuple[str, str] | None:
+        if kind == "aura-policy":
+            return kind, body.strip()
+        if plot is not None:
+            return kind, json.dumps(plot, separators=(",", ":"), sort_keys=True)
+        return None
 
     digest = sha256(request.encode()).hexdigest()
-    plots = {}
+    visuals = {}
     for item in checked_specialist_observations():
         text = item["observation"]
-        if item["request_sha256"] != digest or "aura-plot" not in text:
+        if item["request_sha256"] != digest or not any(kind in text for kind in _NATIVE_VISUAL_FORMATS):
             continue
         for block in markdown_fences(text):
-            if block.closed and block.info == "aura-plot" and len(block.body) <= 32_000:
-                if (observed := parse_plot(block.body)) is not None:
-                    plots.setdefault(plot_key(observed), text[block.start:block.end].strip())
-    if not plots and "aura-plot" not in reply:
+            if not block.closed or block.info not in _NATIVE_VISUAL_FORMATS or len(block.body) > 32_000:
+                continue
+            if block.info == "aura-policy" and item["producer"] != "finite trace model":
+                continue
+            plot = parse_plot(block.body) if block.info == "aura-plot" else None
+            if (key := visual_key(block.info, block.body, plot)) is not None:
+                visuals.setdefault(key, text[block.start:block.end].strip())
+    if not visuals and not any(kind in reply for kind in _NATIVE_VISUAL_FORMATS):
         return reply
     blocks = markdown_fences(reply)
     delivered = set()
     for block in reversed(blocks):
-        if block.info != "aura-plot" or len(block.body) > 32_000:
+        if block.info not in _NATIVE_VISUAL_FORMATS:
             continue
-        data = parse_plot(block.body)
-        if data is None:
-            opening = reply[block.start:block.body_start].replace("aura-plot", "text", 1)
-            reply = reply[:block.start] + opening + reply[block.body_start:]
-            continue
-        identity = plot_key(data)
-        if block.closed and identity in plots:
-            replacement = "" if identity in delivered else plots[identity]
+        data = parse_plot(block.body) if block.info == "aura-plot" and len(block.body) <= 32_000 else None
+        identity = visual_key(block.info, block.body, data)
+        if block.closed and identity in visuals:
+            replacement = "" if identity in delivered else visuals[identity]
             delivered.add(identity)
             if replacement and reply[block.start:block.end].endswith("\n"):
                 replacement += "\n"
             reply = reply[:block.start] + replacement + reply[block.end:]
+            continue
+        if data is None:
+            opening = reply[block.start:block.body_start].replace(block.info, "text", 1)
+            reply = reply[:block.start] + opening + reply[block.body_start:]
             continue
         if data.get("basis") in ("computed", "observed"):
             data["basis"] = "illustrative"
             rendered = json.dumps(data, separators=(",", ":"))
             terminator = "\n" if block.body.endswith("\n") else ""
             reply = reply[:block.body_start] + rendered + terminator + reply[block.body_end:]
-    remaining = [text for body, text in plots.items() if body not in delivered]
+    remaining = [text for key, text in visuals.items() if key not in delivered]
     if remaining and all(block.closed for block in blocks):
         return "\n\n".join((reply.rstrip(), *remaining))
     return reply
@@ -429,12 +438,12 @@ def has_actionable_supporting_gap(request: str) -> bool:
 def _composition_observation(item: dict) -> str:
     """Leave checked drawing data at the delivery boundary."""
     text = item["observation"]
-    if not item.get("evidence_roots") or "aura-plot" not in text:
+    if not item.get("evidence_roots") or not any(kind in text for kind in _NATIVE_VISUAL_FORMATS):
         return text
     from core.conversation.request_coverage import markdown_fences
 
     for block in reversed(markdown_fences(text)):
-        if block.closed and block.info == "aura-plot":
+        if block.closed and block.info in _NATIVE_VISUAL_FORMATS:
             text = text[:block.start] + text[block.end:]
     return text.strip()
 

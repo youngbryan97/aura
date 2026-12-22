@@ -649,6 +649,12 @@ owner ingress. The actual reply rendered in Chromium and WebKit. These
 checks used the native proof and left its receipt digest unchanged.
 [Owner ingress check](../tests/test_server_conversation_lane.py)
 
+For a mixed request with a typed trace and a separate question, the turn
+keeps the policy diagram with the native result. Chat combines that diagram
+with the answer to the remaining question. A diagram proposed in generated
+text cannot supply that checked result. Chromium and WebKit rendered the
+native diagram in the mixed reply.
+
 The native observed-task evaluator can fit and report the same estimates
 from a supplied trace and a grouping of its nonterminal observations.
 It rechecks the source proof and reports an empty estimate for a class

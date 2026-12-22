@@ -943,7 +943,7 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
     if spec.show_policy:
         if diagram := winning_policy_diagram(receipt):
             method += ("\n\nOne checked policy reaches the goal for every response in the model."
-                       f"\n\n```mermaid\n{diagram}\n```")
+                       f"\n\n```aura-policy\n{diagram}\n```")
         else:
             method += " The result has no winning policy that fits the chat diagram."
     if spec.show_certificate:

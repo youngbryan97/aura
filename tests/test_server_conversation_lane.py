@@ -18881,7 +18881,7 @@ async def test_long_observed_trace_reaches_the_native_reader_through_owner_chat(
     payload = json.loads(response.body)
     assert payload["status"] == "native_problem_checked"
     assert "terminal value 1 in 3 actions" in payload["response"]
-    assert "```mermaid\nflowchart TD\ns0[Start]" in payload["response"]
+    assert "```aura-policy\nflowchart TD\ns0[Start]" in payload["response"]
     assert "-->|write account|" in payload["response"]
     assert "-->|write invoice|" in payload["response"]
     assert "-->|commit|" in payload["response"]
@@ -19371,7 +19371,7 @@ def test_a_consumed_formal_input_is_projected_only_with_its_observation():
 async def test_a_checked_plot_survives_in_a_reply_to_a_mixed_request():
     from core.conversation.request_coverage import markdown_fences
     from core.conversation.supporting_evidence import (
-        fenced_specialist_findings, remaining_composition_budget, restore_checked_reply_plots, the_question_after_specialist_inputs,
+        fenced_specialist_findings, remaining_composition_budget, restore_checked_reply_visuals, the_question_after_specialist_inputs,
     )
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
     from core.runtime.structured_input import answer_surface_planning_tokens
@@ -19392,50 +19392,70 @@ async def test_a_checked_plot_survives_in_a_reply_to_a_mixed_request():
         remaining_asks = "How should I explain this result to a new teammate?\n\nWhat does the minimum mean for the workshop?"
         assert remaining_composition_budget(request) == answer_surface_planning_tokens(remaining_asks)
         assert remaining_composition_budget("Another task. " + request) is None
-        rendered = restore_checked_reply_plots(request, reply)
+        rendered = restore_checked_reply_visuals(request, reply)
         assert rendered.startswith(reply + "\n\n")
         block, = markdown_fences(rendered)
         assert block.info == "aura-plot" and block.closed
         plot = json.loads(block.body)
         assert plot["series"][0]["points"] == [[-1, 0], [0, -1], [1, 0]]
-        assert restore_checked_reply_plots(request, rendered) == rendered
+        assert restore_checked_reply_visuals(request, rendered) == rendered
         reformatted = "```aura-plot\n" + json.dumps(plot, indent=2, sort_keys=True) + "\n```"
-        assert restore_checked_reply_plots(request, reply + "\n\n" + reformatted) == rendered
-        copied = restore_checked_reply_plots(request, rendered + "\n\n" + reformatted)
+        assert restore_checked_reply_visuals(request, reply + "\n\n" + reformatted) == rendered
+        copied = restore_checked_reply_visuals(request, rendered + "\n\n" + reformatted)
         only, = markdown_fences(copied)
         assert json.loads(only.body) == plot and copied.startswith(reply)
         fabricated = {**plot, "series": [{**plot["series"][0], "points": [[-1, 80], [0, 90], [1, 80]]}]}
         draft = "This figure shows the result.\n\n" + "```aura-plot\n" + json.dumps(fabricated) + "\n```"
-        checked = restore_checked_reply_plots(request, draft)
+        checked = restore_checked_reply_visuals(request, draft)
         proposed, native = (json.loads(fence.body) for fence in markdown_fences(checked))
         assert proposed == {**fabricated, "basis": "illustrative"} and native == plot
-        assert len(markdown_fences(restore_checked_reply_plots(request, checked))) == 2
-        in_another_turn, = markdown_fences(restore_checked_reply_plots("A different request.", rendered))
+        assert len(markdown_fences(restore_checked_reply_visuals(request, checked))) == 2
+        in_another_turn, = markdown_fences(restore_checked_reply_visuals("A different request.", rendered))
         assert json.loads(in_another_turn.body)["basis"] == "illustrative"
         invalid = "```aura-plot\n" + json.dumps(plot).replace('"basis":', '"basis":null,"basis":', 1) + "\n```"
-        invalid_fence, checked_fence = markdown_fences(restore_checked_reply_plots(request, invalid))
+        invalid_fence, checked_fence = markdown_fences(restore_checked_reply_visuals(request, invalid))
         assert invalid_fence.info == "text" and checked_fence.info == "aura-plot"
         code_example = "````markdown\n" + draft + "\n````"
-        assert restore_checked_reply_plots("Show a Markdown example.", code_example) == code_example
-        assert restore_checked_reply_plots("Could you explain that workshop?", reply) == reply
+        assert restore_checked_reply_visuals("Show a Markdown example.", code_example) == code_example
+        assert restore_checked_reply_visuals("Could you explain that workshop?", reply) == reply
         unclosed = reply + "\n\n```text\nExample"
-        assert restore_checked_reply_plots(request, unclosed) == unclosed
-    assert restore_checked_reply_plots(request, reply) == reply
+        assert restore_checked_reply_visuals(request, unclosed) == unclosed
+    assert restore_checked_reply_visuals(request, reply) == reply
 
 
 @pytest.mark.asyncio
-async def test_chat_delivers_a_native_plot_with_the_remaining_conversation(monkeypatch):
+@pytest.mark.parametrize(("backend", "inputs", "question", "reply", "visual"), [
+    ("integer function plot", {"expression": "z+1", "variable": "z", "lower": 0, "upper": 2},
+     "How could I use the pattern to plan the next three loads?",
+     "To plan the next three loads, add one to each load's position to get its amount.", "aura-plot"),
+    ("finite trace model", {
+        "start": "ready", "show_policy": True,
+        "states": {
+            "ready": {"observation": "package ready", "legal_actions": ["hand off"]},
+            "delivered": {"observation": "package received", "terminal": 1},
+        },
+        "observations": [{"before": "ready", "action": "hand off", "after": "delivered"}],
+    }, "How should I prepare the handoff for the next shift?",
+     "For the handoff, tell the next shift what to look for when the package is received.", "aura-policy"),
+])
+async def test_chat_delivers_a_native_visual_with_the_remaining_conversation(monkeypatch, backend, inputs, question, reply, visual):
     from core.conversation.request_coverage import markdown_fences
+    from core.conversation.supporting_evidence import fenced_specialist_findings, restore_checked_reply_visuals
     from interface import server as server_module
     from interface.routes import chat as chat_routes
 
-    problem = _supporting_native_problem("integer function plot", {
-        "expression": "z+1", "variable": "z", "lower": 0, "upper": 2,
-    }).split("\n\n", 1)[1]
-    message = "How could I use the pattern to plan the next three loads?\n\n" + problem
-    reply = "To plan the next three loads, add one to each load's position to get its amount."
+    problem = _supporting_native_problem(backend, inputs).split("\n\n", 1)[1]
+    message = f"{question}\n\n{problem}"
+    fabricated = "```aura-policy\nflowchart TD\ns0[Ready] -->|discard| s1[Lost]\n```"
 
     async def compose(*_args, turn_trace=None, **_kwargs):
+        if visual == "aura-policy":
+            evidence = fenced_specialist_findings(message)
+            assert "terminal value 1 in 1 action" in evidence and "aura-policy" not in evidence
+            verified = restore_checked_reply_visuals(message, reply)
+            assert len(markdown_fences(restore_checked_reply_visuals(message, verified + "\n\n" + verified))) == 1
+            unrelated, = markdown_fences(restore_checked_reply_visuals("A different request", verified))
+            assert unrelated.info == "text"
         turn_trace.update({
             **_bound_live_mind_controls_trace(),
             "engine_think_invoked": True,
@@ -19446,7 +19466,7 @@ async def test_chat_delivers_a_native_plot_with_the_remaining_conversation(monke
             "live_mind_required_subsystems_ok": True,
             "response_path": "cognitive_engine",
         })
-        return reply
+        return f"{reply}\n\n{fabricated}" if visual == "aura-policy" else reply
 
     patch_chat_lane(monkeypatch, "_restore_owner_session_from_request", lambda *_args, **_kwargs: None)
     patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", compose)
@@ -19456,7 +19476,7 @@ async def test_chat_delivers_a_native_plot_with_the_remaining_conversation(monke
     })
     _force_full_mind_runtime(monkeypatch, chat_routes)
     response = await server_module.api_chat(
-        server_module.ChatRequest(message=message, session_id="loads-with-checked-plot"),
+        server_module.ChatRequest(message=message, session_id=f"mixed-with-{visual}"),
         SimpleNamespace(headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
                         client=SimpleNamespace(host="test")),
         None,
@@ -19466,9 +19486,15 @@ async def test_chat_delivers_a_native_plot_with_the_remaining_conversation(monke
     assert payload["status"] == "cognitive_engine", payload
     assert payload["delivery_state"] == "completed"
     assert reply in payload["response"]
-    block, = markdown_fences(payload["response"])
-    assert block.closed and block.info == "aura-plot"
-    assert json.loads(block.body)["series"][0]["points"] == [[0, 1], [1, 2], [2, 3]]
+    if visual == "aura-policy":
+        rejected, checked = markdown_fences(payload["response"])
+        assert rejected.info == "text" and "discard" in rejected.body
+        assert checked.info == "aura-policy" and checked.closed
+        assert "s0 -->|hand off| s1" in checked.body and "discard" not in checked.body
+    else:
+        block, = markdown_fences(payload["response"])
+        assert block.closed and block.info == "aura-plot"
+        assert json.loads(block.body)["series"][0]["points"] == [[0, 1], [1, 2], [2, 3]]
 
 
 @pytest.mark.asyncio
@@ -20654,7 +20680,7 @@ async def test_native_scientific_and_numeric_requests_do_not_need_an_authored_pr
 async def test_named_science_work_survives_a_separate_question_and_respects_attribution():
     from core.conversation.supporting_evidence import (
         checked_question_parts,
-        restore_checked_reply_plots,
+        restore_checked_reply_visuals,
         supporting_reply_evidence,
     )
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
@@ -20669,7 +20695,7 @@ async def test_named_science_work_survives_a_separate_question_and_respects_attr
         await record_computational_support(request)
         assert "300 K" in supporting_reply_evidence(request, producer="thermal equilibration")
         assert checked_question_parts(request, (first, second)) == {first}
-        assert "aura-plot" in restore_checked_reply_plots(request, "A house exchanges energy with its surroundings.")
+        assert "aura-plot" in restore_checked_reply_visuals(request, "A house exchanges energy with its surroundings.")
     assert _named_specialist_inputs(f'She said "{first}"') == ()
     assert _named_specialist_inputs(f"```text\n{first}\n```") == ()
 

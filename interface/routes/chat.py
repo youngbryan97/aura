@@ -11427,21 +11427,21 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             )
         if (not _qualified_exact_delivery
                 and _live_turn_trace.get("final_requested_output_contract_required") is False):
-            from core.conversation.supporting_evidence import restore_checked_reply_plots
+            from core.conversation.supporting_evidence import restore_checked_reply_visuals
 
-            _with_plots = restore_checked_reply_plots(_original_user_message, _final_reply)
-            if _with_plots != _final_reply:
+            _with_visuals = restore_checked_reply_visuals(_original_user_message, _final_reply)
+            if _with_visuals != _final_reply:
                 _append_turn_text_mutation(
                     _live_turn_trace,
-                    stage="chat.checked_reply_plots",
-                    method="reconciled_plot_attribution",
-                    reasons=["specialist_plot_custody"],
+                    stage="chat.checked_reply_visuals",
+                    method="reconciled_visual_attribution",
+                    reasons=["specialist_visual_custody"],
                     before=_final_reply,
-                    after=_with_plots,
+                    after=_with_visuals,
                     deterministic=True,
                     authorship_effect="augmented_by_runtime",
                 )
-                _final_reply = _with_plots
+                _final_reply = _with_visuals
         if _final_reply and not (_qualified_exact_delivery or is_benchmark):
             from interface.routes.chat_reply_assessment import _replayed_reply_abandons_the_question
 

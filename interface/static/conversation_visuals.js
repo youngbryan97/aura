@@ -132,8 +132,8 @@
 
     function diagram(code, expanded = false) {
         const source = code.closest('.code-block-wrap');
-        if (!source || source.closest('.conversation-visual-source')
-            || source.querySelector('.code-lang-label')?.textContent !== 'mermaid') return;
+        const language = source?.querySelector('.code-lang-label')?.textContent;
+        if (!source || source.closest('.conversation-visual-source') || !['mermaid', 'aura-policy'].includes(language)) return;
         const flow = flowOf(code.textContent);
         if (!flow) return;
         const { nodes, edges, levels } = flow;
