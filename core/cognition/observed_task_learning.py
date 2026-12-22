@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Callable, Hashable
 from copy import deepcopy
 from dataclasses import asdict, dataclass
@@ -103,6 +103,7 @@ class ObservedTaskEvaluation(BaseModel):
     trace: FiniteTraceSpec
     feature_classes: dict[Annotated[str, Field(max_length=256)], _FeatureClass] = Field(max_length=FINITE_STATE_LIMIT)
     estimate: list[_FeatureClass] = Field(min_length=1, max_length=32)
+    check_replay_policy: bool = False
 
 
 def evaluate_observed_task(spec: ObservedTaskEvaluation, *, memory: FiniteOutcomeMemory | None = None) -> dict[str, Any]:
@@ -120,23 +121,116 @@ def evaluate_observed_task(spec: ObservedTaskEvaluation, *, memory: FiniteOutcom
         "estimates": {label: asdict(value) if (value := fitted.get(label)) is not None else None
                       for label in spec.estimate},
     }
+    if spec.check_replay_policy:
+        world, certificate = task._checked_snapshot()
+        policy, reason = _observable_policy(world, certificate, task._environment_resolvers)
+        start = (world.start,)
+        body["replay_policy"] = {"status": reason, "worst_case_actions": policy.distance.get(start),
+                                 "initial_action": policy.actions.get(start)}
     return {**body, "receipt_sha256": canonical_request_hash(body)}
 
 
-def _policy_action_bound(world: FiniteObservationWorld, certificate: dict[str, Any], resolvers: frozenset[str]) -> int:
-    """Count real actions on the longest response to the chosen winning policy."""
+type _PossibleStates = tuple[str, ...]
+type _ReadingKey = tuple[str, str, int | None, tuple[str, ...]]
+
+
+@dataclass(frozen=True, slots=True)
+class _ObservablePolicy:
+    actions: dict[_PossibleStates, str]
+    distance: dict[_PossibleStates, int]
+
+
+def _observable_policy(
+    world: FiniteObservationWorld, certificate: dict[str, Any], resolvers: frozenset[str],
+) -> tuple[_ObservablePolicy, str]:
+    """Solve the reachable sets of states consistent with each complete public reading."""
+    empty = _ObservablePolicy({}, {})
     groups, outcomes, policy = (certificate[key] for key in ("class_by_state", "outcomes", "optimal_actions"))
-    winning = ((outcomes[group][1], name) for name, group in groups.items() if outcomes[group][0] == 1)
-    lengths: dict[str, int] = {}
-    for _, name in sorted(winning):
-        row = world.states[name]
-        if row.terminal is not None:
-            lengths[name] = 0
-        elif name in resolvers:
-            lengths[name] = max(lengths[target] for target in row.transitions.values())
+    if outcomes[groups[world.start]][0] != 1:
+        return empty, "no_winning_policy"
+    if not resolvers:
+        # Replay of an identified deterministic history needs no set search.
+        return _ObservablePolicy(
+            {(name,): policy[group][0] for name, group in groups.items()
+             if outcomes[group][0] == 1 and world.states[name].terminal is None},
+            {(name,): outcomes[group][1] for name, group in groups.items() if outcomes[group][0] == 1},
+        ), "proved"
+
+    from core.cognition.what_a_small_world_comes_to import worked_out_by_number
+
+    keys: dict[str, _ReadingKey] = {
+        name: (row.observation, row.owner, row.terminal, tuple(sorted(row.transitions)))
+        for name, row in world.states.items() if name not in resolvers
+    }
+    start = (world.start,)
+    names: dict[_PossibleStates, int] = {start: 0}
+    pending = deque([start])
+    # Each real action takes two edges. The intermediate node exposes all
+    # possible next readings, including when there is only one. The solver's
+    # distance therefore measures worst-case real action count without bias
+    # toward actions that happen to report fewer kinds of reading.
+    nodes: list[tuple[str, int | None, tuple[int, ...]]] = [("hers", None, ())]
+    by_action: dict[_PossibleStates, dict[str, int]] = {}
+    edge_count = 0
+    inspected = 0
+    while pending:
+        possible = pending.popleft()
+        _, _, terminal, actions = keys[possible[0]]
+        choices = {}
+        for action in actions:
+            readings: dict[_ReadingKey, set[str]] = defaultdict(set)
+            for name in possible:
+                destination = world.states[name].transitions[action]
+                for following in (world.states[destination].transitions.values()
+                                  if destination in resolvers else (destination,)):
+                    inspected += 1
+                    if inspected > 262_144:
+                        return empty, "observation_policy_budget"
+                    readings[keys[following]].add(following)
+            successors = []
+            for reading in readings.values():
+                group = tuple(sorted(reading))
+                if group not in names:
+                    names[group] = len(nodes)
+                    nodes.append(("hers", None, ()))
+                    pending.append(group)
+                successors.append(names[group])
+            edge_count += 1 + len(successors)
+            if len(nodes) >= 8192 or edge_count > 32768:
+                return empty, "observation_policy_budget"
+            choices[action] = len(nodes)
+            nodes.append(("against", None, tuple(successors)))
+        nodes[names[possible]] = ("hers", terminal, tuple(choices.values()))
+        by_action[possible] = choices
+
+    solved = worked_out_by_number(len(nodes), nodes.__getitem__, lambda row: row[2],
+                                  lambda row: row[1], lambda row: row[0])
+    if not solved.complete or int(solved.forced[0]) != 1:
+        return empty, "no_observation_compatible_winning_policy"
+
+    distances = {}
+    chosen = {}
+    for possible, index in names.items():
+        if int(solved.forced[index]) != 1:
+            continue
+        turns = int(solved.turns[index])
+        if turns == 0:
+            distances[possible] = 0
+            continue
+        # Recheck the selected edge against every possible next reading's
+        # rank. A replay may take only actions with this strict descent.
+        for action, relay in by_action[possible].items():
+            successors = nodes[relay][2]
+            if (int(solved.forced[relay]) == 1
+                    and all(int(solved.forced[dest]) == 1 and 0 <= int(solved.turns[dest]) < turns
+                            for dest in successors)
+                    and max(int(solved.turns[dest]) for dest in successors) == turns - 2):
+                chosen[possible] = action
+                distances[possible] = turns // 2
+                break
         else:
-            lengths[name] = 1 + lengths[row.transitions[policy[groups[name]][0]]]
-    return lengths[world.start]
+            return empty, "observation_policy_unconfirmed"
+    return _ObservablePolicy(chosen, distances), "proved"
 
 
 def replay_observed_task(
@@ -151,12 +245,12 @@ def replay_observed_task(
         raise ValueError("task replay requires a bounded action allowance")
     world, certificate = task._checked_snapshot()
     resolvers = task._environment_resolvers
-    groups = certificate["class_by_state"]
-    state = world.start
+    possible = (world.start,)
+    policy, reason = _observable_policy(world, certificate, resolvers)
     executed: list[str] = []
     measured: list[dict[str, Any]] = []
     resolved: list[dict[str, str]] = []
-    goal = certificate["outcomes"][groups[state]]
+    ambiguity: list[dict[str, Any]] = []
 
     def finish(reason: str) -> dict[str, Any]:
         body = {
@@ -164,10 +258,13 @@ def replay_observed_task(
             "reason": reason, "actions": executed, "observations": measured,
             "certificate_sha256": certificate["receipt_sha256"],
             **({"resolved_outcomes": resolved} if resolved else {}),
+            **({"possible_outcomes": ambiguity} if ambiguity else {}),
         }
         return {**body, "receipt_sha256": canonical_request_hash(body)}
 
-    if goal[0] != 1 or _policy_action_bound(world, certificate, resolvers) > max_actions:
+    if reason not in {"proved", "no_winning_policy"}:
+        return finish(reason)
+    if policy.distance.get(possible, max_actions + 1) > max_actions:
         return finish("no_bounded_winning_policy")
 
     def matches(reading: StateObservation, name: str) -> bool:
@@ -178,39 +275,45 @@ def replay_observed_task(
             and (reading.legal_actions is None or sorted(reading.legal_actions) == sorted(expected.transitions))
         )
 
-    def identify(sample: PublicObservation, candidates: tuple[str, ...]) -> str | None:
+    def identify(sample: PublicObservation, candidates: _PossibleStates) -> _PossibleStates:
         reading = sample.reading
         measured.append(reading.model_dump(mode="json"))
         matching = tuple(name for name in candidates if matches(reading, name))
         if not matching:
-            return None
+            return ()
         if reading.legal_actions is None and reading.terminal is None:
             if instrument.read_controls is None:
-                return None
+                return ()
             controls = instrument.read_controls().reading
             measured.append(controls.model_dump(mode="json"))
             if controls.legal_actions is None:
-                return None
+                return ()
             matching = tuple(name for name in matching if matches(controls, name))
-        return matching[0] if len(matching) == 1 else None
+        return matching
 
-    if identify(instrument.reset(), (state,)) is None:
+    if not identify(instrument.reset(), possible):
         return finish("start_observation_changed")
 
-    while world.states[state].terminal is None:
-        action = certificate["optimal_actions"][groups[state]][0]
+    while policy.distance[possible] > 0:
+        action = policy.actions[possible]
         accepted, sample = instrument.attempt(action)
         executed.append(action)
         if accepted is not True:
             measured.append(sample.reading.model_dump(mode="json"))
             return finish("action_or_observation_changed")
-        destination = world.states[state].transitions[action]
-        candidates = tuple(world.states[destination].transitions.values()) if destination in resolvers else (destination,)
+        destinations = {world.states[name].transitions[action] for name in possible}
+        candidates = tuple(sorted({
+            following for destination in destinations
+            for following in (world.states[destination].transitions.values()
+                              if destination in resolvers else (destination,))
+        }))
         reached = identify(sample, candidates)
-        if reached is None:
+        if policy.distance.get(reached, max_actions + 1) >= policy.distance[possible]:
             return finish("action_or_observation_changed")
-        if destination in resolvers:
-            resolved.append({"before": state, "action": action, "after": reached})
-        state = reached
+        if len(possible) == len(reached) == 1 and destinations & resolvers:
+            resolved.append({"before": possible[0], "action": action, "after": reached[0]})
+        elif len(reached) > 1 or len(possible) > 1:
+            ambiguity.append({"before": list(possible), "action": action, "after": list(reached)})
+        possible = reached
 
     return finish("goal_confirmed" if confirm_goal() is True else "independent_goal_unconfirmed")

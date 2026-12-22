@@ -398,3 +398,78 @@ def test_symbolic_outcomes_bound_an_independently_observed_sqlite_task(tmp_path:
         assert checked["status"] == "verified" and db.persisted()
     finally:
         db.close()
+
+
+def _ambiguous_trial(*, bridge: bool = True) -> FiniteTraceSpec:
+    rows = {
+        "idle": ("waiting", {"sample": "left"}),
+        "left": ("same sample", {"choose left": "goal", "choose right": "lost"}),
+        "right": ("same sample", {"choose left": "lost", "choose right": "goal"}),
+    }
+    if bridge:
+        for name in ("left", "right"):
+            rows[name][1]["stabilize"] = "buffer"
+        rows["buffer"] = ("stable sample", {"commit": "goal"})
+    return FiniteTraceSpec.model_validate({
+        "start": "idle",
+        "states": {
+            **{name: {"observation": text, "legal_actions": list(actions)} for name, (text, actions) in rows.items()},
+            "goal": {"observation": "committed", "terminal": 1},
+            "lost": {"observation": "failed", "terminal": -1},
+        },
+        "observations": [
+            {"before": name, "action": action, "after": destination}
+            for name, (_, actions) in rows.items() for action, destination in actions.items()
+        ] + [{"before": "idle", "action": "sample", "after": "right"}],
+        "outcome_inventories": [{"state": "idle", "action": "sample", "successors": ["left", "right"]}],
+    })
+
+
+@pytest.mark.parametrize("branch", ("left", "right"))
+def test_policy_chooses_a_slower_action_that_works_for_every_state_with_the_same_reading(branch):
+    trace = _ambiguous_trial()
+    task = ObservedTask.from_trace(trace)
+    actions = []
+
+    def attempt(action):
+        actions.append(action)
+        return True, PublicObservation(trace.states[{"sample": branch, "stabilize": "buffer", "commit": "goal"}[action]])
+
+    port = PublicHistoryInstrument(lambda: PublicObservation(trace.states["idle"]), attempt)
+    short = replay_observed_task(task, port, lambda: False, max_actions=2)
+    assert short["reason"] == "no_bounded_winning_policy" and not actions
+    checked = replay_observed_task(task, port, lambda: actions[-1] == "commit", max_actions=3)
+    assert checked["status"] == "verified" and checked["actions"] == ["sample", "stabilize", "commit"]
+    assert "resolved_outcomes" not in checked
+    assert checked["possible_outcomes"] == [
+        {"before": ["idle"], "action": "sample", "after": ["left", "right"]},
+        {"before": ["left", "right"], "action": "stabilize", "after": ["buffer"]},
+    ]
+
+
+def test_perfect_information_win_does_not_authorize_actions_under_ambiguous_readings():
+    task = ObservedTask.from_trace(_ambiguous_trial(bridge=False))
+
+    def unexpected(*args):
+        pytest.fail("a task without an observable winning policy touched the instrument")
+
+    checked = replay_observed_task(task, PublicHistoryInstrument(unexpected, unexpected), unexpected, max_actions=8)
+    assert checked["reason"] == "no_observation_compatible_winning_policy"
+    assert checked["actions"] == []
+
+
+@pytest.mark.asyncio
+async def test_native_evaluator_checks_the_policy_against_indistinguishable_states():
+    from core.cognition.native_problem import work_out_native_problem
+
+    trace = _ambiguous_trial()
+    answer = await work_out_native_problem(json.dumps({
+        "schema": "aura.native_problem.v1", "backend": "observed task evaluation",
+        "inputs": {"trace": trace.model_dump(mode="json"), "check_replay_policy": True,
+                   "feature_classes": {row.observation: "observed" for row in trace.states.values()
+                                       if row.terminal is None}, "estimate": ["observed"]},
+    }), within_s=8)
+    assert answer is not None and answer.complete
+    assert answer.receipt["worker_evidence"]["replay_policy"] == {
+        "status": "proved", "worst_case_actions": 3, "initial_action": "sample",
+    }

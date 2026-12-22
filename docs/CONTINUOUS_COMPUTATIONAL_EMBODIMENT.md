@@ -677,6 +677,17 @@ continue. The tests drive each branch, a changed observation, and an
 unavailable control read. Evaluator training uses the observed states.
 [Branch replay controls](../tests/test_observed_task_learning.py)
 
+Two successors can have the same public reading and the same controls.
+The replay now plans over the whole set of compatible states. It checks
+that every possible next reading advances the plan and measures the
+longest route in real control actions. In the regression, each hidden
+state has a different shortcut. The shared observation requires a
+three-action route that works in either state. Removing the shared route
+leaves the task open before the instrument is touched. The native
+observed-task evaluator can report this bound from the same closed trace.
+These checks use a bounded transition model and a complete current control
+reading before each action.
+
 The 2D and 3D chat plot controls expose the supplied coordinates in a
 keyboard-accessible data table and preserve the plot specification.
 Chromium and WebKit checked the data, point selection, and width at

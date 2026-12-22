@@ -1046,6 +1046,17 @@ def _observed_task_evaluation(given: Mapping[str, Any]) -> _EngineAnswer:
             observations = "observation" if count == 1 else "observations"
             estimates.append(f"{quoted} has a mean outcome of {row['mean']:.4g} across {count} observed {observations}.")
     detail = " ".join(estimates)
+    if (policy := receipt.get("replay_policy")) is not None:
+        if policy["status"] == "proved":
+            bound = policy["worst_case_actions"]
+            first = policy["initial_action"]
+            detail += f" A policy using only the observed readings needs at most {bound} actions."
+            if first is not None:
+                detail += f" Its first action is {json.dumps(first, ensure_ascii=False)}."
+        elif policy["status"] == "observation_policy_budget":
+            detail += " The search over possible states reached its work limit."
+        else:
+            detail += " The supplied model did not establish a winning policy using the available readings."
     return asked, "empirical outcome estimates", (
         f"{detail} The outcomes come from the rechecked transition model within the supplied scope.{memory.report()}"
     ), receipt
