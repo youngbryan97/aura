@@ -45,7 +45,7 @@ from pathlib import Path
 from core.runtime.lockdep import checked_lock
 
 __all__ = ["can_name_a_thing", "comes_of_doing", "degree_of", "gives_a_name", "leaves_it_the_kind_it_was", "name_one_thing",
-           "noun_senses_of_kind", "opposites",
+           "noun_senses_of_kind", "only_of_the_mind", "opposites",
            "says_it_goes_on", "says_it_is_ended", "senses_with_a_body"]
 
 logger = logging.getLogger("Language.WhatAWordNames")
@@ -491,6 +491,21 @@ def an_act_of(verb: str, *, most: int = 1, **meant: int) -> bool | None:
     for _ in range(most):
         reached |= {above for sense in reached for above in verbs.kinds_above(sense)}
     return bool(reached & roots)
+
+
+#: WordNet's files for verbs of thought, speech, feeling and perception, by number.
+_OF_THE_MIND = frozenset({b"31", b"32", b"37", b"39"})
+
+
+@functools.lru_cache(maxsize=4096)
+def only_of_the_mind(verb: str) -> bool | None:
+    """Whether every sense of ``verb`` is of thought, speech, feeling or perception, so that doing it moves nothing: "discuss"
+    and "thank" are, "wave" and "throw" are not. None where WordNet does not have it."""
+    verbs = _verbs()
+    senses = verbs.senses("_".join(verb.lower().split())) if verbs is not None else []
+    if verbs is None or not senses:
+        return None
+    return all(verbs.data[at:at + 16].split()[1] in _OF_THE_MIND for at in senses)
 
 
 @functools.lru_cache(maxsize=16384)

@@ -30,8 +30,8 @@ from typing import Any, Protocol
 
 logger = logging.getLogger("Aura.Cognition.SettledFromTheWords")
 
-__all__ = ["BY_DEFINITION", "FILLING_IN", "PUT_TOGETHER", "RULE_OF_EXAMPLES", "SEATED", "ReadsWords", "Reader", "SettledPart", "asks_nothing_else",
-           "seating_worked_out", "settled_parts"]
+__all__ = ["BY_DEFINITION", "CHANGED_HANDS", "FILLING_IN", "PUT_TOGETHER", "RULE_OF_EXAMPLES", "SEATED", "ReadsWords", "Reader", "SettledPart",
+           "asks_nothing_else", "seating_worked_out", "settled_parts"]
 
 #: The longest request put to an engine whose reading is measured, in characters: as much as her other readers of a whole request
 #: take. Each statement is taken away in turn, so what that costs grows as the square of the length.
@@ -373,6 +373,30 @@ class _ByDefinition:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class _ChangedHands:
+    """Who has what after everything a text says happened (core/cognition/what_changes.py)."""
+
+    producer: str
+
+    def parts(self, request: str) -> tuple[SettledPart, ...]:
+        from core.cognition.what_changes import what_happened
+        from core.reasoning.what_changes_hands import CannotBeError, who_and_what
+
+        told = what_happened(request) if len(request) <= LONGEST_READ_ONCE else None
+        if told is None:
+            return ()
+        try:
+            came_to = who_and_what(told.problem())
+        except CannotBeError as why:
+            logger.info("the changes a request tells of do not fit together: %s", why)
+            return ()
+        premises = tuple(one.rstrip(" .!?") for one in told.premises)
+        return tuple(SettledPart(self.producer, request[slice(*asked.span)], asked.span, premises, asked.answered(answer, told.offered),
+                                 "Every change was followed in the order it was told.")
+                     for asked, answer in zip(told.wanted, came_to, strict=True))
+
+
 RULE_OF_EXAMPLES = Reader("working out the rule behind examples", _sequence, lambda _problem: (), _sequence_answer,
                           "The rule is the one that accounts for every example given.")
 SEATED = Reader("trying every seating the clues allow", _seating, lambda problem: [one for one in problem[0] if one.isalpha()],
@@ -381,3 +405,4 @@ FILLING_IN = Reader("filling in a grid puzzle", _grid, lambda _problem: (), _gri
                     "This is worked from the grid as it was given.")
 PUT_TOGETHER = _PutTogether("working out what follows from what is said")
 BY_DEFINITION = _ByDefinition("working out what a definition gives")
+CHANGED_HANDS = _ChangedHands("following what changes hands")

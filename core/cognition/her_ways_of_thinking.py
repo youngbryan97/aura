@@ -80,6 +80,7 @@ from core.cognition.plot_integer_function import IntegerFunctionPlot
 from core.cognition.ranked_threshold_game import RankedThresholdGame
 from core.cognition.settled_from_the_words import (
     BY_DEFINITION,
+    CHANGED_HANDS,
     FILLING_IN,
     PUT_TOGETHER,
     RULE_OF_EXAMPLES,
@@ -93,6 +94,7 @@ from core.cognition.strict_comparisons import StrictComparisonProblem
 from core.cognition.symbolic_strategy import SymbolicStrategyInput, SymbolicStrategyTransfer
 from core.cognition.thermal_equilibration import ThermalEquilibration, read_thermal_request
 from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
+from core.reasoning.what_changes_hands import is_a_change
 from core.reasoning.what_is_said import is_a_statement
 
 __all__ = ["Advised", "Form", "the_calculation_asked"]
@@ -195,6 +197,29 @@ class _Definitions(Form):
     definitions: list[_Definition] = Field(min_length=1)
     examples: list[list[str]] = Field(default_factory=list, description="Pairs of lines given as equal, which have to come out so.")
     asked: list[str] = Field(min_length=1, description="Each line whose value is wanted.")
+
+
+class _Holds(Form):
+    who: str
+    what: list[str] = Field(description="Each thing this one holds before anything changes.")
+
+
+class _WhoOrWhat(Form):
+    who: str = Field("", description="Whose things are asked for, or empty where it is asked who has the thing.")
+    what: str = Field("", description="The thing asked after, or empty where it is asked what one holds.")
+    when: Literal["start", "end"] = "end"
+
+
+class _ChangesOfHands(Form):
+    held: list[_Holds] = Field(min_length=1)
+    changes: list[list[Any]] = Field(min_length=1, description="In order, each a change as core/reasoning/what_changes_hands.py has it.")
+    asked: list[_WhoOrWhat] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def each_is_a_change(self) -> _ChangesOfHands:
+        if not all(map(is_a_change, self.changes)) or not all(one.who or one.what for one in self.asked):
+            raise ValueError("what happened is given as changes, and a question names somebody or something")
+        return self
 
 
 class _Piece(Form):
@@ -400,8 +425,8 @@ def _problem(engine: str, form: type[BaseModel], concern: Concern) -> dict[str, 
         if puzzle is not None:
             given = {"rows": [list(puzzle.cells[start:start + puzzle.side])
                               for start in range(0, len(puzzle.cells), puzzle.side)]}
-    if given is None and engine in ("strict comparison order", "statements", "definitions"):
-        given = _NATIVE_SURFACES[engine](concern.what)
+    if given is None and (reads := _NATIVE_SURFACES.get(engine)) is not None:
+        given = reads(concern.what)
     if given is None and engine == "integer list function":
         from core.cognition.integer_list_function import read_integer_list_function
 
@@ -466,6 +491,15 @@ def _definitions_read(said: str) -> dict[str, Any] | None:
 
     read = what_is_defined(said)
     return read.problem() if read is not None and asks_nothing_else(said, BY_DEFINITION.parts(said)) else None
+
+
+def _changes_read(said: str) -> dict[str, Any] | None:
+    """What ``said`` tells of things changing hands, where it asks nothing but who has what."""
+    from core.cognition.settled_from_the_words import asks_nothing_else
+    from core.cognition.what_changes import what_happened
+
+    told = what_happened(said)
+    return told.problem() if told is not None and asks_nothing_else(said, CHANGED_HANDS.parts(said)) else None
 
 
 def _comparisons_read(said: str) -> dict[str, Any] | None:
@@ -577,6 +611,12 @@ async def what_a_definition_gives(concern: Concern) -> Worked | DeferredWork | N
     return await _put_to("definitions", _Definitions, concern)
 
 
+@_exact_way("changes of hands", _ChangesOfHands, CHANGED_HANDS.producer,
+            "follows things as they are swapped, given, taken and lent, and says who has what at the end", read_surface=_changes_read)
+async def what_changes_hands(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("changes of hands", _ChangesOfHands, concern)
+
+
 async def _read_and_settled(reader: Reader, concern: Concern) -> Worked | None:
     """What ``reader`` makes of a concern put in words, for a way whose engine keeps what it learns and so runs here."""
     parts = await asyncio.to_thread(reader.parts, concern.what)
@@ -597,7 +637,7 @@ async def every_seating(concern: Concern) -> Worked | None:
     return await _read_and_settled(SEATED, concern)
 
 
-for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, BY_DEFINITION):
+for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, BY_DEFINITION, CHANGED_HANDS):
     _reads_words(_reader)
 
 
