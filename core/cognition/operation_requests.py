@@ -24,6 +24,7 @@ class OperationClauses:
     parts: tuple[str, ...]
     denied: bool = False
     prerequisites: tuple[tuple[int, ...], ...] = ()
+    normalized: bool = False
 
     def dependencies(self, index: int) -> tuple[int, ...]:
         return self.prerequisites[index] if self.prerequisites else ()
@@ -64,6 +65,7 @@ def _operation_clauses(said: str, *, recover_order: bool, allow_single: bool = F
         starts = [0, *(_back(written, sentence.start_char - ahead) for sentence in sentences[1:])]
         parts: list[str] = []
         prerequisites: list[tuple[int, ...]] = []
+        normalized = False
         previous_start = 0
         for index, (sentence, start, stop) in enumerate(zip(sentences, starts, [*starts[1:], len(said)], strict=True)):
             first = sentence[0]
@@ -88,8 +90,9 @@ def _operation_clauses(said: str, *, recover_order: bool, allow_single: bool = F
                 for member in range(len(clauses.parts))
             )
             parts.extend(clauses.parts)
+            normalized = normalized or clauses.normalized
             previous_start = current_start
-        return OperationClauses(tuple(parts), prerequisites=tuple(prerequisites))
+        return OperationClauses(tuple(parts), prerequisites=tuple(prerequisites), normalized=normalized)
 
     sentence, = sentences
     root = sentence.root
@@ -100,9 +103,10 @@ def _operation_clauses(said: str, *, recover_order: bool, allow_single: bool = F
         if any(word.dep_ == "neg" and word.i >= root.i for word in root.children):
             return None
         return OperationClauses((said[_back(written, root.idx - ahead):],), denied=True)
-    qualifications = _qualification_markers(sentence, requested)
-    if qualifications or _has_leading_qualification(said):
-        if not recover_order or denied or root.i not in requested or len(qualifications) != 1:
+    leading = _has_leading_qualification(said)
+    qualifications = _qualification_markers(sentence, requested | {root.i} if leading else requested)
+    if qualifications or leading:
+        if not recover_order or denied or len(qualifications) != 1:
             return None
         marker, = qualifications
         if marker.lower_ not in {"after", "once"}:
@@ -166,10 +170,18 @@ def _has_leading_qualification(said: str) -> bool:
 
 def _qualification_markers(words: Iterable[Any], predicates: Collection[int]) -> tuple[Any, ...]:
     """Find timing and conditions attached to a requested action."""
+    from core.language.questions_in_full import hangs_as_a_question
+
+    def asks_for_a_time(word: Any) -> bool:
+        clause = word.head
+        return word.lower_ == "when" and hangs_as_a_question(clause) and any(
+            one.dep_ in {"dobj", "obj", "dative"} and "1" in one.morph.get("Person") for one in clause.head.children
+        )
+
     return tuple(word for word in words if word.lower_ in _QUALIFICATION_WORDS and (
         (word.dep_ == "prep" and word.head.i in predicates)
         or ((word.dep_ == "mark" or (word.lower_ == "when" and word.dep_ == "advmod"))
-            and word.head.dep_ == "advcl" and word.head.head.i in predicates)
+            and word.head.dep_ == "advcl" and word.head.head.i in predicates and not asks_for_a_time(word))
     ))
 
 
@@ -177,11 +189,26 @@ def has_operation_prerequisite(said: str) -> bool:
     """Withhold immediate dispatch while an attached condition is unresolved."""
     if not _QUALIFICATION_WORD.search(said):
         return False
-    plain, _ = _in_plain_words(said, _written_in(said))
-    document, _ = _read_as_asked(plain)
-    if document is None or not (directed := directed_predicates(document)):
+    written = _written_in(said)
+    plain, _ = _in_plain_words(said, written)
+    document, ahead = _read_as_asked(plain)
+    if document is None:
         return False
-    return _has_leading_qualification(said) or bool(_qualification_markers(document, directed))
+    leading = _has_leading_qualification(said)
+    if directed := directed_predicates(document):
+        return leading or bool(_qualification_markers(document, directed))
+    if not leading:
+        return False
+    # A leading clause can make an imperative with an ambiguous verb form
+    # read as past tense. Recheck the main clause after its observed comma.
+    root = document[:].root
+    separators = [word for word in root.children if word.text == "," and word.i < root.i]
+    if not separators or not _qualification_markers(document, {root.i}):
+        return False
+    comma = _back(written, separators[-1].idx - ahead)
+    main, _ = _in_plain_words(said[comma + 1:], _written_in(said[comma + 1:]))
+    tail, _ = _read_as_asked(main)
+    return tail is not None and bool(directed_predicates(tail))
 
 
 def _read_prerequisite_clause(
@@ -234,6 +261,7 @@ def _read_prerequisite_clause(
         (*producer.parts, *consumer.parts),
         prerequisites=((), *((0, *(index + 1 for index in consumer.dependencies(member)))
                              for member in range(len(consumer.parts)))),
+        normalized=True,
     )
 
 

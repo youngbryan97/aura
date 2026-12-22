@@ -239,6 +239,29 @@ def test_an_earlier_result_reaches_a_step_that_reads_and_never_one_that_acts(mon
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("goal", [
+    "Read the page after finding a page in the atlas.",
+    "After finding a page in the atlas, read the page.",
+    "Read the page once you have found a page in the atlas.",
+])
+async def test_the_general_planner_routes_a_normalized_prerequisite_and_its_result(monkeypatch, goal):
+    engine = engine_with(monkeypatch, CATALOG)
+
+    def rate_clauses(said, purposes, **_):
+        assert said.casefold() == "find a page in the atlas. read the page."
+        return [planner.Planned("finder", "find a page in the atlas", (), 1.0, 0),
+                planner.Planned("reader", "read the page", (), 1.0, said.casefold().index("read"))]
+
+    monkeypatch.setattr(planner, "worked_out", rate_clauses)
+    plan = await engine._decompose_goal(goal, "reordered", {})
+    first, second = plan.steps
+    assert (first.tool, second.tool) == ("finder", "reader")
+    assert second.depends_on == [first.step_id]
+    assert second.result_bindings == {"path": ResultBinding(first.step_id, "path")}
+    assert plan.goal == goal
+
+
+@pytest.mark.asyncio
 async def test_the_engine_plans_it_only_where_nothing_else_of_hers_did(monkeypatch):
     engine = engine_with(monkeypatch, CATALOG)
     planned(monkeypatch, ("finder", "Find a page in the atlas"), ("reader", "read the page"))

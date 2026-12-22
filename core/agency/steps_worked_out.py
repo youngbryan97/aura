@@ -79,9 +79,8 @@ class _Open(ValueError):
     """Something a step cannot do without is not settled."""
 
 
-def _the_parts(said: str) -> list[tuple[str, int, tuple[int, ...]]] | None:
-    """Each part of ``said`` that asks for something, where it begins, and the parts it waits for. None where any of it is that
-    something is not to be done: the parts are what is asked, and a plan made of them would leave that out."""
+def _the_parts(said: str) -> tuple[str, list[tuple[str, int, tuple[int, ...]]]] | None:
+    """Return the planner's text and the parts with their offsets and dependencies."""
     from core.cognition.operation_requests import has_operation_prerequisite, operation_clauses
     from core.cognition.working_out_how import what_is_asked
     from core.language.english_grammar import parse
@@ -95,17 +94,24 @@ def _the_parts(said: str) -> list[tuple[str, int, tuple[int, ...]]] | None:
     parts: list[tuple[str, int, tuple[int, ...]]] = []
     if clauses is not None and len(clauses.parts) > 1:
         start = 0
-        for index, words in enumerate(clauses.parts):
-            start = said.find(words, start)
-            if start < 0:
-                # Only the registered planner can bind a reordered clause
-                # whose normalized words do not match the original offsets.
-                return None
-            parts.append((words, start, clauses.dependencies(index)))
-            start += len(words)
+        if clauses.normalized:
+            sentences = []
+            for index, words in enumerate(clauses.parts):
+                parts.append((words, start, clauses.dependencies(index)))
+                sentence = words if words.endswith((".", "!", "?")) else words + "."
+                sentences.append(sentence)
+                start += len(sentence) + 1
+            said = " ".join(sentences)
+        else:
+            for index, words in enumerate(clauses.parts):
+                start = said.find(words, start)
+                if start < 0:
+                    return None
+                parts.append((words, start, clauses.dependencies(index)))
+                start += len(words)
     else:
         parts = [(words, at, ()) for words, at in what_is_asked(said)]
-    return _with_joined_questions_apart(parts)
+    return said, _with_joined_questions_apart(parts)
 
 
 def _with_joined_questions_apart(parts: Sequence[tuple[str, int, tuple[int, ...]]]) -> list[tuple[str, int, tuple[int, ...]]]:
@@ -286,9 +292,12 @@ def _worked_out(said: str, spoken: str, catalog: Mapping[str, Any], solver: str,
     from core.cognition.working_out_how import worked_out
     from core.language.questions_in_full import in_full, points_back, whoever_it_was
 
-    parts = _the_parts(said)
-    if not parts:
+    reading = _the_parts(said)
+    if reading is None or not reading[1]:
         return None
+    prepared, parts = reading
+    normalized = prepared != said
+    said = prepared
     ends = [at for _words, at, _after in parts[1:]] + [len(said)]
     everything = catalog
     if without:
@@ -316,7 +325,7 @@ def _worked_out(said: str, spoken: str, catalog: Mapping[str, Any], solver: str,
                 for (_words, at, _after), end, known, theirs in zip(parts, ends, settled, whom, strict=True)]
         unread = [(at, end) for (_words, at, _after), end, words_back in zip(parts, ends, back, strict=True)
                   if any(words_back) and not any(at <= one.at < end for one in sure)]
-        if unread and (fuller := in_full(said, stands_for_something_in=unread)) != said:
+        if not normalized and unread and (fuller := in_full(said, stands_for_something_in=unread)) != said:
             return _worked_out(fuller, spoken, everything, solver, local, without)
         steps: list[Given] = []
         of_part: list[list[int]] = []

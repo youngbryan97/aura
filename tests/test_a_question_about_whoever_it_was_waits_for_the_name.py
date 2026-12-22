@@ -36,7 +36,7 @@ def test_what_is_only_asked_is_never_put_in_for_a_word():
 
 
 def test_two_questions_joined_under_one_act_are_two_parts():
-    cut = lambda said: [words for words, _at, _after in joined._the_parts(said)]
+    cut = lambda said: [words for words, _at, _after in joined._the_parts(said)[1]]
     assert cut("Find out who painted Guernica and when he died.") == ["Find out who painted Guernica", "when he died"]
     assert len(cut("Find out who painted Guernica and Las Meninas.")) == 1
 
