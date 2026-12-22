@@ -83,6 +83,10 @@ The affect and timing paths use the same acquisition check for microphone
 activity. The paired substrate test supplies a contradictory reading while
 the microphone channel is still available. The voice signal stops affecting
 affiliation and novelty, and the timing record keeps it unknown.
+The desktop pump records text changes and foreground changes against their
+respective captures. Editing text or opening another window in the same
+application can affect novelty. Only an observed change of applications
+creates an app switch in world history.
 
 | Surface | Current connection | Evidence still needed |
 | --- | --- | --- |

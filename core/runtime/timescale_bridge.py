@@ -57,7 +57,7 @@ class TimescaleObservation:
     threat: float = 0.0
     social: float = 0.0
     voice_activity: bool | None = None
-    screen_changed: bool = False
+    screen_changed: bool | None = None
     ambient_event_count: int = 0
     ambient_summary: str = ""
     ambient_repair_candidates: tuple[str, ...] = ()
@@ -181,6 +181,7 @@ class TimescaleBridge:
         threat = self._salience(frame, "threat_score")
         social = self._salience(frame, "social_signal")
         voice_activity = getattr(frame, "observed_voice_activity", getattr(audio, "voice_activity", None))
+        screen_change = getattr(frame, "observed_screen_novelty", getattr(screen, "screen_changed", None))
 
         self._observations.append(
             TimescaleObservation(
@@ -196,7 +197,7 @@ class TimescaleBridge:
                 threat=_bounded_float(threat),
                 social=_bounded_float(social),
                 voice_activity=voice_activity,
-                screen_changed=bool(getattr(screen, "screen_changed", False)),
+                screen_changed=bool(screen_change) if screen_change is not None else None,
             )
         )
 

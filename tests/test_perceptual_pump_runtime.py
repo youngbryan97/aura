@@ -423,6 +423,7 @@ def test_a_contested_projection_withdraws_its_own_world_belief(monkeypatch):
 
 
 def test_contested_audio_stays_out_of_affect_substrate_and_timing(monkeypatch):
+    from dataclasses import replace
     from time import monotonic_ns, time
 
     from core.perception.multimodal_sync import Calibration, PerceptualClaim, PerceptualEvent
@@ -458,6 +459,8 @@ def test_contested_audio_stays_out_of_affect_substrate_and_timing(monkeypatch):
     assert bodies[-1][0].audio_energy == 0.31
     assert projections[-1]["voice_activity"] == 1.0
     assert bridge.get_status()["latest_observation"]["voice_activity"] is True
+    replaced = replace(clear, audio=replace(audio, rms_energy=0.8, voice_activity=False))
+    assert replaced.observed_audio_energy == 0.31 and replaced.observed_voice_activity is True
     rival = PerceptualEvent(
         "another_audio_meter", Modality.SPEECH, "independent meter", 1, audio.timestamp, audio.monotonic_ns,
         "audio activity observed", 0.9,
@@ -476,6 +479,42 @@ def test_contested_audio_stays_out_of_affect_substrate_and_timing(monkeypatch):
     assert event.novelty < bodies[0][1].novelty
     assert "voice_activity" not in projections[-1]
     assert bridge.get_status()["latest_observation"]["voice_activity"] is None
+
+
+@pytest.mark.asyncio
+async def test_only_an_observed_app_switch_is_recorded_as_one(monkeypatch):
+    from core.perception import perceptual_pump as module
+
+    world = WorldState()
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: world if name == "world_state" else default)
+    pump = PerceptualPump(collect_ambient=True)
+    monkeypatch.setattr(pump, "_cognitive_load_throttle_active", lambda: False)
+    monkeypatch.setattr(pump, "SCREEN_EVERY_N", 1)
+    monkeypatch.setattr(pump, "AUDIO_EVERY_N", 100)
+    monkeypatch.setattr(pump, "USER_EVERY_N", 100)
+    monkeypatch.setattr(pump, "SUBSTRATE_INJECT_EVERY_N", 100)
+    monkeypatch.setattr(module, "_collect_system_state", SystemState)
+    captures = iter([
+        ("Editor", "First draft", "a"), ("Editor", "First draft", "b"),
+        ("Editor", "Second draft", "b"), ("Archive", "Saved drafts", "b"),
+    ])
+
+    def collect(previous_hash):
+        app, title, content_hash = next(captures)
+        return ScreenState(
+            active_app=app, window_title=title, content_hash=content_hash, text_observed_at=None,
+            text_changed=(content_hash != previous_hash) if previous_hash else None,
+            available=True, source="test window sensor", confidence=0.95, missing_reason=None,
+        )
+
+    monkeypatch.setattr(module, "_collect_screen_state", collect)
+
+    for expected in (None, 1.0, 0.3, 0.3):
+        await pump._tick()
+        assert pump.latest_frame.observed_screen_novelty == expected
+
+    events = [event["description"] for event in world.get_salient_events()]
+    assert [event for event in events if event.startswith("App switched")] == ["App switched to Archive"]
 
 
 def test_device_prediction_learns_on_later_acquisitions_and_keeps_missing_open():

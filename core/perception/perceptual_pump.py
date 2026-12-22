@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any
 from core.container import ServiceContainer
 from core.perception.multimodal_sync import (
     Calibration,
+    ClaimValue,
     FusedPerceptualFrame,
     MissingReason,
     Modality,
@@ -194,6 +195,19 @@ class ScreenState:
     missing_reason: MissingReason | None = MissingReason.UNAVAILABLE
     text_observed_at: float | None = None
     text_monotonic_ns: int | None = None
+    text_changed: bool | None = None
+    foreground_changed: bool | None = None
+    app_changed: bool | None = None
+
+    @property
+    def acquisition_id(self) -> str:
+        return f"perceptual_pump.screen:{self.monotonic_ns}"
+
+    @property
+    def text_acquisition_id(self) -> str:
+        if self.text_observed_at is None:
+            return self.acquisition_id
+        return f"perceptual_pump.ocr:{self.text_observed_at}"
 
 
 @dataclass
@@ -211,6 +225,10 @@ class AudioState:
     confidence: float = 0.0
     missing_reason: MissingReason | None = MissingReason.UNAVAILABLE
     acquisition_id: str | None = None
+
+    @property
+    def capture_id(self) -> str:
+        return self.acquisition_id or f"perceptual_pump.audio:{self.monotonic_ns}"
 
 
 @dataclass
@@ -282,23 +300,39 @@ class PerceptualFrame:
     monotonic_ns: int = field(default_factory=time.monotonic_ns)
     fusion: FusedPerceptualFrame | None = None
 
-    def _supports_audio(self, key: str) -> bool:
-        if self.fusion is None:
-            return True
-        acquisition = self.audio.acquisition_id or f"perceptual_pump.audio:{self.audio.monotonic_ns}"
-        return self.audio.available and self.fusion.supports_acquisition(Modality.AUDIO, key, acquisition)
+    def _claim(self, modality: Modality, key: str, acquisition: str) -> ClaimValue:
+        belief = self.fusion.acquisition_belief(modality, key, acquisition) if self.fusion else None
+        return belief.value if belief is not None else None
 
     @property
     def observed_voice_activity(self) -> bool | None:
-        return self.audio.voice_activity if self._supports_audio("audio.voice_activity") else None
+        if self.fusion is None:
+            return self.audio.voice_activity
+        value = self._claim(Modality.AUDIO, "audio.voice_activity", self.audio.capture_id)
+        return value if self.audio.available and type(value) is bool else None
 
     @property
     def observed_audio_energy(self) -> float | None:
-        return self.audio.rms_energy if self._supports_audio("audio.rms_energy") else None
+        if self.fusion is None:
+            return self.audio.rms_energy
+        value = self._claim(Modality.AUDIO, "audio.rms_energy", self.audio.capture_id)
+        return float(value) if self.audio.available and type(value) in (int, float) else None
+
+    @property
+    def observed_screen_novelty(self) -> float | None:
+        if self.fusion is None:
+            return self.screen.change_magnitude
+        text = self._claim(Modality.TEXT, "screen.text_changed", self.screen.text_acquisition_id)
+        foreground = self._claim(Modality.VISION, "screen.foreground_changed", self.screen.acquisition_id)
+        if text is True and self.screen.text_changed is True:
+            return 1.0
+        if foreground is True:
+            return 0.3
+        return 0.0 if text is False or foreground is False else None
 
     def novelty_score(self) -> float:
         """How novel is this frame compared to baseline?"""
-        screen_novelty = self.screen.change_magnitude
+        screen_novelty = self.observed_screen_novelty or 0.0
         audio_novelty = 0.3 if self.observed_voice_activity else 0.0
         system_novelty = max(0.0, (self.system.cpu_percent - 50) / 50)
         return min(1.0, 0.5 * screen_novelty + 0.3 * audio_novelty + 0.2 * system_novelty)
@@ -419,7 +453,8 @@ def _collect_screen_state(prev_hash: str) -> ScreenState:
 
     # 3. Change detection
     if prev_hash and state.content_hash:
-        state.screen_changed = state.content_hash != prev_hash
+        state.text_changed = state.content_hash != prev_hash
+        state.screen_changed = state.text_changed
         state.change_magnitude = 1.0 if state.screen_changed else 0.0
     elif state.active_app:
         # Even without OCR, app switch counts as change
@@ -615,7 +650,8 @@ def frame_to_runtime_body(frame: PerceptualFrame) -> RuntimeBody:
                  - 0.3 * frame.system.thermal_pressure)
 
     # Continuity: stable when screen hasn't changed dramatically
-    continuity = max(0.2, 1.0 - 0.6 * frame.screen.change_magnitude)
+    screen_novelty = frame.observed_screen_novelty or 0.0
+    continuity = max(0.2, 1.0 - 0.6 * screen_novelty)
 
     # Agency: high when system is responsive and user is present
     agency = max(0.2, 0.4 + 0.3 * (1.0 - frame.system.cpu_percent / 100.0)
@@ -631,7 +667,7 @@ def frame_to_runtime_body(frame: PerceptualFrame) -> RuntimeBody:
     novelty = frame.novelty_score()
 
     # Uncertainty: high when screen content is unfamiliar or changing rapidly
-    uncertainty = min(0.9, 0.2 + 0.5 * frame.screen.change_magnitude
+    uncertainty = min(0.9, 0.2 + 0.5 * screen_novelty
                       + 0.3 * (1.0 - frame.user.presence))
     if frame.fusion is not None:
         uncertainty = max(uncertainty, frame.fusion.uncertainty)
@@ -659,7 +695,7 @@ def frame_to_runtime_body(frame: PerceptualFrame) -> RuntimeBody:
         compute_pressure=min(1.0, max(0.0, compute_pressure)),
         memory_pressure=min(1.0, max(0.0, memory_pressure)),
         error_pressure=min(1.0, max(0.0, error_pressure)),
-        screen_novelty=frame.screen.change_magnitude,
+        screen_novelty=screen_novelty,
         audio_energy=frame.observed_audio_energy or 0.0,
         voice_present=frame.observed_voice_activity is True,
         foreground_app_familiar=0.8 if frame.screen.active_app else 0.2,
@@ -983,11 +1019,11 @@ class PerceptualPump:
 
     def _ingest_screen_state(self, state: ScreenState) -> None:
         missing = state.missing_reason if not state.available else None
-        acquisition = f"perceptual_pump.screen:{state.monotonic_ns}"
         screen_claims = (
             PerceptualClaim("screen.active_app", state.active_app, state.confidence),
             PerceptualClaim("screen.window_title", state.window_title, state.confidence * 0.9),
-            PerceptualClaim("screen.changed", state.screen_changed, 0.95),
+            PerceptualClaim("screen.foreground_changed", state.foreground_changed, 0.95),
+            PerceptualClaim("screen.app_changed", state.app_changed, 0.95),
         )
         self._ingest_event(
             modality=Modality.VISION,
@@ -1005,7 +1041,7 @@ class PerceptualPump:
                 redacted=True,
             ),
             provenance=("perceptual_pump.screen", state.source),
-            acquisition_id=acquisition,
+            acquisition_id=state.acquisition_id,
         )
         spatial_claims = (
             PerceptualClaim("spatial.foreground_app", state.active_app, state.confidence),
@@ -1027,7 +1063,7 @@ class PerceptualPump:
                 redacted=True,
             ),
             provenance=("perceptual_pump.spatial", state.source),
-            acquisition_id=acquisition,
+            acquisition_id=state.acquisition_id,
         )
         if state.content_hash and (state.text_observed_at is not None or state.available):
             sidecar_text = state.text_observed_at is not None
@@ -1040,7 +1076,7 @@ class PerceptualPump:
                 confidence=0.75 if sidecar_text else min(state.confidence, 0.75),
                 claims=(
                     PerceptualClaim("screen.text_digest", state.content_hash, 0.75),
-                    PerceptualClaim("screen.text_changed", state.screen_changed, 0.90),
+                    PerceptualClaim("screen.text_changed", state.text_changed, 0.90),
                 ),
                 calibration_reliability=0.75,
                 privacy=PrivacyPolicy(
@@ -1049,12 +1085,12 @@ class PerceptualPump:
                     redacted=True,
                 ),
                 provenance=("perceptual_pump.screen_ocr_digest",),
-                acquisition_id=f"perceptual_pump.ocr:{state.text_observed_at}" if sidecar_text else acquisition,
+                acquisition_id=state.text_acquisition_id,
             )
 
     def _ingest_audio_state(self, state: AudioState) -> None:
         missing = state.missing_reason if not state.available else None
-        acquisition = state.acquisition_id or f"perceptual_pump.audio:{state.monotonic_ns}"
+        acquisition = state.capture_id
         self._ingest_event(
             modality=Modality.AUDIO,
             source=state.source,
@@ -1174,21 +1210,18 @@ class PerceptualPump:
         # These run in a thread to avoid blocking the event loop
         if self._collect_ambient and n % screen_every == 0:
             previous_screen = self._screen
-            self._screen = await asyncio.to_thread(
-                _collect_screen_state, self._last_screen_hash
-            )
-            app_changed = bool(
-                self._screen.active_app
-                and self._screen.active_app != previous_screen.active_app
-            )
-            if app_changed:
-                self._screen.screen_changed = True
-                self._screen.change_magnitude = max(0.3, self._screen.change_magnitude)
-            elif not self._screen.content_hash:
-                self._screen.screen_changed = False
-                self._screen.change_magnitude = 0.0
-            self._last_screen_hash = self._screen.content_hash or self._last_screen_hash
-            self._ingest_screen_state(self._screen)
+            screen = await asyncio.to_thread(_collect_screen_state, self._last_screen_hash)
+            if screen.active_app and previous_screen.active_app:
+                screen.app_changed = screen.active_app != previous_screen.active_app
+                screen.foreground_changed = screen.app_changed or bool(
+                    screen.window_title and previous_screen.window_title
+                    and screen.window_title != previous_screen.window_title
+                )
+            screen.screen_changed = bool(screen.text_changed or screen.foreground_changed)
+            screen.change_magnitude = 1.0 if screen.text_changed else 0.3 if screen.foreground_changed else 0.0
+            self._screen = screen
+            self._last_screen_hash = screen.content_hash or self._last_screen_hash
+            self._ingest_screen_state(screen)
 
         if self._collect_ambient and n % self.AUDIO_EVERY_N == 0:
             self._audio = await asyncio.to_thread(_collect_audio_state)
@@ -1333,8 +1366,9 @@ class PerceptualPump:
                     ) else {}
                     if frame.user.available:
                         channels["user_presence"] = frame.user.presence
-                    if frame.screen.available and (fusion is None or fusion.has_usable(Modality.VISION)):
-                        channels["screen_changed"] = float(frame.screen.screen_changed)
+                    screen_novelty = frame.observed_screen_novelty
+                    if screen_novelty is not None and (fusion is not None or frame.screen.available):
+                        channels["screen_changed"] = float(screen_novelty > 0.0)
                     voice_activity = frame.observed_voice_activity
                     if frame.audio.available and voice_activity is not None:
                         channels["voice_activity"] = float(voice_activity)
@@ -1481,8 +1515,8 @@ class PerceptualPump:
             def supported(modality: Modality, key: str, acquisition: str) -> bool:
                 return fusion is None or fusion.supports_acquisition(modality, key, acquisition)
 
-            screen_acquisition = f"perceptual_pump.screen:{frame.screen.monotonic_ns}"
-            audio_acquisition = frame.audio.acquisition_id or f"perceptual_pump.audio:{frame.audio.monotonic_ns}"
+            screen_acquisition = frame.screen.acquisition_id
+            audio_acquisition = frame.audio.capture_id
             vision_available = self._collect_ambient or frame.screen.available
             app_current = vision_available and supported(Modality.VISION, "screen.active_app", screen_acquisition)
             title_current = vision_available and supported(Modality.VISION, "screen.window_title", screen_acquisition)
@@ -1491,10 +1525,8 @@ class PerceptualPump:
             speech_current = audio_available and supported(Modality.SPEECH, "speech.transcript_digest", audio_acquisition)
             system_acquisition = f"perceptual_pump.system:{frame.system.monotonic_ns}"
 
-            text_acquisition = (f"perceptual_pump.ocr:{frame.screen.text_observed_at}"
-                                if frame.screen.text_observed_at is not None else screen_acquisition)
             hash_current = bool(frame.screen.content_hash) and supported(
-                Modality.TEXT, "screen.text_digest", text_acquisition,
+                Modality.TEXT, "screen.text_digest", frame.screen.text_acquisition_id,
             )
             # Scalar consumers also need retractions when corroboration expires.
             for attribute, value, current in (
@@ -1616,9 +1648,12 @@ class PerceptualPump:
             # Generate salient events for significant changes
             vision_event = fusion.observations.get(Modality.VISION) if fusion is not None else None
             vision_event_id = vision_event.event_id if vision_event is not None else "legacy"
+            app_switched = frame.screen.screen_changed if fusion is None else frame._claim(
+                Modality.VISION, "screen.app_changed", screen_acquisition,
+            ) is True
             if (
                 app_current
-                and frame.screen.screen_changed
+                and app_switched
                 and frame.screen.active_app
                 and self._last_world_event_ids.get(Modality.VISION) != vision_event_id
             ):
