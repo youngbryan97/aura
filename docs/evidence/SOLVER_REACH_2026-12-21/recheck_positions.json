@@ -1,0 +1,75 @@
+{
+ "commit": "05d2bc49adaa73af9c1f7e1a3a770e5a3633dc5d",
+ "rows": [
+  {
+   "case": "place 0... of 10^360",
+   "status": "proved",
+   "right": true,
+   "receipt_sealed": true,
+   "population_digits": 361,
+   "work": 33,
+   "seconds": 0.0005,
+   "checked_by": "division by 10^60, six times, and the place turned back into its number"
+  },
+  {
+   "case": "place 333333... of 10^360",
+   "status": "proved",
+   "right": true,
+   "receipt_sealed": true,
+   "population_digits": 361,
+   "work": 33,
+   "seconds": 0.0002,
+   "checked_by": "division by 10^60, six times, and the place turned back into its number"
+  },
+  {
+   "case": "place 999999... of 10^360",
+   "status": "proved",
+   "right": true,
+   "receipt_sealed": true,
+   "population_digits": 361,
+   "work": 33,
+   "seconds": 0.0002,
+   "checked_by": "division by 10^60, six times, and the place turned back into its number"
+  },
+  {
+   "case": "place 999999... of 10^360",
+   "status": "proved",
+   "right": true,
+   "receipt_sealed": true,
+   "population_digits": 361,
+   "work": 33,
+   "seconds": 0.0002,
+   "checked_by": "division by 10^60, six times, and the place turned back into its number"
+  },
+  {
+   "case": "a place of 10^360 with 2*10^240 ruled out",
+   "status": "proved",
+   "right": true,
+   "receipt_sealed": true,
+   "population_digits": 360,
+   "work": 13603,
+   "seconds": 0.0443,
+   "checked_by": "division, moved up by the number ruled out"
+  },
+  {
+   "case": "one odd world among 10^32",
+   "status": "proved",
+   "right": true,
+   "receipt_sealed": true,
+   "population_digits": 33,
+   "work": 74,
+   "seconds": 0.9006,
+   "checked_by": "the counts, and for 10^32 the entropy to nine figures"
+  },
+  {
+   "case": "one odd world among 10^400",
+   "status": "proved",
+   "right": true,
+   "receipt_sealed": true,
+   "population_digits": 401,
+   "work": 74,
+   "seconds": 0.001,
+   "checked_by": "the counts, and for 10^32 the entropy to nine figures"
+  }
+ ]
+}

@@ -1,0 +1,128 @@
+{
+ "date": "2026-12-22 02:40 PST",
+ "rows": [
+  {
+   "case": "a queue and a reviewer against it",
+   "size": "25 starts",
+   "right": true,
+   "seconds": 0.004,
+   "obligations": 50,
+   "states_visited": 0,
+   "status": "proved",
+   "longest_run_played_out": 30
+  },
+  {
+   "case": "a queue and a reviewer against it",
+   "size": "100 starts",
+   "right": true,
+   "seconds": 0.0035,
+   "obligations": 50,
+   "states_visited": 0,
+   "status": "proved",
+   "longest_run_played_out": 110
+  },
+  {
+   "case": "a queue and a reviewer against it",
+   "size": "(10^45)^2 = 10^90 starts",
+   "right": true,
+   "seconds": 0.0048,
+   "obligations": 50,
+   "states_visited": 0,
+   "status": "proved",
+   "replies_tried": 200000
+  },
+  {
+   "case": "a pile, one to 3 at a time",
+   "size": "22 positions",
+   "right": true,
+   "seconds": 0.0004,
+   "positions_examined": 22,
+   "first_player_wins": true,
+   "winning_moves": [
+    [
+     "take",
+     1
+    ]
+   ]
+  },
+  {
+   "case": "a pile, one to 9 at a time",
+   "size": "41 positions",
+   "right": true,
+   "seconds": 0.0009,
+   "positions_examined": 41,
+   "first_player_wins": false,
+   "winning_moves": []
+  },
+  {
+   "case": "a pile, one to 9 at a time",
+   "size": "about 10^100 positions",
+   "right": true,
+   "seconds": 0.0001,
+   "positions_examined": 0,
+   "first_player_wins": true,
+   "winning_moves": [
+    [
+     "take",
+     7
+    ]
+   ]
+  },
+  {
+   "case": "a pile, one to 9 at a time",
+   "size": "about 10^120 positions",
+   "right": true,
+   "seconds": 0.0,
+   "positions_examined": 0,
+   "first_player_wins": false,
+   "winning_moves": []
+  },
+  {
+   "case": "a wide board where few places can be reached",
+   "size": "more than 10^120 places, 8 reached",
+   "right": true,
+   "seconds": 0.0002,
+   "positions_examined": 8
+  },
+  {
+   "case": "three choices in turn",
+   "size": "1020 ways to play",
+   "right": true,
+   "seconds": 0.025,
+   "payoff_evaluations": 1,
+   "work": 82
+  },
+  {
+   "case": "three choices in turn",
+   "size": "about 10^98 ways to play",
+   "right": true,
+   "seconds": 0.0003,
+   "payoff_evaluations": 1,
+   "work": 82
+  },
+  {
+   "case": "1 rounds of offer and reply",
+   "size": "4^1 ways to play",
+   "right": true,
+   "seconds": 0.0004,
+   "payoff_evaluations": 4,
+   "value": 2
+  },
+  {
+   "case": "4 rounds of offer and reply",
+   "size": "4^4 ways to play",
+   "right": true,
+   "seconds": 0.0011,
+   "payoff_evaluations": 16,
+   "value": 8
+  },
+  {
+   "case": "75 rounds of offer and reply",
+   "size": "4^75 ways to play",
+   "right": true,
+   "seconds": 0.0267,
+   "payoff_evaluations": 300,
+   "value": 150
+  }
+ ]
+}

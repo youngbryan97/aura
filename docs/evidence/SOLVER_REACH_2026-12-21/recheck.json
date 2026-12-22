@@ -1,0 +1,89 @@
+{
+ "commit": "05d2bc49adaa73af9c1f7e1a3a770e5a3633dc5d",
+ "rows": [
+  {
+   "case": "16 interchangeable axes of 10^32",
+   "status": "proved",
+   "population_digits": 513,
+   "population_right": true,
+   "count_right": true,
+   "receipt_sealed": true,
+   "her_method": "product_multisets",
+   "group_order": 20922789888000,
+   "counting_terms": 1,
+   "work": 1372,
+   "checked_by": "Burnside over the 231 cycle types of 16",
+   "seconds": 0.0046
+  },
+  {
+   "case": "three rings of 3, 5 and 7 turning together, 10^32 each",
+   "status": "proved",
+   "population_digits": 481,
+   "population_right": true,
+   "count_right": true,
+   "receipt_sealed": true,
+   "her_method": "weighted_cyclic_divisors",
+   "group_order": 105,
+   "counting_terms": 8,
+   "work": 1464,
+   "checked_by": "Burnside over all 105 rotations one at a time",
+   "seconds": 0.0018
+  },
+  {
+   "case": "a cube of side 2*10^32+1 under its 24 rotations",
+   "status": "proved",
+   "population_digits": 97,
+   "population_right": true,
+   "count_right": true,
+   "receipt_sealed": true,
+   "her_method": null,
+   "group_order": 24,
+   "counting_terms": null,
+   "work": 807,
+   "checked_by": "Burnside over 24 signed matrices",
+   "seconds": 0.0014
+  },
+  {
+   "case": "5 interchangeable axes of 4",
+   "status": "proved",
+   "population_digits": 4,
+   "population_right": true,
+   "count_right": true,
+   "receipt_sealed": true,
+   "her_method": "product_multisets",
+   "group_order": 120,
+   "counting_terms": 1,
+   "work": 151,
+   "checked_by": "every position listed",
+   "seconds": 0.0005
+  },
+  {
+   "case": "rings of 2 and 3 over 4",
+   "status": "proved",
+   "population_digits": 4,
+   "population_right": true,
+   "count_right": true,
+   "receipt_sealed": true,
+   "her_method": null,
+   "group_order": 6,
+   "counting_terms": null,
+   "work": 306,
+   "checked_by": "every position listed",
+   "seconds": 0.0004
+  },
+  {
+   "case": "a cube of side 7 under its 24 rotations",
+   "status": "proved",
+   "population_digits": 3,
+   "population_right": true,
+   "count_right": true,
+   "receipt_sealed": true,
+   "her_method": null,
+   "group_order": 24,
+   "counting_terms": null,
+   "work": 807,
+   "checked_by": "every position listed",
+   "seconds": 0.0014
+  }
+ ]
+}
