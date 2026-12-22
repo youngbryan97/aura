@@ -11,13 +11,12 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
-from core.learning.induced_neural_procedure import (
-    LoweredInducedProcedure,
-    lower_induced_program,
-)
 from core.learning.procedure_induction import PRIMITIVES_BY_NAME, Instruction, Program
+
+if TYPE_CHECKING:
+    from core.learning.induced_neural_procedure import LoweredInducedProcedure
 
 SEMANTIC_PROGRAM_IR_SCHEMA: Final = "aura.semantic_program_ir.v1"
 SEMANTIC_PROGRAM_IR_RECEIPT_SCHEMA: Final = "aura.semantic_program_ir_receipt.v1"
@@ -254,6 +253,8 @@ class SemanticProgramIR:
 
         if len(inputs) != self.n_inputs:
             raise ValueError("semantic program public inputs do not match its pointers")
+        from core.learning.induced_neural_procedure import lower_induced_program
+
         return lower_induced_program(self.to_program(), inputs)
 
 

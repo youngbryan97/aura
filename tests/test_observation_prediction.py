@@ -10,13 +10,14 @@ import pytest
 from core.cognition.native_problem import native_directive_input, work_out_native_directive
 from core.cognition.observation_prediction import predict_from_observations
 from core.cognition.worked_apart import passes_required_replay
-from tests.test_prose_observations import DEMONSTRATION
+from tests.test_prose_observations import BOOLEAN_QUERY, DEMONSTRATION
 
 QUERY = DEMONSTRATION + " What is the display total when the panel offset is 14 and the assembly count is 19?"
 
 
 @pytest.mark.asyncio
-async def test_owner_chat_answers_the_inline_problem_from_a_checked_prediction(monkeypatch):
+@pytest.mark.parametrize(("message", "answer"), ((QUERY, "33"), (BOOLEAN_QUERY, "true")))
+async def test_owner_chat_answers_the_inline_problem_from_a_checked_prediction(monkeypatch, message, answer):
     from core.ethics.conscience import Verdict
     from core.security.defensive_runtime import IngressDecision
     from interface.routes import chat
@@ -28,11 +29,11 @@ async def test_owner_chat_answers_the_inline_problem_from_a_checked_prediction(m
                         lambda: SimpleNamespace(evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE)))
     request = SimpleNamespace(headers={"X-Idempotency-Key": f"observation-{uuid4().hex}"},
                               client=SimpleNamespace(host="test"))
-    response = await chat.api_chat(chat.ChatRequest(message=QUERY), request, None, None)
+    response = await chat.api_chat(chat.ChatRequest(message=message), request, None, None)
     reply = json.loads(response.body)
     assert reply["status"] == "native_problem_checked", reply
     assert reply["live_turn_contract"]["model_generation_used"] is False
-    assert "33" in reply["response"] and "the 4 observations" in reply["response"]
+    assert f"yielded {answer}." in reply["response"]
 
 
 @pytest.mark.asyncio

@@ -18,6 +18,38 @@ DEMONSTRATION = (
 )
 APPLICATION = "The panel offset is 14 and the assembly count is 19."
 
+BOOLEAN_OBSERVATIONS = (
+    "When the blue button is false and the green button is false and the mode switch is false, the signal is false. "
+    "The signal is true when the blue button is true and the green button is false and the mode switch is false. "
+    "When the green button is true and the mode switch is false and the blue button is false, the signal is true. "
+    "The signal is false when the mode switch is true and the blue button is false and the green button is false. "
+    "When the blue button is true and the green button is true and the mode switch is false, the signal is false. "
+    "The signal is true when the mode switch is true and the green button is false and the blue button is true."
+)
+BOOLEAN_QUERY = (
+    BOOLEAN_OBSERVATIONS
+    + " What is the signal when the green button is true and the mode switch is true and the blue button is false?"
+)
+
+
+def test_inline_prediction_selects_the_algebra_from_the_observed_value_types():
+    from core.cognition.observation_prediction import predict_from_observations
+
+    integer = DEMONSTRATION + " What is the display total when the panel offset is 14 and the assembly count is 19?"
+    _, _, _, calculated = predict_from_observations({"text": integer})
+    assert calculated["status"] == "proved" and calculated["result"] == 33
+    assert calculated["complete_search"] is True
+
+    _, _, _, logical = predict_from_observations({"text": BOOLEAN_QUERY})
+    assert logical["status"] == "proved" and logical["result"] is True
+    assert logical["law_evidence"]["terms"] == [["blue button"], ["green button"]]
+    assert logical["law_evidence"]["checked_correct"] == 2
+
+    broken = BOOLEAN_QUERY.replace("the signal is false. The signal is true when the mode switch is true",
+                                   "the signal is true. The signal is true when the mode switch is true")
+    _, _, _, rejected = predict_from_observations({"text": broken})
+    assert rejected["status"] == "unresolved" and rejected["law_evidence"]["status"] == "refuted"
+
 
 def test_prose_is_read_fitted_and_checked_in_both_orientations():
     status, _, receipt = work_observed_procedure(DEMONSTRATION, "fixture", apply=False)

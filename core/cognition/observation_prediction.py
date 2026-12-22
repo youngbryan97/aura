@@ -32,8 +32,9 @@ class ObservationPrediction(BaseModel):
 @dataclass(frozen=True, slots=True)
 class _Question:
     target: str
+    fields: tuple[str, ...]
     observations: tuple[TaskInstance, ...]
-    inputs: tuple[int, ...]
+    inputs: tuple[int | bool, ...]
 
 
 def _read_question(text: str) -> _Question:
@@ -53,13 +54,14 @@ def _read_question(text: str) -> _Question:
     values = read_named_values(condition)
     if label != target or values.keys() != set(fields):
         raise ValueError("The question and observations must name the same inputs and outcome.")
-    if (any(type(value) is not int for value in values.values())
-            or any(type(row["output"]) is not int or any(type(value) is not int for value in row["inputs"]) for row in rows)):
-        raise ValueError("This procedure search takes whole-number observations and inputs.")
+    kind = type(rows[0]["output"])
+    if (any(type(value) is not kind for value in values.values())
+            or any(type(row["output"]) is not kind or any(type(value) is not kind for value in row["inputs"]) for row in rows)):
+        raise ValueError("The observations and question must use one exact value type throughout.")
     observed = tuple(TaskInstance(tuple(row["inputs"]), row["output"]) for row in rows)
     if len({row.inputs for row in observed}) != len(observed):
         raise ValueError("Supply distinct observed cases so each observation is counted once.")
-    return _Question(label, observed, tuple(values[field] for field in fields))
+    return _Question(label, fields, observed, tuple(values[field] for field in fields))
 
 
 def read_observation_prediction(said: str) -> dict[str, str] | None:
@@ -71,6 +73,24 @@ def read_observation_prediction(said: str) -> dict[str, str] | None:
     except ValueError:
         return None
     return {"text": said}
+
+
+def _predict_boolean(question: _Question, asked: str, source: str) -> tuple[str, str, str, dict[str, Any]]:
+    from core.cognition.boolean_law import derive_boolean_law
+
+    rows = [{"inputs": list(one.inputs), "output": one.output} for one in question.observations]
+    check_count = max(2, len(rows) // 3)
+    _, _, method, law = derive_boolean_law({
+        "variables": list(question.fields), "support": rows[:-check_count], "checks": rows[-check_count:],
+        "queries": [list(question.inputs)],
+    })
+    evidence = {"status": "unresolved", "source_sha256": source, "law_evidence": law}
+    if law["status"] != "proved":
+        return asked, "an unresolved result", method, evidence
+    prediction, = law["predictions"]
+    value = prediction["output"]
+    evidence.update(status="proved", result=value)
+    return asked, str(value).lower(), method, evidence
 
 
 def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
@@ -87,6 +107,8 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
         question = _read_question(text)
         asked = f"the predicted {question.target}"
         source = canonical_request_hash({"statement": text})
+        if type(question.inputs[0]) is bool:
+            return _predict_boolean(question, asked, source)
         rows = tuple(dict.fromkeys([*(one.inputs for one in question.observations), question.inputs]))
         positions = {values: index for index, values in enumerate(rows)}
         pool = compile_observation_pool(rows, depth=_COMPOSITION_ROUNDS)
