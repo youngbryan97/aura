@@ -72,9 +72,9 @@ def test_board_policy_reopens_from_durable_cache_and_replaces_a_forged_witness(m
     calls = []
     solve = finite_game_history.abstract_finite_outcomes
 
-    def solved(world):
+    def solved(world, **more):
         calls.append(world.start)
-        return solve(world)
+        return solve(world, **more)
 
     monkeypatch.setattr(finite_game_history, "abstract_finite_outcomes", solved)
     replay = prove_finite_board(family, start, record=world)
