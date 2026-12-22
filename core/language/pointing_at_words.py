@@ -46,9 +46,15 @@ class Pointed:
     nowhere: float
 
     def of(self, start: int, end: int) -> float:
-        """How much better these words answer than silence does, by the best start and end inside them."""
-        inside = [at for at, (first, last) in enumerate(self.places) if first < end and last > start]
-        return max(self.starts[at] for at in inside) + max(self.ends[at] for at in inside) - self.nowhere if inside else float("-inf")
+        """Score only answers whose first piece comes no later than their last."""
+        if end <= start:
+            return float("-inf")
+        begun = worth = float("-inf")
+        for (first, last), begins, ends in zip(self.places, self.starts, self.ends, strict=True):
+            if first < end and last > start:
+                begun = max(begun, begins)
+                worth = max(worth, begun + ends)
+        return worth - self.nowhere
 
     def best(self, taken: Collection[tuple[int, int]] = ()) -> tuple[float, int, int]:
         """The best answer that shares no word with ``taken``: how much better than silence, and where it is."""

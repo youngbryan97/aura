@@ -25,17 +25,19 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any, get_args, get_origin
 
 import numpy as np
 
-from core.cognition.values_in_words import an_amount, apart, exact_in, named_values, of_the_options
+from core.cognition.values_in_words import _in_its_unit, an_amount, apart, exact_in, named_values, of_the_options
 from core.cognition.what_each_input_is import (
     _COMPONENT_LITERAL,
     _COMPONENT_PRODUCT,
     Held,
     _argument_metadata,
     _could_be,
+    _measure_in_unit,
     _role_label,
     _semantic_type,
     held_in,
@@ -113,7 +115,7 @@ class _Way:
     wanted: Wanted
     asked_for: Mapping[str, str]
 
-    def as_the_input(self, name: str, one: Held) -> Any | None:
+    def as_the_input(self, name: str, one: Held, *, separate_unit: QuantityInput | None = None) -> Any | None:
         """``one`` as the input ``name`` takes it; None where it cannot be that."""
         info = self.form.model_fields[name]
         kind = self.wanted.sorts.get(name) or _semantic_type(info)
@@ -127,6 +129,12 @@ class _Way:
         question_unit = None
         if one.measure is not None and {int, float} & _kinds(info):
             question_unit = _question_unit(self.asked_for.get(name, ""))
+        if separate_unit is not None:
+            # A tool that fixes the numeric unit cannot also take the
+            # original magnitude as a bare number in a different unit.
+            if question_unit or any(isinstance(item, QuantityInput) for item in _argument_metadata(info)):
+                return None
+            question_unit = separate_unit
         fits, value = _could_be(one, info, kind, question_unit=question_unit)
         return value if fits else None
 
@@ -211,7 +219,79 @@ def _question_unit(question: str) -> QuantityInput | None:
     return found[0] if len(found) == 1 else None
 
 
-def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed]) -> dict[str, Held] | None:
+def _unit_role(question: str) -> str:
+    """Distinguish an existing unit from a requested one by the question's predicate."""
+    doc = parse(question)
+    if not doc or len(doc) < 3 or doc[1].lemma_ != "unit" or doc[0].tag_ not in {"WDT", "WP"}:
+        return ""
+    roots = [word for word in doc if word.dep_ == "ROOT"]
+    if len(roots) != 1 or any(word.dep_ in {"neg", "conj"} for word in doc):
+        return ""
+    root = roots[0]
+    relations = [word.lemma_ for word in root.children if word.dep_ == "prep"]
+    if len(relations) != 1 or relations[0] not in {"in", "into", "to"}:
+        return ""
+    if root.lemma_ == "want" or any(child.tag_ == "MD" and child.lemma_ == "should" for child in root.children):
+        return "requested"
+    if root.lemma_ == "be" and root.tag_ in {"VBP", "VBZ"} and relations == ["in"]:
+        return "existing"
+    return ""
+
+
+def _separate_units(way: _Way, said: str, exact: Sequence[Held], answers: Mapping[str, Pointed],
+                    given: dict[str, Any]) -> list[tuple[int, int]] | None:
+    """Bind the original number and both written units together. Never discard a unit to fit a numeric field."""
+    measured = [one for one in exact if one.measure is not None]
+    if not measured or len(way.wanted.needs) != 3 or given or set(way.wanted.needs) - answers.keys():
+        return []
+    numeric = [name for name in way.wanted.needs if _kinds(way.form.model_fields[name]) & {int, float}]
+    if len(numeric) != 1:
+        return []
+    amount = numeric[0]
+    roles = {_unit_role(way.asked_for[name]): name for name in way.wanted.needs
+             if name != amount and str in _kinds(way.form.model_fields[name])}
+    if roles.keys() != {"existing", "requested"}:
+        return []
+    if len(measured) != 1:
+        return None
+    one = measured[0]
+    document = parse(said)
+    if not document or answers[amount].of(*one.at) <= 0:
+        return None
+    # Only a direct relation in one clause, with no alternate target or compound units.
+    sources = [word for word in document if word.idx + len(word) == one.at[1]
+               and word.idx > one.at[0] and _measure_in_unit(one.measure.value, word) == one.measure]
+    targets = [(word, unit) for word in document if word.dep_ == "pobj" and word.head.lemma_ in {"in", "to", "into"}
+               and word.head.i + 1 == word.i
+               and (unit := _in_its_unit("1", word.text) or _measure_in_unit(Fraction(1), word)) is not None]
+    if len(sources) == 1 and not any(token.sent == sources[0].sent for token, _unit in targets):
+        # A unit mentioned in a different sentence is context, not a
+        # conversion relation. Leave the usual missing-input questions
+        # available without stripping the unit off the source number.
+        return []
+    if len(sources) != 1 or len(targets) != 1:
+        return None
+    source, (target, unit) = sources[0], targets[0]
+    target_span = (target.idx, target.idx + len(target))
+    if (target.head.i != source.i + 1 or target.head.head not in (source, source.head)
+            or any(not child.is_punct for child in target.children)
+            or answers[roles["requested"]].of(*target_span) <= 0):
+        return None
+    try:
+        QuantityInput(unit.unit).value_of(one.measure)
+    except ValueError:
+        return None
+    values = {amount: way.as_the_input(amount, one, separate_unit=QuantityInput(one.measure.unit))}
+    for name, token in ((roles["existing"], source), (roles["requested"], target)):
+        words = Held(token.text, "words", "words", "what was said", (token.idx, token.idx + len(token)))
+        values[name] = way.as_the_input(name, words)
+    if None in values.values():
+        return None
+    given.update(values)
+    return [one.at, target_span]
+
+
+def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed], *, occupied: Iterable[str] = ()) -> dict[str, Held] | None:
     """Each exact thing in one input, by how well it answers that input's question; None where one that needs a place has none.
     One that is only a part of the words that answer an input is left to them: "run wc -l /tmp/a.txt inside /tmp".
 
@@ -219,7 +299,7 @@ def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed]) ->
     from scipy.optimize import linear_sum_assignment
 
     ones = [one for one in exact if answers or one.sort in _NEEDS_A_PLACE]
-    names = [name for name in way.wanted.takes if name in way.asked_for]
+    names = [name for name in way.wanted.takes if name in way.asked_for and name not in occupied]
     if not ones:
         return {}
     wordy = [name for name in names if way.takes_words(name)]
@@ -512,7 +592,12 @@ def _given_to(way: _Way, said: str, held: Sequence[Held], exact: Sequence[Held],
     given, sized = way.sizes(said)
     if sized is not None:
         exact = [one for one in exact if apart(one.at, sized)]
-    placed = _placed(way, exact, answers)
+    separate = _separate_units(way, said, exact, answers, given)
+    if separate is None:
+        return None
+    if separate:
+        exact = [one for one in exact if all(apart(one.at, span) for span in separate)]
+    placed = _placed(way, exact, answers, occupied=given if separate else ())
     if placed is None or placed.keys() & given.keys():
         return None
     given |= {name: way.as_the_input(name, one) for name, one in placed.items()}
@@ -520,7 +605,7 @@ def _given_to(way: _Way, said: str, held: Sequence[Held], exact: Sequence[Held],
     for (name, value, _), one in zip(choices, pointed[len(names):], strict=True):
         if (worth := one.best()[0]) > max(0.0, chosen.get(name, 0.0)):
             given[name], chosen[name] = value, worth
-    taken = [one.at for one in placed.values()] + ([sized] if sized else [])
+    taken = separate + [one.at for one in placed.values()] + ([sized] if sized else [])
     unclear = _pointed_at(way, said, held, answers, given, taken)
     if any(all(apart(one.at, at) for at in taken) for one in exact):
         # Something exact was said that is no input and no part of one, so something that was said has not been read.

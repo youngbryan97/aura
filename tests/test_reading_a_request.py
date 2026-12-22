@@ -181,6 +181,76 @@ def test_a_counted_noun_that_two_inputs_share_leaves_it_to_what_was_pointed_at()
     assert read is not None and read.given == {"wide": 512, "long": 768}
 
 
+class Instrument(BaseModel):
+    wanted: ClassVar[dict[str, Wanted]] = {
+        "": Wanted("Someone wants to express an instrument reading in a different unit.", ("display", "reading", "dial"), ("places",)),
+    }
+    asked_for: ClassVar[dict[str, str]] = {
+        "display": "Which unit should the measurement be converted into?",
+        "dial": "Which unit is the measurement currently in?",
+        "reading": "What number is shown?",
+        "places": "How many decimal places should the display show?",
+    }
+    display: str
+    dial: str
+    reading: Annotated[float, Field(gt=0, le=100)]
+    places: int | None = None
+
+
+def _instrument(said, measured, target, form=Instrument, waiting=""):
+    points = pointing({
+        form.wanted[""].sentence: (said, 10.0),
+        form.asked_for["reading"]: (measured, 8.0),
+        # Both fields point at the destination. The written quantity
+        # identifies the original unit separately.
+        form.asked_for["dial"]: (target, 8.0),
+        form.asked_for["display"]: (target, 8.0),
+        form.asked_for["places"]: ("2 decimal places", 6.0),
+        WAITS: (waiting, 8.0),
+    })
+    return reading_of(said, {"instrument": form}, points=points)
+
+
+@pytest.mark.parametrize(("said", "measured", "target", "expected"), (
+    ("Transfer 3 volts to millivolts.", "3 volts", "millivolts", {"reading": 3, "dial": "volts", "display": "millivolts"}),
+    ("Express 12 hours in minutes.", "12 hours", "minutes", {"reading": 12, "dial": "hours", "display": "minutes"}),
+    ("Convert 4.2 bar to psi.", "4.2 bar", "psi", {"reading": 4.2, "dial": "bar", "display": "psi"}),
+    ("Convert 16 meters to feet with 2 decimal places.", "16 meters", "feet",
+     {"reading": 16, "dial": "meters", "display": "feet", "places": 2}),
+))
+def test_a_measurement_can_fill_three_inputs_together(said, measured, target, expected):
+    read = _instrument(said, measured, target)
+    assert read and not read.open and read.arguments == expected
+
+
+@pytest.mark.parametrize(("said", "measured", "target"), (
+    ("Convert 16 meters to seconds.", "16 meters", "seconds"),
+    ("Convert 16 meters to feet or inches.", "16 meters", "feet"),
+    ("Convert 16 meters to feet per second.", "16 meters", "feet"),
+    ("Convert 16 meters per second to feet.", "16 meters", "feet"),
+    ("Convert 16 meters and 3 inches to feet.", "16 meters", "feet"),
+    ("Convert 116 meters to feet.", "116 meters", "feet"),
+    ("Convert 16 meters to feet.", "16 meters", "meters"),
+    ("Do not convert 16 meters to feet.", "16 meters", "feet"),
+))
+def test_invalid_or_ambiguous_pairs_do_not_fill_a_measurement(said, measured, target):
+    read = _instrument(said, measured, target)
+    assert read is None or read.open
+
+
+def test_a_unit_in_another_sentence_does_not_fill_a_missing_conversion():
+    read = _instrument("The diagram is in feet. Convert 16 meters to match it.", "16 meters", "feet")
+    assert read is not None and read.open and "reading" not in read.arguments
+
+
+def test_split_measurement_obeys_schema_and_timing():
+    class FixedScale(Instrument):
+        reading: Annotated[float, QuantityInput("second")]
+
+    assert _instrument("Convert 16 meters to feet.", "16 meters", "feet", FixedScale) is None
+    assert _instrument("If ready, convert 16 meters to feet.", "16 meters", "feet", waiting="If ready") is None
+
+
 def test_nothing_is_read_where_nothing_is_asked_for():
     said = "the blue bowls were fired last week"
     assert reading_of(said, TOOLS, points=pointing({Kiln.asked_for["pots"]: ("the blue bowls", 5.0)})) is None

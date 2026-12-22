@@ -569,9 +569,19 @@ examples and does not measure live execution or blind generalization.
 | Disabled | 23 | 5 | 20 |
 | Final unit phrase | 25 | 5 | 18 |
 | Final phrase or counted unit | 27 | 5 | 16 |
+| Also separate magnitude and unit fields | 29 | 5 | 14 |
 
 Both newly resolved duration requests used spellings allowed by their
 authors. The five incorrect readings persisted.
+
+For a tool whose questions distinguish an existing unit and a requested
+one, the reader can now preserve the original magnitude and both unit
+spellings. It requires a single direct conversion, checks dimensions
+and applies the tool's field limits. A separate optional precision can
+still take its own number. [Binding tests](../tests/test_reading_a_request.py)
+include two fields pointing to the same words, competing targets and
+incompatible units. The [span test](../tests/test_pointing_at_words.py)
+checks against exhaustive start and end pairs in a three-piece span.
 
 The paired-delimiter specialist checks arbitrary declared token pairs in one
 pass. It derives the unique shortest closing suffix for a valid prefix or
