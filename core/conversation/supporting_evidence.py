@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 from fractions import Fraction
 from hashlib import sha256
 from typing import Literal
@@ -331,7 +332,7 @@ def has_renewed_public_search(request: str) -> bool:
 
 
 def public_search_readings(request: str) -> str:
-    """Recover links to observed bodies when a search answer could not be composed."""
+    """Report source titles and publisher dates from the same turn's observed bodies."""
     digest = sha256(request.encode()).hexdigest()
     owned_pages = {
         (address, material)
@@ -341,7 +342,7 @@ def public_search_readings(request: str) -> str:
     }
     if not owned_pages:
         return ""
-    links = []
+    links: dict[str, str] = {}
     for page in turn_world_sources():
         url = page["location"]
         identity = sha256(url.encode()).hexdigest(), page.get("material_digest")
@@ -353,12 +354,21 @@ def public_search_readings(request: str) -> str:
             continue
         if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
             continue
-        label = " ".join(page["title"].translate(str.maketrans("", "", "[]`")).split())[:120] or parsed.hostname
+        title = " ".join(page["title"].split())[:160] or parsed.hostname
+        label = "".join("\\" + char if char in r"\[]<>`*_&!|" else char for char in title)
         address = quote(url, safe=":/?#@!$&'*,;=+%~")
-        links.append(f"- [{label}]({address})")
+        date = ""
+        if published := page.get("publisher_date"):
+            try:
+                when = datetime.fromisoformat(published)
+                if when.tzinfo is not None:
+                    date = f" · {when.date().isoformat()}"
+            except ValueError:
+                pass
+        links.setdefault(address, f"- [{label}]({address}){date}")
     if not links:
         return ""
-    return "Sources read for this request. A checked synthesis is still open.\n\n" + "\n".join(dict.fromkeys(links))
+    return "Sources read for this request. A checked synthesis is still open.\n\n" + "\n".join(links.values())
 
 
 def public_search_gap(request: str) -> str:

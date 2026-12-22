@@ -94,6 +94,7 @@ class WorldSource:
     material_digest: str = ""
     canonical_url: str = ""
     requested_url: str = ""
+    publisher_date: str = ""
 
 
 def world_source_from_retrieval(result: dict[str, Any], terms: Sequence[str] = (), *, origin: str = "web") -> WorldSource | None:
@@ -118,6 +119,7 @@ def world_source_from_retrieval(result: dict[str, Any], terms: Sequence[str] = (
         origin, title, resolved, passage_of(text, terms), full_text=text, evidence_kind=kind,
         material_digest=digest, canonical_url=str(result.get("canonical_url") or ""),
         requested_url=requested if requested != resolved else "",
+        publisher_date=str(result.get("publisher_date") or "") if kind == "article_body" else "",
     )
 
 

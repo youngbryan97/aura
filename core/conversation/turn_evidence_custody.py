@@ -443,7 +443,10 @@ class TurnEvidenceCustody:
             "text": str(get("full_text", "") or get("text", "") or "")[:60_000],
             "passage": str(get("text", "") or "")[:1_400],
         }
-        for name, limit in (("evidence_kind", 64), ("material_digest", 64), ("canonical_url", 800), ("requested_url", 800)):
+        for name, limit in (
+            ("evidence_kind", 64), ("material_digest", 64), ("canonical_url", 800),
+            ("requested_url", 800), ("publisher_date", 64),
+        ):
             value = get(name, "")
             if isinstance(value, str) and value and len(value) <= limit:
                 kept[name] = value

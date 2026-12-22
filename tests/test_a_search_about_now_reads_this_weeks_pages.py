@@ -348,6 +348,7 @@ async def test_renewed_owner_search_delivers_only_the_current_read_without_gener
         "title": "The public bulletin",
         "text": "The source was read by the retrieval instrument.",
         "evidence_kind": "article_body", "fetched": True, "fetched_at": time.time(),
+        "publisher_date": "2026-12-21T14:00:00+00:00",
     }
     page["document_sha256"] = page["material_digest"] = sha256(page["text"].encode()).hexdigest()
 
@@ -386,7 +387,7 @@ async def test_renewed_owner_search_delivers_only_the_current_read_without_gener
     assert payload["status"] == "supporting_evidence_delivered"
     assert payload["live_turn_contract"]["model_generation_used"] is False
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
-    assert "[The public bulletin](https://example.org/news/bulletin)" in payload["response"]
+    assert "[The public bulletin](https://example.org/news/bulletin) · 2026-12-21" in payload["response"]
     assert "example.net" not in payload["response"]
 
 
