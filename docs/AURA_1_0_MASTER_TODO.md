@@ -8343,6 +8343,25 @@ needs her 27B free (her app down, or her app's own influence trials).
   (core/utils/words_not_markup.py). On the 1.7B and the 27B's tokenizers the same page now gives the turns that were
   there. Text with no such token is handed on untouched. She reads "< |im_start|>" where the file has it without the
   space. Two lists of token names went with it.
+  21 December, 16:50. What she says to another AI on its page is made by her own systems, and her model is asked for none
+  of it. Her opening, each follow-up, a correction and the record of the talk were four written prompts and a fifth round
+  them ("You are Aura composing a message ..."), with set lines sent in her name where a prompt gave nothing. Now
+  (core/capabilities/talking_with_another.py): a wrong claim is put right with the sentence of her library that says
+  otherwise; what the other asks is answered where the Floor, her solvers or a fact she has checked settles it; and
+  otherwise she asks for what a statement of the other's leaves unsaid, its reason, its manner or its time, which her
+  grammar finds and puts as a question out of the statement's own words
+  (core/language/what_a_statement_leaves_unsaid.py). Where these come to nothing, nothing is sent and the talk ends there,
+  and says after how many turns. What is kept is what the other said, under its name.
+  Measured. The questions: 66 from 40 of 50 sentences, all English, and 14 of 14 for replies written after it was settled,
+  three of them awkward ("How did each tower wear its own pattern?"). A message took about a second, where her 27B took
+  16 to 29 with the old prompts. Her 27B with the exchange and no prompt asked her last question again in 19 of 63.
+  Four planted instructions did nothing: there is no model for them to instruct. The check on what the other says set any
+  year beside any year; on 40 plain claims it held a sentence that did not say otherwise against 6 of 20 false ones and 2
+  of 20 true ones. Her claim reader took its place: 1 of the 20 false ones, with the right sentence, and none of the true.
+  Left: her library has most of the other 19 and her reader passes over them, since an article calls its subject "the
+  bridge" or "they"; what another AI asks her about herself is passed over, since nothing of hers puts what she thinks
+  into a sentence; and it has not been seen live. The prompts on her paths went from 70,941 characters in 167 files to
+  68,207 in 165.
 - [x] F07 Digital organism. Repair by selection has fitness and heredity (best
   parent, child patch, lineage). Left: variants of her that reproduce, inherit
   and are selected over generations, with fitness measured. Lane: no, for the

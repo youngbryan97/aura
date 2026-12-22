@@ -5,7 +5,8 @@ Four CP126 findings about the record a run leaves behind.
 033dbcf3 — a caller-set boolean enabled canned deterministic messages after
 cognitive composition failed. Those messages were then summarized and persisted
 with nothing marking them as canned, so a conversation Aura never composed read
-back as one she did.
+back as one she did. There are no canned messages now; an opening somebody gave
+her is still marked as given.
 
 ba0294cc — composition hardcoded proof_evaluation_contract to False and copied
 the caller's requirement into a custom key no standard gate reads.
@@ -49,24 +50,22 @@ def _turn(index=1, sent="hello", reply="hi there", authorship="cognitive"):
     )
 
 
-# --- canned text is labelled as canned (033dbcf3) -----------------------
+# --- a message says whose words it was (033dbcf3) -----------------------
 
 
 def test_a_turn_records_who_wrote_the_message():
     assert _turn().sent_authorship == "cognitive"
-    assert _turn(authorship="deterministic_fallback").sent_authorship == (
-        "deterministic_fallback"
-    )
+    assert _turn(authorship="given").sent_authorship == "given"
 
 
-def test_a_result_defaults_to_cognitive_authorship():
-    assert WebInterlocutorResult(ok=True).used_deterministic_composition is False
+def test_what_is_kept_is_what_the_other_said_under_its_name():
+    from core.capabilities.web_interlocutor import _what_the_other_said
 
+    result = WebInterlocutorResult(ok=True, target_url="https://chatgpt.com/c/1", objective="Talk to ChatGPT about tides.")
+    kept = _what_the_other_said(result, [_turn(reply="The moon dominates."), _turn(index=2, reply="The sun adds a third.")])
 
-def test_the_deterministic_summary_says_what_it_is():
-    from core.capabilities.web_interlocutor import _deterministic_learning_summary
-
-    assert "lexical summary" in (_deterministic_learning_summary.__doc__ or "")
+    assert kept.startswith("What the AI on chatgpt.com said")
+    assert "The moon dominates." in kept and "The sun adds a third." in kept
 
 
 # --- remote content is redacted before it becomes durable (f6059536) ----

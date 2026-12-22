@@ -379,7 +379,7 @@ async def test_live_chat_web_interlocutor_request_runs_governed_skill(monkeypatc
         "Open ChatGPT in my browser and have a real conversation about sentience and agency. "
         "Take 20 turns and report back what you learned."
     )
-    assert hasattr(call["extra_context"].get("brain"), "generate")
+    assert "brain" not in call["extra_context"]
     for key in (
         "web_interlocutor_execution_contract",
         "foreground_request",
@@ -459,17 +459,6 @@ async def test_live_chat_web_interlocutor_rejects_unverified_echo_turns(monkeypa
     assert result["ok"] is False
     assert result["status"] == "web_interlocutor_failed"
     assert "verified non-echo" in result["response"]
-
-
-def test_web_interlocutor_composer_extracts_router_tuple_text():
-    from interface.routes import chat as chat_routes
-
-    assert (
-        chat_routes._WebInterlocutorCognitiveComposer._coerce_text(
-            (True, "substantive outbound message", {"endpoint": "Cortex"})
-        )
-        == "substantive outbound message"
-    )
 
 
 @pytest.mark.asyncio

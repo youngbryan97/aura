@@ -8,7 +8,6 @@ read inside the turn's budget.
 
 from __future__ import annotations
 
-import asyncio
 import re
 from typing import Any
 
@@ -19,7 +18,6 @@ from core.runtime.chat_delivery_progress import (
     report_chat_delivery_progress,
 )
 from core.runtime.errors import record_degradation
-from core.runtime.service_access import resolve_inference_gate
 from core.runtime.tool_result_contracts import tool_execution_outcome
 from core.runtime.what_this_turn_asks import licensed
 from core.utils.word_markers import names_any
@@ -880,18 +878,6 @@ def _looks_like_web_interlocutor_execution_request(user_message: str) -> bool:
         lowered,
         count=1,
     )
-    internal_composition_markers = (
-        "compose only the exact message",
-        "write only aura's next message",
-        "write only the message to send",
-        "message to send:",
-        "opening message:",
-        "next message:",
-        "this is not a reply to bryan",
-        "purpose: interlocutor_message",
-    )
-    if any(marker in lowered for marker in internal_composition_markers):
-        return False
     target_markers = (
         "chatgpt",
         "gemini",
@@ -1001,150 +987,6 @@ def _extract_web_interlocutor_wait_timeout(user_message: str) -> float:
     return 60.0
 
 
-class _WebInterlocutorCognitiveComposer:
-    """Compose outbound web-dialogue messages through Aura's desktop mind path."""
-
-    def __init__(self, *, objective: str, target_name: str) -> None:
-        self.objective = str(objective or "").strip()
-        self.target_name = str(target_name or "the other AI").strip() or "the other AI"
-
-    @staticmethod
-    def _coerce_text(result: Any) -> str:
-        if isinstance(result, str):
-            return result
-        if isinstance(result, (tuple, list)):
-            for item in result:
-                text = _WebInterlocutorCognitiveComposer._coerce_text(item)
-                if text:
-                    return text
-            return ""
-        if isinstance(result, dict):
-            for key in ("content", "response", "text", "message", "reply"):
-                value = result.get(key)
-                if value:
-                    return str(value)
-            return ""
-        for attr in ("content", "response", "text", "message", "reply"):
-            value = getattr(result, attr, "")
-            if value:
-                return str(value)
-        return ""
-
-    async def generate(self, prompt: str, **_kwargs: Any) -> str:
-        composition_prompt = (
-            "You are Aura composing a message that will be visibly sent to "
-            f"{self.target_name}. This is not a reply to Bryan; it is your own "
-            "outbound conversational move. Write only the message text to send. "
-            "Do not describe the task, do not mention automation, receipts, or tests, "
-            "and do not say what you are going to do. Be natural, substantive, and "
-            "specific to the ongoing objective.\n\n"
-            f"Objective: {self.objective}\n\n"
-            f"Composition request:\n{str(prompt or '').strip()}\n\n"
-            "Message to send:"
-        )
-        logger.info(
-            "WebInterlocutor composer: composing outbound message for %s via direct primary inference.",
-            self.target_name,
-        )
-        context = {
-            "origin": "web_interlocutor",
-            "request_origin": "desktop_ui",
-            "visible_request_origin": "desktop_ui",
-            "tool_origin": "web_interlocutor",
-            "purpose": "interlocutor_message",
-            "web_interlocutor_contract": True,
-            "prefer_tier": "primary",
-            "background": False,
-            "is_background": False,
-            "foreground_request": True,
-            "protected_foreground_lane": True,
-            "live_user_path_required": True,
-            "user_visible_browser_action": True,
-            "suppress_user_memory_append": True,
-            "suppress_working_memory_user_append": True,
-        }
-        try:
-            gate = resolve_inference_gate()
-            if gate is not None and hasattr(gate, "generate"):
-                messages = [
-                    {
-                        "role": "system",
-                        "content": (
-                            "You are Aura composing a visible outbound message to another AI. "
-                            "Use Aura's current cognitive voice, but write only the message to send. "
-                            "This is not a reply to Bryan and not a status report. "
-                            "Be natural, specific, curious, and intellectually substantive."
-                        ),
-                    },
-                    {"role": "user", "content": composition_prompt},
-                ]
-                result = gate.generate(
-                    composition_prompt,
-                    context={
-                        **context,
-                        "messages": messages,
-                        "history": [],
-                        "origin": "web_interlocutor",
-                        "purpose": "interlocutor_message",
-                        "prefer_tier": "primary",
-                        "is_background": False,
-                        "foreground_request": True,
-                        "protected_foreground_lane": True,
-                        "web_interlocutor_contract": True,
-                        "temperature": 0.72,
-                        "max_tokens": 420,
-                    },
-                    timeout=95,
-                )
-                if asyncio.iscoroutine(result):
-                    result = await asyncio.wait_for(result, timeout=100.0)
-                text = self._coerce_text(result).strip()
-                if text:
-                    logger.info(
-                        "WebInterlocutor composer: direct inference returned %d chars.",
-                        len(text),
-                    )
-                    return text
-            engine = ServiceContainer.get("cognitive_engine", default=None)
-            if engine is None:
-                logger.warning("WebInterlocutor composer: CognitiveEngine unavailable.")
-                return ""
-            if hasattr(engine, "generate"):
-                try:
-                    result = engine.generate(
-                        composition_prompt,
-                        origin="web_interlocutor",
-                        purpose="interlocutor_message",
-                        use_strategies=False,
-                        prefer_tier="primary",
-                        is_background=False,
-                        temperature=0.72,
-                        max_tokens=420,
-                        web_interlocutor_contract=True,
-                    )
-                except TypeError:
-                    result = engine.generate(composition_prompt)
-                if asyncio.iscoroutine(result):
-                    result = await asyncio.wait_for(result, timeout=70.0)
-                text = self._coerce_text(result).strip()
-                if text:
-                    logger.info(
-                        "WebInterlocutor composer: direct generate returned %d chars.",
-                        len(text),
-                    )
-                    return text
-        except (TimeoutError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
-            record_degradation(
-                "chat.web_interlocutor_direct_compose",
-                exc,
-                severity="warning",
-                action="failed closed instead of sending a canned web-interlocutor line",
-            )
-            return ""
-        logger.warning("WebInterlocutor composer: direct CognitiveEngine returned no text.")
-        return ""
-
-
 async def _execute_web_interlocutor_request_from_chat(user_message: str) -> dict[str, Any] | None:
     if not _looks_like_web_interlocutor_execution_request(user_message):
         return None
@@ -1165,10 +1007,6 @@ async def _execute_web_interlocutor_request_from_chat(user_message: str) -> dict
         },
         objective=objective,
         extra_context={
-            "brain": _WebInterlocutorCognitiveComposer(
-                objective=objective,
-                target_name=target_name,
-            ),
             "origin": "desktop_ui",
             "source": "desktop_ui",
             "route": "chat.web_interlocutor",

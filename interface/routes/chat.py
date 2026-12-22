@@ -218,7 +218,6 @@ from interface.routes.chat_capability_inventory import (  # noqa: E402
     _program_dna_failure_in_plain_words,  # noqa: F401
     _program_dna_known_host_target,  # noqa: F401
     _strip_program_dna_filler,  # noqa: F401
-    _WebInterlocutorCognitiveComposer,  # noqa: F401
 )
 from interface.routes.chat_common import (  # noqa: E402  # noqa: E402  # noqa: E402  # noqa: E402  # noqa: E402  # noqa: E402  # noqa: E402
     _CHAT_BLOCKING_PREFLIGHT_TIMEOUT_S,  # noqa: F401

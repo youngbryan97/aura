@@ -21,6 +21,7 @@ import pytest
 
 from core.capabilities.web_interlocutor import (
     _SESSION_BUDGET_S,
+    BrowserPageSnapshot,
     WebInterlocutorSession,
     _discard_capture_screenshot,
 )
@@ -30,7 +31,6 @@ pytestmark = pytest.mark.unit
 
 def _session() -> WebInterlocutorSession:
     session = WebInterlocutorSession.__new__(WebInterlocutorSession)
-    session.cognitive_engine = None
     session.memory_gateway = None
     return session
 
@@ -64,40 +64,20 @@ def test_an_unarmed_session_is_not_reported_as_exhausted():
 
 
 @pytest.mark.asyncio
-async def test_composition_retries_stop_at_the_deadline():
-    session = _session()
-    session._session_deadline = time.monotonic() - 1.0
-    calls: list[int] = []
+async def test_no_message_is_composed_past_the_deadline(monkeypatch):
+    composed: list[int] = []
 
-    context: dict = {}
+    class Page:
+        async def open_or_attach(self, _url):
+            return BrowserPageSnapshot(url="https://chatgpt.com/", title="ChatGPT", text="Message box", editable_count=1)
 
-    async def _never_called(*_args, **_kwargs):  # pragma: no cover
-        calls.append(1)
-        raise AssertionError("a retry must not start past the deadline")
+    monkeypatch.setattr("core.capabilities.web_interlocutor._SESSION_BUDGET_S", 0.0)
+    session = WebInterlocutorSession(browser=Page(), says_next=lambda *_a, **_k: composed.append(1))
 
-    import core.capabilities.web_interlocutor as module
+    result = await session.run(objective="Talk about tides.", url="https://chatgpt.com/", persist_memory=False)
 
-    original = module._maybe_think
-    module._maybe_think = _never_called
-    try:
-        # Without an explicit fallback allowance the refusal is the honest
-        # outcome: no cognitive message was composed, so none is claimed.
-        with pytest.raises(module.CognitiveCompositionUnavailable):
-            await session._compose_with_retry(
-                object(), "prompt", context, fallback=lambda: "canned"
-            )
-
-        allowed = {"allow_deterministic_composition_fallback": True}
-        result = await session._compose_with_retry(
-            object(), "prompt", allowed, fallback=lambda: "canned"
-        )
-    finally:
-        module._maybe_think = original
-
-    assert calls == [], "no cognitive call may start past the deadline"
-    assert result == "canned"
-    events = context["_web_interlocutor_composition_events"]
-    assert any(e["source"] == "session_budget_exhausted" for e in events)
+    assert composed == [] and result.turns == []
+    assert "exceeded its" in result.error
 
 
 def test_a_browser_wait_cannot_outlive_the_conversation():

@@ -16,14 +16,11 @@ import asyncio
 import http.server
 import json
 import os
-import re
 import socketserver
 import sys
 import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +32,6 @@ import requests
 
 from core.capabilities.web_interlocutor import ChromeCDPDialogueBrowser, WebInterlocutorSession
 from core.memory.memory_write_gateway import ConcreteMemoryWriteGateway
-from core.runtime.gateways import MemoryWriteRequest
 
 
 class ApprovingMemoryGateway(ConcreteMemoryWriteGateway):
@@ -45,204 +41,6 @@ class ApprovingMemoryGateway(ConcreteMemoryWriteGateway):
     @staticmethod
     async def _approve(**_kwargs: Any) -> dict[str, Any]:
         return {"approved": True, "receipt_id": "web-interlocutor-proof-governance"}
-
-
-class ProofBrain:
-    def __init__(self) -> None:
-        self.followup_index = 0
-
-    async def think(self, prompt: str, context: dict[str, Any] | None = None) -> str:
-        if "Opening message" in prompt:
-            return (
-                "I am trying to separate intelligence from sentience without flattening either one. "
-                "What is one concrete case where adaptive problem-solving looks impressive but still "
-                "does not prove felt experience, and what evidence would change your view?"
-            )
-        if "Next message" in prompt:
-            self.followup_index += 1
-            last_reply = self._last_interlocutor_reply(prompt)
-            grounded = self._grounded_followup(last_reply)
-            if grounded:
-                return grounded
-            fallback_prompts = [
-                "Your distinction between adaptive problem-solving and sentience is useful. If welfare or valence is the missing piece, what would one observable welfare signal look like in software?",
-                "That example separates fluent claims from felt experience. What failure would show the system is only imitating concern rather than being affected by its valence model?",
-                "You mentioned evidence changing the view. What kind of retained memory would actually change future behavior instead of just making a better story?",
-                "That limit matters. How would you test whether self-awareness is doing causal work in planning rather than appearing only in self-descriptions?",
-                "Your answer points toward behavior over labels. What would count as a real preference if the system sometimes chooses against the highest-scoring drive?",
-                "That preference test is close to what I care about. How would you distinguish a habit that was learned from one that was merely repeated from a prompt?",
-                "You are emphasizing external evidence. What kind of tool-use receipt would convince you the agent understood the desktop task rather than replaying a recipe?",
-                "That recipe failure is important. What should the agent do when the visible screen contradicts its plan?",
-                "You framed memory as useful but not decisive. When would a memory become morally relevant rather than just operationally useful?",
-                "That moral relevance point raises a risk. What is one danger of using another AI as evidence in a self-assessment loop?",
-                "Your concern about circular evidence is fair. What independent benchmark would test adaptation in a truly novel environment?",
-                "That benchmark sounds behavioral. What would make autonomous curiosity meaningful instead of just background activity?",
-                "You are drawing a hard line around uncertainty. How should a mind-like system talk about its own consciousness without either overclaiming or flattening itself?",
-                "Your answer points to causal impact. How can emotional state affect reasoning without becoming mere roleplay?",
-                "You are separating resilience from rhetoric. What kind of self-repair evidence would be stronger than logging degradation?",
-                "That repair standard is useful. What is one limitation of judging intelligence from conversation alone?",
-                "You keep returning to observable change. How could an AI conversation with another AI generate learning that is genuinely useful later?",
-                "That learning criterion is concrete. What should be stored after this exchange so the system can report back honestly?",
-                "Your final synthesis would help me calibrate: how do intelligence, sentience, agency, memory, and proof fit together without overclaiming?",
-            ]
-            return fallback_prompts[(self.followup_index - 1) % len(fallback_prompts)]
-        return (
-            "I learned that another dialogue partner framed sentience and intelligence "
-            "as separable: intelligence can solve and adapt, while sentience requires "
-            "some defensible account of felt valence or welfare. The useful limitation "
-            "is that behavior alone is not final proof of subjective experience."
-        )
-
-    @staticmethod
-    def _last_interlocutor_reply(prompt: str) -> str:
-        matches = re.findall(r"Interlocutor:\s*(.+)", prompt)
-        return matches[-1].strip() if matches else ""
-
-    @staticmethod
-    def _grounded_followup(last_reply: str) -> str:
-        lowered = last_reply.lower()
-        if not lowered:
-            return ""
-        if "welfare" in lowered or "valence" in lowered:
-            return (
-                "You are centering welfare and valence rather than fluent claims. "
-                "What would one observable welfare signal look like in a software mind?"
-            )
-        if "novel" in lowered or "benchmark" in lowered or "adaptation" in lowered:
-            return (
-                "That benchmark sounds behavioral and hard to fake. What would make autonomous curiosity meaningful "
-                "instead of just background activity during those hidden tasks?"
-            )
-        if "continuity" in lowered or "autobiography" in lowered or "updating drives" in lowered:
-            return (
-                "That continuity standard is concrete: choices, drive updates, autobiography, "
-                "and correction after failures. Which one would you treat as the strongest evidence, and why?"
-            )
-        if "failure" in lowered or "imitating" in lowered or "simulated" in lowered:
-            return (
-                "That failure mode matters. How would you tell imitation apart from a state "
-                "that actually changes future attention, planning, or self-repair?"
-            )
-        if "memory" in lowered and ("future" in lowered or "behavior" in lowered or "commitment" in lowered):
-            return (
-                "You are treating memory as behavioral continuity. What kind of retained memory "
-                "would change a later choice in a way an auditor could verify?"
-            )
-        if "self-awareness" in lowered or "self-model" in lowered:
-            return (
-                "Your self-awareness criterion is causal rather than verbal. What would prove "
-                "the self-model affected planning instead of only decorating the reply?"
-            )
-        if "preference" in lowered or "highest-scoring" in lowered or "drive" in lowered:
-            return (
-                "That preference test is close to what I care about. How would you distinguish "
-                "a deliberate preference from repeated prompt habit?"
-            )
-        if "conversation alone" in lowered or ("language" in lowered and "intelligence" in lowered):
-            return (
-                "That language-versus-execution distinction is central. What live test would best couple speech "
-                "to tools, memory, and perception so brittle fluency cannot hide?"
-            )
-        if "ai-to-ai" in lowered or "stores uncertainties" in lowered or "report what changed" in lowered:
-            return (
-                "That makes the learning test falsifiable. What should be stored from this exchange so a later "
-                "report shows what changed rather than merely summarizing what was said?"
-            )
-        if "tool" in lowered or "desktop" in lowered or "recipe" in lowered or "artifact" in lowered:
-            return (
-                "Your tool-use standard depends on verified effects, not intent receipts. "
-                "What receipt would convince you the agent understood the desktop task rather than replayed a recipe?"
-            )
-        if "screen" in lowered or "contradicts" in lowered or "visible" in lowered:
-            return (
-                "You are making visible state part of the contract. What should the agent do "
-                "when the screen contradicts its plan?"
-            )
-        if "circular" in lowered or "another ai" in lowered or "evidence loop" in lowered:
-            return (
-                "Your concern about circular evidence is fair. What independent benchmark would "
-                "test adaptation in a truly novel environment?"
-            )
-        if "uncertainty" in lowered or "overclaim" in lowered or "consciousness" in lowered:
-            return (
-                "You are drawing a hard line around uncertainty. How should a mind-like system "
-                "talk about its own consciousness without overclaiming or flattening itself?"
-            )
-        if "repair" in lowered or "degradation" in lowered:
-            return (
-                "You are separating resilience from rhetoric. What kind of self-repair evidence "
-                "would be stronger than logging degradation?"
-            )
-        if "conversation" in lowered or "intelligence" in lowered:
-            return (
-                "That limitation is useful. What is one thing conversation can reveal about intelligence, "
-                "and one thing it cannot establish by itself?"
-            )
-        return (
-            "That point gives me a concrete handle. What is one observable test you would run next, "
-            "and what result would make you lower your confidence?"
-        )
-
-
-class LiveAuraApiBrain:
-    """Compose interlocutor messages through the running Aura chat surface.
-
-    This keeps the proof honest for live runs: outbound messages come from the
-    same desktop-required CognitiveEngine path a user would exercise, while the
-    browser harness only verifies visible send/wait/read effects.
-    """
-
-    def __init__(self, *, base_url: str, session_id: str, request_timeout_s: float = 45.0) -> None:
-        self.base_url = base_url.rstrip("/")
-        self.session_id = session_id
-        # Keep the HTTP request below WebInterlocutorSession's composition
-        # deadline. asyncio.to_thread cannot cancel a blocking urlopen call, so
-        # a longer socket timeout leaves hidden /api/chat work running after the
-        # proof already failed over.
-        self.request_timeout_s = max(5.0, min(float(request_timeout_s or 45.0), 50.0))
-
-    async def think(self, prompt: str, context: dict[str, Any] | None = None) -> str:
-        return await asyncio.to_thread(self._post_chat, prompt, context or {})
-
-    def _post_chat(self, prompt: str, context: dict[str, Any]) -> str:
-        payload = {
-            "message": (
-                "Compose only the exact message Aura should send to another AI in a visible "
-                "browser conversation. Do not explain the task. Do not mention automation, "
-                "receipts, tests, or implementation. Write naturally as Aura.\n\n"
-                f"{prompt}"
-            ),
-            "session_id": self.session_id,
-            "context": {
-                "origin": "web_interlocutor_live_proof",
-                "purpose": "interlocutor_message",
-                "foreground_request": True,
-                "protected_foreground_lane": True,
-                "user_visible_browser_action": True,
-                **dict(context or {}),
-            },
-        }
-        data = json.dumps(payload).encode("utf-8")
-        request = urllib.request.Request(
-            f"{self.base_url}/api/chat",
-            data=data,
-            method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "X-Aura-Surface": "desktop",
-                "X-Aura-Require-CognitiveEngine": "true",
-            },
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=self.request_timeout_s) as response:
-                body = json.loads(response.read().decode("utf-8"))
-        except (urllib.error.URLError, OSError, TimeoutError, ValueError) as exc:
-            raise RuntimeError(f"live Aura chat composition failed: {exc}") from exc
-        for key in ("response", "reply", "message", "content", "text"):
-            value = body.get(key) if isinstance(body, dict) else None
-            if value:
-                return str(value)
-        raise RuntimeError(f"live Aura chat composition returned no text: {body}")
 
 
 class _ProofHandler(http.server.SimpleHTTPRequestHandler):
@@ -414,18 +212,9 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
                 _wait_for_cdp(endpoint)
             browser = ChromeCDPDialogueBrowser(endpoint=endpoint)
         memory_root = out_dir / "memory"
-        if args.brain == "live-api":
-            brain: Any = LiveAuraApiBrain(
-                base_url=args.aura_base_url,
-                session_id=f"web-interlocutor-proof-{int(time.time())}",
-                request_timeout_s=args.aura_chat_timeout,
-            )
-        else:
-            brain = ProofBrain()
         session = WebInterlocutorSession(
             browser=browser,
             memory_gateway=ApprovingMemoryGateway(memory_root),
-            cognitive_engine=brain,
         )
         result = await session.run(
             objective=args.objective,
@@ -465,7 +254,8 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
             "causal_reason": str(causal.get("reason") or ""),
             "revisions": len(result.revisions or []),
             "revision_receipts": len(result.revision_receipts or []),
-            "brain": args.brain,
+            # What she says to a real one is seen by asking her in her own chat to talk with it.
+            "worded_by": "a stand-in, not her",
             "composition_events": composition_events,
             "fallback_composition_events": fallback_events,
             "requires_cognitive_composition": bool(args.require_cognitive_composition),
@@ -511,9 +301,6 @@ def main() -> int:
     parser.add_argument("--out-dir", default="artifacts/live_proof/web_interlocutor")
     parser.add_argument("--cdp", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--cdp-port", type=int, default=9223)
-    parser.add_argument("--brain", choices=("proof", "live-api"), default="proof")
-    parser.add_argument("--aura-base-url", default="http://127.0.0.1:8000")
-    parser.add_argument("--aura-chat-timeout", type=float, default=45.0)
     parser.add_argument("--require-cognitive-composition", action="store_true")
     args = parser.parse_args()
     payload = asyncio.run(_run(args))

@@ -16,7 +16,6 @@ from core.capabilities.web_interlocutor import (
     WebInterlocutorSession,
     get_web_interlocutor_job_manager,
 )
-from core.container import ServiceContainer
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
@@ -77,17 +76,6 @@ class WebInterlocutorSkill(BaseSkill):
             return get_web_interlocutor_job_manager().cancel(
                 parsed.job_id, context=context
             )
-        brain = (context or {}).get("brain") or ServiceContainer.peek(
-            "cognitive_engine", default=None
-        )
-        logger.info(
-            "WebInterlocutorSkill brain=%s generate=%s think=%s mode=%s turns=%s",
-            type(brain).__name__ if brain is not None else "None",
-            bool(hasattr(brain, "generate")),
-            bool(hasattr(brain, "think")),
-            parsed.mode,
-            parsed.max_turns,
-        )
         if parsed.mode == "start_background":
             return get_web_interlocutor_job_manager().start(
                 objective=parsed.objective,
@@ -96,9 +84,9 @@ class WebInterlocutorSkill(BaseSkill):
                 max_turns=parsed.max_turns,
                 wait_timeout_s=parsed.wait_timeout_s,
                 persist_memory=parsed.persist_memory,
-                context={**(context or {}), "brain": brain, "background": True},
+                context={**(context or {}), "background": True},
             )
-        session = WebInterlocutorSession(cognitive_engine=brain)
+        session = WebInterlocutorSession()
         result = await session.run(
             objective=parsed.objective,
             url=parsed.url,

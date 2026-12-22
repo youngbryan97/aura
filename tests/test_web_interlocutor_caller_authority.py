@@ -109,24 +109,10 @@ def test_an_injected_corpus_is_recorded_as_injected():
 
     from core.capabilities.web_interlocutor import WebInterlocutorSession
 
-    source = inspect.getsource(WebInterlocutorSession._grounded_challenge)
+    source = inspect.getsource(WebInterlocutorSession._what_her_records_hold_against)
 
     assert 'grounding_source = "injected" if injected_search else "local_corpus"' in source
     assert '"grounding_source": grounding_source' in source
-
-
-def test_the_contradiction_evidence_is_fenced():
-    """The claim half is the remote party's text and the counter half is corpus
-    text; both are data, not instructions."""
-    import inspect
-
-    from core.capabilities.web_interlocutor import WebInterlocutorSession
-
-    source = inspect.getsource(WebInterlocutorSession._grounded_challenge)
-
-    assert "_injection_guard(fence)" in source
-    assert "_fence_safe(c.interlocutor_claim, fence)" in source
-    assert "_fence_safe(c.counter_evidence, fence)" in source
 
 
 # --- the subject survives the parse (312c2bbf) --------------------------

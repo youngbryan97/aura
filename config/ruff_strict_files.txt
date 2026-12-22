@@ -2682,7 +2682,7 @@ tests/test_intentional_retrieval.py
 tests/test_interaction_signals.py
 tests/test_interface_auth_hardening.py
 tests/test_interface_helpers_hardening.py
-tests/test_interlocutor_factcheck.py
+tests/test_what_a_reply_gets_wrong.py
 tests/test_interlocutor_identity.py
 tests/test_internal_bookkeeping_governed_writes.py
 tests/test_internal_sandbox_runtime.py

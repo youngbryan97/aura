@@ -2,26 +2,22 @@ import asyncio
 
 import pytest
 
+from core.capabilities.talking_with_another import WhatToSay
 from core.capabilities.web_interlocutor import (
     BrowserPageSnapshot,
     ChromeVisibleDialogueBrowser,
     WebInterlocutorJobManager,
     WebInterlocutorResult,
     WebInterlocutorSession,
-    WebInterlocutorTurn,
     _accessibility_chat_segments,
     _dialogue_goal_from_objective,
     _extract_new_interlocutor_text,
     _extract_new_interlocutor_text_from_snapshots,
-    _learning_summary_is_grounded,
-    _message_matches_dialogue_contract,
     _observed_reply_is_echo,
     _url_allows_readability_fallback,
 )
 from core.runtime.gateways import MemoryWriteReceipt
-from core.skills.web_interlocutor import WebInterlocutorSkill
-from core.skills.web_interlocutor import WebInterlocutorParams
-import interface.routes.chat_capability_inventory as _chat_capability_inventory
+from core.skills.web_interlocutor import WebInterlocutorParams, WebInterlocutorSkill
 
 
 class FakeBrowser:
@@ -70,25 +66,19 @@ class FakeBrowser:
         return {"ok": True, "effect_verified": True}
 
 
-class FakeBrain:
-    def __init__(self):
-        self.prompts = []
+class SaysNext:
+    """What she says, in order, and what each was made from."""
 
-    async def think(self, prompt, context=None):
-        self.prompts.append(prompt)
-        if "Opening message" in prompt:
-            return (
-                "I am trying to understand whether novelty in cognition depends more on analogy, "
-                "constraint, or verification. What is one concrete example where a creative leap "
-                "becomes useful only after it is tested?"
-            )
-        if "Next message" in prompt:
-            return "When you say analogy and verification are in tension, what is one concrete example?"
-        return (
-            "The interlocutor argued that useful novelty is analogy constrained by verification: "
-            "a city immune system can be compared to software observability, but the analogy only "
-            "matters when Aura tests where it breaks."
-        )
+    def __init__(self, *words):
+        self.words, self.given = list(words), []
+
+    def __call__(self, about, turns, **_what_she_has):
+        self.given.append((about, list(turns)))
+        return WhatToSay("asks", about, self.words.pop(0)) if self.words else None
+
+
+OPENING = "What is one concrete example where a creative leap needs verification?"
+FOLLOW_UP = "When analogy and verification are in tension, which gives way?"
 
 
 class FakeMemoryGateway:
@@ -302,41 +292,6 @@ def test_observed_reply_echo_detection_allows_substantive_topical_answer():
     assert _observed_reply_is_echo(sent + " okay", sent)
 
 
-def test_learning_summary_rejects_ungrounded_first_person_memory_claims():
-    turns = [
-        WebInterlocutorTurn(
-            index=1,
-            sent="How should a persistent AI demonstrate retained memory?",
-            observed_reply=(
-                "Strong evidence would be behavioral reuse with transformation: the system should "
-                "apply a remembered claim in a new task, cite where it came from, and show an "
-                "ablation where removing the memory changes the plan."
-            ),
-            before_hash="a",
-            after_hash="b",
-            sent_at=1.0,
-            observed_at=2.0,
-            effect_verified=True,
-            verification="test",
-        )
-    ]
-
-    assert not _learning_summary_is_grounded("I've been here before. I remember you asking about memory.", turns)
-    assert not _learning_summary_is_grounded(
-        "ChatGPT, I'm curious about something. ChatGPT: I manage memory layers differently.",
-        turns,
-    )
-    assert not _learning_summary_is_grounded(
-        "You're persistent. I learned that you carry context and consistency, but not a thread of self-experience.",
-        turns,
-    )
-    assert _learning_summary_is_grounded(
-        "The interlocutor argued that retained memory should be demonstrated through behavioral reuse, "
-        "source citation, and an ablation showing the later plan changes when the memory is removed.",
-        turns,
-    )
-
-
 def test_readability_fallback_is_kept_off_private_chat_surfaces():
     assert _url_allows_readability_fallback("https://example.com/article") is True
     assert _url_allows_readability_fallback("https://chatgpt.com/") is False
@@ -352,7 +307,7 @@ async def test_web_interlocutor_runs_visible_wait_learn_memory_loop(monkeypatch)
     session = WebInterlocutorSession(
         browser=browser,
         memory_gateway=memory,
-        cognitive_engine=FakeBrain(),
+        says_next=SaysNext(FOLLOW_UP),
     )
 
     result = await session.run(
@@ -368,7 +323,10 @@ async def test_web_interlocutor_runs_visible_wait_learn_memory_loop(monkeypatch)
     assert result.ok is True
     assert len(result.turns) == 2
     assert all(turn.effect_verified for turn in result.turns)
-    assert "analogy constrained by verification" in result.learned_summary
+    # What was said, as it was said: nothing her model made of it.
+    for reply in FakeBrowser._REPLIES:
+        assert reply in result.learned_summary
+    assert result.learned_summary.startswith("What the AI on example.test said")
     assert result.memory_record_id == "web-memory-1"
     assert memory.requests[0].metadata["source"] == "web_interlocutor"
     assert memory.requests[0].metadata["receipt_surface"] == "visible_browser_dialogue"
@@ -388,11 +346,11 @@ def test_web_interlocutor_params_allow_requested_twenty_turn_proof():
 async def test_web_interlocutor_derives_substantive_opening_from_brain(monkeypatch):
     monkeypatch.setattr("asyncio.sleep", lambda *_args, **_kwargs: _instant())
     browser = EchoingFakeBrowser()
-    brain = FakeBrain()
+    words = SaysNext(OPENING)
     session = WebInterlocutorSession(
         browser=browser,
         memory_gateway=FakeMemoryGateway(),
-        cognitive_engine=brain,
+        says_next=words,
     )
 
     result = await session.run(
@@ -407,7 +365,7 @@ async def test_web_interlocutor_derives_substantive_opening_from_brain(monkeypat
     assert browser.sent
     assert "creative leap" in browser.sent[0]
     assert "I want to discuss this objective" not in browser.sent[0]
-    assert any("Opening message" in prompt for prompt in brain.prompts)
+    assert words.given[0][1] == []
     assert result.diagnostics["composition_events"]
     assert {event["source"] for event in result.diagnostics["composition_events"]} == {"cognitive"}
 
@@ -416,11 +374,11 @@ async def test_web_interlocutor_derives_substantive_opening_from_brain(monkeypat
 async def test_web_interlocutor_treats_gateway_false_opening_as_absent(monkeypatch):
     monkeypatch.setattr("asyncio.sleep", lambda *_args, **_kwargs: _instant())
     browser = EchoingFakeBrowser()
-    brain = FakeBrain()
+    words = SaysNext(OPENING)
     session = WebInterlocutorSession(
         browser=browser,
         memory_gateway=FakeMemoryGateway(),
-        cognitive_engine=brain,
+        says_next=words,
     )
 
     result = await session.run(
@@ -434,7 +392,7 @@ async def test_web_interlocutor_treats_gateway_false_opening_as_absent(monkeypat
     assert result.ok is True
     assert browser.sent
     assert browser.sent[0] != "False"
-    assert any("Opening message" in prompt for prompt in brain.prompts)
+    assert words.given[0][1] == []
     assert {event["source"] for event in result.diagnostics["composition_events"]} == {"cognitive"}
 
 
@@ -445,7 +403,7 @@ async def test_web_interlocutor_does_not_send_scripted_message_without_cognition
     session = WebInterlocutorSession(
         browser=browser,
         memory_gateway=FakeMemoryGateway(),
-        cognitive_engine=None,
+        says_next=SaysNext(),
     )
 
     result = await session.run(
@@ -459,26 +417,23 @@ async def test_web_interlocutor_does_not_send_scripted_message_without_cognition
     assert result.ok is False
     assert result.status == "composition_failed"
     assert browser.sent == []
-    assert result.diagnostics["composition_events"]
-    assert {event["source"] for event in result.diagnostics["composition_events"]} == {"cognitive_unavailable"}
+    assert [one["not_sent"] for one in result.diagnostics["composition_debug"]] == ["nothing was formed"]
 
 
 @pytest.mark.asyncio
 async def test_web_interlocutor_rejects_objective_relay_as_opening(monkeypatch):
     monkeypatch.setattr("asyncio.sleep", lambda *_args, **_kwargs: _instant())
 
-    class TaskRelayBrain:
-        async def think(self, prompt, context=None):
-            return (
-                "Aura should use her full cognitive path to hold a substantive 20-turn conversation "
-                "with ChatGPT, store a memory summary with receipts, and report back."
-            )
+    relays_the_task = SaysNext(
+        "Aura should use her full cognitive path to hold a substantive 20-turn conversation "
+        "with ChatGPT, store a memory summary with receipts, and report back."
+    )
 
     browser = FakeBrowser()
     session = WebInterlocutorSession(
         browser=browser,
         memory_gateway=FakeMemoryGateway(),
-        cognitive_engine=TaskRelayBrain(),
+        says_next=relays_the_task,
     )
 
     result = await session.run(
@@ -516,75 +471,6 @@ def test_web_interlocutor_dialogue_goal_strips_execution_instructions():
     assert "open chatgpt" not in lowered
     assert "tell me" not in lowered
     assert "follow-up" not in lowered
-
-
-def test_web_interlocutor_followup_must_anchor_to_observed_reply():
-    turn = WebInterlocutorTurn(
-        index=1,
-        sent="What would count as evidence for retained memory?",
-        observed_reply="The strongest test is a counterfactual memory ablation that changes a later plan.",
-        before_hash="a",
-        after_hash="b",
-        sent_at=1.0,
-        observed_at=2.0,
-        effect_verified=True,
-        verification="ok",
-    )
-
-    assert _message_matches_dialogue_contract(
-        "That counterfactual ablation point is useful. How would you design the delayed test?",
-        objective="Talk to ChatGPT about retained memory.",
-        turns=[turn],
-    )
-    assert not _message_matches_dialogue_contract(
-        "Okay. Let's dig into that. What do you think about the nature of your consciousness?",
-        objective="Talk to ChatGPT about retained memory.",
-        turns=[turn],
-    )
-
-
-@pytest.mark.asyncio
-async def test_chat_route_does_not_recurse_on_internal_web_interlocutor_composition(monkeypatch):
-    from interface.routes import chat as chat_routes
-
-    async def _forbidden_governed_skill(*_args, **_kwargs):
-        raise AssertionError("internal composition prompt must not execute web_interlocutor")
-
-    monkeypatch.setattr(_chat_capability_inventory, "_execute_governed_live_skill", _forbidden_governed_skill)
-
-    result = await chat_routes._execute_governed_capability_request_from_chat(
-        "Compose only the exact message Aura should send to another AI in a visible "
-        "browser conversation. Write naturally as Aura.\n\n"
-        "You are Aura beginning a visible conversation with another AI. Ask for a "
-        "critical distinction.\n\nOpening message:"
-    )
-
-    assert result is None
-
-
-@pytest.mark.asyncio
-async def test_web_interlocutor_deterministic_composition_requires_explicit_opt_in(monkeypatch):
-    monkeypatch.setattr("asyncio.sleep", lambda *_args, **_kwargs: _instant())
-    browser = FakeBrowser()
-    session = WebInterlocutorSession(
-        browser=browser,
-        memory_gateway=FakeMemoryGateway(),
-        cognitive_engine=None,
-    )
-
-    result = await session.run(
-        objective="Discuss whether agency can be tested without self-report.",
-        opening_message="",
-        max_turns=1,
-        wait_timeout_s=5,
-        persist_memory=False,
-        context={"allow_deterministic_composition_fallback": True},
-    )
-
-    assert result.ok is True
-    assert browser.sent
-    assert result.diagnostics["composition_events"]
-    assert {event["source"] for event in result.diagnostics["composition_events"]} == {"deterministic_fallback"}
 
 
 @pytest.mark.asyncio

@@ -224,10 +224,6 @@
    "characters": 308,
    "strings": 2
   },
-  "core/capabilities/web_interlocutor.py": {
-   "characters": 2074,
-   "strings": 5
-  },
   "core/capability_engine.py": {
    "characters": 340,
    "strings": 2
@@ -652,10 +648,6 @@
    "characters": 80,
    "strings": 1
   },
-  "interface/routes/chat_capability_inventory.py": {
-   "characters": 660,
-   "strings": 2
-  },
   "interface/routes/chat_desktop_mode.py": {
    "characters": 187,
    "strings": 1
@@ -669,5 +661,5 @@
    "strings": 1
   }
  },
- "total_characters": 70941
+ "total_characters": 68207
 }
