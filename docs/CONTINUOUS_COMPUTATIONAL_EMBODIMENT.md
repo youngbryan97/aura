@@ -515,6 +515,11 @@ complete file observations and reports the first differing character
 without opening either file again. A repeated or unavailable result
 reference leaves the comparison open.
 
+The desktop chat API also binds a calculation to two numbered file
+observations. It records their digests in operand order with the checked
+result. If a read fails, the other independent read still runs and the
+calculation stays open. Replaying the delivered turn reuses its answer.
+
 A later calculation can also take a checked procedure from one step and
 new inputs from another. On reopening the plan it checks both result
 bindings, replays the procedure's original evidence, then computes on the

@@ -5,7 +5,8 @@ sets them side by side. It reads no words and carries nothing out."""
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
 from core.cognition.what_each_input_is import InquiryScopeGap
 from core.runtime.pending_arguments import PendingArguments
@@ -17,8 +18,22 @@ from interface.routes.chat_floor_analysis import SourceComputationRequest
 from interface.routes.chat_inquiry_clarification import BindingClarification, InquiryReading
 from interface.routes.chat_request_reading import Asked
 
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+    from typing import Any
+
+    from core.cognition.operation_requests import ResultConsumer
+
+
+@dataclass(frozen=True, slots=True)
+class FileResultComputation:
+    reading: _OperationReading
+    adapter: Callable[..., Awaitable[dict[str, Any]]]
+    inputs: tuple[tuple[str, int], ...]
+
+
 Readings = tuple[list[_OperationReading], FileReading | None, list[InquiryReading], list[BindingClarification]]
-GroupMember = tuple[str, _OperationReading | SourceComputationRequest]
+GroupMember = tuple[str, _OperationReading | SourceComputationRequest | FileResultComputation]
 Group = tuple[bool, tuple[GroupMember, ...]] | SourceComputationRequest | str
 
 NOTHING_NAMED: Readings = ([], None, [], [])
@@ -67,7 +82,38 @@ def completes_arguments(original: _OperationReading, candidate: _OperationReadin
 
 def group_source(member: GroupMember) -> _OperationReading:
     operation = member[1]
-    return operation.source if isinstance(operation, SourceComputationRequest) else operation
+    if isinstance(operation, SourceComputationRequest):
+        return operation.source
+    return operation.reading if isinstance(operation, FileResultComputation) else operation
+
+
+def computation_from_prior_files(
+    consumer: ResultConsumer, member_indices: list[int], members: list[GroupMember], prerequisites: tuple[int, ...],
+) -> FileResultComputation | str:
+    """Bind numbered operands only where both have the required observed type."""
+    from core.agency.task_procedure_transforms import OBSERVED_PROCEDURE_TRANSFORMS
+    from core.agency.task_result_bindings import ObservedFileText
+
+    first, second = consumer.result_number, consumer.peer_result_number
+    if first is None or second is None or max(first, second) > len(member_indices):
+        return "The calculation refers to a result that does not exist yet."
+    sources = member_indices[first - 1], member_indices[second - 1]
+    if sources[0] == sources[1]:
+        return "Choose two distinct earlier results for this calculation."
+    for index in sources:
+        source = members[index][1]
+        if (not isinstance(source, _OperationReading) or source.pending is not None or source.arguments is None
+                or (source.name, source.operation, source.effect_scope) != (FileOperationSkill.name, "read", "read_only")):
+            return "The calculation needs two complete file observations."
+    matching = [(transform, adapter) for transform, adapter, input_types in OBSERVED_PROCEDURE_TRANSFORMS
+                if transform.predicate == consumer.predicate and transform.peer_field is not None
+                and input_types == dict.fromkeys(transform.input_fields, ObservedFileText)]
+    if len(matching) != 1:
+        return "No unique checked calculation accepts those two observations."
+    (transform, adapter), = matching
+    reading = _OperationReading(adapter.__name__, adapter, transform.predicate, "pure_compute", {}, "",
+                                prerequisites=tuple(sorted(set(prerequisites + sources))))
+    return FileResultComputation(reading, adapter, tuple(zip(transform.input_fields, sources, strict=True)))
 
 
 def source_computation(clause: str, source: _OperationReading, consumer: str) -> SourceComputationRequest | None:

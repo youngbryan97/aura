@@ -5066,6 +5066,76 @@ async def test_owner_chat_computes_only_from_complete_observations(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("first_exists", [True, False])
+async def test_owner_chat_composes_two_independent_file_observations(monkeypatch, tmp_path, first_exists):
+    from uuid import uuid4
+
+    from core.container import ServiceContainer
+    from core.ethics.conscience import Verdict
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+    from core.runtime.turn_outcome import current_turn
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills.file_operation import FileOperationSkill
+    from interface.routes import chat
+
+    first, second = tmp_path / "first.txt", tmp_path / "second.txt"
+    if first_exists:
+        first.write_text("alpha", encoding="utf-8")
+    second.write_text("alps", encoding="utf-8")
+    skill = FileOperationSkill()
+    skill.root_dir = str(tmp_path)
+    _registry(monkeypatch, _registration(FileOperationSkill, "state_mutation"))
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_kwargs: SimpleNamespace(verdict=Verdict.APPROVE)))
+    paths, turns = [], []
+
+    async def execute(name, arguments, *, context):
+        assert name == FileOperationSkill.name and arguments["action"] == "read"
+        assert context["authorised_effect_scope"] == "read_only"
+        paths.append(arguments["path"])
+        turns.append(current_turn())
+        return await skill.execute(arguments, context)
+
+    async def run(proposal, *, perceive, simulate, execute, assess):
+        result = await execute(proposal, {}, None)
+        return SimpleNamespace(outcome_assessment=await assess(proposal, {}, result))
+
+    services = {
+        "capability_engine": SimpleNamespace(execute=execute),
+        "agency_orchestrator": SimpleNamespace(run=run),
+    }
+    get_service = ServiceContainer.get
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, *args, **kwargs:
+                        services[name] if name in services else get_service(name, *args, **kwargs))
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("Native group reached inference")))
+    request = SimpleNamespace(headers={"X-Idempotency-Key": f"file-pair-{uuid4().hex}"}, client=SimpleNamespace(host="test"))
+    body = chat.ChatRequest(message=f"Read `{first}`. Read `{second}`. Then compare the second result with the first result.")
+    payload = json.loads((await chat.api_chat(body, request, None, None)).body)
+    assert payload["status"] == "bound_operation_group_observed", payload
+    assert payload["live_turn_contract"]["model_generation_used"] is False
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is first_exists
+    assert paths == [str(first), str(second)] and turns[0] is turns[1]
+    members = [row["payload"] for row in turns[0].receipts() if row["kind"] == "operation_group_member"]
+    assert members[1]["status"] == "bound_file_observed"
+    if first_exists:
+        assert "first differ at character 4" in payload["response"]
+        observed = members[2]["computation_evidence"]
+        assert list(observed[:2]) == [
+            canonical_request_hash({"path": str(second), "text": "alps"}),
+            canonical_request_hash({"path": str(first), "text": "alpha"}),
+        ]
+    else:
+        assert members[2]["status"] == "operation_prerequisite_unmet"
+        assert "did not finish" in payload["response"]
+        assert "computation_evidence" not in members[2]
+    replay = json.loads((await chat.api_chat(body, request, None, None)).body)
+    assert replay["response"] == payload["response"] and replay["turn_id"] == payload["turn_id"]
+    assert paths == [str(first), str(second)]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("status", "contents", "truncated", "expected", "maximum"), [
     (200, b"max x in [0, 22]: x*(22-x)\n", False, "floor_proved", 121),
     (200, b"max x in [0, 22]: x*(18-x)\n", False, "floor_proved", 81),

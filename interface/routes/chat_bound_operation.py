@@ -114,6 +114,7 @@ RETURNED = frozenset({"bound_operation_observed", "bound_file_observed", "bound_
 
 async def execute_bound_operation(
     said: str, reading: _OperationReading, *, body_limit: int = 12_000, observe_http_text: bool = False,
+    observe_file_text: bool = False,
 ) -> OperationOutput:
     """Execute and serialize one already admitted member, without closing the turn."""
     from core.runtime.tool_result_contracts import tool_requires_reconciliation
@@ -143,7 +144,9 @@ async def execute_bound_operation(
     if name == FileOperationSkill.name:
         from interface.routes.chat_file_binding import execute_bound_file_operation
 
-        return await execute_bound_file_operation(said, name, arguments, effect_scope=effect_scope, body_limit=body_limit)
+        return await execute_bound_file_operation(
+            said, name, arguments, effect_scope=effect_scope, body_limit=body_limit, observe_text=observe_file_text,
+        )
     turn = current_turn()
     result = await _execute_governed_live_skill(name, arguments, objective=said, extra_context={
         "route": "chat.bound_operation", "origin": "desktop_ui", "source": "desktop_ui",

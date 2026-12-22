@@ -60,12 +60,14 @@ from interface.routes.chat_inquiry_clarification import (
 )
 from interface.routes.chat_readings_compared import (
     NOTHING_NAMED,
+    FileResultComputation,
     Group,
     GroupMember,
     Readings,
     acts_in_turn,
     changes_nothing,
     completes_arguments,
+    computation_from_prior_files,
     each_by_itself,
     group_source,
     in_any_words,
@@ -226,6 +228,15 @@ def _read_operation_group(
                 ))
             elif isinstance(gap, InquiryScopeGap):
                 return None
+        if (not identified and not clauses.denied
+                and (pair := result_consumer(part, allow_numbered_results=True, allow_result_pair=True)) is not None
+                and pair.peer_result_number is not None):
+            computation = computation_from_prior_files(pair, member_indices, readings, prerequisites)
+            if isinstance(computation, str):
+                return computation
+            member_indices.append(len(readings))
+            readings.append((part, computation))
+            continue
         if not identified and not clauses.denied and (consumer := result_consumer(part)) is not None:
             candidates = [(ordinal, candidate) for ordinal, (clause, earlier) in enumerate(readings)
                           if isinstance(earlier, _OperationReading)
@@ -272,7 +283,7 @@ async def _gather_contextual_source_computation(said: str) -> JSONResponse | Non
             return (boundary, group) if group.source.arguments is not None else None
         denied, members = group
         sources = tuple(map(group_source, members))
-        if denied or any(source.effect_scope != "read_only" for source in sources):
+        if denied or any(not changes_nothing(source) for source in sources):
             return None
         missing = tuple(dict.fromkeys(source.pending.question for source in sources if source.pending))
         if missing:
@@ -403,6 +414,8 @@ async def _execute_operation_group(
     deadline = loop.time() + time_for_supporting_read(_MAX_GROUP_SECONDS)
     outputs: list[OperationOutput] = []
     body_limit = 12_000 // len(members)
+    complete_files = {index for _, member in members if isinstance(member, FileResultComputation)
+                      for _, index in member.inputs}
     ancestors: list[set[int]] = []
     for reading in readings:
         ancestors.append(set().union(reading.prerequisites, *(ancestors[i] for i in reading.prerequisites)))
@@ -412,7 +425,7 @@ async def _execute_operation_group(
         if any(not outputs[index].prerequisite_complete for index in reading.prerequisites):
             output = OperationOutput("A required earlier operation did not finish, so this operation was held.",
                                      status="operation_prerequisite_unmet")
-        elif discoverable_skills().get(reading.name) is not reading.registration:
+        elif not isinstance(operation, FileResultComputation) and discoverable_skills().get(reading.name) is not reading.registration:
             output = OperationOutput("The registration changed before this operation could run.",
                                      status="operation_registration_changed")
         else:
@@ -429,6 +442,10 @@ async def _execute_operation_group(
                         output = await execute_source_computation(
                             operation, budget_s=max(0.0, step_deadline - loop.time()), show_receipt=False,
                         )
+                    elif isinstance(operation, FileResultComputation):
+                        output = await _compute_from_file_results(operation, outputs)
+                    elif ordinal in complete_files:
+                        output = await execute_bound_operation(clause, reading, body_limit=body_limit, observe_file_text=True)
                     else:
                         output = await execute_bound_operation(clause, reading, body_limit=body_limit)
             except TimeoutError:
@@ -472,6 +489,8 @@ async def _execute_operation_group(
                 medium = "http" if member.source.name == HttpRequestSkill.name else "file"
                 record_source_computation_for_question(said, f"{member.source_clause} {consumer}", medium,
                                                        question_at, output, ordinal=index + 1)
+            elif isinstance(member, FileResultComputation):
+                record_source_computation_for_question(said, consumer, "file", question_at, output, ordinal=index + 1)
             else:
                 from core.conversation.supporting_evidence import (
                     record_source_reading_for_question,
@@ -489,8 +508,8 @@ async def _execute_operation_group(
                     )
         return None
 
-    labels = (member.computation_name if isinstance(member, SourceComputationRequest) else member.operation
-              for _, member in members)
+    labels = (member.computation_name if isinstance(member, SourceComputationRequest) else reading.operation
+              for (_, member), reading in zip(members, readings, strict=True))
     lines = [output.text for output in outputs] if len(members) == 1 else [
              f"**{index}. {label.replace('_', ' ').capitalize()}**\n\n{output.text}"
              for index, (label, output) in enumerate(zip(labels, outputs, strict=False), start=1)]
@@ -503,6 +522,27 @@ async def _execute_operation_group(
     await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)
     approval = outputs[-1].approval if outputs else None
     return observed_capability_response(said, text, status=status, complete=complete, approval=approval)
+
+
+async def _compute_from_file_results(
+    operation: FileResultComputation, sources: list[OperationOutput],
+) -> OperationOutput:
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    values = {}
+    for field, index in operation.inputs:
+        observation = sources[index].file_text
+        if observation is None:
+            return OperationOutput("A complete file observation is missing.", status="file_procedure_source_open")
+        values[field] = observation
+    evidence_roots = tuple(canonical_request_hash(value.model_dump()) for value in values.values())
+    result = await operation.adapter(**values)
+    evidence = result.get("procedure_evidence")
+    if (result.get("ok") is not True or result.get("verified") is not True
+            or not isinstance(evidence, dict) or evidence.get("inputs") != list(evidence_roots)):
+        return OperationOutput("The calculation returned no evidence for the selected files.", status="procedure_open")
+    return OperationOutput(result["summary"], True, status="procedure_checked",
+                           computation_evidence=(*evidence_roots, canonical_request_hash(evidence)))
 
 
 def _read_unresolved_transport(said: str) -> PendingArguments | None:
