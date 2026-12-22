@@ -38,6 +38,30 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+## December 22 continuation evidence
+
+The checked task learner acquired a bounded SQLite transaction from
+public control readings and observed operation results. It derived 22
+classes across 32 states. A fresh replay followed its three-action
+policy, and a separate database connection confirmed the committed
+rows. Signed build `b9563ddca` checked the attached trace in 1.015
+seconds with zero model generations. Delivery returned HTTP 200 in
+the original conversation and HTTP 404 in another. The evaluator's
+training and two held-out readings ran through the local instrument.
+[SQLite evidence](evidence/OBSERVED_SQLITE_TRANSACTION_2026-12-22.json)
+
+The first inline replay exceeded the native message reader's limit and
+timed out through conversation routing. The current source routes the
+same long trace through checked computation. The native evaluator and
+long inline route have passed isolated tests. The signed app used the
+attachment route during this check.
+
+Earlier signed broad news and follow-up requests returned an unrelated
+vendor page. The browser search now preserves sparse results across
+providers and the collector binds a directly stated publication date
+to the identified article. The date and fallback controls passed
+offline. Live broad-news completion is open.
+
 The [December 19 signed receipt](evidence/F25_SIGNED_COMPOSITION_REFRESH_2026-12-19.json)
 records checked native chat and a live mixed request that remained incomplete.
 Its vault state blocks certification. The [signed self-description replay](evidence/F25_SIGNED_OPERATIONAL_SELF_DESCRIPTION_2026-12-19.json)
