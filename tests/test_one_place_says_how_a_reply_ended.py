@@ -22,7 +22,48 @@ from interface.routes.chat_reply_repair import _what_she_finished
 _ROOT = Path(__file__).resolve().parents[1]
 _LETTER = ("Dear Hiring Committee,\n\nI have kept a small town's records for nine years, and I would like to keep "
            "yours.\n\nThank you for reading this.\n\nRegards")
-_SUM = "Both sides are 50 feet, which makes the largest rectangle a square.\n\n$$\\boxed{2500}$$"
+#: Her reply of that evening, as she wrote it.
+_SUM = r"""# Maximizing the Area of a Rectangular Playground
+
+## Setting Up the Problem
+
+Let the rectangle have length $L$ and width $W$ (in feet).
+
+**Perimeter constraint:** The fencing must entirely enclose the playground, so
+
+$$2L + 2W = 200 \implies L + W = 100$$
+
+**Area to maximize:**
+
+$$A = L \cdot W$$
+
+## Solving
+
+From the constraint, express $W$ in terms of $L$:
+
+$$W = 100 - L$$
+
+Substitute into the area formula:
+
+$$A(L) = L(100 - L) = 100L - L^2$$
+
+## Finding the Maximum
+
+Take the derivative and set it to zero:
+
+$$\frac{dA}{dL} = 100 - 2L = 0 \implies L = 50$$
+
+Check the second derivative: $\frac{d^2A}{dL^2} = -2 < 0$, confirming a maximum.
+
+Then $W = 100 - 50 = 50$.
+
+## Result
+
+The maximum area is a **square** with side 50 ft:
+
+$$A_{\max} = 50 \times 50 = 2500 \text{ sq ft}$$
+
+$$\boxed{2500}$$"""
 
 
 class _Client:
@@ -49,6 +90,11 @@ def test_what_she_ended_is_served_whole_however_the_call_was_marked(reply: str, 
     with a_turn_is_asked("a conversation"):
         _through_the_gate(reply, "eos", **marks)
         assert _what_she_finished(reply) == reply
+
+
+def test_with_nothing_on_record_both_would_lose_their_ending() -> None:
+    with a_turn_is_asked("a conversation"):
+        assert "Regards" not in _what_she_finished(_LETTER) and "boxed" not in _what_she_finished(_SUM)
 
 
 def test_what_the_runtime_stopped_still_ends_on_a_finished_sentence() -> None:
