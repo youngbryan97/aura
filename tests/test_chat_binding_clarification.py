@@ -5135,7 +5135,7 @@ async def test_owner_chat_computes_only_from_complete_observations(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("first_exists", [True, False])
-@pytest.mark.parametrize("derive", ["explicit", "implicit", "both", ""])
+@pytest.mark.parametrize("derive", ["explicit", "implicit", "both", "law", ""])
 async def test_owner_chat_composes_two_independent_file_observations(monkeypatch, tmp_path, first_exists, derive):
     from uuid import uuid4
 
@@ -5163,6 +5163,11 @@ async def test_owner_chat_composes_two_independent_file_observations(monkeypatch
                 "support": [{"inputs": [6, 7], "output": 13}, {"inputs": [9, -4], "output": 5}],
                 "checks": [{"inputs": [11, 3], "output": 14}, {"inputs": [-3, 6], "output": 3}],
             })
+    if derive == "law":
+        from tests.test_boolean_law import _examples
+        first_text = json.dumps({"schema": "aura.native_problem.v1", "backend": "boolean law",
+                                 "inputs": _examples(["sensor", "switch", "feedback", "bypass"])})
+        second_text = json.dumps({"schema": "aura.boolean_law_inputs.v1", "inputs": [[True] * 4]})
     if first_exists:
         first.write_text(first_text, encoding="utf-8")
     second.write_text(second_text, encoding="utf-8")
@@ -5202,6 +5207,8 @@ async def test_owner_chat_composes_two_independent_file_observations(monkeypatch
     if derive == "both":
         message = (f"Read `{first}`. Read `{second}`. "
                    "Then compare the procedure from the first result with the procedure from the second result.")
+    if derive == "law":
+        message = f"Read `{first}`. Read `{second}`. Then apply the law from the first result to the second result."
     body = chat.ChatRequest(message=message)
     payload = json.loads((await chat.api_chat(body, request, None, None)).body)
     assert payload["status"] == "bound_operation_group_observed", payload
@@ -5209,14 +5216,17 @@ async def test_owner_chat_composes_two_independent_file_observations(monkeypatch
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] is first_exists
     assert paths == [str(first), str(second)] and turns[0] is turns[1]
     members = [row["payload"] for row in turns[0].receipts() if row["kind"] == "operation_group_member"]
-    derived_index = 2 if derive == "implicit" else 1
-    assert members[1 if derive in {"implicit", "both"} else -2]["status"] == "bound_file_observed"
+    derived_index = 2 if derive in {"implicit", "law"} else 1
+    assert members[1 if derive in {"implicit", "both", "law"} else -2]["status"] == "bound_file_observed"
     if first_exists:
         second_digest = canonical_request_hash({"path": str(second), "text": second_text})
         observed = members[-1]["computation_evidence"]
         if derive == "both":
             assert "same canonical computation structure" in payload["response"]
             assert list(observed[:2]) == [members[index]["computation_evidence"][-1] for index in (2, 3)]
+        elif derive == "law":
+            assert "The rechecked law predicts" in payload["response"] and '"output": true' in payload["response"]
+            assert list(observed[:2]) == [members[derived_index]["computation_evidence"][-1], second_digest]
         elif derive:
             assert "computed 33" in payload["response"]
             assert list(observed[:2]) == [members[derived_index]["computation_evidence"][-1], second_digest]

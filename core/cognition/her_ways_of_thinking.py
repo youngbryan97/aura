@@ -40,6 +40,7 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from core.cognition import forms_her_engines_take as takes
 from core.cognition.boolean_expression import BooleanExpression, read_boolean_expression
+from core.cognition.boolean_law import BooleanLaw, BooleanLawApplication
 from core.cognition.distinct_placements import DistinctPlacementInput
 from core.cognition.finite_game_history import FiniteHistoryGame
 from core.cognition.finite_nonloss import FiniteNonLoss
@@ -632,6 +633,18 @@ async def finite_abstraction_transfer(concern: Concern) -> Worked | DeferredWork
             "transports tile-local positions and checks which permutations preserve unit adjacency")
 async def lattice_tiles(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("lattice tiles", LatticeTilesSpec, concern)
+
+
+@_exact_way("boolean law", BooleanLaw, "inferring a Boolean polynomial from observations",
+            "fits a uniquely determined low-degree relation and checks it on separate observed assignments")
+async def boolean_law(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("boolean law", BooleanLaw, concern)
+
+
+@_exact_way("boolean law application", BooleanLawApplication, "applying a retained Boolean polynomial",
+            "replays a previously checked law and evaluates independently supplied assignments")
+async def boolean_law_application(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("boolean law application", BooleanLawApplication, concern)
 
 
 @_exact_way("boolean expression", BooleanExpression, "deriving possible values of a Boolean expression",

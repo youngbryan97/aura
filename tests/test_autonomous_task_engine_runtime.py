@@ -838,7 +838,7 @@ async def test_two_observed_results_feed_a_comparison_after_plan_recovery(monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("implicit", [False, True, "both"])
+@pytest.mark.parametrize("implicit", [False, True, "both", "law"])
 async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monkeypatch, tmp_path, implicit):
     from core.cognition import invoking_herself
     from core.learning.observed_procedure import EXAMPLES_SCHEMA, INPUTS_SCHEMA
@@ -864,6 +864,11 @@ async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monke
             "support": [{"inputs": [6, 7], "output": 42}, {"inputs": [9, -4], "output": -36}],
             "checks": [{"inputs": [11, 3], "output": 33}, {"inputs": [-3, 6], "output": -18}],
         })
+    if implicit == "law":
+        from tests.test_boolean_law import _examples
+        examples.write_text(json.dumps({"schema": "aura.native_problem.v1", "backend": "boolean law",
+                                        "inputs": _examples(["one", "two", "three", "four"])}), encoding="utf-8")
+        inputs_text = json.dumps({"schema": "aura.boolean_law_inputs.v1", "inputs": [[True] * 4]})
     new_inputs.write_text(inputs_text, encoding="utf-8")
     reads = []
 
@@ -887,6 +892,9 @@ async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monke
     if implicit == "both":
         goal = (f"Read {examples}. Read {new_inputs}. "
                 "Then compare the procedure from the first result with the procedure from the second result.")
+    if implicit == "law":
+        goal = (f"Read {examples}. Read {new_inputs}. "
+                "Then apply the law from the first result to the second result.")
     plan = await engine._decompose_goal(goal, "apply", None)
     expected = ["read_file", "read_file", "derive_procedure"] if implicit else ["read_file", "derive_procedure", "read_file"]
     if implicit == "both":
@@ -894,6 +902,8 @@ async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monke
         assert plan.steps[3].result_bindings["source"].source_step == plan.steps[1].step_id
         assert plan.steps[-1].result_bindings["left"].source_step == plan.steps[2].step_id
         assert plan.steps[-1].result_bindings["right"].source_step == plan.steps[3].step_id
+    elif implicit == "law":
+        assert [step.tool for step in plan.steps] == ["read_file", "read_file", "infer_boolean_law", "apply_retained_boolean_law"]
     else:
         assert [step.tool for step in plan.steps] == [*expected, "apply_retained_procedure"]
 
@@ -902,14 +912,14 @@ async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monke
     await engine._execute_step_with_retry(plan.steps[1], plan)
     if implicit:
         await engine._execute_step_with_retry(plan.steps[2], plan)
-    artifact = plan.steps[2 if implicit else 1].observed_outputs["procedure"]
+    artifact = plan.steps[2 if implicit else 1].observed_outputs["law" if implicit == "law" else "procedure"]
     restored = TaskPlan.from_runtime_dict(json.loads(json.dumps(plan.to_runtime_dict())))
     application_receipts = []
     verify_step = engine._verify_step
 
     async def verify_and_record(step, raw_result):
         verified = await verify_step(step, raw_result)
-        if verified and step.tool in {"apply_retained_procedure", "compare_retained_procedures"}:
+        if verified and step.tool in {"apply_retained_procedure", "compare_retained_procedures", "apply_retained_boolean_law"}:
             application_receipts.append(raw_result["procedure_evidence"])
         return verified
 
@@ -925,6 +935,11 @@ async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monke
         assert evidence["counterexample"] is not None
         assert evidence["checked_inputs"] == 8
         assert not evidence["same_structure"]
+        return
+    if implicit == "law":
+        assert "The rechecked law predicts" in result.summary
+        assert evidence["worker_evidence"]["law_receipt_sha256"] == artifact["receipt_sha256"]
+        assert evidence["worker_evidence"]["predictions"] == [{"inputs": [True]*4, "output": True}]
         return
     assert "computed 33" in result.summary
     assert evidence["procedure_receipt_sha256"] == artifact["receipt_sha256"]

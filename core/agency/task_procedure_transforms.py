@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Mapping
 from typing import Any, NewType
@@ -11,9 +12,10 @@ from core.cognition.worked_apart import DeferredWork, worked_apart
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
 CheckedProcedureArtifact = NewType("CheckedProcedureArtifact", dict[str, Any])
+CheckedBooleanLawArtifact = NewType("CheckedBooleanLawArtifact", dict[str, Any])
 
 
-def procedure_input_digest(value: ObservedFileText | CheckedProcedureArtifact) -> str:
+def procedure_input_digest(value: ObservedFileText | CheckedProcedureArtifact | CheckedBooleanLawArtifact) -> str:
     return canonical_request_hash(value.model_dump() if isinstance(value, ObservedFileText) else value)
 
 
@@ -109,6 +111,61 @@ async def compare_retained_procedures(left: CheckedProcedureArtifact, right: Che
             "procedure_evidence": evidence}
 
 
+async def infer_boolean_law(source: ObservedFileText) -> dict[str, Any]:
+    """Fit a law to an independently observed typed example document."""
+    from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, read_native_problem, work_out_native_problem
+
+    observed = await asyncio.to_thread(read_native_problem, source.text, max_chars=OBSERVED_PROBLEM_CHARS)
+    if observed is None or observed[0] != "boolean law":
+        return {"ok": False, "error": "The source does not contain Boolean-law observations."}
+    digest = procedure_input_digest(source)
+    result = await work_out_native_problem(source.text, within_s=12.0, max_chars=OBSERVED_PROBLEM_CHARS,
+                                           source_roots=("file-reading:" + digest,))
+    if result is not None and result.receipt["status"] == "deferred":
+        return {"ok": False, "status": "deferred", "reason": result.text}
+    if result is None or not result.complete or (result.receipt.get("worker_evidence") or {}).get("status") != "proved":
+        return {"ok": False, "error": result.text if result is not None else "No law was established."}
+    return {"ok": True, "verified": True, "summary": result.text, "procedure_evidence": result.receipt,
+            "input_digests": {"source": digest}}
+
+
+async def apply_retained_boolean_law(artifact: CheckedBooleanLawArtifact, source: ObservedFileText) -> dict[str, Any]:
+    """Apply the selected law to a separately observed input document."""
+    from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, work_out_native_problem
+    from core.cognition.structured_operation_arguments import read_json_literal
+
+    try:
+        document = read_json_literal(source.text)
+        if (not isinstance(document, dict) or document.keys() != {"schema", "inputs"}
+                or document["schema"] != "aura.boolean_law_inputs.v1"):
+            raise ValueError("The input file does not declare Boolean assignments.")
+        notation = json.dumps({"schema": "aura.native_problem.v1", "backend": "boolean law application",
+                               "inputs": {"law_receipt": artifact, "queries": document["inputs"]}})
+    except (TypeError, ValueError, RecursionError) as exc:
+        return {"ok": False, "error": str(exc)}
+    digests = {"artifact": procedure_input_digest(artifact), "source": procedure_input_digest(source)}
+    result = await work_out_native_problem(notation, within_s=12.0, max_chars=OBSERVED_PROBLEM_CHARS,
+                                           source_roots=tuple(digests.values()))
+    if result is not None and result.receipt["status"] == "deferred":
+        return {"ok": False, "status": "deferred", "reason": result.text}
+    if (result is None or not result.complete
+            or (result.receipt.get("worker_evidence") or {}).get("law_receipt_sha256") != artifact.get("receipt_sha256")):
+        return {"ok": False, "error": result.text if result is not None else "No application was established."}
+    return {"ok": True, "verified": True, "summary": result.text, "procedure_evidence": result.receipt,
+            "input_digests": digests}
+
+
+def checked_boolean_law_artifact(result: Any) -> CheckedBooleanLawArtifact:
+    """Only a rechecked acquired law can fill an application operand."""
+    from core.cognition.boolean_law import verified_boolean_law
+
+    if not isinstance(result, Mapping) or result.get("ok") is not True or result.get("verified") is not True:
+        raise ValueError("The learning operation was not verified.")
+    artifact = result.get("procedure_evidence")
+    verified_boolean_law(artifact)
+    return CheckedBooleanLawArtifact(artifact)
+
+
 OBSERVED_PROCEDURE_TRANSFORMS = (
     (ResultTransform("derive", "source", "Derive and check an exact procedure from the observed examples.", derived_output="procedure"),
      derive_procedure, {"source": ObservedFileText}),
@@ -121,6 +178,10 @@ OBSERVED_PROCEDURE_TRANSFORMS = (
      compare_observed_text, {"left": ObservedFileText, "right": ObservedFileText}),
     (ResultTransform("compare", "left", "Compare two independently derived procedures.", peer_field="right"),
      compare_retained_procedures, {"left": CheckedProcedureArtifact, "right": CheckedProcedureArtifact}),
+    (ResultTransform("infer", "source", "Infer a checked law from the observed Boolean assignments.", derived_output="law"),
+     infer_boolean_law, {"source": ObservedFileText}),
+    (ResultTransform("apply", "artifact", "Recheck the selected law and evaluate new Boolean assignments.", peer_field="source"),
+     apply_retained_boolean_law, {"artifact": CheckedBooleanLawArtifact, "source": ObservedFileText}),
 )
 
 
@@ -149,4 +210,6 @@ def observed_procedure_result_ports(adapter: Any) -> dict[str, ResultPort]:
     ports = {"source_text": ResultPort(AttributedSourceText, checked_procedure_text)}
     if adapter is derive_procedure:
         ports["procedure"] = ResultPort(CheckedProcedureArtifact, checked_procedure_artifact)
+    if adapter is infer_boolean_law:
+        ports["law"] = ResultPort(CheckedBooleanLawArtifact, checked_boolean_law_artifact)
     return ports

@@ -940,3 +940,24 @@ a new reading. The ordinary browser control experiment now records the
 regional result alongside the raw trace. General camera and desktop
 scene interpretation and durable transfer of the learned layout across
 arbitrary applications remain open.
+
+
+The Boolean law learner derives an algebraic normal form over GF(2)
+from observed input and output assignments. It searches low polynomial
+degrees, retains the smallest consistent degree, and solves the
+coefficient constraints by elimination. If the coefficients remain
+underdetermined, the next requested experiment contributes an
+independent equation. Contradictory support has an explicit inconsistent
+row combination. The separately supplied checks can refute the frozen
+candidate without changing its coefficients.
+
+The native worker and [induction tests](../tests/test_boolean_law.py)
+fit a relation on eleven independently generated observations and
+verify it on five different assignments. A checked law is a reusable
+typed result port. The chat and recovered task paths can derive it
+from one observed file, then apply it to separate Boolean inputs.
+Application replays both the learned coefficients and the earlier
+checks. A rehashed change to the recorded terms is rejected. The
+qualification concerns the declared degree family, observed inputs,
+and independent checks. The same learner still requires a Boolean
+observation representation and an observable output.

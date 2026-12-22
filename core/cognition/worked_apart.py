@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from core.cognition.boolean_expression import evaluate_boolean_expression
+from core.cognition.boolean_law import apply_boolean_law, derive_boolean_law
 from core.cognition.paired_delimiters import complete_delimiter_prefix
 
 __all__ = ["DeferredWork", "ENGINES", "Worked", "worked_apart"]
@@ -1819,6 +1820,8 @@ _EngineAnswer = tuple[str, str, str] | tuple[str, str, str, dict[str, Any]]
 _REPLAYABLE_ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "paired delimiters": complete_delimiter_prefix,
     "boolean expression": evaluate_boolean_expression,
+    "boolean law": derive_boolean_law,
+    "boolean law application": apply_boolean_law,
 }
 
 
