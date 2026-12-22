@@ -89,7 +89,7 @@ def _set_with(monkeypatch, hand, shown, *, label_for="Depth", start="24", unread
         return {**_form("" if shown.get("unread") else shown["depth"]), "window_number": windows[1]}
 
     async def chosen(target_app, name, labels):
-        return labels.index(label_for) if label_for in labels else None
+        return (labels.index(label_for) if label_for in labels else None), None
 
     import core.capabilities.host_automation as host_automation
     import core.skills.screen_pursuit as pursuit
@@ -224,7 +224,7 @@ def test_a_choice_beside_a_label_is_pressed_and_read_back(monkeypatch, after_val
         return form(after_value, after_window)
 
     async def chosen(target_app, name, labels):
-        return labels.index("Number of threads")
+        return labels.index("Number of threads"), None
 
     monkeypatch.setattr(host_automation, "get_host_automation", lambda: _Hand({"depth": "24"}))
     monkeypatch.setattr(surface, "click_normalized", click)

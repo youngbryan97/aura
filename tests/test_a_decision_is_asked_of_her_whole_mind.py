@@ -264,10 +264,10 @@ def test_which_control_sets_a_setting_is_asked_of_her_whole_mind_and_her_memory_
     key = "A Board App|the other player's strength"
     remember(mind.KEPT, {setting.WHICH_CONTROL: {"situations": {key: {"Depth": [2, 2], "Unknown ELO": [0, 3]}}}})
     assert asyncio.run(setting._the_label_for("A Board App", "the other player's strength",
-                                              ["Unknown ELO", "Moves"])) is None
+                                              ["Unknown ELO", "Moves"]))[0] is None
     # The form for a new game: the control that set it before.
     assert asyncio.run(setting._the_label_for("A Board App", "the other player's strength",
-                                              ["Depth", "Unknown ELO", "Number of threads"])) == 0
+                                              ["Depth", "Unknown ELO", "Number of threads"]))[0] == 0
 
 
 def test_a_setting_needs_its_observed_label_or_outcomes_for_this_application(monkeypatch):
@@ -280,9 +280,9 @@ def test_a_setting_needs_its_observed_label_or_outcomes_for_this_application(mon
         pytest.fail("Embedding similarity cannot pick a setting to change.")
 
     monkeypatch.setattr(mind, "_key_vectors", forbidden)
-    assert asyncio.run(setting._the_label_for("Mixer", "input volume", ["Level", "Output volume"])) is None
-    assert asyncio.run(setting._the_label_for("Mixer", "input volume", ["Level", "Input Volume"])) == 1
-    assert asyncio.run(setting._the_label_for("Mixer", "input volume", ["INPUT VOLUME", "Input Volume"])) is None
+    assert asyncio.run(setting._the_label_for("Mixer", "input volume", ["Level", "Output volume"]))[0] is None
+    assert asyncio.run(setting._the_label_for("Mixer", "input volume", ["Level", "Input Volume"]))[0] == 1
+    assert asyncio.run(setting._the_label_for("Mixer", "input volume", ["INPUT VOLUME", "Input Volume"]))[0] is None
 
 
 @pytest.mark.parametrize("number,app,window,expected", [

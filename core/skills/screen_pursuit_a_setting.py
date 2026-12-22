@@ -24,9 +24,12 @@ import logging
 import re
 import time
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.runtime.wall_clock import monotonic_time
+
+if TYPE_CHECKING:
+    from core.cognition.a_decision_asked_of_her_mind import Heard
 
 logger = logging.getLogger("Aura.ScreenPursuit.ASetting")
 
@@ -41,7 +44,6 @@ PUT_BACK = "settings-her-practice-changed"
 #: The kind of decision which control sets a setting is, as her whole mind is asked it
 #: (core/cognition/a_decision_asked_of_her_mind.py).
 WHICH_CONTROL = "which control sets a setting"
-_HEARD: contextvars.ContextVar[Any] = contextvars.ContextVar("which_control_heard", default=None)
 
 SETTING = re.compile(r",?\s*\bwith (?P<name>[^,.;]+?) set to (?P<value>\d+(?:\.\d+)?)", re.I)
 #: How far apart, as a share of the window's height, a label and its number may stand on one row; and how far above a
@@ -391,7 +393,7 @@ def numbers_beside_labels(reading: dict[str, Any]) -> dict[str, list[dict[str, A
     return found
 
 
-async def _the_label_for(target_app: str, name: str, labels: list[str]) -> int | None:
+async def _the_label_for(target_app: str, name: str, labels: list[str]) -> tuple[int | None, Heard]:
     """Choose a control from its observed label and outcomes for this application and setting."""
     from core.cognition.a_decision_asked_of_her_mind import Asked, ask_her_mind
 
@@ -399,8 +401,7 @@ async def _the_label_for(target_app: str, name: str, labels: list[str]) -> int |
                   situation={"application": target_app, "setting": name},
                   given_up_after=SETTING_ATTEMPTS, within_s=SHOWS_IN_S * 20, same_situation_only=True)
     heard = await ask_her_mind(asked)
-    _HEARD.set(heard)
-    return labels.index(heard.chosen) if heard.chosen in labels else None
+    return (labels.index(heard.chosen) if heard.chosen in labels else None), heard
 
 
 def _register_her_faculties() -> None:
@@ -454,7 +455,6 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
     # alone does not tell the strength the next game is to be played at from a rating shown of the last. LIVE 29
     # November 2026 a finished game's window showed "Aura / Unknown ELO", and she set her own rating in the last
     # game's record to 24 for the other player's strength, where on 27 November she had set it by "Depth".
-    heard_token = _HEARD.set(None)
     for scrolled in range(SCROLLS_AT_MOST + 1):
         beside = numbers_beside_labels(reading)
         # What the window holds further down is read with what it shows, where its application says it: a person
@@ -462,7 +462,7 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
         further, _given = _numbers_the_tree_gives(reading, out_of_view=True)
         labels = [label for label in [*beside, *(one for one in further if further[one] and one not in beside)]
                   if label not in not_fields]
-        chosen = await _the_label_for(window_app, name, labels) if labels else None
+        chosen, heard = await _the_label_for(window_app, name, labels) if labels else (None, None)
         if chosen is not None and labels[chosen] not in beside:
             # Out of view: brought into view by its application, and read again where it now is.
             from .screen_pursuit_a_way_on import brought_into_view
@@ -533,7 +533,7 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
             has = await _what_has_the_typing(host)
             logger.info("pressing the %s beside %r gave no field to type in: %s has the typing", field["text"], label,
                         has[0] if has else "what cannot be read")
-            _came_of_it(label, False)
+            _came_of_it(heard, label, False)
             return False
         await host.hotkey("command", "a", expect_app=window_app)
         # "Choose all" is an item of an application's menu, and one without it types after what is there: 13 December
@@ -569,13 +569,11 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
         _noted(target_app, name, before, value)
         # Read back is not yet the control that sets it: that is told when what the goal asks begins, by whether this
         # control stood on the screen it began from.
-        heard = _HEARD.get()
         if heard is not None:
             keep.setdefault("settings_waiting", []).append({
                 "heard": heard, "label": label, "value": value, "app": target_app, "window": window_number,
                 "choice": is_choice, "control": numbers[0].get("at"),
             })
-        _HEARD.reset(heard_token)
         _tell(f"I set \"{label}\" to {value}, for {name}.")
         logger.info("set %r to %s in %r, for %s", label, value, target_app, name)
         return True
@@ -583,7 +581,7 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
     # Typed and not seen there: the window is looked at again before what the goal asks is pressed, as a person
     # looks again at a form before sending it. LIVE 27 November 2026 at 20:37 "Start game" was pressed next.
     if tried[name] >= SETTING_ATTEMPTS:
-        _came_of_it(label, False)
+        _came_of_it(heard, label, False)
     return tried[name] < 2
 
 
@@ -597,10 +595,9 @@ def only_filled_in_since(keep: dict[str, Any]) -> bool:
     return keep.get("filled_in_after") == _ways_on_answered(keep) and not keep.get("way_on_found_nothing")
 
 
-def _came_of_it(label: str, good: bool) -> None:
+def _came_of_it(heard: Heard | None, label: str, good: bool) -> None:
     from core.cognition.a_decision_asked_of_her_mind import came_of_it
 
-    heard = _HEARD.get()
     if heard is not None:
         came_of_it(heard, label, good)
 
