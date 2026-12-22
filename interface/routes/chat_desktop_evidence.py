@@ -686,7 +686,7 @@ async def _collect_desktop_required_search_evidence(
 ) -> dict[str, Any] | None:
     from core.conversation.what_the_world_says import inferred_public_query
 
-    should_collect, _query, contract = _should_collect_desktop_required_search_evidence(user_message)
+    should_collect, _query, contract = await asyncio.to_thread(_should_collect_desktop_required_search_evidence, user_message)
     if not should_collect:
         return None
     tool_query = await asyncio.to_thread(inferred_public_query, user_message)
@@ -1282,20 +1282,20 @@ async def _what_the_world_says_for_the_turn(
     # A search run as a tool records its own time, which is not counted twice.
     receipt, looking_began = current_receipt(), time.monotonic()
     tool_before = receipt.latency_s.get("tool", 0.0) if receipt is not None else 0.0
-    should_collect, _query, contract = _should_collect_desktop_required_search_evidence(user_message)
+    # Off her event loop: each can read by meaning on her encoder. LIVE 22 December 2026, on it, one held the loop 32 seconds.
+    should_collect, _query, contract = await asyncio.to_thread(_should_collect_desktop_required_search_evidence, user_message)
     public_query = await asyncio.to_thread(inferred_public_query, user_message)
     # Her view is not research (core/language/her_view.py): the contract's
     # search stands down unless sources were asked for. Something current
     # still reaches outside below, and so does an instruction to look.
     from core.language.her_view import asks_for_her_view
 
-    if should_collect and asks_for_her_view(user_message) is True and not asks_for_sources(user_message):
+    if should_collect and await asyncio.to_thread(asks_for_her_view, user_message) is True and not asks_for_sources(user_message):
         should_collect = False
     try:
         from core.conversation.asks_about_the_world import wants_outside_evidence
 
-        seeks = wants_outside_evidence(user_message)
-        # It reads by meaning on her encoder: off her event loop.
+        seeks = await asyncio.to_thread(wants_outside_evidence, user_message)
         current = await asyncio.to_thread(_about_the_world_now, user_message, seeks)
         outside = should_collect or current or seeks
     except _CHAT_RECOVERABLE_ERRORS:

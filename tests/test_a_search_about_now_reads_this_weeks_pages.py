@@ -84,6 +84,33 @@ async def test_the_turns_reading_of_the_world_asks_for_this_weeks_pages_when_it_
 
 
 @pytest.mark.asyncio
+async def test_nothing_that_reads_by_meaning_runs_on_her_event_loop(monkeypatch):
+    """LIVE 22 December 2026: one of these waited 32 seconds for her encoder on the loop, and her helpers were taken for dead."""
+    import threading
+
+    from core.conversation import asks_about_the_world, what_the_world_says
+    from core.language import her_view
+    from interface.routes import chat_desktop_evidence as route
+
+    ran = {}
+
+    def reads(name, says):
+        return lambda *_args, **_kwargs: ran.setdefault(name, threading.current_thread()) and says
+
+    async def gather(*_args, **_kwargs):
+        return what_the_world_says.WorldEvidence()
+
+    monkeypatch.setattr(route, "_should_collect_desktop_required_search_evidence", reads("search", (True, "", None)))
+    monkeypatch.setattr(asks_about_the_world, "wants_outside_evidence", reads("outside", True))
+    monkeypatch.setattr(her_view, "asks_for_her_view", reads("view", False))
+    monkeypatch.setattr(route, "_about_the_world_now", reads("now", False))
+    monkeypatch.setattr(what_the_world_says, "gather_world_evidence", gather)
+    asked = "Who founded Tesla?"
+    await route._what_the_world_says_for_the_turn(asked, asked, session_id="")
+    assert ran.keys() == {"search", "outside", "view", "now"} and threading.current_thread() not in ran.values()
+
+
+@pytest.mark.asyncio
 async def test_timed_out_web_work_preserves_the_completed_local_read(monkeypatch):
     from core.conversation import what_the_world_says as world
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, turn_world_sources
