@@ -560,6 +560,9 @@ definitions exist. The finite trace worker can derive identities from
 complete exact measurements within one capture scope. Repeated trials and
 observed action inventories are still required to check the resulting graph.
 Missing coordinates and conflicting successors leave the graph unresolved.
+Window captures retain the declared measurement axes even when a reading
+is unavailable. An unread axis cannot disappear from the state definition
+merely because it was absent throughout the trace.
 The capture-derived identities carry no terminal values. The [grounding
 controls](../tests/test_grounded_finite_trace.py) exercise both paths.
 Separate reads within the same capture scope can settle a missing control

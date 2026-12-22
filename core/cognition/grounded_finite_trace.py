@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from itertools import combinations
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
 
 from core.cognition.finite_outcome_laws import (
     FiniteOutcomeLaw,
@@ -48,6 +48,7 @@ class CapturedMeasurement(BaseModel):
     sequence: int = Field(ge=0, lt=1 << 63)
     capture_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     measurements: MeasurementIntervals
+    layout_axes: list[_Name] | None = Field(default=None, min_length=1, max_length=16)
     controls: list[_Name] | None = Field(default=None, max_length=32)
     action_hints: list[_Name] = Field(default_factory=list, max_length=32)
 
@@ -58,11 +59,21 @@ class CapturedMeasurement(BaseModel):
             raise ValueError("the observed action hints repeat a choice")
         return hints
 
+    @model_validator(mode="after")
+    def _check_measurement_layout(self) -> CapturedMeasurement:
+        if self.layout_axes is not None:
+            axes = set(self.layout_axes)
+            if len(axes) != len(self.layout_axes) or not self.measurements.keys() <= axes:
+                raise ValueError("the measurement layout must declare each axis once and cover every reading")
+        return self
+
     @model_serializer(mode="wrap")
     def _serialize(self, serialize):
         result = serialize(self)
         if not self.action_hints:
             result.pop("action_hints", None)
+        if self.layout_axes is None:
+            result.pop("layout_axes", None)
         return result
 
 
@@ -230,8 +241,16 @@ def _admit_recorded_trials(
 def _exact_state_signatures(
     samples: list[CapturedMeasurement],
 ) -> tuple[dict[str, StateAnchor], set[str]]:
-    """Find complete point readings on the axes observed in the current capture scope."""
+    """Find complete point readings on the axes of the current capture layout."""
     axes = set().union(*(sample.measurements.keys() for sample in samples))
+    layouts = {frozenset(sample.layout_axes) for sample in samples if sample.layout_axes is not None}
+    if len(layouts) > 1:
+        raise ValueError("captures in one scope must agree on their measurement layout")
+    if layouts:
+        layout, = layouts
+        if not axes <= layout:
+            raise ValueError("the observed axes disagree with the declared measurement layout")
+        axes = set(layout)
     if len(axes) > 16:
         raise ValueError("the observed state uses more than 16 axes")
     anchors: dict[str, StateAnchor] = {}

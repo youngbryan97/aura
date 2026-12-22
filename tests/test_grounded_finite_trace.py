@@ -539,10 +539,22 @@ def test_window_measurements_leave_aliased_or_ocr_only_controls_unmeasured():
     discovery = discover_window_controls(readings, window_scope="scoped-owner")
     assert discovery is not None and len(measured.action_hints) == 3
     assert set(measured.action_hints) == {control.action_hint for control in discovery.controls}
-    trace = ground_finite_trace(GroundedFiniteTrace(starting_read=measured, trials=[]))
+    assert measured.layout_axes == sorted(features)
+    partial = ground_finite_trace(GroundedFiniteTrace(starting_read=measured, trials=[]))
+    assert partial["status"] == "unresolved" and partial["model"] is None
+    assert partial["observed_state_signatures"] == {}
+    assert partial["next_observation"]["sample_axes"] == ["ambiguous", "fractional_output", "ocr"]
+    complete = measure_window(readings, {"input": features["input"]}, window_scope="scoped-owner", sequence=3)
+    assert complete is not None
+    trace = ground_finite_trace(GroundedFiniteTrace(starting_read=complete, trials=[]))
     assert trace["status"] == "unresolved" and trace["model"]["observed_state_actions"] == 0
     assert trace["next_observation"]["kind"] == "probe_action"
     assert trace["next_observation"]["action"] in measured.action_hints
+    inconsistent = CapturedMeasurement.model_validate({
+        **complete.model_dump(), "sequence": 4, "capture_sha256": "0" * 64, "layout_axes": ["input", "extra"],
+    })
+    with pytest.raises(ValueError, match="agree on their measurement layout"):
+        ground_finite_trace(GroundedFiniteTrace(starting_read=complete, trials=[], state_reads=[inconsistent]))
     assert measure_window(replace(readings, captured_at=0), features, window_scope="scoped-owner", sequence=3) is None
     assert measure_window(replace(readings, captured_at=time.time() + 60), features,
                           window_scope="scoped-owner", sequence=3) is None

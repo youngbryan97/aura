@@ -261,7 +261,7 @@ def measure_window(
         sequence=sequence,
         capture_sha256=canonical_request_hash({"at": inventory.captured_at, "elements": witnesses, "observed": readings,
                                                **({"control_hints": hints} if hints else {})}),
-        measurements=readings, action_hints=hints,
+        measurements=readings, layout_axes=sorted(features), action_hints=hints,
     )
 
 
