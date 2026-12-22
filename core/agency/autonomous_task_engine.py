@@ -2879,10 +2879,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
     def _register_default_tools(self) -> None:
         """Register the core tool set that the engine can always use."""
-        from core.agency.task_procedure_transforms import (
-            OBSERVED_PROCEDURE_TRANSFORMS, CheckedProcedureArtifact, checked_procedure_artifact,
-            checked_procedure_text, derive_procedure,
-        )
+        from core.agency.task_procedure_transforms import OBSERVED_PROCEDURE_TRANSFORMS, observed_procedure_result_ports
         from core.cognition.floor_execution import FLOOR_TASK_TOOL
 
         async def _prove_floor(problem: str | ObservedFileText) -> dict[str, Any]:
@@ -3108,10 +3105,9 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         for transform, adapter, input_types in OBSERVED_PROCEDURE_TRANSFORMS:
             adapter.effect_scope = "pure_compute"
             adapter.result_input_types = input_types
-            adapter.result_ports = {"source_text": ResultPort(AttributedSourceText, checked_procedure_text)}
+            adapter.result_ports = observed_procedure_result_ports(adapter)
             adapter.result_transform = transform
             self._tool_registry[adapter.__name__] = adapter
-        derive_procedure.result_ports["procedure"] = ResultPort(CheckedProcedureArtifact, checked_procedure_artifact)
 
         logger.debug("TaskEngine: %d default tools registered", len(self._tool_registry))
 

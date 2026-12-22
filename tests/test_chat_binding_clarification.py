@@ -5067,11 +5067,13 @@ async def test_owner_chat_computes_only_from_complete_observations(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("first_exists", [True, False])
-async def test_owner_chat_composes_two_independent_file_observations(monkeypatch, tmp_path, first_exists):
+@pytest.mark.parametrize("derive", [True, False])
+async def test_owner_chat_composes_two_independent_file_observations(monkeypatch, tmp_path, first_exists, derive):
     from uuid import uuid4
 
     from core.container import ServiceContainer
     from core.ethics.conscience import Verdict
+    from core.learning.observed_procedure import EXAMPLES_SCHEMA, INPUTS_SCHEMA
     from core.runtime.chat_delivery_journal import canonical_request_hash
     from core.runtime.turn_outcome import current_turn
     from core.security.defensive_runtime import IngressDecision
@@ -5079,9 +5081,17 @@ async def test_owner_chat_composes_two_independent_file_observations(monkeypatch
     from interface.routes import chat
 
     first, second = tmp_path / "first.txt", tmp_path / "second.txt"
+    first_text, second_text = "alpha", "alps"
+    if derive:
+        first_text = json.dumps({
+            "schema": EXAMPLES_SCHEMA,
+            "support": [{"inputs": [4, 5], "output": 9}, {"inputs": [3, -2], "output": 1}],
+            "checks": [{"inputs": [2, 17], "output": 19}, {"inputs": [-7, 3], "output": -4}],
+        })
+        second_text = json.dumps({"schema": INPUTS_SCHEMA, "inputs": [19, 14]})
     if first_exists:
-        first.write_text("alpha", encoding="utf-8")
-    second.write_text("alps", encoding="utf-8")
+        first.write_text(first_text, encoding="utf-8")
+    second.write_text(second_text, encoding="utf-8")
     skill = FileOperationSkill()
     skill.root_dir = str(tmp_path)
     _registry(monkeypatch, _registration(FileOperationSkill, "state_mutation"))
@@ -5111,25 +5121,30 @@ async def test_owner_chat_composes_two_independent_file_observations(monkeypatch
                         services[name] if name in services else get_service(name, *args, **kwargs))
     monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("Native group reached inference")))
     request = SimpleNamespace(headers={"X-Idempotency-Key": f"file-pair-{uuid4().hex}"}, client=SimpleNamespace(host="test"))
-    body = chat.ChatRequest(message=f"Read `{first}`. Read `{second}`. Then compare the second result with the first result.")
+    message = (f"Read `{first}`. Then derive the first result. Read `{second}`. Then apply the second result to the third result."
+               if derive else f"Read `{first}`. Read `{second}`. Then compare the second result with the first result.")
+    body = chat.ChatRequest(message=message)
     payload = json.loads((await chat.api_chat(body, request, None, None)).body)
     assert payload["status"] == "bound_operation_group_observed", payload
     assert payload["live_turn_contract"]["model_generation_used"] is False
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] is first_exists
     assert paths == [str(first), str(second)] and turns[0] is turns[1]
     members = [row["payload"] for row in turns[0].receipts() if row["kind"] == "operation_group_member"]
-    assert members[1]["status"] == "bound_file_observed"
+    assert members[-2]["status"] == "bound_file_observed"
     if first_exists:
-        assert "first differ at character 4" in payload["response"]
-        observed = members[2]["computation_evidence"]
-        assert list(observed[:2]) == [
-            canonical_request_hash({"path": str(second), "text": "alps"}),
-            canonical_request_hash({"path": str(first), "text": "alpha"}),
-        ]
+        second_digest = canonical_request_hash({"path": str(second), "text": second_text})
+        observed = members[-1]["computation_evidence"]
+        if derive:
+            assert "computed 33" in payload["response"]
+            assert list(observed[:2]) == [members[1]["computation_evidence"][-1], second_digest]
+        else:
+            assert "first differ at character 4" in payload["response"]
+            first_digest = canonical_request_hash({"path": str(first), "text": first_text})
+            assert list(observed[:2]) == [second_digest, first_digest]
     else:
-        assert members[2]["status"] == "operation_prerequisite_unmet"
+        assert members[-1]["status"] == "operation_prerequisite_unmet"
         assert "did not finish" in payload["response"]
-        assert "computation_evidence" not in members[2]
+        assert "computation_evidence" not in members[-1]
     replay = json.loads((await chat.api_chat(body, request, None, None)).body)
     assert replay["response"] == payload["response"] and replay["turn_id"] == payload["turn_id"]
     assert paths == [str(first), str(second)]

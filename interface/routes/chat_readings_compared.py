@@ -22,18 +22,19 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
     from typing import Any
 
+    from core.agency.task_result_bindings import ResultPort
     from core.cognition.operation_requests import ResultConsumer
 
 
 @dataclass(frozen=True, slots=True)
-class FileResultComputation:
+class ResultComputation:
     reading: _OperationReading
     adapter: Callable[..., Awaitable[dict[str, Any]]]
-    inputs: tuple[tuple[str, int], ...]
+    inputs: tuple[tuple[str, int, str], ...]
 
 
 Readings = tuple[list[_OperationReading], FileReading | None, list[InquiryReading], list[BindingClarification]]
-GroupMember = tuple[str, _OperationReading | SourceComputationRequest | FileResultComputation]
+GroupMember = tuple[str, _OperationReading | SourceComputationRequest | ResultComputation]
 Group = tuple[bool, tuple[GroupMember, ...]] | SourceComputationRequest | str
 
 NOTHING_NAMED: Readings = ([], None, [], [])
@@ -84,36 +85,52 @@ def group_source(member: GroupMember) -> _OperationReading:
     operation = member[1]
     if isinstance(operation, SourceComputationRequest):
         return operation.source
-    return operation.reading if isinstance(operation, FileResultComputation) else operation
+    return operation.reading if isinstance(operation, ResultComputation) else operation
 
 
-def computation_from_prior_files(
+def computation_from_prior_results(
     consumer: ResultConsumer, member_indices: list[int], members: list[GroupMember], prerequisites: tuple[int, ...],
-) -> FileResultComputation | str:
-    """Bind numbered operands only where both have the required observed type."""
-    from core.agency.task_procedure_transforms import OBSERVED_PROCEDURE_TRANSFORMS
-    from core.agency.task_result_bindings import ObservedFileText
+) -> ResultComputation | str | None:
+    """Resolve explicit references through the registered input and output types."""
+    from core.agency.task_procedure_transforms import OBSERVED_PROCEDURE_TRANSFORMS, observed_procedure_result_ports
+    from core.agency.task_result_bindings import ObservedFileText, ResultPort, observed_file_text
 
-    first, second = consumer.result_number, consumer.peer_result_number
-    if first is None or second is None or max(first, second) > len(member_indices):
+    if consumer.result_number is None:
+        return None
+    indices = (consumer.result_number,) if consumer.peer_result_number is None else (
+        consumer.result_number, consumer.peer_result_number,
+    )
+    transforms = [(transform, adapter, input_types) for transform, adapter, input_types in OBSERVED_PROCEDURE_TRANSFORMS
+                  if transform.predicate == consumer.predicate and len(transform.input_fields) == len(indices)]
+    if not transforms:
+        return None
+    if min(indices) < 1 or max(indices) > len(member_indices):
         return "The calculation refers to a result that does not exist yet."
-    sources = member_indices[first - 1], member_indices[second - 1]
-    if sources[0] == sources[1]:
+    sources = tuple(member_indices[number - 1] for number in indices)
+    if len(set(sources)) != len(sources):
         return "Choose two distinct earlier results for this calculation."
+    ports: list[dict[str, ResultPort]] = []
     for index in sources:
         source = members[index][1]
-        if (not isinstance(source, _OperationReading) or source.pending is not None or source.arguments is None
-                or (source.name, source.operation, source.effect_scope) != (FileOperationSkill.name, "read", "read_only")):
-            return "The calculation needs two complete file observations."
-    matching = [(transform, adapter) for transform, adapter, input_types in OBSERVED_PROCEDURE_TRANSFORMS
-                if transform.predicate == consumer.predicate and transform.peer_field is not None
-                and input_types == dict.fromkeys(transform.input_fields, ObservedFileText)]
+        if isinstance(source, ResultComputation):
+            ports.append(observed_procedure_result_ports(source.adapter))
+        elif (isinstance(source, _OperationReading) and source.pending is None and source.arguments is not None
+              and (source.name, source.operation, source.effect_scope) == (FileOperationSkill.name, "read", "read_only")):
+            ports.append({"file_text": ResultPort(ObservedFileText, observed_file_text)})
+        else:
+            return "One of the requested operations supplies no usable observation."
+    matching = []
+    for transform, adapter, input_types in transforms:
+        outputs = [tuple(name for name, port in available.items() if port.annotation == input_types[field])
+                   for field, available in zip(transform.input_fields, ports, strict=True)]
+        if all(len(names) == 1 for names in outputs):
+            matching.append((transform, adapter, tuple(names[0] for names in outputs)))
     if len(matching) != 1:
-        return "No unique checked calculation accepts those two observations."
-    (transform, adapter), = matching
+        return "No unique checked calculation accepts the selected results."
+    (transform, adapter, outputs), = matching
     reading = _OperationReading(adapter.__name__, adapter, transform.predicate, "pure_compute", {}, "",
                                 prerequisites=tuple(sorted(set(prerequisites + sources))))
-    return FileResultComputation(reading, adapter, tuple(zip(transform.input_fields, sources, strict=True)))
+    return ResultComputation(reading, adapter, tuple(zip(transform.input_fields, sources, outputs, strict=True)))
 
 
 def source_computation(clause: str, source: _OperationReading, consumer: str) -> SourceComputationRequest | None:

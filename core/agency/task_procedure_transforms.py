@@ -6,10 +6,15 @@ import json
 from collections.abc import Mapping
 from typing import Any, NewType
 
-from core.agency.task_result_bindings import AttributedSourceText, ObservedFileText, ResultTransform
+from core.agency.task_result_bindings import AttributedSourceText, ObservedFileText, ResultPort, ResultTransform
 from core.cognition.worked_apart import DeferredWork, worked_apart
+from core.runtime.chat_delivery_journal import canonical_request_hash
 
 CheckedProcedureArtifact = NewType("CheckedProcedureArtifact", dict[str, Any])
+
+
+def procedure_input_digest(value: ObservedFileText | CheckedProcedureArtifact) -> str:
+    return canonical_request_hash(value.model_dump() if isinstance(value, ObservedFileText) else value)
 
 
 async def _work(
@@ -17,7 +22,6 @@ async def _work(
 ) -> dict[str, Any]:
     from core.cognition.invoking_herself import Concern, publish_closed_invocation
     from core.learning.observed_procedure import observed_receipt_matches
-    from core.runtime.chat_delivery_journal import canonical_request_hash
 
     observation = source.model_dump()
     arguments = {**observation, "apply": apply}
@@ -30,16 +34,20 @@ async def _work(
         return {"ok": False, "error": "Procedure computation ended without a checked result."}
     if not outcome.established:
         return {"ok": False, "error": outcome.how}
-    if not observed_receipt_matches(outcome.evidence, canonical_request_hash(observation), apply=apply):
+    input_digests = {"source": procedure_input_digest(source)}
+    if not observed_receipt_matches(outcome.evidence, input_digests["source"], apply=apply):
         return {"ok": False, "error": "The procedure receipt could not be matched to this observation."}
-    if artifact is not None and outcome.evidence.get("procedure_receipt_sha256") != artifact["receipt_sha256"]:
-        return {"ok": False, "error": "The computation did not use the selected procedure."}
+    if artifact is not None:
+        if outcome.evidence.get("procedure_receipt_sha256") != artifact["receipt_sha256"]:
+            return {"ok": False, "error": "The computation did not use the selected procedure."}
+        input_digests["artifact"] = procedure_input_digest(artifact)
     way = apply_procedure.__name__ if apply else derive_procedure.__name__
     publish_closed_invocation(
         Concern("", "checked procedure computation", task="procedure", private=True),
         way, {"status": "checked", "receipt_sha256": outcome.evidence["receipt_sha256"]}, verified=True,
     )
-    return {"ok": True, "verified": True, "summary": outcome.how, "procedure_evidence": outcome.evidence}
+    return {"ok": True, "verified": True, "summary": outcome.how, "procedure_evidence": outcome.evidence,
+            "input_digests": input_digests}
 
 
 async def derive_procedure(source: ObservedFileText) -> dict[str, Any]:
@@ -59,8 +67,6 @@ async def apply_retained_procedure(artifact: CheckedProcedureArtifact, source: O
 
 async def compare_observed_text(left: ObservedFileText, right: ObservedFileText) -> dict[str, Any]:
     """Compare two complete text observations without rereading their paths."""
-    from core.runtime.chat_delivery_journal import canonical_request_hash
-
     if left.text == right.text:
         first_difference = None
         summary = "The observed texts are identical."
@@ -70,11 +76,13 @@ async def compare_observed_text(left: ObservedFileText, right: ObservedFileText)
             min(len(left.text), len(right.text)) + 1,
         )
         summary = f"The observed texts first differ at character {first_difference}."
+    input_digests = {"left": procedure_input_digest(left), "right": procedure_input_digest(right)}
     return {
         "ok": True, "verified": True, "summary": summary,
+        "input_digests": input_digests,
         "procedure_evidence": {
             "schema": "aura.observed_text_comparison.v1",
-            "inputs": [canonical_request_hash(value.model_dump()) for value in (left, right)],
+            "inputs": list(input_digests.values()),
             "first_difference": first_difference,
         },
     }
@@ -111,3 +119,11 @@ def checked_procedure_artifact(result: Any) -> CheckedProcedureArtifact:
     if not isinstance(artifact, dict) or not observed_receipt_matches(artifact, artifact.get("source_sha256"), apply=False):
         raise ValueError("The operation did not return a checked procedure artifact.")
     return CheckedProcedureArtifact(artifact)
+
+
+def observed_procedure_result_ports(adapter: Any) -> dict[str, ResultPort]:
+    """The registered outputs of a checked procedure operation."""
+    ports = {"source_text": ResultPort(AttributedSourceText, checked_procedure_text)}
+    if adapter is derive_procedure:
+        ports["procedure"] = ResultPort(CheckedProcedureArtifact, checked_procedure_artifact)
+    return ports

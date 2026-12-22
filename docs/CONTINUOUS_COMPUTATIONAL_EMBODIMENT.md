@@ -519,6 +519,10 @@ The desktop chat API also binds a calculation to two numbered file
 observations. It records their digests in operand order with the checked
 result. If a read fails, the other independent read still runs and the
 calculation stays open. Replaying the delivered turn reuses its answer.
+The same route can derive a procedure from one file and apply it to inputs
+from a second file. The application checks the derivation receipt and the
+independently observed inputs. The API test confirms both evidence links
+and checks that a failed derivation leaves the independent read available.
 
 A later calculation can also take a checked procedure from one step and
 new inputs from another. On reopening the plan it checks both result

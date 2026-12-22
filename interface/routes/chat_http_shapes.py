@@ -44,6 +44,7 @@ class OperationOutput:
     computation_deferred: bool = False
     computation_evidence: tuple[str, ...] = ()
     execution_complete: bool | None = None
+    calculation_outputs: dict[str, Any] | None = None
 
     @property
     def prerequisite_complete(self) -> bool:
