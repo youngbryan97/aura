@@ -1,0 +1,211 @@
+"""How much of something words allow: a number, which side of it is meant, and what it is counted in.
+
+"At least 300 words", "80 to 120 words", "no longer than 30 words" and "between 4 and 6 kg" each give a floor, a ceiling or
+both. Which side a word of degree points to is WordNet's to say: "fewer" is the opposite of "more", "minimum" of "maximum",
+"short" of "long" (core/language/what_a_word_names.py). Only the prepositions and "exceed" have no opposite there.
+
+The interval reader was part of core/cognition/quantity_remainders.py, which could count only what has a physical unit. It is
+here so that a remainder and the length of a reply are read by one reader. ``how_long_a_reply_is_to_be`` is that reader put to
+a request. Until December 2026 only an exact count after "in", "with" or "exactly" was read there.
+
+MEASURED 21 December 2026 on the public IFEval prompts, which are practice material here. Before: 1 of 50 word limits and 2 of
+46 sentence limits. This reader was settled on half of the prompts and found 40 of the 47 limits of the other half. It also
+read 3 there that were not the reply's own length but that of its capitalized words. That was mended afterwards, so what it
+does with such a request has not been measured on prompts it had not seen.
+"""
+from __future__ import annotations
+
+import functools
+import math
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
+from fractions import Fraction
+from typing import Any
+
+__all__ = ["Allowed", "how_long_a_reply_is_to_be", "intervals_in", "number_said"]
+
+#: Prepositions of place that say which side of a number is meant, and the verb for going past one. WordNet has no opposite
+#: for them. The second value says whether the number itself is allowed.
+_BY_PLACE = {"over": (1, False), "beyond": (1, False), "exceed": (1, False), "under": (-1, False), "within": (-1, True)}
+#: What the parts of a piece of writing are called when its length is given.
+_WRITING_IS_COUNTED_IN = frozenset({"word", "sentence", "paragraph"})
+
+
+@dataclass(frozen=True, slots=True)
+class Allowed:
+    """The fewest and the most there may be of something."""
+
+    of: str
+    fewest: int
+    most: float
+
+    def is_kept_by(self, count: int) -> bool:
+        return self.fewest <= count <= self.most
+
+
+def number_said(token: Any) -> Fraction | None:
+    """The number one word gives, in figures or spelled out."""
+    from core.reasoning.mechanisms import evaluate_numeric_term
+    from core.voice.duplex.spoken_form import two_digit_cardinal
+
+    if token.pos_ != "NUM" or len(token.text) > 20:
+        return None
+    try:
+        value = evaluate_numeric_term(token.text.replace(",", ""))
+        return value if max(value.numerator.bit_length(), value.denominator.bit_length()) <= 256 else None
+    except (ArithmeticError, SyntaxError, ValueError):
+        words = two_digit_cardinal(token.text)
+        return Fraction(words) if words is not None else None
+
+
+def intervals_in(tokens: Sequence[Any]) -> Iterator[tuple[Fraction, Fraction, int, int]]:
+    """Each complete interval: its two ends and where it starts and stops. "From 3 to 5", "between 3 and 5", "3-5"."""
+    for at in range(len(tokens) - 2):
+        join = tokens[at + 1].lemma_
+        left = tokens[at - 1].lemma_ if at else ""
+        if (left, join) not in {("between", "and"), ("from", "to")} and join not in {"to", "-", "–", "—"}:
+            continue
+        lower, upper = number_said(tokens[at]), number_said(tokens[at + 2])
+        if lower is not None and upper is not None and 0 <= lower <= upper:
+            yield lower, upper, at - 1 if left in {"between", "from"} else at, at + 2
+
+
+@functools.lru_cache(maxsize=512)
+def _side(word: str) -> tuple[int, bool] | None:
+    """Which side of a number ``word`` means, 1 for a floor and -1 for a ceiling, and whether the number itself is allowed.
+
+    A comparative goes past the number ("more than 5"). A superlative stops at it, on the other side: the most there may be
+    is a ceiling, and the least a floor.
+    """
+    from core.language.what_a_word_names import degree_of, opposites
+
+    if word in _BY_PLACE:
+        return _BY_PLACE[word]
+    for floor, ceiling, allowed in (("more", "less", False), ("least", "most", True), ("minimum", "maximum", True), ("above", "below", False)):
+        if word == floor or floor in (opposites(word) or ()):
+            return (1 if word == floor else -1), allowed
+        if word == ceiling or ceiling in (opposites(word) or ()):
+            return (-1 if word == ceiling else 1), allowed
+    grown = {"many", "long", "large", "high", "great", "big"}
+    bases = degree_of(word) or frozenset()
+    if word.endswith("st") or not bases:
+        return None
+    if bases & grown:
+        return 1, False
+    return (-1, False) if any(grown & (opposites(base) or frozenset()) for base in bases) else None
+
+
+def _is_ruled_out(word: Any) -> bool:
+    """Whether a degree stands under a "no" or a "not" of its own clause: "no more than", "I don't want anything longer than"."""
+    for one in (word, *word.ancestors):
+        if any(child.dep_ == "neg" or child.lower_ == "no" for child in one.children) or one.lower_ == "nothing":
+            return True
+        if one.pos_ in {"VERB", "AUX"} and one.dep_ != "relcl":
+            return False
+    return False
+
+
+def _leading_up_to(document: Any, first: int) -> list[Any]:
+    """The words before a number that say how it is meant, back to the last one with a meaning of its own."""
+    said: list[Any] = []
+    for token in reversed(document[max(document[first].sent.start, first - 7):first]):
+        if _side(token.lower_) is None and _side(token.lemma_.lower()) is None and token.pos_ not in {"ADP", "DET", "SCONJ", "ADV", "PART", "AUX"} and not token.is_punct:
+            break
+        said.append(token)
+    return said
+
+
+def _allowed(document: Any, first: int, last: int, noun: Any) -> tuple[Fraction, float | Fraction] | None:
+    """The floor and the ceiling a single number gives, from the words before it, between it and its noun, and after."""
+    number = number_said(document[first])
+    if number is None:
+        return None
+    for word in document[last + 1:min(len(document), max(noun.i, last) + 4)]:
+        side = _side(word.lower_)
+        if word.lower_ == "+":
+            return number, math.inf
+        if side is not None and (document[word.i - 1].lower_ == "or" or word.pos_ in {"NOUN", "ADJ"} and side[1]):
+            return (number, math.inf) if side[0] > 0 else (Fraction(0), number)
+    before = _leading_up_to(document, first)
+    for word in before:
+        side = _side(word.lower_) or _side(word.lemma_.lower())
+        if side is None:
+            continue
+        way, allowed = side
+        if not allowed and _is_ruled_out(word):
+            way, allowed = -way, True
+        if way > 0:
+            return (number if allowed else number + 1), math.inf
+        return Fraction(0), number if allowed else number - 1
+    if any(word.lower_ == "up" for word in before) or any(one.lemma_.lower() == "limit" for one in noun.ancestors):
+        return Fraction(0), number
+    return None
+
+
+def _is_of_the_whole(noun: Any) -> bool:
+    """Whether a length is the reply's own, and not that of each part, of one part, or of some of its words."""
+    from core.language.what_a_word_names import first_sense_is_a
+
+    if noun.dep_ in {"nsubj", "nsubjpass"} and noun.head.pos_ in {"VERB", "AUX"} and noun.head.dep_ != "ROOT":
+        # "Have more than 4 words be in capitals": something is asked of those words.
+        return False
+    if any(child.dep_ == "conj" or child.dep_ == "amod" and _side(child.lower_) is None and child.lower_ != "total" for child in noun.children):
+        # "Capitalized words", "words or phrases": some of its words, and not all there are.
+        return False
+    if any(child.dep_ in {"relcl", "acl"} or child.dep_ == "prep" and child.lower_ in {"in", "with", "per"} and child.i > noun.i and child.i == noun.i + 1
+           for child in noun.children):
+        return False
+    for one in (noun, *noun.ancestors):
+        subjects = [child for child in one.children if child.dep_ in {"nsubj", "nsubjpass"}]
+        for holder in (*subjects, *([one] if one.pos_ == "NOUN" else [])):
+            if any(child.lower_ in {"each", "every", "per"} for child in holder.children):
+                return False
+            name = holder.lemma_.lower()
+            if name != noun.lemma_.lower() and (name in _WRITING_IS_COUNTED_IN or first_sense_is_a(name, "heading") or name == "line"):
+                return False
+        if one.pos_ in {"VERB", "AUX"} and one.dep_ != "relcl":
+            break
+    return True
+
+
+def how_long_a_reply_is_to_be(request: str) -> tuple[Allowed, ...] | None:
+    """The length a request sets for the whole reply, in words, sentences or paragraphs; None without her grammar.
+
+    Two lengths in one unit that cannot both hold are of two different things, and neither is given.
+    """
+    from core.language import english_grammar
+
+    document = english_grammar.parse(request)
+    if document is None:
+        return None
+    found: dict[str, list[Allowed]] = {}
+    ends = {last: (lower, upper, first) for lower, upper, first, last in intervals_in(document)}
+    inside = {index for last, (_, _, first) in ends.items() for index in range(first, last)}
+    for index, token in enumerate(document):
+        if index in inside or number_said(token) is None:
+            continue
+        noun = _what_it_counts(document, index)
+        if noun is None or not _is_of_the_whole(noun):
+            continue
+        limit = ends[index][:2] if index in ends else _allowed(document, index, index, noun)
+        if limit is not None and Fraction(limit[0]).denominator == 1:
+            found.setdefault(noun.lemma_.lower(), []).append(Allowed(noun.lemma_.lower(), int(limit[0]), limit[1] if limit[1] == math.inf else int(limit[1])))
+    kept = []
+    for name, limits in found.items():
+        fewest, most = max(one.fewest for one in limits), min(one.most for one in limits)
+        if fewest <= most:
+            kept.append(Allowed(name, fewest, most))
+    return tuple(kept)
+
+
+def _what_it_counts(document: Any, number: int) -> Any | None:
+    """The noun a number counts: the next one, past "or more" and a hyphen; or the one before, in "the number of words"."""
+    for token in document[number + 1:number + 7]:
+        if token.lemma_.lower() in _WRITING_IS_COUNTED_IN and token.pos_ in {"NOUN", "PROPN"}:
+            return token
+        if not (token.is_punct or token.pos_ in {"ADJ", "ADV", "SYM", "CCONJ"} or _side(token.lower_)):
+            break
+    for token in reversed(document[max(document[number].sent.start, number - 10):number]):
+        if token.lemma_.lower() in _WRITING_IS_COUNTED_IN and token.head.lower_ == "of" and token.head.head.lemma_.lower() in {"number", "count", "total"}:
+            return token
+    return None

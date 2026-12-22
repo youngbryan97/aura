@@ -688,7 +688,11 @@ def _requested_required_phrases(user_message: Any) -> tuple[str, ...]:
 
 def has_requested_word_count_contract(user_message: Any) -> bool:
     """Return True when the user gave an explicit word-count output contract."""
-    return _requested_word_count_range(user_message) is not None
+    if _requested_word_count_range(user_message) is not None:
+        return True
+    from core.cognition.how_much_is_allowed import how_long_a_reply_is_to_be
+
+    return any(limit.of == "word" for limit in how_long_a_reply_is_to_be(str(user_message or "")) or ())
 
 
 def _requested_list_item_count(user_message: Any) -> int:

@@ -101,6 +101,29 @@ def _covers_counted_answer_parts(reply: str, parts: tuple[tuple[str, int], ...])
     return len(lines) in boundaries
 
 
+def _lengths_not_kept(user: str, reply: str) -> list[str]:
+    """The lengths a request allows its reply ("at least 300 words", "fewer than five sentences") that the reply is outside.
+
+    Words are counted by her own reader of words, by the spaces between them and by unbroken runs of letters, and sentences by
+    her own reader and by the marks that end them. Counters differ over a hyphen, an apostrophe or an initial, so a length is
+    missed only where every one of them says so.
+    """
+    from core.cognition.how_much_is_allowed import how_long_a_reply_is_to_be
+
+    from .response_reliability_requests import _word_count
+    from .response_reliability_sentences import _split_sentences
+
+    counts = {
+        "word": (lambda: (_word_count(reply), len(reply.split()), len(re.findall(r"\w+", reply))), "missing_requested_word_count"),
+        "sentence": (lambda: (len(_split_sentences(reply)), len(re.findall(r"[.!?]+[^\w\s]*(?=\s|$)", reply))),
+                     "missing_requested_sentence_count"),
+    }
+    return [
+        counts[limit.of][1] for limit in how_long_a_reply_is_to_be(user) or ()
+        if limit.of in counts and not any(limit.is_kept_by(count) for count in counts[limit.of][0]())
+    ]
+
+
 def _instruction_coverage_reasons(user_message: Any, reply_text: Any) -> list[str]:
     from .response_reliability import (
         _FACT_COUNT_REQUEST_RE,
@@ -168,6 +191,8 @@ def _instruction_coverage_reasons(user_message: Any, reply_text: Any) -> list[st
     if requested_sentences is not None:
         if len(_split_sentences(reply)) != requested_sentences:
             reasons.append("missing_requested_sentence_count")
+
+    reasons.extend(one for one in _lengths_not_kept(user, reply) if one not in reasons)
 
     requested_lines = _requested_line_count(user)
     counted_parts = _counted_answer_parts(user)

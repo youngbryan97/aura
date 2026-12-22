@@ -1,0 +1,51 @@
+"""The length a request allows its reply is read from its grammar, and a reply outside it is known to be."""
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from core.cognition.how_much_is_allowed import how_long_a_reply_is_to_be
+
+
+def _read(request):
+    return {limit.of: (limit.fewest, limit.most) for limit in how_long_a_reply_is_to_be(request)}
+
+
+@pytest.mark.parametrize(("request_", "of", "limits"), [
+    ("Tell me about kelp in at least 300 words.", "word", (300, math.inf)),
+    ("Tell me about kelp. Your answer should be no longer than 30 words.", "word", (0, 30)),
+    ("Describe a lighthouse in fewer than five sentences.", "sentence", (0, 4)),
+    ("Describe a lighthouse in 80 to 120 words.", "word", (80, 120)),
+    ("Describe a lighthouse in more than 6 sentences.", "sentence", (7, math.inf)),
+])
+def test_a_limit_is_read_with_the_side_it_is_on(request_, of, limits):
+    assert _read(request_)[of] == limits
+
+
+@pytest.mark.parametrize("request_", [
+    "Describe a lighthouse. Write at least 5 words in capital letters.",
+    "Describe a lighthouse and have more than 4 words be in capital letters.",
+    "Describe a lighthouse with 5 to 10 capitalized words.",
+    "Write four paragraphs, and let each paragraph have at least 40 words.",
+    "She wrote more than 300 letters that winter. Why?",
+])
+def test_a_count_of_some_of_the_words_is_no_length(request_):
+    assert "word" not in _read(request_)
+
+
+def test_a_reply_outside_the_length_is_known_to_be():
+    from core.conversation.response_request_coverage import _lengths_not_kept
+
+    asked = "Tell me about kelp in at least 30 words."
+    assert _lengths_not_kept(asked, "Kelp is a large brown seaweed.") == ["missing_requested_word_count"]
+    assert _lengths_not_kept(asked, "Kelp grows fast in cold water. " * 6) == []
+    few = "Describe a lighthouse in fewer than three sentences."
+    assert _lengths_not_kept(few, "It stands tall. It turns. It warns ships.") == ["missing_requested_sentence_count"]
+
+
+def test_counters_that_differ_leave_the_length_alone():
+    from core.conversation.response_request_coverage import _lengths_not_kept
+
+    # Six words by the spaces, and more by the hyphens.
+    assert _lengths_not_kept("Name the tide in at most 6 words.", "A slow-moving, wind-driven, moon-led spring tide") == []

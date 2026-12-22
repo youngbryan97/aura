@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
+from core.cognition.how_much_is_allowed import intervals_in, number_said
+
 
 @dataclass(frozen=True, slots=True)
 class InventoryHandoff:
@@ -44,20 +46,6 @@ class InventoryRemainder:
         }
 
 
-def _number(token: Any) -> Fraction | None:
-    from core.reasoning.mechanisms import evaluate_numeric_term
-    from core.voice.duplex.spoken_form import two_digit_cardinal
-
-    if token.pos_ != "NUM" or len(token.text) > 20:
-        return None
-    try:
-        value = evaluate_numeric_term(token.text)
-        return value if max(value.numerator.bit_length(), value.denominator.bit_length()) <= 256 else None
-    except (ArithmeticError, SyntaxError, ValueError):
-        words = two_digit_cardinal(token.text)
-        return Fraction(words) if words is not None else None
-
-
 def _unit(token: Any) -> tuple[str, Any] | None:
     from core.engineering.units import DimensionError, rational_unit_scale
 
@@ -74,7 +62,7 @@ def _count(noun: Any) -> int | None:
     numerals = tuple(child for child in noun.children if child.dep_ == "nummod")
     if len(numerals) != 1 or any(not child.is_punct for child in numerals[0].children):
         return None
-    if (value := _number(numerals[0])) is not None and value.denominator == 1:
+    if (value := number_said(numerals[0])) is not None and value.denominator == 1:
         return int(value) if value >= 0 else None
     return None
 
@@ -82,17 +70,11 @@ def _count(noun: Any) -> int | None:
 def _range(sentence: Any) -> tuple[Fraction, Fraction, Any, str, Any, str] | None:
     """Bind the two numbers and the single unit in a complete interval expression."""
     tokens = tuple(sentence)
-    bounds = []
-    for opening, first, conjunction, last, measure in zip(
-        tokens, tokens[1:], tokens[2:], tokens[3:], tokens[4:], strict=False,
-    ):
-        left, join = opening.lemma_, conjunction.lemma_
-        if (left, join) not in {("between", "and"), ("from", "to")} and join not in {"to", "-", "–", "—"}:
-            continue
-        if (lower := _number(first)) is None or (upper := _number(last)) is None or not 0 <= lower <= upper:
-            continue
-        if (unit := _unit(measure)) is not None:
-            bounds.append((lower, upper, opening if left in {"between", "from"} else first, *unit, measure.text))
+    bounds = [
+        (lower, upper, tokens[first], *unit, tokens[last + 1].text)
+        for lower, upper, first, last in intervals_in(tokens)
+        if last + 1 < len(tokens) and (unit := _unit(tokens[last + 1])) is not None
+    ]
     return bounds[0] if len(bounds) == 1 else None
 
 
@@ -152,7 +134,7 @@ def _removed_count(action: Any, noun: Any) -> int | None:
         if partitive.lemma_ == "of" and len(referred := tuple(partitive.children)) == 1:
             (referent,) = referred
             if referent.dep_ == "pobj" and referent.text.casefold() == "them":
-                value = _number(target)
+                value = number_said(target)
                 if value is not None and value.denominator == 1 and value >= 0:
                     return int(value)
     return None
@@ -304,7 +286,7 @@ def read_inventory_remainder(text: str) -> InventoryRemainder | None:
             )
             if len(outcomes) != 1:
                 continue
-            threshold, target_unit = _number(numeral), _unit(measure)
+            threshold, target_unit = number_said(numeral), _unit(measure)
             if threshold is not None and target_unit is not None and target_unit[1] == dimension:
                 limits.append((">=" if extreme.lower_ == "least" else "<=", threshold, target_unit[0], measure, outcomes[0]))
         if len(limits) != 1 or len(differences) != 1 or differences[0][0] > total:
