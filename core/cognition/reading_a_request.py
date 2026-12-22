@@ -248,28 +248,42 @@ def _ways(tools: Mapping[str, type]) -> list[_Way]:
             for selector, wants, asked in [wants_of(form)] for action, wanted in wants.items()]
 
 
+def _counts(document: Any) -> list[Any]:
+    return [word for word in document if word.lemma_ == "many" and word.head.pos_ == "NOUN"
+            and any(child.lemma_ == "how" and child.dep_ == "advmod" for child in word.children)]
+
+
 def _count_role(question: str) -> str:
     """Read the counted noun phrase from a declared input question."""
-    counted = [word for word in parse(question) or ()
-               if word.lemma_ == "many" and word.head.pos_ == "NOUN"
-               and any(child.lemma_ == "how" and child.dep_ == "advmod" for child in word.children)]
+    counted = _counts(parse(question) or ())
     return _role_label(counted[0].head, unit_at=counted[0].i) if len(counted) == 1 else ""
 
 
 def _question_unit(question: str) -> QuantityInput | None:
-    """Read a unit supplied by the field's own question."""
+    """Resolve a single unmodified unit in the input question, including a direct count of that unit."""
     document = parse(question) if question else None
     if document is None:
         return None
-    for word in document:
-        if (word.dep_ == "pobj" and word.head.lemma_ == "in" and not tuple(word.children)
-                and word.head.i + 1 == word.i and all(tail.is_punct for tail in document[word.i + 1:])):
-            for unit in dict.fromkeys((word.text, word.lemma_)):
-                try:
-                    return QuantityInput(unit)
-                except (KeyError, ValueError):
-                    continue
-    return None
+    units = [word for word in document if word.dep_ == "pobj" and word.head.lemma_ == "in" and not tuple(word.children)
+             and word.head.i + 1 == word.i and all(tail.is_punct for tail in document[word.i + 1:])]
+    counted = _counts(document)
+    if len(counted) == 1 and counted[0].i == 1:
+        many = counted[0]
+        noun = many.head
+        # A modifier can change the dimension (square metres, metres per
+        # second) or name things instead of a length (parking meters).
+        if (noun.i == 2 and many.dep_ == "amod" and document[0].head == many
+                and all(child == many or child.is_punct for child in noun.children)):
+            units.append(noun)
+    found = []
+    for word in units:
+        for unit in dict.fromkeys((word.text, word.lemma_)):
+            try:
+                found.append(QuantityInput(unit))
+                break
+            except (KeyError, ValueError):
+                continue
+    return found[0] if len(found) == 1 else None
 
 
 def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed]) -> dict[str, Held] | None:

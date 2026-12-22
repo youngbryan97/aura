@@ -549,15 +549,29 @@ from the request and uses it to rule out incompatible inputs. The
 regression distinguishes counts of two different objects in an unfamiliar
 tool, even when the span reader points to the opposite quantities. Two
 counts for the same role leave the request open. A paired CPU replay of
-48 previously opened novel-tool requests returned the same results with
-and without this change. That replay used the direct reader and found
-22 exact, six incorrect and 20 unresolved readings in each run.
+48 previously opened novel-tool requests returned the same readings with
+and without this change.
 
-A numeric input question that explicitly ends in a unit can also bind a
-measurement in compatible units. The declared schema unit takes precedence.
-A paired direct-reader CPU replay on the same 48 previously opened requests
-went from 22 exact to 24 exact. Both changes were previously unresolved.
-Six incorrect readings persisted and 18 requests remained unresolved.
+A numeric input can take its unit from the declared question, either at
+the end (“in millimeters”) or as the single noun counted (“How many
+seconds should it last?”). Explicit schema metadata takes precedence.
+The reader rejects incompatible dimensions, fractional counts where an
+integer is required and values outside field limits.
+
+The first diagnostic compared dictionaries literally, counting one
+accepted spelling as an error. Rescoring the same cached CPU spans with
+[the suite scorer](../tools/replay_fresh_set.py) gives the following
+direct-reader results for the 48 complete requests. This reuses opened
+examples and does not measure live execution or blind generalization.
+
+| Input unit inference | Exact | Incorrect | Unresolved |
+| --- | ---: | ---: | ---: |
+| Disabled | 23 | 5 | 20 |
+| Final unit phrase | 25 | 5 | 18 |
+| Final phrase or counted unit | 27 | 5 | 16 |
+
+Both newly resolved duration requests used spellings allowed by their
+authors. The five incorrect readings persisted.
 
 The paired-delimiter specialist checks arbitrary declared token pairs in one
 pass. It derives the unique shortest closing suffix for a valid prefix or

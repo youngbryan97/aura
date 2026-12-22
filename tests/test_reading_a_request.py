@@ -141,6 +141,32 @@ def test_a_novel_tool_takes_the_unit_declared_in_its_question(unit, expected):
         assert read is not None and read.open == () and read.arguments == {"gap": expected}
 
 
+@pytest.mark.parametrize(("question", "amount", "expected"), (
+    ("How many seconds should it last?", "3 minutes", 180),
+    ("How many days should the cycle take?", "48 hours", 2),
+    ("How many days should the cycle take?", "18 hours", None),
+    ("How many seconds should it last?", "3 meters", None),
+    ("How many square meters are needed?", "3 meters", None),
+    ("How many parking meters are available?", "3 meters", None),
+    ("How many meters per second?", "3 meters", None),
+    ("How many seconds should it last?", "6 minutes", None),
+))
+def test_a_count_question_can_declare_a_single_unit(question, amount, expected):
+    class Cycle(BaseModel):
+        wanted: ClassVar[dict[str, Wanted]] = {"": Wanted("Someone wants to set a cycle.", ("period",))}
+        asked_for: ClassVar[dict[str, str]] = {"period": question}
+        period: Annotated[int, Field(ge=1, le=300)]
+
+    said = f"Set the cycle to {amount}."
+    read = reading_of(said, {"cycle": Cycle}, points=pointing({
+        Cycle.wanted[""].sentence: (said, 8.0), question: (amount, 6.0),
+    }))
+    if expected is None:
+        assert read is None or read.open == ("period",)
+    else:
+        assert read and not read.open and read.arguments == {"period": expected}
+
+
 def test_nothing_is_read_where_nothing_is_asked_for():
     said = "the blue bowls were fired last week"
     assert reading_of(said, TOOLS, points=pointing({Kiln.asked_for["pots"]: ("the blue bowls", 5.0)})) is None
