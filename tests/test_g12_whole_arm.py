@@ -69,7 +69,7 @@ def test_only_what_broke_is_asked_again_and_it_is_kept(tmp_path, monkeypatch) ->
     cases = [{"benchmark": "math500", "id": at, "group": "", "truth": "4", "request": f"{at}?"} for at in ("1", "2")]
     monkeypatch.setattr(arm, "every_request", lambda: cases)
     monkeypatch.setattr(arm, "her_reply", lambda _base, request, _session: replies[request].pop(0))
-    args = Namespace(output=tmp_path, math=2, ifbench=0, bbeh_per_task=0, base="", commit="abc", again=[], because="",
+    args = Namespace(output=tmp_path, math=2, ifbench=0, bbeh_per_task=0, base="", commit="abc", earlier=[], ids=None, again=[], because="",
                      stop_after=3)
     assert arm.ask(args) == 0
     with pytest.raises(SystemExit):
@@ -78,3 +78,31 @@ def test_only_what_broke_is_asked_again_and_it_is_kept(tmp_path, monkeypatch) ->
     kept = [json.loads(path.read_text()) for path in (tmp_path / "broken").glob("*.json")]
     assert [(row["id"], row["repaired_by"], bool(row["broke"])) for row in kept] == [("1", "def", True)]
     assert {json.loads(path.read_text())["broke"] for path in (tmp_path / "rows").glob("*.json")} == {""}
+
+
+@pytest.mark.parametrize(("reply", "truth", "strict", "second"), [
+    ("1779\n\n“He died in Hawaii in 1779.”\n\n“James Cook”, offline Wikipedia", "1779", True, True),
+    ("He left in 1771.\n\nSo the answer is 1779.", "1779", True, True),
+    ("fourteen\n\n“He exhibited fourteen.”\n\n“Robert Adams”", "14", False, True),
+    ("Kathy Sykes\n\n“Sykes won.”\n\n“Kohn Award”", "Professor Kathy Sykes", False, True),
+    # What she only quotes is no answer of hers, and a date without its day is a shorter answer that leaves a number out.
+    ("Town Hall Square\n\n“It stands before the Town Hall in 1998.”\n\n“Raekoja plats”", "1998", False, False),
+    ("May 2023\n\n“In May 2023 they left.”\n\n“Hillsong”", "May 10 2023", False, False),
+    ("", "1779", False, False),
+])
+def test_a_short_answer_is_read_where_she_puts_it(reply: str, truth: str, strict: bool, second: bool) -> None:
+    assert arm.earlier_right("simpleqa", reply, truth) == {"right": strict, "right_on_a_second_reading": second}
+
+
+def test_october_is_asked_from_the_half_nobody_opened_unless_its_own_questions_are_named(monkeypatch, tmp_path) -> None:
+    halves = {part: [{"id": f"simpleqa:{part}{n}", "request": "?", "truth": "4", "group": "", "benchmark": "simpleqa", "half": part}
+                     for n in range(9)] for part in ("development", "test")}
+    monkeypatch.setattr(arm, "earlier_requests", lambda names, part: halves[part])
+    (tmp_path / "ids").write_text("simpleqa:development3\nsimpleqa:development5\n")
+    asking = {"earlier": ["simpleqa=4"], "ids": None}
+    assert {case["half"] for case in arm._to_ask(Namespace(**asking))} == {"test"} and len(arm._to_ask(Namespace(**asking))) == 4
+    again = arm._to_ask(Namespace(**{**asking, "ids": tmp_path / "ids"}))
+    assert {case["id"] for case in again} == {"simpleqa:development3", "simpleqa:development5"}
+    (tmp_path / "ids").write_text("simpleqa:test3")
+    with pytest.raises(SystemExit):
+        arm._to_ask(Namespace(**{**asking, "ids": tmp_path / "ids"}))

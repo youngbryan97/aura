@@ -5,10 +5,14 @@ One new conversation a request, the same text word for word, the same graders. W
 a hash of each request's own id, fixed before any is asked: a run stopped early or carried on later has chosen nothing.
 
     run_g12_whole.py ask --output DIR [--math N] [--ifbench N] [--bbeh-per-task N] [--base URL]
+    run_g12_whole.py ask --output DIR --earlier simpleqa=100 musr=40 [--ids FILE]
     run_g12_whole.py score --output DIR --alone-math DIR --alone-bbeh DIR [--grader DIR]
 
 A row is written once. One that broke is moved to ``broken/`` by ``--again ID --because COMMIT``, which keeps it beside the
 commit that repaired what broke it, and the request is asked again.
+
+``--earlier`` asks the benchmarks October measured instead, from the half that was never opened. ``--ids`` names questions of the
+other half, the ones October asked, to be asked again and marked as practice.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -78,17 +83,56 @@ def every_request() -> list[dict[str, Any]]:
     return asked
 
 
+#: What October measured, by the loaders October used. Each has a half that was set aside and never opened.
+EARLIER = ("simpleqa", "mmlu_pro", "musr")
+
+
+def earlier_requests(names: Iterable[str], part: str) -> list[dict[str, Any]]:
+    """Each request of one half of those benchmarks, worded as October worded it."""
+    from tools import run_general_reasoning, run_knowledge_with_corpus
+
+    loaders = {"simpleqa": run_knowledge_with_corpus.tasks, **run_general_reasoning.LOADERS}
+    return [{**task, "benchmark": name, "half": part} for name in names for task in loaders[name](part)]
+
+
+def earlier_right(benchmark: str, reply: str, truth: str) -> dict[str, bool]:
+    """Whether a reply is right, by October's rule and, for SimpleQA, by a second reading.
+
+    October's rule for SimpleQA reads the last line, where her model alone put its answer. The whole of her can put the answer first
+    and its source after it, so the first line is read as well. The lines between them are what she quotes, and are not read. The second
+    reading also takes a number written as a word, and a shorter form of a name or a date that leaves out no number.
+    """
+    from tools.run_general_reasoning import correct
+    from tools.run_knowledge_with_corpus import _words, grade
+
+    if benchmark != "simpleqa":
+        return {"right": correct(benchmark, reply, truth)}
+    lines = [line.strip() for line in reply.splitlines() if line.strip()]
+    ends = list(dict.fromkeys((lines[0], lines[-1]))) if lines else []
+    strict = any(grade(line, truth) == "correct" for line in ends)
+    need = {_NUMBERS.get(word, word) for word in _words(truth)}
+    said = [{_NUMBERS.get(word, word) for word in _words(line)} for line in ends]
+    shorter = any(one and (need <= one or one <= need and {w for w in need if w[0].isdigit()} <= one) for one in said)
+    return {"right": strict, "right_on_a_second_reading": strict or shorter}
+
+
+_NUMBERS = {word: str(value) for value, word in enumerate((
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen "
+    "nineteen twenty").split())}
+
+
 def _place(case: dict[str, Any]) -> str:
     return hashlib.sha256(f"{ORDER}:{case['benchmark']}:{case['id']}".encode()).hexdigest()
 
 
-def chosen(cases: list[dict[str, Any]], *, math: int, ifbench: int, bbeh_per_task: int) -> list[dict[str, Any]]:
-    """The first so many of each by their place in the order, all three benchmarks mixed."""
+def chosen(cases: list[dict[str, Any]], *, math: int = 0, ifbench: int = 0, bbeh_per_task: int = 0,
+           earlier: Mapping[str, int] | None = None) -> list[dict[str, Any]]:
+    """The first so many of each by their place in the order, all the benchmarks mixed."""
     room: dict[tuple[str, str], int] = defaultdict(int)
     taken = []
     for case in sorted(cases, key=_place):
         kind = (case["benchmark"], case["group"] if case["benchmark"] == "bbeh" else "")
-        most = {"math500": math, "ifbench": ifbench, "bbeh": bbeh_per_task}[case["benchmark"]]
+        most = {"math500": math, "ifbench": ifbench, "bbeh": bbeh_per_task, **(earlier or {})}[case["benchmark"]]
         if room[kind] < most:
             room[kind] += 1
             taken.append(case)
@@ -170,10 +214,25 @@ def _row_path(output: Path, case: dict[str, Any]) -> Path:
     return output / "rows" / f"{case['benchmark']}-{hashlib.sha256(case['id'].encode()).hexdigest()[:24]}.json"
 
 
+def _to_ask(args: argparse.Namespace) -> list[dict[str, Any]]:
+    if not args.earlier:
+        return chosen(every_request(), math=args.math, ifbench=args.ifbench, bbeh_per_task=args.bbeh_per_task)
+    most = {name: int(count) for name, count in (one.split("=", 1) for one in args.earlier)}
+    if unknown := most.keys() - set(EARLIER):
+        raise SystemExit(f"not one of October's: {', '.join(sorted(unknown))}")
+    if args.ids:
+        wanted = set(args.ids.read_text(encoding="utf-8").split())
+        cases = [case for case in earlier_requests(most, "development") if case["id"] in wanted]
+        if missing := wanted - {case["id"] for case in cases}:
+            raise SystemExit(f"{len(missing)} of those ids are not in the practice half")
+        return chosen(cases, earlier=most)
+    return chosen(earlier_requests(most, "test"), earlier=most)
+
+
 def ask(args: argparse.Namespace) -> int:
     output = args.output.expanduser()
     (output / "rows").mkdir(parents=True, exist_ok=True)
-    cases = chosen(every_request(), math=args.math, ifbench=args.ifbench, bbeh_per_task=args.bbeh_per_task)
+    cases = _to_ask(args)
     if args.again:
         if not args.because:
             raise SystemExit("--again needs --because: the commit that repaired what broke it")
@@ -196,7 +255,7 @@ def ask(args: argparse.Namespace) -> int:
             payload = her_reply(args.base, case["request"], f"g12-{uuid.uuid4().hex[:16]}")
         except (OSError, TimeoutError, ValueError) as exc:
             payload = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
-        row = {**{key: case[key] for key in ("benchmark", "id", "group")}, "source_commit": args.commit, "began": began,
+        row = {**{key: case[key] for key in ("benchmark", "id", "group", "half") if key in case}, "source_commit": args.commit, "began": began,
                "seconds": round(time.time() - began, 1), "request_sha256": hashlib.sha256(case["request"].encode()).hexdigest(),
                "reply": str(payload.get("response") or ""), "broke": what_broke(payload), "payload": payload}
         path = _row_path(output, case)
@@ -254,6 +313,28 @@ def score(args: argparse.Namespace) -> int:
     return 0
 
 
+def score_earlier(args: argparse.Namespace) -> int:
+    """What she got of October's benchmarks, each half by itself, and how many of her answers no model had a part in."""
+    rows = [json.loads(path.read_text(encoding="utf-8")) for path in sorted((args.output.expanduser() / "rows").glob("*.json"))]
+    result: dict[str, Any] = {}
+    for name in EARLIER:
+        for part in ("test", "development"):
+            mine = [row for row in rows if row["benchmark"] == name and row.get("half") == part]
+            if not mine:
+                continue
+            truth = {case["id"]: case["truth"] for case in earlier_requests([name], part)}
+            answered = [(row, earlier_right(name, row["reply"], truth[row["id"]])) for row in mine if not row["broke"]]
+            alone = [right for row, right in answered if (row["payload"].get("live_turn_contract") or {}).get("model_generation_used") is False]
+            result[f"{name}, {'never opened' if part == 'test' else 'practice'}"] = {
+                "answered": len(answered), "broke_and_open": len(mine) - len(answered), "with_no_model": len(alone),
+                **{key: {"right": sum(right[key] for _row, right in answered), "with_no_model": sum(right[key] for right in alone),
+                         "interval": wilson(sum(right[key] for _row, right in answered), len(answered))}
+                   for key in (answered[0][1] if answered else ())}}
+    (args.output.expanduser() / "score_earlier.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
+    print(json.dumps(result, indent=1))
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parts = parser.add_subparsers(dest="part", required=True)
@@ -262,6 +343,8 @@ def main() -> int:
     asking.add_argument("--math", type=int, default=100)
     asking.add_argument("--ifbench", type=int, default=100)
     asking.add_argument("--bbeh-per-task", type=int, default=2)
+    asking.add_argument("--earlier", nargs="*", default=[], metavar="NAME=N", help=f"October's benchmarks: {', '.join(EARLIER)}")
+    asking.add_argument("--ids", type=Path, help="with --earlier: these questions of the practice half")
     asking.add_argument("--base", default="http://127.0.0.1:8123")
     asking.add_argument("--commit", required=True, help="the commit the copy being asked was started from")
     asking.add_argument("--again", nargs="*", default=[], help="ids of rows that broke, to be asked again")
@@ -272,8 +355,10 @@ def main() -> int:
     scoring.add_argument("--alone-math", type=Path, required=True)
     scoring.add_argument("--alone-bbeh", type=Path, required=True)
     scoring.add_argument("--grader", type=Path, default=BENCHMARKS / "math500")
+    scoring_earlier = parts.add_parser("score-earlier")
+    scoring_earlier.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    return ask(args) if args.part == "ask" else score(args)
+    return {"ask": ask, "score": score, "score-earlier": score_earlier}[args.part](args)
 
 
 if __name__ == "__main__":
