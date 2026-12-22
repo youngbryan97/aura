@@ -8,7 +8,7 @@ from functools import partial
 from typing import Any
 
 from core.cognition.floor_policy_memory import FloorPolicyMemory
-from core.cognition.floor_problem import FloorProblemRequest, floor_proof_outcome, solve_floor_problem
+from core.cognition.floor_problem import FloorProblemRequest, floor_proof_outcome, floor_receipt_matches, solve_floor_problem
 from core.cognition.procedure import (
     Backend,
     Effect,
@@ -25,6 +25,13 @@ from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT, observed_ro
 FLOOR_REQUEST = "floor:request"
 FLOOR_RESULT = "floor:result"
 FLOOR_STATUS = "floor:status"
+FLOOR_CHECKED = "floor:checked"
+_CHECK = "aura.floor_receipt_check.v1"
+_CHECK_SIGNATURE = Signature(
+    preconditions=(Precondition(FLOOR_REQUEST, "mapping"), Precondition(FLOOR_RESULT, "mapping"),
+                   Precondition(FLOOR_STATUS, "string")),
+    effects=(Effect(FLOOR_CHECKED, "mapping"),),
+)
 FLOOR_WAY = "proving an integer decision problem"
 FLOOR_PROBLEM = "floor"
 _CONTRACT = "aura.floor_problem.v1"
@@ -64,17 +71,36 @@ def register_floor_analysis(registry: ProcedureRegistry) -> Procedure:
     )
 
 
+def register_floor_procedures(registry: ProcedureRegistry) -> tuple[Procedure, ...]:
+    """Only these contracts may participate in a metered integer proof."""
+    check = registry.intern(
+        _CHECK, hashlib.sha256(_CHECK.encode()).hexdigest(), "Check a Floor receipt against its request",
+        Backend.FLOOR, _CHECK_SIGNATURE, program=_CHECK, reversibility=Reversibility.REVERSIBLE,
+    )
+    return check, register_floor_analysis(registry)
+
+
 def floor_analysis_backend(
     procedure: Procedure, state: Mapping[str, Any], context: Mapping[str, Any],
     *, memory: FloorPolicyMemory | None = None,
 ) -> BackendResult:
-    if procedure.program != _CONTRACT or procedure.signature != _SIGNATURE:
-        raise ValueError("unknown Floor procedure contract")
     payload = state[FLOOR_REQUEST]
     roots = observed_roots()
     if not roots or MODEL_ROOT in roots or UNKNOWN_ROOT in roots:
         raise ValueError("Floor analysis needs an observed request with known provenance")
     request = FloorProblemRequest.model_validate(payload)
+    if procedure.program == _CHECK and procedure.signature == _CHECK_SIGNATURE:
+        receipt = state[FLOOR_RESULT]
+        if not floor_receipt_matches(receipt, request):
+            raise ValueError("Floor receipt does not match the admitted request")
+        disposition = floor_proof_outcome(request, receipt).disposition
+        if disposition != state[FLOOR_STATUS]:
+            raise ValueError("Floor disposition does not match the requested obligations")
+        return BackendResult({FLOOR_CHECKED: receipt}, evidence={
+            "receipt_sha256": receipt["receipt_sha256"], "disposition": disposition,
+        })
+    if procedure.program != _CONTRACT or procedure.signature != _SIGNATURE:
+        raise ValueError("unknown Floor procedure contract")
     receipt = solve_floor_problem(request, memory=memory)
     outcome = floor_proof_outcome(request, receipt)
     return BackendResult({FLOOR_RESULT: receipt, FLOOR_STATUS: outcome.disposition}, evidence=receipt)
@@ -87,13 +113,13 @@ def analyze_observed_floor_problem(
     """Plan and execute a proof from an already admitted observation."""
     if not roots or MODEL_ROOT in roots or UNKNOWN_ROOT in roots:
         raise ValueError("Floor analysis needs an observed request with known provenance")
-    procedure = register_floor_analysis(registry)
+    eligible = tuple(p.procedure_id for p in register_floor_procedures(registry))
     initial = {FLOOR_REQUEST: request.model_dump(mode="python", by_alias=True)}
-    goal = Precondition(FLOOR_RESULT, "mapping")
+    goal = Precondition(FLOOR_CHECKED, "mapping")
     backends = {Backend.FLOOR: partial(floor_analysis_backend, memory=memory)}
     sources = {FLOOR_REQUEST: roots}
-    plan = plan_procedure(registry, initial, (goal,), eligible=(procedure.procedure_id,),
-                          backends=backends, max_steps=1, max_expansions=1,
+    plan = plan_procedure(registry, initial, (goal,), eligible=eligible,
+                          backends=backends, max_steps=len(eligible), max_expansions=2 ** len(eligible),
                           state_sources=sources, require_owned_inputs=True)
     worked = execute_procedure_plan(
         registry, plan, initial, backends=backends, closed_types=True, state_sources=sources,
@@ -108,4 +134,4 @@ def analyze_observed_floor_problem(
         raise ValueError(f"Floor analysis could not be planned ({detail})")
     if not worked.requirements_met or not worked.execution.completed:
         raise ValueError(worked.execution.execution.failed or "Floor analysis did not produce a receipt")
-    return worked.execution.resulting_state[FLOOR_RESULT]
+    return worked.execution.resulting_state[FLOOR_CHECKED]

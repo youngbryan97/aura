@@ -1304,3 +1304,31 @@ async def test_natural_fixed_divisor_question_binds_all_axes_and_keeps_its_proof
     assert floor_problem_from_message(question.replace("bay and rack?", "bay?")) is None
     assert floor_problem_from_message(question + " Also summarize a file.") is None
     assert floor_problem_from_message(question.replace("bay and rack?", "bay AND rack?")) is not None
+
+
+def test_floor_worker_plans_and_executes_a_request_bound_check(monkeypatch):
+    from core.cognition import floor_procedure as floor
+
+    registry = ProcedureRegistry()
+    request = FloorProblemRequest.model_validate(_regime())
+    original = floor.execute_procedure_plan
+    observed = []
+
+    def record(*args, **kwargs):
+        result = original(*args, **kwargs)
+        observed.append(result)
+        return result
+
+    monkeypatch.setattr(floor, "execute_procedure_plan", record)
+    roots = frozenset({"observed transition"})
+    checked = analyze_observed_floor_problem(request, registry, roots=roots)
+    check, solve = floor.register_floor_procedures(registry)
+    assert observed[0].plan.procedure_ids == (solve.procedure_id, check.procedure_id)
+    assert observed[0].execution.state_sources[floor.FLOOR_CHECKED] == roots
+    assert floor_receipt_matches(checked, request)
+
+    other = request.model_copy(update={"space": request.space + 1})
+    monkeypatch.setattr(floor, "solve_floor_problem", lambda *a, **k: checked)
+    with pytest.raises(ValueError, match="does not match the admitted request"):
+        analyze_observed_floor_problem(other, registry, roots=roots)
+    assert floor.FLOOR_CHECKED not in observed[-1].execution.resulting_state

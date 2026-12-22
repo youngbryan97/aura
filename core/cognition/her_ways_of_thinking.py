@@ -307,7 +307,7 @@ def _floor_problem(concern: Concern) -> ObservedFloorProblem | None:
               input_form=FloorProblemRequest, backend=FLOOR_PROBLEM)
 async def integer_decision_proof(concern: Concern) -> dict[str, Any] | DeferredWork | None:
     from core.cognition.floor_problem import floor_proof_outcome, floor_receipt_matches
-    from core.cognition.floor_procedure import register_floor_analysis
+    from core.cognition.floor_procedure import register_floor_procedures
     from core.cognition.procedure import get_procedure_registry
     from core.verify.turn_receipt import record_floor_problem_outcome
 
@@ -315,7 +315,7 @@ async def integer_decision_proof(concern: Concern) -> dict[str, Any] | DeferredW
     if observed is None:
         return None
     request = observed.request
-    register_floor_analysis(get_procedure_registry())
+    register_floor_procedures(get_procedure_registry())
     result = await worked_apart(
         FLOOR_PROBLEM, {"request": request.model_dump(mode="json", by_alias=True),
                         "roots": sorted(observed.roots)}, within_s=concern.has_s,
