@@ -134,3 +134,33 @@ async def test_native_workers_share_outcomes_only_within_an_admitted_principal(t
         assert "reused outcomes" not in answer.text
     answer = await solve("first", "owner", "test", "finite trace model", _trace())
     assert "reused outcomes for 1 decision class" in answer.text
+
+
+@pytest.mark.asyncio
+async def test_native_acquisition_reuses_outcomes_after_trials_close_the_model(tmp_path, monkeypatch):
+    from core.cognition.native_problem import work_out_native_problem
+
+    monkeypatch.setenv("AURA_STATE_ROOT", str(tmp_path))
+
+    async def solve(backend, inputs):
+        result = await work_out_native_problem(json.dumps({
+            "schema": "aura.native_problem.v1", "backend": backend, "inputs": inputs,
+        }), within_s=8)
+        assert result is not None
+        return result
+
+    await solve("finite history game", {"world": _board()})
+    world = {"start": "record", "states": {
+        "record": {"observation": "form edited", "transitions": {"publish": "saved", "discard": "lost"}},
+        "saved": {"observation": "readable record", "terminal": 1},
+        "lost": {"observation": "record absent", "terminal": -1},
+    }}
+    deployment = {"world": world, "observation_budget": 8, "history_depth": 1}
+    incomplete = await solve("finite trace acquisition", {**deployment, "transition_budget": 1})
+    assert not incomplete.complete and "reused outcomes" not in incomplete.text
+    done = await solve("finite trace acquisition", {**deployment, "transition_budget": 8})
+    assert done.complete and "reused outcomes for 1 decision class" in done.text
+    proof = done.receipt["worker_evidence"]["model"]
+    state = proof["world"]["start"]
+    assert proof["abstraction"]["optimal_actions"][proof["abstraction"]["class_by_state"][state]] == ["publish"]
+    assert len(done.receipt["worker_evidence"]["trace"]["observations"]) == 2

@@ -1052,10 +1052,12 @@ def _observed_task_evaluation(given: Mapping[str, Any]) -> _EngineAnswer:
 
 
 def _finite_trace_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
     from core.cognition.finite_trace_acquisition import FiniteTraceAcquisitionSpec, explore_finite_snapshot
 
     spec = FiniteTraceAcquisitionSpec.model_validate({key: value for key, value in given.items() if key != "within_s"})
-    result = explore_finite_snapshot(spec)
+    memory = FiniteOutcomeMemory()
+    result = explore_finite_snapshot(spec, memory=memory)
     asked = "acquire a policy by exploring the supplied simulated world"
     if (success := result.get("replayed_success")) is not None:
         route = " → ".join(json.dumps(action) for action in success["actions"])
@@ -1064,7 +1066,7 @@ def _finite_trace_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
             method += " The rest of the world model remains open."
         if visits := result.get("control_visits"):
             method += f" I used {visits} separate control readings to find actions the ordinary observations did not expose."
-        return asked, "a replayed route to the goal", method, result
+        return asked, "a replayed route to the goal", method + memory.report(), result
     if result["status"] == "proved":
         _, answer, method, _ = _finite_abstraction_result(result["model"]["abstraction"], asked, show_certificate=False)
     else:
@@ -1085,7 +1087,7 @@ def _finite_trace_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
         " using action histories and the controls each visit exposed"
         if result.get("state_representation") == "public_action_history" else ""
     )
-    return asked, answer, f"Collected {result['visits']} visits{source}. {method}", result
+    return asked, answer, f"Collected {result['visits']} visits{source}. {method}{memory.report()}", result
 
 
 def _motion_investigation(given: Mapping[str, Any]) -> _EngineAnswer:

@@ -55,7 +55,7 @@ second connection. Across 16 graph pairs, clean macOS and
 runs each agreed with an independent oracle on 576 rows. Each reused 256
 decisions after relabeling and zero after a decision owner changed.
 This reproduced a repository-authored challenge on a second machine.
-The bounded finite model and independently designed replication remain open.
+Learning beyond bounded finite models and independently designed replication remain open.
 
 The substrate checkpoint routes a recent heartbeat to the live priority,
 memory, attention, and self-status readers. Closed-loop policy fields affect

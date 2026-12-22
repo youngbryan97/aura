@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from functools import partial
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -20,6 +20,9 @@ from core.cognition.finite_trace_model import (
     learn_finite_trace,
 )
 from core.runtime.chat_delivery_journal import canonical_request_hash
+
+if TYPE_CHECKING:
+    from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
 
 
 class FiniteTraceAcquisitionSpec(BaseModel):
@@ -130,6 +133,7 @@ def acquire_finite_trace(
     visit_conditional: Callable[[ConditionalTraceProbe], TraceVisit] | None = None,
     require_outcome_inventories: bool = False,
     read_outcome_inventory: Callable[[tuple[TransitionObservation, ...], str], TraceVisit] | None = None,
+    memory: FiniteOutcomeMemory | None = None,
 ) -> dict[str, Any]:
     """Follow evidenced routes to acquire a missing reading, then verify the model.
 
@@ -153,10 +157,11 @@ def acquire_finite_trace(
     inspected_controls: set[str] = set()
     outcome_reads = 0
     reason = "observation_budget"
+    model = None
     stopped_read = None
     reached = None
     for _ in range(observation_budget):
-        model = learn_finite_trace(spec, inspected_controls=inspected_controls)
+        model = learn_finite_trace(spec, inspected_controls=inspected_controls, memory=memory)
         if model["status"] == "proved":
             reason = "verified"
             break
@@ -303,7 +308,8 @@ def acquire_finite_trace(
     if stopped_read is not None and reason in {"conflicting_state_reading", "public_reading_changed", "success_did_not_repeat"}:
         contradiction = ContradictoryTraceRead(reason=reason, evidence=stopped_read)
         spec = spec.model_copy(update={"contradictory_read": contradiction})
-    model = learn_finite_trace(spec, inspected_controls=inspected_controls)
+    if model is None or reason != "verified":
+        model = learn_finite_trace(spec, inspected_controls=inspected_controls, memory=memory)
     if reason == "observation_budget" and model["status"] == "proved":
         reason = "verified"
     omit = {"show_policy"}
@@ -353,7 +359,7 @@ def _simulator_outcomes(
     return outcomes
 
 
-def explore_finite_snapshot(spec: FiniteTraceAcquisitionSpec) -> dict[str, Any]:
+def explore_finite_snapshot(spec: FiniteTraceAcquisitionSpec, *, memory: FiniteOutcomeMemory | None = None) -> dict[str, Any]:
     """Expose a static simulator through observations rather than its transition table."""
     states = spec.world.checked()
     outcomes = _simulator_outcomes(states, spec.outcome_inventories)
@@ -364,7 +370,7 @@ def explore_finite_snapshot(spec: FiniteTraceAcquisitionSpec) -> dict[str, Any]:
     if spec.stop_at_success and spec.history_depth is None:
         raise ValueError("replaying a successful route requires a declared public history limit")
     if spec.history_depth is not None:
-        result = _explore_public_snapshot(spec, states)
+        result = _explore_public_snapshot(spec, states, memory=memory)
         body = {key: value for key, value in result.items() if key != "receipt_sha256"}
         body.update(observation_source="supplied_simulator_snapshot",
                     snapshot_sha256=canonical_request_hash(spec.world.model_dump(mode="json")))
@@ -426,6 +432,7 @@ def explore_finite_snapshot(spec: FiniteTraceAcquisitionSpec) -> dict[str, Any]:
         visit_conditional=visit_conditional if outcomes else None,
         require_outcome_inventories=spec.require_outcome_inventories,
         read_outcome_inventory=read_outcomes if spec.require_outcome_inventories else None,
+        memory=memory,
     )
     body = {key: value for key, value in result.items() if key != "receipt_sha256"}
     snapshot = spec.world.model_dump(mode="json")
@@ -442,6 +449,7 @@ def acquire_public_history(
     *, observation_budget: int, transition_budget: int, history_depth: int, stop_at_success: bool = False,
     read_controls: Callable[[tuple[str, ...]], PublicTraceRead] | None = None,
     instrument: PublicHistoryInstrument | None = None,
+    memory: FiniteOutcomeMemory | None = None,
 ) -> dict[str, Any]:
     """Construct states from observable action histories within a reset episode.
 
@@ -531,7 +539,8 @@ def acquire_public_history(
     result = acquire_finite_trace(name(()), visit, observation_budget=observation_budget,
                                   transition_budget=transition_budget, history_depth=history_depth,
                                   stop_at_success=stop_at_success,
-                                  discover_controls=partial(visit, controls=True) if can_read_controls else None)
+                                  discover_controls=partial(visit, controls=True) if can_read_controls else None,
+                                  memory=memory)
     body = {key: value for key, value in result.items() if key != "receipt_sha256"}
     body.update(state_representation="public_action_history", history_depth=history_depth,
                 histories={name(path): list(path) for path in histories})
@@ -541,7 +550,7 @@ def acquire_public_history(
 
 
 def _explore_public_snapshot(
-    spec: FiniteTraceAcquisitionSpec, states: dict[str, FiniteStateObservation],
+    spec: FiniteTraceAcquisitionSpec, states: dict[str, FiniteStateObservation], *, memory: FiniteOutcomeMemory | None,
 ) -> dict[str, Any]:
     state = spec.world.start
 
@@ -570,4 +579,4 @@ def _explore_public_snapshot(
     assert spec.history_depth is not None
     return acquire_public_history(instrument=instrument, observation_budget=spec.observation_budget,
                                   transition_budget=spec.transition_budget, history_depth=spec.history_depth,
-                                  stop_at_success=spec.stop_at_success)
+                                  stop_at_success=spec.stop_at_success, memory=memory)
