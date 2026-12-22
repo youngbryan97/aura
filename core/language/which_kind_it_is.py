@@ -1,0 +1,129 @@
+"""Which of several kinds a thing is one of, by WordNet and by how its name is built; it says so where it cannot tell.
+
+A garter snake is an animal, a "ford edge car" is a car by its last word, and a violin is no fruit. "Bass" is a fish and an
+instrument, so between those two it is left open. So is a word WordNet does not have, and one it has only in a sense nobody could own
+("conga", the dance). A name can also undo its last word: a rubber duck, a toy car and a stuffed bear are not what they are called.
+"""
+from __future__ import annotations
+
+import functools
+from collections.abc import Sequence
+
+from core.language.what_a_word_names import (
+    first_sense_is_a,
+    is_a,
+    leaves_it_the_kind_it_was,
+    names_a_kind_of,
+    one_of_them,
+    only_of_the_mind,
+    straight_above,
+    things_called,
+    whole_names_ending_in,
+)
+
+__all__ = ["NEITHER", "CannotTellError", "the_one_it_is", "two_run_together"]
+
+#: What ``the_one_it_is`` gives for a thing that is known and is none of the kinds.
+NEITHER = -1
+
+
+class CannotTellError(ValueError):
+    """Nothing here settles whether the thing is of one of the kinds. ``unknown`` where WordNet lacks the word, or perhaps the sense
+    meant; ``doubtful`` where it has a sense that is of a kind and a more usual one that is not. Something else may know either."""
+
+    def __init__(self, thing: str, *, unknown: bool = False, doubtful: bool = False) -> None:
+        super().__init__(thing)
+        self.unknown, self.doubtful = unknown, doubtful
+
+
+def _undone_by(word: str, *, living: bool) -> bool:
+    """Whether a word before the name makes the thing something else: a toy, a likeness, or a living thing's shape in some material."""
+    if leaves_it_the_kind_it_was(word) is False or any(names_a_kind_of(word, like) for like in ("plaything", "imitation", "replica")):
+        return True
+    # "Stuffed", "carved": what was done to it is what it is now.
+    made = word.endswith("ed") and any(only_of_the_mind(verb) is not None for verb in (word[:-1], word[:-2]))
+    of_it = word[:-2] if word.endswith("en") and len(word) > 5 else word
+    return living and (made or first_sense_is_a(of_it, "material", "food", "fabric") is True)
+
+
+@functools.lru_cache(maxsize=4096)
+def the_one_it_is(thing: str, kinds: tuple[tuple[str, ...], ...]) -> int:
+    """Where in ``kinds`` the one that ``thing`` belongs to stands, or ``NEITHER``. A kind is given by its names, any of which will do."""
+    words = thing.lower().split()
+    literal = [at for at, kind in enumerate(kinds) if any(_same(words[-1], name) for name in kind)]
+    if len(literal) == 1:
+        # With a word nobody has a meaning for, a maker's, the others before it are part of the name: "subaru outback cars".
+        if all(one_of_them(word) or leaves_it_the_kind_it_was(word) is not None for word in words[:-1]) and any(
+                _undone_by(word, living=False) for word in words[:-1]):
+            raise CannotTellError(thing)
+        return literal[0]
+    names = [[one for name in kind if (one := one_of_them(name))] for kind in kinds]
+    if not all(names):
+        raise CannotTellError("a kind that is not known")
+    start, name = next(((at, one) for at in range(len(words)) if (one := one_of_them(" ".join(words[at:])))), (0, ""))
+    if not name:
+        return _built_of(words[-1], names)
+    kind_of = [next((at for at, kind in enumerate(names) if any(is_a(sense, one) for one in kind)), NEITHER) for sense in things_called(name)]
+    ours = set(kind_of) - {NEITHER}
+    if not ours:
+        # "Sruti" is not a word here, so "box" alone says what it is, and a squeeze box is an instrument.
+        if start and one_of_them(words[start - 1]) is None and leaves_it_the_kind_it_was(words[start - 1]) is None and any(
+                _with_a_sense_in(whole, names) for whole in whole_names_ending_in(name.split()[-1])):
+            raise CannotTellError(thing, unknown=True)
+        if not kind_of or _could_yet_be_one(name, names):
+            # A chardonnay grape is a vine to WordNet, and a grape to whoever has eleven of them.
+            if " " in name and names_a_kind_of(name, "plant") and names_a_kind_of(name.split()[-1], "plant_part"):
+                return the_one_it_is(name.split()[-1], kinds)
+            raise CannotTellError(thing, unknown=True)
+        return NEITHER
+    # The sense most often met is the one meant: a drum is an instrument before it is a fish.
+    if kind_of[0] == NEITHER:
+        raise CannotTellError(thing, doubtful=True)
+    living = any(names_a_kind_of(one, "organism") or names_a_kind_of(one, "plant_part") for one in names[kind_of[0]])
+    if any(_undone_by(word, living=living) for word in words[:start]):
+        raise CannotTellError(thing, unknown=True)
+    return kind_of[0]
+
+
+def _with_a_sense_in(name: str, kinds: Sequence[Sequence[str]]) -> bool:
+    return any(is_a(sense, one) for sense in things_called(name) for kind in kinds for one in kind)
+
+
+def _could_yet_be_one(name: str, kinds: Sequence[Sequence[str]]) -> bool:
+    """Whether a thing none of whose senses is of a kind may be of one all the same, WordNet lacking the sense that was meant."""
+    # A keyboard is put straight under "device", as a musical instrument is, which says too little to call the one not the other.
+    if any(straight_above(name) & straight_above(one) for kind in kinds for one in kind):
+        return True
+    # What a plant bears goes by the plant's name: a plantain, a chardonnay grape.
+    if names_a_kind_of(name, "plant") and any(names_a_kind_of(one, "plant_part") for kind in kinds for one in kind):
+        return True
+    # Its own last word is of a kind though the whole is not.
+    last = one_of_them(name.split()[-1])
+    return last is not None and last != name and _with_a_sense_in(last, kinds) and not _is_for_one(name)
+
+
+def _is_for_one(name: str) -> bool:
+    """Whether a name WordNet has whole is put somewhere its last word is not: a teddy bear is a plaything."""
+    return first_sense_is_a("_".join(name.split()), "artifact") is True
+
+
+def _same(word: str, kind: str) -> bool:
+    """Whether a thing is called by the kind's own name: the "cars" of "ford edge cars"."""
+    return len(kind.split()) == 1 and (word == kind.lower() or (one := one_of_them(word)) is not None and one == one_of_them(kind))
+
+
+def _built_of(word: str, kinds: Sequence[Sequence[str]]) -> int:
+    """A word WordNet does not have, written as two that it has, where the last is of a kind: "dragonfruit"."""
+    if len(parts := two_run_together(word)) == 2 and (at := next((at for at, kind in enumerate(kinds) if any(
+            is_a(sense, one) for sense in things_called(parts[1])[:1] for one in kind)), None)) is not None:
+        return at
+    raise CannotTellError(word, unknown=True)
+
+
+@functools.lru_cache(maxsize=4096)
+def two_run_together(word: str) -> tuple[str, ...]:
+    """The two words a word WordNet does not have was written as, the longest last one there is: "dragon", "fruit". () where it was not."""
+    for at in range(3, len(word) - 2) if one_of_them(word) is None else ():
+        if things_called(word[:at]) and (last := one_of_them(word[at:])) and things_called(last):
+            return word[:at], last
+    return ()

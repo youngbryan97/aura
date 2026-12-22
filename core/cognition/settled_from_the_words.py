@@ -21,16 +21,20 @@ kind of puzzle.
 """
 from __future__ import annotations
 
+import functools
 import logging
 import time
-from collections.abc import Callable, Collection, Hashable, Iterator
+from collections.abc import Callable, Collection, Hashable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from random import Random
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
+
+if TYPE_CHECKING:
+    from core.cognition.how_many_of_a_kind import Tallied
 
 logger = logging.getLogger("Aura.Cognition.SettledFromTheWords")
 
-__all__ = ["BY_DEFINITION", "CHANGED_HANDS", "FILLING_IN", "PUT_TOGETHER", "RULE_OF_EXAMPLES", "SEATED", "ReadsWords", "Reader", "SettledPart",
+__all__ = ["BY_DEFINITION", "CHANGED_HANDS", "COUNTED", "FILLING_IN", "PUT_TOGETHER", "RULE_OF_EXAMPLES", "SEATED", "ReadsWords", "Reader", "SettledPart",
            "asks_nothing_else", "seating_worked_out", "settled_parts"]
 
 #: The longest request put to an engine whose reading is measured, in characters: as much as her other readers of a whole request
@@ -48,7 +52,10 @@ _SPEAKS_OF = frozenset({"NOUN", "PROPN", "NUM"})
 @dataclass(frozen=True, slots=True)
 class SettledPart:
     """One question answered: by which way of hers, its words and where they are, the statements the answer rests on, the
-    answer, and how long it took."""
+    answer, and how long it took.
+
+    Where ``lacks`` names words nothing of hers knew the meaning of, ``answer`` is as far as it came without them, and ``told`` gives
+    the part again from what they mean. ``beside`` are some that stood with them. ``on_trust`` says an answer rests on a meaning that was told and not checked."""
 
     producer: str
     asked: str
@@ -57,6 +64,10 @@ class SettledPart:
     answer: str
     scope: str
     took_s: float = 0.0
+    lacks: tuple[str, ...] = ()
+    beside: tuple[str, ...] = ()
+    told: Callable[[Mapping[str, str]], SettledPart] | None = None
+    on_trust: bool = False
 
 
 class ReadsWords(Protocol):
@@ -236,8 +247,9 @@ def _settled(reader: Reader, request: str, spans: list[tuple[int, int]], at: int
                        tuple(given[place].rstrip(" .!?") for place in used), answer, reader.scope)
 
 
-def settled_parts(request: str, readers: Collection[ReadsWords] | None = None) -> tuple[SettledPart, ...]:
-    """The questions of ``request`` that ways of hers settle, in the order they are asked. Not on her event loop."""
+def settled_parts(request: str, readers: Collection[ReadsWords] | None = None, *, unfinished: bool = False) -> tuple[SettledPart, ...]:
+    """The questions of ``request`` that ways of hers settle, in the order they are asked; with ``unfinished``, those too that lack only
+    what a word means. Not on her event loop."""
     if not request.strip():
         return ()
     if readers is None:
@@ -249,7 +261,7 @@ def settled_parts(request: str, readers: Collection[ReadsWords] | None = None) -
         began = time.monotonic()
         parts = reader.parts(request)
         took = (time.monotonic() - began) / max(1, len(parts))
-        found.extend(replace(part, took_s=took) for part in parts)
+        found.extend(replace(part, took_s=took) for part in parts if unfinished or not part.lacks)
     kept: list[SettledPart] = []
     for part in sorted(found, key=lambda one: one.span):
         same = [one for one in found if one.span[0] < part.span[1] and part.span[0] < one.span[1]]
@@ -397,6 +409,34 @@ class _ChangedHands:
                      for asked, answer in zip(told.wanted, came_to, strict=True))
 
 
+@dataclass(frozen=True, slots=True)
+class _Counted:
+    """How many of a kind somebody has, by what a text says each one has (core/cognition/how_many_of_a_kind.py)."""
+
+    producer: str
+
+    def parts(self, request: str) -> tuple[SettledPart, ...]:
+        from core.cognition.how_many_of_a_kind import what_each_has
+
+        told = what_each_has(request) if len(request) <= LONGEST_READ_ONCE else None
+        return () if told is None else tuple(self._part(request, told, at, {}) for at in range(len(told.asked)))
+
+    def _part(self, request: str, told: Tallied, at: int, meanings: Mapping[str, str]) -> SettledPart:
+        from core.cognition.how_many_of_a_kind import come_to, one_of
+
+        asked, problem = told.asked[at], told.problem()
+        came, = come_to({**problem, "asked": [problem["asked"][at]]}, meanings)
+        lacks = tuple(dict.fromkeys(one_of(what) for _, what in came.left))
+        others = (one_of(one["what"]) for one in told.held if one["who"] == asked.who or not asked.who)
+        return SettledPart(
+            self.producer, request[slice(*asked.span)], asked.span, tuple(one.rstrip(" .!?") for one in told.premises), asked.answered(came),
+            "Each thing was placed by what its name means, and the count is exact." if not (lacks or came.trusted) else
+            "The count is exact. What it takes a word to mean was told to it and not checked." if not lacks else
+            "What has been counted is exact, and what is still to be placed is not in it.",
+            lacks=lacks, beside=tuple(dict.fromkeys(one for one in others if one not in lacks))[:12] if lacks else (), told=functools.partial(self._part, request, told, at) if lacks else None, on_trust=bool(came.trusted),
+        )
+
+
 RULE_OF_EXAMPLES = Reader("working out the rule behind examples", _sequence, lambda _problem: (), _sequence_answer,
                           "The rule is the one that accounts for every example given.")
 SEATED = Reader("trying every seating the clues allow", _seating, lambda problem: [one for one in problem[0] if one.isalpha()],
@@ -406,3 +446,4 @@ FILLING_IN = Reader("filling in a grid puzzle", _grid, lambda _problem: (), _gri
 PUT_TOGETHER = _PutTogether("working out what follows from what is said")
 BY_DEFINITION = _ByDefinition("working out what a definition gives")
 CHANGED_HANDS = _ChangedHands("following what changes hands")
+COUNTED = _Counted("counting how many of a kind")

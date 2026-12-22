@@ -34,10 +34,11 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
+from core.cognition import forms_her_engines_take as takes
 from core.cognition.distinct_placements import DistinctPlacementInput
 from core.cognition.finite_game_history import FiniteHistoryGame
 from core.cognition.finite_nonloss import FiniteNonLoss
@@ -67,21 +68,24 @@ from core.cognition.finite_subgoal import FiniteSubgoal
 from core.cognition.finite_time import FiniteTime
 from core.cognition.finite_trace_acquisition import FiniteTraceAcquisitionSpec
 from core.cognition.finite_trace_model import FiniteTraceSpec
-from core.cognition.grounded_finite_trace import GroundedFiniteTrace
-from core.cognition.observed_task_learning import ObservedTaskEvaluation
 from core.cognition.floor_problem import FloorProblemRequest
 from core.cognition.floor_procedure import FLOOR_PROBLEM, FLOOR_WAY, ObservedFloorProblem
+from core.cognition.forms_her_engines_take import Form
+from core.cognition.grounded_finite_trace import GroundedFiniteTrace
 from core.cognition.integer_list_function import IntegerListFunction
 from core.cognition.invoking_herself import Concern, a_way_she_can
 from core.cognition.lattice_paths import LatticePathSpec
 from core.cognition.lattice_tiles import LatticeTilesSpec
 from core.cognition.numeric_scale import NumericScale, read_numeric_scale_request
 from core.cognition.observed_dynamics import MotionInvestigation
+from core.cognition.observed_task_learning import ObservedTaskEvaluation
 from core.cognition.plot_integer_function import IntegerFunctionPlot
 from core.cognition.ranked_threshold_game import RankedThresholdGame
+from core.cognition.scale_diagram import ScaleDiagram, read_written_scale_comparison
 from core.cognition.settled_from_the_words import (
     BY_DEFINITION,
     CHANGED_HANDS,
+    COUNTED,
     FILLING_IN,
     PUT_TOGETHER,
     RULE_OF_EXAMPLES,
@@ -89,250 +93,13 @@ from core.cognition.settled_from_the_words import (
     Reader,
     ReadsWords,
 )
-from core.cognition.scale_diagram import ScaleDiagram, read_written_scale_comparison
 from core.cognition.stochastic_choice_acquisition import StochasticChoiceWorld
 from core.cognition.strict_comparisons import StrictComparisonProblem
 from core.cognition.symbolic_strategy import SymbolicStrategyInput, SymbolicStrategyTransfer
 from core.cognition.thermal_equilibration import ThermalEquilibration, read_thermal_request
 from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
-from core.reasoning.what_changes_hands import is_a_change
-from core.reasoning.what_is_said import is_a_statement
 
 __all__ = ["Advised", "Form", "the_calculation_asked"]
-
-class Form(BaseModel):
-    """What an exact engine takes."""
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-
-class _Mathematics(Form):
-    do: Literal["value", "solve", "simplify", "differentiate", "integrate", "sum"]
-    expression: str = Field(description="The expression, or for solve the equation, every product written with *: 2*x**2 - 3 = 0")
-    unknown: str = Field("x", description="The unknown to solve for, or to differentiate, integrate or add up by.")
-    first: int = Field(0, description="For sum, the whole number the unknown starts at.")
-    last: str = Field("", description="For sum, where the unknown ends: a whole number, or a name such as n.")
-
-
-class _Follows(Form):
-    premises: list[str]
-    goal: str
-
-
-class _Inequalities(_Follows):
-    premises: list[str] = Field(description="What is given, each a linear equation or inequality: 2*x + y <= 10")
-    goal: str = Field(description="The linear inequality that may follow.")
-
-
-class _Letter(Form):
-    letter: str
-    says: str = Field(description="What it stands for, as a statement that is true or false.")
-
-
-class _Logic(_Follows):
-    letters: list[_Letter] = Field(description="Each statement, with a letter of its own. One that denies another is ~ and its letter.")
-    premises: list[str] = Field(description="What is given, each a formula of the letters with ~ & | ->: p -> q")
-    goal: str = Field(description="The formula that may follow, in the same letters.")
-
-
-class _Together(Form):
-    letters: list[_Letter] = Field(description="Each statement, with a letter of its own. One that denies another is ~ and its letter.")
-    claims: list[str] = Field(description="Each claim, a formula of the letters with ~ & | ->: p -> q")
-
-
-class _Unknown(Form):
-    name: str = Field(description="A name of letters, as the rules write it.")
-    says: str = Field(description="What its number stands for: the seat Ana is in, counted from the left")
-    values: list[int] = Field(description="Every whole number it could be.")
-
-
-class _Arrangement(Form):
-    unknowns: list[_Unknown]
-    rules: list[str] = Field(description="Each rule, written of the names with + - * == != < <= > >= and or not abs: abs(ana - ben) == 1")
-    all_different: list[list[str]] = Field(default_factory=list, description="Each group of names no two of which are the same number.")
-
-
-class _AskedOfOne(Form):
-    name: str = Field("", description="Who or what this part is about, where a question is about several.")
-    statement: list[Any] | None = Field(None, description="The statement that may have to hold.")
-    who: str = Field("", description="Whoever's place is asked, where that is what is asked.")
-
-    @model_validator(mode="after")
-    def one_thing_asked(self) -> _AskedOfOne:
-        if bool(self.who) == (self.statement is not None) or self.statement is not None and not is_a_statement(self.statement):
-            raise ValueError("a part of a question asks whether one statement holds, or where one of them stands")
-        return self
-
-
-class _AskedOfThem(Form):
-    words: str
-    parts: list[_AskedOfOne] = Field(min_length=1)
-
-
-class _Statements(Form):
-    places: int = Field(0, ge=0, le=64, description="How many places there are in the order they stand in, 0 where there is none.")
-    ring: bool = Field(False, description="Whether the last place is beside the first.")
-    apart: list[list[str]] = Field(default_factory=list, description="Each list of descriptions no two of which are of one of them.")
-    claims: list[list[Any]] = Field(min_length=1, description="What is said, each a statement as core/reasoning/what_is_said.py has it.")
-    asked: list[_AskedOfThem] = Field(min_length=1)
-    all_read: bool = Field(True, description="Whether every statement there was is among them.")
-
-    @model_validator(mode="after")
-    def each_is_a_statement(self) -> _Statements:
-        if not all(map(is_a_statement, self.claims)):
-            raise ValueError("what is said is given as statements")
-        return self
-
-
-class _Case(Form):
-    when: str = Field("", description="The condition, as mathematics, or empty for what holds otherwise.")
-    then: str
-
-
-class _Definition(Form):
-    written: str = Field(description="What is defined, with its own letters: a # b, f(x, y), or a name such as A.")
-    cases: list[_Case] = Field(min_length=1, description="What it comes to, the last under no condition.")
-
-
-class _Definitions(Form):
-    definitions: list[_Definition] = Field(min_length=1)
-    examples: list[list[str]] = Field(default_factory=list, description="Pairs of lines given as equal, which have to come out so.")
-    asked: list[str] = Field(min_length=1, description="Each line whose value is wanted.")
-
-
-class _Holds(Form):
-    who: str
-    what: list[str] = Field(description="Each thing this one holds before anything changes.")
-
-
-class _WhoOrWhat(Form):
-    who: str = Field("", description="Whose things are asked for, or empty where it is asked who has the thing.")
-    what: str = Field("", description="The thing asked after, or empty where it is asked what one holds.")
-    when: Literal["start", "end"] = "end"
-
-
-class _ChangesOfHands(Form):
-    held: list[_Holds] = Field(min_length=1)
-    changes: list[list[Any]] = Field(min_length=1, description="In order, each a change as core/reasoning/what_changes_hands.py has it.")
-    asked: list[_WhoOrWhat] = Field(min_length=1)
-
-    @model_validator(mode="after")
-    def each_is_a_change(self) -> _ChangesOfHands:
-        if not all(map(is_a_change, self.changes)) or not all(one.who or one.what for one in self.asked):
-            raise ValueError("what happened is given as changes, and a question names somebody or something")
-        return self
-
-
-class _Piece(Form):
-    name: str
-    size: int
-    at_most: int | None = Field(None, description="How many of it there are, where it can run out.")
-
-
-class _Total(Form):
-    total: int
-    pieces: list[_Piece] = Field(description="Each kind of piece a total can be made from.")
-    in_order: bool = Field(False, description="Whether the same pieces in another order are another way.")
-    remainder_by: int = Field(0, description="Where only the count's remainder is wanted, what it is divided by: 1000 for its last three digits.")
-
-
-class _Sequence(Form):
-    first_terms: list[int] = Field(description="As many of its first terms as each later one is worked out from.")
-    times_those_before: list[int] = Field(description="How many times each of the terms before it a term is, the nearest first: [1, 1] where it is the sum of the last two.")
-    plus: int = Field(0, description="What is added to that every time.")
-    numbered_from: int = Field(1, description="The number its first term has.")
-    wanted: int = Field(description="The number of the term wanted.")
-    remainder_by: int = Field(0, description="Where only the term's remainder is wanted, what it is divided by: 1000 for its last three digits.")
-
-
-class _HowMany(Form):
-    name: str = Field("n", description="What the rule calls the number.")
-    rule: str = Field(description="The rule, written with the name and + - * % ** == != < <= > >= and or not: n % 3 == 0 and n % 5 != 0")
-    first: int
-    last: int
-
-
-class _Input(Form):
-    name: str = Field(description="A name of letters, as the expression writes it.")
-    value: float
-    plus_or_minus: float = Field(description="Its standard uncertainty.")
-
-
-class _HowSure(Form):
-    expression: str = Field(description="How the result is worked out from the inputs: mass * speed**2 / 2")
-    inputs: list[_Input]
-
-
-class _Quantity(Form):
-    value: int | float
-    unit: str = Field(description="The unit it is in: km/h")
-    to: str = Field(description="The unit it is wanted in: m/s")
-
-
-class _Grid(Form):
-    rows: list[list[int]] = Field(min_length=4, max_length=9)
-
-
-class _GameVariable(Form):
-    name: str
-    starts: int
-    least: int
-    most: int
-
-
-class _GameChange(Form):
-    number: str
-    by: int
-
-
-class _GameMove(Form):
-    name: str
-    changes: list[_GameChange]
-    fewest: int
-    most: int
-
-
-class _Game(Form):
-    numbers: list[_GameVariable]
-    moves: list[_GameMove]
-    stuck_loses: bool
-
-
-class _BoundedInput(Form):
-    lower: int | str
-    upper: int | str
-    unit: str
-
-
-class _QuantityGuarantee(Form):
-    relation: Literal["<", "<=", "=", "!=", ">=", ">"]
-    value: int | str
-    unit: str
-
-
-class _QuantityBounds(Form):
-    expression: str
-    inputs: dict[str, _BoundedInput] = Field(min_length=1, max_length=64)
-    to: str
-    guarantee: _QuantityGuarantee | None = None
-
-
-class _PythonSyntax(Form):
-    source: str = Field(min_length=1)
-
-
-class _ObservedExample(Form):
-    inputs: list[int | list[int]] = Field(min_length=1, max_length=8)
-    output: int | list[int]
-
-
-class _ObservationChoice(Form):
-    support: list[_ObservedExample] = Field(max_length=23)
-    probes: list[list[int | list[int]]] = Field(min_length=1, max_length=24)
-    depth: int = Field(default=2, ge=1, le=3)
-    observations_left: int = Field(default=1, ge=1, le=24)
-    probe_costs: list[int] | None = Field(default=None, min_length=1, max_length=24)
-    observation_budget: int | None = Field(default=None, ge=0, le=2**31 - 1)
 
 
 class _FiniteAbstractionInput(FiniteObservationWorld):
@@ -503,6 +270,15 @@ def _changes_read(said: str) -> dict[str, Any] | None:
     return told.problem() if told is not None and asks_nothing_else(said, CHANGED_HANDS.parts(said)) else None
 
 
+def _counts_read(said: str) -> dict[str, Any] | None:
+    """What ``said`` tells each one has, where it asks nothing but how many of a kind there are."""
+    from core.cognition.how_many_of_a_kind import what_each_has
+    from core.cognition.settled_from_the_words import asks_nothing_else
+
+    told = what_each_has(said)
+    return told.problem() if told is not None and asks_nothing_else(said, COUNTED.parts(said)) else None
+
+
 def _comparisons_read(said: str) -> dict[str, Any] | None:
     from core.cognition.strict_comparisons import read_strict_comparisons
 
@@ -557,15 +333,15 @@ async def integer_decision_proof(concern: Concern) -> dict[str, Any] | DeferredW
     return receipt
 
 
-@_exact_way("mathematics", _Mathematics, "working out mathematics exactly",
+@_exact_way("mathematics", takes.Mathematics, "working out mathematics exactly",
                "works out an expression exactly, solves an equation, simplifies, differentiates, integrates, or finds what a long sum comes to by a formula")
 async def mathematics(concern: Concern) -> Worked | DeferredWork | None:
-    return await _put_to("mathematics", _Mathematics, concern)
+    return await _put_to("mathematics", takes.Mathematics, concern)
 
 
-@_exact_way("inequalities", _Inequalities, "proving an inequality", "proves whether a limit or bound on quantities follows from other limits on them")
+@_exact_way("inequalities", takes.Inequalities, "proving an inequality", "proves whether a limit or bound on quantities follows from other limits on them")
 async def inequalities(concern: Concern) -> Worked | DeferredWork | None:
-    return await _put_to("inequalities", _Inequalities, concern)
+    return await _put_to("inequalities", takes.Inequalities, concern)
 
 
 @_exact_way("strict comparison order", StrictComparisonProblem, "proving an order from comparisons",
@@ -581,41 +357,47 @@ async def integer_list_function(concern: Concern) -> Worked | DeferredWork | Non
     return await _put_to("integer list function", IntegerListFunction, concern)
 
 
-@_exact_way("logic", _Logic, "checking whether it follows",
+@_exact_way("logic", takes.Logic, "checking whether it follows",
                "checks whether the conclusion of an argument follows from its reasons, and where it does not, finds a case that shows it")
 async def logic(concern: Concern) -> Worked | DeferredWork | None:
-    return await _put_to("logic", _Logic, concern)
+    return await _put_to("logic", takes.Logic, concern)
 
 
-@_exact_way("together", _Together, "checking that claims hold together", "finds whether several claims or beliefs contradict one another")
+@_exact_way("together", takes.Together, "checking that claims hold together", "finds whether several claims or beliefs contradict one another")
 async def together(concern: Concern) -> Worked | DeferredWork | None:
-    return await _put_to("together", _Together, concern)
+    return await _put_to("together", takes.Together, concern)
 
 
-@_exact_way("arrangement", _Arrangement, "working out what fits every rule",
+@_exact_way("arrangement", takes.Arrangement, "working out what fits every rule",
                "works out an arrangement, schedule, seating or assignment that keeps a set of rules, and says whether it is the only one or none does")
 async def arrangement(concern: Concern) -> Worked | DeferredWork | None:
-    return await _put_to("arrangement", _Arrangement, concern)
+    return await _put_to("arrangement", takes.Arrangement, concern)
 
 
-@_exact_way("statements", _Statements, PUT_TOGETHER.producer,
+@_exact_way("statements", takes.Statements, PUT_TOGETHER.producer,
             "works out what has to be so, who is who and who stands where from statements about people or things, and says "
             "where the statements leave it open", read_surface=_statements_read)
 async def what_follows_from_them(concern: Concern) -> Worked | DeferredWork | None:
-    return await _put_to("statements", _Statements, concern)
+    return await _put_to("statements", takes.Statements, concern)
 
 
-@_exact_way("definitions", _Definitions, BY_DEFINITION.producer,
+@_exact_way("definitions", takes.Definitions, BY_DEFINITION.producer,
             "works out exactly the value of an expression from operations, functions and names that have just been defined",
             read_surface=_definitions_read)
 async def what_a_definition_gives(concern: Concern) -> Worked | DeferredWork | None:
-    return await _put_to("definitions", _Definitions, concern)
+    return await _put_to("definitions", takes.Definitions, concern)
 
 
-@_exact_way("changes of hands", _ChangesOfHands, CHANGED_HANDS.producer,
+@_exact_way("changes of hands", takes.ChangesOfHands, CHANGED_HANDS.producer,
             "follows things as they are swapped, given, taken and lent, and says who has what at the end", read_surface=_changes_read)
 async def what_changes_hands(concern: Concern) -> Worked | DeferredWork | None:
-    return await _put_to("changes of hands", _ChangesOfHands, concern)
+    return await _put_to("changes of hands", takes.ChangesOfHands, concern)
+
+
+@_exact_way("count of a kind", takes.CountOfAKind, COUNTED.producer,
+            "adds up how many of a kind somebody has, from what each one is said to have", read_surface=_counts_read)
+async def how_many_of_a_kind(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("count of a kind", takes.CountOfAKind, concern)
 
 
 async def _read_and_settled(reader: Reader, concern: Concern) -> Worked | None:
@@ -638,30 +420,30 @@ async def every_seating(concern: Concern) -> Worked | None:
     return await _read_and_settled(SEATED, concern)
 
 
-for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, BY_DEFINITION, CHANGED_HANDS):
+for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, BY_DEFINITION, CHANGED_HANDS, COUNTED):
     _reads_words(_reader)
 
 
-@_exact_way("grid", _Grid, FILLING_IN.producer,
+@_exact_way("grid", takes.Grid, FILLING_IN.producer,
                "solves a square number grid and checks the uniqueness of the solution")
 async def grid(concern: Concern) -> Worked | DeferredWork | None:
-    return await _put_to("grid", _Grid, concern)
+    return await _put_to("grid", takes.Grid, concern)
 
 
-@_exact_way("how sure", _HowSure, "working out how sure a result is", "works out how uncertain a result is from how uncertain each measurement in it is, and which matters most")
+@_exact_way("how sure", takes.HowSure, "working out how sure a result is", "works out how uncertain a result is from how uncertain each measurement in it is, and which matters most")
 async def how_sure(concern: Concern) -> Worked | DeferredWork | None:
-    return await _put_to("how sure", _HowSure, concern)
+    return await _put_to("how sure", takes.HowSure, concern)
 
 
-@_exact_way("quantity", _Quantity, "converting a quantity", "converts a physical quantity from one unit to another, and says where the two measure different things")
+@_exact_way("quantity", takes.Quantity, "converting a quantity", "converts a physical quantity from one unit to another, and says where the two measure different things")
 async def quantity(concern: Concern) -> Worked | DeferredWork | None:
-    return await _put_to("quantity", _Quantity, concern)
+    return await _put_to("quantity", takes.Quantity, concern)
 
 
-@_exact_way("quantity bounds", _QuantityBounds, "bounding a quantity",
+@_exact_way("quantity bounds", takes.QuantityBounds, "bounding a quantity",
                "encloses a formula's result under supplied input ranges and compatible physical dimensions")
 async def quantity_bounds(concern: Concern) -> Worked | DeferredWork | None:
-    return await _put_to("quantity bounds", _QuantityBounds, concern)
+    return await _put_to("quantity bounds", takes.QuantityBounds, concern)
 
 
 @_exact_way("lattice path", LatticePathSpec, "proving positions along a path",
@@ -670,10 +452,10 @@ async def lattice_path(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("lattice path", LatticePathSpec, concern)
 
 
-@_exact_way("procedure observation", _ObservationChoice, "choosing a discriminating observation",
+@_exact_way("procedure observation", takes.ObservationChoice, "choosing a discriminating observation",
             "uses measured examples to choose a supplied probe that best separates exact procedure behaviors")
 async def procedure_observation(concern: Concern) -> Worked | DeferredWork | None:
-    return await _put_to("procedure observation", _ObservationChoice, concern)
+    return await _put_to("procedure observation", takes.ObservationChoice, concern)
 
 
 @_exact_way("finite state abstraction", _FiniteAbstractionInput, "deriving a finite state abstraction",
@@ -877,34 +659,34 @@ async def numeric_scale(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("numeric scale", NumericScale, concern)
 
 
-@_exact_way("python syntax", _PythonSyntax, "checking Python syntax",
+@_exact_way("python syntax", takes.PythonSyntax, "checking Python syntax",
                "reads Python source into a syntax tree and reports whether the parser accepts it")
 async def python_syntax(concern: Concern) -> Worked | DeferredWork | None:
-    return await _put_to("python syntax", _PythonSyntax, concern)
+    return await _put_to("python syntax", takes.PythonSyntax, concern)
 
 
-@_exact_way("game", _Game, "solving a game of moves",
+@_exact_way("game", takes.Game, "solving a game of moves",
                "works out who can force a win in a finite alternating game under the supplied rules")
 async def game(concern: Concern) -> Worked | DeferredWork | None:
-    return await _put_to("game", _Game, concern)
+    return await _put_to("game", takes.Game, concern)
 
 
-@_exact_way("total", _Total, "counting the ways to make a total",
+@_exact_way("total", takes.Total, "counting the ways to make a total",
                "counts the ways to make a total from pieces of given sizes, however large it is, without going through them")
 async def total(concern: Concern) -> Worked | DeferredWork | None:
-    return await _put_to("total", _Total, concern)
+    return await _put_to("total", takes.Total, concern)
 
 
-@_exact_way("sequence", _Sequence, "working out a far term of a sequence",
+@_exact_way("sequence", takes.Sequence, "working out a far term of a sequence",
                "works out any term, however far on, or its last digits, where each term follows from the few before it")
 async def sequence(concern: Concern) -> Worked | DeferredWork | None:
-    return await _put_to("sequence", _Sequence, concern)
+    return await _put_to("sequence", takes.Sequence, concern)
 
 
-@_exact_way("how many", _HowMany, "counting the numbers that fit a rule",
+@_exact_way("how many", takes.HowMany, "counting the numbers that fit a rule",
                "counts the whole numbers in a range, however long, that fit a rule, such as being divisible by one number and not by another")
 async def how_many(concern: Concern) -> Worked | DeferredWork | None:
-    return await _put_to("how many", _HowMany, concern)
+    return await _put_to("how many", takes.HowMany, concern)
 
 
 @dataclass(frozen=True)

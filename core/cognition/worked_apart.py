@@ -1335,16 +1335,15 @@ def _definitions(given: Mapping[str, Any]) -> _EngineAnswer:
 
 
 def _changes_of_hands(given: Mapping[str, Any]) -> _EngineAnswer:
-    from core.reasoning.what_changes_hands import CannotBeError, who_and_what
+    from core.reasoning.what_changes_hands import worked_out
 
-    asked = "; ".join(" ".join(part for part in (one["who"], one["what"], f"at the {one['when']}") if part) for one in given["asked"])
-    evidence = {"schema": "aura.what_changes_hands.v1", "holders": len(given["held"]), "changes": len(given["changes"])}
-    try:
-        came_to = who_and_what(given)
-    except CannotBeError as why:
-        return asked, "unresolved", f"The changes do not fit together: {why}.", {**evidence, "status": "unresolved"}
-    said = "; ".join(", ".join(one) or "nothing" for one in came_to)
-    return asked, said, f"All {len(given['changes'])} changes were followed in order.", {**evidence, "status": "proved", "answers": came_to}
+    return worked_out(given)
+
+
+def _count_of_a_kind(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.how_many_of_a_kind import worked_out
+
+    return worked_out(given)
 
 
 def _statements(given: Mapping[str, Any]) -> _EngineAnswer:
@@ -1785,6 +1784,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "strict comparison order": _strict_comparison_order,
     "integer list function": _integer_list_function,
     "arrangement": _arrangement, "statements": _statements, "definitions": _definitions, "changes of hands": _changes_of_hands,
+    "count of a kind": _count_of_a_kind,
     "grid": _grid, "game": _game, "total": _total, "sequence": _sequence,
     "how many": _how_many, "how sure": _how_sure, "quantity": _quantity, "floor": _floor,
     "observed_procedure": _observed_procedure,

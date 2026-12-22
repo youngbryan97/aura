@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import re
 import os
 import sys
 import zipfile
@@ -44,9 +45,9 @@ from pathlib import Path
 
 from core.runtime.lockdep import checked_lock
 
-__all__ = ["can_name_a_thing", "comes_of_doing", "degree_of", "gives_a_name", "leaves_it_the_kind_it_was", "name_one_thing",
-           "noun_senses_of_kind", "only_of_the_mind", "opposites",
-           "says_it_goes_on", "says_it_is_ended", "senses_with_a_body"]
+__all__ = ["can_name_a_thing", "comes_of_doing", "degree_of", "gives_a_name", "is_a", "leaves_it_the_kind_it_was", "name_one_thing",
+           "noun_senses_of_kind", "one_of_them", "only_of_the_mind", "opposites",
+           "says_it_goes_on", "says_it_is_ended", "senses_with_a_body", "straight_above", "things_called", "whole_names_ending_in"]
 
 logger = logging.getLogger("Language.WhatAWordNames")
 
@@ -412,6 +413,68 @@ def noun_senses_of_kind(noun: str, kind: str) -> tuple[int, int] | None:
     if not senses or not roots:
         return None
     return sum(_has_ancestor(nouns, sense, roots) for sense in senses), len(senses)
+
+
+@functools.lru_cache(maxsize=16384)
+def things_called(noun: str) -> tuple[int, ...]:
+    """Those of ``noun``'s senses somebody could have eleven of, most often met first: something made, something grown, an animal or a
+    plant. A person, a substance, a dance and a place are none of these."""
+    nouns = _nouns()
+    if nouns is None:
+        return ()
+    had = frozenset(at for one in ("artifact", "natural_object", "animal", "plant") for at in nouns.senses(one)[:1])
+    people = frozenset(nouns.senses("person")[:1])
+    return tuple(at for at in nouns.senses("_".join(noun.lower().split())) if _has_ancestor(nouns, at, had) and not _has_ancestor(nouns, at, people))
+
+
+def is_a(sense: int, kind: str) -> bool:
+    """Whether WordNet puts the sense at ``sense`` under any sense of ``kind``."""
+    nouns = _nouns()
+    return nouns is not None and _has_ancestor(nouns, sense, frozenset(nouns.senses("_".join(kind.lower().split()))))
+
+
+@functools.lru_cache(maxsize=4096)
+def straight_above(noun: str) -> frozenset[int]:
+    """The senses WordNet puts straight above any sense of ``noun``: "device" for "keyboard". Empty where it does not have it."""
+    nouns = _nouns()
+    return frozenset(above for at in nouns.senses("_".join(noun.lower().split())) for above in nouns.kinds_above(at)) if nouns else frozenset()
+
+
+@functools.lru_cache(maxsize=1024)
+def whole_names_ending_in(word: str) -> tuple[str, ...]:
+    """The names of more than one word that WordNet has and that end in ``word``: "squeeze box" and "music box" for "box"."""
+    nouns = _nouns()
+    if nouns is None:
+        return ()
+    return tuple(found.decode().replace("_", " ") for found in re.findall(rb"^(\S+_" + re.escape(word.lower().encode()) + rb") ", nouns.index, re.MULTILINE))
+
+
+@functools.cache
+def _odd_plurals() -> dict[str, str]:
+    """WordNet's own list of nouns whose plural is not made by a rule: "geese", "mice"."""
+    with _LOADING:
+        try:
+            read = _read(("noun.exc",))
+        except (OSError, zipfile.BadZipFile) as exc:
+            logger.info("what_a_word_names: WordNet's odd plurals could not be read (%s)", exc)
+            return {}
+    lines = read[0].decode().splitlines() if read else []
+    return {fields[0]: fields[1] for line in lines if len(fields := line.split()) > 1}
+
+
+@functools.lru_cache(maxsize=16384)
+def one_of_them(plural: str) -> str | None:
+    """The noun as WordNet has it, one at a time: "goose" for "geese", "garter snake" for "garter snakes". None where it has no such
+    noun. Only the last word is taken as a plural, and a misspelled one is read as it was meant ("strawberrys")."""
+    nouns = _nouns()
+    words = plural.lower().split()
+    if nouns is None or not words:
+        return None
+    last = words[-1]
+    tries = [_odd_plurals().get(last, "")] + [last[:len(last) - len(ending)] + put for ending, put in (
+        ("ies", "y"), ("ves", "f"), ("ves", "fe"), ("s", ""), ("es", ""), ("", "")) if last.endswith(ending)]
+    return next((name for one in tries if len(one) > 1 and nouns.senses("_".join((*words[:-1], one)))
+                 and (name := " ".join((*words[:-1], one)))), None)
 
 
 @functools.lru_cache(maxsize=4096)

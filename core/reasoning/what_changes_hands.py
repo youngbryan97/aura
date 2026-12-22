@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-__all__ = ["CannotBeError", "after_the_changes", "is_a_change", "who_and_what"]
+__all__ = ["CannotBeError", "after_the_changes", "is_a_change", "who_and_what", "worked_out"]
 
 #: Each change by its name, and what follows the name.
 _FORMS = {"swap": (str, str), "give": (str, str, str), "again": (int,), "none": ()}
@@ -74,3 +74,15 @@ def who_and_what(given: Mapping[str, Any]) -> list[list[str]]:
         else:
             answers.append(list(has[who]) if who else [one for one, things in has.items() if what in things])
     return answers
+
+
+def worked_out(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
+    """What was asked, what it comes to, how it was found, and the evidence, as every engine gives them."""
+    asked = "; ".join(" ".join(part for part in (one["who"], one["what"], f"at the {one['when']}") if part) for one in given["asked"])
+    evidence = {"schema": "aura.what_changes_hands.v1", "holders": len(given["held"]), "changes": len(given["changes"])}
+    try:
+        came_to = who_and_what(given)
+    except CannotBeError as why:
+        return asked, "unresolved", f"The changes do not fit together: {why}.", {**evidence, "status": "unresolved"}
+    said = "; ".join(", ".join(one) or "nothing" for one in came_to)
+    return asked, said, f"All {len(given['changes'])} changes were followed in order.", {**evidence, "status": "proved", "answers": came_to}

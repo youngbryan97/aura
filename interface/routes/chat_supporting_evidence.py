@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
@@ -24,12 +25,15 @@ from core.runtime.the_turn_clock import time_for_supporting_read
 
 if TYPE_CHECKING:
     from core.cognition.invoking_herself import Concern
+    from core.cognition.settled_from_the_words import SettledPart
     from core.cognition.worked_apart import Worked
 
 
 #: How long her engines may take over the questions they can read. A filled grid is given eight seconds of its own
 #: (core/brain/observable_registry.py), and a draft takes longer than that.
 SETTLED_WITHIN_S = 10.0
+#: The longest her model is waited for to say what a few words mean.
+WORDS_WITHIN_S = 45.0
 _MARKED_MATH = re.compile(r"\\\((?P<inline>[^\r\n]*?)\\\)|\\\[(?P<display>.*?)\\\]", re.DOTALL)
 
 
@@ -350,7 +354,8 @@ async def _keep_what_her_engines_settle(request: str) -> None:
     from core.runtime.chat_delivery_journal import canonical_request_hash
 
     try:
-        parts = await run_interactive_cpu(settled_parts, request, timeout_s=time_for_supporting_read(SETTLED_WITHIN_S))
+        parts = await run_interactive_cpu(partial(settled_parts, unfinished=True), request, timeout_s=time_for_supporting_read(SETTLED_WITHIN_S))
+        parts = [await _with_its_words_known(part) if part.lacks else part for part in parts]
     except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
         record_degradation(
             "chat.settled_from_the_words", exc, severity="info", enforce_failure_policy=False,
@@ -362,12 +367,31 @@ async def _keep_what_her_engines_settle(request: str) -> None:
                                          "answer": part.answer})
         record_supporting_reply_evidence(
             request, producer=part.producer, source=part.asked, observed=part.answer, scope=part.scope,
-            evidence_roots=(digest,), completes_clause=True, premises=part.premises, source_span=part.span,
+            evidence_roots=(digest,), completes_clause=not part.lacks, premises=part.premises, source_span=part.span,
         )
         concern = Concern(part.asked, "a question put to her", task="conversation", private=True, has_s=SETTLED_WITHIN_S,
                           no_more_than="pure_compute")
-        await record_closed_invocation(concern, part.producer, {"receipt_sha256": digest, "status": "checked"}, part.took_s,
-                                       verified=True)
+        checked = not (part.lacks or part.on_trust)
+        await record_closed_invocation(concern, part.producer, {"receipt_sha256": digest, "status": "checked" if checked else "unchecked"},
+                                       part.took_s, verified=checked)
+
+
+async def _with_its_words_known(part: SettledPart) -> SettledPart:
+    """``part`` finished with what the words it lacked are said to mean, or as far as it came where nobody said."""
+    from core.cognition.what_a_word_is_said_to_mean import said_to_mean
+
+    if part.told is None:
+        return part
+    began = time.monotonic()
+    try:
+        async with asyncio.timeout(time_for_supporting_read(WORDS_WITHIN_S)):
+            meanings = await said_to_mean(part.lacks, seen_in=part.beside)
+    except TimeoutError:
+        meanings = {}
+    if not meanings:
+        return part
+    known = await run_interactive_cpu(part.told, meanings, timeout_s=time_for_supporting_read(SETTLED_WITHIN_S))
+    return replace(known, took_s=part.took_s + time.monotonic() - began)
 
 
 async def record_computational_support(request: str, *, allow_named: bool = True) -> None:
