@@ -206,3 +206,13 @@ def test_a_title_only_row_grounds_nothing() -> None:
     store = _Store([_Hit("Lunar Module Eagle", "")])
 
     assert not corpus_grounding_for("when did Apollo 11 land", store=store).grounded
+
+
+def test_what_was_read_for_a_question_already_comes_before_what_a_search_ranks(monkeypatch) -> None:
+    import core.knowledge.what_her_library_says as library
+
+    said = [library.Said("1779", "James Cook", "He died in 1779.", "He died in 1779.", 0.9),
+            library.Said("1801", "Marton", "It had 300 people in 1801.", "It had 300 people in 1801.", 0.1)]
+    monkeypatch.setattr(library, "_KEPT", {"In what year did James Cook die?": tuple(said)})
+    found = corpus_grounding_for("In what year did James Cook die?", store=_Store([_Hit("Cook Islands", "The Cook Islands are named after James Cook.")]))
+    assert found.passages == (("James Cook", "He died in 1779."), ("Marton", "It had 300 people in 1801."))

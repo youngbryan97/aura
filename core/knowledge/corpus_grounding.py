@@ -315,6 +315,11 @@ def _for_a_question(query: str, *, limit: int, deadline_s: float, store: Any,
     within five, 157 against 116; median 160 ms. Without the index, this
     module's search and then the careful lookup, as before.
     """
+    from core.knowledge.what_her_library_says import already_read
+
+    # Read for already in this turn: the places its answers stand in, the likeliest first.
+    if read := already_read(query):
+        return list(dict.fromkeys((one.title, one.paragraph) for one in read))[:limit]
     started = time.monotonic()
     groundable = is_corpus_groundable(query)
     named = asks_about_named_things(query)

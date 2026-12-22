@@ -1,0 +1,135 @@
+"""What her library says to a question is words of an article, with how sure she is, and her model has no part in it."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+import core.knowledge.what_her_library_says as library
+from core.knowledge.local_corpus import LocalCorpusStore
+from core.knowledge.passage_index import PassageIndex, build
+from core.language.pointing_at_words import Pointed
+
+ARTICLES = [
+    ("HMS Endeavour",
+     "HMS Endeavour was a Royal Navy research vessel of the eighteenth century.\n\n"
+     "Her commander on the first voyage of discovery to the Pacific was James Cook, who charted New Zealand.", "wikipedia"),
+    ("James Cook",
+     "James Cook was a British explorer, navigator, cartographer and naval officer.\n\n"
+     "File:Captain James Cook portrait by Nathaniel Dance, who painted him in London.jpg\n\n"
+     "He was born in Marton in Yorkshire in 1728 and joined the merchant navy as a teenager. He died in Hawaii in 1779.", "wikipedia"),
+    ("Marton", "Marton is a village in the borough of Middlesbrough in North Yorkshire, England.", "wikipedia"),
+]
+
+
+@pytest.fixture(autouse=True)
+def every_sentence_answers(monkeypatch):
+    """The reader that says whether a sentence answers, saying of each that it does."""
+    monkeypatch.setattr(library, "how_well_each_answers", lambda question, sentences: [6.0] * len(sentences))
+
+
+def _at(text: str, words: str, worth: float) -> Pointed:
+    """A reader that points at ``words`` of ``text`` and finds them ``worth`` better than silence."""
+    start = text.index(words)
+    return Pointed(((start, start + len(words)),), (worth,), (0.0,), 0.0)
+
+
+@pytest.fixture
+def hers(tmp_path: Path):
+    corpus = tmp_path / "corpus.db"
+    store = LocalCorpusStore(corpus)
+    store.add_documents(ARTICLES)
+    build(corpus, tmp_path / "paragraphs", threads=1, heap_bytes=50_000_000)
+    return store, PassageIndex(tmp_path / "paragraphs", corpus)
+
+
+def test_a_paragraph_that_only_says_he_is_gathered_from_his_article(hers):
+    store, index = hers
+    found = library.gathered("Where did James Cook, who charted New Zealand, die?", store=store, index=index, limit=5)
+    assert any("He died in Hawaii" in paragraph for title, paragraph in found if title == "James Cook")
+    assert not any("File:" in paragraph for _title, paragraph in found)
+
+
+def test_the_answer_is_words_of_the_article_with_the_sentence_they_stand_in():
+    places = [("James Cook", ARTICLES[1][1].split("\n\n")[2]), ("Marton", ARTICLES[2][1])]
+    read = [_at(f"James Cook: {places[0][1]}", "1779", 20.0), _at(f"Marton: {places[1][1]}", "Middlesbrough", 2.0)]
+    first, second = library.answers_among("In what year did James Cook die?", places, read)
+    assert (first.words, first.title, first.sentence) == ("1779", "James Cook", "He died in Hawaii in 1779.")
+    assert first.sure > second.sure
+
+
+def test_words_the_question_says_itself_are_no_answer():
+    places = [("San Martín Palace", "The San Martín Palace is in Buenos Aires.")]
+    read = [_at("San Martín Palace: " + places[0][1], "San Martín Palace", 25.0)]
+    assert library.answers_among("Who designed the San Martín Palace?", places, read) == ()
+
+
+def test_the_same_answer_in_two_places_is_one_answer():
+    places = [("James Cook", "He died on 14 February 1779."), ("Hawaii", "James Cook was killed there in 1779."), ("Marton", "It had 300 people in 1801.")]
+    read = [_at("James Cook: " + places[0][1], "14 February 1779", 18.0), _at("Hawaii: " + places[1][1], "1779", 15.0),
+            _at("Marton: " + places[2][1], "1801", 3.0)]
+    assert [one.words for one in library.answers_among("When did James Cook die?", places, read)][1:] == ["1801"]
+
+
+def test_a_place_that_speaks_of_what_was_asked_is_believed_before_one_that_does_not():
+    places = [("Kinoko Nasu", "Clock Tower 2015 was written in 2014."), ("Teikoku", "In 2014 Teikoku released the album Fake World Wonderland.")]
+    read = [_at("Kinoko Nasu: " + places[0][1], "Clock Tower 2015", 16.0), _at("Teikoku: " + places[1][1], "Fake World Wonderland", 15.0)]
+    assert library.answers_among("What album did Teikoku release in 2014?", places, read)[0].words == "Fake World Wonderland"
+
+
+def test_without_a_reader_nothing_is_said_and_nothing_is_kept(monkeypatch):
+    monkeypatch.setattr(library, "gathered", lambda question, **_: [("Marton", ARTICLES[2][1])])
+    monkeypatch.setattr(library, "point_in_each", lambda texts, question: None)
+    assert library.what_it_says("Where is Marton?") == ()
+    assert "Where is Marton?" not in library._KEPT
+
+
+def test_a_question_asked_twice_is_read_once(monkeypatch):
+    reads = []
+    monkeypatch.setattr(library, "_KEPT", {})
+    monkeypatch.setattr(library, "gathered", lambda question, **_: [("Marton", ARTICLES[2][1])])
+    monkeypatch.setattr(library, "point_in_each", lambda texts, question: reads.append(question) or [_at(texts[0], "Middlesbrough", 20.0)])
+    assert library.what_it_says("In which borough is  Marton?") == library.what_it_says("In which borough is Marton?")
+    assert reads == ["In which borough is Marton?"]
+    assert library.already_read("In which borough is Marton?")[0].words == "Middlesbrough"
+    assert library.already_read("Who lives in Marton?") == ()
+
+
+def _sureness(question: str, *said: tuple[str, str, str]) -> list[float]:
+    """How sure she is of each (title, paragraph, words pointed at), all pointed at alike."""
+    places = [(title, paragraph) for title, paragraph, _words in said]
+    return [one.sure for one in library.answers_among(question, places, [_at(f"{t}: {p}", words, 18.0) for t, p, words in said])]
+
+
+def test_several_answers_that_look_as_good_leave_her_unsure_of_each():
+    names = ("Liaquat Ali Khan", "Nawaz Sharif", "Yahya Khan")
+    said = [("Pakistan", f"Later {name} was the PM of Pakistan for some years.", name) for name in names]
+    (alone,), together = _sureness("who is PM of Pakistan", said[0]), _sureness("who is PM of Pakistan", *said)
+    assert max(together) < alone and max(together) < 0.5 and sum(together) < 1.0
+
+
+def test_an_answer_two_articles_give_is_surer_than_one_only_one_gives():
+    asked, one = "What is the capital of Croatia?", ("Croatia", "Its capital is Zagreb.", "Zagreb")
+    assert _sureness(asked, one, ("Sava", "It flows through Zagreb, the capital of Croatia.", "Zagreb"))[0] > _sureness(asked, one)[0]
+
+
+def test_speaking_of_all_of_a_question_says_more_where_the_question_says_more():
+    short = _sureness("When did Tesla start?", ("Giga New York", "Tesla said it would start in 2017.", "2017"))
+    long = _sureness("When did Tesla start building solar roofs in Buffalo with Panasonic?",
+                     ("Giga New York", "Tesla will start building solar roofs in Buffalo with Panasonic in 2017.", "2017"))
+    assert long[0] > short[0]
+
+
+def test_a_sentence_that_does_not_answer_makes_her_less_sure(monkeypatch):
+    said = ("Tesla Energy", "The Solar Roof was to be made at a factory, which opened in late August 2017.", "2017")
+    before = _sureness("In what year did Tesla start?", said)
+    monkeypatch.setattr(library, "how_well_each_answers", lambda question, sentences: [-6.0] * len(sentences))
+    assert _sureness("In what year did Tesla start?", said)[0] < before[0] / 2
+
+
+def test_where_nothing_can_tell_whether_a_sentence_answers_nothing_is_said(monkeypatch):
+    monkeypatch.setattr(library, "_KEPT", {})
+    monkeypatch.setattr(library, "how_well_each_answers", lambda question, sentences: None)
+    monkeypatch.setattr(library, "gathered", lambda question, **_: [("Marton", ARTICLES[2][1])])
+    monkeypatch.setattr(library, "point_in_each", lambda texts, question: [_at(texts[0], "Middlesbrough", 20.0)])
+    assert library.what_it_says("In which borough is Marton?") == () and library._KEPT == {}

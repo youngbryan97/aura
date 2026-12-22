@@ -15,7 +15,9 @@ from core.conversation.computable_math import (
     complete_arithmetic_terms,
     contains_arithmetic_notation,
 )
+from core.conversation.library_answers import keep_what_her_library_says
 from core.conversation.supporting_evidence import (
+    checked_specialist_observations,
     record_supporting_computation_disposition,
     record_supporting_reply_evidence,
 )
@@ -395,6 +397,14 @@ async def _with_its_words_known(part: SettledPart) -> SettledPart:
 
 
 async def record_computational_support(request: str, *, allow_named: bool = True) -> None:
+    """Carry what she can settle without her model into the reply: what she works out, and where she works nothing out, what her
+    library says."""
+    await _record_what_she_works_out(request, allow_named=allow_named)
+    if allow_named and not checked_specialist_observations():
+        await keep_what_her_library_says(request)
+
+
+async def _record_what_she_works_out(request: str, *, allow_named: bool) -> None:
     """Carry independent native calculations or proofs into a mixed reply."""
     from core.language.english_grammar import held as grammar_is_warm
 

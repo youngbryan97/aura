@@ -76,7 +76,7 @@ Memory follows physical allocation limits (`physics.py`, `substrate_allocation.p
 
 ## Her Corpus and What Her Searches Kept
 
-Beside episodic and semantic memory sits her corpus (`core/knowledge/local_corpus.py`): an offline copy of Wikipedia, dated by when the copy was taken, and the pages her web searches kept, stored as their own shelf (`web_retained`) with the date each was read and its address. A search she kept answers the same question after a restart without going online ([L05](evidence/L05_KNOWLEDGE_ACROSS_TURNS_2026-10-05.md)). Every paragraph is also indexed on its own (`core/knowledge/passage_index.py`, Tantivy), so a paragraph in an article the question never names can still be found.
+Beside episodic and semantic memory sits her corpus (`core/knowledge/local_corpus.py`): an offline copy of Wikipedia, dated by when the copy was taken, and the pages her web searches kept, stored as their own shelf (`web_retained`) with the date each was read and its address. A search she kept answers the same question after a restart without going online ([L05](evidence/L05_KNOWLEDGE_ACROSS_TURNS_2026-10-05.md)). Every paragraph is also indexed on its own (`core/knowledge/passage_index.py`, Tantivy), so a paragraph in an article the question never names can still be found. What the paragraphs say to a question is worked out by `core/knowledge/what_her_library_says.py`, which gives words of an article and how sure she is of them ([tests](../tests/test_what_her_library_says.py)).
 
 ## Evidence Boundaries: What Memory DOESN'T Do
 - **Memory does NOT write to disk without a governance check.** The `MemoryWriteGateway` fails closed if no authority is wired.

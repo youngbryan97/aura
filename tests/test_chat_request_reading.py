@@ -334,10 +334,10 @@ def test_a_pointer_says_how_much_better_than_silence_its_words_are():
 async def test_a_reader_that_breaks_while_reading_costs_the_reading_and_not_the_turn(monkeypatch):
     from core.language import pointing_at_words
 
-    def breaks(said, questions):
+    def breaks(pairs):
         raise RuntimeError("[METAL] out of memory")
 
-    monkeypatch.setattr(pointing_at_words, "_reader", lambda: breaks)
+    monkeypatch.setattr(pointing_at_words, "_reader", lambda which: breaks)
     assert pointing_at_words.point("Close the window", ["What is closed?"]) is None
     _registry(monkeypatch, *_catalog(NotifyUserSkill).values())
     with _turn("broken"):

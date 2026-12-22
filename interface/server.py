@@ -218,6 +218,7 @@ async def _prewarm_chat_dependencies_after_cortex_ready(
     from core.cognition.evidence_relevance import prewarm_evidence_relevance
     from core.consciousness.unified_self import get_unified_self
     from core.conversation.asks_about_the_world import prewarm_what_questions_are_about
+    from core.conversation.library_answers import prewarm_library_answers
     from core.epistemics.what_her_record_refutes import prewarm_reader
     from core.language.english_grammar import prewarm_binding_grammars
     from core.language.pointing_at_words import prewarm_pointing
@@ -282,17 +283,16 @@ async def _prewarm_chat_dependencies_after_cortex_ready(
             ),
             ("profile", "unified_self", "embedding", "foreground_services", "grammar"),
         )
-        projection, evidence_routing, _capability_meanings, _about_whom, _finds_out, _reader, _ = await _complete_named_stage(
+        projection, evidence_routing, *_ = await _complete_named_stage(
             "semantic_projection",
             (
                 asyncio.to_thread(build_self_condition_projection),
                 asyncio.to_thread(prewarm_evidence_relevance),
                 # After the embedding model (the stage above), or the first turn read by meaning pays for each of these.
-                asyncio.to_thread(prewarm_capability_meanings), asyncio.to_thread(prewarm_what_questions_are_about),
-                # What a control says it does and what her record bears out are read by the second, an ordinary request by the third.
-                asyncio.to_thread(prewarm_search_requests), asyncio.to_thread(prewarm_reader), asyncio.to_thread(prewarm_pointing),
+                *map(asyncio.to_thread, (prewarm_capability_meanings, prewarm_what_questions_are_about, prewarm_search_requests,
+                                         prewarm_reader, prewarm_pointing, prewarm_library_answers)),
             ),
-            ("self_condition", "evidence_relevance", "capability_meanings", "about_whom", "finds_out", "record_reader", "request_reader"),
+            ("self_condition", "evidence_relevance", "capability_meanings", "about_whom", "finds_out", "record_reader", "request_reader", "library_reader"),
         )
         if not getattr(projection, "evidence_id", ""):
             raise RuntimeError("self-condition warmup produced no evidence identity")

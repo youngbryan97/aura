@@ -402,6 +402,7 @@ async def _read_count(prompt: str) -> str:
 # ── the local reference corpus ───────────────────────────────────────────────
 
 def _matches_corpus(prompt: str) -> bool:
+    from core.conversation.library_answers import questions_for_her_library
     from core.conversation.turn_evidence_custody import turn_work_status_answers
     from core.knowledge.corpus_grounding import (
         conversation_this_turn_continues,
@@ -413,7 +414,9 @@ def _matches_corpus(prompt: str) -> bool:
     held = conversation_this_turn_continues()
     # With a conversation in hand, a turn that only refers back ("how many did he win?") can still be about
     # someone the corpus knows; the reading decides.
-    return is_corpus_groundable(prompt) or bool(held and held[0])
+    # A question that is only about something named goes too. Until 22 December 2026 it did not, and of 200 questions of SimpleQA
+    # only 60 ever reached her library.
+    return is_corpus_groundable(prompt) or bool(questions_for_her_library(prompt)) or bool(held and held[0])
 
 
 def her_nearness() -> Any:

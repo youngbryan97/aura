@@ -184,13 +184,15 @@ def test_evidence_anchor_batch_cardinality_failure_never_misbinds_vectors(monkey
 
 @pytest.fixture
 def reader_readied(monkeypatch) -> list[str]:
-    """The models her record and an ordinary request are read by, stood in for: each time one was asked to be ready."""
+    """The models her record, an ordinary request and her library are read by, stood in for: each time one was asked to be ready."""
+    import core.conversation.library_answers as library
     import core.epistemics.what_her_record_refutes as reading
     import core.language.pointing_at_words as pointing
 
     asked: list[str] = []
     monkeypatch.setattr(reading, "prewarm_reader", lambda: asked.append("record_reader") or True)
     monkeypatch.setattr(pointing, "prewarm_pointing", lambda: asked.append("request_reader") or True)
+    monkeypatch.setattr(library, "prewarm_library_answers", lambda: asked.append("library_reader") or True)
     return asked
 
 
@@ -290,7 +292,7 @@ def test_server_prewarm_waits_for_cortex_readiness(monkeypatch, reader_readied) 
         "evidence_routing",
         "grammar",
     }
-    assert sorted(reader_readied) == ["record_reader", "request_reader"]
+    assert sorted(reader_readied) == ["library_reader", "record_reader", "request_reader"]
     assert gate.ready_events == [
         (False, "chat_dependencies_warming"),
         (True, ""),
