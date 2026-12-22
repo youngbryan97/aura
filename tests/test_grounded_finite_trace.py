@@ -602,6 +602,17 @@ def test_window_measurements_leave_aliased_or_ocr_only_controls_unmeasured():
     })
     with pytest.raises(ValueError, match="agree on their measurement layout"):
         ground_finite_trace(GroundedFiniteTrace(starting_read=complete, trials=[], state_reads=[inconsistent]))
+    anchors = {
+        "audible": StateAnchor(measurements={"input": [23, 23]},
+                               reading=StateObservation(observation="audible", terminal=1)),
+    }
+    anchored = GroundedFiniteTrace(anchors=anchors, starting_read=complete, trials=[])
+    assert ground_finite_trace(anchored)["status"] == "proved"
+    with pytest.raises(ValueError, match="agree on their measurement layout"):
+        ground_finite_trace(anchored.model_copy(update={"state_reads": [inconsistent]}))
+    anchors["audible"] = StateAnchor(measurements={"elsewhere": [23, 23]}, reading=anchors["audible"].reading)
+    with pytest.raises(ValueError, match="anchors need axes in the declared measurement layout"):
+        ground_finite_trace(anchored.model_copy(update={"anchors": anchors}))
     assert measure_window(replace(readings, captured_at=0), features, window_scope="scoped-owner", sequence=3) is None
     assert measure_window(replace(readings, captured_at=time.time() + 60), features,
                           window_scope="scoped-owner", sequence=3) is None

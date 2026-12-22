@@ -275,10 +275,7 @@ def _admit_recorded_trials(
     return checked
 
 
-def _exact_state_signatures(
-    samples: list[CapturedMeasurement],
-) -> tuple[dict[str, StateAnchor], set[str]]:
-    """Find complete point readings on the axes of the current capture layout."""
+def _capture_layout(samples: list[CapturedMeasurement]) -> tuple[set[str], frozenset[str] | None]:
     axes = set().union(*(sample.measurements.keys() for sample in samples))
     layouts = {frozenset(sample.layout_axes) for sample in samples if sample.layout_axes is not None}
     if len(layouts) > 1:
@@ -287,7 +284,14 @@ def _exact_state_signatures(
         layout, = layouts
         if not axes <= layout:
             raise ValueError("the observed axes disagree with the declared measurement layout")
-        axes = set(layout)
+        return axes, layout
+    return axes, None
+
+
+def _exact_state_signatures(
+    samples: list[CapturedMeasurement], axes: set[str],
+) -> dict[str, StateAnchor]:
+    """Find complete point readings on the axes of the current capture layout."""
     if len(axes) > 16:
         raise ValueError("the observed state uses more than 16 axes")
     anchors: dict[str, StateAnchor] = {}
@@ -301,7 +305,7 @@ def _exact_state_signatures(
             anchors[key] = StateAnchor(measurements=measurements, reading=StateObservation(observation=key))
             if len(anchors) > 128:
                 raise ValueError("the observed state signatures exceed the anchor limit")
-    return anchors, axes
+    return anchors
 
 
 def ground_finite_trace(spec: GroundedFiniteTrace, *, memory: FiniteOutcomeMemory | None = None) -> dict[str, Any]:
@@ -332,11 +336,16 @@ def ground_finite_trace(spec: GroundedFiniteTrace, *, memory: FiniteOutcomeMemor
             captures[sample.sequence] = sample
             by_digest[sample.capture_sha256] = sample.sequence
             additional_reads.append((number, sample))
+    samples = list(captures.values())
+    observed_axes, layout = _capture_layout(samples)
     if spec.anchors is None:
-        state_anchors, axes = _exact_state_signatures(list(captures.values()))
+        axes = set(layout) if layout is not None else observed_axes
+        state_anchors = _exact_state_signatures(samples, axes)
     else:
         state_anchors = spec.anchors
         axes = set().union(*(anchor.measurements.keys() for anchor in state_anchors.values()))
+        if layout is not None and not axes <= layout:
+            raise ValueError("the supplied anchors need axes in the declared measurement layout")
     anchors = {name: anchor.measurements for name, anchor in state_anchors.items()}
     need_observed_controls = spec.require_observed_controls or spec.anchors is None
     control_reads: dict[str, dict[tuple[str, ...], set[int]]] = defaultdict(lambda: defaultdict(set))
