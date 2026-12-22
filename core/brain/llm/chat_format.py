@@ -5,6 +5,7 @@ import json
 import logging
 import re
 from collections.abc import Iterable, Mapping
+from os.path import commonprefix
 from typing import Any, NamedTuple
 
 from core.brain.llm.context_budget import split_on_volatility
@@ -64,6 +65,8 @@ _THINKING_PROBE = [{"role": "user", "content": "probe"}]
 # tokenizer once and adapt only at its serialization boundary.
 _TOOL_ARGUMENT_MODE: dict[str, str] = {}
 _RUNTIME_EVIDENCE_ROLE_MODE: dict[str, str] = {}
+#: Whether a template leaves evidence that comes first outside any turn, by the template's own digest.
+_EVIDENCE_FIRST_IS_UNOPENED: dict[str, bool] = {}
 _TOOL_ARGUMENT_PROBE_TOOLS = [
     {
         "type": "function",
@@ -262,6 +265,46 @@ def _runtime_evidence_role_mode(tokenizer: object) -> str:
     return mode
 
 
+def _evidence_first_is_unopened(tokenizer: object) -> bool:
+    """Whether this template opens a turn for evidence only when something stands before it.
+
+    The resident 27B's template writes the marker that opens a tool result's turn after looking at the message before it. With
+    no message before it, nothing is written, and what she is given to go on begins outside any turn. An empty system message
+    is that message before it, and renders as nothing. LIVE 21 December 2026, on every question that opened a conversation.
+    """
+
+    template = getattr(tokenizer, "chat_template", None)
+    apply = getattr(tokenizer, "apply_chat_template", None)
+    if not isinstance(template, str) or not template or not callable(apply):
+        return False
+    key = _hashlib.sha256(template.encode("utf-8", "replace")).hexdigest()
+    if key in _EVIDENCE_FIRST_IS_UNOPENED:
+        return _EVIDENCE_FIRST_IS_UNOPENED[key]
+
+    evidence = "AURA_RUNTIME_EVIDENCE_PROBE"
+
+    def _before_it(*system: str) -> str | None:
+        messages = [*({"role": "system", "content": said} for said in system),
+                    {"role": "tool", "content": evidence}, {"role": "user", "content": "question"}]
+        try:
+            head, found, _ = str(apply(messages, add_generation_prompt=True, tokenize=False)).partition(evidence)
+        except Exception as exc:  # noqa: BLE001 - third-party Jinja is untyped
+            logger.debug("evidence-first probe did not render: %s", exc)
+            return None
+        return head if found else None
+
+    alone, spaced, after = _before_it(), _before_it(""), _before_it("AURA_AUTHORITY_PROBE")
+    unopened = False
+    if alone is not None and spaced is not None and after is not None:
+        # A template may write something of its own ahead of every transcript, so only what the two do not share is compared.
+        shared = len(commonprefix([alone, spaced]))
+        opening = spaced[shared:]
+        unopened = (len(opening) > len(alone) - shared and opening.endswith(alone[shared:])
+                    and after.partition("AURA_AUTHORITY_PROBE")[2].endswith(opening))
+    _EVIDENCE_FIRST_IS_UNOPENED[key] = unopened
+    return unopened
+
+
 def normalize_runtime_evidence_for_template(
     tokenizer: object,
     messages: object,
@@ -289,6 +332,9 @@ def normalize_runtime_evidence_for_template(
         converted = dict(message)
         converted["role"] = wire_role
         normalized[index] = converted
+    first = normalized[0]
+    if isinstance(first, dict) and first.get("role") == "tool" and _evidence_first_is_unopened(tokenizer):
+        return [{"role": "system", "content": ""}, *normalized]
     return normalized
 
 
