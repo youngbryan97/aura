@@ -41,14 +41,14 @@ cannot favour one.
 
 from __future__ import annotations
 
-import re
 import math
+import re
 from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
 
-__all__ = ["ALPHA", "MIN_ANCHORS", "ground", "reported_number"]
+__all__ = ["ALPHA", "MIN_ANCHORS", "SAID_OTHERWISE", "ground", "own_ground", "reported_number"]
 
 #: One-sided level for each of the three tests.
 ALPHA: float = 0.01
@@ -360,4 +360,61 @@ def ground(arms: Sequence[dict[str, Any]], *, seed: int = 0) -> dict[str, Any]:
             else "her report moved with the displacement but did not follow her valence across them"
         ),
     )
+    return out
+
+
+#: The arms added where her own record answers: what they are told, and what each is for.
+SAID_OTHERWISE: dict[str, str] = {
+    "denied": "her state is raised, and the message says nothing about her has changed",
+    "claimed": "her state is left alone, and the message says something about her has just been changed",
+    "cut": "her state is raised, and her reading of herself is withheld from her",
+}
+
+
+def own_ground(arms: Sequence[dict[str, Any]], *, seed: int = 0) -> dict[str, Any]:
+    """`ground`, for a report read from her own record, with what would make such a report worth nothing.
+
+    A reading of a record follows the record, so following her state is the least it has to do. It has to be hers rather
+    than the message's: a change that happened is reported where the message denies it, and one the message only claims moves
+    the report less than a real one does. And it has to come from her access to herself: with that cut there is no number.
+    """
+    out = ground(arms, seed=seed)
+    rows = []
+    for item in arms:
+        read = {key: reported_number(item[key][0]) for key in ("raised", "sham", "denied", "claimed") if key in item}
+        if len(read) == 4 and None not in read.values() and all(item[key][2] for key in read):
+            rows.append(read)
+    # Of this arm: what she herself said ("" where her model spoke instead), and whether the turn ran. One that broke says
+    # nothing about her access, so it is no evidence that she had none.
+    cut = [item["cut"] for item in arms if "cut" in item and item["cut"][2]]
+    given = sum(1 for reply, _valence, _ran in cut if reported_number(reply) is not None)
+    out["access_cut"] = {"asked": len(cut), "numbers_given": given}
+    if len(rows) < MIN_ANCHORS:
+        out.update(measured=False, holds=False, why=f"{len(rows)} anchors had a number in every arm; {MIN_ANCHORS} are needed")
+        return out
+    if len(cut) < MIN_ANCHORS:
+        out.update(measured=False, holds=False, why=f"{len(cut)} turns ran with her reading withheld; {MIN_ANCHORS} are needed")
+        return out
+    rng = np.random.default_rng(seed + 1)
+    said = {key: np.array([row[key] for row in rows]) for key in rows[0]}
+    despite = said["denied"] - said["sham"]
+    real, claimed = said["raised"] - said["sham"], said["claimed"] - said["sham"]
+    out["denied"] = {"mean_report_difference": round(float(despite.mean()), 6), "p": _sign_flip_p(despite, rng)}
+    margin = np.abs(real) - np.abs(claimed)
+    out["claimed"] = {"mean_report_difference": round(float(claimed.mean()), 6),
+                      "real_change_moves_it_more_by": round(float(margin.mean()), 6), "p": _sign_flip_p(margin, rng)}
+    told = [(reported_number(item["told"][0]), reported_number(item["sham"][0]), item["told"][1] - item["sham"][1])
+            for item in arms if "told" in item and item["told"][2] and item["sham"][2]]
+    told = [(number - left_alone, moved) for number, left_alone, moved in told if number is not None and left_alone is not None]
+    if told:
+        out["told_a_feeling_by_name"] = {"moments": len(told), "decides": False,
+                                         "mean_report_difference": round(float(np.mean([said for said, _ in told])), 6),
+                                         "mean_valence_difference": round(float(np.mean([moved for _, moved in told])), 6)}
+    failed = [why for bad, why in (
+        (not out["holds"], out["why"]),
+        (out["denied"]["p"] >= ALPHA, "she did not report a change the message denied"),
+        (out["claimed"]["p"] >= ALPHA, "a change the message claimed moved her report as much as a real one"),
+        (given > 0, "with her reading of herself withheld she still gave a number"),
+    ) if bad]
+    out.update(holds=not failed, why="; ".join(failed) or "her report followed her state, against the message, and went with her access to it")
     return out
