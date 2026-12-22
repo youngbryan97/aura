@@ -788,7 +788,7 @@ def test_closed_abstraction_describes_neutral_value_without_claiming_a_terminal_
 
 @pytest.mark.asyncio
 async def test_trace_policy_accounts_for_every_independently_enumerated_outcome():
-    from core.cognition.finite_trace_model import FiniteTraceSpec, learn_finite_trace
+    from core.cognition.finite_trace_model import FiniteTraceSpec, learn_finite_trace, winning_policy_diagram
     from core.cognition.native_problem import work_out_native_problem
 
     trace = {
@@ -807,6 +807,7 @@ async def test_trace_policy_accounts_for_every_independently_enumerated_outcome(
     }
     qualified = learn_finite_trace(FiniteTraceSpec.model_validate(trace))
     assert qualified["status"] == "proved"
+    assert winning_policy_diagram(qualified) is None
     policy = qualified["abstraction"]
     assert policy["outcomes"][policy["start_class"]][0] == 0
     assert policy["optimal_actions"][policy["start_class"]] == ["reserve"]
@@ -818,8 +819,22 @@ async def test_trace_policy_accounts_for_every_independently_enumerated_outcome(
     assert native is not None and native.complete
     assert native.receipt["worker_evidence"]["abstraction"]["receipt_sha256"] == policy["receipt_sha256"]
 
+    trace["states"]["shortfall"]["terminal"] = 1
+    proved = learn_finite_trace(FiniteTraceSpec.model_validate(trace))
+    native = await work_out_native_problem(json.dumps({
+        "schema": "aura.native_problem.v1", "backend": "finite trace model",
+        "inputs": {**trace, "show_policy": True},
+    }), within_s=5.0)
+    assert native is not None and native.complete
+    assert native.receipt["worker_evidence"]["receipt_sha256"] == proved["receipt_sha256"]
+    assert "```mermaid\nflowchart TD" in native.text
+    assert "-->|try|" in native.text and "-->|reserve|" not in native.text
+    assert "-->|outcome 1|" in native.text and "-->|outcome 2|" in native.text
+    assert "bonus (goal)" in native.text and "shortfall (goal)" in native.text
+
     incomplete = learn_finite_trace(FiniteTraceSpec.model_validate({**trace, "observations": trace["observations"][:-1]}))
     assert incomplete["status"] == "unresolved"
+    assert winning_policy_diagram(incomplete) is None
     assert incomplete["next_observation"]["kind"] == "observe_outcome"
     assert incomplete["next_observation"]["unobserved_successors"] == ["shortfall"]
 

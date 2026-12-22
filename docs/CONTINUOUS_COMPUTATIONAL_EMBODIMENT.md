@@ -632,6 +632,15 @@ evidence from the acquisition and replay code running against a local
 browser fixture. Signed-app discovery of an unfamiliar desktop application
 remains open. [Browser workflow check](../tests/test_observed_task_learning.py)
 
+An owner can request `show_policy` on a `finite trace model` input to see a
+small checked winning policy in chat. The diagram shows one optimal action
+at each decision Aura controls and all responses at the other decisions.
+An open trace cannot produce this diagram. The SQLite transaction receipt
+produced a diagram with both writes and the commit action through isolated
+owner ingress. The actual reply rendered in Chromium and WebKit. These
+checks used the native proof and left its receipt digest unchanged.
+[Owner ingress check](../tests/test_server_conversation_lane.py)
+
 The native observed-task evaluator can fit and report the same estimates
 from a supplied trace and a grouping of its nonterminal observations.
 It rechecks the source proof and reports an empty estimate for a class

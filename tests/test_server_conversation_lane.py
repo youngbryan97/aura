@@ -18859,7 +18859,9 @@ async def test_long_observed_trace_reaches_the_native_reader_through_owner_chat(
     from interface import server as server_module
 
     receipt = Path(__file__).resolve().parents[1] / "docs/evidence/OBSERVED_SQLITE_TRANSACTION_2026-12-22.json"
-    trace = json.dumps(json.loads(receipt.read_text())["source"])
+    problem = json.loads(receipt.read_text())["source"]
+    problem["inputs"]["show_policy"] = True
+    trace = json.dumps(problem)
     assert len(trace) > INLINE_PROBLEM_CHARS
 
     async def no_composition(*_args, **_kwargs):
@@ -18879,6 +18881,10 @@ async def test_long_observed_trace_reaches_the_native_reader_through_owner_chat(
     payload = json.loads(response.body)
     assert payload["status"] == "native_problem_checked"
     assert "terminal value 1 in 3 actions" in payload["response"]
+    assert "```mermaid\nflowchart TD\ns0[Start]" in payload["response"]
+    assert "-->|write account|" in payload["response"]
+    assert "-->|write invoice|" in payload["response"]
+    assert "-->|commit|" in payload["response"]
     assert not payload["live_turn_contract"]["model_generation_used"]
 
 

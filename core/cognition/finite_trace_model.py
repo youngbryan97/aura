@@ -91,6 +91,7 @@ class FiniteTraceSpec(BaseModel):
     coverage: Literal["inventory", "reachable"] = "inventory"
     prior_certificate: dict[str, Any] | None = None
     show_certificate: bool = False
+    show_policy: bool = False
 
 
 def _reachable_states(
@@ -230,7 +231,7 @@ def _action_evidence(
 def learn_finite_trace(spec: FiniteTraceSpec, *, inspected_controls: Collection[str] = ()) -> dict[str, Any]:
     """Compile deterministic observations and independently enumerated outcomes."""
     retained = spec.prior_certificate
-    hidden_fields = {"show_certificate", "prior_certificate"}
+    hidden_fields = {"show_certificate", "show_policy", "prior_certificate"}
     if not spec.action_inventories:
         hidden_fields.add("action_inventories")
     if not spec.outcome_inventories:
@@ -370,3 +371,67 @@ def learn_finite_trace(spec: FiniteTraceSpec, *, inspected_controls: Collection[
                 result["reuse"] = "recomputed"
         result["world"] = world.model_dump(mode="json")
     return {**result, "receipt_sha256": canonical_request_hash(result)}
+
+
+def winning_policy_diagram(receipt: Mapping[str, Any]) -> str | None:
+    """Show one checked winning action per state and every possible response."""
+    if receipt["status"] != "proved":
+        return None
+    world = receipt["world"]
+    proof = receipt["abstraction"]
+    start = world["start"]
+    states = world["states"]
+    classes = proof["class_by_state"]
+    outcomes = proof["outcomes"]
+    score, distance = outcomes[classes[start]]
+    if score != 1 or not 0 < distance < 12:
+        return None
+
+    def can_write(label: str) -> bool:
+        return (label.isprintable() and label == label.strip() and len(label.encode("utf-16-le")) <= 120
+                and not any(character in label for character in '[];|`<>"') and "-->" not in label)
+
+    ids = {start: "s0"}
+    pending = deque([start])
+    lines = ["flowchart TD"]
+    edges = []
+    environment_states = {branch["resolver"] for branch in receipt.get("environment_choices", ())}
+    while pending:
+        state_id = pending.popleft()
+        state = states[state_id]
+        label = state_id
+        if state_id in environment_states:
+            label = f"Environment choice ({state_id})"
+        elif state["terminal"] is not None:
+            label = f"{state_id} (goal)"
+        elif state["owner"] == "against":
+            label = f"{state_id} (other actor)"
+        if not can_write(label):
+            number = int(ids[state_id][1:]) + 1
+            if state["terminal"] is not None:
+                label = f"Goal {number}"
+            elif state["owner"] == "against":
+                label = f"Other actor at state {number}"
+            else:
+                label = "Start" if state_id == start else f"State {number}"
+        lines.append(f"{ids[state_id]}[{label}]")
+        if state["terminal"] is not None:
+            continue
+        transitions = state["transitions"]
+        state_class = classes[state_id]
+        actions = sorted(transitions) if state["owner"] == "against" else proof["optimal_actions"][state_class][:1]
+        by_target: dict[str, list[str]] = {}
+        for action in actions:
+            by_target.setdefault(transitions[action], []).append(action)
+        for target, choices in by_target.items():
+            target_score, target_distance = outcomes[classes[target]]
+            if target_score != 1 or not 0 <= target_distance < outcomes[state_class][1]:
+                return None
+            if target not in ids:
+                ids[target] = f"s{len(ids)}"
+                pending.append(target)
+            edge_label = ", ".join(choices)
+            if len(ids) > 12 or len(edges) == 24 or not can_write(edge_label):
+                return None
+            edges.append(f"{ids[state_id]} -->|{edge_label}| {ids[target]}")
+    return "\n".join(lines + edges)

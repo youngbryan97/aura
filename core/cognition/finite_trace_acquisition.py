@@ -306,7 +306,7 @@ def acquire_finite_trace(
     model = learn_finite_trace(spec, inspected_controls=inspected_controls)
     if reason == "observation_budget" and model["status"] == "proved":
         reason = "verified"
-    omit = set()
+    omit = {"show_policy"}
     if not spec.action_hints:
         omit.add("action_hints")
     if spec.contradictory_read is None:

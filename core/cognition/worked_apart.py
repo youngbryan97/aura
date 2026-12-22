@@ -852,7 +852,7 @@ def _finite_product_game(given: Mapping[str, Any]) -> _EngineAnswer:
 
 
 def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
-    from core.cognition.finite_trace_model import FiniteTraceSpec, learn_finite_trace
+    from core.cognition.finite_trace_model import FiniteTraceSpec, learn_finite_trace, winning_policy_diagram
 
     asked = "learn a finite transition model from observed trials"
     spec = FiniteTraceSpec.model_validate({key: value for key, value in given.items() if key != "within_s"})
@@ -940,6 +940,12 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
             f" This check covers {receipt['states_in_scope']} states reached through observed trials."
             f" The inventory lists {receipt['states_in_inventory']} states."
         )
+    if spec.show_policy:
+        if diagram := winning_policy_diagram(receipt):
+            method += ("\n\nOne checked policy reaches the goal for every response in the model."
+                       f"\n\n```mermaid\n{diagram}\n```")
+        else:
+            method += " The result has no winning policy that fits the chat diagram."
     if spec.show_certificate:
         method += f"\n\n```json\n{json.dumps(receipt, ensure_ascii=True, sort_keys=True)}\n```"
     return asked, answer, method, receipt
