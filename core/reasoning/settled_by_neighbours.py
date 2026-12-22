@@ -85,8 +85,8 @@ class Problem:
 
     ``all_different`` names groups whose members must all take different
     values. Their pairwise constraints still have to be among ``constraints``;
-    the group adds what pairs cannot say, that a value with only one place left
-    in the group must go there.
+    the group adds what pairs cannot say, that where there are as many values as
+    members, a value with only one place left in the group must go there.
     """
 
     domains: dict[str, tuple[Hashable, ...]]
@@ -163,31 +163,41 @@ class Settled:
 # ── ruling out ───────────────────────────────────────────────────────────────
 
 
-def _has_room(constraint: Constraint, here: str, value: Hashable, others: list[Hashable] | None) -> bool:
-    """Whether ``here`` taking ``value`` leaves the constraint some way to hold."""
-    scope = constraint.scope
-    if others is None:
-        return bool(constraint.holds(*(value for _ in scope)))
+def _has_room(constraint: Constraint, here: str, value: Hashable, others: list[Hashable] | None,
+              settled: Mapping[str, Hashable] | None = None) -> bool:
+    """Whether ``here`` taking ``value`` leaves the constraint some way to hold, with ``settled`` as they are."""
+    scope, settled = constraint.scope, settled or {}
     return any(
-        constraint.holds(*(value if name == here else other for name in scope)) for other in others
+        constraint.holds(*(value if name == here else settled.get(name, other) for name in scope)) for other in others or (value,)
     )
 
 
 def _narrow(problem: Problem, domains: dict[str, list[Hashable]]) -> bool:
     """Strike out values with no room, in place, until nothing changes. False on a wipe-out."""
-    pairs = [c for c in problem.constraints if 1 <= len(set(c.scope)) <= 2]
     changed = True
     while changed:
         changed = False
-        for constraint in pairs:
+        for constraint in problem.constraints:
             scope = constraint.scope
             names = list(dict.fromkeys(scope))
+            if len(names) > 2:
+                # What a wider constraint leaves room for is known once all but two of its variables are settled.
+                settled = {name: domains[name][0] for name in names if len(domains[name]) == 1}
+                names = [name for name in names if name not in settled]
+                if len(names) > 2:
+                    continue
+                if not names:
+                    if not constraint.holds(*(settled[name] for name in scope)):
+                        return False
+                    continue
+            else:
+                settled = {}
             for here in names:
                 there = [name for name in names if name != here]
                 kept = [
                     value
                     for value in domains[here]
-                    if _has_room(constraint, here, value, domains[there[0]] if there else None)
+                    if _has_room(constraint, here, value, domains[there[0]] if there else None, settled)
                 ]
                 if len(kept) != len(domains[here]):
                     if not kept:
@@ -201,7 +211,9 @@ def _narrow(problem: Problem, domains: dict[str, list[Hashable]]) -> bool:
                     places.setdefault(value, []).append(name)
             if len(places) < len(group):
                 return False
-            for value, where in places.items():
+            # A value has to go to the only one that can take it where there are no more values than there are to take them.
+            # Until 21 December 2026 that was done with values to spare, and two people in three seats had no way to sit.
+            for value, where in places.items() if len(places) == len(group) else ():
                 if len(where) == 1 and len(domains[where[0]]) > 1:
                     domains[where[0]] = [value]
                     changed = True
@@ -245,7 +257,8 @@ def _searched(problem: Problem, deadline: float, want: int = 2) -> tuple[list[di
             if problem.broken(values) == 0:
                 found.append(values)
             return
-        name = min(open_, key=lambda one: len(domains[one]))
+        # The one with the fewest values left, and of those the one most is said of: it settles the most else.
+        name = min(open_, key=lambda one: (len(domains[one]), -len(problem._touching[one])))
         for value in list(domains[name]):
             trial = {one: list(values) for one, values in domains.items()}
             trial[name] = [value]
