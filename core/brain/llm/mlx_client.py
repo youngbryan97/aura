@@ -4842,7 +4842,6 @@ def _build_the_generation_request(
         "requested_output_contract": dict(requested_output_contract),
         "semantic_output_token_cap": kwargs.get("semantic_output_token_cap"),
         "hard_output_token_ceiling": hard_output_token_ceiling, "private_channel_budget": kwargs.get("private_channel_budget"),
-        "the_asker_waits": bool(kwargs.get("foreground_request")) and how_long_the_asker_waits() is not None,
         "schema": kwargs.get("schema"),
         "prompt_cache_scope": str(kwargs.get("prompt_cache_scope") or "")[:80],
         "speech_hold": str(kwargs.get("speech_hold") or "")[:64],  # her thought waits for her voice (speech_hold.py)
@@ -10195,6 +10194,10 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
         # still yields, so a dream cycle cannot sit on the one GPU while a
         # person waits.
         req["foreground_request"] = bool(foreground_request)
+        # And how long they said they will. LIVE 21 December 2026: read from kwargs, which no longer held whether it was
+        # a foreground request, it was False on every turn, and an asker who would wait forty minutes got the ordinary
+        # 8,192 tokens.
+        req["the_asker_waits"] = bool(foreground_request) and how_long_the_asker_waits() is not None
         req["progress_owned_completion"] = bool(progress_owned_completion and foreground_request)
 
         # CP126 cac5c1a3: normalise the sampling parameters BEFORE the

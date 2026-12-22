@@ -113,3 +113,23 @@ def test_what_a_model_was_measured_at_is_found_by_its_name_or_its_path() -> None
         thinking_reserve.record_reasoning_cost(reasoning_chars=spent, surface_chars=0, generated_tokens=spent, model=path)
     assert thinking_reserve.reserve_tokens(NAME) == thinking_reserve.reserve_tokens(path) > 6_000
     assert thinking_reserve.reserve_tokens("Another-27B") != thinking_reserve.reserve_tokens(NAME)
+
+
+@pytest.mark.parametrize(("foreground", "seconds", "told"), [(True, 1800, True), (True, None, False), (False, 1800, False)])
+def test_the_job_her_worker_is_sent_says_that_the_asker_waits(monkeypatch, foreground, seconds, told) -> None:
+    from core.brain.llm import mlx_client
+
+    class _BuiltError(Exception):
+        pass
+
+    async def stop_here(req, *_args, **_kwargs):
+        raise _BuiltError
+
+    monkeypatch.setattr(mlx_client, "attach_endogenous_state", stop_here)
+    response_policy.the_asker_will_wait(seconds)
+    job: dict = {"stop_sequences": []}
+    # The call has taken foreground_request out of its arguments by the time the job is built.
+    with pytest.raises(_BuiltError):
+        asyncio.run(mlx_client.MLXLocalClient._generate_inner_whether_somebody_waiting(
+            types.SimpleNamespace(model_path=NAME), None, foreground, {}, False, job))
+    assert job["the_asker_waits"] is told
