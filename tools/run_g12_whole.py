@@ -28,6 +28,7 @@ import urllib.request
 import uuid
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -84,18 +85,31 @@ def every_request() -> list[dict[str, Any]]:
 
 
 #: What October measured, by the loaders October used. Each has a half that was set aside and never opened.
-EARLIER = ("simpleqa", "mmlu_pro", "musr")
+HALVED = ("simpleqa", "mmlu_pro", "musr")
+#: PlanBench has no half set aside. Its practice half is every problem that was asked of her before, listed on 22 December 2026 from
+#: the saved rows of each run and the panel of outside_bar. The rest she has never been asked.
+PLANNING = ("blocksworld", "mystery_blocksworld")
+ASKED_BEFORE = Path(__file__).with_name("g12_planning_asked_before.json")
+EARLIER = (*HALVED, *PLANNING)
 
 
 def earlier_requests(names: Iterable[str], part: str) -> list[dict[str, Any]]:
     """Each request of one half of those benchmarks, worded as October worded it."""
     from tools import run_general_reasoning, run_knowledge_with_corpus
 
-    loaders = {"simpleqa": run_knowledge_with_corpus.tasks, **run_general_reasoning.LOADERS}
+    loaders = {"simpleqa": run_knowledge_with_corpus.tasks, **run_general_reasoning.LOADERS,
+               **{name: partial(_planning, name) for name in PLANNING}}
     return [{**task, "benchmark": name, "half": part} for name in names for task in loaders[name](part)]
 
 
-def earlier_right(benchmark: str, reply: str, truth: str) -> dict[str, bool]:
+def _planning(name: str, part: str) -> list[dict[str, Any]]:
+    from outside_bar import planbench
+
+    before = set(json.loads(ASKED_BEFORE.read_text(encoding="utf-8"))[name])
+    return [task for task in planbench.tasks(name) if (task["id"] in before) == (part == "development")]
+
+
+def earlier_right(benchmark: str, reply: str, truth: Any) -> dict[str, bool]:
     """Whether a reply is right, by October's rule and, for SimpleQA, by a second reading.
 
     October's rule for SimpleQA reads the last line, where her model alone put its answer. The whole of her can put the answer first
@@ -105,6 +119,10 @@ def earlier_right(benchmark: str, reply: str, truth: str) -> dict[str, bool]:
     from tools.run_general_reasoning import correct
     from tools.run_knowledge_with_corpus import _words, grade
 
+    if benchmark in PLANNING:
+        from outside_bar.grade import grade as graded
+
+        return {"right": graded(benchmark, reply, truth)[0]}
     if benchmark != "simpleqa":
         return {"right": correct(benchmark, reply, truth)}
     lines = [line.strip() for line in reply.splitlines() if line.strip()]

@@ -106,3 +106,29 @@ def test_october_is_asked_from_the_half_nobody_opened_unless_its_own_questions_a
     (tmp_path / "ids").write_text("simpleqa:test3")
     with pytest.raises(SystemExit):
         arm._to_ask(Namespace(**{**asking, "ids": tmp_path / "ids"}))
+
+
+def test_a_planning_problem_is_unseen_only_where_it_was_never_asked_and_any_plan_that_works_is_right(monkeypatch, tmp_path):
+    """Two blocks to be swapped over. A longer plan than the benchmark's own is as right, and one that breaks a rule is wrong."""
+    from outside_bar import planbench
+
+    problems = [{"id": f"blocksworld:{n}", "request": "...", "group": "blocksworld", "truth": {"domain": "blocksworld", "instance_id": n}} for n in range(4)]
+    monkeypatch.setattr(planbench, "tasks", lambda name: problems)
+    kept = tmp_path / "before.json"
+    kept.write_text('{"blocksworld": ["blocksworld:1", "blocksworld:3"]}', encoding="utf-8")
+    monkeypatch.setattr(arm, "ASKED_BEFORE", kept)
+    assert [case["id"] for case in arm.earlier_requests(["blocksworld"], "test")] == ["blocksworld:0", "blocksworld:2"]
+    assert [case["id"] for case in arm.earlier_requests(["blocksworld"], "development")] == ["blocksworld:1", "blocksworld:3"]
+    monkeypatch.setattr(planbench, "plan_reaches_goal", lambda plan, domain, number: ("stack", "a", "b") in {tuple(step) for step in plan})
+    monkeypatch.setattr(planbench, "text_to_plan", lambda text, domain: [tuple(line.split()) for line in text.splitlines() if line.strip()])
+    truth = problems[0]["truth"]
+    assert arm.earlier_right("blocksworld", "unstack b a\nput-down b\npick-up a\nstack a b\n[PLAN END]", truth) == {"right": True}
+    assert arm.earlier_right("blocksworld", "pick-up b\n[PLAN END]", truth) == {"right": False}
+
+
+def test_the_planning_problems_asked_before_are_the_benchmarks_own():
+    import json
+
+    before = json.loads(arm.ASKED_BEFORE.read_text(encoding="utf-8"))
+    assert set(before) == set(arm.PLANNING)
+    assert all(len(set(ids)) == len(ids) >= 150 and all(one.startswith(f"{name}:") for one in ids) for name, ids in before.items())
