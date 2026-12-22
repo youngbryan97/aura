@@ -315,12 +315,13 @@ def _read_goal_effect(goal: str) -> str:
     from core.cognition.native_problem import native_directive_input
     from core.conversation.computable_math import contains_arithmetic_notation
     from core.language.what_she_is_asked_to_do import grammatical_move, question_operator
-    from interface.routes.chat_registered_binding import _read_once, _single_argument_reading
+    from interface.routes.chat_readings_compared import single_argument_reading
+    from interface.routes.chat_registered_binding import _read_once
 
     if native_directive_input(goal) is not None or (contains_arithmetic_notation(goal) and _checked_answer(goal) is not None):
         return "known"
     readings = _read_once(goal, dict(discoverable_skills()), allow_excerpt=False)
-    binding = _single_argument_reading(readings)
+    binding = single_argument_reading(readings)
     if (binding is not None and binding.arguments is not None and binding.pending is None
             and binding.effect_scope is not None):
         return {"pure_compute": "computed", "read_only": "document_read"}.get(binding.effect_scope, "on_machine")

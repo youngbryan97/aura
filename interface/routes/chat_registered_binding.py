@@ -38,9 +38,7 @@ from interface.routes.chat_bound_operation import (
     execute_bound_operation,
     run_bound_operation,
 )
-from interface.routes.chat_http_shapes import OperationOutput
 from interface.routes.chat_file_binding import (
-    FileReading,
     read_file_operation,
     run_bound_file_operation,
 )
@@ -50,8 +48,8 @@ from interface.routes.chat_floor_analysis import (
     record_source_computation_for_question,
     run_bound_source_computation,
 )
+from interface.routes.chat_http_shapes import OperationOutput
 from interface.routes.chat_inquiry_clarification import (
-    BindingClarification,
     InquiryReading,
     _active_owner,
     _bound_inquiries,
@@ -59,60 +57,25 @@ from interface.routes.chat_inquiry_clarification import (
     run_bound_inquiry,
     serve_binding_clarification,
 )
-
-
-_Readings = tuple[list[_OperationReading], FileReading | None, list[InquiryReading], list[BindingClarification]]
-
-
-def _single_argument_reading(readings: _Readings) -> _OperationReading | None:
-    """Put one unambiguous reading in the common form used by operation groups."""
-    from core.skills.action_scope import resolve_skill_target
-
-    operations, file, inquiries, clarifications = readings
-    if len(operations) + int(file is not None) + len(inquiries) != 1 or clarifications:
-        return None
-    if operations:
-        return operations[0]
-    if file is not None:
-        action = file.arguments.get("action", "") if file.arguments is not None else (
-            file.pending.operation if file.pending is not None else ""
-        )
-        return _OperationReading(FileOperationSkill.name, file.registration, action, None,
-                                 file.arguments, file.gap, file.pending)
-    name, registration, source, arguments, gap = inquiries[0]
-    pending = gap if isinstance(gap, PendingArguments) else None
-    operation = getattr(resolve_skill_target(registration), "inquiry_object_operation", "")
-    return _OperationReading(name, registration, operation,
-                             "read_only", arguments, "", pending, inquiry_source=source)
-
-
-def _completes_arguments(original: _OperationReading, candidate: _OperationReading | None) -> bool:
-    from core.cognition.procedure import _same_constant
-
-    pending = original.pending
-    if pending is None or candidate is None or candidate.arguments is None:
-        return False
-    if (original.registration is not candidate.registration
-            or (original.name, pending.operation, original.inquiry_source)
-            != (candidate.name, candidate.operation, candidate.inquiry_source)):
-        return False
-    arguments = candidate.arguments
-    return pending.missing <= arguments.keys() and all(
-        name in arguments and _same_constant(arguments[name], value)
-        for name, value in pending.observed.items()
-    )
-
+from interface.routes.chat_readings_compared import (
+    GroupMember,
+    Readings,
+    completes_arguments,
+    group_source,
+    single_argument_reading,
+    source_computation,
+)
 
 _WRITTEN_LOCATORS = frozenset({ArgumentType.FILESYSTEM_PATH, ArgumentType.WEB_ADDRESS})
 
 
-def _read(said: str) -> _Readings:
+def _read(said: str) -> Readings:
     from core.cognition.invoking_herself import discoverable_skills, form_of
 
     catalog = dict(discoverable_skills())
     with share_held_observations():
         readings = _read_once(said, catalog)
-    prior = _single_argument_reading(readings)
+    prior = single_argument_reading(readings)
     if any(readings) and (prior is None or prior.pending is None or prior.pending.operation_options):
         return readings
     if prior is not None and prior.pending is not None and (form := form_of(prior.registration)) is not None:
@@ -167,13 +130,13 @@ def _read(said: str) -> _Readings:
                                    include_default_source=fronted is None and fronted_preposition(root) is None)
         if prior is None and any(recovered):
             return recovered
-        if prior is not None and _completes_arguments(prior, _single_argument_reading(recovered)):
+        if prior is not None and completes_arguments(prior, single_argument_reading(recovered)):
             return recovered
     return readings
 
 
 def _read_once(said: str, catalog: Mapping[str, Any], *, allow_excerpt: bool = True,
-               include_default_source: bool = True) -> _Readings:
+               include_default_source: bool = True) -> Readings:
     file_registration = catalog.get(FileOperationSkill.name)
     operations = _read_operations(said, catalog)
     file = read_file_operation(said, file_registration) if file_registration is not None else None
@@ -208,30 +171,6 @@ def _read_once(said: str, catalog: Mapping[str, Any], *, allow_excerpt: bool = T
 # The turn ledger and the delivery envelope both have finite room.
 _MAX_GROUP_MEMBERS = 8
 _MAX_GROUP_SECONDS = 35.0
-type _GroupMember = tuple[str, _OperationReading | SourceComputationRequest]
-
-
-def _group_source(member: _GroupMember) -> _OperationReading:
-    operation = member[1]
-    return operation.source if isinstance(operation, SourceComputationRequest) else operation
-
-
-def _source_computation(clause: str, source: _OperationReading, consumer: str) -> SourceComputationRequest | None:
-    from core.agency.task_procedure_transforms import OBSERVED_PROCEDURE_TRANSFORMS
-
-    identity = source.name, source.operation, source.effect_scope
-    is_file_read = identity == (FileOperationSkill.name, "read", "read_only")
-    is_http_read = identity == (HttpRequestSkill.name, "get", "read_only") and source.observation is None
-    if not (is_file_read or is_http_read):
-        return None
-    if consumer == "solve":
-        return SourceComputationRequest(clause, source)
-    matching = [adapter for transform, adapter in OBSERVED_PROCEDURE_TRANSFORMS
-                if is_file_read and transform.predicate == consumer]
-    if len(matching) == 1:
-        return SourceComputationRequest(clause, source, matching[0])
-    return None
-
 
 def _read_inquiry_with_retention(said: str) -> list[InquiryReading]:
     from core.cognition.operation_requests import operation_clauses, result_consumer
@@ -250,7 +189,7 @@ def _read_inquiry_with_retention(said: str) -> list[InquiryReading]:
 
 def _read_operation_group(
     said: str, *, allow_single: bool = False,
-) -> tuple[bool, tuple[_GroupMember, ...]] | SourceComputationRequest | str | None:
+) -> tuple[bool, tuple[GroupMember, ...]] | SourceComputationRequest | str | None:
     from core.cognition.invoking_herself import discoverable_skills
     from core.cognition.operation_requests import operation_clauses, result_consumer
     from core.skills.action_scope import declared_action_scopes, resolve_skill_target
@@ -260,7 +199,7 @@ def _read_operation_group(
         return None
     catalog = dict(discoverable_skills())
     file_registration = catalog.get(FileOperationSkill.name)
-    readings: list[_GroupMember] = []
+    readings: list[GroupMember] = []
     member_indices: list[int] = []
     for index, part in enumerate(clauses.parts[:_MAX_GROUP_MEMBERS + 1]):
         prerequisites = tuple(sorted({member_indices[prior] for prior in clauses.dependencies(index)}))
@@ -284,7 +223,7 @@ def _read_operation_group(
         if not identified and not clauses.denied and (consumer := result_consumer(part)) is not None:
             candidates = [(ordinal, candidate) for ordinal, (clause, earlier) in enumerate(readings)
                           if isinstance(earlier, _OperationReading)
-                          and (candidate := _source_computation(clause, earlier, consumer.predicate)) is not None]
+                          and (candidate := source_computation(clause, earlier, consumer.predicate)) is not None]
             if len(candidates) > 1:
                 return "Which earlier reading should the calculation use?"
             if candidates:
@@ -301,7 +240,7 @@ def _read_operation_group(
         readings.append((part, replace(identified[0], prerequisites=prerequisites)))
     if len(clauses.parts) > _MAX_GROUP_MEMBERS:
         return f"This request has more than {_MAX_GROUP_MEMBERS} operations. Split it into smaller requests."
-    if clauses.denied and _group_source(readings[0]).arguments is None:
+    if clauses.denied and group_source(readings[0]).arguments is None:
         return None
     if len(readings) == 1 and isinstance(computation := readings[0][1], SourceComputationRequest):
         return computation
@@ -312,7 +251,7 @@ async def _gather_contextual_source_computation(said: str) -> JSONResponse | Non
     """Supply checked computations to a trailing question without answering it here."""
     from core.cognition.operation_requests import question_boundary_after_operation
 
-    def read() -> tuple[int, SourceComputationRequest | tuple[_GroupMember, ...] | str] | None:
+    def read() -> tuple[int, SourceComputationRequest | tuple[GroupMember, ...] | str] | None:
         if (boundary := question_boundary_after_operation(said)) is None:
             return None
         group = _read_operation_group(said[:boundary].strip(), allow_single=True)
@@ -326,7 +265,7 @@ async def _gather_contextual_source_computation(said: str) -> JSONResponse | Non
                 return boundary, pending.question
             return (boundary, group) if group.source.arguments is not None else None
         denied, members = group
-        sources = tuple(map(_group_source, members))
+        sources = tuple(map(group_source, members))
         if denied or any(source.effect_scope != "read_only" for source in sources):
             return None
         missing = tuple(dict.fromkeys(source.pending.question for source in sources if source.pending))
@@ -372,7 +311,7 @@ async def _serve_operation_group(said: str) -> JSONResponse | None:
     if isinstance(group, str):
         return await _open_operation_group(said, group)
     denied, members = group
-    readings = tuple(map(_group_source, members))
+    readings = tuple(map(group_source, members))
     waiting = any(reading.pending for reading in readings)
     safe_to_compose = all(reading.effect_scope in {"pure_compute", "read_only"} for reading in readings)
     if not denied and not waiting and safe_to_compose and len(members) <= _MAX_GROUP_MEMBERS:
@@ -410,7 +349,7 @@ async def _serve_operation_group(said: str) -> JSONResponse | None:
 
 
 async def _execute_operation_group(
-    said: str, members: tuple[_GroupMember, ...], *, original_turn_id: str = "", question_at: int | None = None,
+    said: str, members: tuple[GroupMember, ...], *, original_turn_id: str = "", question_at: int | None = None,
 ) -> JSONResponse | None:
     from core.cognition.invoking_herself import discoverable_skills
     from core.conversation.our_shared_past import current_shared_past_scope
@@ -427,7 +366,7 @@ async def _execute_operation_group(
     scope, custody, turn = current_shared_past_scope(), current_turn_evidence_custody(), current_turn()
     if scope is None or custody is None or turn is None or not _active_owner(said):
         return None
-    readings = tuple(map(_group_source, members))
+    readings = tuple(map(group_source, members))
     names = frozenset(reading.name for reading in readings) | frozenset(
         operation.computation_name for _, operation in members if isinstance(operation, SourceComputationRequest)
     )
@@ -536,7 +475,11 @@ async def _execute_operation_group(
 
 
 def _read_unresolved_transport(said: str) -> PendingArguments | None:
-    from core.cognition.invoking_herself import discoverable_skills, form_of, registered_argument_schema
+    from core.cognition.invoking_herself import (
+        discoverable_skills,
+        form_of,
+        registered_argument_schema,
+    )
     from core.cognition.what_each_input_is import unresolved_transport_request
     from core.conversation.request_coverage import markdown_fences
     from core.runtime.argument_types import UnresolvedEndpoint
@@ -597,9 +540,9 @@ async def run_registered_binding(said: str) -> JSONResponse | None:
         with share_registered_argument_schemas(), share_inquiry_sources():
             retention = await asyncio.to_thread(_read_inquiry_with_retention, said)
         if retention:
-            prior = _single_argument_reading(([], None, identified_inquiries, []))
-            recovered = _single_argument_reading(([], None, retention, []))
-            if not identified_inquiries or (prior is not None and _completes_arguments(prior, recovered)):
+            prior = single_argument_reading(([], None, identified_inquiries, []))
+            recovered = single_argument_reading(([], None, retention, []))
+            if not identified_inquiries or (prior is not None and completes_arguments(prior, recovered)):
                 return await run_bound_inquiry(said, bound=retention, remember=True)
     if (identified_count != 1 or requires_prior) and (group := await _serve_operation_group(said)) is not None:
         return group
