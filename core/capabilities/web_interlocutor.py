@@ -2373,7 +2373,6 @@ class WebInterlocutorSession:
             initial = await self.browser.open_or_attach(url)
             result.target_url = initial.url or url
             result.target_title = initial.title
-            page = result.target_url
             next_message = opening_message
             current = initial
             for index in range(1, max_turns + 1):

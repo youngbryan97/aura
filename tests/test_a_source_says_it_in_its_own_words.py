@@ -116,6 +116,70 @@ def test_what_only_looks_like_it_leaves_the_claim_open(claim, sentence):
     assert what_a_source_says_of_it(claim, sentence) == (None, "")
 
 
+@pytest.mark.parametrize(("claim", "sentence"), [
+    ("the canal opened in 1914", "The army took over the work in 1904 and opened the canal in 1914."),
+    ("the ship sank in 1915", "The ship was sunk by a submarine in 1915."),
+    ("the Brooklyn Bridge opened in 1883", "Opened on May 24, 1883, the Brooklyn Bridge was the first crossing of the river."),
+    ("the Halifax disaster occurred in 1917", "The Halifax disaster was an explosion that occurred on 6 December 1917."),
+    ("Mary Shelley wrote Frankenstein", "Mary Shelley was an English novelist who wrote Frankenstein."),
+    ("Paris is the capital of France", "Paris is the capital and largest city of France."),
+    ("Neptune is a planet", "Neptune is the eighth planet."),
+])
+def test_what_english_says_without_the_claims_own_form(claim, sentence):
+    """What was opened opened, what "was an explosion that occurred" occurred, and one "the" holds for both its nouns."""
+    assert what_a_source_says_of_it(claim, sentence)[0] == "holds"
+
+
+@pytest.mark.parametrize(("claim", "sentence"), [
+    ("the canal opened in 1914", "The army did not open the canal in 1914."),
+    ("the letter wrote in 1914", "The army wrote the letter in 1914."),
+    ("the Halifax disaster occurred in 1917", "The Halifax disaster was not an explosion that occurred in 1917."),
+    ("the bridge opened in 1883", "The bridge was a copy of a tower that opened in 1883."),
+    ("the bridge opened in 1883", "If opened in 1883, the bridge was the first."),
+    ("the bridge opened in 1883", "Opened in 1883, the bridge might have been the first."),
+    ("Nice is the capital of France", "Nice is the capital of fashion and a city of France."),
+    ("Nice is the capital of France", "Nice is the capital and a city of France."),
+])
+def test_what_english_does_not_say(claim, sentence):
+    assert what_a_source_says_of_it(claim, sentence)[0] is None
+
+
+@pytest.mark.parametrize(("claim", "text", "expected"), [
+    ("The Golden Gate Bridge opened in 1937", "The bridge opened to the public on May 27, 1937.", "holds"),
+    ("The Golden Gate Bridge opened in 1951", "The bridge opened to the public on May 27, 1937.", "refuted"),
+    ("The Golden Gate Bridge opened in 1937", "The Golden Gate Bridge is in California. It opened in 1937.", "holds"),
+    ("The Golden Gate Bridge opened in 1937", "Opened in 1937, the bridge spans the strait.", "holds"),
+    # Each of these is of something else, or may be.
+    ("The Golden Gate Bridge opened in 1936", "The Bay Bridge is longer. It opened in 1936.", None),
+    ("The Golden Gate Bridge opened in 1936", "The Bay Bridge is longer. The bridge opened in 1936.", None),
+    ("The Golden Gate Bridge opened in 1936", "The old bridge opened in 1936.", None),
+    ("The Golden Gate Bridge opened in 1936", "The Golden Gate Bridge is long. \"The ferry is slow.\" It opened in 1936.", None),
+    ("The Golden Gate Bridge opened in 1936", "The Golden Gate Bridge is long.\nIt opened in 1936.", None),
+    ("The Golden Gate Bridge opened in 1936", "The Golden Gate Bridge and the tunnel are long. They opened in 1936.", None),
+    ("The Bay Bridge opened in 1937", "The bridge opened to the public on May 27, 1937.", None),
+])
+def test_an_article_calls_its_own_subject_by_other_names(claim, text, expected):
+    assert what_a_source_says_of_it(claim, text, title="Golden Gate Bridge")[0] == expected
+
+
+def test_a_title_without_its_article_is_not_guessed():
+    assert what_a_source_says_of_it("The Golden Gate Bridge opened in 1937", "It opened in 1937.") == (None, "")
+
+
+@pytest.mark.parametrize(("claim", "text", "expected"), [
+    ("octopuses have two hearts", "Octopuses have eight arms. They have three hearts.", "refuted"),
+    ("octopuses have three hearts", "Octopuses have eight arms. They have three hearts.", "holds"),
+    ("octopuses have two hearts", "Octopuses have over two hearts.", None),
+    ("octopuses have two hearts", "Octopuses have fewer than two hearts.", None),
+    ("octopuses have two hearts", "Octopuses have two large hearts.", None),
+    ("octopuses have two hearts", "Octopuses have two hearts. Octopuses have three hearts.", None),
+    ("octopuses have two hearts", "Squid have three hearts.", None),
+    ("octopuses have two hearts", "Octopuses have three arms.", None),
+])
+def test_how_many_of_a_thing_it_has(claim, text, expected):
+    assert what_a_source_says_of_it(claim, text, title="Octopus")[0] == expected
+
+
 def test_a_page_that_says_both_settles_nothing():
     assert what_a_source_says_of_it("Pluto is a planet", "Pluto is a planet. Pluto is not a planet.") == (None, "")
 

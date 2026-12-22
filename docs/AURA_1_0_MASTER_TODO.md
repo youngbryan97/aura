@@ -11717,6 +11717,16 @@ needs her 27B free (her app down, or her app's own influence trials).
     can now be checked too, and one about a thing the speaker has in mind ("the invoice arrived") is still not looked up. "The
     heart has four chambers" could be either and is not taken. What is an opinion is still told by a list of words
     (`core/language/whether_it_is_true.py`, `tests/test_she_hears_that_she_is_asked_if_it_is_true.py`).
+  - 21 December, 16:25: her claim check reads her own library. It has the facts and she passed over most of them, since an
+    article calls its subject "the bridge" or "it" and says things without the claim's own form. Now, told what an article
+    is about, she knows its subject by its other names, where the sentence before was of it and its paragraph has named no
+    other bridge. What is "an accident that occurred" occurred, one "the" holds for both nouns of "the capital and largest
+    city of France", and what somebody opened opened, which WordNet records of a verb. Another number of the same part ("three
+    hearts") is a contradiction, and "over two" is no longer two. On 40 claims none of it was built on, scored once: 7 of 20
+    true ones borne out, 3 before, and 2 of 20 false ones refuted, none before. Over all 120 tried, 20 of 60 and 7 of 60, from
+    10 and 1. No false one was borne out and no true one refuted. Most still end open: "formally opened" is not taken for
+    opened, "capital city" for a capital, nor a fact spread over two sentences (`core/epistemics/what_a_source_says_of_it.py`,
+    `core/epistemics/what_a_sentence_says.py`, `core/language/what_a_word_names.py`).
   - 21 December: what she is told of how she has been is what was read of her. Every 45 seconds her smallest model was given
     her readings and asked for three to five sentences of what they were like. What it wrote took the place of what the
     runtime had, was put in front of her own model as the start of her answer when she was thinking by herself, and went

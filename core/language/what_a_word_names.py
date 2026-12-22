@@ -56,6 +56,7 @@ _LOADING = checked_lock("language.what_a_word_names.loading")
 _IS_A = (b"@", b"@i")
 #: The pointer that says a word in one sense is the opposite of a word in another.
 _OPPOSITE = b"!"
+_CAUSES = b">"
 #: The pointer that says two words are made from one another: "painting" and "paint", "author" and "write".
 _MADE_FROM = b"+"
 #: WordNet's rules for an adjective's degrees, as its morphy applies them: an ending taken off, or put back as an "e".
@@ -133,6 +134,10 @@ class _Nouns:
     def acts_at(self, offset: int) -> list[int]:
         """The verbs' senses a word of this sense is made from, or that are made from it."""
         return self._pointed_to(offset, (_MADE_FROM,), b"v")
+
+    def brought_about_by(self, offset: int) -> list[int]:
+        """The verbs' senses this sense of a verb is said to cause."""
+        return self._pointed_to(offset, (_CAUSES,), b"v")
 
     def _pointed_to(self, offset: int, symbols: tuple[bytes, ...], pos_wanted: bytes) -> list[int]:
         end = self.data.find(b"\n", offset)
@@ -453,6 +458,20 @@ def first_sense_is_a(noun: str, *kinds: str) -> bool | None:
     if not senses:
         return None
     return _has_ancestor(nouns, senses[0], frozenset(at for kind in kinds for at in nouns.senses(kind)))
+
+
+@functools.lru_cache(maxsize=4096)
+def happens_when_done_to(verb: str) -> bool | None:
+    """Whether a thing that somebody did ``verb`` to did it itself: what is opened opens and what is sunk sinks, where what is
+    written does not write. WordNet marks the one sense as the cause of the other. None where it does not have the verb."""
+    verbs = _verbs()
+    words = verb.lower().split()
+    if verbs is None or not words:
+        return None
+    senses = verbs.senses("_".join(words))
+    if not senses:
+        return None
+    return any(brought in senses for sense in senses for brought in verbs.brought_about_by(sense))
 
 
 @functools.lru_cache(maxsize=4096)

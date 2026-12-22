@@ -10,6 +10,7 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import lru_cache
 from os.path import commonprefix
 from typing import Any, Literal
 
@@ -20,6 +21,7 @@ __all__ = [
     "acts_in",
     "by_whom_in",
     "child_of",
+    "counted",
     "dated",
     "how_many",
     "hung_on",
@@ -104,8 +106,13 @@ def how_many(noun: Any) -> str:
 
 
 def hung_on(noun: Any) -> list[tuple[str, Any]]:
-    """What a noun is "of", "in" and so on, and whose it is."""
+    """What a noun is "of", "in" and so on, and whose it is. "The capital and largest city of France" is one "the" over two
+    nouns, and what the last is of the first is of."""
     found = [(one.lower_, thing) for one in noun.children if one.dep_ == "prep" and (thing := child_of(one, "pobj")) is not None]
+    the, other = child_of(noun, "det"), child_of(noun, "conj")
+    if (the is not None and the.lower_ == "the" and other is not None and other.pos_ == "NOUN" and child_of(other, "det", "poss") is None
+            and not any(how == "of" for how, _thing in found)):
+        found += [(how, thing) for how, thing in hung_on(other) if how == "of"]
     return found + [("of", one) for one in noun.children if one.dep_ == "poss"]
 
 
@@ -172,16 +179,21 @@ def acts_in(sentence: Any) -> Iterator[Said]:
         while first.dep_ == "conj" and child_of(first, *_SUBJECT) is None and first.head.pos_ in ("VERB", "AUX"):
             first = first.head
         of = child_of(first, *_SUBJECT)
-        if of is None and first.dep_ == "relcl":
-            of = first.head
+        done_to_it = first == act and act.tag_ == "VBN" and of is None and child_of(act, "aux", "auxpass", "mark", "dobj") is None
+        if of is None and first.dep_ == "relcl" or done_to_it and act.dep_ == "acl":
+            of = _what_that_is(first.head)
         elif of is not None and first.dep_ == "relcl" and of.tag_ in ("WP", "WDT"):
-            of = first.head
+            of = _what_that_is(first.head)
+        elif done_to_it and act.dep_ == "advcl":
+            of = _whom_it_is_put_before(act)
+        else:
+            done_to_it = False
         if of is None:
             continue
         to = child_of(act, "dobj")
         if (by := child_of(act, "agent")) is not None and (whom := child_of(by, "pobj")) is not None:
             of, to = whom, of
-        elif child_of(act, "nsubjpass") is not None:
+        elif done_to_it or child_of(act, "nsubjpass") is not None:
             of, to = None, of
         denied = any(one.dep_ == "neg" for one in act.children)
         plain = Doing(act, of if of is not None else to, to if to is not None else of, frozenset())
@@ -235,6 +247,23 @@ def is_past(said: Said) -> bool | None:
         act = said.held_by[-1]
     helping = [one for one in act.children if one.dep_ in ("aux", "auxpass")]
     return (any(one.tag_ == "VBD" for one in (act, *helping)) or act.tag_ == "VBN" and (not helping or any(one.lemma_ == "have" for one in helping)))
+
+
+def _what_that_is(noun: Any) -> Any:
+    """What a clause on a noun is told of: "the disaster was an accident that occurred in 1986" tells of the disaster."""
+    from core.language.who_did_what import Doing, said_by_itself
+
+    be = noun.head
+    of = child_of(be, "nsubj") if noun.dep_ == "attr" and be.lemma_ == "be" else None
+    return of if of is not None and of.pos_ != "PRON" and said_by_itself(Doing(be, of, of, frozenset())) else noun
+
+
+def _whom_it_is_put_before(act: Any) -> Any | None:
+    """Whom a participle before a sentence is told of: "Opened in 1883, the bridge was the first" tells of the bridge."""
+    from core.language.who_did_what import Doing, said_by_itself
+
+    of = child_of(act.head, *_SUBJECT)
+    return of if of is not None and act.i < of.i and said_by_itself(Doing(act.head, of, of, frozenset())) else None
 
 
 def the_first_to(sentence: Any) -> Iterator[Said]:
@@ -416,6 +445,23 @@ def measured(quality: Any) -> tuple[Fraction, int, Any] | None:
     if len(written) > 64 or not _DECIMAL_MEASUREMENT.fullmatch(written):
         return None
     return Fraction(written) * 10**scale, len(written.partition(".")[2]) - scale, unit
+
+
+@lru_cache(maxsize=1)
+def _number_words() -> dict[str, int]:
+    from spacy.lang.en.lex_attrs import _num_words
+
+    # Her vocabulary's number words begin with the numbers they stand for, in order: "zero", "one", ... "twenty".
+    return {word: at for at, word in enumerate(_num_words[:21])}
+
+
+def counted(noun: Any) -> int | None:
+    """How many of a thing are said, in figures or a word: 3 of "three hearts". None of "over three hearts" and "hearts"."""
+    number = child_of(noun, "nummod")
+    if number is None or any(True for _one in number.children) or child_of(noun, "advmod", "predet") is not None:
+        return None
+    written = number.lower_.replace(",", "")
+    return int(written) if written.isdecimal() else _number_words().get(written)
 
 
 def names_the_one(role: Any) -> bool:

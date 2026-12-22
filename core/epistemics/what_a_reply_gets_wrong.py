@@ -2,14 +2,15 @@
 
 Each thing it said is held against passages of her library by her own reader of what a source says of a claim
 (core/epistemics/what_a_source_says_of_it.py): the same act between the same things, and a part of it that is denied, or
-is another year, another figure or another holder of the one place there is. A sum she works out for herself. A claim is held against it only where a
-sentence of a source says otherwise and no source read beside it bears the claim out. Anything else is silence.
+is another year, another figure or another holder of the one place there is. A sum she works out for herself. A claim is
+held against it only where a sentence of a source says otherwise and no source read beside it bears the claim out.
+Anything else is silence.
 
 Until 21 December 2026 a year in the claim was set beside any year in a passage with the same leading words. On 40 plain
 claims read against her library it held something against 6 of the 20 that were false, each time a sentence that did not
 say otherwise ("The Golden Gate Bridge is described in Frommer's travel guide as ..."), and against 2 of the 20 that
-were true. On the same 40 her reader held one of the false ones against it, by the sentence that dates it, and none of
-the true ones. One article seldom says a thing in a sentence of its own, so she passes over most of what is wrong.
+were true. On the same 40 her reader holds 3 of the false ones against it, each by a sentence that says otherwise, and none
+of the true ones. She still passes over most of what is wrong.
 """
 from __future__ import annotations
 
@@ -92,7 +93,7 @@ def factcheck_reply(reply: str, *, corpus_search: CorpusSearch = passages_on, wi
         except (RuntimeError, OSError, TypeError, ValueError) as exc:
             logger.debug("Her library could not be searched for a claim: %s", exc)
             continue
-        read = [(*what_a_source_says_of_it(claim, str(one.get("text") or "")), one) for one in passages]
+        read = [(*what_a_source_says_of_it(claim, str(one.get("text") or ""), title=str(one.get("title") or "")), one) for one in passages]
         if any(says == "holds" for says, _sentence, _one in read):
             continue
         against = next(((sentence, one) for says, sentence, one in read if says == "refuted" and sentence), None)

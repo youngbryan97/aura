@@ -13,14 +13,20 @@ A source says otherwise in four ways, each shown by its own sentences:
 - it dates the act, always to one year, and that is another year. A page that dates it twice speaks of something that happens
   more than once, and settles nothing;
 - it names the one holder of a role ("the capital of Australia") and that is somebody or something else;
-- it gives the same measure of the thing ("metres tall"), and that is another figure when rounded as the claim rounds it.
+- it gives the same measure of the thing ("metres tall"), and that is another figure when rounded as the claim rounds it;
+- it says the thing has another number of the same part ("three hearts"), and only that number.
 Another place, another maker or another prize is no contradiction: a thing can have two.
 
 What it does on pages of her own search, by sources whose standing counts. On the 30 claims it was built on, 8 of 15 true ones
 are borne out by one source and 4 by two, and 1 of 15 false ones is refuted by two. On 30 it was not, scored once: 4 of 15 by
-one and none by two, and no false one is refuted. No false claim was borne out in either, and no true one refuted. It misses a
-subject called "it" or "she", another verb for the same act ("empties into", "born near") and any fact spread over two
-sentences.
+one and none by two, and no false one is refuted. No false claim was borne out in either, and no true one refuted. It misses
+another verb for the same act ("empties into", "born near") and any fact spread over two sentences.
+
+On 21 December it was read against articles of her own library. An article calls its subject "the bridge" and "it"; it gives a
+number of parts; and it says things without the claim's own form ("was an explosion that occurred", "opened the canal").
+On 40 claims none of this was built on, scored once, 7 of 20 true ones are borne out where 3 were, and 2 of 20 false ones
+refuted where none was. No false claim is borne out and no true one refuted, there or on the 80 it was built on. "Capital
+city" is not read as a capital, nor "formally opened" as opened.
 """
 from __future__ import annotations
 
@@ -36,6 +42,7 @@ from core.epistemics.what_a_sentence_says import (
     acts_in,
     by_whom_in,
     child_of,
+    counted,
     dated,
     how_many,
     hung_on,
@@ -73,6 +80,54 @@ class _Page:
 
     text: str
     known: dict[tuple[str, ...], bool] = field(default_factory=dict)
+    #: What the source is an article about, in the words of its title; empty where it is not known to be about one thing.
+    title: tuple[str, ...] = ()
+    #: The pronouns of the sentence being read that stand for that thing, by place, and whether the sentence was of it.
+    stand_for_it: frozenset[int] = frozenset()
+    was_of_it: bool = False
+    #: Where the last sentence read ended, in its paragraph.
+    ended: tuple[Any, int] = (None, 0)
+
+    def names_it(self, noun: Any) -> bool:
+        """Whether a noun, with what narrows it, is the title of the article: "octopuses" of one on the octopus."""
+        words = named_in_full(noun)
+        return len(words) == len(self.title) and all(said in ways_written(word) for word, said in zip(words, self.title, strict=True))
+
+    def is_it(self, word: Any) -> bool:
+        """Whether a word is the article's own thing under another name: "the bridge", in one on the Golden Gate Bridge, or a
+        pronoun that stands for it."""
+        if word.pos_ == "PRON":
+            return word.i in self.stand_for_it
+        if not self.title or self.title[-1] not in ways_written(word):
+            return False
+        return self.names_it(word) or self._is_the_one(word) and all(
+            # Where its paragraph has named another bridge, "the bridge" may be that one.
+            self.names_it(one) or self._is_the_one(one) for one in word.doc[:word.i] if self.title[-1] in ways_written(one))
+
+    @staticmethod
+    def _is_the_one(word: Any) -> bool:
+        the = child_of(word, "det")
+        return the is not None and the.lower_ in ("the", "this") and not narrowing(word)
+
+    def read_on(self, sentence: Any) -> None:
+        """Take the next sentence. A pronoun that is its subject stands for the article's thing where that was the subject of
+        the sentence just before it in its paragraph, and one in a later clause where it is the subject of this one."""
+        paragraph, at = self.ended
+        if sentence.doc is not paragraph or sentence.start != at:
+            self.was_of_it = False
+        self.ended = (sentence.doc, sentence.end)
+        subjects = [word for word in sentence if word.dep_ in ("nsubj", "nsubjpass")]
+        subjects.sort(key=lambda word: word.head.i != sentence.root.i)  # what the sentence is of comes first
+        found, of_it = set(), self.was_of_it
+        for at, word in enumerate(subjects):
+            if word.pos_ == "PRON" and "Prs" in word.morph.get("PronType") and "3" in word.morph.get("Person"):
+                if of_it:
+                    found.add(word.i)
+            elif at == 0:
+                of_it = self.is_it(word) and child_of(word, "conj") is None
+            elif not self.is_it(word):
+                break
+        self.stand_for_it, self.was_of_it = frozenset(found), of_it
 
     def is_short_for(self, short: str, full: list[Any]) -> bool:
         """Whether the last word of a name, alone, can only be that name here: the page writes it in full and gives the word to
@@ -88,6 +143,11 @@ class _Page:
 
 def _is_the_same(wanted: Any, there: Any, page: _Page) -> bool:
     """Whether two nouns, with what narrows them, name one thing. "No" before one is left to whoever asks."""
+    if (wanted is not None and there is not None and (many := counted(wanted)) is not None
+            and child_of(there, "nummod") is not None and counted(there) != many):
+        return False  # "over two" and "fewer than two" are not two
+    if wanted is not None and there is not None and page.title and page.names_it(wanted) and page.is_it(there):
+        return how_many(there) in ("none", how_many(wanted))
     if wanted is None or there is None or not ways_written(wanted) & ways_written(there) or how_many(there) not in ("none", how_many(wanted)):
         return False
     full, other = named_in_full(wanted), named_in_full(there)
@@ -115,7 +175,8 @@ def _is_of_the_kind(wanted: Any, there: Any, page: _Page) -> bool:
     if not ways_written(wanted) & ways_written(there) or not _covers(named_in_full(wanted), named_in_full(there)) or not _hung_on(wanted, there, page):
         return False
     for word in narrowing(there):
-        if _covers([word], named_in_full(wanted)) or word.dep_ == "poss":
+        # Which of them it is ("the sixth planet") leaves it one of them.
+        if _covers([word], named_in_full(wanted)) or word.dep_ == "poss" or word.pos_ == "ADJ" and word.like_num:
             continue
         # Her grammar takes an adjective it has not met ("flightless") for a noun.
         if word.dep_ in ("amod", "compound", "nmod") and child_of(word, "neg", "advmod") is None and any(
@@ -180,28 +241,42 @@ def _one_unit(unit: Any, other: Any) -> bool:
     )
 
 
-def what_a_source_says_of_it(claim: str, text: str) -> tuple[Literal["holds", "refuted"] | None, str]:
-    """What ``text`` says of ``claim``, with the sentence that says it."""
+def _words_of_a_title(title: str) -> tuple[str, ...]:
+    """The words an article is titled by, without what tells one sense of them from another: "Mercury (planet)"."""
+    return tuple(re.sub(r"\s*\(.*?\)\s*$", "", title).lower().split())
+
+
+def what_a_source_says_of_it(claim: str, text: str, *, title: str = "") -> tuple[Literal["holds", "refuted"] | None, str]:
+    """What ``text`` says of ``claim``, with the sentence that says it. ``title``: where the text is an article about one thing,
+    what it is titled, so that what it calls "the bridge" or "it" is known for that thing."""
     from core.epistemics.checked_answer import published_assertions
+    from core.language.what_a_word_names import happens_when_done_to
 
     said = what_is_claimed(claim)
     if said is None:
         return None, ""
-    page = _Page(text)
+    page = _Page(text, title=_words_of_a_title(title))
     subject = said.of if said.of is not None else said.to
+    of_its_thing = bool(title) and page.names_it(subject)
     wanted = particulars(said)
     holds = denied = ""
     years: dict[str | None, str] = {}
     holders: dict[bool, str] = {}
     figures: dict[Fraction, str] = {}
+    numbers: dict[int, str] = {}
+    claimed_number = counted(said.to) if said.kind == "does" and said.to is not None and said.act.lemma_ == "have" and not wanted else None
     claimed_figure = measured(said.act) if said.kind == "measures" else None
     coarser_compatible = False
     # A role is looked for by its own word: what holds it may be somebody the claim does not name.
     about = said.act if said.kind == "is" else subject
-    for sentence, published in published_assertions(text, containing=stem_of(about), past_asides=True):
+    for sentence, published in published_assertions(text, containing="" if of_its_thing else stem_of(about), past_asides=True):
+        if of_its_thing:
+            page.read_on(sentence)
         if said.kind == "does":
             verb = with_its_particle(said.act)
             there = [one for one in (*acts_in(sentence), *the_first_to(sentence)) if with_its_particle(one.act) == verb]
+            if said.to is None and happens_when_done_to(verb):
+                there = [replace(one, of=one.to, to=None) if one.to is not None and not one.denied else one for one in there]
             there.extend(named_acts_in(sentence, verb) if said.to is None else by_whom_in(sentence, verb))
         else:
             there = [one for one in what_it_is(sentence) if one.kind == said.kind]
@@ -247,6 +322,10 @@ def what_a_source_says_of_it(claim: str, text: str) -> tuple[Literal["holds", "r
                 continue
             if (said.of is None) != (one.of is None) or (said.to is None) != (one.to is None):
                 continue
+            if (claimed_number is not None and not one.denied and not given and (theirs := counted(one.to)) is not None
+                    and _is_the_same(said.of, one.of, page) and ways_written(said.to) & ways_written(one.to)
+                    and len(narrowing(said.to)) == len(narrowing(one.to)) == 1 and not hung_on(said.to) and not hung_on(one.to)):
+                numbers.setdefault(theirs, published)
             if said.of is not None and not _is_the_same(said.of, one.of, page) or said.to is not None and not _is_the_same(said.to, one.to, page):
                 continue
             # Where a thing stands is where what happens to it happens.
@@ -273,8 +352,10 @@ def what_a_source_says_of_it(claim: str, text: str) -> tuple[Literal["holds", "r
             return "refuted", denied or published
         return ("refuted", denied) if denied else (None, "")
     if holds:
-        return (None, "") if denied else ("holds", holds)
+        return (None, "") if denied or len(numbers) > 1 else ("holds", holds)
     against = denied or holders.get(False, "")
+    if not against and len(numbers) == 1 and claimed_number not in numbers:
+        against = next(iter(numbers.values()))
     if not against and year is not None and len(years) == 1 and year not in years:
         against = next(iter(years.values()))
     return ("refuted", against) if against else (None, "")

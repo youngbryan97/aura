@@ -66,3 +66,11 @@ def test_her_board_reader_takes_no_noun_that_names_no_thing_for_a_kind(monkeypat
     if not got:
         pytest.skip("her large English parser is not on this host")
     assert "king" in got and "ability" not in got
+
+
+def test_what_is_opened_opens_and_what_is_written_does_not_write():
+    from core.language.what_a_word_names import happens_when_done_to
+
+    assert [happens_when_done_to(verb) for verb in ("open", "sink", "begin", "end", "burn")] == [True] * 5
+    assert [happens_when_done_to(verb) for verb in ("write", "kill", "discover", "paint", "build")] == [False] * 5
+    assert happens_when_done_to("florble") is None
