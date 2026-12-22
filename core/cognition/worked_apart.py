@@ -1027,7 +1027,9 @@ def _grounded_finite_trace(given: Mapping[str, Any]) -> _EngineAnswer:
 
 def _observed_task_evaluation(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
-    from core.cognition.observed_task_learning import ObservedTaskEvaluation, evaluate_observed_task
+    from core.cognition.observed_task_learning import (
+        ObservedTaskEvaluation, describe_observed_task_evaluation, evaluate_observed_task,
+    )
 
     memory = FiniteOutcomeMemory()
     asked = "fit an outcome evaluator from the observed trials"
@@ -1036,45 +1038,7 @@ def _observed_task_evaluation(given: Mapping[str, Any]) -> _EngineAnswer:
         receipt = evaluate_observed_task(spec, memory=memory)
     except ValueError as error:
         return asked, "an unresolved fit", str(error), {"status": "unresolved"}
-    estimates = []
-    for name, row in receipt["estimates"].items():
-        quoted = json.dumps(name, ensure_ascii=False)
-        if row is None:
-            estimates.append(f"{quoted} has no fitted estimate.")
-        else:
-            count = row["samples"]
-            observations = "observation" if count == 1 else "observations"
-            estimates.append(f"{quoted} has a mean outcome of {row['mean']:.4g} across {count} observed {observations}.")
-    detail = " ".join(estimates)
-    if (discovery := receipt.get("projection_discovery")) is not None:
-        fields = json.dumps(receipt["feature_fields"], ensure_ascii=False)
-        detail += (f" Training selected {fields} from {discovery['candidate_projections']} candidate projections."
-                   f" Leaving each reading out in turn gave error"
-                   f" {discovery['leave_reading_out_mean_absolute_error']:.4g},"
-                   f" compared with {discovery['leave_reading_out_baseline_mean_absolute_error']:.4g}"
-                   " for the training-mean control.")
-    if (held := receipt.get("holdout")) is not None:
-        detail += f" Scored {held['scored']} of {held['observations']} held-out observations against checked outcomes."
-        if held["scored"]:
-            detail += (f" Mean absolute error was {held['mean_absolute_error']:.4g}."
-                       f" The training-mean baseline had error {held['baseline_mean_absolute_error']:.4g}"
-                       " on the same observations.")
-        if held["unsupported_classes"]:
-            detail += " No training estimate covered " + ", ".join(map(json.dumps, held["unsupported_classes"])) + "."
-    if (policy := receipt.get("replay_policy")) is not None:
-        if policy["status"] == "proved":
-            bound = policy["worst_case_actions"]
-            first = policy["initial_action"]
-            detail += f" A policy using only the observed readings needs at most {bound} actions."
-            if first is not None:
-                detail += f" Its first action is {json.dumps(first, ensure_ascii=False)}."
-        elif policy["status"] == "observation_policy_budget":
-            detail += " The search over possible states reached its work limit."
-        else:
-            detail += " The supplied model did not establish a winning policy using the available readings."
-    return asked, "empirical outcome estimates", (
-        f"{detail} The outcomes come from the rechecked transition model within the supplied scope.{memory.report()}"
-    ), receipt
+    return (*describe_observed_task_evaluation(receipt), receipt)
 
 
 def _finite_trace_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:

@@ -1785,7 +1785,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 elif step.status == StepStatus.SUCCEEDED and step.verified:
                     if step.step_id not in completed_ids:
                         raise ValueError(f"Retained step {step.step_id!r} lacks a verified prerequisite")
-                    self._check_retained_step_inputs(plan, step)
+                    await asyncio.to_thread(self._check_retained_step_inputs, plan, step)
             if missing := self._plan_argument_errors(plan):
                 raise ValueError("Required tool fields are missing: " + "; ".join(missing))
             plan._read_only_schedule = read_only
@@ -2260,7 +2260,9 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 step.came_to_nothing = step.read_only_at_dispatch is True and _came_to_nothing(raw_result)
                 verified = not requires_reconciliation and await self._verify_step(step, raw_result)
                 if verified and isinstance(raw_result, Mapping) and "computation_receipt" in raw_result:
-                    verified = self._checked_computation_receipt(raw_result, resolved_args.get("problem"))
+                    verified = await asyncio.to_thread(
+                        self._checked_computation_receipt, raw_result, resolved_args.get("problem"),
+                    )
                 if verified:
                     try:
                         if (isinstance(raw_result, dict)
@@ -2523,7 +2525,33 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             admitted = read_native_problem(source)
         else:
             return False
-        if admitted is not None and admitted[0] == "stochastic choice acquisition":
+        if not (
+            isinstance(receipt.get("source_roots"), (list, tuple))
+            and tuple(receipt["source_roots"]) == roots
+            and receipt.get("source_sha256") == sha256(source.encode()).hexdigest()
+            and admitted is not None
+            and admitted == (receipt.get("backend"), receipt.get("way"), receipt.get("inputs"))
+        ):
+            return False
+        if admitted[0] == "observed task evaluation":
+            from core.cognition.observed_task_learning import (
+                ObservedTaskEvaluation, describe_observed_task_evaluation, evaluate_observed_task,
+            )
+
+            try:
+                replayed = evaluate_observed_task(ObservedTaskEvaluation.model_validate(admitted[2]))
+                evidence = receipt.get("worker_evidence")
+                if not isinstance(evidence, dict) or canonical_request_hash(evidence) != canonical_request_hash(replayed):
+                    return False
+            except (TypeError, ValueError, RecursionError):
+                return False
+            asked, answer, method = describe_observed_task_evaluation(replayed)
+            summary = f"{asked[:1].upper()}{asked[1:]} yielded {answer}. {method}"
+            return (
+                (receipt.get("asked"), receipt.get("answer"), receipt.get("method")) == (asked, answer, method)
+                and result.get("summary", summary) == summary
+            )
+        if admitted[0] == "stochastic choice acquisition":
             from core.cognition.stochastic_choice_acquisition import (
                 StochasticChoiceWorld, describe_stochastic_comparison, recheck_stochastic_snapshot,
             )
@@ -2540,13 +2568,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 spec, evidence["statistical_comparison"],
             ):
                 return False
-        return (
-            isinstance(receipt.get("source_roots"), (list, tuple))
-            and tuple(receipt["source_roots"]) == roots
-            and receipt.get("source_sha256") == sha256(source.encode()).hexdigest()
-            and admitted is not None
-            and admitted == (receipt.get("backend"), receipt.get("way"), receipt.get("inputs"))
-        )
+        return True
 
     @staticmethod
     def _answered(tool_name: str, result: Any) -> bool:
@@ -2710,7 +2732,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         lost_dependency = ""
         for step in plan.succeeded_steps:
             try:
-                self._check_retained_step_inputs(plan, step)
+                await asyncio.to_thread(self._check_retained_step_inputs, plan, step)
             except ValueError as exc:
                 lost_dependency = lost_dependency or str(exc)
                 continue

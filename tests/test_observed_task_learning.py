@@ -460,19 +460,83 @@ def test_perfect_information_win_does_not_authorize_actions_under_ambiguous_read
 
 @pytest.mark.asyncio
 async def test_native_evaluator_checks_the_policy_against_indistinguishable_states():
+    from core.agency.autonomous_task_engine import AutonomousTaskEngine
     from core.cognition.native_problem import work_out_native_problem
+    from core.runtime.chat_delivery_journal import canonical_request_hash
 
     trace = _ambiguous_trial()
-    answer = await work_out_native_problem(json.dumps({
+    request = json.dumps({
         "schema": "aura.native_problem.v1", "backend": "observed task evaluation",
         "inputs": {"trace": trace.model_dump(mode="json"), "check_replay_policy": True,
                    "feature_classes": {row.observation: "observed" for row in trace.states.values()
                                        if row.terminal is None}, "estimate": ["observed"]},
-    }), within_s=8)
+    })
+    answer = await work_out_native_problem(request, within_s=8)
     assert answer is not None and answer.complete
     assert answer.receipt["worker_evidence"]["replay_policy"] == {
         "status": "proved", "worst_case_actions": 3, "initial_action": "sample",
     }
+    check = AutonomousTaskEngine._checked_computation_receipt
+    retained = {"summary": answer.text, "computation_receipt": json.loads(json.dumps(answer.receipt))}
+    assert check(retained, request)
+    assert not check({**retained, "summary": "A single action always succeeds."}, request)
+
+    receipt = retained["computation_receipt"]
+    receipt.pop("receipt_sha256")
+    method = receipt["method"]
+    receipt["method"] = "A single action always succeeds."
+    receipt["receipt_sha256"] = canonical_request_hash(receipt)
+    assert not check({"computation_receipt": receipt}, request)
+
+    receipt.pop("receipt_sha256")
+    receipt["method"] = method
+    evidence = receipt["worker_evidence"]
+    evidence.pop("receipt_sha256")
+    evidence["replay_policy"]["worst_case_actions"] = 1
+    evidence["receipt_sha256"] = canonical_request_hash(evidence)
+    receipt["receipt_sha256"] = canonical_request_hash(receipt)
+    assert not check(retained, request)
+
+
+@pytest.mark.asyncio
+async def test_held_out_evaluator_delivers_a_bound_result_to_the_active_owner(tmp_path, monkeypatch):
+    from hashlib import sha256
+    from unittest.mock import AsyncMock
+
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_preflight
+    from interface.routes.chat_floor_analysis import run_explicit_native_problem
+
+    databases = [_Transaction(tmp_path / f"chat-{i}.sqlite", i) for i in (31, 97)]
+    try:
+        training, holdout = [_learn(db.instrument())[1]["trace"] for db in databases]
+    finally:
+        for db in databases:
+            db.close()
+    request = json.dumps({"schema": "aura.native_problem.v1", "backend": "observed task evaluation",
+                          "inputs": {"trace": training, "holdout": {"trace": holdout},
+                                     "discover_feature_fields": True}})
+    logged = AsyncMock()
+    monkeypatch.setattr(chat_preflight, "_log_exchange", logged)
+    session = "observed-evaluator"
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id=session, turn_id=turn.turn_id):
+        with bind_shared_past_scope(SharedPastScope("other-session", "owner", "owner")):
+            assert await run_explicit_native_problem(request) is None
+        with bind_shared_past_scope(SharedPastScope(session, "owner", "owner")):
+            reply = await run_explicit_native_problem(request)
+    assert reply is not None
+    delivered = json.loads(reply.body)
+    assert delivered["status"] == "native_problem_checked"
+    assert delivered["live_turn_contract"]["semantic_completion_satisfied"]
+    assert not delivered["live_turn_contract"]["model_generation_used"]
+    assert "Scored " in delivered["response"] and "held-out observations" in delivered["response"]
+    logged.assert_awaited_once()
+    assert logged.await_args.args == (request, delivered["response"])
+    evidence, = (row["payload"] for row in turn.receipts() if row["kind"] == "observed_native_problem")
+    assert evidence["complete"] and evidence["observation_sha256"] == sha256(request.encode()).hexdigest()
 
 
 @pytest.mark.asyncio

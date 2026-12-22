@@ -713,6 +713,13 @@ observed-task evaluator can report this bound from the same closed trace.
 These checks use a bounded transition model and a complete current control
 reading before each action.
 
+Retained task results for this evaluator replay the bound trace and
+compare the estimates, policy bound, and delivered wording with the
+recomputed result. The regression alters the policy bound and recomputes
+both receipt digests. Replay still rejects it. Revalidation runs off the
+task engine's event loop and uses the supplied observations without
+depending on the current outcome cache.
+
 The 2D and 3D chat plot controls expose the supplied coordinates in a
 keyboard-accessible data table and preserve the plot specification.
 Chromium and WebKit checked the data, point selection, and width at
