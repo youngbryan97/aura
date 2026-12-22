@@ -18854,6 +18854,35 @@ async def test_written_equation_in_conversation_keeps_its_full_source_and_leaves
 
 
 @pytest.mark.asyncio
+async def test_long_observed_trace_reaches_the_native_reader_through_owner_chat(monkeypatch):
+    from core.cognition.native_problem import INLINE_PROBLEM_CHARS
+    from interface import server as server_module
+
+    receipt = Path(__file__).resolve().parents[1] / "docs/evidence/OBSERVED_SQLITE_TRANSACTION_2026-12-22.json"
+    trace = json.dumps(json.loads(receipt.read_text())["source"])
+    assert len(trace) > INLINE_PROBLEM_CHARS
+
+    async def no_composition(*_args, **_kwargs):
+        pytest.fail("A complete native trace must reach its verifier without generation.")
+
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", no_composition)
+    patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", no_composition)
+    response = await server_module.api_chat(
+        server_module.ChatRequest(message=trace, session_id="compute-long-trace"),
+        SimpleNamespace(
+            headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
+            client=SimpleNamespace(host="test"),
+        ),
+        None,
+        None,
+    )
+    payload = json.loads(response.body)
+    assert payload["status"] == "native_problem_checked"
+    assert "terminal value 1 in 3 actions" in payload["response"]
+    assert not payload["live_turn_contract"]["model_generation_used"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("practical", [False, True])
 @pytest.mark.parametrize(("contents", "answer", "status"), [
     ('{"schema":"aura.native_problem.v1","backend":"quantity",'

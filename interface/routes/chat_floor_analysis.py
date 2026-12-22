@@ -71,7 +71,6 @@ async def _work_observed_native_problem(
     from core.brain.tool_augmented_reasoning import read_observed_equation
     from core.cognition.invoking_herself import Concern, record_closed_invocation
     from core.cognition.native_problem import (
-        INLINE_PROBLEM_CHARS,
         OBSERVED_PROBLEM_CHARS,
         work_out_directed_equation,
         work_out_native_problem,
@@ -90,7 +89,7 @@ async def _work_observed_native_problem(
     else:
         answer = await work_out_native_problem(
             message, within_s=budget, source_roots=roots,
-            max_chars=INLINE_PROBLEM_CHARS if medium == "operator" else OBSERVED_PROBLEM_CHARS,
+            max_chars=OBSERVED_PROBLEM_CHARS,
         )
     if answer is None:
         return None
@@ -187,16 +186,18 @@ async def run_scale_diagram(said: str) -> JSONResponse | None:
 
 async def run_explicit_native_problem(said: str, *, allow_named: bool = True) -> JSONResponse | None:
     """Deliver a whole typed problem through the same checked path as a source read."""
-    from core.cognition.native_problem import read_native_request
+    from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, read_native_request
     from core.cognition.plot_integer_function import read_written_plot
     from core.conversation.our_shared_past import current_shared_past_scope
     from interface.routes.chat_inquiry_clarification import _active_owner
 
-    if not _active_owner(said):
-        return None
     if said.lstrip().startswith("{"):
+        if not _active_owner(said, max_chars=OBSERVED_PROBLEM_CHARS):
+            return None
         notation = said
     else:
+        if not _active_owner(said):
+            return None
         # A specialist's reader may parse the request twice, and one of her parsers may not run on the loop.
         notation = (await asyncio.to_thread(read_native_request, said) if allow_named else None) or read_written_plot(said)
     scope = current_shared_past_scope()
