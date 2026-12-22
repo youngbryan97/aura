@@ -86,7 +86,7 @@ def test_concurrent_shared_activities_and_late_completion_use_their_own_conversa
     token = conversation_session_var.set("film")
     try:
         first = together.begin(INES, FILM, at=1.0)
-        first.shown(HERON, 2.0)
+        first.shown(HERON, 2.0, shared=True)
         other = together.begin(INES, "sorting a collection", at=3.0, session_id="catalogue")
         assert first.open and other.open
         assert together.current(INES) is first
@@ -106,15 +106,18 @@ def test_what_is_in_view_of_both_is_common_ground_without_being_said():
     held = With(who=INES, what=FILM, began=0.0)
     held.said(HER, 1.0, about=["a kitchen at night"], until=2.0)
     assert not held.in_common("a kitchen at night")
+    held.shown("a kitchen at night", 3.0)
+    assert not held.in_common("a kitchen at night")
     held.shown("a boat on a lake", 5.0, change=0.2)
-    held.shown("a kitchen at night", 9.0, change=0.9)
+    held.shown("a kitchen at night", 9.0, change=0.9, shared=True)
     held.shown("the same kitchen", 12.0, change=0.1)
     assert held.in_common("a kitchen at night")
     assert held.in_view(10.0).what == "a kitchen at night"
     # "Go back": what was showing before what is showing now.
     assert held.before(13.0).what == "a kitchen at night"
     assert held.before(13.0, steps=2).what == "a boat on a lake"
-    assert held.before(6.0) is None
+    assert held.before(6.0).what == "a kitchen at night"
+    assert held.before(4.0) is None
 
 
 def test_her_remarks_are_counted_by_whether_they_were_taken_up():
@@ -892,6 +895,7 @@ def test_in_a_lull_she_says_something_about_what_they_are_watching(monkeypatch):
     assert job["messages"][-1]["content"].startswith("## WHAT IS ON THE SCREEN\nSafari\nA heron stands")
     # The field moved, and her remark is a turn of the with that waits to be taken up.
     assert held.in_view(later).what == "A heron stands in the shallows"
+    assert not held.in_common("A heron stands in the shallows")
     assert held.turns[-1].by == HER and held.remarks == 7
 
 
@@ -1119,8 +1123,8 @@ def test_social_timing_reopens_only_observed_history_of_the_same_participant_and
 def test_a_delayed_capture_does_not_replace_the_shared_referent_in_view():
     held = With(who=INES, what=FILM, began=0.0)
     held.shown("the bow", 2.0)
-    latest = held.shown("the stern", 8.0)
-    held.shown("a figure on the dock", 4.0, shared=False)
+    latest = held.shown("the stern", 8.0, shared=True)
+    held.shown("a figure on the dock", 4.0)
 
     assert held.in_view(8.0) is latest
     assert held.before(8.0).what == "a figure on the dock"

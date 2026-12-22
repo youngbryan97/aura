@@ -110,6 +110,9 @@ These are functional claims. Use the evidence stages in
   activity leaves its replacement and the concurrent activity open. Moving
   on in conversation can indicate engagement. Explicit reference or a jointly
   visible observation is required to mark the topic as common ground.
+  Local screen observations remain available in the activity timeline.
+  They provide no evidence of joint visibility, even while an activity
+  is open or local focus and clipboard readings agree.
   The conversation clock also keeps shared media speech separate from the
   participants' speech. An overlapping line from a film cannot terminate
   their current turn, and a short reply cannot conceal a person still

@@ -5,8 +5,7 @@ company at the desk if they asked her into nothing else
 (core/perception/ambient_presence.py), and a remark is part of what they are
 doing (core/together/a_with.py). Each look her screen sense takes goes here:
 
-    what the screen shows becomes the with's shared field, with how much it
-    changed since the with last saw it;
+    the local capture updates the observed field and its measured change;
     how much it interests her is read off her record: the strongest like or
     dislike among the things it names, her stake in what it is about, and how
     new it is;
@@ -199,7 +198,7 @@ async def remark_in_a_with(
     interest, thing = await asyncio.to_thread(_interest, capture, change)
     if not held.open:
         return ""
-    view = held.shown(shown, now, change=change, shared=not against_usual)
+    view = held.shown(shown, now, change=change)
     before = list(held.interests)
     held.interests.append(interest)
     if against_usual:

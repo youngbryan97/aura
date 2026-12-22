@@ -141,7 +141,10 @@ async def test_perception_runtime_daemon_integration(monkeypatch):
 @pytest.mark.asyncio
 async def test_perception_daemon_active_perceive():
     daemon = PerceptionDaemon()
-    
+    assert daemon.joint_attention_score is None
+    daemon.register_moment("window_focus", "Browser focused", {"app_name": "Browser"})
+    assert daemon.joint_attention_score is None and daemon.user_focus == "unknown"
+
     # Active perceive file check
     res = await daemon.active_perceive("file_status", "pyproject.toml")
     assert res["ok"] is True

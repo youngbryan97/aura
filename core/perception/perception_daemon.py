@@ -120,8 +120,7 @@ class PerceptionDaemon:
         # Attention state
         self.user_focus = "unknown"
         self.aura_focus = "unknown"
-        self.joint_attention_score = 0.5
-        self.attention_lock = asyncio.Lock()
+        self.joint_attention_score: float | None = None
 
         # Telemetry & States
         self.user_active = True
@@ -163,12 +162,6 @@ class PerceptionDaemon:
             get_task_tracker().create_task(
                 self._main_perceptual_loop(),
                 name="perception_daemon.main",
-            )
-        )
-        self._tasks.append(
-            get_task_tracker().create_task(
-                self._attention_alignment_loop(),
-                name="perception_daemon.attention",
             )
         )
 
@@ -487,32 +480,6 @@ class PerceptionDaemon:
                 record_degradation("perception_daemon.main_loop", e)
                 logger.debug("Error in PerceptionDaemon main loop: %s", e)
                 await asyncio.sleep(self.check_interval * 2)
-
-    async def _attention_alignment_loop(self) -> None:
-        """Analyze rolling sensory moment topics to estimate shared attention."""
-        while self.running:
-            try:
-                await asyncio.sleep(15.0)
-
-                # Look at recent moments in last 30s to update joint attention
-                recent = self.get_recent_moments(duration_seconds=30.0)
-                async with self.attention_lock:
-                    if recent:
-                        sources = {m["source"] for m in recent}
-                        if any(s in sources for s in ("window_focus", "clipboard", "screen_ocr")):
-                            self.user_focus = self.last_active_window or "desktop"
-                            self.joint_attention_score = min(1.0, self.joint_attention_score + 0.1)
-                        else:
-                            self.joint_attention_score = max(0.2, self.joint_attention_score - 0.05)
-                    else:
-                        self.joint_attention_score = max(0.1, self.joint_attention_score - 0.1)
-
-            except asyncio.CancelledError:
-                break
-            except _PERCEPTION_DAEMON_RECOVERABLE_ERRORS as e:
-                record_degradation("perception_daemon.attention_loop", e)
-                logger.debug("Error in PerceptionDaemon attention loop: %s", e)
-                await asyncio.sleep(15.0)
 
     def _scan_recent_file_mutations(self, workspace: Path, interval_s: float) -> list[str]:
         """Return recent file mutations without blocking the asyncio loop.

@@ -295,7 +295,7 @@ class With:
         *,
         where: tuple[float, float, float, float] | None = None,
         change: float | None = None,
-        shared: bool = True,
+        shared: bool = False,
     ) -> Shown:
         """Retain a view and ground it jointly only when its audience is known."""
         seen = Shown(at=at, what=str(what), where=where, change=change)
