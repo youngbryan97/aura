@@ -148,7 +148,7 @@ def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[Unbacke
     """
     if requests_authored_dialogue(user_message):
         return ()
-    from core.conversation.response_reliability import drawn_maths_spans
+    from core.conversation.escaped_controls import drawn_maths_spans
     from core.epistemics.acts_she_claims import acts_she_announces
     from core.language.typography import fold_typography
 

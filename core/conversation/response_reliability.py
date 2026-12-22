@@ -2579,17 +2579,6 @@ def apply_outside_fenced_code(text: Any, repair: Callable[[str], str]) -> str:
     return repaired
 
 
-#: Mathematics as her window draws it, by the four forms interface/static/chat_reading.js sets with KaTeX.
-_DRAWN_MATHS_RE = re.compile(
-    r"\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$(?=\S)[^$\n]*?\S\$(?!\d)"
-)
-
-
-def drawn_maths_spans(text: str) -> tuple[tuple[int, int], ...]:
-    """Where a text holds mathematics marked as such."""
-    return tuple(match.span() for match in _DRAWN_MATHS_RE.finditer(text))
-
-
 def apply_to_prose(text: Any, repair: Callable[[str], str]) -> str:
     """Run a prose repair over ``text``, leaving fenced code and mathematics as they were written.
 
@@ -2597,16 +2586,17 @@ def apply_to_prose(text: Any, repair: Callable[[str], str]) -> str:
     kept its marks and "4 \\times 11" beside it was sent as "4 x 11"; "x \\leq 3" was sent as "x <=q 3".
     """
 
+    from core.conversation.escaped_controls import drawn_maths_spans
+
     def _repaired(body: str) -> str:
-        drawn: list[str] = []
-
-        def _park(match: re.Match[str]) -> str:
-            drawn.append(match.group(0))
-            return f"\x00MATHS{len(drawn) - 1}\x00"
-
-        repaired = repair(_DRAWN_MATHS_RE.sub(_park, body))
-        for index, equation in enumerate(drawn):
-            repaired = repaired.replace(f"\x00MATHS{index}\x00", equation)
+        spans = drawn_maths_spans(body)
+        parked, at = "", 0
+        for index, (start, end) in enumerate(spans):
+            parked += f"{body[at:start]}\x00MATHS{index}\x00"
+            at = end
+        repaired = repair(parked + body[at:])
+        for index, (start, end) in enumerate(spans):
+            repaired = repaired.replace(f"\x00MATHS{index}\x00", body[start:end])
         return repaired
 
     return apply_outside_fenced_code(text, _repaired)

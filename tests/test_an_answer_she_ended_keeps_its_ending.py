@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 
 from core.brain.her_turn_as_asked import a_turn_is_asked, as_asked, her_draft_ended, keep, she_ended_it_there
+from core.conversation.escaped_controls import drawn_maths_spans
 from core.conversation.response_reliability import (
     _has_truncated_tail,
     maths_for_a_surface_that_draws_none,
@@ -76,6 +77,16 @@ def test_an_equation_reaches_a_surface_that_draws_it_as_written() -> None:
     reply = "Each part is $77/7 = 11$, so\n\n$$4 \\times 11 = 44$$\n\nwith \\(x \\leq 3\\) and \\[\\frac{19}{66}\\]"
     assert normalize_user_facing_format(reply) == reply
     assert normalize_user_facing_format("It costs $5.Then it costs $10.") == "It costs $5. Then it costs $10."
+
+
+@pytest.mark.parametrize(("text", "drawn"), [
+    ("So $x$ is 3, by \\(c\\) and $$y$$.", ["$x$", "\\(c\\)", "$$y$$"]),
+    ("It costs $5 and $6 today.", []),
+    ("$5-$6 for the first, then $y+1$ each.", ["$y+1$"]),
+    ("Type `$x$` to draw it. An opening \\[ alone draws nothing.", []),
+])
+def test_an_equation_is_told_from_money_and_from_code(text: str, drawn: list[str]) -> None:
+    assert [text[start:end] for start, end in drawn_maths_spans(text)] == drawn
 
 
 def test_a_surface_that_draws_none_gets_plain_characters() -> None:

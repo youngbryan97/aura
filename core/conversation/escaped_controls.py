@@ -34,6 +34,25 @@ def _unprotected_markup_segments(text: str) -> Iterator[tuple[int, int]]:
         yield cursor, len(text)
 
 
+def drawn_maths_spans(text: str) -> tuple[tuple[int, int], ...]:
+    """Where ``text`` holds mathematics marked as such and closed, as interface/static/chat_reading.js draws it with KaTeX.
+
+    One dollar is money unless it hugs what it holds: "$5 and $6" has no equation in it, and "$x$" is one.
+    """
+    spans: list[tuple[int, int]] = []
+    for match in _PROTECTED_MARKUP_RE.finditer(text):
+        said = match[0]
+        ends = {"$$": "$$", "\\(": "\\)", "\\[": "\\]"}.get(said[:2])
+        if ends is not None:
+            drawn = len(said) > 4 and said.endswith(ends)
+        else:
+            drawn = (said[0] == "$" and not said[1].isspace() and not said[-2].isspace()
+                     and not text[match.end():match.end() + 1].isdigit())
+        if drawn:
+            spans.append(match.span())
+    return tuple(spans)
+
+
 def has_escaped_whitespace_artifact(value: object) -> bool:
     """Return whether prose contains a literal CR/LF/tab escape.
 
