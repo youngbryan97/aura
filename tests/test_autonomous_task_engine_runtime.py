@@ -828,7 +828,11 @@ async def test_two_observed_results_feed_a_comparison_after_plan_recovery(monkey
     assert result.succeeded and "first differ at character 11" in result.summary
     assert reads == [str(first), str(second)]
     assert set(restored.steps[2].observed_input_digests) == {"left", "right"}
-    restored.steps[2].result_bindings.pop("right")
+    bound = restored.steps[2].result_bindings
+    bound["right"] = bound["left"]
+    with pytest.raises(ValueError, match="two distinct observed results"):
+        engine._verify_bound_transform(restored.steps[2], engine._tool_registry)
+    bound.pop("right")
     with pytest.raises(ValueError, match="admitted calculation changed"):
         engine._verify_bound_transform(restored.steps[2], engine._tool_registry)
 

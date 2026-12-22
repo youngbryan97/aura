@@ -2049,6 +2049,11 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 or not step.result_bindings.keys() <= getattr(adapter, "result_input_types", {}).keys()
                 or transform.identity(adapter) != step.bound_transform_digest):
             raise ValueError("The admitted calculation changed after this task was planned.")
+        if transform.peer_field and (
+            step.result_bindings[transform.input_field].source_step
+            == step.result_bindings[transform.peer_field].source_step
+        ):
+            raise ValueError("The admitted calculation needs two distinct observed results.")
 
     def _verify_bound_operation(self, plan: TaskPlan, step: TaskStep, arguments: dict[str, Any]) -> str | None:
         """Check the exact operation and return its admitted per-invocation effect scope."""
