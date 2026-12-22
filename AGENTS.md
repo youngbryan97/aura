@@ -30,6 +30,18 @@ the resident model, preserve state and logs through graceful shutdown, and
 prove that exactly one replacement process loaded the expected revision. Code
 fixes otherwise reach the live instance when Bryan restarts it himself.
 
+## Scored evaluation isolation (December 22, 2026)
+
+Bryan asks every development agent to stay off BBEH Mini, MATH-500 and
+IFBench until the current scored runs finish. The existing evaluation
+workers may complete their pinned runs. Do not inspect the scored
+questions, targets, per-question answers or errors, or use them to design
+or tune code, procedures, prompts, or tests while the campaign is running.
+Use independently constructed cases for development. Any work derived
+from an opened question must be reported as exposed-case development;
+it cannot qualify as unseen evaluation evidence. Aggregate progress is
+available in the campaign logs without opening individual cases.
+
 ## Before you resume anything
 
 Another agent may have modified files under you, or already finished the
