@@ -33,6 +33,12 @@ _DANGLING_FUNCTION_WORD_TAIL_RE = re.compile(
 )
 
 
+#: The ways a decode stops that are the model's own: its end of turn, a stop sequence it wrote, and the start of
+#: another role's turn. The names are the worker's (mlx_worker_surface_quality._classify_generation_stop_reason) and
+#: the two an OpenAI-style server uses for the same event.
+_STOPS_OF_THE_MODELS_OWN = frozenset({"eos", "stop", "end_of_sequence", "configured_stop", "role_continuation"})
+
+
 _ALLOWED_SHORT_TAIL_WORDS = {
     "am",
     "as",
@@ -57,6 +63,13 @@ _ALLOWED_SHORT_TAIL_WORDS = {
     "up",
     "us",
     "we",
+}
+
+
+#: The words of that length that have to be followed by something: prepositions, conjunctions, auxiliaries, subject
+#: pronouns and "my". A sentence left on one is unfinished whoever stopped it.
+_SHORT_WORDS_THAT_NEED_MORE = {
+    "am", "an", "as", "at", "be", "by", "do", "he", "if", "in", "is", "my", "of", "on", "or", "to", "we",
 }
 
 
@@ -593,8 +606,11 @@ def _has_truncated_tail(
         and _BARE_NUMERIC_RANGE_TAIL_RE.search(body)
     ):
         return True
+    # A last word of one or two letters is read as a word cut in two. Only a stop from outside cuts a word: a reply her
+    # model ended itself closes on "(A)", "B" or "m/s" because that is what it says.
+    ended_by_the_model = str(generation_stop_reason or "").strip().lower() in _STOPS_OF_THE_MODELS_OWN
     terminal_word_match = re.search(r"([A-Za-z]+)[.!?\"'”’)\]]*$", body)
-    if terminal_word_match and len(body) >= 40:
+    if terminal_word_match and len(body) >= 40 and not ended_by_the_model:
         terminal_word = terminal_word_match.group(1).lower()
         terminal_start = terminal_word_match.start(1)
         possessive_suffix = (
@@ -700,9 +716,13 @@ def _has_truncated_tail(
     if not match:
         return False
     last_word = match.group(1).lower()
-    if len(last_word) <= 2 and len(body) >= 40:
+    if len(last_word) <= 2 and len(body) >= 40 and (
+        not ended_by_the_model or last_word in _SHORT_WORDS_THAT_NEED_MORE
+    ):
         return True
-    if last_word in _INCOMPLETE_TAIL_WORDS:
+    # "(A)", "(a)" and "B" name something. The article is a lower-case "a" with nothing closed after it.
+    names_something = len(last_word) == 1 and (match.group(1).isupper() or body.endswith((")", "]")))
+    if last_word in _INCOMPLETE_TAIL_WORDS and not (ended_by_the_model and names_something):
         return True
     if trailing_block is not None:
         return _has_truncated_tail(
@@ -725,8 +745,7 @@ def _has_truncated_tail(
     # handles list-shaped clipping by dropping the final item instead.
     if _looks_like_structured_output(body):
         return False
-    terminal_cause = str(generation_stop_reason or "").strip().lower()
-    if terminal_cause in {"eos", "configured_stop", "role_continuation"}:
+    if ended_by_the_model:
         return False
     return len(body) >= 80 and _word_count(body) >= 12
 

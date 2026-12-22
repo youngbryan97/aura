@@ -139,7 +139,7 @@ class _RunsTheThinkingLoop:
             # A ceiling, not a target: the floor below still decides what this
             # particular turn asks for, and a turn that finishes sooner
             # finishes sooner.
-            cycle_timeout_cap = response_policy.USER_FACING_COMPLETION_DEADLINE_MAX_S
+            cycle_timeout_cap = response_policy.most_a_turn_may_take()
         # This is the clock that OWNS the turn, and it was a flat number chosen
         # before anything knew what the answer would cost. Everything below it
         # is nested inside it, so extending any of those could not help: the
@@ -288,7 +288,7 @@ class _RunsTheThinkingLoop:
                 ceiling_at=time.monotonic()
                 + _the_longest_this_turn_may_take(
                     float(
-                        response_policy.USER_FACING_COMPLETION_DEADLINE_MAX_S
+                        response_policy.most_a_turn_may_take()
                     ),
                     user_facing=bool(
                         self._is_user_facing_origin(origin)

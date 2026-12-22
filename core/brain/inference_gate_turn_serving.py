@@ -568,13 +568,18 @@ class _ServesTheTurn:
         # gives up at 480 is two numbers disagreeing again,
         # with the outer one winning silently.
         from core.runtime.response_policy import (
-            USER_FACING_COMPLETION_DEADLINE_MAX_S,
+            how_long_the_asker_waits,
+            most_a_turn_may_take,
         )
 
-        _cap = float(USER_FACING_COMPLETION_DEADLINE_MAX_S)
+        _cap = most_a_turn_may_take()
         # Forecasts inform progress reporting. They do not
         # authorize substituting a less capable cortex.
-        timeout_val = min(_cap, _needed)
+        #
+        # An asker who said how long they will wait has settled the clock. A
+        # forecast is what such turns have usually cost, and the one that
+        # needs more is the one they said it for.
+        timeout_val = _cap if how_long_the_asker_waits() is not None else min(_cap, _needed)
         primary_timeout = max(8.0, timeout_val - _DELIVERY_MARGIN_S)
         return primary_timeout, timeout_val
 

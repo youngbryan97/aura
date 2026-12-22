@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextvars import ContextVar
 from typing import Any
 
 from core.runtime import background_policy
@@ -9,6 +10,32 @@ from core.runtime import background_policy
 # foreground owner agrees on the same maximum rather than shortening another
 # layer's measured deadline.
 USER_FACING_COMPLETION_DEADLINE_MAX_S = 480.0
+
+#: The longest wait an asker may declare. At 16 tokens a second, her cortex's rate on this machine (LIVE 21 December
+#: 2026), it is time for more than the 32,768 tokens her measured window holds.
+LONGEST_DECLARED_WAIT_S = 3600.0
+
+#: How long the asker of the turn in hand said they will wait, where they said it.
+_THE_ASKER_WAITS: ContextVar[float | None] = ContextVar("aura_the_asker_waits", default=None)
+
+
+def the_asker_will_wait(seconds: Any) -> None:
+    """Record how long this turn's asker will wait. None leaves the turn the time any turn has."""
+    _THE_ASKER_WAITS.set(None if seconds is None else min(float(seconds), LONGEST_DECLARED_WAIT_S))
+
+
+def how_long_the_asker_waits() -> float | None:
+    """What this turn's asker said they will wait, or None where they said nothing."""
+    return _THE_ASKER_WAITS.get()
+
+
+def most_a_turn_may_take(ordinarily: float | None = None) -> float:
+    """The ceiling every clock in this turn shares: the ordinary one, or the asker's own where theirs is longer.
+
+    ``ordinarily`` is the ceiling the caller would otherwise hold, where it keeps one of its own.
+    """
+    ordinary = float(USER_FACING_COMPLETION_DEADLINE_MAX_S if ordinarily is None else ordinarily)
+    return max(ordinary, _THE_ASKER_WAITS.get() or 0.0)
 
 _LOW_VALUE_BACKGROUND_PREFIXES = (
     "[identity refresh:",

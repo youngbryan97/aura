@@ -247,7 +247,7 @@ def test_a_user_facing_turn_may_reach_the_same_ceiling_as_the_wait() -> None:
     from core.runtime.response_policy import USER_FACING_COMPLETION_DEADLINE_MAX_S
 
     source = family_text(cognitive_engine)
-    marker = "cycle_timeout_cap = response_policy.USER_FACING_COMPLETION_DEADLINE_MAX_S"
+    marker = "cycle_timeout_cap = response_policy.most_a_turn_may_take()"
     assert marker in source
     condition = source[source.rindex("if ", 0, source.index(marker)) : source.index(marker)]
     assert "explicit_timeout" not in condition, condition
@@ -329,11 +329,11 @@ def test_the_clock_never_exceeds_the_wait_that_contains_it() -> None:
     # which no ceiling concerns, and this one on the path that extends it.
     # Reading the earlier one made the order look wrong over code that was
     # right.
-    cap = "_cap = float(USER_FACING_COMPLETION_DEADLINE_MAX_S)"
+    cap = "_cap = most_a_turn_may_take()"
     marker = "primary_timeout = max(8.0, timeout_val - _DELIVERY_MARGIN_S)"
     assert cap in source
     where = source.index(cap)
     block = source[where : where + 800]
-    assert "timeout_val = min(_cap, _needed)" in block
+    assert "min(_cap, _needed)" in block
     assert marker in block
-    assert block.index("timeout_val = min(_cap, _needed)") < block.index(marker)
+    assert block.index("min(_cap, _needed)") < block.index(marker)

@@ -691,14 +691,24 @@ def _record_a_cut(channel_cut_at: int, native_channels: Any, deadline_hit: bool,
         _record_channel_cut_short(token_count, model_path)
 
 
-def _channel_and_room(job: dict[str, Any] | None, max_tokens: int, model_path: str) -> tuple[int, int]:
+def _channel_and_room(job: dict[str, Any] | None, max_tokens: int, model_path: str, window_left: int = 0) -> tuple[int, int]:
     """The private channel's bound and the generation's tokens, the channel's room added on top of the answer's.
 
     What the channel may take is what was added on top for it, as far as this generation's clock allows. It was bound by
     the answer's own budget instead, which a pressure cap holds at 384 tokens for a call of hers: LIVE 27 November 2026
     the channel was closed at 368 tokens 75 times in a day with the room for it added and unused, and a step that ends
     mid-thought writes no call.
+
+    ``window_left`` is what the measured window holds beyond the prompt, given where the asker said how long they will
+    wait. The measured reserve is what thinking has usually cost, and their turn is the one that may cost more, so the
+    channel may take all their clock can decode that the answer does not need.
     """
+    if window_left > max_tokens:
+        from core.brain.llm.thinking_reserve import tokens_decodable_in
+
+        room = tokens_decodable_in(_seconds_left_on(job or {}), os.path.basename(model_path), ceiling=window_left)
+        if room > max_tokens:
+            return room - max_tokens, room
     channel = _the_private_channel_budget(job, max_tokens)
     reserve = max(_reasoning_reserve_tokens(model_path), channel)
     if reserve <= 0:
@@ -724,10 +734,19 @@ def _the_private_channel_budget(job: dict[str, Any] | None, max_tokens: Any) -> 
     )
 
 
-def _private_stream_allowance(job: dict[str, Any], total: int, admitted: int) -> int:
-    """Reserve the declared visible answer before spending a combined token budget."""
+def _private_stream_allowance(job: dict[str, Any], total: int, admitted: int, answer: int = 0) -> int:
+    """Reserve the declared visible answer before spending a combined token budget.
+
+    ``answer`` is what the caller asked for the answer before the thinking's room went on top. With no visible size
+    declared the thinking was held to half of the two together, so of 8,192 tokens carrying a 1,024-token answer it
+    could use 4,096 and the rest went unspent (from 15 to 21 December 2026). Half is kept only where the answer's own
+    share is the larger one.
+    """
     visible = max(0, _safe_int(job.get("semantic_output_token_cap"), 0))
-    remainder = max(0, total - visible) if visible else total // 2
+    if visible:
+        remainder = max(0, total - visible)
+    else:
+        remainder = max(total // 2, total - answer) if answer > 0 else total // 2
     return min(max(0, admitted), remainder)
 
 
@@ -1964,7 +1983,31 @@ def _qualified_serving_limits_for_model(model_path: str) -> Any | None:
     return limits
 
 
-def _serving_lane_output_cap(model_path: str, lane_name: str, requested: int) -> int:
+#: Tokens of the window left unused for the marks a decode adds of its own, the close of the thinking among them: the
+#: least a request's output is ever reserved (_mlx_worker_loop_part_10).
+_WINDOW_KEPT_FOR_MARKS = 64
+
+
+def _window_left_for(job: dict[str, Any], model_path: str, prompt: Any, tokenizer: Any) -> int:
+    """What the window measured for this artifact holds beyond this prompt, on a turn whose asker said they will wait.
+
+    A quarter of the window is the answer's share when nobody has said how long they have. The window itself is what
+    was measured, so a short question may use the rest of it. Zero on every other turn, and where nothing is measured.
+    """
+    if not job.get("the_asker_waits"):
+        return 0
+    limits = _qualified_serving_limits_for_model(model_path)
+    if limits is None:
+        return 0
+    try:
+        read = len(tokenizer.encode(str(prompt or "")))
+    except (AttributeError, TypeError, ValueError) as exc:
+        logger.debug("Prompt length unavailable, keeping the lane's own share: %s", exc)
+        return 0
+    return max(0, int(limits.served_context_tokens) - read - _WINDOW_KEPT_FOR_MARKS)
+
+
+def _serving_lane_output_cap(model_path: str, lane_name: str, requested: int, window_left: int = 0) -> int:
     """Apply the exact artifact's qualified output ceiling to one request."""
 
     admitted = max(1, int(requested))
@@ -1976,7 +2019,7 @@ def _serving_lane_output_cap(model_path: str, lane_name: str, requested: int) ->
         lane = limits.lane("foreground_standard")
     if lane is None:
         return admitted
-    capped = min(admitted, int(lane.max_output_tokens))
+    capped = min(admitted, max(int(lane.max_output_tokens), int(window_left)))
     if capped < admitted:
         logger.info(
             "[WORKER] Qualified %s output ceiling reduced %d→%d (profile=%s).",
@@ -6722,16 +6765,19 @@ def _mlx_worker_loop(
                 # serving profile.
                 _channel_budget = 0
                 _channel_bound = None
+                _answer_tokens = max_tokens
+                _window_left = _window_left_for(job, model_path, prompt, tokenizer)
                 if native_thinking is True:
                     # What the channel may take, on top of the answer. The
                     # measured reserve when there is one; otherwise the bound
                     # the decoder will hold, so the channel never comes out of
                     # the answer's own tokens.
-                    _channel_budget, max_tokens = _channel_and_room(job, max_tokens, model_path)
+                    _channel_budget, max_tokens = _channel_and_room(job, max_tokens, model_path, _window_left)
                 max_tokens = _serving_lane_output_cap(
                     model_path,
                     str(job.get("serving_lane") or "foreground_standard"),
                     max_tokens,
+                    _window_left,
                 )
                 hard_output_token_ceiling = _safe_int(
                     job.get("hard_output_token_ceiling"),
@@ -6745,7 +6791,7 @@ def _mlx_worker_loop(
                 )
                 if hard_output_token_ceiling > 0:
                     max_tokens = min(max_tokens, hard_output_token_ceiling)
-                _channel_budget = _private_stream_allowance(job, max_tokens, _channel_budget)
+                _channel_budget = _private_stream_allowance(job, max_tokens, _channel_budget, _answer_tokens)
                 schema = job.get("schema")
 
                 # [v11.0 HARDENING] Structured Generation Overrides
@@ -6969,7 +7015,7 @@ def _mlx_worker_loop(
                                     deadline_passed_while_working = False
                                     thinking_overran = False
                                     thinking_allowance = _private_stream_allowance(
-                                        job, _safe_int(kwargs.get("max_tokens"), max_tokens), _channel_budget,
+                                        job, _safe_int(kwargs.get("max_tokens"), max_tokens), _channel_budget, _answer_tokens,
                                     )
                                     # A turn somebody is waiting for is allowed to
                                     # take the time it takes. Background work still
@@ -8348,6 +8394,16 @@ def _mlx_worker_loop(
                                         # formatting defect the runtime already
                                         # knows how to fix cost the person the
                                         # answer, repeatedly, on 2026-07-26.
+                                        attempt_stop_reason = _classify_generation_stop_reason(
+                                            soft_cancelled=soft_cancelled,
+                                            deadline_hit=deadline_hit,
+                                            sentinel_aborted=sentinel_aborted,
+                                            role_continuation_hit=role_continuation_hit,
+                                            configured_stop_hit=configured_stop_hit,
+                                            hard_token_limit_hit=hard_token_limit_hit,
+                                            generated_tokens=token_count,
+                                            max_tokens=_safe_int(kwargs.get("max_tokens"), max_tokens),
+                                        )
                                         formatted_surface = _normalize_surface_format(response_text)
                                         if formatted_surface and formatted_surface != response_text:
                                             append_text_mutation(
@@ -8364,6 +8420,7 @@ def _mlx_worker_loop(
                                         pre_shape_reasons = _surface_quality_failure_reasons(
                                             job,
                                             response_text,
+                                            generation_stop_reason=attempt_stop_reason,
                                         )
                                         shaped_surface = (
                                             _repair_live_user_surface_instruction_shape(
@@ -8389,6 +8446,7 @@ def _mlx_worker_loop(
                                         rejection_reasons = _surface_quality_failure_reasons(
                                             job,
                                             response_text,
+                                            generation_stop_reason=attempt_stop_reason,
                                         )
                                         if "escaped_control_artifact" in rejection_reasons:
                                             unescaped_surface = (
@@ -8401,6 +8459,7 @@ def _mlx_worker_loop(
                                                     _surface_quality_failure_reasons(
                                                         job,
                                                         unescaped_surface,
+                                                        generation_stop_reason=attempt_stop_reason,
                                                     )
                                                 )
                                                 rejection_reasons, response_text = _take_the_restored_newlines(
@@ -8410,6 +8469,11 @@ def _mlx_worker_loop(
                                                     unescaped_reasons=unescaped_reasons,
                                                     unescaped_surface=unescaped_surface,
                                                 )
+                                        if (set(rejection_reasons) == {"truncated_tail"}
+                                                and the_model_ended_its_turn(attempt_stop_reason)):
+                                            # She ended it there, so nothing was cut from it and nothing is taken off:
+                                            # a plan whose last step is "pick up a" ends on that step.
+                                            rejection_reasons = []
                                         if set(rejection_reasons) == {"truncated_tail"}:
                                             completed_surface = (
                                                 _repair_live_user_surface_truncated_tail(
@@ -8420,6 +8484,7 @@ def _mlx_worker_loop(
                                                 _surface_quality_failure_reasons(
                                                     job,
                                                     completed_surface,
+                                                    generation_stop_reason=attempt_stop_reason,
                                                 )
                                                 if completed_surface
                                                 else rejection_reasons
@@ -8442,6 +8507,7 @@ def _mlx_worker_loop(
                                             telemetry_reasons = _surface_quality_failure_reasons(
                                                 job,
                                                 telemetry_surface,
+                                                generation_stop_reason=attempt_stop_reason,
                                             )
                                             rejection_reasons, response_text = _take_the_repaired_status_draft(
                                                 rejection_reasons=rejection_reasons,
@@ -9051,12 +9117,14 @@ def _mlx_worker_loop(
                 top_p = _admit_sampling_control(job, "top_p")
                 max_tokens = _admit_max_tokens(job.get("max_tokens", 512), 512)
                 _channel_budget = 0
+                _window_left = _window_left_for(job, model_path, prompt, tokenizer)
                 if native_thinking is True:
-                    _channel_budget, max_tokens = _channel_and_room(job, max_tokens, model_path)
+                    _channel_budget, max_tokens = _channel_and_room(job, max_tokens, model_path, _window_left)
                 max_tokens = _serving_lane_output_cap(
                     model_path,
                     str(job.get("serving_lane") or "foreground_standard"),
                     max_tokens,
+                    _window_left,
                 )
                 kwargs, logits_processors = _mlx_worker_loop_min_p(job, logger, make_sampler, max_tokens, temp, tokenizer, top_p)
 

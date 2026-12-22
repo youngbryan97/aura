@@ -95,7 +95,7 @@ def test_the_gate_extends_for_any_user_facing_budget() -> None:
 def test_the_extension_is_bounded_by_what_was_measured() -> None:
     body = family_text_at(_GATE)
     assert "(_decode_s + _read_s) * _generations" in body
-    assert "timeout_val = min(_cap, _needed)" in body
+    assert "else min(_cap, _needed)" in body
     # Against the time the world gives the turn when it says, else the turn's own deadline
     # (core/brain/llm/an_answer_in_the_time_given.py).
     assert 'if _needed > float(context.get("answer_within_s") or timeout_val):' in body
@@ -211,7 +211,7 @@ def test_the_extension_reaches_the_clock_it_is_extending() -> None:
     """
 
     body = family_text_at(_GATE)
-    assert "timeout_val = min(_cap, _needed)" in body
+    assert "else min(_cap, _needed)" in body
     assert "request_deadline.with_timeout(" in body
     assert 'context["request_deadline_s"] = float(timeout_val)' in body
 

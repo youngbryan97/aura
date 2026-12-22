@@ -53,11 +53,13 @@ def test_nobody_waiting_keeps_the_proportional_bound() -> None:
     assert "float(budget_s) * 3.0" in source, "the probe's bound was removed"
 
 
-def test_the_tool_loop_says_so() -> None:
-    """It already puts the same fact on the context it hands the conscience."""
+def test_the_foreground_wait_says_so() -> None:
+    """The tool loop in the gate said it until native dispatch took the loop's place (73a3b1607). The wait a person's
+    turn goes through says it now, and the gate still puts the same fact on the context it hands the conscience."""
 
+    reply = Path("core/brain/cognitive_engine_quick_reply.py").read_text(encoding="utf-8")
+    assert "person_is_waiting=a_person_is_waiting(" in reply
     gate = family_text_at(Path('core/brain/inference_gate.py'))
-    assert "person_is_waiting=True," in gate
     assert '"a_person_is_waiting": True,' in gate
 
 

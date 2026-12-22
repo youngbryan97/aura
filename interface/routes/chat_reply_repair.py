@@ -495,8 +495,14 @@ async def _stabilize_user_facing_reply(
 def _what_she_finished(text: str) -> str:
     """A reply cut off mid-sentence (its token allowance ran out) up to its last finished sentence: her words, ending
     where she ended one. LIVE 2026-10-03 a 3,862-character answer that ran out mid-sentence was replaced whole by an
-    87-character repair (tests/test_a_cut_off_answer_keeps_what_she_finished.py)."""
-    if not _chat_desktop_repair._looks_truncated_tail(text):
+    87-character repair (tests/test_a_cut_off_answer_keeps_what_she_finished.py).
+
+    Whether it was cut off is on record: her worker says how each generation stopped. A reply her model ended itself is
+    left as it is. Read from its wording alone, "The answer is: (A)" and the last step of a plan were taken for sentences
+    cut short and removed (tests/test_an_answer_she_ended_keeps_its_ending.py)."""
+    from core.brain.her_turn_as_asked import she_ended_it_there
+
+    if she_ended_it_there(text) or not _chat_desktop_repair._looks_truncated_tail(text):
         return text
     return _chat_desktop_repair._up_to_its_last_finished_sentence(text) or text
 

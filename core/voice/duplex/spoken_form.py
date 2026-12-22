@@ -389,7 +389,9 @@ def add_breathing_room(text: str) -> str:
 
 def prepare_for_speech(text: str) -> str:
     """Everything this module does, in the order it must happen."""
-    return add_breathing_room(to_spoken_form(text))
+    from core.conversation.response_reliability import maths_for_a_surface_that_draws_none
+
+    return add_breathing_room(to_spoken_form(maths_for_a_surface_that_draws_none(text)))
 
 
 __all__ = [

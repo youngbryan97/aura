@@ -38,13 +38,13 @@ _A_TURNS_ANSWER_TOKENS = 2048
 def a_waiting_persons_ceiling() -> float:
     """How long a tool turn may take with a person waiting on it, at this machine's measured rates."""
     from core.brain.llm.mlx_client import longest_a_turn_may_take
-    from core.runtime.response_policy import USER_FACING_COMPLETION_DEADLINE_MAX_S
+    from core.runtime.response_policy import USER_FACING_COMPLETION_DEADLINE_MAX_S, most_a_turn_may_take
 
     return float(longest_a_turn_may_take(
         generations=_GENERATIONS_A_TOOL_TURN_MAY_TAKE,
         prompt_chars=_A_TURNS_PROMPT_CHARS,
         max_tokens=_A_TURNS_ANSWER_TOKENS,
-        floor_s=USER_FACING_COMPLETION_DEADLINE_MAX_S,
+        floor_s=most_a_turn_may_take(USER_FACING_COMPLETION_DEADLINE_MAX_S),
     ))
 
 
@@ -61,7 +61,7 @@ async def _await_while_it_is_working(
     drain that cancellation before returning, so a timed-out request cannot
     leave its generation holding the lane.
     """
-    from core.runtime.response_policy import USER_FACING_COMPLETION_DEADLINE_MAX_S
+    from core.runtime.response_policy import USER_FACING_COMPLETION_DEADLINE_MAX_S, most_a_turn_may_take
     from core.runtime.turn_outcome import current_turn
     from core.runtime.turn_progress import (
         capture_progress,
@@ -152,7 +152,7 @@ async def _await_while_it_is_working(
             quiet_for = normal_gap_between_tokens(float(seconds_to_decode(64)))
         except (ImportError, AttributeError, TypeError, ValueError):
             quiet_for = normal_gap_between_tokens()
-        limit = float(USER_FACING_COMPLETION_DEADLINE_MAX_S)
+        limit = most_a_turn_may_take(USER_FACING_COMPLETION_DEADLINE_MAX_S)
         if person_is_waiting:
             from core.brain.llm.mlx_client import longest_a_turn_may_take
 

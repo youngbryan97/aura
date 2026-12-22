@@ -369,6 +369,12 @@ class _SetsTheTurnUp:
         # to the brainstem at `resource_pressure=0.92` — which answered the
         # middle option every time. Load is a reason to wait or to refuse and
         # never a reason to substitute a different mind.
+        #
+        # The cost this saves is the cortex's load. With the cortex already in
+        # memory there is nothing to save, and the lighter model would be
+        # loaded beside it. LIVE 21 December 2026, her cortex resident and
+        # ready, a question by the plain chat route went to the small model at
+        # high memory pressure and was answered by it.
         own_lane_required = bool(
             (context or {}).get("own_lane_required", False)
             or (context or {}).get("proof_primary_lane_required", False)
@@ -378,6 +384,7 @@ class _SetsTheTurnUp:
             and not protected_foreground_lane
             and not own_lane_required
             and requested_tier != "tertiary"
+            and not (requested_tier != "secondary" and self._primary_lane_ready())
         ):
             try:
                 from core.morphogenesis.hooks import get_morphogenesis_routing_advice

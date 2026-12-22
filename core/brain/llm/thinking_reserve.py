@@ -85,7 +85,21 @@ _ANY_MODEL = ""
 
 
 def _model_key(model: str | None) -> str:
-    return str(model or _ANY_MODEL)
+    """The checkpoint a reading belongs to: its own name, whether the caller gave that or the path it was loaded from.
+
+    The worker files what thinking costs under the path of the model it loaded, and the answer clock asks for it by the
+    model's name. LIVE 21 December 2026 the 27B's 256 readings stood under the path, where they price its thinking at
+    7,626 tokens; asked by name they came back as none, 0. The clock gave a competition question 148 seconds, and the
+    decoder shut the thinking at 1,691 tokens to fit it. Alone, with room, the same model used a median of 13,963 on
+    the questions of that kind it finished.
+
+    A Hugging Face cache path ends in a revision, so there the repository names the checkpoint.
+    """
+    given = str(model or _ANY_MODEL).rstrip("/")
+    parts = given.split("/")
+    if len(parts) > 2 and parts[-2] == "snapshots" and parts[-3].startswith("models--"):
+        return parts[-3].rsplit("--", 1)[-1]
+    return parts[-1]
 
 
 def _reasoning_window_for(model: str | None) -> deque[int]:
@@ -112,7 +126,7 @@ def _cut_short_for(model: str | None) -> deque[tuple[int, float]]:
 
 def _window_for(model: str) -> deque[tuple[int, float]]:
     """This model's readings, made on first use."""
-    name = str(model or _ANY_MODEL)
+    name = _model_key(model)
     held = _rates.get(name)
     if held is None:
         held = deque(maxlen=_WINDOW)

@@ -767,6 +767,11 @@ class ChatRequest(BaseModel):
     #: None where the surface does not say, which is not the same (interface/static/pasted_text.js).
     pasted: list[tuple[int, int]] | None = None
     binding_reply_to: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._:-]{1,240}$")
+    #: How long the asker will wait, in seconds, where a hard question may take longer than a turn ordinarily does. It
+    #: is time she may use: a turn that finishes sooner answers sooner.
+    will_wait_s: float | None = Field(
+        default=None, ge=response_policy.USER_FACING_COMPLETION_DEADLINE_MAX_S, le=response_policy.LONGEST_DECLARED_WAIT_S,
+    )
 
 
 class CheatCodeRequest(BaseModel):
@@ -872,7 +877,9 @@ async def run_governed_surface_chat_turn(
                 await background()
             if response.status_code >= 500 or not isinstance(payload, dict):
                 return None
-            return str(payload.get("response") or "").strip() or None
+            from core.conversation.response_reliability import maths_for_a_surface_that_draws_none
+
+            return maths_for_a_surface_that_draws_none(payload.get("response")).strip() or None
     finally:
         _INTERNAL_SURFACE_HEARD_AT.reset(heard_token)
         _INTERNAL_SURFACE_CONTEXT.reset(context_token)
@@ -3893,7 +3900,7 @@ async def _run_cognitive_engine_chat_turn(
             max(
                 0.0,
                 turn_budget_started_at
-                + _DESKTOP_COGNITIVE_MAX_TURN_TIMEOUT_S
+                + max(_DESKTOP_COGNITIVE_MAX_TURN_TIMEOUT_S, response_policy.how_long_the_asker_waits() or 0.0)
                 - time.monotonic(),
             )
             if completion_only_retry or spent_by_this_turns_own_wait
@@ -8071,6 +8078,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         lane,
         _semantic_user_message,
     )
+    response_policy.the_asker_will_wait(body.will_wait_s)
+    if body.will_wait_s is not None:
+        foreground_timeout = max(foreground_timeout, response_policy.most_a_turn_may_take())
     # One clock for this turn, opened with what the route granted. Whatever
     # prices the turn again later asks this, and this wait reads what it said.
     try:

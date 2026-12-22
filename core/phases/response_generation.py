@@ -804,7 +804,7 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
         return max(
             request_timeout,
             min(
-                response_policy.USER_FACING_COMPLETION_DEADLINE_MAX_S,
+                response_policy.most_a_turn_may_take(),
                 45.0 + (0.34 * max(1, int(token_budget))),
             ),
         )

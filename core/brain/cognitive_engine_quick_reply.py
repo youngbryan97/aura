@@ -1028,7 +1028,7 @@ class _AnswersTheDesktopDirectly:
                     advisory_factors.append(factor_value)
         completion_floor, max_tokens = self._direct_desktop_quick_reply_part_2(advisory_factors, capability_inventory_contract, context, extended_full_mind_reply, max_tokens, memory_state_contract, shape_wants_room, structural_answer_floor)
         request_timeout_cap = (
-            response_policy.USER_FACING_COMPLETION_DEADLINE_MAX_S
+            response_policy.most_a_turn_may_take()
             if shape_wants_room
             else 180.0
         )

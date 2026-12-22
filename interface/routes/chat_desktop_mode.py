@@ -1298,7 +1298,7 @@ def _desktop_required_cognitive_budget(
     target = max(
         _DESKTOP_COGNITIVE_TURN_TIMEOUT_S,
         min(
-            _DESKTOP_COGNITIVE_MAX_TURN_TIMEOUT_S,
+            max(_DESKTOP_COGNITIVE_MAX_TURN_TIMEOUT_S, response_policy.how_long_the_asker_waits() or 0.0),
             float(foreground_timeout) - _DESKTOP_COGNITIVE_RESPONSE_RESERVE_S,
         ),
     )

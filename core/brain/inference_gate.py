@@ -4181,15 +4181,13 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         try:
             from core.brain.llm.thinking_reserve import seconds_to_decode
             from core.runtime.response_policy import (
-                USER_FACING_COMPLETION_DEADLINE_MAX_S,
+                most_a_turn_may_take,
             )
         except (ImportError, AttributeError) as exc:
             logger.debug("Decode timing unavailable, allowing no tokens for the turn: %s", exc)
             return 0
-        allowed = float(seconds) if float(seconds or 0.0) > 0.0 else float(
-            USER_FACING_COMPLETION_DEADLINE_MAX_S
-        )
-        allowed = min(allowed, float(USER_FACING_COMPLETION_DEADLINE_MAX_S))
+        ceiling = most_a_turn_may_take()
+        allowed = min(float(seconds), ceiling) if float(seconds or 0.0) > 0.0 else ceiling
         # Reading the prompt comes out of the same clock as writing the answer,
         # and only the writing was counted. A ten-thousand-character prompt
         # takes twenty-six seconds to read, and on a turn whose first-token
@@ -7781,6 +7779,11 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                 and not strict_output_contract
                 and not web_interlocutor_contract
             )
+
+            if is_user_visible:
+                from core.brain.her_turn_as_asked import her_draft_ended
+
+                her_draft_ended(self.get_last_surface_control_receipt().get("generation_stop_reason"), cleaned)
 
             if strict_output_contract:
                 # Strict answer/value contracts are validated by the exact

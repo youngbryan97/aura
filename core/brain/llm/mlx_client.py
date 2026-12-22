@@ -84,7 +84,11 @@ from core.runtime.errors import record_degradation
 from core.runtime.flags import FlagKind, declare
 from core.runtime.lockdep import instrument
 from core.runtime.resource_observation import get_resource_observer
-from core.runtime.response_policy import USER_FACING_COMPLETION_DEADLINE_MAX_S
+from core.runtime.response_policy import (
+    USER_FACING_COMPLETION_DEADLINE_MAX_S,
+    how_long_the_asker_waits,
+    most_a_turn_may_take,
+)
 from core.runtime.shutdown_coordinator import (
     is_shutdown_requested,
     record_shutdown_admission_event,
@@ -380,7 +384,7 @@ def _generation_wait_hard_cap_s(
     if remaining is None or not math.isfinite(remaining) or remaining <= 0.0:
         return configured_cap
     return min(
-        USER_FACING_COMPLETION_DEADLINE_MAX_S,
+        most_a_turn_may_take(USER_FACING_COMPLETION_DEADLINE_MAX_S),
         max(configured_cap, remaining),
     )
 
@@ -4838,6 +4842,7 @@ def _build_the_generation_request(
         "requested_output_contract": dict(requested_output_contract),
         "semantic_output_token_cap": kwargs.get("semantic_output_token_cap"),
         "hard_output_token_ceiling": hard_output_token_ceiling, "private_channel_budget": kwargs.get("private_channel_budget"),
+        "the_asker_waits": bool(kwargs.get("foreground_request")) and how_long_the_asker_waits() is not None,
         "schema": kwargs.get("schema"),
         "prompt_cache_scope": str(kwargs.get("prompt_cache_scope") or "")[:80],
         "speech_hold": str(kwargs.get("speech_hold") or "")[:64],  # her thought waits for her voice (speech_hold.py)

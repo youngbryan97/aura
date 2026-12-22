@@ -59,7 +59,35 @@ def as_asked() -> dict[str, Any] | None:
             if isinstance(message, dict) and str(message.get("role") or "").lower() == "user":
                 message["content"] = reading + str(message.get("content") or "")
                 break
-    return {key: value for key, value in holder.items() if key not in ("record", "conversation")} | {"messages": messages}
+    return {key: value for key, value in holder.items() if key not in ("record", "conversation", "ended")} | {"messages": messages}
+
+
+def _its_ending(text: Any) -> str:
+    """The letters and digits a text ends on, which survive a change of its spacing, marks or notation."""
+    return "".join(mark for mark in str(text or "") if mark.isalnum())[-12:].casefold()
+
+
+def her_draft_ended(stop_reason: Any, draft: Any) -> None:
+    """How the generation behind this draft stopped, as her worker recorded it."""
+    holder = _HOLDER.get()
+    if holder is not None:
+        holder["ended"] = (str(stop_reason or "").strip().lower(), _its_ending(draft))
+
+
+def she_ended_it_there(reply: Any) -> bool:
+    """Whether her model ended this turn itself and the reply still stops where it did.
+
+    A reply she ended is whole however it reads. "The answer is: (A)", "\\boxed{81}" and a plan's last step carry no
+    full stop, and taken for sentences cut short they lost exactly that. False where nothing was recorded, where the
+    runtime stopped her, and where something since has taken the ending off.
+    """
+    holder = _HOLDER.get()
+    stopped, ending = (holder or {}).get("ended") or ("", "")
+    if not ending or _its_ending(reply) != ending:
+        return False
+    from core.brain.cognitive_engine import _her_model_ended_it
+
+    return _her_model_ended_it(stopped)
 
 
 def the_record_says(fact: str) -> None:

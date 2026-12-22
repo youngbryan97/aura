@@ -33,9 +33,9 @@ from dataclasses import dataclass, field
 #: Imported lazily so this module stays free of the response policy's imports.
 def _the_hard_ceiling() -> float:
     try:
-        from core.runtime.response_policy import USER_FACING_COMPLETION_DEADLINE_MAX_S
+        from core.runtime.response_policy import most_a_turn_may_take
 
-        return float(USER_FACING_COMPLETION_DEADLINE_MAX_S)
+        return most_a_turn_may_take()
     except (ImportError, TypeError, ValueError):
         return 480.0
 

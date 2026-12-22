@@ -812,8 +812,14 @@ def _repeated_answer_belongs_to_same_request(job: dict[str, Any], candidate: str
 def _surface_quality_failure_reasons(
     job: dict[str, Any],
     response_text: Any,
+    *,
+    generation_stop_reason: str = "",
 ) -> list[str]:
-    """Validate user-visible drafts inside the worker before IPC success."""
+    """Validate user-visible drafts inside the worker before IPC success.
+
+    ``generation_stop_reason`` is how the decode that wrote this draft stopped, where the caller has it: whether a last
+    word was cut in two is settled by that before it is guessed at from the word.
+    """
     if not _surface_quality_gate_enabled(job):
         return []
     prompt_resolution = _surface_prompt_resolution(job)
@@ -851,6 +857,7 @@ def _surface_quality_failure_reasons(
         grounding=grounding,
         sensory_evidence=job.get("user_surface_sensory_evidence"),
         tool_receipts=job.get("user_surface_tool_receipts", ()),
+        generation_stop_reason=generation_stop_reason,
     )
     sanitizer_reasons = _telemetry_sanitization_failure_reasons(
         candidate,

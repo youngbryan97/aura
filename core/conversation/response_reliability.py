@@ -2199,6 +2199,11 @@ def _split_jammed_numbered_markers(text: str) -> str:
     def _replace(match: re.Match[str]) -> str:
         marker, close = match.group("marker"), match.group("close")
         preceding = text[: match.start()]
+        # The bracket that closes "(0, 8.21)" opened on the same line, and a marker's own never did. LIVE 21 December
+        # 2026, under twenty numbered lines, that point was sent as "(0, 8." and "21)" on the next line.
+        line = preceding.rsplit("\n", 1)[-1]
+        if close == ")" and line.count("(") > line.count(")"):
+            return match.group(0)
         # preceding[-1] is the terminator the lookbehind matched; the decimal
         # question is about the character before THAT.
         if preceding[-2:-1].isdigit():
@@ -2574,6 +2579,45 @@ def apply_outside_fenced_code(text: Any, repair: Callable[[str], str]) -> str:
     return repaired
 
 
+#: Mathematics as her window draws it, by the four forms interface/static/chat_reading.js sets with KaTeX.
+_DRAWN_MATHS_RE = re.compile(
+    r"\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$(?=\S)[^$\n]*?\S\$(?!\d)"
+)
+
+
+def drawn_maths_spans(text: str) -> tuple[tuple[int, int], ...]:
+    """Where a text holds mathematics marked as such."""
+    return tuple(match.span() for match in _DRAWN_MATHS_RE.finditer(text))
+
+
+def apply_to_prose(text: Any, repair: Callable[[str], str]) -> str:
+    """Run a prose repair over ``text``, leaving fenced code and mathematics as they were written.
+
+    A repair that is a claim about English is as false about an equation as about code. LIVE 21 December 2026 "77/7"
+    kept its marks and "4 \\times 11" beside it was sent as "4 x 11"; "x \\leq 3" was sent as "x <=q 3".
+    """
+
+    def _repaired(body: str) -> str:
+        drawn: list[str] = []
+
+        def _park(match: re.Match[str]) -> str:
+            drawn.append(match.group(0))
+            return f"\x00MATHS{len(drawn) - 1}\x00"
+
+        repaired = repair(_DRAWN_MATHS_RE.sub(_park, body))
+        for index, equation in enumerate(drawn):
+            repaired = repaired.replace(f"\x00MATHS{index}\x00", equation)
+        return repaired
+
+    return apply_outside_fenced_code(text, _repaired)
+
+
+def maths_for_a_surface_that_draws_none(text: Any) -> str:
+    """The same text with its equations in plain characters, for speech and for a message."""
+
+    return apply_outside_fenced_code(text, _plain_text_maths)
+
+
 def normalize_user_facing_format(reply_text: Any) -> str:
     """Apply safe whitespace-only repairs to user-facing PROSE.
 
@@ -2593,7 +2637,7 @@ def normalize_user_facing_format(reply_text: Any) -> str:
     text = strip_internal_scaffold(reply_text).strip()
     if not text:
         return text
-    return apply_outside_fenced_code(text, _normalize_prose_format)
+    return apply_to_prose(text, _normalize_prose_format)
 
 
 def _normalize_prose_format(text: str) -> str:
@@ -2651,10 +2695,13 @@ def _normalize_prose_format(text: str) -> str:
     return text.strip()
 
 
-# The desktop chat window renders plain text, not TeX. A correct answer that
-# arrives as "\[P(\text{same color}) = \frac{19}{66}\]" is still a wall of
-# backslashes to the person reading it — measured live 2026-07-26, when the
-# marble derivation finally landed correct and unreadable.
+# A surface that draws no mathematics shows TeX as it is spelled. A correct
+# answer that arrives as "\[P(\text{same color}) = \frac{19}{66}\]" is a wall of
+# backslashes there — measured live 2026-07-26, when her window was one and the
+# marble derivation finally landed correct and unreadable. Her window sets it
+# with KaTeX now, so an equation marked as one reaches it as written; what is
+# rewritten here is TeX nobody marked, and every equation on its way to speech
+# or to a message.
 #
 # This is deliberately a small, total rewriter for the constructs a local model
 # actually reaches for in conversational maths. Anything it does not recognise
@@ -2671,6 +2718,8 @@ _TEX_SYMBOL_MAP = {
     r"\le": "<=",
     r"\ge": ">=",
     r"\neq": "!=",
+    r"\leq": "<=",
+    r"\geq": ">=",
     r"\approx": "~",
     r"\pm": "+/-",
 }
@@ -2695,7 +2744,8 @@ def _plain_text_maths(text: str) -> str:
     )
     rendered = _TEX_WRAPPER_RE.sub(lambda m: (m.group(1) or ""), rendered)
     for symbol, plain in _TEX_SYMBOL_MAP.items():
-        rendered = rendered.replace(symbol, plain)
+        # A command ends where its letters do: "\le" is not the start of "\leq" or "\leftarrow".
+        rendered = re.sub(re.escape(symbol) + r"(?![A-Za-z])", plain, rendered)
     # Display maths gets its own line; inline maths just loses its delimiters.
     # Without this the equation welds to the prose either side of it:
     # "…two marbles from 12:C(12,2) = … = 66Next, calculate…".
@@ -6881,6 +6931,15 @@ def assess_user_facing_reply(
                 action="continued without unavailable typed turn sensory evidence",
                 enforce_failure_policy=False,
             )
+
+    if not str(generation_stop_reason or "").strip():
+        # How this turn's draft ended is on the turn's own record, so a caller that was not told still judges by it.
+        # LIVE 21 December 2026 a reply her model ended on "The answer is: (B)" was failed as cut short by a caller
+        # that did not say, sent to repair, and delivered as "(B) None of the above."
+        from core.brain.her_turn_as_asked import she_ended_it_there
+
+        if she_ended_it_there(reply_text):
+            generation_stop_reason = "eos"
 
     assessment = _assess_user_facing_reply(
         user_message,

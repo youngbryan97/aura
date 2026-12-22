@@ -954,7 +954,7 @@ def _seconds_this_answer_needs(question: Any) -> float:
 
     try:
         from core.brain.cognitive_engine import _time_the_answer_needs
-        from core.runtime.response_policy import USER_FACING_COMPLETION_DEADLINE_MAX_S
+        from core.runtime.response_policy import most_a_turn_may_take
 
         needed = float(_time_the_answer_needs(question))
     except (ImportError, AttributeError, TypeError, ValueError) as exc:
@@ -966,7 +966,7 @@ def _seconds_this_answer_needs(question: Any) -> float:
         return 0.0
     if needed <= 0.0:
         return 0.0
-    return min(float(USER_FACING_COMPLETION_DEADLINE_MAX_S), needed)
+    return min(most_a_turn_may_take(), needed)
 
 
 def _audit_recent_response_reasoning_sync(text: str) -> None:

@@ -61,7 +61,7 @@ def _latent_episode_seconds(
     returns less than the caller's existing allowance, so this can only give a
     hard question more room, never take room from an easy one.
     """
-    from core.runtime.response_policy import USER_FACING_COMPLETION_DEADLINE_MAX_S
+    from core.runtime.response_policy import most_a_turn_may_take
 
     try:
         from core.brain.llm.measured_admission import recommended_foreground_deadline
@@ -77,7 +77,7 @@ def _latent_episode_seconds(
             ),
             decode_tokens=max(1, answer_surface_planning_tokens(str(objective or ""))),
             minimum_seconds=float(floor_s),
-            maximum_seconds=float(USER_FACING_COMPLETION_DEADLINE_MAX_S),
+            maximum_seconds=most_a_turn_may_take(),
         )
         return float(needed)
     except (ArithmeticError, ImportError, TypeError, ValueError) as exc:
