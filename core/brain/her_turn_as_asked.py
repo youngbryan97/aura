@@ -68,10 +68,16 @@ def _its_ending(text: Any) -> str:
 
 
 def her_draft_ended(stop_reason: Any, draft: Any) -> None:
-    """How the generation behind this draft stopped, as her worker recorded it."""
+    """How a generation of this turn stopped, as her worker recorded it, kept by the text it ended on.
+
+    Every generation of the turn is kept, and none is asked whether it was the reply. LIVE 21 December 2026 the gate
+    kept only those it took for a reply, and desktop chat reaches it marked as her own reasoning, so nothing was kept on
+    any typed turn: "\\boxed{2500}" and a letter's closing "Regards" were cut from replies she had finished. Which
+    generation the reply came from is settled by where the reply ends."""
     holder = _HOLDER.get()
-    if holder is not None:
-        holder["ended"] = (str(stop_reason or "").strip().lower(), _its_ending(draft))
+    ending = _its_ending(draft)
+    if holder is not None and ending:
+        holder.setdefault("ended", {})[ending] = str(stop_reason or "").strip().lower()
 
 
 def she_ended_it_there(reply: Any) -> bool:
@@ -82,12 +88,9 @@ def she_ended_it_there(reply: Any) -> bool:
     runtime stopped her, and where something since has taken the ending off.
     """
     holder = _HOLDER.get()
-    stopped, ending = (holder or {}).get("ended") or ("", "")
-    if not ending or _its_ending(reply) != ending:
-        return False
-    from core.brain.cognitive_engine import _her_model_ended_it
+    from core.conversation.how_a_reply_ended import her_model_ended_it
 
-    return _her_model_ended_it(stopped)
+    return her_model_ended_it(((holder or {}).get("ended") or {}).get(_its_ending(reply)))
 
 
 def the_record_says(fact: str) -> None:

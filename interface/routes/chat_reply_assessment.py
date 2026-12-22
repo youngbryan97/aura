@@ -18,6 +18,7 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
+from core.conversation.how_a_reply_ended import it_was_finished
 from core.runtime.errors import record_degradation
 from interface.routes import chat_conversation_repair as _chat_conversation_repair  # noqa: E402
 from interface.routes import chat_desktop_repair as _chat_desktop_repair  # noqa: E402
@@ -313,14 +314,13 @@ def _ends_where_it_meant_to(said: str, stop_reason: str = "") -> tuple[str, bool
     from .chat import (
         _A_DANGLING_MARKER,
         _A_SENTENCE_ENDS,
-        _FINISHED,
     )
 
     text = str(said or "").rstrip()
     if not text:
         return text, False
     said_why = str(stop_reason or "").strip().lower()
-    if said_why in _FINISHED:
+    if it_was_finished(said_why):
         return text, False
     if _A_DANGLING_MARKER.search(text):
         # A reply ending on a bare "1." ends in a full stop and is not

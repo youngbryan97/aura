@@ -5417,10 +5417,6 @@ _A_SENTENCE_ENDS = tuple(".!?:\u2026") + (
 )
 
 
-#: Reasons a generator gives for stopping that mean it had finished.
-_FINISHED = frozenset({"configured_stop", "eos", "semantic_contract_satisfied"})
-
-
 #: A list marker left at the end with nothing after it.
 _A_DANGLING_MARKER = re.compile(r"(?:\n|^)\s*(?:\d+[.)]|[-*\u2022]|#{1,6})\s*$")
 

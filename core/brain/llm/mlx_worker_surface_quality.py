@@ -22,6 +22,7 @@ from core.brain.live_mind_contract import (
 from core.brain.llm.user_surface_recurrence import (
     admit_user_surface_recurrent_loops,
 )
+from core.conversation.how_a_reply_ended import her_model_ended_it
 from core.conversation.user_surface_contract import (
     UserSurfacePromptResolution,
     resolve_user_surface_prompt,
@@ -1258,17 +1259,11 @@ def _classify_generation_stop_reason(
     return "eos"
 
 
-#: The terminal events in which her model itself ended its turn: its end-of-turn token, a stop sequence it wrote, or
-#: the start of another role's turn. Every other event is the runtime ending it: a deadline, a cancel, a sentinel, a
-#: token limit.
-_THE_MODEL_ENDED_IT = frozenset({"eos", "configured_stop", "role_continuation"})
-
-
 def the_model_ended_its_turn(generation_stop_reason: str) -> bool:
     """Whether the model ended this generation itself, read off the terminal event ``_classify_generation_stop_reason``
     named. A text the runtime stopped is what there was of a turn when it was stopped, and a caller that serves it
     should know that."""
-    return str(generation_stop_reason or "").strip().lower() in _THE_MODEL_ENDED_IT
+    return her_model_ended_it(generation_stop_reason)
 
 
 def _continuation_resume_unavailable_reason(

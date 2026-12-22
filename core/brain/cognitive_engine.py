@@ -651,10 +651,6 @@ def _trim_midsentence_cutoff(text: str) -> tuple[str, bool]:
     return stripped, False
 
 
-#: The stop reasons by which her model ended a reply itself.
-_HER_MODEL_ENDED_IT = frozenset({"eos", "stop", "end_of_sequence"})
-
-
 def _her_model_ended_it(generation_stop_reason: str) -> bool:
     """Whether her model ended the reply itself. Such a reply is finished, whatever a reading of its wording says.
 
@@ -663,7 +659,9 @@ def _her_model_ended_it(generation_stop_reason: str) -> bool:
     built fresh (1,013 and 1,114 tokens), in an 81 s turn. Bryan: checks should not throw away fine drafts or slow the
     process. A reply cut off by its allowance, its deadline or a cancel is unfinished, and continues on its own branch.
     """
-    return str(generation_stop_reason or "").strip().lower() in _HER_MODEL_ENDED_IT
+    from core.conversation.how_a_reply_ended import her_model_ended_it
+
+    return her_model_ended_it(generation_stop_reason)
 
 
 def _truncation_verdict(text: str, *, generation_stop_reason: str = "") -> bool:

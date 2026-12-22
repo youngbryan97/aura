@@ -504,7 +504,11 @@ def _what_she_finished(text: str) -> str:
 
     if she_ended_it_there(text) or not _chat_desktop_repair._looks_truncated_tail(text):
         return text
-    return _chat_desktop_repair._up_to_its_last_finished_sentence(text) or text
+    finished = _chat_desktop_repair._up_to_its_last_finished_sentence(text) or text
+    if finished != text:
+        logger.info("Nothing on this turn's record says she ended this reply there; served up to its last finished "
+                    "sentence (%d of %d characters).", len(finished), len(text))
+    return finished
 
 
 def _what_is_not_speech(user_message: str, text: str) -> tuple[str, ...]:

@@ -7780,10 +7780,9 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                 and not web_interlocutor_contract
             )
 
-            if is_user_visible:
-                from core.brain.her_turn_as_asked import her_draft_ended
+            from core.brain.her_turn_as_asked import her_draft_ended
 
-                her_draft_ended(self.get_last_surface_control_receipt().get("generation_stop_reason"), cleaned)
+            her_draft_ended(self.get_last_surface_control_receipt().get("generation_stop_reason"), cleaned)
 
             if strict_output_contract:
                 # Strict answer/value contracts are validated by the exact

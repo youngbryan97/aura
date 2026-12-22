@@ -58,6 +58,7 @@ class _RecordsWhatTheWorkerDid:
             logger,
             record_generation,
         )
+        from core.conversation.how_a_reply_ended import it_was_finished
 
         budget = response.get("context_budget_usage")
         request_id = getattr(self, "_current_request_id", None)
@@ -201,11 +202,7 @@ class _RecordsWhatTheWorkerDid:
                 isinstance(surface_receipt, dict)
                 and surface_receipt.get("semantic_completion_satisfied") is True
             )
-            completion_observed = semantic_complete or stop_reason in {
-                "configured_stop",
-                "eos",
-                "semantic_contract_satisfied",
-            }
+            completion_observed = semantic_complete or it_was_finished(stop_reason)
             from .model_registry import runtime_model_measurement_key
 
             model = runtime_model_measurement_key(self.model_path)

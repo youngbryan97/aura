@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from core.conversation.how_a_reply_ended import her_model_ended_it
+
 # What only the checks below read is defined here, beside them.
 
 #: A reply that stops on a function word stopped mid-sentence, and it does so
@@ -31,12 +33,6 @@ _DANGLING_FUNCTION_WORD_TAIL_RE = re.compile(
     r"shall|should|may|might|must|does|did)\s*$",
     re.IGNORECASE,
 )
-
-
-#: The ways a decode stops that are the model's own: its end of turn, a stop sequence it wrote, and the start of
-#: another role's turn. The names are the worker's (mlx_worker_surface_quality._classify_generation_stop_reason) and
-#: the two an OpenAI-style server uses for the same event.
-_STOPS_OF_THE_MODELS_OWN = frozenset({"eos", "stop", "end_of_sequence", "configured_stop", "role_continuation"})
 
 
 _ALLOWED_SHORT_TAIL_WORDS = {
@@ -608,7 +604,7 @@ def _has_truncated_tail(
         return True
     # A last word of one or two letters is read as a word cut in two. Only a stop from outside cuts a word: a reply her
     # model ended itself closes on "(A)", "B" or "m/s" because that is what it says.
-    ended_by_the_model = str(generation_stop_reason or "").strip().lower() in _STOPS_OF_THE_MODELS_OWN
+    ended_by_the_model = her_model_ended_it(generation_stop_reason)
     terminal_word_match = re.search(r"([A-Za-z]+)[.!?\"'”’)\]]*$", body)
     if terminal_word_match and len(body) >= 40 and not ended_by_the_model:
         terminal_word = terminal_word_match.group(1).lower()
@@ -638,12 +634,7 @@ def _has_truncated_tail(
     # Only where something says it ran out. Ending by asking the person
     # something is an ordinary way to finish a turn, and refusing those would
     # cost far more than this saves.
-    if str(generation_stop_reason or "").strip().lower() not in {
-        "",
-        "eos",
-        "configured_stop",
-        "role_continuation",
-    } and body.endswith(("?", '?"', "?'", "?)")):
+    if str(generation_stop_reason or "").strip() and not ended_by_the_model and body.endswith(("?", '?"', "?'", "?)")):
         return True
     if has_terminal_sentence_boundary(body):
         return False
