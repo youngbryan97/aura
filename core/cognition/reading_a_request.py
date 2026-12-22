@@ -22,18 +22,14 @@ to be checked against the tool's own form and her authority before anything is d
 """
 from __future__ import annotations
 
-import json
 import logging
-import re
-import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from email.parser import HeaderParser
-from fractions import Fraction
 from typing import Any, get_args, get_origin
 
 import numpy as np
 
+from core.cognition.values_in_words import an_amount, apart, exact_in, named_values, of_the_options
 from core.cognition.what_each_input_is import (
     _COMPONENT_LITERAL,
     _COMPONENT_PRODUCT,
@@ -42,10 +38,9 @@ from core.cognition.what_each_input_is import (
     _could_be,
     _role_label,
     _semantic_type,
-    _written_in,
     held_in,
 )
-from core.engineering.units import QuantityInput, UnitMagnitude
+from core.engineering.units import QuantityInput
 from core.language.english_grammar import parse
 from core.language.pointing_at_words import Pointed, point
 from core.language.what_she_is_asked_to_do import (
@@ -57,7 +52,6 @@ from core.language.what_she_is_asked_to_do import (
 from core.runtime.app_target_resolution import is_an_app_bundle
 from core.runtime.argument_types import ArgumentType, SequenceComponent
 from core.runtime.what_is_wanted import Wanted, one_of_few, wants_of
-from core.voice.duplex.spoken_form import two_digit_cardinal
 
 logger = logging.getLogger("Aura.Cognition.ReadingARequest")
 
@@ -174,83 +168,6 @@ _BARS = Bars()
 _SURE_OF_NO_WAIT = 20.0
 
 
-def _apart(first: tuple[int, int], second: tuple[int, int]) -> bool:
-    return first[1] <= second[0] or second[1] <= first[0]
-
-
-def _exact(said: str, held: Sequence[Held]) -> tuple[Held, ...]:
-    """What is exact in the request, each once and in the order written, a number with its unit where it has one."""
-    measured = [one for one in held if one.at is not None and (one.measure is not None or one.role_label)]
-    exact = list(_data_in(said))
-    data = [one.at for one in exact]
-    for sort, value, start, end in _written_in(said):
-        if not all(_apart((start, end), at) for at in data):
-            continue
-        one = next((many for many in measured if many.sort == sort and many.at[0] == start
-                    and (many.measure is not None or many.at[1] == end)), None) if sort == "number" else None
-        exact.append(one or Held(value, sort, sort, "what was said", (start, end)))
-    for run in _WITH_ITS_UNIT.finditer(said):
-        if all(_apart(run.span(), one.at) for one in exact) and (measure := _in_its_unit(run[1], run[2])) is not None:
-            exact.append(Held(run[1], "number", "number", "what was said", run.span(), measure=measure))
-    return tuple(sorted(exact, key=lambda one: one.at))
-
-
-def _data_in(said: str) -> Iterable[Held]:
-    """Each run of JSON that is an object or a list."""
-    at, decoder = 0, json.JSONDecoder()
-    while (opens := re.compile(r"[\[{]").search(said, at)) is not None:
-        try:
-            value, at = decoder.raw_decode(said, opens.start())
-        # not a failure: a bracket that opens no JSON is punctuation.
-        except ValueError:
-            at = opens.end()
-            continue
-        yield Held(value, "data", "data", "what was said", (opens.start(), at))
-
-
-#: A number written against its unit: "30s".
-_WITH_ITS_UNIT = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)([^\W\d_]+)(?!\w)")
-
-
-def _in_its_unit(number: str, unit: str) -> UnitMagnitude | None:
-    try:
-        return UnitMagnitude(Fraction(number), unit)
-    # not a failure: letters that are no unit make no quantity.
-    except (KeyError, ValueError, OverflowError):
-        return None
-
-
-def _an_amount(words: str, at: tuple[int, int], held: Sequence[Held]) -> Held | None:
-    """The amount in words that were pointed at; None where nobody can count it."""
-    inside = [one for one in held if one.sort == "number" and one.at is not None and not _apart(one.at, at)]
-    if len(inside) == 1:
-        return inside[0]
-    number = None if inside else two_digit_cardinal(words) or _the_month(words)
-    return None if number is None else Held(str(number), "number", "number", "what was said", at)
-
-
-def _the_month(words: str) -> int | None:
-    """Which month of the year ``words`` names."""
-    for written in ("%B", "%b"):
-        try:
-            return time.strptime(words.strip(" .,;:!?"), written).tm_mon
-        # not a failure: words that name no month are no number of one.
-        except ValueError:
-            continue
-    return None
-
-
-def _named_values(words: str) -> dict[str, str] | None:
-    """Names with a value each, as a header is written: "Accept: text/plain"."""
-    return dict(HeaderParser().parsestr(words).items()) or None
-
-
-def _of_the_options(words: str, options: Iterable[str]) -> str:
-    """The longest option that is in ``words``, as the tool spells it; the words themselves where none is."""
-    spoken = words.casefold().replace("-", " ")
-    return max((one for one in options if one.casefold().replace("_", " ") in spoken), key=len, default=words)
-
-
 def _ways(tools: Mapping[str, type]) -> list[_Way]:
     return [_Way(tool, form, selector, action, wanted, asked) for tool, form in tools.items()
             for selector, wants, asked in [wants_of(form)] for action, wanted in wants.items()]
@@ -363,8 +280,8 @@ def _parts(said: str, ways: Sequence[_Way], points: Points, bars: Bars) -> list[
         if sure <= bars.asks:
             break
         start, end = _without_space(said, *at)
-        rivals = [index for index, (_, other, _) in enumerate(found) if not _apart((start, end), other)]
-        has_places = _placed(way, _exact(said[start:end], held_in(said[start:end])), {}) is not None
+        rivals = [index for index, (_, other, _) in enumerate(found) if not apart((start, end), other)]
+        has_places = _placed(way, exact_in(said[start:end], held_in(said[start:end])), {}) is not None
         if not has_places and (rivals or not any(way.takes_words(name) for name in way.wanted.takes if name in way.asked_for)):
             # What is exact in it can at best be a part of other words, and that is seen only once they are read.
             continue
@@ -378,7 +295,7 @@ def _parts(said: str, ways: Sequence[_Way], points: Points, bars: Bars) -> list[
         if not rivals:
             words = said[start:end]
             held = held_in(words)
-            read = _given_to(way, words, held, _exact(words, held), sure, points)
+            read = _given_to(way, words, held, exact_in(words, held), sure, points)
             if read is None and not has_places:
                 continue
             if read is not None:
@@ -427,7 +344,7 @@ def _as_far_as_it_goes(way: _Way, words: str, start: int, read: Read, ways: Sequ
         return start + len(words), read
     asks = requested_predicates(document)
     acts = {min(word.i for word in asked_clause(document[act])) for act in sorted(directed_predicates(document))[1:]}
-    whole = [one.at for one in _exact(words, held_in(words))]
+    whole = [one.at for one in exact_in(words, held_in(words))]
     for first in sorted({*acts, *(sentence.start for sentence in document.sents)} - {0}, reverse=True):
         if any(start < document[first].idx < end for start, end in whole):
             continue  # Nothing ends in the middle of a path, whatever verb her grammar sees in it.
@@ -441,7 +358,7 @@ def _as_far_as_it_goes(way: _Way, words: str, start: int, read: Read, ways: Sequ
             continue  # Why it is asked, or how things are.
         without = words[:document[first].idx].rstrip()
         held = held_in(without)
-        shorter = _given_to(way, without, held, _exact(without, held), read.sure, points) if without else None
+        shorter = _given_to(way, without, held, exact_in(without, held), read.sure, points) if without else None
         another = shorter is not None and any(
             one is not None and _asks_for_another(way, words, shorter, one, words[document[first].idx:], points) for one in rest)
         if shorter is None or (not another and (shorter.given, shorter.open) != (read.given, read.open)):
@@ -492,7 +409,7 @@ def _one_told_in_two(said: str, parts: list[Part], ways: Sequence[_Way], points:
     if _asks_for_another(way, words, first, later, said[begins:end], points):
         return parts
     held = held_in(words)
-    whole = _given_to(way, words, held, _exact(words, held), min(first.sure, later.sure), points)
+    whole = _given_to(way, words, held, exact_in(words, held), min(first.sure, later.sure), points)
     kept = whole is not None and not whole.open and later.given.items() <= whole.given.items() and all(
         whole.given.get(name) == one for name, one in first.given.items() if name not in later.given)
     return [Part((start, end), whole)] if kept else parts
@@ -509,7 +426,7 @@ def _without_what_waits(found: list[tuple[float, tuple[int, int], Read | None]],
     for sure, (start, end), read in found:
         reach = (max((other[1] for _, other, _ in found if other[1] <= start), default=0),
                  min((other[0] for _, other, _ in found if other[0] >= end), default=at[1]))
-        kept.append((sure, (start, end), read if _apart(reach, (at[0], at[1])) else None))
+        kept.append((sure, (start, end), read if apart(reach, (at[0], at[1])) else None))
     return kept
 
 
@@ -528,7 +445,7 @@ def _without_what_is_denied(said: str, found: list[tuple[float, tuple[int, int],
     asked = directed_predicates(document)
 
     def holds(acts: Iterable[int], at: tuple[int, int]) -> bool:
-        return any(not _apart((document[index].idx, document[index].idx + len(document[index])), at) for index in acts)
+        return any(not apart((document[index].idx, document[index].idx + len(document[index])), at) for index in acts)
 
     return [(sure, at, None if holds(denied, at) and not holds(asked, at) else read) for sure, at, read in found]
 
@@ -542,7 +459,7 @@ def _with_its_details(said: str, found: tuple[float, tuple[int, int], Read | Non
         return read
     way = next(way for way in ways if (way.tool, way.selector, way.action) == (read.tool, read.selector, read.action))
     held = held_in(said)
-    whole = _given_to(way, said, held, _exact(said, held), sure, points)
+    whole = _given_to(way, said, held, exact_in(said, held), sure, points)
     more = whole is not None and len(whole.given) > len(read.given) and all(whole.given.get(name) == one for name, one in read.given.items())
     if not more or any(part.read is not None and _asks_for_another(way, said, read, part.read, said[start:end], points)
                        for start, end, _ in _said_besides(said, [at]) for part in _parts(said[start:end], heard, points, bars)):
@@ -573,9 +490,9 @@ def waits_for_nothing(said: str, *, points: Points = point) -> bool:
 
 def says_more_than_one_thing(said: str) -> bool:
     """Whether it has more than one clause that stands by itself, whatever it quotes. Not on the event loop."""
-    quoted = [one.at for one in _exact(said, held_in(said)) if one.sort in _NEEDS_A_PLACE]
+    quoted = [one.at for one in exact_in(said, held_in(said)) if one.sort in _NEEDS_A_PLACE]
     verbs = [word for word in parse(said) or () if word.pos_ in ("VERB", "AUX") and all(
-        _apart((word.idx, word.idx + len(word)), at) for at in quoted)]
+        apart((word.idx, word.idx + len(word)), at) for at in quoted)]
     return sum(word.dep_ == "ROOT" or (word.dep_ == "conj" and word.head.dep_ in ("ROOT", "conj")) for word in verbs) > 1
 
 
@@ -594,7 +511,7 @@ def _given_to(way: _Way, said: str, held: Sequence[Held], exact: Sequence[Held],
     answers = dict(zip(names, pointed, strict=False))
     given, sized = way.sizes(said)
     if sized is not None:
-        exact = [one for one in exact if _apart(one.at, sized)]
+        exact = [one for one in exact if apart(one.at, sized)]
     placed = _placed(way, exact, answers)
     if placed is None or placed.keys() & given.keys():
         return None
@@ -605,7 +522,7 @@ def _given_to(way: _Way, said: str, held: Sequence[Held], exact: Sequence[Held],
             given[name], chosen[name] = value, worth
     taken = [one.at for one in placed.values()] + ([sized] if sized else [])
     unclear = _pointed_at(way, said, held, answers, given, taken)
-    if any(all(_apart(one.at, at) for at in taken) for one in exact):
+    if any(all(apart(one.at, at) for at in taken) for one in exact):
         # Something exact was said that is no input and no part of one, so something that was said has not been read.
         return None
     lacks = [name for name in way.wanted.needs if name not in given and name not in unclear]
@@ -630,8 +547,8 @@ def _pointed_at(way: _Way, said: str, held: Sequence[Held], answers: Mapping[str
         start = said.index(words, start)
         at = (start, start + len(words))
         kinds = _kinds(way.form.model_fields[name])
-        amount = _an_amount(words, at, held) if {int, float} & kinds else None
-        meant = _named_values(words) if dict in kinds else _of_the_options(words, options.get(name, ()))
+        amount = an_amount(words, at, held) if {int, float} & kinds else None
+        meant = named_values(words) if dict in kinds else of_the_options(words, options.get(name, ()))
         value = way.as_the_input(name, amount or Held(meant, "words", "words", "what was said", at))
         if value is None or (way.names_a_thing(name) and _only_described(said, at)):
             unclear.append(name)
