@@ -392,13 +392,17 @@ async def test_renewed_owner_search_delivers_only_the_current_read_without_gener
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("kind", "linked", "expected_retry"), [
-    ("search_snippet", True, True),
-    ("publication_collection", True, True),
-    ("article_body", False, True),
-    ("article_body", True, False),
+@pytest.mark.parametrize(("kind", "linked", "age_days", "expected_retry"), [
+    ("search_snippet", True, 0, True),
+    ("publication_collection", True, 0, True),
+    ("article_body", False, 0, True),
+    ("article_body", True, None, True),
+    ("article_body", True, 30, True),
+    ("article_body", True, -2, True),
+    ("article_body", True, 0, False),
 ])
-async def test_followup_needs_a_delivered_link_to_an_observed_article(monkeypatch, kind, linked, expected_retry):
+async def test_followup_needs_a_delivered_link_to_a_recent_observed_article(monkeypatch, kind, linked, age_days, expected_retry):
+    from datetime import UTC, datetime, timedelta
     from types import SimpleNamespace
 
     from core.conversation import what_the_world_says as world
@@ -413,6 +417,8 @@ async def test_followup_needs_a_delivered_link_to_an_observed_article(monkeypatc
     reading = {"evidence_kind": kind, "material_digest": "a" * 64 if kind != "search_snippet" else "",
                "origin": "web", "title": "Today's bulletin", "location": "https://example.org/",
                "passage": "First bulletin of the day."}
+    if age_days is not None:
+        reading["publisher_date"] = (datetime.now(UTC) - timedelta(days=age_days)).isoformat()
     unrelated = "https://example.net/other"
 
     async def recent(**_):

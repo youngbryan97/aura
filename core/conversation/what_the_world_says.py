@@ -205,7 +205,8 @@ def answer_from_earlier_reading(
     evidence.sources = within_the_evidence_budget([
         WorldSource(f"{label} ({source['origin']})", source["title"], source["location"], source["passage"],
                     evidence_kind=source.get("evidence_kind", ""), material_digest=source.get("material_digest", ""),
-                    canonical_url=source.get("canonical_url", ""), requested_url=source.get("requested_url", ""))
+                    canonical_url=source.get("canonical_url", ""), requested_url=source.get("requested_url", ""),
+                    publisher_date=source.get("publisher_date", ""))
         for source in prior_answer.world_readings
     ] + evidence.sources)
     if evidence.sources:

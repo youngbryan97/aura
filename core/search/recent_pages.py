@@ -8,7 +8,18 @@ one that is not.
 """
 from __future__ import annotations
 
-__all__ = ["ddg_within", "ddgs_timelimit", "recency_key", "startpage_within"]
+from datetime import datetime, timedelta
+
+__all__ = ["ddg_within", "ddgs_timelimit", "publication_is_recent", "recency_key", "startpage_within"]
+
+
+def publication_is_recent(published_at: str, *, days: int, now: datetime) -> bool:
+    """Require a dated publication within the lookup window."""
+    try:
+        when = datetime.fromisoformat(published_at)
+    except (TypeError, ValueError):
+        return False
+    return when.tzinfo is not None and timedelta(0) <= now - when <= timedelta(days=days)
 
 
 def ddg_within(days: int) -> str:

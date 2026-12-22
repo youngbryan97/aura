@@ -795,6 +795,7 @@ def test_search_keeps_observed_revisions_and_does_not_promote_snippets(judge):
             "url": requested_url, "title": "Bam's season", "resolved_url": url, "text": passage,
             "evidence_kind": "article_body", "fetched": True, "fetched_at": 123.0,
             "document_sha256": digest, "material_digest": digest, "canonical_url": canonical,
+            "publisher_date": "2026-03-11T14:00:00+00:00",
         }
 
     newer = "Bam Adebayo's record was verified on 11 March 2026."
@@ -837,6 +838,7 @@ def test_search_keeps_observed_revisions_and_does_not_promote_snippets(judge):
     assert [source.evidence_kind for source in recovered.sources] == ["article_body", "search_snippet"]
     assert recovered.sources[0].canonical_url == canonical
     assert recovered.sources[0].material_digest == archived.material_digest
+    assert recovered.sources[0].publisher_date == "2026-03-11T14:00:00+00:00"
 
 
 def test_offline_search_fallback_keeps_the_library_witness(judge):

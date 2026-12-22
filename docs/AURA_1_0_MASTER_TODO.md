@@ -62,6 +62,12 @@ providers and the collector binds a directly stated publication date
 to the identified article. The date and fallback controls passed
 offline. Live broad-news completion is open.
 
+The current search follow-up preserves the observed publisher date
+through durable answer provenance. A cited page without a publication
+date in the lookup window leaves the original search open. A scoped
+follow-up retries that search instead of reusing the earlier page as a
+current finding.
+
 The published v15 suite replayed through isolated owner HTTP ingress
 with 32 exact stages and 10 typed open stages. Each external effect
 was intercepted.

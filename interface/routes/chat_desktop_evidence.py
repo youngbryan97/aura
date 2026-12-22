@@ -28,6 +28,7 @@ from interface.routes import chat_preflight as _chat_preflight  # noqa: E402
 from interface.routes import chat_runtime_proof as _chat_runtime_proof  # noqa: E402
 from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS, _SEARCH_SKILL_NAMES, logger
 from interface.routes.chat_turn_evidence import _build_explicit_local_file_artifact, _read_named_document
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 import asyncio
@@ -1191,6 +1192,9 @@ def _has_public_time_anchor(query: str) -> bool:
     })
 
 
+_CURRENT_SEARCH_DAYS = 7
+
+
 async def _what_the_world_says_for_the_turn(
     user_message: str,
     effective_user_message: str,
@@ -1223,6 +1227,7 @@ async def _what_the_world_says_for_the_turn(
         world_source_from_retrieval,
     )
     from core.verify.turn_receipt import current_receipt, record_latency
+    from core.search.recent_pages import publication_is_recent
 
     if _only_hands_her_something_to_keep(user_message):
         # The person is the source of what they asked her to keep, and the route pins it (chat_memory_state). LIVE 19
@@ -1321,8 +1326,10 @@ async def _what_the_world_says_for_the_turn(
                          and not asks_what_was_found(said, grammar_only=True)), "")
         earlier_query = await asyncio.to_thread(inferred_public_query, original) if original else ""
         delivered_links = set(links_in(previous_reply))
+        checked_at = datetime.fromtimestamp(turn_began, UTC)
         has_delivered_reading = bool(prior_answer and any(
             row.get("evidence_kind") == "article_body" and row.get("material_digest")
+            and publication_is_recent(row.get("publisher_date", ""), days=_CURRENT_SEARCH_DAYS, now=checked_at)
             and any(row.get(field) in delivered_links for field in ("location", "canonical_url", "requested_url"))
             for row in prior_answer.world_readings
         ))
@@ -1353,7 +1360,7 @@ async def _what_the_world_says_for_the_turn(
                 # Her cortex answers the turn; the search returns what it read.
                 "evidence_only": True,
                 # About the world as it is now: this week's pages (core/search/recent_pages.py).
-                "recent_days": 7 if current else 0,
+                "recent_days": _CURRENT_SEARCH_DAYS if current else 0,
             },
         )
         pages = _pages_from_search(result)
@@ -1407,7 +1414,7 @@ async def _what_the_world_says_for_the_turn(
         try:
             async with asyncio.timeout(room):
                 contracted = await _collect_desktop_required_search_evidence(
-                    user_message, session_id=session_id, recent_days=7 if current else 0,
+                    user_message, session_id=session_id, recent_days=_CURRENT_SEARCH_DAYS if current else 0,
                 )
         except TimeoutError:
             search_failed = True
