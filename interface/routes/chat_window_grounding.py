@@ -83,7 +83,7 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
 
     text = result.reason
     labels = result.feature_labels or {}
-    if result.measurement is not None:
+    if result.measurement is not None and result.discovery is None:
         next_label = labels.get(result.next_axis, result.next_axis) if result.next_axis is not None else None
         scales = result.feature_scales or {}
         values = []
@@ -94,6 +94,8 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
             if scale != 1 and (document.get("anchors") or document.get("outcome_region")):
                 bounds = str(lo) if lo == hi else f"{lo} to {hi}"
                 value += f" ({bounds} on the state comparison scale)"
+            if request.features is not None and request.features[axis].property == "visible":
+                value = "(visible)" if lo == 1 else "(out of view)"
             values.append(f"{json.dumps(labels.get(axis, axis))} {value}")
         text = f"I measured {', '.join(values)} in the nominated window."
         if document.get("discover_positions"):

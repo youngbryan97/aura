@@ -917,9 +917,13 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
         assert "Level (slider) under Input" in result["response"]
         assert "Level (slider) under Output" in result["response"]
         assert "visibility or a unique selector for 3 controls" in result["response"]
-        hints = result["data"]["window_observation"]["discovery"]["action_hints"]
+        visibility_observation = result["data"]["window_observation"]
+        hints = visibility_observation["discovery"]["action_hints"]
         assert set(hints) == set(measurement.action_hints)
         assert hints[first.action_hint] == {"role": "slider", "name": "Level", "under": ["Input"], "kind": "slide"}
+        assert all(feature["property"] == "visible" for feature in visibility_observation["repeat_request"]["features"].values())
+        assert list(visibility_observation["capture"]["measurements"].values()) == [[1, 1]] * 3
+        assert visibility_observation["capture"].get("controls") is None
         assert all(word not in result["response"] for word in (
             "private value", "Duplicated", "Hidden", "Disabled", "OCR only", "Unknown visibility",
         ))
@@ -1120,6 +1124,27 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
     body = chat.ChatRequest(message=asked, session_id="chat-window-scaled-interval")
     reply = json.loads((await chat.api_chat(body, http, None, None)).body)
     assert '"precision" between 4123/1000 and 1031/250' in reply["response"]
+
+    # An off-screen AX element is a false visibility reading. An element that
+    # changed kind or left the AX inventory remains unresolved on the same axes.
+    first_control = replace(elements[0], in_view=False)
+    second_control = replace(elements[1], kind="press")
+    inventory = ElementInventory((first_control, second_control), app="Audio workbench", window="Mixer")
+    new_discovery = instrument.read_window_grounding(instrument.WindowGroundingRequest.model_validate(request)).discovery
+    changed_control, = new_discovery.controls
+    assert changed_control.selector == second.selector and changed_control.action_hint != second.action_hint
+    visibility_axes = {label: axis for axis, label in visibility_observation["feature_labels"].items()}
+    body = chat.ChatRequest(message=json.dumps(visibility_observation["repeat_request"]),
+                            session_id="chat-window-visibility-change")
+    reply = json.loads((await chat.api_chat(body, http, None, None)).body)
+    assert reply["status"] == "window_grounding_open"
+    repeated_visibility = reply["data"]["window_observation"]
+    assert repeated_visibility["capture"]["epoch"] == visibility_observation["capture"]["epoch"]
+    assert repeated_visibility["capture"]["measurements"] == {visibility_axes["Input / Level (slider)"]: [0, 0]}
+    assert set(repeated_visibility["missing_axes"]) == {
+        visibility_axes["Output / Level (slider)"], visibility_axes["Account display (slider)"],
+    }
+    assert '"Input / Level (slider)" (out of view)' in reply["response"]
 
 
 @pytest.mark.parametrize("request_text", [

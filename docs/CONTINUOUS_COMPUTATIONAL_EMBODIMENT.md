@@ -632,6 +632,14 @@ evidence from the acquisition and replay code running against a local
 browser fixture. Signed-app discovery of an unfamiliar desktop application
 remains open. [Browser workflow check](../tests/test_observed_task_learning.py)
 
+A normal visible-control request now records a repeatable visibility reading
+for up to 16 discovered controls on the same window. A control still listed
+by accessibility can be measured as out of view. A missing or changed
+control remains unresolved on that axis. The reading carries possible
+actions separately from the unknown legal inventory. The owner ingress
+test checks the original reading and repeats it against a changed inventory.
+[Window grounding controls](../tests/test_grounded_finite_trace.py)
+
 An owner can request `show_policy` on a `finite trace model` input to see a
 small checked winning policy in chat. The diagram shows one optimal action
 at each decision Aura controls and all responses at the other decisions.

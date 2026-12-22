@@ -6,7 +6,7 @@ import re
 import time
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from fractions import Fraction
 from typing import Annotated, Any, Literal
 
@@ -120,7 +120,10 @@ class ObservedWindowControl:
 
     @property
     def action_hint(self) -> str:
-        return f"control:{canonical_request_hash(asdict(self.selector))}" if self.kind else ""
+        if not self.kind:
+            return ""
+        identity = {"selector": asdict(self.selector), "kind": self.kind}
+        return f"control:{canonical_request_hash(identity)}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,8 +205,8 @@ def measure_window(
         if element is None:
             continue
         if feature.visible_control_context is not None and (
-            element.in_view is not True or not element.enabled
-            or _visible_control_context(element) != feature.visible_control_context
+            _visible_control_context(element) != feature.visible_control_context
+            or (feature.property != "visible" and (element.in_view is not True or not element.enabled))
         ):
             continue
         witness = element.element_id
@@ -342,9 +345,10 @@ def read_window_grounding(request: WindowGroundingRequest) -> WindowGrounding:
         )
         if discovery is None:
             return WindowGrounding("inventory_unavailable", "The window did not supply a fresh control reading.")
+        observed = _read_discovered_features(reading.inventory, discovery, window_scope, request)
         if request.discover_values or request.discover_positions:
-            return _read_discovered_features(reading.inventory, discovery, window_scope, request)
-        return WindowGrounding("controls_observed", discovery=discovery)
+            return observed
+        return replace(observed, status="controls_observed", reason="", discovery=discovery)
     labels = ({axis: _control_label(feature) for axis, feature in request.features.items()}
               if request.expected_surface is not None else None)
     measurement = measure_window(reading.inventory, request.features, sequence=time.monotonic_ns(), window_scope=window_scope)
@@ -379,7 +383,12 @@ def read_window_grounding(request: WindowGroundingRequest) -> WindowGrounding:
 def _read_discovered_features(
     inventory: ElementInventory, discovery: WindowControls, window_scope: str, request: WindowGroundingRequest,
 ) -> WindowGrounding:
-    properties = ("x", "y") if request.discover_positions else ("value",)
+    if request.discover_positions:
+        properties, description = ("x", "y"), "control coordinates"
+    elif request.discover_values:
+        properties, description = ("value",), "numeric controls"
+    else:
+        properties, description = ("visible",), "visible controls"
     required_properties = set(properties)
     features_by_control = {}
     for control in discovery.controls:
@@ -393,7 +402,12 @@ def _read_discovered_features(
         identity = canonical_request_hash({**asdict(selector), "visible_control_context": context})
         features = {}
         for prop in properties:
-            value = _screen_coordinate(element, prop) if request.discover_positions else Fraction(element.value.strip())
+            if prop == "visible":
+                value = Fraction(1)
+            elif prop == "value":
+                value = Fraction(element.value.strip())
+            else:
+                value = _screen_coordinate(element, prop)
             if value is None:
                 break
             # Keep a pair together. The same selectors, units and scales are
@@ -414,7 +428,6 @@ def _read_discovered_features(
     selected = {}
     for identity in sorted(features_by_control)[:16 // len(properties)]:
         selected.update(features_by_control[identity])
-    description = "control coordinates" if request.discover_positions else "numeric controls"
     if not selected:
         return WindowGrounding("no_measurement", f"The window supplied no uniquely identifiable {description}.")
     measurement = measure_window(inventory, selected, sequence=time.monotonic_ns(), window_scope=window_scope)
