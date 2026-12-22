@@ -79,9 +79,35 @@ def is_a_bare_answer(reply: Any) -> bool:
     return 0 < len(words) <= CLOSED_ANSWER_WORDS
 
 
+def _bare(words: str) -> tuple[str, ...]:
+    return tuple(word.lower() for word in _WORD_RE.findall(words))
+
+
+def _is_an_answer_set_out(message: str, reply: str) -> bool:
+    """Whether the reply is one of the answers the message sets out to choose from: "My answer is yes." where it gives
+    that beside "My answer is no.".
+
+    A choice is two or more, each written out whole, between quotation marks or as a sentence, and alike but for a word
+    or two. One sentence of the message given back is no choice. LIVE 21 December 2026 every such answer was refused as
+    adding nothing to the question, since all its words are in it.
+    """
+    from core.language.asking_clauses import sentences_in
+
+    said = _bare(reply)
+    if not said or reply.rstrip().endswith("?"):
+        return False
+    quoted = re.findall(r"[\"“”]([^\"“”\n]{1,160})[\"“”]|(?<![A-Za-z0-9])'([^'\n]{1,160})'(?![A-Za-z0-9])", message)
+    set_out = {_bare(one) for pair in quoted for one in pair if one} | {_bare(one) for one in sentences_in(message)}
+    return said in set_out and any(
+        other != said and len(other) == len(said) > 1 and 2 * sum(a == b for a, b in zip(said, other, strict=True)) >= len(said)
+        for other in set_out)
+
+
 def gives_a_closed_answer(message: Any, reply: Any) -> bool:
     """Whether the reply is the closed answer the message asked for, in the form it asked for."""
     text = str(message or "")
+    if _is_an_answer_set_out(text, str(reply or "")):
+        return True
     if not (asks_for_a_closed_answer(text) and is_a_bare_answer(reply)):
         return False
     words = {word.lower() for word in _WORD_RE.findall(str(reply))}

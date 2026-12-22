@@ -407,6 +407,22 @@ def _has_unrequested_pop_culture_intrusion(user_message: Any, reply_text: Any) -
     return not _UNREQUESTED_POP_CULTURE_INTRUSION_RE.search(str(user_message or ""))
 
 
+def _is_in_a_script_nobody_used(prose: str, asked: str) -> bool:
+    """Whether a reply is mostly in letters the person did not write in, to a request that names no language.
+
+    A reply in Korean to "answer only in Korean" is what was asked. Until 21 December 2026 no reply in another alphabet
+    got through at all, since only the letters of English counted as having anything in them.
+    """
+    from core.language.what_a_word_names import noun_senses_of_kind
+
+    letters = [mark for mark in prose if mark.isalpha()]
+    foreign = sum(mark > "\u024f" for mark in letters)
+    if 2 * foreign <= len(letters) or any(mark.isalpha() and mark > "\u024f" for mark in asked):
+        return False
+    named = [noun_senses_of_kind(word, "natural_language") for word in re.findall(r"[A-Za-z]{3,}", asked)]
+    return not any(counted and counted[0] for counted in named)
+
+
 def _has_unexpected_cjk_intrusion(user_message: Any, reply_text: Any) -> bool:
     from .response_reliability import (
         names_any,
@@ -417,9 +433,9 @@ def _has_unexpected_cjk_intrusion(user_message: Any, reply_text: Any) -> bool:
     # the very thing a question about CJK handling has to show. Judging them
     # as an intrusion rejected the answer the question asked for.
     prose = "\n".join(raw.split("```")[::2]) if "```" in raw else raw
-    if not _CJK_INTRUSION_RE.search(prose):
-        return False
     asked = str(user_message or "")
+    if not _CJK_INTRUSION_RE.search(prose):
+        return _is_in_a_script_nobody_used(prose, asked)
     if _CJK_INTRUSION_RE.search(asked):
         return False
     return not names_any(asked, _SCRIPT_SUBJECT_MARKERS)
@@ -478,6 +494,7 @@ def _looks_like_structured_output(body: str) -> bool:
 
 def _has_function_word_starvation(reply_text: Any) -> bool:
     from core.language.what_a_watcher_hears import in_her_own_words
+    from core.language.words_of_the_language import is_a_word
 
     from .response_reliability import (
         _FUNCTION_WORDS,
@@ -498,7 +515,11 @@ def _has_function_word_starvation(reply_text: Any) -> bool:
     if len(words) < _MIN_PROSE_WORDS_FOR_FUNCTION_TEST:
         return False
     ratio = sum(1 for word in words if word in _FUNCTION_WORDS) / len(words)
-    return ratio < _MIN_FUNCTION_WORD_RATIO
+    if ratio >= _MIN_FUNCTION_WORD_RATIO:
+        return False
+    # The small words counted are English ones, and a reply in German has its own. English short of them is still mostly
+    # English words. Where the system has no word list, the count stands.
+    return not is_a_word("the") or 2 * sum(map(is_a_word, words)) > len(words)
 
 
 def _is_structured_payload(body: str) -> bool:
@@ -579,11 +600,15 @@ def _has_truncated_tail(
     if len(straight_quote_positions) % 2 and not marks:
         unmatched_position = straight_quote_positions[-1]
         preceding = last[unmatched_position - 1] if unmatched_position else ""
+        # A mark that ends the reply closes the quotation it is all in: a letter asked for "in double quotation marks" opens
+        # its one paragraphs before. A mark opened there and then cut off has a space before it and no partner.
+        closes = unmatched_position == len(last.rstrip("*_`")) - 1 and (
+            bool(preceding.strip()) or not len(re.findall(r'(?<!\\)"', body)) % 2)
         # Preserve ordinary inch/second notation such as 6" while rejecting
         # prose that opens a quotation and never closes it.
-        if not preceding.isdigit():
+        if not preceding.isdigit() and not closes:
             return True
-    if last.count("“") != last.count("”") and not len(straight_quote_positions) % 2:
+    if last.count("“") > last.count("”") and not len(straight_quote_positions) % 2:
         return True
     if re.search(r'(?<!\d)[.!?]["”’)]?\s*\d+[.)]\s*$', body):
         return True

@@ -8,6 +8,7 @@ five, and a test that patches a name on it has to reach the code that reads it.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from typing import Any
 
 
@@ -175,6 +176,38 @@ def _topical_stem(word: str) -> str:
         return lowered[:-1]  # marbles -> marble
     return lowered
 
+def _as_compared(sentence: str) -> str:
+    cleaned = re.sub(r"^\s*(?:[-*+]|\d+[.)])\s*", "", sentence)
+    cleaned = re.sub(r"[*_`#]+", "", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip().lower()
+
+
+def _said_again_after_going_on(said: list[str]) -> set[int]:
+    """The places where statements come back after at least as many new ones: the chorus of a song, a line both of two
+    itineraries hold. A reply that is stuck says nothing new before it says the same again.
+
+    21 December 2026: of 416 published replies that kept every instruction, 21 were refused as repeating themselves, most
+    of them songs with a chorus.
+    """
+    times = Counter(said)
+    last: dict[str, int] = {}
+    returns: set[int] = set()
+    at = 0
+    while at < len(said):
+        before = last.get(said[at])
+        run = 1
+        if before is not None:
+            while at + run < len(said) and before + run < at and said[at + run] == said[before + run]:
+                run += 1
+            # One new sentence between a statement and its copy is still the same place.
+            if sum(times[statement] == 1 for statement in said[before + run:at]) >= max(2, run):
+                returns.update(range(at, at + run))
+        for place in range(at, at + run):
+            last[said[place]] = place
+        at += run
+    return returns
+
+
 def repeated_statements(reply_text: Any) -> list[tuple[str, int]]:
     """Sentences of substance this reply says more than once, verbatim.
 
@@ -198,15 +231,13 @@ def repeated_statements(reply_text: Any) -> list[tuple[str, int]]:
     body = str(reply_text or "").strip()
     if not body:
         return []
+    said = [_as_compared(sentence) for line in body.splitlines() for sentence in _SENTENCE_SPLIT_RE.split(line)]
+    said = [statement for statement in said if statement]
+    returns = _said_again_after_going_on(said)
     counts: dict[str, int] = {}
-    for line in body.splitlines():
-        for sentence in _SENTENCE_SPLIT_RE.split(line):
-            cleaned = re.sub(r"^\s*(?:[-*+]|\d+[.)])\s*", "", sentence)
-            cleaned = re.sub(r"[*_`#]+", "", cleaned)
-            cleaned = re.sub(r"\s+", " ", cleaned).strip().lower()
-            if len(cleaned.split()) < _VERBATIM_REPEAT_MIN_WORDS:
-                continue
-            counts[cleaned] = counts.get(cleaned, 0) + 1
+    for at, statement in enumerate(said):
+        if len(statement.split()) >= _VERBATIM_REPEAT_MIN_WORDS and at not in returns:
+            counts[statement] = counts.get(statement, 0) + 1
     return sorted(
         ((text, count) for text, count in counts.items() if count > 1),
         key=lambda pair: -pair[1],
@@ -270,14 +301,10 @@ def _distinct_statement_ratio(reply_text: Any) -> float:
     body = str(reply_text or "").strip()
     if not body:
         return 1.0
-    statements: list[str] = []
-    for line in body.splitlines():
-        for sentence in _SENTENCE_SPLIT_RE.split(line):
-            cleaned = re.sub(r"^\s*(?:[-*+]|\d+[.)])\s*", "", sentence)
-            cleaned = re.sub(r"[*_`#]+", "", cleaned)
-            cleaned = re.sub(r"\s+", " ", cleaned).strip().lower()
-            if len(cleaned) >= 12:
-                statements.append(cleaned)
+    statements = [_as_compared(sentence) for line in body.splitlines() for sentence in _SENTENCE_SPLIT_RE.split(line)]
+    statements = [statement for statement in statements if len(statement) >= 12]
+    returns = _said_again_after_going_on(statements)
+    statements = [statement for at, statement in enumerate(statements) if at not in returns]
     if len(statements) < 3:
         return 1.0
     return len(set(statements)) / len(statements)

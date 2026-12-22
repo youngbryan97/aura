@@ -1,0 +1,91 @@
+"""Whether a clause of a request only says how the reply is to be written, and so names nothing the reply has to speak of.
+
+"Make sure the letter k appears five times in your answer", "do not use commas", "write it in capitals" and "give two
+different answers" are kept by the writing itself. A reply that keeps them has no reason to say "letter", "commas" or
+"capitals", and until December 2026 it was read as having left that part of the request out. Over 416 published replies
+that a public grader had passed on every instruction, 11 were refused for it.
+
+Her grammar gives each act the clause asks for and what it is done to. The act names nothing to speak of where it is a
+thing not to do, where it is done to what was named before ("it", "this"), to writing with no subject given, or to
+something said to be in her reply.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from core.language import english_grammar
+from core.language.what_a_word_names import noun_senses_of_kind
+
+__all__ = ["only_says_how_to_write_it"]
+
+_OBJECT = frozenset({"dobj", "obj"})
+
+
+def _can_be_writing(noun: Any) -> bool:
+    """A sentence, a comma, an answer; and "the letter k", whichever of the two her grammar hangs from the other."""
+    names = [noun, *(child for child in noun.children if child.dep_ == "compound" and len(noun.text) == 1)]
+    return noun.pos_ in ("NOUN", "PROPN", "SYM", "X") and any(
+        counted is not None and counted[0] for name in names
+        for counted in (noun_senses_of_kind(name.lemma_.lower(), kind) for kind in ("writing", "message", "symbol")))
+
+
+def _is_a_name(noun: Any) -> bool:
+    """TCP, Venice: something with a name of its own is there to be spoken of, whatever kind of thing it is. A clause
+    written all in capitals marks no name."""
+    return len(noun.text) > 1 and noun.text != noun.text.lower() and noun.i != noun.sent.start and not noun.sent.text.isupper()
+
+
+def _puts_a_question(clause: Any) -> bool:
+    """"Say what result would prove it", "say whether it holds": the reply has to give what the clause asks."""
+    def of_the_clause(word: Any) -> bool:
+        while word != clause and word.dep_ != "relcl":
+            word = word.head
+        return word == clause
+
+    return any((word.tag_.startswith("W") or word.dep_ == "mark" and word.lemma_.lower() in ("whether", "if"))
+               and of_the_clause(word) for word in clause.subtree)
+
+
+def _there_already(noun: Any) -> bool:
+    """"The report", "my notes": writing to work on."""
+    return any(child.dep_ == "poss" or child.morph.get("Definite") == ["Def"] for child in noun.children)
+
+
+def _has_a_subject(noun: Any) -> bool:
+    """"A paragraph about bees", "the history of tea": something hangs from it, or from the act, that the writing is to be
+    about."""
+    return any(child.dep_ == "prep" and child.lemma_ in ("about", "of", "on", "for", "regarding", "concerning")
+               or child.dep_ in ("acl", "relcl", "poss") for child in noun.children) or any(
+        child.dep_ == "prep" and child.lemma_ in ("about", "regarding", "concerning") for child in noun.head.children)
+
+
+def _of_her_reply(act: Any) -> bool:
+    """Something is said to be in "your answer", or of it."""
+    return any(word.dep_ in ("pobj", "nsubj", "dobj") and _can_be_writing(word) and any(
+        child.dep_ == "poss" and child.morph.get("Person") == ["2"] for child in word.children) for word in act.subtree)
+
+
+def _names_nothing_to_speak_of(act: Any) -> bool:
+    if any(child.dep_ == "neg" for child in act.children) or _of_her_reply(act):
+        return True
+    things = [child for child in act.children if child.dep_ in _OBJECT]
+    if any(map(_there_already, things)) or any(_is_a_name(word) for thing in things for word in (thing, *thing.conjuncts)):
+        return False
+    under = [clause for child in act.children for clause in (child, *child.children) if clause.dep_ == "ccomp"]
+    if any(map(_puts_a_question, under)):
+        return False
+    # "make sure the letter k appears": what is made sure of is what the clause under it says.
+    things += [below for clause in under for below in clause.children if below.dep_ in ("nsubj", "nsubjpass")]
+    return bool(things) and all(
+        thing.pos_ == "PRON" and thing.morph.get("PronType") in (["Prs"], ["Dem"]) and thing.morph.get("Person") not in (["1"], ["2"])
+        or _can_be_writing(thing) and not _has_a_subject(thing) for thing in things)
+
+
+def only_says_how_to_write_it(clause: str) -> bool:
+    """Whether every act ``clause`` asks for is about the writing alone; False where her grammar cannot be asked."""
+    document = english_grammar.parse(clause) if clause.strip() else None
+    if document is None or clause.rstrip().endswith("?"):
+        return False
+    acts = [act for sentence in document.sents for act in (sentence.root, *sentence.root.conjuncts)
+            if act.pos_ in ("VERB", "AUX")]
+    return bool(acts) and all(map(_names_nothing_to_speak_of, acts))

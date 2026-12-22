@@ -56,6 +56,22 @@ def _prose_sentences(part: str) -> tuple[str, ...]:
 _HEADING = re.compile(r"[ \t]{0,3}(?:#{1,6}[ \t]+\S|\*\*[^*\n]+\*\*:?[ \t]*$)", re.MULTILINE)
 
 
+def _is_set_as_a_title(line: str) -> bool:
+    """Whether a line has the capitals of a title and no full stop: "2. Setting the Table", "<<Reading the Tides>>".
+
+    What a title leaves in small letters is only what joins its words, so the words with a meaning of their own are told
+    by her grammar. 21 December 2026: 7 of 416 published replies lost their titles as work announced and not done.
+    """
+    from core.language.english_grammar import parse
+
+    title = re.sub(r"^[\W\d_]+|[\W_]+$", "", line)
+    if line.rstrip(" *_`").endswith((".", ",", ";")) or len(re.findall(r"\b[A-Z][a-z]", title)) < 2:
+        return False
+    read = parse(title)
+    return read is not None and not any(
+        word.is_alpha and word.text.islower() and word.pos_ in ("NOUN", "PROPN", "VERB", "ADJ", "ADV") for word in read)
+
+
 def _announces_nothing(draft: str, start: int, end: int, maths: tuple[tuple[int, int], ...]) -> bool:
     """Whether what stands at ``start`` is a part of the page and no announcement: an equation, or the title of a
     section that has its section under it.
@@ -69,7 +85,7 @@ def _announces_nothing(draft: str, start: int, end: int, maths: tuple[tuple[int,
     if any(low <= start and end <= high for low, high in maths):
         return True
     line = draft.rfind("\n", 0, start) + 1
-    if not _HEADING.match(draft, line):
+    if not _HEADING.match(draft, line) and not _is_set_as_a_title(draft[line:].split("\n", 1)[0]):
         return False
     under = [text for text in draft[start:].splitlines()[1:] if text.strip()]
     section = next((text.lstrip() for text in under if not _HEADING.match(text)), "")

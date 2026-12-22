@@ -18,7 +18,12 @@ from typing import Any
 
 from core.language import english_grammar
 from core.language.typography import quotation_spans
-from core.language.what_a_word_names import an_act_of, first_sense_is_a, gives_a_name, noun_senses_of_kind
+from core.language.what_a_word_names import (
+    an_act_of,
+    first_sense_is_a,
+    gives_a_name,
+    noun_senses_of_kind,
+)
 from core.language.what_she_is_asked_to_do import requested_predicates
 
 __all__ = ["leaves_her_words_to_supply", "the_words_are_there", "what_she_is_to_write", "words_given_in_quotes"]
@@ -106,10 +111,25 @@ def _names_something(word: Any, act: Any) -> bool:
     return any(gives_a_name(above.lemma_) for above in word.ancestors if above.pos_ == "VERB" and act in above.ancestors)
 
 
+def _is_only_in_it(word: Any, things: list[Any]) -> bool:
+    """Whether a quoted word is what a piece of writing is about, or one word it is to have or go without, and is not the
+    piece: "a proposal for a course called 'Bees'", "a rap that does not include the word 'yo'". A note or a file with
+    'back at five' in it has its words already."""
+    for thing in things:
+        if thing not in word.ancestors or _holds_words(thing) or not (_made_of_words(thing) or _can_be_words(thing)):
+            continue
+        link = next((above for above in (word, *word.ancestors) if above.head == thing), None)
+        if link is not None and (link.dep_ == "prep" and link.lemma_ in ("about", "on", "of", "for") or _contains(link)
+                                 or link.dep_ in ("acl", "relcl") and gives_a_name(link.lemma_)):
+            return True
+    return False
+
+
 def _given(act: Any, things: list[Any], quoted: tuple[tuple[int, int], ...]) -> bool:
     """Whether the words are in the request or are said to come from somewhere."""
     for word in act.subtree:
-        if any(start <= word.idx < end for start, end in quoted) and not _names_something(word, act):
+        if (any(start <= word.idx < end for start, end in quoted) and not word.is_quote and not _names_something(word, act)
+                and not _is_only_in_it(word, things)):
             return True
     for thing in (act, *things):
         for child in thing.children:
@@ -118,7 +138,7 @@ def _given(act: Any, things: list[Any], quoted: tuple[tuple[int, int], ...]) -> 
                     one.dep_ == "pobj" and not _new(one) for one in child.children):
                 return True
             # "a note that says buy milk", "a note saying buy milk", "a reminder to call home"
-            if thing is not act and child.dep_ in ("relcl", "acl") and child.pos_ in ("VERB", "AUX") and (
+            if thing is not act and child.dep_ in ("relcl", "acl") and child.pos_ in ("VERB", "AUX") and not _contains(child) and (
                     child.tag_ == "VB" or an_act_of(child.lemma_, most=0, state=0)):
                 return True
     return False
@@ -209,13 +229,19 @@ def _works_with_words_there(act: Any, quoted: tuple[tuple[int, int], ...]) -> bo
     return _given(act, things, quoted) or bool(things) and not any(map(_new, things))
 
 
+def _asked_of_her(document: Any) -> set[int]:
+    """The acts asked for, the wishes with them, and what she is asked to help with: "help me write a letter"."""
+    asked = {*requested_predicates(document), *(sentence.root.i for sentence in document.sents if _wants(sentence.root))}
+    return asked | {child.i for at in asked if an_act_of(document[at].lemma_.lower(), most=0, help=0)
+                    for child in document[at].children if child.dep_ in ("ccomp", "xcomp") and child.tag_ == "VB"}
+
+
 def _any_act(said: str, holds: Callable[[Any, tuple[tuple[int, int], ...]], bool]) -> bool | None:
     document = english_grammar.parse(said) if said.strip() else None
     if document is None:
         return None
     quoted = quotation_spans(said, include_unclosed=True)
-    asked = {*requested_predicates(document), *(sentence.root.i for sentence in document.sents if _wants(sentence.root))}
-    return any(holds(document[at], quoted) for at in sorted(asked))
+    return any(holds(document[at], quoted) for at in sorted(_asked_of_her(document)))
 
 
 def leaves_her_words_to_supply(said: str) -> bool | None:
@@ -238,8 +264,7 @@ def what_she_is_to_write(said: str) -> frozenset[str] | None:
         if document is None:
             continue
         quoted = quotation_spans(words, include_unclosed=True)
-        asked = {*requested_predicates(document), *(one.root.i for one in document.sents if _wants(one.root))}
-        writing = [document[at] for at in sorted(asked)
+        writing = [document[at] for at in sorted(_asked_of_her(document))
                    if _asks_for_words(document[at], quoted) or _puts_in_other_words(document[at])]
         if writing:
             return frozenset(thing.lemma_.lower() for act in writing for thing in _things(act))

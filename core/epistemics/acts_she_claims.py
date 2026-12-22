@@ -161,13 +161,16 @@ def acts_she_claims(text: str) -> list[tuple[str, str]]:
 def _announced(verb: Any) -> bool:
     """An act of hers put as about to happen: "let me run it" (she is what "let" lets), "I'll fix it", "I will run it",
     "I'm going to run it", with no negation on it."""
+    from core.language.what_a_word_names import an_act_of
+
     if verb.tag_ != "VB" or any(child.dep_ == "neg" for child in verb.children):
         return False
     head = verb.head
     if verb.dep_ in ("ccomp", "xcomp") and head.lemma_ == "let" and head.tag_ == "VB":
         # "let me run": the one let is the subject of what she is let do.
         lets = [child for child in (*verb.children, *head.children) if child.dep_ in ("nsubj", "dobj")]
-        return any(child.lower_ == "me" for child in lets)
+        # "Let me know if you have questions" asks them to tell her: what she would come to know is nothing she does.
+        return any(child.lower_ == "me" for child in lets) and not an_act_of(verb.lemma_.lower(), know=0)
     subjects = [child for child in verb.children if child.dep_ == "nsubj"]
     if subjects and _hers(subjects[0]):
         return any(child.dep_ == "aux" and child.tag_ == "MD" and child.lemma_ in ("will", "shall")

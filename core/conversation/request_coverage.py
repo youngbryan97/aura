@@ -28,6 +28,7 @@ from core.language.asking_clauses import (
     recounts_what_she_did,
     states_a_quantity,
 )
+from core.language.how_a_reply_is_to_be_written import only_says_how_to_write_it
 from core.language.word_forms import matching_word_forms
 
 if TYPE_CHECKING:
@@ -1317,7 +1318,7 @@ def unanswered_question_parts(
     missed: list[str] = []
     done_this_turn = _what_the_turn_read()
     for index, segment in enumerate(segments):
-        if segment in checked_parts or is_reply_shape_constraint_segment(segment):
+        if segment in checked_parts or is_reply_shape_constraint_segment(segment) or only_says_how_to_write_it(str(segment)):
             continue
         # "Read the file CLAUDE.md" is covered by the reading, not by a
         # sentence about it. LIVE 2026-09-21: the reply quoted the rule the

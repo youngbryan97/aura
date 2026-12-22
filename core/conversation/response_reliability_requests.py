@@ -653,6 +653,13 @@ def _requested_required_phrases(user_message: Any) -> tuple[str, ...]:
     if not text:
         return ()
     fences = markdown_fences(text) if "```" in text or "~~~" in text else ()
+    if not fences:
+        from core.language.words_a_reply_is_to_hold import words_a_reply_is_to_hold
+
+        wanted = words_a_reply_is_to_hold(text)
+        if wanted is not None:
+            return wanted
+    # Without her grammar, the shape of the sentence is all there is to go by.
     phrases: list[str] = []
     for pattern in (
         _QUOTED_REQUIRED_PHRASE_RE,

@@ -2357,6 +2357,8 @@ def has_malformed_contraction(reply_text: Any, prompt: Any = "") -> bool:
     * anything the person themselves wrote passes, so Aura can quote or
       correct a typo of theirs without being refused for it.
     """
+    from core.language.words_of_the_language import is_a_word
+
     raw = str(reply_text or "")
     if "'" not in raw and "’" not in raw:
         return False
@@ -2367,6 +2369,9 @@ def has_malformed_contraction(reply_text: Any, prompt: Any = "") -> bool:
             continue
         # O'Brien, D'Angelo, L'Oreal: a capitalised one- or two-letter stem.
         if len(prefix) <= 2 and prefix[:1].isupper():
+            continue
+        # Ballon d'Or, Hulihe'e, Qur'an: a name out of another language, elided before a capital or on a stem English lacks.
+        if len(prefix) == 1 and suffix[:1].isupper() or prefix[:1].isupper() and not is_a_word(prefix):
             continue
         # f'Model loaded' — a string literal in code Aura is writing.
         if prefix.lower() in _STRING_LITERAL_PREFIXES:
@@ -3010,9 +3015,11 @@ _QUANTITY_RE = re.compile(r"\d")
 # Operators in either notation. A question carrying one of these plus two
 # quantities is asking to be answered with a number, whatever else it says.
 _NUMERIC_OPERATOR_RE = re.compile(
+    # A sign works on something: the marks of "******" and "green-eyed" work on nothing, and "less than 3 sentences" is a
+    # limit where "4 less than 9" is a sum.
     r"(?:\b(?:plus|minus|times|multiplied\s+by|divided\s+by|divided\s+into|"
-    r"less|more\s+than|sum\s+of|product\s+of|difference\s+between|"
-    r"percent\s+of|square\s+of|squared|cubed)\b|[+\-*/×÷^]|%)",
+    r"less(?!\s+than)|(?<=\d\s)(?:less|more)\s+than|sum\s+of|product\s+of|difference\s+between|"
+    r"percent\s+of|square\s+of|squared|cubed)\b|(?<=[\w)])\s*[+\-*/×÷^]\s*(?=[\d($])|(?<=[\d)])\s*[+\-*/×÷^]\s*(?=\w)|%)",
     re.IGNORECASE,
 )
 # Spelled-out results count as answers: "twenty-seven" is a number.
@@ -3409,6 +3416,20 @@ def _has_unsupported_runtime_limits_claim(user_message: Any, reply_text: Any) ->
     return False
 
 
+def _bears_on_what_was_asked(user_message: Any, reply_text: str) -> bool:
+    """Whether the reply is about the request though it uses none of its words, by her encoder's measured boundary.
+
+    LIVE 21 December 2026: asked to explain photosynthesis in four sentences, she wrote four about plants, sunlight, carbon
+    dioxide and sugar. None of them says "photosynthesis", so three right drafts were refused and no reply was sent. Over
+    240 subjects from her library, a passage about another subject cleared this boundary 18 times in 57,360. Where the
+    encoder is not up nothing is measured, and the words decide as before.
+    """
+    from core.cognition.evidence_relevance import assess_evidence_alignment
+
+    verdict = assess_evidence_alignment(visible_user_request(user_message) or user_message, reply_text)
+    return verdict.measured and verdict.relevant
+
+
 def _count_contract_quality_reasons(user_message: Any, reply_text: Any) -> list[str]:
     word_range = _requested_word_count_range(user_message)
     sentence_count = _requested_sentence_count(user_message)
@@ -3445,7 +3466,7 @@ def _count_contract_quality_reasons(user_message: Any, reply_text: Any) -> list[
         if reference_label_forms & reply_forms:
             return reasons
     anchors = _count_contract_topic_anchors(user_message)
-    if anchors and not (anchors & reply_forms):
+    if anchors and not (anchors & reply_forms) and not _bears_on_what_was_asked(user_message, raw):
         reasons.append("missing_current_topic_anchor")
     return reasons
 
@@ -7272,7 +7293,7 @@ def _assess_user_facing_reply(
     # groping for and never named: they measured size, so they killed the
     # short true answer, and once they were gone a bare ellipsis was served
     # live to "take a look at my screen — which application is frontmost?".
-    if raw and not re.search(r"[A-Za-z0-9]", raw):
+    if raw and not any(mark.isalnum() for mark in raw):  # a letter of any script: "예" and "Да" are answers
         return ConversationReplyAssessment(
             ok=False,
             reasons=("no_content_in_user_turn",),
@@ -7642,7 +7663,7 @@ def _assess_operational_status_reply(exact_reply, memory_pin_confirmation, opera
             user_message  # "No" to "answer yes or no" is the answer, not a placeholder
         ) or gives_a_closed_answer(user_message, raw)):
             reasons.append("too_short_for_user_turn")
-        elif not re.search(r"[A-Za-z0-9]", raw):
+        elif not any(mark.isalnum() for mark in raw):
             # Content, not length. Live 2026-08-10, after the word-count floors
             # came out, a screen question was answered with a bare "…". That is
             # the case the floors were groping for and never named: a reply
