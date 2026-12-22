@@ -294,8 +294,8 @@ class CognitiveIntegrationPhase(Phase):
         self._pending_deltas.clear()
 
         # ── 1. Sentiment Analysis ────────────────────────────────────────
-        # Analyze the emotional content of the latest user message and feed
-        # it into the affect system so Aura actually "reads the room."
+        # How the person who wrote the latest message sounds: a reading of them, for
+        # the parts of her that answer them.
         await self._organ(new_state, "_run_sentiment", self._run_sentiment(new_state, user_text))
 
         # ── 2. Anomaly Detection ─────────────────────────────────────────
@@ -471,20 +471,10 @@ class CognitiveIntegrationPhase(Phase):
             return
         try:
             ev = await self._sentiment_tracker.analyze(text, role="user")
-            # Blend sentiment-derived affect into the main affect state.
-            # We weight text sentiment at 40% and hardware at 60% so that
-            # Aura responds to conversational tone without ignoring physical
-            # system health.
-            blend = 0.4
-            if hasattr(state.affect, "valence"):
-                state.affect.valence = (
-                    state.affect.valence * (1 - blend) + ev.valence * blend
-                )
-            if hasattr(state.affect, "arousal"):
-                state.affect.arousal = (
-                    state.affect.arousal * (1 - blend) + ev.arousal * blend
-                )
-            # Store the full emotional vector for downstream phases
+            # The person's tone, kept for the parts of her that answer the person (core/social/witness.py,
+            # core/self/recognition.py). What the turn did to her is her appraisal's to say, and it has said it by now
+            # (core/affect/appraisal.py). Until 22 December 2026 two fifths of her valence was replaced with this tone here:
+            # told she had become very sad, she went from 0.53 to 0.03, and any plain question flattened what she felt.
             state.response_modifiers["user_sentiment"] = {
                 "valence": ev.valence,
                 "arousal": ev.arousal,
@@ -1019,12 +1009,7 @@ register_contract(
             "RL, plasticity — and fold their outputs into shared state."
         ),
         reads=("cognition.working_memory", "affect.valence", "affect.arousal"),
-        # affect.valence and affect.arousal: the sentiment organ blends the tone of what the
-        # person said into her affect (_run_sentiment). The measured writes predate 5 November,
-        # when nothing registered the organs and the blend never ran; on day run 4 (9 November
-        # 2026) it wrote both, undeclared, four times in its first 22 minutes, and her lineage
-        # refuses a receipt that writes outside its declaration.
-        writes=("response_modifiers", "transition_cause", "affect.valence", "affect.arousal"),
+        writes=("response_modifiers", "transition_cause"),
         preconditions=("state carries a cognition block",),
         branches=(
             BranchSpec(

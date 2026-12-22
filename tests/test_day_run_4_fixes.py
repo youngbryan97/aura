@@ -6,7 +6,8 @@ origin only when it is user-facing or autonomous, and her goal pass's was neithe
 standing-authority manager and never through the engine's own origin resolution, which is where it failed.
 
 CognitiveIntegrationPhase wrote affect.valence and affect.arousal outside its contract: the sentiment organ, live
-since 5 November, blends the person's tone into her affect.
+since 5 November, blended the person's tone into her affect. It no longer does
+(tests/test_words_about_her_do_not_become_her_feelings.py).
 """
 from __future__ import annotations
 
@@ -43,7 +44,7 @@ async def test_the_origin_the_engine_resolves_takes_her_goal_lease(tool, args):
     assert decision.approved and decision.grant_id == OWN_GOAL_GRANT, decision.reason
 
 
-def test_the_sentiment_organ_s_affect_blend_is_inside_its_phase_s_contract():
+def test_the_sentiment_organ_writes_nothing_its_phase_does_not_declare():
     import core.phases.cognitive_integration_phase as phase_module
 
     class Tracker:
@@ -59,7 +60,7 @@ def test_the_sentiment_organ_s_affect_blend_is_inside_its_phase_s_contract():
     transformation = provenance.begin_transformation("CognitiveIntegrationPhase", state)
     asyncio.run(phase._run_sentiment(state, "That is wonderful news, thank you!"))
     receipt = transformation.complete(state, publish_violation=False)
-    assert {"affect.valence", "affect.arousal"} <= set(receipt.observed_writes)
+    assert not {"affect.valence", "affect.arousal"} & set(receipt.observed_writes)
     assert receipt.undeclared_writes == ()
 
 
