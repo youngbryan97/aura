@@ -514,3 +514,33 @@ async def test_native_evaluator_scores_held_out_sqlite_readings_and_keeps_unsupp
     request["inputs"]["holdout"] = {"trace": traces[0], "feature_classes": training}
     leaked = await work_out_native_problem(json.dumps(request), max_chars=OBSERVED_PROBLEM_CHARS, within_s=8)
     assert leaked is not None and not leaked.complete and "absent from training" in leaked.text
+
+
+@pytest.mark.asyncio
+async def test_native_evaluator_applies_the_same_measured_fields_to_both_sqlite_traces(tmp_path):
+    from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, work_out_native_problem
+
+    databases = [_Transaction(tmp_path / f"{i}.sqlite", i) for i in (31, 97)]
+    try:
+        first, second = [_learn(db.instrument())[1]["trace"] for db in databases]
+    finally:
+        for db in databases:
+            db.close()
+    request = {"schema": "aura.native_problem.v1", "backend": "observed task evaluation", "inputs": {
+        "trace": first, "feature_fields": [["invoice"], ["account"]], "holdout": {"trace": second},
+    }}
+    async def read():
+        reply = await work_out_native_problem(json.dumps(request), within_s=8, max_chars=OBSERVED_PROBLEM_CHARS)
+        assert reply is not None
+        return reply
+
+    done = await read()
+    assert done.complete
+    evidence = done.receipt["worker_evidence"]
+    assert evidence["feature_fields"] == [["invoice"], ["account"]]
+    assert evidence["fitted_classes"] == len(evidence["estimates"]) == 4
+    assert evidence["holdout"]["scored"] == evidence["holdout"]["observations"]
+    assert evidence["holdout"]["mean_absolute_error"] < evidence["holdout"]["baseline_mean_absolute_error"]
+    request["inputs"]["feature_fields"] = [["missing"]]
+    invalid = await read()
+    assert not invalid.complete and "select scalars" in invalid.text

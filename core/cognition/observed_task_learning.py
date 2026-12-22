@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict, deque
 from collections.abc import Callable, Hashable
 from copy import deepcopy
@@ -101,29 +102,68 @@ class ObservedTaskProjection(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     trace: FiniteTraceSpec
-    feature_classes: dict[Annotated[str, Field(max_length=256)], _FeatureClass] = Field(max_length=FINITE_STATE_LIMIT)
+    feature_classes: dict[Annotated[str, Field(max_length=256)], _FeatureClass] | None = Field(
+        default=None, max_length=FINITE_STATE_LIMIT,
+    )
 
-    def checked_task(self, *, memory: FiniteOutcomeMemory | None = None) -> ObservedTask:
+    def checked_task(
+        self, *, memory: FiniteOutcomeMemory | None = None, fields: list[list[str]] | None = None,
+    ) -> tuple[ObservedTask, dict[str, str]]:
         task = ObservedTask.from_trace(self.trace, memory=memory)
         observed = {row.observation for name, row in task.world.states.items()
                     if row.terminal is None and name not in task._environment_resolvers}
-        if self.feature_classes.keys() != observed:
+        if fields is not None:
+            if self.feature_classes is not None:
+                raise ValueError("use either feature fields or individual observation classes")
+            return task, {reading: _project_fields(reading, fields) for reading in sorted(observed)}
+        if self.feature_classes is None or self.feature_classes.keys() != observed:
             raise ValueError("the projection must assign a class to each distinct nonterminal observation")
-        return task
+        return task, self.feature_classes
 
 
 class ObservedTaskEvaluation(ObservedTaskProjection):
     """Fit and optionally measure transfer to separately supplied observations."""
 
-    estimate: list[_FeatureClass] = Field(min_length=1, max_length=32)
+    estimate: list[_FeatureClass] | None = Field(default=None, min_length=1, max_length=32)
+    feature_fields: list[Annotated[list[Annotated[str, Field(min_length=1, max_length=64)]],
+                                   Field(min_length=1, max_length=6)]] | None = Field(
+        default=None, min_length=1, max_length=8,
+    )
     check_replay_policy: bool = False
     holdout: ObservedTaskProjection | None = None
 
 
+def _project_fields(reading: str, fields: list[list[str]]) -> str:
+    """Apply a fixed field projection with exact scalar identity and no fallback for missing fields."""
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        values = dict(pairs)
+        if len(values) != len(pairs):
+            raise ValueError("duplicate field")
+        return values
+
+    try:
+        record = json.loads(reading, object_pairs_hook=unique)
+        parts = []
+        for path in fields:
+            value = record
+            for key in path:
+                if not isinstance(value, dict):
+                    raise ValueError("field path must descend through records")
+                value = value[key]
+            if type(value) not in (str, int, float, bool, type(None)):
+                raise ValueError("feature fields must select scalar values")
+            parts.append(value)
+        label = json.dumps(parts, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+        if len(label) <= 128:
+            return label
+    except (ValueError, TypeError, KeyError, RecursionError) as exc:
+        raise ValueError("the requested feature fields must select scalars in every observed record") from exc
+    raise ValueError("a projected feature class exceeds the receipt limit")
+
+
 def _holdout_evaluation(
-    fitted: dict[Hashable, ObservedEstimate], holdout: ObservedTaskProjection,
+    fitted: dict[Hashable, ObservedEstimate], task: ObservedTask, labels: dict[str, str],
 ) -> dict[str, Any]:
-    task = holdout.checked_task()
     world, proof = task._checked_snapshot()
     groups = proof["class_by_state"]
     # Keep each public reading and verified outcome class once. A hidden
@@ -137,7 +177,7 @@ def _holdout_evaluation(
     baseline_errors = []
     unsupported = set()
     for observation, group in sorted(readings):
-        label = holdout.feature_classes[observation]
+        label = labels[observation]
         estimate = fitted.get(label)
         if estimate is None:
             unsupported.add(label)
@@ -147,7 +187,7 @@ def _holdout_evaluation(
         baseline_errors.append(abs(value - baseline))
     return {
         "certificate_sha256": proof["receipt_sha256"],
-        "feature_projection_sha256": canonical_request_hash(holdout.feature_classes),
+        "feature_projection_sha256": canonical_request_hash(labels),
         "observations": len(readings),
         "scored": len(errors),
         "unsupported_classes": sorted(unsupported),
@@ -158,19 +198,31 @@ def _holdout_evaluation(
 
 def evaluate_observed_task(spec: ObservedTaskEvaluation, *, memory: FiniteOutcomeMemory | None = None) -> dict[str, Any]:
     """Report means with their support, grounded in a rechecked outcome certificate."""
-    if spec.holdout is not None and spec.feature_classes.keys() & spec.holdout.feature_classes.keys():
-        raise ValueError("the holdout must use nonterminal readings absent from training")
-    task = spec.checked_task(memory=memory)
-    fitted = fit_observed_task_evaluator(task, lambda reading: spec.feature_classes[reading.observation])
+    fields = spec.feature_fields
+    if fields is not None and len({tuple(path) for path in fields}) != len(fields):
+        raise ValueError("feature field paths must be distinct")
+    if fields is None and spec.estimate is None:
+        raise ValueError("name the classes to estimate or specify feature fields")
+    task, labels = spec.checked_task(memory=memory, fields=fields)
+    held_task = held_labels = None
+    if spec.holdout is not None:
+        held_task, held_labels = spec.holdout.checked_task(fields=fields)
+        if labels.keys() & held_labels.keys():
+            raise ValueError("the holdout must use nonterminal readings absent from training")
+    fitted = fit_observed_task_evaluator(task, lambda reading: labels[reading.observation])
+    requested = spec.estimate if spec.estimate is not None else sorted(set(labels.values()))[:32]
     body = {
         "schema": "aura.observed_task_estimates.v1", "status": "proved",
         "source_certificate_sha256": task.certificate["receipt_sha256"],
-        "feature_projection_sha256": canonical_request_hash(spec.feature_classes),
+        "feature_projection_sha256": canonical_request_hash(labels),
         "estimates": {label: asdict(value) if (value := fitted.get(label)) is not None else None
-                      for label in spec.estimate},
+                      for label in requested},
     }
-    if spec.holdout is not None:
-        body["holdout"] = _holdout_evaluation(fitted, spec.holdout)
+    if fields is not None:
+        body["feature_fields"] = fields
+        body["fitted_classes"] = len(fitted)
+    if held_task is not None and held_labels is not None:
+        body["holdout"] = _holdout_evaluation(fitted, held_task, held_labels)
     if spec.check_replay_policy:
         world, certificate = task._checked_snapshot()
         policy, reason = _observable_policy(world, certificate, task._environment_resolvers)

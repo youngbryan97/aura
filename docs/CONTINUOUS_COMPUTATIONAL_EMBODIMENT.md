@@ -678,6 +678,12 @@ projected estimates beat the training-mean baseline on the scored readings.
 The feature projection and both traces are supplied. This measures
 bounded evaluator transfer under that projection.
 
+For structured observations, the request can supply one list of field paths
+for both traces. The evaluator groups equal scalar values without a per-state
+label list. Missing fields, duplicate object keys and composite values leave
+the requested evaluation open. A second SQLite regression applies the same
+two measured fields to a fresh transaction and scores every held-out reading.
+
 The same replay can follow a recorded action with several outcomes when
 the trace supplies and verifies its outcome inventory. The proof counts
 real control actions on the worst branch. A fresh observation and, when
