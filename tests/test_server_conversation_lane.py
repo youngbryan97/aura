@@ -19406,6 +19406,9 @@ async def test_a_checked_plot_survives_in_a_reply_to_a_mixed_request():
         assert len(markdown_fences(restore_checked_reply_plots(request, checked))) == 2
         in_another_turn, = markdown_fences(restore_checked_reply_plots("A different request.", rendered))
         assert json.loads(in_another_turn.body)["basis"] == "illustrative"
+        invalid = "```aura-plot\n" + json.dumps(plot).replace('"basis":', '"basis":null,"basis":', 1) + "\n```"
+        invalid_fence, checked_fence = markdown_fences(restore_checked_reply_plots(request, invalid))
+        assert invalid_fence.info == "text" and checked_fence.info == "aura-plot"
         code_example = "````markdown\n" + draft + "\n````"
         assert restore_checked_reply_plots("Show a Markdown example.", code_example) == code_example
         assert restore_checked_reply_plots("Could you explain that workshop?", reply) == reply

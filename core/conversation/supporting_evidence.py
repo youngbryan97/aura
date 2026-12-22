@@ -274,6 +274,9 @@ def restore_checked_reply_plots(request: str, reply: str) -> str:
             return None
         return value if isinstance(value, dict) else None
 
+    def plot_key(plot: dict) -> str:
+        return json.dumps(plot, separators=(",", ":"), sort_keys=True)
+
     digest = sha256(request.encode()).hexdigest()
     plots = {}
     for item in checked_specialist_observations():
@@ -283,7 +286,7 @@ def restore_checked_reply_plots(request: str, reply: str) -> str:
         for block in markdown_fences(text):
             if block.closed and block.info == "aura-plot" and len(block.body) <= 32_000:
                 if (observed := parse_plot(block.body)) is not None:
-                    plots.setdefault(canonical_request_hash(observed), text[block.start:block.end].strip())
+                    plots.setdefault(plot_key(observed), text[block.start:block.end].strip())
     if not plots and "aura-plot" not in reply:
         return reply
     blocks = markdown_fences(reply)
@@ -293,8 +296,10 @@ def restore_checked_reply_plots(request: str, reply: str) -> str:
             continue
         data = parse_plot(block.body)
         if data is None:
+            opening = reply[block.start:block.body_start].replace("aura-plot", "text", 1)
+            reply = reply[:block.start] + opening + reply[block.body_start:]
             continue
-        identity = canonical_request_hash(data)
+        identity = plot_key(data)
         if block.closed and identity in plots:
             replacement = "" if identity in delivered else plots[identity]
             delivered.add(identity)
@@ -302,7 +307,7 @@ def restore_checked_reply_plots(request: str, reply: str) -> str:
                 replacement += "\n"
             reply = reply[:block.start] + replacement + reply[block.end:]
             continue
-        if data.get("basis") == "computed":
+        if data.get("basis") in ("computed", "observed"):
             data["basis"] = "illustrative"
             rendered = json.dumps(data, separators=(",", ":"))
             terminator = "\n" if block.body.endswith("\n") else ""
