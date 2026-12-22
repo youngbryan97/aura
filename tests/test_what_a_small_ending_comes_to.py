@@ -994,7 +994,7 @@ def test_a_game_record_refresh_keeps_compatible_unpublished_capture_proofs(monke
     assert practice._held("board", (2, 2)) is refreshed
 
 
-def test_practice_builds_the_curriculum_from_reopened_indexed_proofs(monkeypatch):
+def test_practice_builds_the_curriculum_from_reopened_indexed_proofs(monkeypatch, tmp_path):
     import numpy as np
 
     import core.agency.practising_between_games as practice
@@ -1010,10 +1010,13 @@ def test_practice_builds_the_curriculum_from_reopened_indexed_proofs(monkeypatch
     calls = []
     tiers = []
     kept = {"rules": rules}
+    catalogue = tmp_path / "rules"
+    catalogue.mkdir()
+    published = catalogue / "new-proof.json"
 
     def reopen(family):
         calls.append(family)
-        return {material: proof}
+        return {material: proof} if published.is_file() else {}
 
     def curriculum(_rules, *, through, **_kwargs):
         tiers.append(through)
@@ -1021,13 +1024,21 @@ def test_practice_builds_the_curriculum_from_reopened_indexed_proofs(monkeypatch
 
     monkeypatch.setattr(practice, "_held", lambda *_args: kept)
     monkeypatch.setattr(practice, "_called_away", lambda: False)
+    monkeypatch.setattr(retained, "_scope", lambda _family: ("rules", "rules", catalogue))
     monkeypatch.setattr(retained, "retained_endings", reopen)
     monkeypatch.setattr(endings, "endings_worth_working_out", curriculum)
     for _ in range(2):
         assert practice._work_out_an_ending("Practice", (0, 0)) == 0
     assert len(calls) == 1
+    assert material not in kept["endings"] and tiers == [4, 4]
+    pending = catalogue / ".pending"
+    pending.write_text("checked")
+    pending.replace(published)
+    for _ in range(2):
+        assert practice._work_out_an_ending("Practice", (0, 0)) == 0
+    assert len(calls) == 2
     assert kept["endings"][material] is proof
-    assert tiers == [7, 7]
+    assert tiers == [4, 4, 7, 7]
     assert "endings_pending_save" not in kept
 
 

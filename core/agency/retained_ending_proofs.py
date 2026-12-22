@@ -65,14 +65,31 @@ def _worked_under(folder: Path) -> str:
     return account if hashlib.sha256(account.encode()).hexdigest() == folder.name else ""
 
 
+def _other_scopes(directory: Path) -> list[Path]:
+    return [folder for folder in sorted(directory.parent.glob("*"))[:_LIMIT] if folder != directory]
+
+
+def retained_endings_revision(family: Family) -> tuple[str, tuple[tuple[str, int, int], ...]]:
+    """Observe atomic catalogue publications without opening any proof bodies."""
+    _, scope, directory = _scope(family)
+    revision = []
+    for folder in (directory, *_other_scopes(directory)):
+        try:
+            standing = folder.stat()
+        except OSError:
+            continue
+        revision.append((folder.name, standing.st_ino, standing.st_mtime_ns))
+    return scope, tuple(revision)
+
+
 def _kept_under_any(directory: Path, description: str, pieces: tuple[Piece, ...] | None) -> Iterator[tuple[Path, str]]:
     """The manifests that may hold what is asked for, each with the account it was worked out under: those kept under
     the very account in hand first, so that nothing found under another is read in their place."""
     own = (sorted(directory.glob("*.json"))[:_LIMIT] if pieces is None
            else [directory / f"{canonical_request_hash(tuple(sorted(pieces)))}.json"])
     yield from ((manifest, description) for manifest in own)
-    for folder in sorted(directory.parent.glob("*"))[:_LIMIT]:
-        if folder != directory and (account := _worked_under(folder)):
+    for folder in _other_scopes(directory):
+        if account := _worked_under(folder):
             yield from ((manifest, account) for manifest in sorted(folder.glob("*.json"))[:_LIMIT])
 
 

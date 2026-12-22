@@ -4336,7 +4336,11 @@ agreed with Syzygy at 17,953 legal sampled placements and joined the
 same scoped catalogue. Progressive practice starts from small material,
 advances from completed tiers and prioritizes positions observed in play
 or retained as search gaps. An exhausted attempt leaves a class open
-and allows other candidates to proceed.
+and allows other candidates to proceed. Between practice rounds, the
+curriculum checks the catalogue revision for its rule scope. It reopens
+eligible proofs after an atomic publication and keeps the open pages
+across unchanged rounds. A regression publishes a five-piece proof
+between two rounds and checks that the next round advances the curriculum.
 
 On 17 December the guarded king-and-three-queens versus king-and-knight run
 completed 39 passes over 9,640,732,816 legal placements. It used four workers,
