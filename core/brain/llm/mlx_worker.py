@@ -5675,7 +5675,7 @@ def _mlx_worker_loop_part_25(batch_prompt, batch_result, ipc_writer, job, n, tok
     ipc_writer.put(batch_payload)
     return texts
 
-def _mlx_worker_loop_min_p(job, logger, make_sampler, max_tokens, temp, tokenizer, top_p):
+def _mlx_worker_loop_min_p(job, logger, make_sampler, max_tokens, temp, tokenizer, top_p, native_thinking=None):
     min_p = _admit_sampling_control(job, "min_p")
     repetition_penalty = _admit_sampling_control(job, "repetition_penalty")
 
@@ -5702,7 +5702,8 @@ def _mlx_worker_loop_min_p(job, logger, make_sampler, max_tokens, temp, tokenize
         _rp = repetition_penalty
         _rcs = max(1, min(_safe_int(job.get("repetition_context_size"), 30), 512))
         _pp = _admit_sampling_control(job, "presence_penalty")
-        if _rp and _rp > 1.0:
+        # Off while she works something out, as in _mlx_worker_loop_v11_hardening_logits.
+        if _rp and _rp > 1.0 and native_thinking is not True:
             lp = make_logits_processors(
                 repetition_penalty=_rp,
                 repetition_context_size=_rcs,
@@ -6018,7 +6019,7 @@ def _mlx_worker_loop_last_guard_before(e, ipc_writer, logger, job=None, action=N
         }
     )
 
-def _mlx_worker_loop_v11_hardening_logits(job, logger, repetition_penalty, tokenizer):
+def _mlx_worker_loop_v11_hardening_logits(job, logger, repetition_penalty, tokenizer, native_thinking=None):
     # [v11.0 HARDENING] Logits Processors (JSON Enforcement)
     # [v11.0 HARDENING] Logits Processors (JSON Enforcement & Penalties)
     logits_processors = []
@@ -6030,7 +6031,10 @@ def _mlx_worker_loop_v11_hardening_logits(job, logger, repetition_penalty, token
         _rp = job.get("repetition_penalty", repetition_penalty)
         _rcs = job.get("repetition_context_size", 64)
         _pp = job.get("presence_penalty", 0.0)
-        if _rp and _rp > 1.0:
+        # Working says its numbers again: every step of a sum repeats the ones before it, and the answer is a number just
+        # said. A penalty on what was said lately makes the right token the one that costs most. Ten training problems on
+        # 21 December 2026: 10 right in 9,564 tokens without it, 8 right in 12,628 with it, at the same temperature.
+        if _rp and _rp > 1.0 and native_thinking is not True:
             lp = make_logits_processors(
                 repetition_penalty=_rp,
                 repetition_context_size=_rcs,
@@ -6827,7 +6831,8 @@ def _mlx_worker_loop(
                         logger.debug("make_sampler signature introspection unavailable")
                     kwargs["sampler"] = sampler_of(make_sampler, **sampler_kwargs)
 
-                logits_processors = _mlx_worker_loop_v11_hardening_logits(job, logger, repetition_penalty, tokenizer)
+                logits_processors = _mlx_worker_loop_v11_hardening_logits(
+                    job, logger, repetition_penalty, tokenizer, native_thinking)
 
                 if schema:
                     try:
@@ -9126,7 +9131,8 @@ def _mlx_worker_loop(
                     max_tokens,
                     _window_left,
                 )
-                kwargs, logits_processors = _mlx_worker_loop_min_p(job, logger, make_sampler, max_tokens, temp, tokenizer, top_p)
+                kwargs, logits_processors = _mlx_worker_loop_min_p(
+                    job, logger, make_sampler, max_tokens, temp, tokenizer, top_p, native_thinking)
 
                 try:
                     semantic_terminal_guard = build_semantic_completion_terminal_guard(
