@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from core.cognition.paired_delimiters import complete_delimiter_prefix
+
 __all__ = ["DeferredWork", "ENGINES", "Worked", "worked_apart"]
 
 _MODULE = "core.cognition.worked_apart"
@@ -1840,6 +1842,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "finite abstraction transfer": _finite_abstraction_transfer,
     "quantity bounds": bound_supplied_quantity, "python syntax": _python_syntax,
     "integer function plot": _integer_function_plot,
+    "paired delimiters": complete_delimiter_prefix,
     "scale diagram": _scale_diagram,
     "thermal equilibration": _thermal_equilibration,
     "numeric scale": _numeric_scale,

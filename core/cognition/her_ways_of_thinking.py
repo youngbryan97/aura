@@ -79,6 +79,7 @@ from core.cognition.lattice_tiles import LatticeTilesSpec
 from core.cognition.numeric_scale import NumericScale, read_numeric_scale_request
 from core.cognition.observed_dynamics import MotionInvestigation
 from core.cognition.observed_task_learning import ObservedTaskEvaluation
+from core.cognition.paired_delimiters import PairedDelimiters, read_paired_delimiters
 from core.cognition.plot_integer_function import IntegerFunctionPlot
 from core.cognition.ranked_threshold_game import RankedThresholdGame
 from core.cognition.scale_diagram import ScaleDiagram, read_written_scale_comparison
@@ -630,6 +631,13 @@ async def finite_abstraction_transfer(concern: Concern) -> Worked | DeferredWork
             "transports tile-local positions and checks which permutations preserve unit adjacency")
 async def lattice_tiles(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("lattice tiles", LatticeTilesSpec, concern)
+
+
+@_exact_way("paired delimiters", PairedDelimiters, "completing nested delimiters",
+            "checks the nesting and derives the required closing sequence",
+            read_surface=read_paired_delimiters)
+async def paired_delimiters(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("paired delimiters", PairedDelimiters, concern)
 
 
 @_exact_way("integer function plot", IntegerFunctionPlot, "plotting a function on integer inputs",

@@ -518,6 +518,13 @@ counts for the same role leave the request open. A paired CPU replay of
 and without this change. That replay used the direct reader and found
 22 exact, six incorrect and 20 unresolved readings in each run.
 
+The paired-delimiter specialist checks arbitrary declared token pairs in one
+pass. It derives the unique shortest closing suffix for a valid prefix or
+identifies the first position that an appended suffix cannot repair. The
+same solver handles ordinary brackets and named control markers. It
+accepts a typed problem or an explicitly delimited bracket request in the
+native reader. [Delimiter tests](../tests/test_paired_delimiters.py)
+
 An interrupted read-only alternative now retains the replacement plan, the
 verified steps it carried forward, and the attempted reads for each clause.
 Resumption continues that plan and skips previously exhausted alternatives.
