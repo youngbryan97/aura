@@ -85,6 +85,15 @@ def test_a_made_up_tool_is_judged_on_all_it_was_given():
     assert what_became(line, turn(call("label_printer", label_text="plum jam", copies=2)), own) == "wrong"
 
 
+def test_a_number_its_author_wrote_whole_is_the_same_number():
+    paint = {"name": "paint", "wanted": "Someone wants paint.", "inputs": {
+        "area": {"question": "How large is it?", "needed": True, "kind": "number"},
+        "coats": {"question": "How many coats?", "needed": True, "kind": "whole number"}}}
+    line, own = {"part": "own_tools", "ability": "paint", "given": {"area": 19, "coats": 1}}, {"paint": made_up(paint)}
+    assert what_became(line, turn(call("paint", area=19.0, coats=1)), own) == "exact"
+    assert what_became(line, turn(call("paint", area=19.5, coats=1)), own) == "wrong"
+
+
 def test_labels_that_are_not_in_the_words_are_pointed_out():
     good = {"cases": [{**READ, "said": "read me notes/a.txt"}], "own_tools": [{**PRINTER, "cases": [{"said": "2 labels", "given": {"copies": 2}}]}]}
     assert labels_to_look_at(good) == []

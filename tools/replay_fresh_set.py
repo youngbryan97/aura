@@ -90,13 +90,20 @@ def as_it_would_answer(name: str, given: Mapping[str, Any]) -> dict[str, Any]:
     return done
 
 
+def _forms(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else [value]
+
+
 def _right(ability: str, given: Mapping[str, Any], call: Any, own: Mapping[str, Any]) -> bool:
     from tests.fixtures.inputs_to_work_out import Case
     from tools.measure_what_each_input_is import EXACT, ITS_SKILL, _same, judged
 
     if ability in own:
         said = {name: value for name, value in call.arguments.items() if value is not None}
-        return call.skill == ability and said.keys() == given.keys() and all(_same(said[name], given[name]) for name in given)
+        # An author who writes 8 for an input that takes any number means the 8.0 her tool is given.
+        numbers = {name for name, value in said.items() if type(value) is float}
+        return call.skill == ability and said.keys() == given.keys() and all(
+            _same(said[name], [float(one) if name in numbers and type(one) is int else one for one in _forms(given[name])]) for name in given)
     return call.skill == ITS_SKILL[ability] and judged(Case(ability, "", dict(given), frozenset()), call.arguments)[0] == EXACT
 
 
