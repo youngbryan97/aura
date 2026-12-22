@@ -126,3 +126,36 @@ def test_both_projections_must_be_explicitly_requested_by_name():
         "calibration", "calibration", 1, 2)
     assert read(phrase.replace("with the calibration", "with the old calibration")) is None
     assert read(phrase + " after approval") is None
+
+
+def test_a_second_way_that_is_too_long_still_leaves_two_ways():
+    """Found by 30,000 random sets on 22 December 2026: three had a second consumer whose route did not fit the bound, and the first
+    was taken as the only one."""
+    def operations(*joins):
+        return {
+            "decode": CalculationContract(
+                ResultTransform("decode", "raw", "Decode samples.", derived_output="series"),
+                {"raw": Samples}, {"series": ResultPort(Series, _unused)},
+            ),
+            "estimate": CalculationContract(
+                ResultTransform("fit", "observations", "Estimate calibration.", derived_output="calibration"),
+                {"observations": Series}, {"calibration": ResultPort(Calibration, _unused)},
+            ),
+            "direct": CalculationContract(
+                ResultTransform("fit", "raw", "Read a calibration off the samples.", derived_output="calibration"),
+                {"raw": Samples}, {"calibration": ResultPort(Samples, _unused)},
+            ),
+        } | {
+            name: CalculationContract(ResultTransform("compare", "left", "Compare.", peer_field="right"), {"left": left, "right": right}, {})
+            for name, left, right in joins
+        }
+
+    def plan(bound, *joins):
+        return [step.tool for step in plan_result_pair(
+            "compare", "calibration", {"sample": ResultPort(Samples, _unused)}, {"peer_sample": ResultPort(Samples, _unused)},
+            operations(*joins), max_steps=bound, peer_projection="calibration")]
+
+    short, long = ("short", Calibration, Samples), ("long", Calibration, Calibration)
+    assert plan(4, short) == ["decode", "estimate", "direct", "short"]
+    assert plan(4, long) == [] and plan(5, long) == ["decode", "estimate", "decode", "estimate", "long"]
+    assert plan(4, short, long) == plan(5, short, long) == []

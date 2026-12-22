@@ -123,9 +123,8 @@ def plan_result_pair(
         if any(one.indeterminate for one in operands):
             return ()
         left, right = operands
-        route = (*left.calculations, *right.calculations, PlannedCalculation(name, left.port, right.port))
-        if len(route) <= max_steps:
-            possible.append(route)
+        possible.append((*left.calculations, *right.calculations, PlannedCalculation(name, left.port, right.port)))
         if len(possible) > 1:
             return ()
-    return possible[0] if len(possible) == 1 else ()
+    # A second way that is too long is still a second way, so it is counted before the length is looked at.
+    return possible[0] if len(possible) == 1 and len(possible[0]) <= max_steps else ()
