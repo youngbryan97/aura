@@ -31,7 +31,7 @@ from typing import Any, get_args, get_origin
 import numpy as np
 
 from core.cognition.said_without_its_name import only_described, stands_for_what_was_named_before
-from core.cognition.units_asked_about import count_role, unit_asked_in, unit_role
+from core.cognition.units_asked_about import number_role, unit_asked_in, unit_role
 from core.cognition.values_in_words import (
     _in_its_unit,
     an_amount,
@@ -47,6 +47,9 @@ from core.cognition.what_each_input_is import (
     _argument_metadata,
     _could_be,
     _measure_in_unit,
+    _number_role_head,
+    _role_label,
+    _role_words,
     _semantic_type,
     held_in,
 )
@@ -257,7 +260,7 @@ def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed], *,
     roles = {}
     if answers and any(one.sort == "number" and one.role_label and one.measure is None for one in ones):
         for name in names:
-            if {int, float} & _kinds(way.form.model_fields[name]) and (role := count_role(way.asked_for[name])):
+            if {int, float} & _kinds(way.form.model_fields[name]) and (role := number_role(way.asked_for[name])):
                 roles.setdefault(role, []).append(name)
     # "How many pixels wide is it?" and "How many pixels high?" count the same thing, so the word says nothing of which is meant.
     roles = {role: named for role, named in roles.items() if len(named) == 1}
@@ -548,13 +551,33 @@ def _given_to(way: _Way, said: str, held: Sequence[Held], exact: Sequence[Held],
     for (name, value, _), one in zip(choices, pointed[len(names):], strict=True):
         if (worth := one.best()[0]) > max(0.0, chosen.get(name, 0.0)):
             given[name], chosen[name] = value, worth
-    taken = separate + [one.at for one in placed.values()] + ([sized] if sized else [])
+    taken = separate + [_number_span(way, name, one, said) for name, one in placed.items()]
+    if sized:
+        taken.append(sized)
     unclear = _pointed_at(way, said, held, answers, given, taken)
     if any(all(apart(one.at, at) for at in taken) for one in exact):
         # Something exact was said that is no input and no part of one, so something that was said has not been read.
         return None
     lacks = [name for name in way.wanted.needs if name not in given and name not in unclear]
     return Read(way.tool, way.selector, way.action, given, (*lacks, *unclear), sure)
+
+
+def _number_span(way: _Way, name: str, one: Held, said: str) -> tuple[int, int]:
+    """Reserve a directly addressed number and its contiguous nominal label."""
+    if (one.sort != "number" or one.measure is not None or not one.role_label
+            or number_role(way.asked_for[name]) != one.role_label):
+        return one.at
+    document = parse(said)
+    for word in document or ():
+        if word.idx != one.at[0] or word.dep_ not in {"appos", "nummod"}:
+            continue
+        head = _number_role_head(word, word.head)
+        if head.pos_ != "NOUN" or _role_label(head, unit_at=word.i) != one.role_label:
+            continue
+        words = sorted((*_role_words(head, unit_at=word.i), word), key=lambda token: token.i)
+        if len(words) == words[-1].i - words[0].i + 1:
+            return words[0].idx, max(one.at[1], words[-1].idx + len(words[-1]))
+    return one.at
 
 
 def _pointed_at(way: _Way, said: str, held: Sequence[Held], answers: Mapping[str, Pointed], given: dict[str, Any],

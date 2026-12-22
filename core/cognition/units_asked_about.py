@@ -1,7 +1,7 @@
 """Which unit a tool's own question asks for, and which of two units is the one already there.
 
 A tool says which question each of its inputs answers: "How far, in metres?", "What unit is it in now?". Her reader of requests
-(reading_a_request.py) needs to know from that question alone what unit a number is wanted in, what is being counted, and whether
+(reading_a_request.py) needs to know from that question alone what unit a number is wanted in, what is being counted or numbered, and whether
 a unit is the one something has or the one it is wanted in. Her grammar reads it. No request is looked at here.
 """
 from __future__ import annotations
@@ -12,7 +12,7 @@ from core.cognition.what_each_input_is import _role_label
 from core.engineering.units import QuantityInput
 from core.language.english_grammar import parse
 
-__all__ = ["count_role", "unit_asked_in", "unit_role"]
+__all__ = ["number_role", "unit_asked_in", "unit_role"]
 
 
 def _counts(document: Any) -> list[Any]:
@@ -20,10 +20,20 @@ def _counts(document: Any) -> list[Any]:
             and any(child.lemma_ == "how" and child.dep_ == "advmod" for child in word.children)]
 
 
-def count_role(question: str) -> str:
-    """Read the counted noun phrase from a declared input question."""
-    counted = _counts(parse(question) or ())
-    return _role_label(counted[0].head, unit_at=counted[0].i) if len(counted) == 1 else ""
+def number_role(question: str) -> str:
+    """Read the noun phrase counted or numbered by a declared input question."""
+    document = parse(question)
+    if not document:
+        return ""
+    counted = _counts(document)
+    if len(counted) == 1:
+        return _role_label(counted[0].head, unit_at=counted[0].i)
+    interrogative = document[0]
+    number = interrogative.head
+    if interrogative.tag_ not in {"WDT", "WP"} or number.lemma_ != "number" or number.pos_ != "NOUN":
+        return ""
+    nouns = [one for one in number.lefts if one.dep_ in {"compound", "amod"} and one.pos_ == "NOUN"]
+    return _role_label(nouns[0]) if len(nouns) == 1 else ""
 
 
 def unit_asked_in(question: str) -> QuantityInput | None:

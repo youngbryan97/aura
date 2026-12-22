@@ -800,8 +800,17 @@ def _role_words(noun: Any, *, unit_at: int | None = None) -> list[Any]:
     words = [noun]
     for child in noun.lefts:
         if child.i != unit_at and child.dep_ in ("compound", "amod"):
-            words.extend(child.subtree)
+            words.extend(word for word in child.subtree if word.i != unit_at)
     return sorted(words, key=lambda word: word.i)
+
+
+def _number_role_head(token: Any, head: Any) -> Any:
+    # The parser can attach a count to the first noun in a compound.
+    # Only a contiguous noun compound shares that count.
+    if (token.dep_ == "nummod" and head.dep_ == "compound" and head.head.pos_ == "NOUN"
+            and token.i + 1 == head.i and head.i + 1 == head.head.i):
+        return head.head
+    return head
 
 
 def _role_label(noun: Any, *, unit_at: int | None = None) -> str:
@@ -1133,9 +1142,10 @@ def _held_in(
         )
         if unit is not None and head == unit and head.dep_ in ("compound", "amod"):
             head = unit.head
-        if (token.dep_ in ("appos", "nummod") and head.pos_ == "NOUN" and head.idx not in stands_in
+        role_head = _number_role_head(token, head) if sort == "number" else head
+        if (token.dep_ in ("appos", "nummod") and role_head.pos_ == "NOUN" and role_head.idx not in stands_in
                 and in_request(token)):
-            role_label = _role_label(head, unit_at=unit.i if unit is not None else None)
+            role_label = _role_label(role_head, unit_at=unit.i if unit is not None else token.i)
         if sort == "number" and unit is not None:
             relation = _quantity_genitive(token, unit)
             if relation is not None and in_request(relation[0]) and in_request(token):

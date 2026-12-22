@@ -121,6 +121,36 @@ def test_novel_count_inputs_are_bound_by_their_declared_noun_phrases():
     assert reading_of(conflict, tools, points=pointing({declaration: (conflict, 8.0)})) is None
 
 
+def test_novel_numbered_and_counted_fields_hold_their_entire_addresses():
+    class SignalCheck(BaseModel):
+        wanted: ClassVar[dict[str, Wanted]] = {
+            "": Wanted("Someone wants a signal checked.", ("slot", "windows"), ("note",)),
+        }
+        asked_for: ClassVar[dict[str, str]] = {
+            "slot": "Which calibration slot number should be checked?",
+            "windows": "How many sample windows should be kept?",
+            "note": "What note should accompany the check?",
+        }
+        slot: int
+        windows: int
+        note: str | None = None
+
+    tool = SignalCheck.wanted[""].sentence
+    tools = {"signal_check": SignalCheck}
+    for said in (
+        "Check the signal on calibration slot 4 with 6 sample windows.",
+        "Check the signal with 6 sample windows on calibration slot 4.",
+    ):
+        given = reading_of(said, tools, points=pointing({
+            tool: (said, 8.0),
+            SignalCheck.asked_for["slot"]: ("6", 6.0),
+            SignalCheck.asked_for["windows"]: ("4", 6.0),
+            SignalCheck.asked_for["note"]: ("calibration slot", 5.0),
+        }))
+        assert given is not None and given.open == ()
+        assert given.arguments == {"slot": 4, "windows": 6}
+
+
 @pytest.mark.parametrize(("unit", "expected"), (("centimeters", 30), ("seconds", None)))
 def test_a_novel_tool_takes_the_unit_declared_in_its_question(unit, expected):
     class FixtureGap(BaseModel):
