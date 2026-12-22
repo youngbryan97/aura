@@ -532,6 +532,14 @@ same solver handles ordinary brackets and named control markers. It
 accepts a typed problem or an explicitly delimited bracket request in the
 native reader. [Delimiter tests](../tests/test_paired_delimiters.py)
 
+The same computation can audit recorded open stacks in order. It identifies
+the first inconsistent checkpoint and keeps both the recorded and computed
+stacks in the receipt. An independent adjacent-pair reducer agreed on all
+1,365 prefixes through length five for two delimiter pairs. A retrospective
+run on the 20 public BBEH Mini delimiter questions matched 19 labels and
+missed one using a standalone format adapter. Those questions still need
+an ordinary-language route that can bind the complete trace.
+
 An interrupted read-only alternative now retains the replacement plan, the
 verified steps it carried forward, and the attempted reads for each clause.
 Resumption continues that plan and skips previously exhausted alternatives.

@@ -40,3 +40,29 @@ async def test_symbolic_tokens_can_be_supplied_without_an_english_reader():
     assert answer.receipt["worker_evidence"] == {
         "status": "refuted", "position": 1, "token": "</section>", "expected": None,
     }
+
+
+@pytest.mark.asyncio
+async def test_native_audit_reports_the_first_incorrect_checkpoint():
+    inputs = {
+        "tokens": ["begin", "await", "ready", "end"], "pairs": {"begin": "end", "await": "ready"},
+        "checkpoints": [
+            {"consumed": 0, "stack": []},
+            {"consumed": 2, "stack": ["begin"]},
+            {"consumed": 4, "stack": []},
+        ],
+    }
+    request = {"schema": "aura.native_problem.v1", "backend": "paired delimiters", "inputs": inputs}
+    answer = await work_out_native_directive(json.dumps(request), within_s=5)
+    assert answer is not None and answer.complete
+    assert answer.receipt["worker_evidence"] == {
+        "status": "refuted", "checkpoint": 2, "checked_tokens": 2,
+        "reported_stack": ["begin"], "actual_stack": ["begin", "await"],
+    }
+
+    inputs["checkpoints"][1]["stack"].append("await")
+    _, _, _, evidence = complete_delimiter_prefix(inputs)
+    assert evidence == {"status": "proved", "checked_tokens": 4, "suffix": [], "checked_checkpoints": 3}
+    inputs["checkpoints"].reverse()
+    with pytest.raises(ValueError, match="checkpoints must follow the input order"):
+        complete_delimiter_prefix(inputs)
