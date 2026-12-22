@@ -418,3 +418,88 @@ class TestContinuousGrowth:
         hits = refreshed.search("lunar geology basalt", limit=1)
         assert hits and hits[0].title == "Lunar geology"
         assert refreshed.search("stale content previous", limit=1)[0:0] == []
+
+
+class TestANewerDumpKeepsWhatSheKept:
+    """A newer Wikipedia replaces the old one. The pages her own searches kept are hers and come with her."""
+
+    @staticmethod
+    def _dump(path: Path, title: str, body: str) -> Path:
+        import bz2
+
+        path.write_bytes(bz2.compress((
+            '<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/">'
+            f"<page><title>{title}</title><ns>0</ns><id>1</id><revision><id>1</id><text>{body}</text></revision></page></mediawiki>"
+        ).encode()))
+        return path
+
+    @staticmethod
+    def _run(monkeypatch, *said: str) -> int:
+        import sys
+
+        from tools.knowledge_substrate import ingest_wikipedia
+
+        monkeypatch.setattr(sys, "argv", ["ingest_wikipedia.py", *said])
+        return ingest_wikipedia.main()
+
+    @pytest.fixture
+    def hers(self, tmp_path):
+        from core.knowledge.local_corpus import PublishedPassage
+        from core.knowledge.passage_index import build
+
+        live = LocalCorpusStore(tmp_path / "corpus.db")
+        live.add_documents([(f"Old article {n}", "Stale words about the moon. " * 12, "wikipedia") for n in range(5)])
+        observed = PublishedPassage("Oak galls were boiled for ink.", "https://example.org/ink", "a" * 64, time.time() - 60)
+        assert live.add_retained_document("Ink", "Oak galls were boiled for ink.", artifact_id="ink", publication=observed)
+        assert live.add_retained_document("A heron", "The heron stood in the river all morning.", artifact_id="heron")
+        build(tmp_path / "corpus.db", tmp_path / "paragraphs.tantivy")
+        return live, observed
+
+    def test_her_pages_come_with_their_records_and_can_be_found(self, tmp_path, monkeypatch, hers):
+        from core.knowledge.passage_index import PassageIndex
+
+        _live, observed = hers
+        dump = self._dump(tmp_path / "enwiki-20261201-pages.xml.bz2", "Lunar geology", "Fresh words about basalt plains. " * 12)
+        assert self._run(monkeypatch, "--dump", str(dump), "--db", str(tmp_path / "corpus.db"), "--rebuild") == 0
+        new = LocalCorpusStore(tmp_path / "corpus.db")
+        assert new.document_count() == 3 and new.snapshot_date() == "2026-12-01"
+        (ink,) = new.search("oak galls boiled ink", limit=1)
+        assert new.published_passage(ink.doc_id) == (observed, "Oak galls were boiled for ink.")
+        # Kept before, so neither is kept a second time.
+        assert not new.add_retained_document("Ink", "Oak galls were boiled for ink.", artifact_id="ink", publication=observed)
+        assert not new.add_retained_document("A heron", "The heron stood in the river all morning.", artifact_id="heron")
+        index = PassageIndex(tmp_path / "paragraphs.tantivy", tmp_path / "corpus.db")
+        assert [one.title for one in index.search("a heron in the river", limit=1)] == ["A heron"]
+        assert [one.title for one in index.search("basalt plains", limit=1)] == ["Lunar geology"]
+        assert LocalCorpusStore(tmp_path / "corpus.db.before").document_count() == 7
+
+    def test_a_copy_kept_beside_changes_nothing_and_her_pages_are_carried_once(self, tmp_path, monkeypatch, hers):
+        from tools.knowledge_substrate.ingest_wikipedia import carry_what_she_kept
+
+        dump = self._dump(tmp_path / "new.xml.bz2", "Lunar geology", "Fresh words about basalt plains. " * 12)
+        assert self._run(monkeypatch, "--dump", str(dump), "--db", str(tmp_path / "corpus.db"), "--rebuild", "--stay-beside") == 0
+        assert LocalCorpusStore(tmp_path / "corpus.db").document_count() == 7
+        beside = tmp_path / "corpus.db.rebuild.tmp"
+        assert LocalCorpusStore(beside).document_count() == 3
+        assert carry_what_she_kept(tmp_path / "corpus.db", beside) == 0 and LocalCorpusStore(beside).document_count() == 3
+
+    def test_a_library_being_written_to_is_not_changed_over(self, tmp_path, hers):
+        import sqlite3
+
+        from tools.knowledge_substrate.ingest_wikipedia import change_over
+
+        LocalCorpusStore(tmp_path / "new.db").add_documents([("Lunar geology", "Fresh words. " * 30, "wikipedia")])
+        (tmp_path / "new.tantivy").mkdir()
+        reading = sqlite3.connect(tmp_path / "corpus.db")
+        writing = sqlite3.connect(tmp_path / "corpus.db")
+        reading.execute("BEGIN")
+        reading.execute("SELECT count(*) FROM docs").fetchone()
+        writing.execute("INSERT INTO meta(key, value) VALUES('now', 'writing')")
+        writing.commit()
+        try:
+            with pytest.raises(RuntimeError, match="written to"):
+                change_over(tmp_path / "new.db", tmp_path / "new.tantivy", tmp_path / "corpus.db", tmp_path / "paragraphs.tantivy")
+        finally:
+            reading.close()
+            writing.close()
+        assert LocalCorpusStore(tmp_path / "corpus.db").document_count() == 7

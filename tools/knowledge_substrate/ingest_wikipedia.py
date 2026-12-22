@@ -19,6 +19,9 @@ One command, bounded, resumable:
   that many pages (parse-only) before inserting again
 - bounded: --max-pages and --deadline-minutes both stop the run cleanly,
   flushing the current batch and recording progress
+- --rebuild takes a newer dump. It builds a new library beside hers, carries
+  over the pages she kept herself, indexes it, and then changes the two over.
+  The old one is left beside it as <name>.before
 """
 from __future__ import annotations
 
@@ -26,6 +29,8 @@ import argparse
 import bz2
 import logging
 import re
+import shutil
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -186,6 +191,74 @@ def ingest(
     }
 
 
+#: What an ingest records about the dump itself. A new copy has its own.
+_OF_THE_DUMP = ("schema_version", "sources", "snapshot")
+
+
+def carry_what_she_kept(old_db: Path, new_db: Path, *, source_label: str = "wikipedia") -> int:
+    """Copy into a new library every document of the old one that no dump gave it: the pages her searches kept, with when and where
+    each was read. All of them or none. Returns how many; 0 where they were carried before."""
+    store = LocalCorpusStore(new_db)
+    if not old_db.exists() or store.get_meta("kept_pages_carried", ""):
+        return 0
+    store.set_meta("sources", source_label)
+    conn = sqlite3.connect(f"file:{new_db}", uri=True, timeout=30.0)
+    try:
+        conn.execute("ATTACH DATABASE ? AS old", (f"file:{old_db}?mode=ro",))
+        conn.execute("BEGIN IMMEDIATE")
+        # A library made before publications were recorded has no table of them.
+        publications = conn.execute("SELECT 1 FROM old.sqlite_master WHERE name = 'published_passages'").fetchone()
+        became: dict[str, str] = {}
+        kept = conn.execute("SELECT id, title, source, ingested_at FROM old.docs WHERE source != ? ORDER BY id", (source_label,)).fetchall()
+        for was, title, source, when in kept:
+            now = conn.execute("INSERT INTO docs(title, source, ingested_at) VALUES(?,?,?)", (title, source, when)).lastrowid
+            conn.execute("INSERT INTO docs_fts(rowid, title, body) SELECT ?, title, body FROM old.docs_fts WHERE rowid = ?", (now, was))
+            if publications:
+                conn.execute("INSERT INTO published_passages SELECT ?, fetched_at, observation FROM old.published_passages WHERE doc_id = ?", (now, was))
+            became[str(was)] = str(now)
+        # A record of what she kept names its document by number, and the numbers are new.
+        for key, value in conn.execute("SELECT key, value FROM old.meta").fetchall():
+            if key not in _OF_THE_DUMP and not key.endswith("_pages_processed"):
+                conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES(?,?)", (key, became.get(value, value)))
+        conn.execute("INSERT INTO meta(key, value) VALUES('kept_pages_carried', ?)", (str(len(kept)),))
+        conn.commit()
+        return len(kept)
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def change_over(new_db: Path, new_index: Path, db: Path, index: Path) -> None:
+    """Put a new library and its index where the old ones are, and leave the old ones beside them as <name>.before."""
+    for one in (new_db, db):
+        if one.exists():
+            conn = sqlite3.connect(one, timeout=30.0)
+            try:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            finally:
+                conn.close()
+            log = Path(f"{one}-wal")
+            if log.exists() and log.stat().st_size:
+                raise RuntimeError(f"{one} is being written to; nothing was changed over")
+    if not new_index.is_dir():
+        raise RuntimeError(f"{new_index} is not built; nothing was changed over")
+    for old in (db, index):
+        if (before := Path(f"{old}.before")).exists():
+            raise RuntimeError(f"{before} is still there from the last time; nothing was changed over")
+    for new, old in ((new_index, index), (new_db, db)):
+        if old.exists():
+            old.rename(f"{old}.before")
+        new.rename(old)
+
+
+def _taken_on(dump: Path) -> str:
+    """The day a dump was taken, from the name Wikimedia gives it (enwiki-20261201-...), as an ISO date; empty where it has none."""
+    found = re.search(r"-(\d{4})(\d{2})(\d{2})-", dump.name)
+    return "-".join(found.groups()) if found else ""
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dump", required=True, type=Path)
@@ -196,12 +269,14 @@ def main() -> int:
     parser.add_argument(
         "--rebuild", action="store_true",
         help=(
-            "Refresh mode for a NEW dump: ingest into <db>.rebuild.tmp and "
-            "atomically swap over the live corpus only on full completion — "
-            "readers keep the old corpus until the instant of the swap, and "
-            "a failed rebuild leaves the live corpus untouched."
+            "Refresh mode for a NEW dump: ingest into <db>.rebuild.tmp, carry "
+            "over the pages she kept, index it, and change the two over only "
+            "on full completion. Run it with Aura closed. A failed rebuild "
+            "leaves the live corpus untouched."
         ),
     )
+    parser.add_argument("--stay-beside", action="store_true",
+                        help="with --rebuild: stop before the change-over, so the new copy can be checked first")
     args = parser.parse_args()
 
     logging.basicConfig(
@@ -212,9 +287,14 @@ def main() -> int:
         return 2
     target_db = args.db or default_corpus_db_path()
     if args.rebuild:
+        from core.knowledge.passage_index import build, default_passage_index_path
+
         rebuild_db = Path(str(target_db) + ".rebuild.tmp")
-        if rebuild_db.exists() and not args.resume:
-            rebuild_db.unlink()
+        index = target_db.with_name("paragraphs.tantivy") if args.db else default_passage_index_path()
+        rebuild_index = Path(str(index) + ".rebuild.tmp")
+        if not args.resume:
+            rebuild_db.unlink(missing_ok=True)
+            shutil.rmtree(rebuild_index, ignore_errors=True)
         summary = ingest(
             args.dump,
             db_path=rebuild_db,
@@ -229,10 +309,15 @@ def main() -> int:
             )
             logger.info("ingest summary: %s", summary)
             return 3
-        import os as _os
-
-        _os.replace(rebuild_db, target_db)
-        logger.info("rebuild swapped into place: %s", target_db)
+        if taken := _taken_on(args.dump):
+            LocalCorpusStore(rebuild_db).set_meta("snapshot", taken)
+        logger.info("carried over %d pages she kept", carry_what_she_kept(target_db, rebuild_db))
+        logger.info("indexed: %s", build(rebuild_db, rebuild_index, on_progress=lambda so_far: logger.info("indexing: %s", so_far)))
+        if args.stay_beside:
+            logger.info("built beside the live corpus, not changed over: %s and %s", rebuild_db, rebuild_index)
+        else:
+            change_over(rebuild_db, rebuild_index, target_db, index)
+            logger.info("rebuild swapped into place: %s", target_db)
         logger.info("ingest summary: %s", summary)
         return 0
     summary = ingest(
