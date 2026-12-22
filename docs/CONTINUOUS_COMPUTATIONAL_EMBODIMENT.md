@@ -560,11 +560,16 @@ the first inconsistent checkpoint and keeps both the recorded and computed
 stacks in the receipt. If a checkpoint includes a copy of the consumed
 input, the worker also checks its order against the original stream. A
 copied segment can be wrong even when the reported stack is correct.
+The native reader accepts an explicit delimiter trace with the input
+stream and numbered token counts. It checks the copied input and stack
+at each checkpoint. The native directive test uses a faulty copy and
+checks that trailing instructions leave the trace outside this reader.
 An independent adjacent-pair reducer agreed on all
 1,365 prefixes through length five for two delimiter pairs. A retrospective
-run on the 20 public BBEH Mini delimiter questions matched 19 labels and
-missed one using a standalone format adapter. Those questions still need
-an ordinary-language route that can bind the complete trace.
+run on the 20 public BBEH Mini delimiter questions matched 19 labels
+using an adapter to the explicit trace format. One label disagreed, and
+the original benchmark wording still requires a reader for its narrative
+steps.
 
 An interrupted read-only alternative now retains the replacement plan, the
 verified steps it carried forward, and the attempted reads for each clause.

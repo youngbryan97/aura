@@ -83,3 +83,20 @@ def test_audit_checks_each_copied_segment_against_the_source():
     }
     inputs["checkpoints"][1]["copied"].reverse()
     assert complete_delimiter_prefix(inputs)[3]["checked_checkpoints"] == 3
+
+
+@pytest.mark.asyncio
+async def test_native_reader_audits_a_written_delimiter_trace():
+    request = (
+        "Audit the delimiter trace for `<[]>`:\n"
+        "After 0 tokens: stack ``\n"
+        "After 2 tokens: copied `<[`, stack `<[`\n"
+        "After 4 tokens: copied `>]`, stack ``"
+    )
+    answer = await work_out_native_directive(request, within_s=8)
+    assert answer is not None and answer.complete
+    assert answer.receipt["worker_evidence"] == {
+        "status": "refuted", "checkpoint": 3, "checked_tokens": 4,
+        "reported_tokens": [">", "]"], "actual_tokens": ["]", ">"],
+    }
+    assert await work_out_native_directive(request + "\nThen close the application.", within_s=8) is None

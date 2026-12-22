@@ -11,8 +11,17 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 _Token = Annotated[str, Field(min_length=1, max_length=64)]
 _BRACKETS = {"(": ")", "[": "]", "{": "}"}
+_WRITTEN_PAIRS = {**_BRACKETS, "<": ">"}
+_SYMBOLS = r"()\[\]{}<>"
+_SEQUENCE = rf"`([{_SYMBOLS} ]*)`"
 _WRITTEN = re.compile(
-    r'(?:please )?(?:complete|close) (?:the )?(?:brackets|delimiters) in (?:`([()\[\]{} ]+)`|"([()\[\]{} ]+)")[.!?]?',
+    rf'(?:please )?(?:complete|close) (?:the )?(?:brackets|delimiters) in (?:{_SEQUENCE}|"([{_SYMBOLS} ]*)")[.!?]?',
+    re.IGNORECASE,
+)
+_AUDIT = re.compile(rf"(?:please )?(?:audit|check) (?:the )?(?:bracket|delimiter) trace for {_SEQUENCE}:",
+                    re.IGNORECASE)
+_CHECKPOINT = re.compile(
+    rf"after ([0-9]{{1,4}}) tokens?: (?:copied {_SEQUENCE}, )?stack {_SEQUENCE}[.]?",
     re.IGNORECASE,
 )
 
@@ -48,10 +57,25 @@ class PairedDelimiters(BaseModel):
 
 
 def read_paired_delimiters(said: str) -> dict[str, Any] | None:
-    match = _WRITTEN.fullmatch(said.strip())
-    if match is None:
+    lines = said.strip().splitlines()
+    if not lines:
         return None
-    return {"tokens": [token for token in (match[1] or match[2]) if token != " "]}
+    if len(lines) == 1 and (match := _WRITTEN.fullmatch(lines[0])) is not None:
+        sequence = match[1] if match[1] is not None else match[2]
+        return {"tokens": list(sequence.replace(" ", "")), "pairs": dict(_WRITTEN_PAIRS)}
+    if not 2 <= len(lines) <= 4098 or (match := _AUDIT.fullmatch(lines[0])) is None:
+        return None
+    checkpoints = []
+    for line in lines[1:]:
+        reading = _CHECKPOINT.fullmatch(line.strip())
+        if reading is None:
+            return None
+        consumed, copied, stack = reading.groups()
+        checkpoints.append({
+            "consumed": int(consumed), "stack": list(stack.replace(" ", "")),
+            "copied": list(copied.replace(" ", "")) if copied is not None else None,
+        })
+    return {"tokens": list(match[1].replace(" ", "")), "pairs": dict(_WRITTEN_PAIRS), "checkpoints": checkpoints}
 
 
 def complete_delimiter_prefix(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
