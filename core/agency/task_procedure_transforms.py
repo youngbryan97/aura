@@ -45,11 +45,36 @@ async def apply_procedure(source: ObservedFileText) -> dict[str, Any]:
     return await _work(source, apply=True)
 
 
+async def compare_observed_text(left: ObservedFileText, right: ObservedFileText) -> dict[str, Any]:
+    """Compare two complete text observations without rereading their paths."""
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    if left.text == right.text:
+        first_difference = None
+        summary = "The observed texts are identical."
+    else:
+        first_difference = next(
+            (index for index, (a, b) in enumerate(zip(left.text, right.text), start=1) if a != b),
+            min(len(left.text), len(right.text)) + 1,
+        )
+        summary = f"The observed texts first differ at character {first_difference}."
+    return {
+        "ok": True, "verified": True, "summary": summary,
+        "procedure_evidence": {
+            "schema": "aura.observed_text_comparison.v1",
+            "inputs": [canonical_request_hash(value.model_dump()) for value in (left, right)],
+            "first_difference": first_difference,
+        },
+    }
+
+
 OBSERVED_PROCEDURE_TRANSFORMS = (
     (ResultTransform("derive", "source", "Derive and check an exact procedure from the observed examples."),
      derive_procedure),
     (ResultTransform("apply", "source", "Reverify and run the supplied procedure on the observed inputs."),
      apply_procedure),
+    (ResultTransform("compare", "left", "Compare two complete observations of text.", peer_field="right"),
+     compare_observed_text),
 )
 
 

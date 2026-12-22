@@ -66,21 +66,31 @@ class ResultBinding:
 
 @dataclass(frozen=True, slots=True)
 class ResultTransform:
-    """An operation whose operand is a result from an earlier step."""
+    """An operation whose operands are results from earlier steps."""
 
     predicate: str
     input_field: str
     description: str
     contract_version: str = "1"
+    peer_field: str | None = None
+
+    @property
+    def input_fields(self) -> tuple[str, ...]:
+        return (self.input_field, self.peer_field) if self.peer_field else (self.input_field,)
 
     def identity(self, adapter: Callable[..., Any]) -> str:
         argument = adapter.result_input_types[self.input_field]
-        return _digest((
+        identity = (
             getattr(adapter, "__module__", ""), getattr(adapter, "__qualname__", ""),
             self.predicate, self.input_field, self.contract_version,
             getattr(argument, "__module__", ""), getattr(argument, "__qualname__", str(argument)),
             TypeAdapter(argument).json_schema(),
-        ))
+        )
+        if self.peer_field:
+            peer = adapter.result_input_types[self.peer_field]
+            identity += (self.peer_field, getattr(peer, "__module__", ""),
+                         getattr(peer, "__qualname__", str(peer)), TypeAdapter(peer).json_schema())
+        return _digest(identity)
 
 
 @dataclass(frozen=True, slots=True)

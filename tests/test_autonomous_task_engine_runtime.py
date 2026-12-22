@@ -781,6 +781,59 @@ async def test_a_file_observation_supplies_a_formal_problem_to_later_steps(monke
 
 
 @pytest.mark.asyncio
+async def test_two_observed_results_feed_a_comparison_after_plan_recovery(monkeypatch, tmp_path):
+    from core.cognition import invoking_herself
+    from core.skills.file_operation import FileOperationSkill
+
+    file_skill = FileOperationSkill()
+    file_skill.root_dir = str(tmp_path)
+    form = file_skill.input_model
+    registration = SimpleNamespace(name=file_skill.name, enabled=True, skill_class=type(file_skill),
+                                   input_model=form, schema_def=form.model_json_schema(), effect_scope="state_mutation")
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {file_skill.name: registration})
+    first, second = tmp_path / "first.txt", tmp_path / "second.txt"
+    first.write_text("same then first", encoding="utf-8")
+    second.write_text("same then second", encoding="utf-8")
+    reads = []
+
+    async def dispatch(name, arguments, **_context):
+        assert name == file_skill.name and arguments["action"] == "read"
+        reads.append(arguments["path"])
+        return await file_skill.execute(arguments)
+
+    monkeypatch.setattr("core.agency.autonomous_task_engine.resolve_orchestrator",
+                        lambda: SimpleNamespace(execute_tool=dispatch))
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
+    goal = f"Read {first}. Read {second}. Then compare the second result with the first result."
+    plan = await engine._decompose_goal(goal, "compare", None)
+    assert [step.tool for step in plan.steps] == ["read_file", "read_file", "compare_observed_text"]
+    left, right, compare = plan.steps
+    assert compare.result_bindings == {
+        "left": ResultBinding(right.step_id, "file_text"), "right": ResultBinding(left.step_id, "file_text"),
+    }
+    assert set(compare.depends_on) == {left.step_id, right.step_id}
+    duplicate = await engine._decompose_goal(goal.replace("first result", "second result"), "duplicate", None)
+    assert not duplicate.steps and "distinct" in duplicate.context["unbound_result"]
+    missing = await engine._decompose_goal(goal.replace("first result", "third result"), "missing", None)
+    assert not missing.steps and "result 3" in missing.context["unbound_result"]
+
+    plan.token_id = engine._capability_manager.generate_token([step.tool for step in plan.steps]).token_id
+    await engine._execute_step_with_retry(left, plan)
+    assert left.verified
+    restored = TaskPlan.from_runtime_dict(json.loads(json.dumps(plan.to_runtime_dict())))
+    await engine._execute_plan(restored, on_progress=None)
+    result = await engine._synthesize_result(restored, duration=0)
+    assert result.succeeded and "first differ at character 11" in result.summary
+    assert reads == [str(first), str(second)]
+    assert set(restored.steps[2].observed_input_digests) == {"left", "right"}
+    restored.steps[2].result_bindings.pop("right")
+    with pytest.raises(ValueError, match="admitted calculation changed"):
+        engine._verify_bound_transform(restored.steps[2], engine._tool_registry)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("case", ["matching", "ambiguous", "changed_before_dispatch", "independent_sources",
                                   "ambiguous_sources", "failed_independent_source", "failed_prerequisite",
                                   "first_result", "second_result", "missing_result", "wrong_result_type"])

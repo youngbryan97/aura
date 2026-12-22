@@ -370,6 +370,7 @@ class ResultConsumer:
     destination: str | None
     predicate: str
     result_number: int | None = None
+    peer_result_number: int | None = None
 
 
 # Recognize an explicitly written relative path in a destination slot. The
@@ -377,9 +378,23 @@ class ResultConsumer:
 _RELATIVE_DESTINATION = re.compile(r"(?:[\w.@%+-]+/)*[\w.@%+-]+\.[\w@%+-]+$")
 
 
+def _ordinal_result(operand: Any, modifiers: tuple[Any, ...]) -> int | None:
+    from core.voice.duplex.spoken_form import two_digit_ordinal
+
+    if operand.lemma_ != "result" or len(modifiers) != 2:
+        return None
+    determiners = [word for word in modifiers if word.dep_ == "det" and "Def" in word.morph.get("Definite")]
+    if len(determiners) != 1:
+        return None
+    modifier, = (word for word in modifiers if word != determiners[0])
+    if modifier.dep_ in {"amod", "nummod"} and modifier.i + 1 == operand.i and not tuple(modifier.children):
+        return two_digit_ordinal(modifier.text)
+    return None
+
+
 def result_consumer(
     said: str, *, predicate: str | None = None, destination_relation: str | None = None,
-    allow_numbered_results: bool = False,
+    allow_numbered_results: bool = False, allow_result_pair: bool = False,
 ) -> ResultConsumer | None:
     """Read a complete consumer clause without supplying either of its inputs."""
     clause = said.rstrip(" .!?")
@@ -409,20 +424,25 @@ def result_consumer(
     )
     determiner = [word for word in modifiers if word.dep_ == "det" and "Def" in word.morph.get("Definite")]
     names_result = operand.lemma_ == "result" and len(determiner) == 1 and len(modifiers) == 1
-    result_number = None
-    if allow_numbered_results and operand.lemma_ == "result" and len(determiner) == 1 and len(modifiers) == 2:
-        from core.voice.duplex.spoken_form import two_digit_ordinal
-
-        modifier, = (word for word in modifiers if word != determiner[0])
-        if modifier.dep_ in {"amod", "nummod"} and modifier.i + 1 == operand.i and not tuple(modifier.children):
-            result_number = two_digit_ordinal(modifier.text)
-            names_result = result_number is not None
-    if not (points_back or names_result):
+    result_number = _ordinal_result(operand, modifiers) if allow_numbered_results else None
+    if not (points_back or names_result or result_number is not None):
         return None
 
     covered = {root.i, operand.i, *(word.i for word in modifiers)}
     covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
     destination = None
+    peer_result_number = None
+    if allow_result_pair and result_number is not None and not destination_relation:
+        peers = [word for word in root.children if word.dep_ == "prep" and word.lemma_ == "with"]
+        if len(peers) == 1:
+            connector, = peers
+            targets = [word for word in connector.children if word.dep_ == "pobj"]
+            if len(targets) == 1:
+                target, = targets
+                peer_modifiers = tuple(word for word in target.children if not word.is_punct)
+                peer_result_number = _ordinal_result(target, peer_modifiers)
+                if peer_result_number is not None:
+                    covered.update({connector.i, target.i, *(word.i for word in peer_modifiers)})
     if destination_relation:
         locators = [word for word in root.children if word.dep_ == "prep" and word.lemma_ == destination_relation]
         if len(locators) > 1:
@@ -448,7 +468,7 @@ def result_consumer(
             covered.update(word.i for word in locator.subtree)
     if any(word.i not in covered and not (word.is_punct or word.is_space) for word in document if word.idx >= ahead):
         return None
-    return ResultConsumer(destination, root.lemma_, result_number)
+    return ResultConsumer(destination, root.lemma_, result_number, peer_result_number)
 
 
 @dataclass(frozen=True, slots=True)

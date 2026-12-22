@@ -508,6 +508,13 @@ its place in a read-only plan. A dependent read stays blocked after reopening.
 The independent read can complete, and the result reports the unbound
 directive.
 
+The task planner can also bind a registered calculation to two explicitly
+numbered results. It checks the declared type of each output and retains
+both input receipts through recovery. The text comparison uses two
+complete file observations and reports the first differing character
+without opening either file again. A repeated or unavailable result
+reference leaves the comparison open.
+
 For count inputs, a tool's declared question can supply the grammatical
 role of the number. The reader retains that role with the exact number
 from the request and uses it to rule out incompatible inputs. The

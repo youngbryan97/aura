@@ -464,8 +464,8 @@ class _BuildsAPlanWithoutTheModel:
             name: declaration for name, adapter in registry.items()
             if getattr(adapter, "effect_scope", None) == "pure_compute"
             and isinstance((declaration := getattr(adapter, "result_transform", None)), ResultTransform)
-            and set(parameter.name for parameter in self._required_callable_parameters(adapter)) == {declaration.input_field}
-            and declaration.input_field in getattr(adapter, "result_input_types", {})
+            and set(parameter.name for parameter in self._required_callable_parameters(adapter)) == set(declaration.input_fields)
+            and set(declaration.input_fields) <= getattr(adapter, "result_input_types", {}).keys()
         }
         def source_step(index: int, reader: str, arguments: dict[str, Any], depends_on: list[str]) -> TaskStep:
             return TaskStep(f"{plan_id}_s{index}", "Obtain the result from the requested source or computation.",
@@ -481,7 +481,7 @@ class _BuildsAPlanWithoutTheModel:
             if save is None:
                 save = result_consumer(clause, predicate="write", destination_relation="to", allow_numbered_results=True)
             destination = None
-            request = save or result_consumer(clause, allow_numbered_results=True)
+            request = save or result_consumer(clause, allow_numbered_results=True, allow_result_pair=True)
             if save is not None:
                 if not save.destination:
                     return open_plan("A file destination is required for these results.")
@@ -509,6 +509,13 @@ class _BuildsAPlanWithoutTheModel:
                 if request.result_number > len(produced):
                     return open_plan(f"The plan has no earlier result {request.result_number}.")
                 selected = [produced[request.result_number - 1]]
+            peer = None
+            if request is not None and request.peer_result_number is not None:
+                if request.peer_result_number > len(produced):
+                    return open_plan(f"The plan has no earlier result {request.peer_result_number}.")
+                peer = produced[request.peer_result_number - 1]
+                if peer in selected:
+                    return open_plan("Choose two distinct earlier results for this operation.")
             if len(selected) != 1 and ("write_file" in candidates or "remember" in candidates):
                 return open_plan("Which earlier result should be used for this action?")
             ports = tuple(
@@ -517,23 +524,37 @@ class _BuildsAPlanWithoutTheModel:
             )
             bound = []
             for tool, field in candidates.items():
-                expected = getattr(registry.get(tool), "result_input_types", {}).get(field)
-                if expected is not None and (binding := unique_result_binding(expected, ports)) is not None:
-                    bound.append((tool, field, binding))
+                input_types = getattr(registry.get(tool), "result_input_types", {})
+                expected = input_types.get(field)
+                transform = transforms.get(tool)
+                peer_field = transform.peer_field if transform is not None else None
+                if (peer is None) != (peer_field is None):
+                    continue
+                if expected is None or (binding := unique_result_binding(expected, ports)) is None:
+                    continue
+                operands = {field: binding}
+                if peer is not None and peer_field is not None:
+                    peer_ports = getattr(registry.get(peer.tool), "result_ports", {})
+                    other = unique_result_binding(input_types[peer_field], ((peer.step_id, peer_ports),))
+                    if other is None:
+                        continue
+                    operands[peer_field] = other
+                bound.append((tool, operands))
             if len(bound) != 1:
                 if len(bound) > 1:
                     gap = "More than one calculation accepts this result. Which calculation should run?"
                 else:
                     gap = "The requested operation has no unique compatible output from its dependencies."
                 return open_plan(gap)
-            (tool, field, binding), = bound
-            source, = (prior for prior in selected if prior.step_id == binding.source_step)
-            required = list(dict.fromkeys([source.step_id, *ordering]))
+            (tool, operands), = bound
+            sources = tuple(binding.source_step for binding in operands.values())
+            required = list(dict.fromkeys([*sources, *ordering]))
             if tool == "write_file":
                 description = "Write the checked result to the requested file."
                 args = {"path": destination}
                 criterion = "step completes without error"
             elif tool == "remember":
+                source, = (prior for prior in selected if prior.step_id == sources[0])
                 description = "Remember the attributed result for future recall."
                 args = {
                     "verified": True,
@@ -551,13 +572,12 @@ class _BuildsAPlanWithoutTheModel:
                 args = {}
                 criterion = "The calculation returned verified evidence"
             step = TaskStep(f"{plan_id}_s{index}", description, tool, args, criterion, depends_on=required,
-                            result_bindings={field: binding},
+                            result_bindings=operands,
                             bound_transform_digest=transforms[tool].identity(registry[tool]) if tool in transforms else "")
             steps.append(step)
             # A performed calculation supersedes its input as the active result.
             if getattr(registry.get(tool), "result_ports", None) and self._tool_is_read_only(tool):
-                if source in active:
-                    active.remove(source)
+                active = [prior for prior in active if prior.step_id not in sources]
                 active.append(step)
                 produced.append(step)
 

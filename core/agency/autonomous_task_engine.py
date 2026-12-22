@@ -2045,7 +2045,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         adapter = registry.get(step.tool)
         transform = getattr(adapter, "result_transform", None)
         if (getattr(adapter, "effect_scope", None) != "pure_compute" or not isinstance(transform, ResultTransform)
-                or transform.input_field not in getattr(adapter, "result_input_types", {})
+                or set(transform.input_fields) != step.result_bindings.keys()
+                or not step.result_bindings.keys() <= getattr(adapter, "result_input_types", {}).keys()
                 or transform.identity(adapter) != step.bound_transform_digest):
             raise ValueError("The admitted calculation changed after this task was planned.")
 
@@ -3098,7 +3099,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         self._tool_registry["remember"] = _remember
         for transform, adapter in OBSERVED_PROCEDURE_TRANSFORMS:
             adapter.effect_scope = "pure_compute"
-            adapter.result_input_types = {transform.input_field: ObservedFileText}
+            adapter.result_input_types = dict.fromkeys(transform.input_fields, ObservedFileText)
             adapter.result_ports = {"source_text": ResultPort(AttributedSourceText, checked_procedure_text)}
             adapter.result_transform = transform
             self._tool_registry[adapter.__name__] = adapter
