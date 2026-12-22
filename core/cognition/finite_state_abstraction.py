@@ -915,6 +915,20 @@ def _outcome_source_boundaries(
     )
 
 
+def _composition_receipt(matched: _OutcomeBoundaries, certificate: dict[str, Any]) -> dict[str, Any]:
+    boundary = matched.checked_outcomes
+    body = {
+        "schema": "aura.finite_outcome_composition.v1", "status": "proved", "certificate": certificate,
+        "source_coverage": matched.source_coverage,
+        "exclusive_source_coverage": matched.exclusive_source_coverage,
+        "source_states_checked": matched.source_states_checked,
+        "source_representatives_compared": matched.representatives_compared,
+        "reused_states": sum(group in boundary for group in matched.target_classes.values()),
+        "reused_classes": len(boundary), "resolved_classes": certificate["classes"] - len(boundary),
+    }
+    return {**body, "receipt_sha256": canonical_request_hash(body)}
+
+
 def compose_finite_outcomes(
     sources: Sequence[FiniteOutcomeSource], target: FiniteObservationWorld,
 ) -> dict[str, Any]:
@@ -924,19 +938,31 @@ def compose_finite_outcomes(
     target = FiniteObservationWorld.model_validate(target.model_dump(mode="json"))
     states = dict(sorted(target.checked().items()))
     matched = _outcome_source_boundaries(states, sources)
-    groups, boundary = matched.target_classes, matched.checked_outcomes
     parent = canonical_request_hash(matched.source_coverage)
-    certificate = _settle_outcome_boundary(target, states, groups, boundary, parent)
-    body = {
-        "schema": "aura.finite_outcome_composition.v1", "status": "proved", "certificate": certificate,
-        "source_coverage": matched.source_coverage,
-        "exclusive_source_coverage": matched.exclusive_source_coverage,
-        "source_states_checked": matched.source_states_checked,
-        "source_representatives_compared": matched.representatives_compared,
-        "reused_states": sum(group in boundary for group in groups.values()),
-        "reused_classes": len(boundary), "resolved_classes": certificate["classes"] - len(boundary),
-    }
-    return {**body, "receipt_sha256": canonical_request_hash(body)}
+    certificate = _settle_outcome_boundary(target, states, matched.target_classes, matched.checked_outcomes, parent)
+    return _composition_receipt(matched, certificate)
+
+
+def recheck_finite_outcome_composition(
+    sources: Sequence[FiniteOutcomeSource], target: FiniteObservationWorld, receipt: Mapping[str, Any],
+) -> bool:
+    """Replay source correspondence, coverage and output obligations without searching for a policy."""
+    if not 2 <= len(sources) <= 8:
+        return False
+    try:
+        certificate = receipt["certificate"]
+        if not isinstance(certificate, dict) or not recheck_finite_outcomes(target, certificate):
+            return False
+        matched = _outcome_source_boundaries(dict(sorted(target.checked().items())), sources)
+        if (certificate["class_by_state"] != matched.target_classes
+                or certificate.get("reused_from") != canonical_request_hash(matched.source_coverage)):
+            return False
+        if any(tuple(certificate["outcomes"][group]) != outcome for group, outcome in matched.checked_outcomes.items()):
+            return False
+        expected = _composition_receipt(matched, certificate)
+        return canonical_request_hash(dict(receipt)) == canonical_request_hash(expected)
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 class FiniteConsequenceTransfer(BaseModel):

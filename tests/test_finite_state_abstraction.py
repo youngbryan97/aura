@@ -2359,12 +2359,14 @@ def test_outcome_repair_reuses_checked_values_when_a_move_keeps_its_successor_cl
 
 
 @pytest.mark.asyncio
-async def test_outcome_proofs_compose_across_regions_and_feed_the_next_solve():
+async def test_outcome_proofs_compose_across_regions_and_feed_the_next_solve(monkeypatch):
+    from core.cognition import finite_state_abstraction as finite
     from core.cognition.finite_state_abstraction import (
         FiniteObservationWorld, FiniteOutcomeSource, abstract_finite_outcomes, compose_finite_outcomes,
-        recheck_finite_outcomes,
+        recheck_finite_outcome_composition, recheck_finite_outcomes,
     )
     from core.cognition.native_problem import work_out_native_problem
+    from core.runtime.chat_delivery_journal import canonical_request_hash
 
     def world(start, states):
         return FiniteObservationWorld.model_validate({"start": start, "states": states})
@@ -2394,13 +2396,38 @@ async def test_outcome_proofs_compose_across_regions_and_feed_the_next_solve():
         compose_finite_outcomes([*sources, inconsistent], joined)
     assert proof["outcomes"][proof["start_class"]] == [1, 2]
     assert recheck_finite_outcomes(joined, proof)
-    reply = await work_out_native_problem(json.dumps({
-        "schema": "aura.native_problem.v1", "backend": "finite abstraction transfer", "inputs": {
-            "outcome_only": True, "repair_changed": True, "target": joined.model_dump(mode="json"),
-            "sources": [source.model_dump(mode="json") for source in sources],
-        },
-    }), within_s=5)
+    inputs = {
+        "outcome_only": True, "repair_changed": True, "target": joined.model_dump(mode="json"),
+        "sources": [source.model_dump(mode="json") for source in sources],
+    }
+
+    async def native(**extra):
+        return await work_out_native_problem(json.dumps({
+            "schema": "aura.native_problem.v1", "backend": "finite abstraction transfer",
+            "inputs": {**inputs, **extra},
+        }), within_s=5)
+
+    reply = await native()
     assert reply is not None and reply.complete and reply.receipt["worker_evidence"] == result
+
+    def no_solve(*_args):
+        pytest.fail("Composition replay ran a new outcome search")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(finite, "_settle_outcome_boundary", no_solve)
+        assert recheck_finite_outcome_composition(sources, joined, result)
+        assert recheck_finite_outcome_composition([*reversed(sources), sources[0]], joined, result)
+        forged = {**result, "reused_classes": 4, "resolved_classes": 0}
+        forged.pop("receipt_sha256")
+        forged["receipt_sha256"] = canonical_request_hash(forged)
+        assert not recheck_finite_outcome_composition(sources, joined, forged)
+        assert not recheck_finite_outcome_composition([sources[0], sources[0]], joined, result)
+
+    replayed = await native(composition_receipt=result)
+    assert replayed is not None and replayed.complete and replayed.receipt["worker_evidence"] == result
+    changed = await native(composition_receipt=forged)
+    assert changed is not None and not changed.complete
+    assert changed.receipt["worker_evidence"]["status"] == "unresolved"
 
     # A new reply on one branch invalidates that branch and its predecessors.
     # The third proof adds a separate closed region to the next solve.

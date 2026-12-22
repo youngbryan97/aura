@@ -257,6 +257,7 @@ class _FiniteAbstractionTransfer(Form):
     source: FiniteObservationWorld | None = None
     receipt: dict[str, Any] | None = None
     sources: list[FiniteOutcomeSource] | None = Field(default=None, min_length=2, max_length=8)
+    composition_receipt: dict[str, Any] | None = None
     target: FiniteObservationWorld
     states: dict[str, str] | None = Field(default=None, min_length=1, max_length=FINITE_STATE_LIMIT)
     actions: dict[str, str] = Field(default_factory=dict, max_length=128)
@@ -271,6 +272,8 @@ class _FiniteAbstractionTransfer(Form):
     @model_validator(mode="after")
     def one_source_form(self) -> _FiniteAbstractionTransfer:
         if self.sources is None:
+            if self.composition_receipt is not None:
+                raise ValueError("composition replay needs its source proofs")
             if self.source is None or self.receipt is None:
                 raise ValueError("supply a source and its proof")
         elif self.source is not None or self.receipt is not None or not (self.outcome_only and self.repair_changed):

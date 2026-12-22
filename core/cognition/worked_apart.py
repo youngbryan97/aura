@@ -1114,6 +1114,7 @@ def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
         compose_finite_outcomes,
         discover_finite_action_correspondence,
         discover_finite_correspondences,
+        recheck_finite_outcome_composition,
         repair_finite_outcomes,
         transfer_finite_abstraction,
         transfer_finite_outcomes,
@@ -1132,6 +1133,9 @@ def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
         if repair and given.get("outcome_only") is not True:
             raise ValueError("changed dependencies can be repaired for outcome certificates")
         supplied = given.get("sources")
+        composition_receipt = given.get("composition_receipt")
+        if composition_receipt is not None and supplied is None:
+            raise ValueError("composition replay needs its source proofs")
         if supplied is not None and (not repair or given.get("source") is not None or given.get("receipt") is not None):
             raise ValueError("multiple source proofs require outcome repair and replace the single source and receipt")
         source = FiniteObservationWorld.model_validate(given.get("source")) if supplied is None else None
@@ -1143,6 +1147,18 @@ def _finite_abstraction_transfer(given: Mapping[str, Any]) -> _EngineAnswer:
                     if not isinstance(supplied, list) or not 2 <= len(supplied) <= 8:
                         raise ValueError("supply between two and eight source proofs")
                     sources = [FiniteOutcomeSource.model_validate(item) for item in supplied]
+                    if composition_receipt is not None:
+                        if not isinstance(composition_receipt, dict) or not recheck_finite_outcome_composition(
+                            sources, target, composition_receipt,
+                        ):
+                            raise ValueError("the composition receipt does not match its sources and target")
+                        _, answer, method, _ = _finite_abstraction_result(
+                            composition_receipt["certificate"], asked,
+                            show_certificate=given.get("show_certificate") is True, asked_start=target.start,
+                        )
+                        return "replay the composed outcome proof", answer, (
+                            f"{method} Rechecked {composition_receipt['reused_classes']} reused classes against the source proofs."
+                        ), composition_receipt
                     result = compose_finite_outcomes(sources, target)
                 else:
                     result = repair_finite_outcomes(source, given["receipt"], target)

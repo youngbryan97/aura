@@ -4364,7 +4364,11 @@ with full solves on every state's outcome, distance, and optimal actions.
 The last reused 522 of 523 states across 153 classes and solved one new
 class. Certificate checking and quotient construction cost more than the
 full solve in this small test. This path still reads an explicitly supplied
-finite transition model.
+finite transition model. To replay a composition, supply its
+`composition_receipt`, source proofs and target to the same worker. Replay
+checks the source obligations, class correspondence, distinct coverage and
+target policy without running another outcome search. A recomputed digest
+does not make an altered coverage count pass.
 
 The partition check now calculates each state's signature once and
 compares it with the retained signature of its representative. In a
