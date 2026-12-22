@@ -18,7 +18,7 @@ from core.agency.collecting_independent_pixel_trials import (
     collect_independent_pixel_trials,
 )
 from core.agency.discovering_control_in_current_pixels import PixelResponseDiscovery
-from core.agency.measure_pixel_transitions import ground_pixel_transitions
+from core.agency.measure_pixel_transitions import discover_pixel_transition_abstraction
 from core.agency.pixels_inside_control_trials import RandomizedPixelExperiment, freeze_frame
 from core.agency.time_to_observe_a_control import observed_response_seconds
 from core.perception.a_search_hint_for_these_pixels import make_search_hint, sampling_hint_matches
@@ -54,16 +54,25 @@ class PixelSearchState:
 
 def _observed_trace_summary(experiment: RandomizedPixelExperiment) -> dict[str, Any]:
     trials = experiment.trials
-    grounded = ground_pixel_transitions(trials[0].before, trials)
-    model = grounded["model"]
-    gap = grounded["next_observation"]
+    abstraction = discover_pixel_transition_abstraction(trials[0].before, trials)
+    if abstraction["status"] == "supported":
+        grounded = abstraction["grounded"]
+        model, gap = grounded["model"], grounded["next_observation"]
+        return {
+            "status": grounded["status"], "receipt_sha256": grounded["receipt_sha256"],
+            "observed_states": len(grounded["observed_state_signatures"]),
+            "observed_state_actions": model["observed_state_actions"] if model is not None else 0,
+            "next_observation": gap["kind"] if gap else None,
+            "abstraction": abstraction,
+        }
     return {
-        "status": grounded["status"],
-        "receipt_sha256": grounded["receipt_sha256"],
-        "observed_states": len(grounded["observed_state_signatures"]),
-        "observed_state_actions": model["observed_state_actions"] if model is not None else 0,
-        "next_observation": gap["kind"] if gap else None,
+        "status": abstraction["exact_status"], "receipt_sha256": abstraction["exact_trace_sha256"],
+        "observed_states": abstraction["exact_observed_states"],
+        "observed_state_actions": abstraction["exact_observed_state_actions"],
+        "next_observation": abstraction["exact_next_observation"],
+        "abstraction": abstraction,
     }
+
 
 
 def search_inputs(hands: Any, run: Any, hers: Any) -> PixelExperimentInputs:

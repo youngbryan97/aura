@@ -919,3 +919,24 @@ Changing a recorded outcome or the stated choice and recomputing the
 receipt digest fails the regression. The claim remains statistical support
 under the declared simulator's trial design.
 [Trial checks](../tests/test_finite_state_abstraction.py)
+
+
+A complete randomized pixel-control experiment can now acquire a
+regional visual measurement from its discovery cohort. It searches a
+fixed grid of color-channel averages for a repeated change under
+observed actions and freezes the resulting layout before looking at the
+confirmation cohort. Its record retains the discovery predictions, the
+later measured outcomes and any counterexample. A contradictory or
+unseen confirmation leaves the regional abstraction open. Only a
+supported projection reaches the finite trace learner. The model's
+action inventory and overall state coverage remain open.
+
+The [regression](../tests/test_pixel_transition_abstraction.py) changes
+an unrelated image pixel on each capture. The exact-frame representation
+has 16 states, while the learned observation has two. Four independent
+confirmation transitions match the frozen predictions. A changed
+confirmation refutes the same layout, and a novel before-state requires
+a new reading. The ordinary browser control experiment now records the
+regional result alongside the raw trace. General camera and desktop
+scene interpretation and durable transfer of the learned layout across
+arbitrary applications remain open.
