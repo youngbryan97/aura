@@ -92,6 +92,35 @@ def test_what_the_action_cannot_do_without_is_left_open():
     assert read is not None and read.open == ("pots",) and read.given == {}
 
 
+def test_novel_count_inputs_are_bound_by_their_declared_noun_phrases():
+    class LabBench(BaseModel):
+        wanted: ClassVar[dict[str, Wanted]] = {
+            "": Wanted("Someone wants laboratory containers calibrated.", ("containers", "controls")),
+        }
+        asked_for: ClassVar[dict[str, str]] = {
+            "containers": "How many sample vials are calibrated?",
+            "controls": "How many reference trays are calibrated?",
+        }
+        containers: int | None = None
+        controls: int | None = None
+
+    said = "Calibrate 8 sample vials and 3 reference trays."
+    declaration = LabBench.wanted[""].sentence
+    tools = {"laboratory_bench": LabBench}
+    # The available reader proposes the operation, but points to the
+    # opposite quantities. Their recorded labels identify the inputs.
+    read = reading_of(said, tools, points=pointing({
+        declaration: (said, 8.0),
+        LabBench.asked_for["containers"]: ("3", 6.0),
+        LabBench.asked_for["controls"]: ("8", 6.0),
+    }))
+    assert read is not None and read.open == ()
+    assert read.arguments == {"containers": 8, "controls": 3}
+
+    conflict = "Calibrate 8 sample vials and 3 sample vials."
+    assert reading_of(conflict, tools, points=pointing({declaration: (conflict, 8.0)})) is None
+
+
 def test_nothing_is_read_where_nothing_is_asked_for():
     said = "the blue bowls were fired last week"
     assert reading_of(said, TOOLS, points=pointing({Kiln.asked_for["pots"]: ("the blue bowls", 5.0)})) is None

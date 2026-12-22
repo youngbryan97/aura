@@ -508,6 +508,16 @@ its place in a read-only plan. A dependent read stays blocked after reopening.
 The independent read can complete, and the result reports the unbound
 directive.
 
+For count inputs, a tool's declared question can supply the grammatical
+role of the number. The reader retains that role with the exact number
+from the request and uses it to rule out incompatible inputs. The
+regression distinguishes counts of two different objects in an unfamiliar
+tool, even when the span reader points to the opposite quantities. Two
+counts for the same role leave the request open. A paired CPU replay of
+48 previously opened novel-tool requests returned the same results with
+and without this change. That replay used the direct reader and found
+22 exact, six incorrect and 20 unresolved readings in each run.
+
 An interrupted read-only alternative now retains the replacement plan, the
 verified steps it carried forward, and the attempted reads for each clause.
 Resumption continues that plan and skips previously exhausted alternatives.

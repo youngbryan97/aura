@@ -40,6 +40,7 @@ from core.cognition.what_each_input_is import (
     Held,
     _argument_metadata,
     _could_be,
+    _role_label,
     _semantic_type,
     _written_in,
     held_in,
@@ -168,13 +169,14 @@ def _apart(first: tuple[int, int], second: tuple[int, int]) -> bool:
 
 def _exact(said: str, held: Sequence[Held]) -> tuple[Held, ...]:
     """What is exact in the request, each once and in the order written, a number with its unit where it has one."""
-    measured = [one for one in held if one.measure is not None and one.at is not None]
+    measured = [one for one in held if one.at is not None and (one.measure is not None or one.role_label)]
     exact = list(_data_in(said))
     data = [one.at for one in exact]
     for sort, value, start, end in _written_in(said):
         if not all(_apart((start, end), at) for at in data):
             continue
-        one = next((many for many in measured if many.at[0] == start), None) if sort == "number" else None
+        one = next((many for many in measured if many.sort == sort and many.at[0] == start
+                    and (many.measure is not None or many.at[1] == end)), None) if sort == "number" else None
         exact.append(one or Held(value, sort, sort, "what was said", (start, end)))
     for run in _WITH_ITS_UNIT.finditer(said):
         if all(_apart(run.span(), one.at) for one in exact) and (measure := _in_its_unit(run[1], run[2])) is not None:
@@ -243,6 +245,14 @@ def _ways(tools: Mapping[str, type]) -> list[_Way]:
             for selector, wants, asked in [wants_of(form)] for action, wanted in wants.items()]
 
 
+def _count_role(question: str) -> str:
+    """Read the counted noun phrase from a declared input question."""
+    counted = [word for word in parse(question) or ()
+               if word.lemma_ == "many" and word.head.pos_ == "NOUN"
+               and any(child.lemma_ == "how" and child.dep_ == "advmod" for child in word.children)]
+    return _role_label(counted[0].head, unit_at=counted[0].i) if len(counted) == 1 else ""
+
+
 def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed]) -> dict[str, Held] | None:
     """Each exact thing in one input, by how well it answers that input's question; None where one that needs a place has none.
 
@@ -253,13 +263,23 @@ def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed]) ->
     names = [name for name in way.wanted.takes if name in way.asked_for]
     if not ones:
         return {}
+    roles = {}
+    if answers and any(one.sort == "number" and one.role_label and one.measure is None for one in ones):
+        for name in names:
+            if {int, float} & _kinds(way.form.model_fields[name]) and (role := _count_role(way.asked_for[name])):
+                roles.setdefault(role, []).append(name)
     # A number may also take no input, for nothing: a column of its own for each thing, open to numbers only.
     worth = np.full((len(ones), len(names) + len(ones)), _NEVER)
     for row, one in enumerate(ones):
+        declared = roles.get(one.role_label, ()) if one.sort == "number" and one.measure is None else ()
+        if len(declared) > 1:
+            return None
         for column, name in enumerate(names):
+            if declared and name not in declared:
+                continue
             if way.as_the_input(name, one) is not None:
                 worth[row, column] = answers[name].of(*one.at) if answers else 0.0
-        if one.sort not in _NEEDS_A_PLACE:
+        if not declared and one.sort not in _NEEDS_A_PLACE:
             worth[row, len(names) + row] = 0.0
     rows, columns = linear_sum_assignment(worth, maximize=True)
     if (worth[rows, columns] <= _NEVER / 2).any():
