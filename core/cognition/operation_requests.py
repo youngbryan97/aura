@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -35,7 +35,10 @@ def admits_direct_operation_fallback(said: str) -> bool:
         return False
     plain, _ = _in_plain_words(said, _written_in(said))
     document, _ = _read_as_asked(plain)
-    return document is not None and bool(directed_predicates(document)) and not denied_predicates(document)
+    if document is None:
+        return False
+    directed = directed_predicates(document)
+    return bool(directed) and not denied_predicates(document) and not _after_markers(document, directed)
 
 
 def operation_clauses(said: str, *, allow_single: bool = False) -> OperationClauses | None:
@@ -74,7 +77,7 @@ def _operation_clauses(said: str, *, recover_order: bool, allow_single: bool = F
             if not part:
                 return None
             if (requested.intersection(range(sentence.start, sentence.end)) == {sentence.root.i}
-                    and not has_leading_after_clause(part)):
+                    and not has_leading_after_clause(part) and not _after_markers(sentence, requested)):
                 clauses = OperationClauses((part,))
             else:
                 clauses = _operation_clauses(part, recover_order=recover_order)
@@ -97,8 +100,14 @@ def _operation_clauses(said: str, *, recover_order: bool, allow_single: bool = F
         if any(word.dep_ == "neg" and word.i >= root.i for word in root.children):
             return None
         return OperationClauses((said[_back(written, root.idx - ahead):],), denied=True)
-    if has_leading_after_clause(said):
-        return _read_after_clause(said, document, written, ahead) if recover_order and not denied and root.i in requested else None
+    after = _after_markers(sentence, requested)
+    if after or has_leading_after_clause(said):
+        if not recover_order or denied or root.i not in requested or len(after) != 1:
+            return None
+        marker, = after
+        if marker.i != sentence.start and requested != {root.i}:
+            return None
+        return _read_after_clause(said, document, written, ahead, marker)
     if recover_order and not denied and root.i in requested:
         ordered = _read_explicit_sequence(said, document, written, ahead)
         if ordered is not None:
@@ -148,12 +157,32 @@ def has_leading_after_clause(said: str) -> bool:
     return re.match(r"\s*after\b", said, re.IGNORECASE) is not None
 
 
-def _read_after_clause(said: str, document: Any, written: list[tuple[str, str, int, int]], ahead: int) -> OperationClauses | None:
-    """Bind a leading temporal clause only when its actor is the addressee."""
-    if not has_leading_after_clause(said) or document[0].lemma_ != "after":
-        return None
-    lead, main = document[0], document[:].root
-    if lead.dep_ == "mark" and lead.head.dep_ == "advcl" and lead.head.head == main:
+def _after_markers(words: Iterable[Any], predicates: Collection[int]) -> tuple[Any, ...]:
+    """Find temporal dependents attached to a requested action."""
+    return tuple(word for word in words if word.lower_ == "after" and (
+        (word.dep_ == "prep" and word.head.i in predicates)
+        or (word.dep_ == "mark" and word.head.dep_ == "advcl" and word.head.head.i in predicates)
+    ))
+
+
+def has_operation_prerequisite(said: str) -> bool:
+    """Withhold immediate dispatch when a requested action has a temporal qualification."""
+    if has_leading_after_clause(said):
+        return True
+    if not re.search(r"\bafter\b", said, re.IGNORECASE):
+        return False
+    plain, _ = _in_plain_words(said, _written_in(said))
+    document, _ = _read_as_asked(plain)
+    return document is not None and bool(_after_markers(document, directed_predicates(document)))
+
+
+def _read_after_clause(
+    said: str, document: Any, written: list[tuple[str, str, int, int]], ahead: int, lead: Any,
+) -> OperationClauses | None:
+    """Bind a temporal clause only when its actor is the addressee."""
+    main = document[:].root
+    leading = lead.i == 0
+    if lead.dep_ == "mark" and lead.head.head == main:
         verb = lead.head
         subjects = [word for word in verb.children if word.dep_ == "nsubj"]
         if len(subjects) != 1 or subjects[0].lower_ != "you" or subjects[0].i != lead.i + 1:
@@ -161,27 +190,36 @@ def _read_after_clause(said: str, document: Any, written: list[tuple[str, str, i
         prefix = document[subjects[0].i + 1:verb.i]
         if any(word.dep_ != "aux" or word.lemma_ != "have" or word.head != verb for word in prefix):
             return None
-    elif lead.dep_ == "prep" and lead.head == main and len(document) > 1:
-        verb = document[1]
+    elif lead.dep_ == "prep" and lead.head == main and lead.i + 1 < len(document):
+        verb = document[lead.i + 1]
         if verb.head != lead or verb.dep_ != "pcomp" or verb.tag_ != "VBG":
             return None
     else:
         return None
-    if verb.pos_ != "VERB" or verb.i >= main.i:
+    if verb.pos_ != "VERB" or (verb.i < main.i) != leading:
         return None
 
-    separators = [word for word in document[verb.i + 1:main.i] if word.text == ","]
-    if not separators:
-        return None
-    separator = separators[-1]
-    if any(word.dep_ in {"neg", "cc", "conj", "advcl"} for word in document[verb.i + 1:separator.i]):
-        return None
     after_verb = _back(written, verb.idx + len(verb.text) - ahead)
-    split = _back(written, separator.idx - ahead)
-    if not 0 < after_verb < split < len(said) or said[split] != ",":
+    if leading:
+        separators = [word for word in document[verb.i + 1:main.i] if word.text == ","]
+        if not separators:
+            return None
+        separator = separators[-1]
+        split = _back(written, separator.idx - ahead)
+        if not 0 < after_verb < split < len(said) or said[split] != ",":
+            return None
+        qualifications = document[verb.i + 1:separator.i]
+        prior_text, main_text = said[after_verb:split], said[split + 1:]
+    else:
+        split = _back(written, lead.idx - ahead)
+        if not 0 < split < after_verb < len(said):
+            return None
+        qualifications = document[verb.i + 1:]
+        prior_text, main_text = said[after_verb:], said[:split].rstrip().rstrip(",")
+    if any(word.dep_ in {"neg", "cc", "conj", "advcl"} for word in qualifications):
         return None
-    producer = _operation_clauses(f"{verb.lemma_}{said[after_verb:split]}".strip(), recover_order=False, allow_single=True)
-    consumer = _operation_clauses(said[split + 1:].strip(), recover_order=True, allow_single=True)
+    producer = _operation_clauses(f"{verb.lemma_}{prior_text}".strip(), recover_order=False, allow_single=True)
+    consumer = _operation_clauses(main_text.strip(), recover_order=True, allow_single=True)
     if producer is None or producer.denied or len(producer.parts) != 1 or consumer is None or consumer.denied:
         return None
     return OperationClauses(

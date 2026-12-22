@@ -4307,6 +4307,8 @@ async def test_a_proved_group_keeps_order_and_observations_across_registered_cap
     ("Measure 'birch panel' and measure 'maple panel' and then survey 'kiln' and measure 'cedar panel'.", [1, 2]),
     ("After measuring 'birch panel', survey 'kiln'. Measure 'cedar panel'.", [1]),
     ("After you have measured 'birch panel', survey 'kiln'. Measure 'cedar panel'.", [1]),
+    ("Survey 'kiln' after measuring 'birch panel'. Measure 'cedar panel'.", [1]),
+    ("Survey 'kiln' after you have measured 'birch panel'. Measure 'cedar panel'.", [1]),
 ])
 async def test_a_failed_observation_blocks_only_the_explicitly_dependent_chat_read(monkeypatch, said, ordering):
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
@@ -4343,12 +4345,38 @@ async def test_a_failed_observation_blocks_only_the_explicitly_dependent_chat_re
 @pytest.mark.parametrize("said", [
     "After the inspector measures 'birch panel', survey 'kiln'.",
     "After you have not measured 'birch panel', survey 'kiln'.",
+    "Survey 'kiln' after the inspector measures 'birch panel'.",
+    "Survey 'kiln' after you have not measured 'birch panel'.",
+    "Survey 'kiln' after lunch.",
 ])
 def test_a_prerequisite_cannot_be_replaced_by_a_direct_dispatch(said):
-    from core.cognition.operation_requests import admits_direct_operation_fallback, operation_clauses
+    from core.cognition.operation_requests import (
+        admits_direct_operation_fallback,
+        has_operation_prerequisite,
+        operation_clauses,
+    )
 
     assert operation_clauses(said) is None
+    assert has_operation_prerequisite(said)
     assert not admits_direct_operation_fallback(said)
+
+
+@pytest.mark.asyncio
+async def test_a_trailing_prerequisite_stays_open_when_the_operation_is_already_bound(monkeypatch):
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_registered_binding
+    from tests.fixtures.binder_transfer_capabilities import DeviceEnergy
+
+    _registry(monkeypatch, _registration(DeviceEnergy, "pure_compute"))
+    perform = AsyncMock()
+    monkeypatch.setattr(chat_registered_binding, "run_bound_operation", perform)
+    turn = TurnOutcome()
+    with _owned_turn(turn.turn_id), bind_turn(turn):
+        response = await chat_registered_binding.run_registered_binding(
+            "Survey 'kiln' after the inspector measures 'birch panel'."
+        )
+    assert json.loads(response.body)["status"] == "operation_group_open"
+    perform.assert_not_awaited()
 
 
 @pytest.mark.asyncio

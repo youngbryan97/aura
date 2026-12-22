@@ -806,16 +806,28 @@ class _BuildsAPlanWithoutTheModel:
     def _build_bound_operation_plan(self, goal: str, plan_id: str, context: dict[str, Any] | None) -> TaskPlan | None:
         """Compile complete registered clauses against current declared operation contracts."""
         from core.cognition.invoking_herself import discoverable_skills, share_registered_argument_schemas
-        from core.cognition.operation_requests import operation_clauses, read_operations, registered_operation_contract
+        from core.cognition.operation_requests import (
+            has_operation_prerequisite,
+            operation_clauses,
+            read_operations,
+            registered_operation_contract,
+        )
         from core.cognition.what_each_input_is import share_held_observations
 
         from .autonomous_task_engine import StepStatus, TaskPlan, TaskStep
+
+        admitted = dict(context or {})
+
+        def open_plan(reason: str) -> TaskPlan:
+            return TaskPlan(plan_id, goal, [], "", context={**admitted, "unbound_result": reason})
 
         with share_registered_argument_schemas(), share_held_observations():
             catalog = dict(discoverable_skills())
             clauses = operation_clauses(goal)
             if clauses is not None and clauses.denied:
                 return None
+            if clauses is None and has_operation_prerequisite(goal):
+                return open_plan("The requested operation needs a verified prerequisite.")
             parts = clauses.parts if clauses is not None else (goal,)
             if len(parts) > self.MAX_STEPS:
                 groups = ()
@@ -823,11 +835,6 @@ class _BuildsAPlanWithoutTheModel:
                 groups = tuple(read_operations(part, catalog) for part in parts)
         if groups and any(not group for group in groups):
             return None  # A typed result consumer may still bind through the chain planner.
-
-        admitted = dict(context or {})
-
-        def open_plan(reason: str) -> TaskPlan:
-            return TaskPlan(plan_id, goal, [], "", context={**admitted, "unbound_result": reason})
 
         if not groups:
             return open_plan("This request exceeds the plan's operation limit.")

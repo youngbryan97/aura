@@ -598,16 +598,17 @@ async def run_registered_binding(said: str) -> JSONResponse | None:
             recovered = _single_argument_reading(([], None, retention, []))
             if not identified_inquiries or (prior is not None and _completes_arguments(prior, recovered)):
                 return await run_bound_inquiry(said, bound=retention, remember=True)
-    from core.cognition.operation_requests import has_leading_after_clause
+    from core.cognition.operation_requests import has_operation_prerequisite
 
-    requires_prior = has_leading_after_clause(said)
+    requires_prior = await asyncio.to_thread(has_operation_prerequisite, said)
     if (identified_count != 1 or requires_prior) and (group := await _serve_operation_group(said)) is not None:
         return group
-    if requires_prior and identified_count:
-        return await _open_operation_group(said, "What should I verify before taking the requested action?")
     if identified_count == 0:
         if (contextual := await _gather_contextual_source_computation(said)) is not None:
             return contextual
+    if requires_prior:
+        return await _open_operation_group(said, "What should I verify before taking the requested action?")
+    if identified_count == 0:
         if question_after_bound_sources(said):
             return None
         with share_registered_argument_schemas():

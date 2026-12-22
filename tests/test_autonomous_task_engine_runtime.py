@@ -977,6 +977,19 @@ async def test_registered_reads_keep_the_requested_dependency_in_an_executable_p
         [], [], [first.step_id, second.step_id], [],
     ]
 
+    reverse_wording = (
+        "Send a HEAD request to https://example.com/b after you send a GET request to https://example.com/a. "
+        "Send a GET request to https://example.com/independent."
+    )
+    plan = await engine._decompose_goal(reverse_wording, "registered-prerequisite", None)
+    first, second, independent = plan.steps
+    assert first.args["url"] == "https://example.com/a" and second.args["url"] == "https://example.com/b"
+    assert second.depends_on == [first.step_id] and independent.depends_on == []
+    held_plan = await engine._decompose_goal(
+        reverse_wording.replace("after you send", "after the operator sends"), "other-actor", None,
+    )
+    assert not held_plan.steps and "verified prerequisite" in held_plan.context["unbound_result"]
+
     changed = goal.replace("HEAD", "DELETE")
     held = await engine._decompose_goal(changed, "effects-in-series", None)
     assert not held.steps and held.context["unbound_result"]
