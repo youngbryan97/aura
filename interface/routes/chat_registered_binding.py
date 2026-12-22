@@ -606,7 +606,8 @@ async def run_registered_binding(said: str) -> JSONResponse | None:
     if identified_count == 0:
         if (contextual := await _gather_contextual_source_computation(said)) is not None:
             return contextual
-    if requires_prior:
+    # "Find k if the line passes through (1, 2)" asks no tool for anything, so there is nothing here to hold.
+    if requires_prior and (identified_count or operations or file is not None):
         return await _open_operation_group(said, "What should I verify before taking the requested action?")
     if identified_count == 0:
         if question_after_bound_sources(said):

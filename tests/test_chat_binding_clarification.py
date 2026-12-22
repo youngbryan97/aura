@@ -4396,6 +4396,23 @@ async def test_a_trailing_prerequisite_stays_open_when_the_operation_is_already_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("said", [
+    "Find the value of k if the line passes through (1, 2).",
+    "Compute the sum of the digits when n = 14.",
+    "Give me a hint if I get stuck.",
+])
+async def test_a_condition_in_a_question_no_tool_is_asked_is_left_to_the_answer(monkeypatch, said):
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_registered_binding
+    from tests.fixtures.binder_transfer_capabilities import DeviceEnergy
+
+    _registry(monkeypatch, _registration(DeviceEnergy, "pure_compute"))
+    turn = TurnOutcome()
+    with _owned_turn(turn.turn_id), bind_turn(turn):
+        assert await chat_registered_binding.run_registered_binding(said) is None
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("source_truncated", [False, True])
 async def test_a_display_limit_cannot_hold_an_operation_after_a_complete_read(monkeypatch, tmp_path, source_truncated):
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
