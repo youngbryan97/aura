@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any
+from itertools import permutations
+from typing import Any, NamedTuple
 
 from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck
 from core.learning.procedure_induction import Instruction, ProcedureInducer, Program, TaskInstance
@@ -38,6 +39,7 @@ MAX_SOURCE_BYTES = 56_000
 MAX_EXAMPLES_BYTES = 16_000
 MAX_ROWS = 32
 MAX_DEPTH = 4
+_MAX_ALIGNMENT_WORK = 100_000
 
 
 def _digest(body: Any) -> str:
@@ -198,6 +200,55 @@ def _restore(artifact: Any) -> tuple[Program, tuple[TaskInstance, ...]]:
 PROCEDURE_COMPARISON_SCHEMA = "aura.observed_procedure_comparison.v1"
 
 
+class _RoleAlignment(NamedTuple):
+    right_for_left: tuple[int, ...]
+    by_structure: bool
+    by_polynomial: bool
+    unique: bool
+
+
+def _identify_roles(
+    first: Program, second: Program, left_names: tuple[str, ...], right_names: tuple[str, ...],
+    left_types: tuple[type, ...], right_types: tuple[type, ...], result_type: type,
+) -> _RoleAlignment:
+    """Prove equivalence under a type-preserving renaming of the input slots."""
+    structure = semantic_program_structural_key(first)
+    first_poly = semantic_program_polynomial_key(first) if all(kind is int for kind in (*left_types, result_type)) else None
+    second_poly = semantic_program_polynomial_key(second) if first_poly is not None else None
+    have_polynomial = (first_poly is not None and second_poly is not None
+                       and len(first_poly[1]) == len(second_poly[1]))
+    terms = dict(first_poly[1]) if have_polynomial else {}
+    shared = set(left_names) & set(right_names)
+    work = 0
+    found = None
+    for order in permutations(range(len(right_names))):
+        if any(left_types[index] is not right_types[other] or (
+            left_names[index] != right_names[other] and (left_names[index] in shared or right_names[other] in shared)
+        ) for index, other in enumerate(order)):
+            continue
+        work += 1 + len(second.instructions) + len(terms) * len(order)
+        if work > _MAX_ALIGNMENT_WORK:
+            raise ValueError("The input correspondence could not be resolved within the comparison budget.")
+        left_for_right = {other: index for index, other in enumerate(order)}
+        moved = Program(
+            second.n_inputs,
+            tuple(Instruction(step.op, tuple(left_for_right.get(slot, slot) for slot in step.args))
+                  for step in second.instructions),
+            projection=left_for_right[second.projection] if second.projection is not None else None,
+        )
+        by_structure = structure == semantic_program_structural_key(moved)
+        by_polynomial = (not by_structure and have_polynomial and terms == {
+            tuple(powers[other] for other in order): coefficient for powers, coefficient in second_poly[1]
+        })
+        if by_structure or by_polynomial:
+            if found is not None:
+                return found._replace(unique=False)
+            found = _RoleAlignment(order, by_structure, by_polynomial, True)
+    if found is None:
+        raise ValueError("No type-preserving input correspondence could be proved for the named procedures.")
+    return found
+
+
 def compare_checked_procedures(left: Any, right: Any) -> tuple[str, str, dict[str, Any]]:
     """Replay both learned procedures and cross-check their observed domains."""
     try:
@@ -207,21 +258,37 @@ def compare_checked_procedures(left: Any, right: Any) -> tuple[str, str, dict[st
         second, second_rows = _restore(right)
         first_signature = tuple(map(type, first_rows[0].inputs)), type(first_rows[0].output)
         second_signature = tuple(map(type, second_rows[0].inputs)), type(second_rows[0].output)
-        if first_signature != second_signature:
+        left_names = tuple(left["examples"].get("fields", ()))
+        right_names = tuple(right["examples"].get("fields", ()))
+        renamed = bool(left_names and right_names and left_names != right_names)
+        if (len(first_signature[0]) != len(second_signature[0]) or first_signature[1] is not second_signature[1]
+                or (not renamed and first_signature != second_signature)):
             raise ValueError("The procedures have different observed input or output types.")
         input_digests = [canonical_request_hash(artifact) for artifact in (left, right)]
         source = canonical_request_hash({"procedures": input_digests})
-        same_structure = semantic_program_structural_key(first) == semantic_program_structural_key(second)
-        same_polynomial = False
-        if not same_structure and all(kind is int for kind in (*first_signature[0], first_signature[1])):
-            polynomial = semantic_program_polynomial_key(first)
-            same_polynomial = polynomial is not None and polynomial == semantic_program_polynomial_key(second)
+        alignment = None
+        right_for_left = tuple(range(second.n_inputs))
+        if renamed:
+            alignment = _identify_roles(
+                first, second, left_names, right_names, first_signature[0], second_signature[0], first_signature[1],
+            )
+            right_for_left = alignment.right_for_left
+            same_structure, same_polynomial = alignment.by_structure, alignment.by_polynomial
+        else:
+            same_structure = semantic_program_structural_key(first) == semantic_program_structural_key(second)
+            same_polynomial = False
+            if not same_structure and all(kind is int for kind in (*first_signature[0], first_signature[1])):
+                polynomial = semantic_program_polynomial_key(first)
+                same_polynomial = polynomial is not None and polynomial == semantic_program_polynomial_key(second)
+        left_for_right = tuple(sorted(range(len(right_for_left)), key=right_for_left.__getitem__))
+        observed = [row.inputs for row in first_rows]
+        observed.extend(tuple(row.inputs[index] for index in right_for_left) for row in second_rows)
 
         checked = []
         counterexample = None
-        for inputs in dict.fromkeys(row.inputs for row in (*first_rows, *second_rows)):
+        for inputs in dict.fromkeys(observed):
             a, proof_a = _check(first, inputs, source)
-            b, proof_b = _check(second, inputs, source)
+            b, proof_b = _check(second, tuple(inputs[index] for index in left_for_right), source)
             if type(a) is not first_signature[1] or type(b) is not first_signature[1]:
                 raise ValueError("An observed input produced a different output type.")
             checked.append([proof_a, proof_b])
@@ -248,6 +315,16 @@ def compare_checked_procedures(left: Any, right: Any) -> tuple[str, str, dict[st
                 "same_structure": same_structure, "same_integer_polynomial": same_polynomial,
                 "checked_inputs": len(checked), "cross_checks": checked,
                 "counterexample": counterexample}
+        if alignment is not None:
+            body["role_alignment_unique"] = alignment.unique
+            if alignment.unique:
+                body["role_alignment"] = {
+                    name: right_names[index] for name, index in zip(left_names, right_for_left, strict=True)
+                }
+                paired = ", ".join(f"{name} with {other}" for name, other in body["role_alignment"].items())
+                summary += f" The proved input correspondence pairs {paired}."
+            else:
+                summary += " More than one input correspondence satisfies the proof."
         return "checked", summary, {**body, "receipt_sha256": canonical_request_hash(body)}
     except (ValueError, TypeError, RecursionError, FloorResourceLimit, OutOfFuel, Stuck) as exc:
         return "open", (str(exc) or type(exc).__name__)[:240], {"status": "unresolved"}

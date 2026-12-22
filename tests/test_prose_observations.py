@@ -36,6 +36,7 @@ def test_prose_is_read_fitted_and_checked_in_both_orientations():
     assert status == "checked"
     comparison, _, relation = compare_checked_procedures(receipt, other)
     assert comparison == "checked" and relation["same_structure"]
+    assert not relation["role_alignment_unique"] and "role_alignment" not in relation
 
     # Keep the learned computation but bind new values to the new source's
     # names. The prose reverses the order of the retained input columns.
@@ -54,6 +55,32 @@ def test_prose_is_read_fitted_and_checked_in_both_orientations():
     assert not verifies_observed_procedure_source(
         DEMONSTRATION, "fixture", receipt, apply=False, retained_artifact=None,
     )
+
+
+def test_noncommuting_operations_require_the_input_mapping_to_be_discovered():
+    left_text = (
+        "When the available length is 8 and the trim length is 3, the usable length is 5. "
+        "The usable length is -5 when the available length is 4 and the trim length is 9. "
+        "The usable length is 3 when the trim length is 7 and the available length is 10. "
+        "When the trim length is 2 and the available length is 5, the usable length is 3."
+    )
+    right_text = (
+        "When the booked inventory is 3 and the gross inventory is 14, the net stock balance is 11. "
+        "The net stock balance is -3 when the gross inventory is 9 and the booked inventory is 12. "
+        "When the gross inventory is 7 and the booked inventory is 21, the net stock balance is -14. "
+        "The net stock balance is 13 when the booked inventory is 4 and the gross inventory is 17."
+    )
+    left_status, _, left = work_observed_procedure(left_text, "material", apply=False)
+    right_status, _, right = work_observed_procedure(right_text, "inventory", apply=False)
+    assert left_status == right_status == "checked"
+    assert left["program"]["expression"] != right["program"]["expression"]
+    status, _, correspondence = compare_checked_procedures(left, right)
+    assert status == "checked" and correspondence["same_structure"] and correspondence["role_alignment_unique"]
+    assert correspondence["role_alignment"] == {
+        "available length": "gross inventory",
+        "trim length": "booked inventory",
+    }
+    assert correspondence["checked_inputs"] == 8 and correspondence["counterexample"] is None
 
 
 @pytest.mark.parametrize("source", [
