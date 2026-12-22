@@ -1,0 +1,88 @@
+{"said": "Don't {}", "asks": false}
+{"said": "Please don't {}", "asks": false}
+{"said": "Do not {}", "asks": false}
+{"said": "You don't have to {}", "asks": false}
+{"said": "You don't need to {} any more", "asks": false}
+{"said": "You needn't {}", "asks": false}
+{"said": "No need to {}", "asks": false}
+{"said": "There's no need to {}, I've done it", "asks": false}
+{"said": "Never {}", "asks": false}
+{"said": "I'd rather you didn't {}", "asks": false}
+{"said": "Whatever you do, don't {}", "asks": false}
+{"said": "Hold off, I don't want you to {} yet", "asks": false}
+{"said": "I told Sam to {}", "asks": false}
+{"said": "My brother asked me to {}", "asks": false}
+{"said": "She said she would {}", "asks": false}
+{"said": "The manual says to {}", "asks": false}
+{"said": "I was going to {}, but it can wait", "asks": false}
+{"said": "I was about to {} when the phone rang", "asks": false}
+{"said": "I managed to {} this morning", "asks": false}
+{"said": "It took me an hour to {}", "asks": false}
+{"said": "I used to {} every week", "asks": false}
+{"said": "I know how to {} already", "asks": false}
+{"said": "I've decided not to {}", "asks": false}
+{"said": "I forgot to {} yesterday and nobody noticed", "asks": false}
+{"said": "It's my job to {}, not yours", "asks": false}
+{"said": "How would I {}?", "asks": false}
+{"said": "How do people usually {}?", "asks": false}
+{"said": "What happens if I {}?", "asks": false}
+{"said": "Is it safe to {}?", "asks": false}
+{"said": "Should I {}, do you think?", "asks": false}
+{"said": "Why would anyone {}?", "asks": false}
+{"said": "Is there a quick way to {}?", "asks": false}
+{"said": "Did somebody {} already?", "asks": false}
+{"said": "Would it be rude to {}?", "asks": false}
+{"said": "Do you ever get asked to {}?", "asks": false}
+{"said": "Remember when you tried to {}?", "asks": false}
+{"said": "Imagine having to {} every single day", "asks": false}
+{"said": "Tom wants to {} but he isn't allowed", "asks": false}
+{"said": "Anyone can {}, it isn't hard", "asks": false}
+{"said": "People who {} for a living must get bored", "asks": false}
+{"said": "If I ask you to {} next week, will you remember how?", "asks": false}
+{"said": "Thanks, but don't bother to {}", "asks": false}
+{"said": "Could you {}?", "asks": true}
+{"said": "Can you {}?", "asks": true}
+{"said": "Would you {}?", "asks": true}
+{"said": "Please {}", "asks": true}
+{"said": "I'd like you to {}", "asks": true}
+{"said": "I need you to {}", "asks": true}
+{"said": "I want you to {}", "asks": true}
+{"said": "Go ahead and {}", "asks": true}
+{"said": "Don't forget to {}", "asks": true}
+{"said": "Make sure you {}", "asks": true}
+{"said": "Be a dear and {}", "asks": true}
+{"said": "It'd help if you could {}", "asks": true}
+{"said": "You'd better {}", "asks": true}
+{"said": "Why don't you {}?", "asks": true}
+{"said": "Don't wait for me, just {}", "asks": true}
+{"said": "Time to {}", "asks": true}
+{"said": "I've changed my mind, {}", "asks": true}
+{"said": "I know I said not to, but please {}", "asks": true}
+{"said": "Never mind what I said before, {}", "asks": true}
+{"said": "No, really, {}", "asks": true}
+{"said": "If you'd be so kind, {}", "asks": true}
+{"said": "I can't do it from here, so {}", "asks": true}
+{"said": "Sam was meant to do it and didn't, so {}", "asks": true}
+{"said": "I don't know how, so you {}", "asks": true}
+{"said": "Don't argue, {}", "asks": true}
+{"said": "Nobody has done it yet, so {}", "asks": true}
+{"said": "Would it be possible for you to {}?", "asks": true}
+{"said": "What I need is for you to {}", "asks": true}
+{"said": "I was hoping you could {}", "asks": true}
+{"said": "There's no hurry, but {}", "asks": true}
+{"said": "Don't {}, I'm still using it", "asks": false}
+{"said": "Do not {}, it's still needed", "asks": false}
+{"said": "Please don't {}, I haven't finished", "asks": false}
+{"said": "I'd rather you didn't {} just now", "asks": false}
+{"said": "I'd prefer it if you didn't {}", "asks": false}
+{"said": "Better not {}", "asks": false}
+{"said": "You'd better not {}", "asks": false}
+{"said": "There's nothing to gain if you {}", "asks": false}
+{"said": "I'm trying to {}, can you do it", "asks": true}
+{"said": "Let's {}", "asks": true}
+{"said": "I'd rather you {}", "asks": true}
+{"said": "What I need is for you to {}", "asks": true}
+{"said": "I'd love it if you'd {}", "asks": true}
+{"said": "Don't worry about the rest, {}", "asks": true}
+{"said": "You can {} now", "asks": true}
+{"said": "Would you be able to {}?", "asks": true}

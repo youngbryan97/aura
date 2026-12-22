@@ -388,7 +388,10 @@ async def replay(
     local_capabilities: Sequence[Any] = (),
     grade: Callable[[ReplayCase, Turn], tuple[str, list[str]]] = _grade,
     startup_evidence: dict[str, Any] | None = None,
+    stand_in: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
+    """Put each case to the chat route. An effect is refused unless ``stand_in`` says what its tool would have answered, which
+    is what lets a request go on to the second thing it asks for."""
     import httpx
     from fastapi import FastAPI
 
@@ -465,6 +468,8 @@ async def replay(
                     return await capability.execute(args, context or {})
             if name == LocalReferenceSearchSkill.name:
                 return await LocalReferenceSearchSkill().safe_execute(params, {})
+            if stand_in is not None:
+                return stand_in(name, params)
             return {"ok": False, "input_dispatched": False, "status": "replay_effect_intercepted"}
 
     engine = ObservedEngine()
@@ -599,7 +604,8 @@ async def replay(
         # Settle receipts against the request that admitted the task.
         if unattributed:
             raise RuntimeError(f"{len(unattributed)} invocation(s) lacked replay turn custody")
-        if unowned_io:
+        # A line that comes to her reply sets off work of its own, and that is stopped wherever it is tried.
+        if unowned_io and stand_in is None:
             raise RuntimeError(f"{len(unowned_io)} blocked I/O attempt(s) lacked replay turn custody")
         rows = []
         for item, turn, confirmed, continued in turns:
@@ -666,6 +672,7 @@ def main() -> int:
     parser.add_argument("--require-complete", action="store_true", help="Fail for missing or incorrect final handoffs")
     parser.add_argument("--blind-minimum-exact", type=float, help="Require this exact fraction, typed open gaps, and zero wrong")
     parser.add_argument("--audit", action="store_true", help="Require a clean sealed checkout and exact results across all families")
+    parser.add_argument("--pointing-reader", type=Path, help="Folder of the taught reader to hold through this replay")
     options = parser.parse_args()
     if options.validate_suite:
         if options.suite is None or options.seal_commit:
@@ -706,6 +713,11 @@ def main() -> int:
             "AURA_LOG_DIR": str(root / "logs"), "AURA_KNOWLEDGE_DB": str(root / "corpus.sqlite3"),
             "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
         }, clear=options.audit):
+            if options.pointing_reader is not None:
+                from core.language import pointing_at_words
+
+                # Held from the start: the lane is the host's, and a benchmark on it would leave the replay without its reader.
+                pointing_at_words._LOADED["read"] = pointing_at_words._loaded(options.pointing_reader.resolve(strict=True))
             cases, documents, digest = _suite(options.suite)
             if options.seal_commit:
                 try:

@@ -1491,6 +1491,18 @@
   },
   {
    "expected_load_references": 1,
+   "guard_scope": "enclosing_context",
+   "guard_symbol": "standalone_model_lane",
+   "min_guard_sites": 1,
+   "modules": [
+    "from_pretrained"
+   ],
+   "ownership_mode": "standalone_process",
+   "path": "tools/teach_her_to_point.py",
+   "purpose": "training"
+  },
+  {
+   "expected_load_references": 1,
    "guard_symbol": "standalone_model_lane",
    "min_guard_sites": 1,
    "modules": [

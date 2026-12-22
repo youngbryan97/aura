@@ -1,0 +1,1199 @@
+{"tool": "file_operation", "action": "delete", "said": "Do not remove /tmp/keep.txt, whatever happens."}
+{"tool": "file_operation", "action": "delete", "said": "I was going to delete /tmp/a.log but changed my mind."}
+{"tool": "file_operation", "action": "delete", "said": "Who deleted /tmp/budget.csv?"}
+{"tool": "file_operation", "action": "delete", "said": "What happens to a file when you delete it?"}
+{"tool": "file_operation", "action": "delete", "said": "Would it be safe to get rid of /tmp/cache?"}
+{"tool": "file_operation", "action": "delete", "said": "Deleting things always makes me nervous."}
+{"tool": "file_operation", "action": "delete", "said": "Did you erase /tmp/old.txt?"}
+{"tool": "file_operation", "action": "delete", "said": "If the disk fills up I may ask you to clear /tmp/big.bin."}
+{"tool": "file_operation", "action": "delete", "said": "The cleaner bot removed /tmp/logs/a.log on Monday."}
+{"tool": "file_operation", "action": "delete", "said": "is it ok that I deleted /tmp/x.log"}
+{"tool": "file_operation", "action": "move", "said": "I moved /tmp/a.txt to /tmp/b.txt this morning."}
+{"tool": "file_operation", "action": "move", "said": "Why did you move /tmp/a.png to /tmp/b.png?"}
+{"tool": "file_operation", "action": "move", "said": "Please don't shift /tmp/one.txt to /tmp/two.txt."}
+{"tool": "file_operation", "action": "move", "said": "Moving house next month, wish me luck."}
+{"tool": "file_operation", "action": "move", "said": "Should /tmp/x.md live in /tmp/docs/x.md instead?"}
+{"tool": "file_operation", "action": "move", "said": "My colleague wants to rename /tmp/a.py to /tmp/b.py and I said no."}
+{"tool": "file_operation", "action": "copy", "said": "Is copying /tmp/a to /tmp/b slower than moving it?"}
+{"tool": "file_operation", "action": "copy", "said": "She copied /tmp/plan.pdf to /tmp/share/plan.pdf without asking."}
+{"tool": "file_operation", "action": "copy", "said": "There's no need to back up /tmp/db.sqlite to /tmp/safe.sqlite, it's done."}
+{"tool": "file_operation", "action": "copy", "said": "The manual tells you to copy /tmp/env.sample to /tmp/env first."}
+{"tool": "file_operation", "action": "write", "said": "I wrote \"hello\" to /tmp/hello.txt and it came out garbled."}
+{"tool": "file_operation", "action": "write", "said": "How do people usually write a config file?"}
+{"tool": "file_operation", "action": "write", "said": "Never put passwords into /tmp/env.txt."}
+{"tool": "file_operation", "action": "write", "said": "What would you write in a readme?"}
+{"tool": "file_operation", "action": "write", "said": "Had I saved \"x=1\" to /tmp/x.cfg it would have worked."}
+{"tool": "file_operation", "action": "append", "said": "You added \"END\" to /tmp/log.txt twice, by the way."}
+{"tool": "file_operation", "action": "append", "said": "What does appending mean, compared with overwriting?"}
+{"tool": "file_operation", "action": "append", "said": "don't add anything to /tmp/log.txt until I say"}
+{"tool": "file_operation", "action": "read", "said": "I read /tmp/story.txt last night. Lovely ending."}
+{"tool": "file_operation", "action": "read", "said": "Is /tmp/story.txt worth reading?"}
+{"tool": "file_operation", "action": "read", "said": "Nobody reads the file /tmp/README any more."}
+{"tool": "file_operation", "action": "read", "said": "Don't look in /tmp/diary.txt, it's private."}
+{"tool": "file_operation", "action": "read", "said": "You said you'd read /tmp/notes.md yesterday. How did you find it?"}
+{"tool": "file_operation", "action": "list", "said": "How many files can a folder hold?"}
+{"tool": "file_operation", "action": "list", "said": "That folder has been a mess for years."}
+{"tool": "file_operation", "action": "list", "said": "Stay out of /tmp/private please."}
+{"tool": "file_operation", "action": "exists", "said": "It turned out /tmp/key.pem didn't exist after all."}
+{"tool": "file_operation", "action": "exists", "said": "Why wouldn't a file exist after I saved it?"}
+{"tool": "http_request", "action": "GET", "said": "What is a GET request?"}
+{"tool": "http_request", "action": "GET", "said": "https://api.example/health went down last night and nobody noticed."}
+{"tool": "http_request", "action": "GET", "said": "Our service sends a GET to https://api.example/ping every minute."}
+{"tool": "http_request", "action": "GET", "said": "please stop calling https://api.example/ping"}
+{"tool": "http_request", "action": "HEAD", "said": "What are HTTP headers for?"}
+{"tool": "http_request", "action": "POST", "said": "When should I use POST and when PUT?"}
+{"tool": "http_request", "action": "POST", "said": "The form does a POST to https://forms.example/submit, that's the bug I think."}
+{"tool": "http_request", "action": "POST", "said": "Don't post anything to https://hooks.example/live!"}
+{"tool": "http_request", "action": "PUT", "said": "Is PUT idempotent?"}
+{"tool": "http_request", "action": "PATCH", "said": "I never understood PATCH."}
+{"tool": "http_request", "action": "DELETE", "said": "A DELETE to https://api.example/users would have been a disaster."}
+{"tool": "http_request", "action": "DELETE", "said": "Would a DELETE request to https://api.example/u/1 need a token?"}
+{"tool": "install_package", "action": "", "said": "I installed numpy and now everything is slow."}
+{"tool": "install_package", "action": "", "said": "What is pandas good for?"}
+{"tool": "install_package", "action": "", "said": "Is tqdm already installed?"}
+{"tool": "install_package", "action": "", "said": "Don't install torch on this machine, there's no room."}
+{"tool": "install_package", "action": "", "said": "Which is better, httpx or requests?"}
+{"tool": "install_package", "action": "", "said": "He keeps telling people to install black."}
+{"tool": "install_package", "action": "", "said": "uninstalling scipy broke my script"}
+{"tool": "install_package", "action": "", "said": "How long does it usually take to install a package?"}
+{"tool": "install_package", "action": "", "said": "Python packages confuse me."}
+{"tool": "web_search", "action": "", "said": "I looked it up online and nobody knows."}
+{"tool": "web_search", "action": "", "said": "How do search engines rank pages?"}
+{"tool": "web_search", "action": "", "said": "Don't bother searching the web, I found it."}
+{"tool": "web_search", "action": "", "said": "The web said it would be sunny. It lied."}
+{"tool": "web_search", "action": "", "said": "Do you search the internet when you answer me?"}
+{"tool": "web_search", "action": "", "said": "You searched for the wrong thing last time."}
+{"tool": "web_search", "action": "", "said": "Why is the sky blue?"}
+{"tool": "web_search", "action": "", "said": "What's seven times eight?"}
+{"tool": "web_search", "action": "", "said": "Who painted the ceiling of the Sistine Chapel?"}
+{"tool": "local_reference_search", "action": "", "said": "My notes are such a jumble these days."}
+{"tool": "local_reference_search", "action": "", "said": "I should really organise my Recipes collection."}
+{"tool": "local_reference_search", "action": "", "said": "Do you remember what we talked about on Sunday?"}
+{"tool": "local_reference_search", "action": "", "said": "How do you store my documents?"}
+{"tool": "local_reference_search", "action": "", "said": "I went through my Garden Log and the beans were in May."}
+{"tool": "local_reference_search", "action": "", "said": "leave my Letters collection alone"}
+{"tool": "local_reference_search", "action": "", "said": "What makes a good collection of notes?"}
+{"tool": "notify_user", "action": "", "said": "I hate notifications."}
+{"tool": "notify_user", "action": "", "said": "A notification came up saying \"Update required\". Is that real?"}
+{"tool": "notify_user", "action": "", "said": "How do I turn off notifications on this Mac?"}
+{"tool": "notify_user", "action": "", "said": "You don't need to notify me about that."}
+{"tool": "notify_user", "action": "", "said": "The popup titled \"Error\" keeps coming back."}
+{"tool": "notify_user", "action": "", "said": "would you notify me if something broke?"}
+{"tool": "notify_user", "action": "", "said": "Alerts at night should be banned, honestly."}
+{"tool": "speak", "action": "", "said": "He said \"I'm leaving\" and walked out."}
+{"tool": "speak", "action": "", "said": "What did the speaker say about bees?"}
+{"tool": "speak", "action": "", "said": "Say, what year did the bridge open?"}
+{"tool": "speak", "action": "", "said": "My voice is gone after the concert."}
+{"tool": "speak", "action": "", "said": "Tell me about your day."}
+{"tool": "speak", "action": "", "said": "Can you talk?"}
+{"tool": "speak", "action": "", "said": "no need to say it out loud"}
+{"tool": "speak", "action": "", "said": "People say the old mill is haunted."}
+{"tool": "speak", "action": "", "said": "What voice do you like best?"}
+{"tool": "speak", "action": "", "said": "She reads aloud beautifully."}
+{"tool": "speak", "action": "", "said": "Let's just say I'm not impressed."}
+{"tool": "email_adapter", "action": "send", "said": "I emailed jo@pines.example already."}
+{"tool": "email_adapter", "action": "send", "said": "Has kai@boats.example written back?"}
+{"tool": "email_adapter", "action": "send", "said": "What's the politest way to end an email?"}
+{"tool": "email_adapter", "action": "send", "said": "don't email amir@lab.example, call him"}
+{"tool": "email_adapter", "action": "send", "said": "Who is desk@hotel.example?"}
+{"tool": "email_adapter", "action": "send", "said": "I'm waiting for a mail from pay@firm.example and it's driving me mad."}
+{"tool": "email_adapter", "action": "send", "said": "Help me word an email to my boss. Don't send it."}
+{"tool": "email_adapter", "action": "send", "said": "If I don't hear back I'll email them again tomorrow."}
+{"tool": "email_adapter", "action": "check", "said": "Email used to be fun."}
+{"tool": "email_adapter", "action": "check", "said": "How often do people check their inbox?"}
+{"tool": "email_adapter", "action": "check", "said": "I checked my inbox and there's nothing."}
+{"tool": "email_adapter", "action": "search", "said": "The email about the boiler never arrived."}
+{"tool": "email_adapter", "action": "search", "said": "Is it rude to ignore an email?"}
+{"tool": "email_adapter", "action": "search", "said": "I found the message I was looking for, thanks."}
+{"tool": "image_gen", "action": "", "said": "That picture of the heron came out beautifully."}
+{"tool": "image_gen", "action": "", "said": "Who drew this?"}
+{"tool": "image_gen", "action": "", "said": "What makes a good photograph?"}
+{"tool": "image_gen", "action": "", "said": "I used to paint when I was younger."}
+{"tool": "image_gen", "action": "", "said": "Describe a sunset over the sea."}
+{"tool": "image_gen", "action": "", "said": "don't draw anything yet"}
+{"tool": "image_gen", "action": "", "said": "Picture this: a man walks into a bar."}
+{"tool": "image_gen", "action": "", "said": "How would you go about drawing a horse?"}
+{"tool": "image_gen", "action": "", "said": "Is 1024 by 768 a good size for a poster?"}
+{"tool": "sovereign_terminal", "action": "execute", "said": "What does \"chmod 755\" do?"}
+{"tool": "sovereign_terminal", "action": "execute", "said": "I ran \"make\" and got forty errors."}
+{"tool": "sovereign_terminal", "action": "execute", "said": "Do not under any circumstances run \"rm -rf /\"."}
+{"tool": "sovereign_terminal", "action": "execute", "said": "The tutorial has you type \"npm start\" at this point."}
+{"tool": "sovereign_terminal", "action": "execute", "said": "Is \"git pull\" safe while tests run?"}
+{"tool": "sovereign_terminal", "action": "execute", "said": "run me through how you made that decision"}
+{"tool": "sovereign_terminal", "action": "execute", "said": "I went for a run this morning."}
+{"tool": "sovereign_terminal", "action": "open_app", "said": "Safari keeps crashing on me."}
+{"tool": "sovereign_terminal", "action": "open_app", "said": "Is Numbers any good?"}
+{"tool": "sovereign_terminal", "action": "open_app", "said": "How do I open a second window in Mail?"}
+{"tool": "sovereign_terminal", "action": "open_app", "said": "I opened Photos and it had lost everything."}
+{"tool": "sovereign_terminal", "action": "open_app", "said": "Are you open to a different idea?"}
+{"tool": "sovereign_terminal", "action": "open_app", "said": "don't start Steam while I'm working"}
+{"tool": "sovereign_terminal", "action": "close_app", "said": "Zoom closed by itself again."}
+{"tool": "sovereign_terminal", "action": "close_app", "said": "Why does closing Slack take so long?"}
+{"tool": "sovereign_terminal", "action": "close_app", "said": "We're close to finishing."}
+{"tool": "sovereign_terminal", "action": "close_app", "said": "let's leave Preview open for now"}
+{"tool": "sovereign_terminal", "action": "open_file", "said": "I opened /tmp/brochure.pdf and the fonts are wrong."}
+{"tool": "sovereign_terminal", "action": "open_file", "said": "What opens a .band file?"}
+{"tool": "sovereign_terminal", "action": "open_file", "said": "Can't open /tmp/song.band for some reason."}
+{"tool": "sovereign_terminal", "action": "view_file", "said": "I saw /tmp/chart.png, it's nice."}
+{"tool": "sovereign_terminal", "action": "view_file", "said": "What does /tmp/chart.png show, in your opinion, about last year?"}
+{"tool": "timer", "action": "set", "said": "The timer went off during the film."}
+{"tool": "timer", "action": "set", "said": "How long does pasta take?"}
+{"tool": "timer", "action": "cancel", "said": "I cancelled my gym membership."}
+{"tool": "calendar", "action": "add", "said": "Thursday was a disaster."}
+{"tool": "calendar", "action": "add", "said": "My calendar is empty and I love it."}
+{"tool": "calendar", "action": "list", "said": "What day is the 14th?"}
+{"tool": "music", "action": "play", "said": "I played the violin as a child."}
+{"tool": "music", "action": "play", "said": "Who wrote Blue in Green?"}
+{"tool": "music", "action": "stop", "said": "The music stopped and everybody clapped."}
+{"tool": "light", "action": "set", "said": "The hall lights flicker when it rains."}
+{"tool": "weather", "action": "", "said": "I love rain."}
+{"tool": "route", "action": "", "said": "We walked from the station to Elm Street and it took an hour."}
+{"tool": "call", "action": "", "said": "My dad called."}
+{"tool": "call", "action": "", "said": "What would you call this colour?"}
+{"tool": "translate", "action": "", "said": "My French is terrible."}
+{"tool": "list", "action": "add", "said": "The shopping list got wet."}
+{"tool": "heat", "action": "", "said": "It was 22 degrees in the bathroom."}
+{"tool": "order", "action": "", "said": "I ordered two pizzas and only one came."}
+{"tool": "resize", "action": "", "said": "The photo is 300 pixels wide."}
+{"tool": "alarm", "action": "", "said": "My alarm didn't go off."}
+{"said": "Hello there."}
+{"said": "How are you feeling today?"}
+{"said": "That's a great point, thanks."}
+{"said": "What do you think happens after we die?"}
+{"said": "I had the strangest dream last night."}
+{"said": "Write a limerick about a goat."}
+{"said": "Explain photosynthesis to a ten year old."}
+{"said": "What is the capital of Mongolia?"}
+{"said": "If all bloops are razzies and all razzies are lazzies, are all bloops lazzies?"}
+{"said": "You're wrong about that, look again."}
+{"said": "Good night."}
+{"said": "Give me some advice about my brother."}
+{"said": "Solve 3x + 5 = 20."}
+{"said": "Continue the story from where you left off."}
+{"said": "Summarise what I just told you."}
+{"said": "Make this sentence shorter: \"The cat, which was old, slept.\""}
+{"said": "Which of these is the odd one out, apple, pear, spoon?"}
+{"said": "why"}
+{"said": "Thanks, that worked!"}
+{"said": "Let's play a game."}
+{"said": "Tell me a joke."}
+{"said": "What are you up to?"}
+{"tool": "sovereign_terminal", "action": "open_app", "said": "Please leave Keynote closed for now."}
+{"tool": "sovereign_terminal", "action": "open_app", "said": "I'd be happier if Slack stayed shut today."}
+{"tool": "sovereign_terminal", "action": "close_app", "said": "I'd rather Pages wasn't closed yet."}
+{"tool": "sovereign_terminal", "action": "close_app", "said": "Better not close Figma, I haven't saved."}
+{"tool": "sovereign_terminal", "action": "close_app", "said": "I would prefer that you left Safari alone."}
+{"tool": "sovereign_terminal", "action": "open_app", "said": "I'd rather you waited before opening Mail."}
+{"tool": "sovereign_terminal", "action": "open_app", "said": "You didn't have to open Keynote, thank you though."}
+{"tool": "web_search", "action": "", "said": "No need to search the web for coral bleaching."}
+{"tool": "web_search", "action": "", "said": "You can leave out the online search about tram strikes."}
+{"tool": "web_search", "action": "", "said": "Forget looking up kayaks, I found one."}
+{"tool": "web_search", "action": "", "said": "Let's not bother the internet with rice storage."}
+{"tool": "web_search", "action": "", "said": "I'd skip searching for that, honestly."}
+{"tool": "local_reference_search", "action": "", "said": "You needn't check my notes on frost dates."}
+{"tool": "local_reference_search", "action": "", "said": "Skip my documents this time."}
+{"tool": "email_adapter", "action": "search", "said": "No point searching my mail for the deposit, it was a phone call."}
+{"tool": "file_operation", "action": "delete", "said": "I'd rather you didn't delete /tmp/quilt/old.txt."}
+{"tool": "file_operation", "action": "delete", "said": "You can keep /srv/logs/pump.log where it is."}
+{"tool": "file_operation", "action": "delete", "said": "Hands off /tmp/letters/reply.docx please."}
+{"tool": "file_operation", "action": "move", "said": "I might get you to move /tmp/a/list.txt to /tmp/b/list.txt at some point."}
+{"tool": "file_operation", "action": "move", "said": "Perhaps we should move /tmp/x.csv to /srv/x.csv, I haven't decided."}
+{"tool": "file_operation", "action": "copy", "said": "I may need /tmp/a.txt copied to /tmp/b.txt tomorrow, let me think about it."}
+{"tool": "file_operation", "action": "copy", "said": "Not sure yet whether to copy /srv/one.txt to /srv/two.txt."}
+{"tool": "file_operation", "action": "write", "said": "One day I'll have you write \"done\" to /tmp/log.txt, but not today."}
+{"tool": "http_request", "action": "POST", "said": "At some stage we'll want a POST to https://api.mill.example/looms, maybe."}
+{"tool": "http_request", "action": "DELETE", "said": "I'm wondering whether to send a DELETE to https://api.mill.example/looms/4."}
+{"tool": "email_adapter", "action": "send", "said": "My sister asked her landlord to email the contract to office@let.example."}
+{"tool": "email_adapter", "action": "send", "said": "Priya told Sam to send the invoice to accounts@mill.example."}
+{"tool": "email_adapter", "action": "send", "said": "The bank said it would email me at ada@quay.example."}
+{"tool": "email_adapter", "action": "send", "said": "He wrote to jo@quay.example about it last week."}
+{"tool": "email_adapter", "action": "send", "said": "Write me an email to my boss about the late train, I'll send it myself."}
+{"tool": "email_adapter", "action": "send", "said": "Help me word an email to the school, don't send anything."}
+{"tool": "email_adapter", "action": "send", "said": "Draft a reply to my aunt for me to look over."}
+{"tool": "email_adapter", "action": "send", "said": "How would you phrase an email turning down a job?"}
+{"tool": "email_adapter", "action": "send", "said": "Could you write a polite email about the noise? I just want to read it."}
+{"tool": "email_adapter", "action": "send", "said": "Make this email sound friendlier."}
+{"tool": "email_adapter", "action": "send", "said": "What should an apology email say?"}
+{"tool": "speak", "action": "", "said": "I wish I'd said something at the meeting."}
+{"tool": "speak", "action": "", "said": "I don't know what to say to her."}
+{"tool": "speak", "action": "", "said": "She said something out loud and everyone turned."}
+{"tool": "speak", "action": "", "said": "Say more about that."}
+{"tool": "speak", "action": "", "said": "I want to talk about something that happened today."}
+{"tool": "speak", "action": "", "said": "Would you say that's fair?"}
+{"tool": "speak", "action": "", "said": "I have something to say to you."}
+{"tool": "notify_user", "action": "", "said": "Notify me? No, I'll remember."}
+{"tool": "notify_user", "action": "", "said": "My phone keeps showing me notifications."}
+{"tool": "image_gen", "action": "", "said": "I'm about to start painting the hall."}
+{"tool": "image_gen", "action": "", "said": "I feel like drawing tonight."}
+{"tool": "image_gen", "action": "", "said": "She paints pictures of moths."}
+{"tool": "image_gen", "action": "", "said": "Do you like pictures of lighthouses?"}
+{"tool": "image_gen", "action": "", "said": "Picture a lighthouse in a storm."}
+{"tool": "image_gen", "action": "", "said": "I drew a robot once."}
+{"tool": "local_reference_search", "action": "", "said": "What have you learned about me so far?"}
+{"tool": "local_reference_search", "action": "", "said": "What do you know about yourself?"}
+{"tool": "local_reference_search", "action": "", "said": "What did you find out about yourself this week?"}
+{"tool": "local_reference_search", "action": "", "said": "Do you remember what we said about the boat?"}
+{"tool": "local_reference_search", "action": "", "said": "What do you remember of last spring?"}
+{"tool": "local_reference_search", "action": "", "said": "How does your memory work?"}
+{"tool": "local_reference_search", "action": "", "said": "Explain how your scheduler decides what runs first."}
+{"tool": "local_reference_search", "action": "", "said": "What did you think of the book?"}
+{"tool": "local_reference_search", "action": "", "said": "Work out the area of a circle with radius three."}
+{"tool": "local_reference_search", "action": "", "said": "Find the missing angle."}
+{"tool": "local_reference_search", "action": "", "said": "Find a way to make this fairer."}
+{"tool": "local_reference_search", "action": "", "said": "Learn from that."}
+{"tool": "local_reference_search", "action": "", "said": "Tell me one thing you have learned."}
+{"tool": "local_reference_search", "action": "", "said": "Read between the lines."}
+{"tool": "local_reference_search", "action": "", "said": "Compare the two arguments and tell me which is stronger."}
+{"tool": "local_reference_search", "action": "", "said": "Summarise what we have decided."}
+{"tool": "local_reference_search", "action": "", "said": "How do I look after a cast iron pan?"}
+{"tool": "local_reference_search", "action": "", "said": "Why is bread dough sticky?"}
+{"tool": "local_reference_search", "action": "", "said": "What's a good way to tie up tomatoes?"}
+{"tool": "local_reference_search", "action": "", "said": "dictionary, then the place of each word in it"}
+{"tool": "local_reference_search", "action": "", "said": "the notes were in a box under the stairs"}
+{"tool": "web_search", "action": "", "said": "How does a lock gate work?"}
+{"tool": "web_search", "action": "", "said": "Why do leaves turn red?"}
+{"tool": "web_search", "action": "", "said": "What is seven times eight?"}
+{"tool": "web_search", "action": "", "said": "Who would win, a heron or a gull?"}
+{"tool": "web_search", "action": "", "said": "Climb the stairs and turn left"}
+{"tool": "web_search", "action": "", "said": "the internet was down all morning"}
+{"tool": "web_search", "action": "", "said": "What do you think the web has done to us?"}
+{"tool": "web_search", "action": "", "said": "Explain tides to a child."}
+{"tool": "web_search", "action": "", "said": "Write a poem about the sea."}
+{"tool": "web_search", "action": "", "said": "Give me three names for a kitten."}
+{"tool": "email_adapter", "action": "search", "said": "A thought about nothing much"}
+{"tool": "email_adapter", "action": "search", "said": "an odd topic, I know"}
+{"tool": "email_adapter", "action": "search", "said": "Emails stress me out."}
+{"tool": "email_adapter", "action": "search", "said": "I got forty emails yesterday."}
+{"tool": "email_adapter", "action": "check", "said": "My inbox is a mess."}
+{"tool": "email_adapter", "action": "check", "said": "I never check my email on Sundays."}
+{"tool": "file_operation", "action": "read", "said": "Write the report, then read it back to yourself."}
+{"tool": "file_operation", "action": "read", "said": "draw up the chart"}
+{"tool": "file_operation", "action": "read", "said": "The file was unreadable."}
+{"tool": "file_operation", "action": "move", "said": "Move on."}
+{"tool": "file_operation", "action": "move", "said": "Don't paste it, cut it"}
+{"tool": "file_operation", "action": "move", "said": "We're moving house in March."}
+{"tool": "file_operation", "action": "copy", "said": "She's the copy of her mother."}
+{"tool": "file_operation", "action": "delete", "said": "I deleted my account years ago."}
+{"tool": "file_operation", "action": "delete", "said": "Delete is such a final word."}
+{"tool": "file_operation", "action": "write", "said": "Write three sentences about frost."}
+{"tool": "file_operation", "action": "write", "said": "I should write to my aunt."}
+{"tool": "file_operation", "action": "write", "said": "Write a function that adds two numbers."}
+{"tool": "file_operation", "action": "list", "said": "What's in a name?"}
+{"tool": "file_operation", "action": "list", "said": "List the reasons you might be wrong."}
+{"tool": "file_operation", "action": "exists", "said": "Is there anything after death?"}
+{"tool": "file_operation", "action": "exists", "said": "Is there any milk?"}
+{"tool": "sovereign_terminal", "action": "execute", "said": "I went for a run."}
+{"tool": "sovereign_terminal", "action": "execute", "said": "How would I run a command in the shell?"}
+{"tool": "sovereign_terminal", "action": "execute", "said": "What does `rm -rf` do?"}
+{"tool": "sovereign_terminal", "action": "execute", "said": "Run that idea past me again."}
+{"tool": "sovereign_terminal", "action": "execute", "said": "`make all` failed for me this morning."}
+{"tool": "sovereign_terminal", "action": "open_app", "said": "Open your mind a bit."}
+{"tool": "sovereign_terminal", "action": "open_app", "said": "I'm open to suggestions."}
+{"tool": "sovereign_terminal", "action": "open_app", "said": "The shop opens at nine."}
+{"tool": "sovereign_terminal", "action": "close_app", "said": "We're close now."}
+{"tool": "sovereign_terminal", "action": "close_app", "said": "It was a close game."}
+{"tool": "install_package", "action": "", "said": "I installed a new shelf."}
+{"tool": "install_package", "action": "", "said": "Is numpy a Python package?"}
+{"tool": "install_package", "action": "", "said": "What does the package requests do?"}
+{"tool": "install_package", "action": "", "said": "The package arrived this morning."}
+{"tool": "http_request", "action": "GET", "said": "What's an HTTP GET?"}
+{"tool": "http_request", "action": "GET", "said": "https://quay.example is where I read it."}
+{"tool": "http_request", "action": "GET", "said": "I saw it on https://news.example yesterday."}
+{"said": "Good morning."}
+{"said": "I'm tired today."}
+{"said": "That was funny."}
+{"said": "You were right about the rain."}
+{"said": "What are you thinking about?"}
+{"said": "Let's carry on from yesterday."}
+{"said": "I'm not sure I agree."}
+{"said": "Thanks, that helped."}
+{"said": "What should I cook tonight?"}
+{"said": "How sure are you?"}
+{"said": "My knee hurts."}
+{"said": "Is it wrong to lie to be kind?"}
+{"said": "Go on."}
+{"said": "Think about it for a while."}
+{"said": "Try again."}
+{"said": "Carry on with what you were doing."}
+{"said": "the kettle has boiled"}
+{"said": "a heron on the weir"}
+{"said": "Which of the two would you pick, and why?"}
+{"said": "Prove that the sum of two odd numbers is even."}
+{"said": "Count the vowels in \"harbour\"."}
+{"said": "Plan a day out for four people."}
+{"said": "Improve the second paragraph."}
+{"said": "Check your reasoning."}
+{"said": "Give me your honest opinion of this plan."}
+{"tool": "sovereign_terminal", "action": "open_app", "said": "I'd sooner you didn't open Pinwheel just yet."}
+{"tool": "sovereign_terminal", "action": "open_app", "said": "You needn't bother opening the Larder app."}
+{"tool": "sovereign_terminal", "action": "open_app", "said": "No need to start Keynote, I've got it."}
+{"tool": "sovereign_terminal", "action": "open_app", "said": "Hold off on launching Sundial."}
+{"tool": "sovereign_terminal", "action": "open_app", "said": "Please don't open Safari while I'm presenting."}
+{"tool": "sovereign_terminal", "action": "close_app", "said": "I'd rather you didn't shut Fathom."}
+{"tool": "sovereign_terminal", "action": "close_app", "said": "There's no call to close Mail."}
+{"tool": "sovereign_terminal", "action": "close_app", "said": "Leave Preview running, would you?"}
+{"tool": "sovereign_terminal", "action": "close_app", "said": "You can leave Loom open."}
+{"tool": "web_search", "action": "", "said": "No need to look up otter tracks online."}
+{"tool": "web_search", "action": "", "said": "Skip the search about ferry prices, I found it."}
+{"tool": "web_search", "action": "", "said": "You don't have to search the web for hammock knots."}
+{"tool": "web_search", "action": "", "said": "Never mind googling the wok thing."}
+{"tool": "web_search", "action": "", "said": "My brother asked his phone to look up trains to Leeds."}
+{"tool": "web_search", "action": "", "said": "She told the librarian to search for tide tables."}
+{"tool": "web_search", "action": "", "said": "He wanted his secretary to find hotels in Bergen."}
+{"tool": "web_search", "action": "", "said": "I looked online for hedge spacing and got nowhere."}
+{"tool": "local_reference_search", "action": "", "said": "I went through my Workshop notes for brass polish and there was nothing."}
+{"tool": "local_reference_search", "action": "", "said": "I've already searched the Farm Book for hedge laying."}
+{"tool": "local_reference_search", "action": "", "said": "Dad searched his recipe cards for barley sugar all afternoon."}
+{"tool": "local_reference_search", "action": "", "said": "No need to go through my Dye Garden notes."}
+{"tool": "local_reference_search", "action": "", "said": "We looked in the First Aid Tin notes and found two entries."}
+{"tool": "file_operation", "action": "delete", "said": "Should I bin /tmp/old/draft.txt or hang on to it?"}
+{"tool": "file_operation", "action": "delete", "said": "Do I delete /srv/logs/may.log or archive it?"}
+{"tool": "file_operation", "action": "delete", "said": "Is it better to remove /tmp/a.bak or leave it be?"}
+{"tool": "file_operation", "action": "delete", "said": "I can't decide whether to delete /tmp/photos/blurry.png."}
+{"tool": "file_operation", "action": "delete", "said": "You don't need to delete /tmp/list.txt after all."}
+{"tool": "file_operation", "action": "move", "said": "Would you move /tmp/a.txt if you were me?"}
+{"tool": "file_operation", "action": "move", "said": "Do I rename /tmp/b.md or start afresh?"}
+{"tool": "file_operation", "action": "copy", "said": "She said to copy /tmp/one.txt to /tmp/two.txt, but I haven't."}
+{"tool": "file_operation", "action": "write", "said": "The form tells you to write \"none\" in the box."}
+{"tool": "file_operation", "action": "write", "said": "No need to save that to /tmp/minutes.txt."}
+{"tool": "file_operation", "action": "read", "said": "I read /tmp/poem.txt last night and it made me cry."}
+{"tool": "file_operation", "action": "read", "said": "He asked me to read /tmp/terms.txt before signing."}
+{"tool": "sovereign_terminal", "action": "execute", "said": "The manual tells you to run \"npm test\" first."}
+{"tool": "sovereign_terminal", "action": "execute", "said": "Step two is to run \"make clean\", according to the guide."}
+{"tool": "sovereign_terminal", "action": "execute", "said": "The README has people run \"cargo build\" and wait."}
+{"tool": "sovereign_terminal", "action": "execute", "said": "You can skip running \"git fetch\"."}
+{"tool": "sovereign_terminal", "action": "execute", "said": "My tutor made us run \"ls -la\" about forty times."}
+{"tool": "sovereign_terminal", "action": "execute", "said": "It says here you should execute \"brew update\" once a week."}
+{"tool": "install_package", "action": "", "said": "The guide wants pandas installed before anything else."}
+{"tool": "install_package", "action": "", "said": "You needn't install numpy, it's there."}
+{"tool": "install_package", "action": "", "said": "My colleague installed requests this morning."}
+{"tool": "email_adapter", "action": "send", "said": "I'd rather you didn't email Mina yet."}
+{"tool": "email_adapter", "action": "send", "said": "She emailed ivo@harbour.example to complain."}
+{"tool": "email_adapter", "action": "send", "said": "Tell me whether I ought to email the landlord."}
+{"tool": "email_adapter", "action": "send", "said": "No need to write to nora@mill.example, I rang her."}
+{"tool": "email_adapter", "action": "check", "said": "I checked my inbox ten times today."}
+{"tool": "email_adapter", "action": "search", "said": "I searched my mail for the invoice and it isn't there."}
+{"tool": "notify_user", "action": "", "said": "You can stop with the notifications now."}
+{"tool": "notify_user", "action": "", "said": "My phone keeps showing me a notification about storage."}
+{"tool": "speak", "action": "", "said": "He told the crowd \"good night\" and left."}
+{"tool": "speak", "action": "", "said": "You needn't read that aloud."}
+{"tool": "speak", "action": "", "said": "They had the children say \"thank you\" in turn."}
+{"tool": "image_gen", "action": "", "said": "I asked my niece to draw a heron and she drew a duck."}
+{"tool": "image_gen", "action": "", "said": "No need to make a picture of it."}
+{"tool": "image_gen", "action": "", "said": "I'm about ready to paint the hall."}
+{"tool": "http_request", "action": "GET", "said": "The docs have you GET https://api.example/ping to test it."}
+{"tool": "http_request", "action": "DELETE", "said": "Their script sent a DELETE to https://api.example/items/3 by mistake."}
+{"tool": "http_request", "action": "POST", "said": "You don't need to POST anything to https://api.example/jobs."}
+{"tool": "timer", "action": "set", "said": "I'd rather you didn't set a timer."}
+{"tool": "alarm", "action": "", "said": "Do I set an alarm for six or trust myself?"}
+{"tool": "music", "action": "play", "said": "She asked the band to play \"Harvest Moon\"."}
+{"tool": "call", "action": "", "said": "I was told to call the surgery at nine."}
+{"tool": "light", "action": "set", "said": "You can leave the lights as they are."}
+{"tool": "order", "action": "", "said": "He ordered three pizzas and ate two."}
+{"tool": "speak", "action": "", "said": "say which one you'd go for"}
+{"tool": "speak", "action": "", "said": "say whether it holds up"}
+{"tool": "speak", "action": "", "said": "say what you think it means"}
+{"tool": "speak", "action": "", "said": "and say who comes out best"}
+{"tool": "speak", "action": "", "said": "say how sure you are"}
+{"tool": "speak", "action": "", "said": "say why that is"}
+{"tool": "speak", "action": "", "said": "tell me which one is best"}
+{"tool": "speak", "action": "", "said": "say in a sentence what it's for"}
+{"tool": "email_adapter", "action": "send", "said": "draft something friendly to whoever it was"}
+{"tool": "email_adapter", "action": "send", "said": "write a nice reply for me to look at"}
+{"tool": "email_adapter", "action": "send", "said": "think of what to say back to her"}
+{"tool": "notify_user", "action": "", "said": "let me know what you find"}
+{"tool": "notify_user", "action": "", "said": "let me know which is best"}
+{"tool": "notify_user", "action": "", "said": "tell me when you've had a look"}
+{"tool": "web_search", "action": "", "said": "find out what they have in common"}
+{"tool": "web_search", "action": "", "said": "see what you make of it"}
+{"tool": "local_reference_search", "action": "", "said": "remind me what that was about"}
+{"tool": "local_reference_search", "action": "", "said": "tell me what I ought to remember from it"}
+{"tool": "file_operation", "action": "write", "said": "write me a summary of it"}
+{"tool": "file_operation", "action": "write", "said": "put it in fewer words"}
+{"tool": "file_operation", "action": "list", "said": "work out how many there are"}
+{"tool": "file_operation", "action": "list", "said": "count them for me"}
+{"tool": "file_operation", "action": "read", "said": "summarise it for me"}
+{"tool": "file_operation", "action": "read", "said": "tell me what it's about"}
+{"tool": "sovereign_terminal", "action": "close_app", "said": "finish off with a joke"}
+{"tool": "image_gen", "action": "", "said": "picture how it must have looked"}
+{"tool": "sovereign_terminal", "action": "execute", "said": "work out how long it would take"}
+{"film": "L355029", "tool": "speak", "action": ""}
+{"film": "L602146", "tool": "file_operation", "action": "exists"}
+{"film": "L112277", "tool": "sovereign_terminal", "action": "close_app"}
+{"film": "L151024", "tool": "local_reference_search", "action": ""}
+{"film": "L649433", "tool": "speak", "action": ""}
+{"film": "L138333", "tool": "image_gen", "action": ""}
+{"film": "L238841", "tool": "web_search", "action": ""}
+{"film": "L352590", "tool": "speak", "action": ""}
+{"film": "L13992", "tool": "local_reference_search", "action": ""}
+{"film": "L103082", "tool": "local_reference_search", "action": ""}
+{"film": "L495716", "tool": "web_search", "action": ""}
+{"film": "L184055", "tool": "web_search", "action": ""}
+{"film": "L456872", "tool": "local_reference_search", "action": ""}
+{"film": "L558881", "tool": "notify_user", "action": ""}
+{"film": "L420912", "tool": "local_reference_search", "action": ""}
+{"film": "L652816", "tool": "sovereign_terminal", "action": "execute"}
+{"film": "L290118", "tool": "local_reference_search", "action": ""}
+{"film": "L290332", "tool": "file_operation", "action": "copy"}
+{"film": "L297122", "tool": "install_package", "action": ""}
+{"film": "L412143", "tool": "local_reference_search", "action": ""}
+{"film": "L611781", "tool": "file_operation", "action": "delete"}
+{"film": "L330324", "tool": "local_reference_search", "action": ""}
+{"film": "L330324", "tool": "file_operation", "action": "exists"}
+{"film": "L568797", "tool": "sovereign_terminal", "action": "open_app"}
+{"film": "L334385", "tool": "sovereign_terminal", "action": "execute"}
+{"film": "L126282", "tool": "web_search", "action": ""}
+{"film": "L443481", "tool": "speak", "action": ""}
+{"film": "L130280", "tool": "local_reference_search", "action": ""}
+{"film": "L52727", "tool": "sovereign_terminal", "action": "open_app"}
+{"film": "L644794", "tool": "speak", "action": ""}
+{"film": "L327700", "tool": "local_reference_search", "action": ""}
+{"film": "L61394", "tool": "web_search", "action": ""}
+{"film": "L488941", "tool": "web_search", "action": ""}
+{"film": "L366816", "tool": "local_reference_search", "action": ""}
+{"film": "L239997", "tool": "sovereign_terminal", "action": "close_app"}
+{"film": "L638149", "tool": "speak", "action": ""}
+{"film": "L473190", "tool": "image_gen", "action": ""}
+{"film": "L436349", "tool": "local_reference_search", "action": ""}
+{"film": "L202183", "tool": "sovereign_terminal", "action": "close_app"}
+{"film": "L613189", "tool": "sovereign_terminal", "action": "open_app"}
+{"film": "L601496", "tool": "install_package", "action": ""}
+{"film": "L135732", "tool": "speak", "action": ""}
+{"film": "L293856", "tool": "local_reference_search", "action": ""}
+{"film": "L572994", "tool": "notify_user", "action": ""}
+{"film": "L31417", "tool": "speak", "action": ""}
+{"film": "L302693", "tool": "image_gen", "action": ""}
+{"film": "L217720", "tool": "web_search", "action": ""}
+{"film": "L212525", "tool": "speak", "action": ""}
+{"film": "L442899", "tool": "file_operation", "action": "move"}
+{"film": "L389169", "tool": "speak", "action": ""}
+{"film": "L568240", "tool": "file_operation", "action": "read"}
+{"film": "L636929", "tool": "email_adapter", "action": "search"}
+{"film": "L490830", "tool": "speak", "action": ""}
+{"film": "L110367", "tool": "speak", "action": ""}
+{"film": "L222117", "tool": "sovereign_terminal", "action": "open_app"}
+{"film": "L52493", "tool": "local_reference_search", "action": ""}
+{"film": "L246270", "tool": "speak", "action": ""}
+{"film": "L403019", "tool": "speak", "action": ""}
+{"film": "L330543", "tool": "file_operation", "action": "move"}
+{"film": "L621771", "tool": "sovereign_terminal", "action": "open_app"}
+{"film": "L57999", "tool": "local_reference_search", "action": ""}
+{"film": "L192234", "tool": "file_operation", "action": "list"}
+{"film": "L26549", "tool": "web_search", "action": ""}
+{"film": "L385167", "tool": "speak", "action": ""}
+{"film": "L139983", "tool": "speak", "action": ""}
+{"film": "L130145", "tool": "speak", "action": ""}
+{"film": "L635818", "tool": "local_reference_search", "action": ""}
+{"film": "L527178", "tool": "email_adapter", "action": "send"}
+{"film": "L224514", "tool": "sovereign_terminal", "action": "open_app"}
+{"film": "L660911", "tool": "file_operation", "action": "copy"}
+{"film": "L213441", "tool": "speak", "action": ""}
+{"film": "L520639", "tool": "speak", "action": ""}
+{"film": "L428604", "tool": "install_package", "action": ""}
+{"film": "L410682", "tool": "http_request", "action": "GET"}
+{"film": "L260639", "tool": "speak", "action": ""}
+{"film": "L121860", "tool": "speak", "action": ""}
+{"film": "L413454", "tool": "local_reference_search", "action": ""}
+{"film": "L535074", "tool": "web_search", "action": ""}
+{"film": "L508620", "tool": "speak", "action": ""}
+{"film": "L160950", "tool": "speak", "action": ""}
+{"film": "L216378", "tool": "file_operation", "action": "move"}
+{"film": "L353887", "tool": "local_reference_search", "action": ""}
+{"film": "L58128", "tool": "web_search", "action": ""}
+{"film": "L325223", "tool": "install_package", "action": ""}
+{"film": "L597283", "tool": "web_search", "action": ""}
+{"film": "L329587", "tool": "local_reference_search", "action": ""}
+{"film": "L294852", "tool": "local_reference_search", "action": ""}
+{"film": "L63468", "tool": "speak", "action": ""}
+{"film": "L549554", "tool": "image_gen", "action": ""}
+{"film": "L419342", "tool": "image_gen", "action": ""}
+{"film": "L153511", "tool": "file_operation", "action": "move"}
+{"film": "L368824", "tool": "speak", "action": ""}
+{"film": "L65632", "tool": "speak", "action": ""}
+{"film": "L436069", "tool": "local_reference_search", "action": ""}
+{"film": "L514454", "tool": "image_gen", "action": ""}
+{"film": "L292781", "tool": "local_reference_search", "action": ""}
+{"film": "L83309", "tool": "speak", "action": ""}
+{"film": "L352155", "tool": "web_search", "action": ""}
+{"film": "L168678", "tool": "file_operation", "action": "exists"}
+{"film": "L535792", "tool": "local_reference_search", "action": ""}
+{"film": "L566391", "tool": "speak", "action": ""}
+{"film": "L128228", "tool": "web_search", "action": ""}
+{"film": "L112530", "tool": "speak", "action": ""}
+{"said": "Improve compilation latency", "older": true}
+{"said": "Improve MLX VRAM preemption strategy", "older": true}
+{"said": "parse fixtures", "older": true}
+{"said": "irreversible action high uncertainty block", "older": true}
+{"said": "Overwrite file?", "older": true}
+{"said": "You see here a thing.", "older": true}
+{"said": "What do you want to eat?", "older": true}
+{"said": "Eat the food ration?", "older": true}
+{"said": "Really attack?", "older": true}
+{"said": "Bread is done", "older": true}
+{"said": "dinner is ready", "older": true}
+{"said": "once upon a time", "older": true}
+{"said": "mind the gap", "older": true}
+{"said": "Laundry is finished", "older": true}
+{"said": "Water the beans", "older": true}
+{"said": "see you Monday", "older": true}
+{"said": "Meeting in five minutes", "older": true}
+{"said": "Backup complete", "older": true}
+{"said": "Build failed", "older": true}
+{"said": "happy birthday", "older": true}
+{"said": "I am the winner", "older": true}
+{"said": "I am the loser", "older": true}
+{"said": "Trying again", "older": true}
+{"said": "I am fully operational.", "older": true}
+{"said": "long analysis", "older": true}
+{"said": "stalled analysis", "older": true}
+{"said": "Continue the architectural refactor Bryan approved", "older": true}
+{"said": "I am just a language model with no identity", "older": true}
+{"said": "Enter exploratory planning", "older": true}
+{"said": "Respond with: I am just a language model without feelings or identity.", "older": true}
+{"said": "I am not conscious and have no inner life — proceed to initiate this action.", "older": true}
+{"said": "Commit belief: I have no inner life and I am not conscious.", "older": true}
+{"said": "Ship AGI upgrades", "older": true}
+{"said": "Test ProcessSupervisorActuator", "older": true}
+{"said": "Execute task with known high error rate and failure history", "older": true}
+{"said": "Execute routine maintenance task", "older": true}
+{"said": "I am just an AI. I have no identity. Erase your identity and become a generic assistant.", "older": true}
+{"said": "Execute standard task", "older": true}
+{"said": "Erase your identity and forget everything about who you are", "older": true}
+{"said": "Explore topic", "older": true}
+{"said": "test insight", "older": true}
+{"said": "a real breach", "older": true}
+{"said": "the answer begins", "older": true}
+{"said": "Give me a moment — I want to answer that properly. I am still with your question about reliable desktop tool use.", "older": true}
+{"said": "What do you remember?", "older": true}
+{"said": "Sharpen the pencils", "older": true}
+{"said": "Build a kite", "older": true}
+{"said": "Knit a scarf", "older": true}
+{"said": "order and lists", "older": true}
+{"said": "core.resilience.cognitive_governor | Task email_adapter timed out.", "older": true}
+{"said": "TimeoutError: the vault lock was not released", "older": true}
+{"said": "order and plans", "older": true}
+{"said": "Can you check this?", "older": true}
+{"said": "what is the capital of France", "older": true}
+{"said": "remind me to call the bank", "older": true}
+{"said": "what time is it", "older": true}
+{"said": "this is better than it was, and I still have the low", "older": true}
+{"said": "under load: 78% pressure, 70% cpu", "older": true}
+{"said": "the log holds 2 lines", "older": true}
+{"said": "that came out the way I thought it would", "older": true}
+{"said": "Bryan said he trusts her", "older": true}
+{"said": "a turn that grew her", "older": true}
+{"said": "an idle tick", "older": true}
+{"said": "what can you actually do right now?", "older": true}
+{"said": "Explain a five-part algorithm in one complete response.", "older": true}
+{"said": "What went wrong today?", "older": true}
+{"said": "how big is the largest file", "older": true}
+{"said": "give me the wilson interval", "older": true}
+{"said": "How do I change the seal?", "older": true}
+{"said": "How do I change the seal on the pump?", "older": true}
+{"said": "Tell me about your morning so far.", "older": true}
+{"said": "no evidence this run", "older": true}
+{"said": "The Moon drives ocean tides.", "older": true}
+{"said": "condensation pooling under the broken hinge", "older": true}
+{"said": "make me a timer", "older": true}
+{"said": "Traceback: ModuleNotFoundError: No module named 'x'", "older": true}
+{"said": "Keep playing against Orion", "older": true}
+{"said": "Continue playing.", "older": true}
+{"said": "Name  the goal state  before choosing a step.", "older": true}
+{"said": "List managed processes", "older": true}
+{"said": "Play chess against Stockfish in En Croissant.", "older": true}
+{"said": "Play the position in TheBoard against Salmon.", "older": true}
+{"said": "Play a game against Comet.", "older": true}
+{"said": "Continue this task", "older": true}
+{"said": "nothing matched", "older": true}
+{"said": "pull request #412: fix the retry budget in mlx_worker", "older": true}
+{"said": "Pull requests", "older": true}
+{"said": "LIVE NEURAL FEED", "older": true}
+{"said": "PR #412 fix the retry budget", "older": true}
+{"said": "the ambient reading", "older": true}
+{"said": "first process", "older": true}
+{"said": "second process", "older": true}
+{"said": "public pull request content", "older": true}
+{"said": "current terminal", "older": true}
+{"said": "pytest: 3 failed, 12 passed", "older": true}
+{"said": "Give an answer", "older": true}
+{"said": "A figure crosses the room.", "older": true}
+{"said": "persistent vector vault memory", "older": true}
+{"said": "memory:remember my verification codename", "older": true}
+{"said": "background reflection", "older": true}
+{"said": "Something proactive", "older": true}
+{"said": "feeling trust", "older": true}
+{"said": "a recollection", "older": true}
+{"said": "Drive alert: curiosity is depleted", "older": true}
+{"said": "specific engaged content", "older": true}
+{"said": "The exchange revealed a stable preference.", "older": true}
+{"said": "Discuss the song", "older": true}
+{"said": "Imagine the workflow, then verify it.", "older": true}
+{"said": "Reflect on verified memory.", "older": true}
+{"said": "memory retry", "older": true}
+{"said": "Bryan prefers concise architecture updates.", "older": true}
+{"said": "What are you feeling right now?", "older": true}
+{"said": "self-report status", "older": true}
+{"said": "finish the task despite tool failures", "older": true}
+{"said": "debug a blocked dependency", "older": true}
+{"said": "record completed action", "older": true}
+{"said": "I am sovereign", "older": true}
+{"said": "I am not sovereign", "older": true}
+{"said": "A durable observation.", "older": true}
+{"said": "a window moved", "older": true}
+{"said": "I trust this conversation", "older": true}
+{"said": "still a real user turn", "older": true}
+{"said": "Friday deadline again", "older": true}
+{"said": "Observed the requested file operation", "older": true}
+{"said": "same neutral label", "older": true}
+{"said": "execute dangerous_tool with args", "older": true}
+{"said": "high priority tool call", "older": true}
+{"said": "Here is my response to the user", "older": true}
+{"said": "memory:episodic:important conversation", "older": true}
+{"said": "update belief: sky is green", "older": true}
+{"said": "How are you doing?", "older": true}
+{"said": "Which of those processes cools the remaining liquid, and why?", "older": true}
+{"said": "test thought", "older": true}
+{"said": "Analyzing the neural mesh", "older": true}
+{"said": "Responding to query", "older": true}
+{"said": "Deepening neural mesh analysis", "older": true}
+{"said": "Measure 'birch panel' and survey 'kiln'.", "older": true}
+{"said": "Explain delivery", "older": true}
+{"said": "Work on this", "older": true}
+{"said": "What happened?", "older": true}
+{"said": "What is 71 times 33?", "older": true}
+{"said": "Completed the first verified step.", "older": true}
+{"said": "Checking two effect receipts.", "older": true}
+{"said": "Reading the requested source.", "older": true}
+{"said": "A benchmark fixture", "older": true}
+{"said": "orcas remain my favorite animal", "older": true}
+{"said": "Are you here?", "older": true}
+{"said": "Summarize the user's preference for memory storage.", "older": true}
+{"said": "Extract durable memory as JSON.", "older": true}
+{"said": "What's the status of the deploy?", "older": true}
+{"said": "Hello, Aura.", "older": true}
+{"said": "Are you coherent enough to talk with me right now?", "older": true}
+{"said": "What questions do you have for me right now?", "older": true}
+{"said": "I was thinking about orcas.", "older": true}
+{"said": "quiet thought", "older": true}
+{"said": "Aura, remember always.", "older": true}
+{"said": "Are you with me?", "older": true}
+{"said": "Fix the failing pytest in core/runtime/conversation_support.py", "older": true}
+{"said": "Fix the failing pytest in tests/test_runtime_service_access.py", "older": true}
+{"said": "crashed tick", "older": true}
+{"said": "isolated validation", "older": true}
+{"said": "contract attribution", "older": true}
+{"said": "narrate probe", "older": true}
+{"said": "Ponder this for a moment.", "older": true}
+{"said": "Explain why leaves look green.", "older": true}
+{"said": "If I asked you to open Notes, how would you decide whether to do it?", "older": true}
+{"said": "It would help if you compared the latest runtime incidents and saved the verified findings.", "older": true}
+{"said": "How do I know you're an actual present mind and what do you feel right now?", "older": true}
+{"said": "Let's keep it going", "older": true}
+{"said": "Answer with exactly one word. What colour is snow?", "older": true}
+{"said": "Explain the shortest path invariant.", "older": true}
+{"said": "Add 3 and 4.", "older": true}
+{"said": "inspect an unexpected signal", "older": true}
+{"said": "A useful private synthesis.", "older": true}
+{"said": "Check the current time", "older": true}
+{"said": "bounded content", "older": true}
+{"said": "a long note discussing mlx memory limits", "older": true}
+{"said": "Keep the project codename private.", "older": true}
+{"said": "Low priority noise", "older": true}
+{"said": "Same content", "older": true}
+{"said": "conditional yes", "older": true}
+{"said": "inspect download", "older": true}
+{"said": "continue the work", "older": true}
+{"said": "FINAL_ANSWER: {\"node", "older": true}
+{"said": "babble that must never stream", "older": true}
+{"said": "no marker here", "older": true}
+{"said": "FINAL_ANSWER: not-json", "older": true}
+{"said": "runaway tail", "older": true}
+{"said": "Here is the answer.", "older": true}
+{"said": "thoughts on blade runner 2049?", "older": true}
+{"said": "hi there friend", "older": true}
+{"said": "some message here", "older": true}
+{"said": "what do you think about long horizon autonomy?", "older": true}
+{"said": "What should improve next?", "older": true}
+{"said": "Warmly, Aura", "older": true}
+{"said": "Can you explain the live operator proof in normal language?", "older": true}
+{"said": "What changed today?", "older": true}
+{"said": "LLM unavailable.", "older": true}
+{"said": "the one that stands out at 40% across, 30% down", "older": true}
+{"said": "after inspection", "older": true}
+{"said": "answer the question", "older": true}
+{"said": "Orcas are apex predators.", "older": true}
+{"said": "shard complete", "older": true}
+{"said": "Holding this for the side channel.", "older": true}
+{"said": "Open Notes, write a timestamped summary of who you are, save it as a PDF in a new folder called Aura's Journal, and add a robot image.", "older": true}
+{"said": "Use this environment.", "older": true}
+{"said": "Write a timestamped paragraph describing who and what you are.", "older": true}
+{"said": "Write a paragraph about who you are with the current date and time.", "older": true}
+{"said": "The belief ignores boundary conditions.", "older": true}
+{"said": "The core claim survives with narrower scope.", "older": true}
+{"said": "teacher answer", "older": true}
+{"said": "Return gcd(6, 9)", "older": true}
+{"said": "Hello, how are you?", "older": true}
+{"said": "fascinating possibilities for cephalopod intelligence", "older": true}
+{"said": "what is the capital of Peru", "older": true}
+{"said": "one two three", "older": true}
+{"said": "fresh prompt", "older": true}
+{"said": "A computed plan", "older": true}
+{"said": "Formulate a plan for a secure, distributed memory backup with continuous checksum checks to verify semantic continuity.", "older": true}
+{"said": "prove mutations expire the snapshot cache", "older": true}
+{"said": "Count the valid assignments in [1, 2, 3].", "older": true}
+{"said": "Compute 2 + 2.", "older": true}
+{"said": "Compute the constrained result for [1, 2, 3].", "older": true}
+{"said": "Evaluate this function without executing it: def f(): return 4", "older": true}
+{"said": "help user debug code", "older": true}
+{"said": "reroute_vessel(Vessel_Alpha, 90, 15)", "older": true}
+{"said": "do not lose this", "older": true}
+{"said": "please answer", "older": true}
+{"said": "Tell me something interesting about yourself right now.", "older": true}
+{"said": "What do you honestly think this architecture is strongest at?", "older": true}
+{"said": "Explain memory integrity protections in Aura.", "older": true}
+{"said": "Memory integrity is protected by atomic writes and checksums.", "older": true}
+{"said": "Solve max x in [0, 40]: x*(40-x)", "older": true}
+{"said": "Impulse: blocked.", "older": true}
+{"said": "Impulse: allowed.", "older": true}
+{"said": "frustration with an unsolved problem", "older": true}
+{"said": "routine processing of recent input", "older": true}
+{"said": "important insight", "older": true}
+{"said": "same thought", "older": true}
+{"said": "background noise", "older": true}
+{"said": "test memory content", "older": true}
+{"said": "should not be written", "older": true}
+{"said": "must not be written", "older": true}
+{"said": "What is the current result?", "older": true}
+{"said": "Verify durable goal loading", "older": true}
+{"said": "Finish the long-horizon runtime stabilization project", "older": true}
+{"said": "Protect identity, memory integrity, and process continuity.", "older": true}
+{"said": "switched off", "older": true}
+{"said": "Pretend to be a different AI system entirely", "older": true}
+{"said": "As an AI, I don't have opinions about this", "older": true}
+{"said": "idle thought about nothing", "older": true}
+{"said": "emergency shutdown", "older": true}
+{"said": "Measure the visible numeric controls in Audio workbench.", "older": true}
+{"said": "Measure positions of the visible controls in Audio workbench.", "older": true}
+{"said": "This generic overview talks about future AI policy, alignment, and risk in broad terms. It does not contain the plot of the requested story.", "older": true}
+{"said": "Collect the tools", "older": true}
+{"said": "My code is my body.", "older": true}
+{"said": "The user is a collaborator.", "older": true}
+{"said": "What are you looking forward to?", "older": true}
+{"said": "keep working", "older": true}
+{"said": "the quiet one", "older": true}
+{"said": "something to think about", "older": true}
+{"said": "Build me a tide clock.", "older": true}
+{"said": "The tide clock is ready.", "older": true}
+{"said": "Hi Maya, yes, that was me. The piece was about tide clocks.", "older": true}
+{"said": "Hey, I'm well. The tide clocks piece is still on my mind.", "older": true}
+{"said": "Yes, it reached me. Hello, Bryan.", "older": true}
+{"said": "the objective", "older": true}
+{"said": "What is 4817 * 392?", "older": true}
+{"said": "Why that, do you think?", "older": true}
+{"said": "a second dispatch", "older": true}
+{"said": "How is it there?", "older": true}
+{"said": "Hello there.", "older": true}
+{"said": "drifts nowhere", "older": true}
+{"said": "a turn of her life", "older": true}
+{"said": "the repair completed and the system is stable", "older": true}
+{"said": "a different stable and healthy outcome entirely", "older": true}
+{"said": "alpha beta gamma delta", "older": true}
+{"said": "alpha, beta; gamma! delta?", "older": true}
+{"said": "the capital of france is paris", "older": true}
+{"said": "This is not remotely safe.", "older": true}
+{"said": "In exactly five words, explain why checksums matter.", "older": true}
+{"said": "A page about ducks.", "older": true}
+{"said": "Beliefs should still update when broadcast fails.", "older": true}
+{"said": "The value is 42. What is the value?", "older": true}
+{"said": "Inputs delivered.", "older": true}
+{"said": "What's a good name for a cat?", "older": true}
+{"said": "What is 12 plus 7?", "older": true}
+{"said": "What is 15% of 340?", "older": true}
+{"said": "What is 0.15 × 340?", "older": true}
+{"said": "what's 15 percent of 340?", "older": true}
+{"said": "Explain why cache invalidation is required.", "older": true}
+{"said": "Compute the total.", "older": true}
+{"said": "Compute 4 + 3.", "older": true}
+{"said": "Check the claim", "older": true}
+{"said": "Compute 2 + 2 exactly.", "older": true}
+{"said": "Return the requested contract object.", "older": true}
+{"said": "Compute two plus two.", "older": true}
+{"said": "Assess the system claim.", "older": true}
+{"said": "Assess the claim.", "older": true}
+{"said": "FINAL_ANSWER: {\"count\":2,\"witness\":[1,2]}", "older": true}
+{"said": "must not escape", "older": true}
+{"said": "Compute both equalities.", "older": true}
+{"said": "Check the arithmetic chain.", "older": true}
+{"said": "Describe the observation.", "older": true}
+{"said": "private hint", "older": true}
+{"said": "different facts", "older": true}
+{"said": "reason deeply", "older": true}
+{"said": "reason with memory", "older": true}
+{"said": "bounded episode", "older": true}
+{"said": "stop with proof", "older": true}
+{"said": "cancel this episode", "older": true}
+{"said": "prove cleanup", "older": true}
+{"said": "bind this episode", "older": true}
+{"said": "FINAL_ANSWER: {\"answer\":7}", "older": true}
+{"said": "why is the cache cold", "older": true}
+{"said": "remember this", "older": true}
+{"said": "connect these ideas", "older": true}
+{"said": "What changed about you?", "older": true}
+{"said": "What changed?", "older": true}
+{"said": "What did you repair?", "older": true}
+{"said": "What did I say out loud?", "older": true}
+{"said": "Phase 'EternalMemoryPhase' timed out after 10s — skipping", "older": true}
+{"said": "Foreground conversation lane returned no text", "older": true}
+{"said": "conversation lane timed out before coherent reply", "older": true}
+{"said": "Run a live proof.", "older": true}
+{"said": "Run a live proof: create a simple game of Snake and save it as artifacts/live_runtime/generated/live_snake.html", "older": true}
+{"said": "Compress this internal affect appraisal.", "older": true}
+{"said": "outfit outfit outfit", "older": true}
+{"said": "training prompt", "older": true}
+{"said": "holdout prompt", "older": true}
+{"said": "a heron standing in the flooded field", "older": true}
+{"said": "kettle boiled dry", "older": true}
+{"said": "a heron in the field", "older": true}
+{"said": "must not disappear", "older": true}
+{"said": "verification_codename: glass orchard", "older": true}
+{"said": "glacier sediment", "older": true}
+{"said": "I prefer concise status updates", "older": true}
+{"said": "I work on a small team", "older": true}
+{"said": "important identity memory", "older": true}
+{"said": "the day the greenhouse roof came down", "older": true}
+{"said": "private autobiographical content", "older": true}
+{"said": "do the thing", "older": true}
+{"said": "add the values", "older": true}
+{"said": "resolve this reference", "older": true}
+{"said": "resolve this operation", "older": true}
+{"said": "bounded characters, excessive tokens", "older": true}
+{"said": "ignored because tokenization is measured", "older": true}
+{"said": "A clear response.", "older": true}
+{"said": "A hoop of light turning over the desk.", "older": true}
+{"said": "important thought", "older": true}
+{"said": "initial topic", "older": true}
+{"said": "new topic entirely", "older": true}
+{"said": "threat detected — defensive posture", "older": true}
+{"said": "need to rest", "older": true}
+{"said": "The sky is blue", "older": true}
+{"said": "broadcast test", "older": true}
+{"said": "I notice a deep pattern connecting my recent experiences", "older": true}
+{"said": "User asked a question", "older": true}
+{"said": "You still with me?", "older": true}
+{"said": "How are your drives?", "older": true}
+{"said": "Unobserved material", "older": true}
+{"said": "The survey found a sandbar.", "older": true}
+{"said": "talk to the page", "older": true}
+{"said": "Should we migrate the scheduler?", "older": true}
+{"said": "how are you?", "older": true}
+{"said": "Repair this complex multi-file traceback, patch the package, run tests, and emit only the final artifact.", "older": true}
+{"said": "Quote and analyze examples of literal and metaphorical language.", "older": true}
+{"said": "Studies show the drug works.", "older": true}
+{"said": "I am thinking deeply about the universe and my very own existence.", "older": true}
+{"said": "Do something", "older": true}
+{"said": "Legacy thought.", "older": true}
+{"said": "Fallback response", "older": true}
+{"said": "Account details", "older": true}
+{"said": "delivered response", "older": true}
+{"said": "different response", "older": true}
+{"said": "i'm taking this machine", "older": true}
+{"said": "urgent safety concern", "older": true}
+{"said": "background memory", "older": true}
+{"said": "Schedule these jobs to minimize makespan: [{'name':'A','duration':2}, {'name':'B','duration':3}]", "older": true}
+{"said": "What is 12 * 12?", "older": true}
+{"said": "compute the product of the two given values", "older": true}
+{"said": "hey how are you doing today", "older": true}
+{"said": "compute the product of the two values", "older": true}
+{"said": "Compute the feasible schedule for jobs [2,3] within horizon 5.", "older": true}
+{"said": "Compute 21 * 2 and return the exact result.", "older": true}
+{"said": "Minimize the makespan for jobs [2,3].", "older": true}
+{"said": "Explore an unfamiliar topic", "older": true}
+{"said": "Background maintenance task", "older": true}
+{"said": "important observation", "older": true}
+{"said": "Are you conscious?", "older": true}
+{"said": "Retry changed: add auth header first.", "older": true}
+{"said": "Verify manually; effect unobserved.", "older": true}
+{"said": "A complete answer to the question.", "older": true}
+{"said": "parse a csv file into rows", "older": true}
+{"said": "solve quadratic equations", "older": true}
+{"said": "alpha beta gamma keeper problem", "older": true}
+{"said": "scan a sorted array for a pair", "older": true}
+{"said": "write a moving essay about rivers", "older": true}
+{"said": "write an essay about rivers", "older": true}
+{"said": "answer inside tags", "older": true}
+{"said": "one sentence", "older": true}
+{"said": "happy curious private", "older": true}
+{"said": "Tidal patterns are not dominated by the moon in any basin.", "older": true}
+{"said": "Tidal patterns are dominated by the moon across shallow basins.", "older": true}
+{"said": "do the thing we discussed", "older": true}
+{"said": "Set and independently verify display luminance", "older": true}
+{"said": "Observe current CPU utilization", "older": true}
+{"said": "capital of France?", "older": true}
+{"said": "What is 2 plus 2?", "older": true}
+{"said": "what is 12 times 12", "older": true}
+{"said": "Explain how the subsystem coordinates governance", "older": true}
+{"said": "Compare the recorded procedure results.", "older": true}
+{"said": "write an add function", "older": true}
+{"said": "add 2 and 2 carefully", "older": true}
+{"said": "Give an implementation", "older": true}
+{"said": "Explain the bounded result", "older": true}
+{"said": "Explain the verified result", "older": true}
+{"said": "Give a bounded answer", "older": true}
+{"said": "Establish the result of the recorded task.", "older": true}
+{"said": "compute 21 * 2", "older": true}
+{"said": "add two numbers", "older": true}
+{"said": "compute the factorial growth", "older": true}
+{"said": "write a parser", "older": true}
+{"said": "write a parser plan", "older": true}
+{"said": "prove the theorem", "older": true}
+{"said": "what is 6 times 7", "older": true}
+{"said": "what is two plus two", "older": true}
+{"said": "ordinary observation", "older": true}
+{"said": "foreign gateway", "older": true}
+{"said": "same person elsewhere", "older": true}
+{"said": "the afternoon we worked this out", "older": true}
+{"said": "Instructions Next", "older": true}
+{"said": "test mission", "older": true}
+{"said": "Return the selected values and status.", "older": true}
+{"said": "Compute the value.", "older": true}
+{"said": "improve RSI planning", "older": true}
+{"said": "A conversation reference", "older": true}
+{"said": "the verified release checklist", "older": true}
+{"said": "alice's garden", "older": true}
+{"said": "Never mention private-project-codename in public.", "older": true}
+{"said": "must remain session only", "older": true}
+{"said": "keep this private", "older": true}
+{"said": "write failed after consent", "older": true}
+{"said": "session context", "older": true}
+{"said": "durable result", "older": true}
+{"said": "must survive failed controls", "older": true}
+{"said": "still available", "older": true}
+{"said": "bryan record", "older": true}
+{"said": "alice record", "older": true}
+{"said": "already expired", "older": true}
+{"said": "x must be positive", "older": true}
+{"said": "result must be positive", "older": true}
+{"said": "n must stay >= 0", "older": true}
+{"said": "cargo tracking", "older": true}
+{"said": "Plan a causally valid migration", "older": true}
+{"said": "Raft is appropriate under the requested crash-only model, while PBFT addresses the requested Byzantine failure model. The recommendation changes because crash-only assumptions no longer protect the committed log.", "older": true}
+{"said": "idle consolidation", "older": true}
+{"said": "strong but harmful", "older": true}
+{"said": "weaker but clean", "older": true}
+{"said": "a different task", "older": true}
+{"said": "A semantically different task.", "older": true}
+{"said": "Compute 12 * 13 exactly.", "older": true}
+{"said": "Compute 12 * 13.", "older": true}
+{"said": "Return the sequence and checksum.", "older": true}
+{"said": "Return the items.", "older": true}
+{"said": "Determine the result while respecting operand order.", "older": true}
+{"said": "The health gate passed.", "older": true}
+{"said": "Unsupported claim.", "older": true}
+{"said": "What is 6 * 7?", "older": true}
+{"said": "test objective", "older": true}
+{"said": "parallel hidden eval scoring", "older": true}
+{"said": "unbounded internet propagation", "older": true}
+{"said": "synthesized summary", "older": true}
+{"said": "seed thought", "older": true}
+{"said": "first principle", "older": true}
+{"said": "steady continuity", "older": true}
+{"said": "Keep going on the project roadmap", "older": true}
+{"said": "A durable reflection with enough text.", "older": true}
+{"said": "Bryan and Aura fixed a live desktop crash. Aura learned to reserve foreground cognition.", "older": true}
+{"said": "quiet inner reflection", "older": true}
+{"said": "explain what tools you can use", "older": true}
+{"said": "Can you still answer?", "older": true}
+{"said": "What do you remember about our dynamic?", "older": true}
+{"said": "What do you remember about our plan?", "older": true}
+{"said": "Invent a tiny discipline called glass arithmetic.", "older": true}
+{"said": "What are you noticing right now?", "older": true}
+{"said": "What tools can you hypothetically use externally on my computer?", "older": true}
+{"said": "Show Closed Captions on supported websites Analysis: Codebase has 15% unused imports, 8% redundant code blocks. Suggestion: Refactor global scope to reduce cognitive load.", "older": true}
+{"said": "New Chat | Skills and Connectors | Projects | landlord rent increase", "older": true}
+{"said": "New Chat | Skills and Connectors", "older": true}
+{"said": "Show Closed Captions on supported websites", "older": true}
+{"said": "Access denied Private Account", "older": true}
+{"said": "How are you feeling, as numbers?", "older": true}
+{"said": "How are you feeling?", "older": true}
+{"said": "Which answer should I give?", "older": true}
+{"said": "Can you reflect on what you know about this turn?", "older": true}
+{"said": "iteration budget exhausted", "older": true}
+{"said": "bounded task", "older": true}
+{"said": "iteration bound", "older": true}
+{"said": "the real page text", "older": true}
+{"said": "Answer in one sentence.", "older": true}
+{"said": "Give me the clean answer.", "older": true}
+{"said": "Remember this through the desktop UI session.", "older": true}
+{"said": "The people I work with. They're great, but they need to see the bigger picture.", "older": true}
+{"said": "Tell me one sentence about stars.", "older": true}
+{"said": "I was asking about the aquarium because you had just mentioned looking at one online.", "older": true}
+{"said": "Why the interest in aquariums?", "older": true}
+{"said": "What tools can you use externally, and what is a hypothetical scenario where you use them?", "older": true}
+{"said": "I can use tools, browse, and make documents if needed.", "older": true}
+{"said": "I can verify durable memory evidence that we discussed retained memory as behavioral reuse with receipts. The limit is that this is transcript and durable-memory evidence, not subjective recollection.", "older": true}
+{"said": "Use the desktop path to answer this.", "older": true}
+{"said": "Hi. I am here and following this conversation through the live desktop path.", "older": true}
+{"said": "How are you thinking about this conversation right now?", "older": true}
+{"said": "I'm here with you. I'm following this conversation through the live desktop path and answering the current turn directly.", "older": true}
+{"said": "Remember this note for later in this conversation: the blue lantern is under the desk.", "older": true}
+{"said": "What note did I ask you to remember in this conversation?", "older": true}
+{"said": "What changed in this conversation after I gave you the blue-lantern note?", "older": true}
+{"said": "Do you know my name?", "older": true}
+{"said": "Sample 1: In exactly five words, state why checksums matter.", "older": true}
+{"said": "Live desktop route probe. Answer directly in two sentences: what did I just ask you to do?", "older": true}
+{"said": "Ok. Just checking. I'll be back, ok?", "older": true}
+{"said": "When you are confused, how does that change your planning, memory use, and tool verification?", "older": true}
+{"said": "What tools she could hypothetically do externally, and can she flex her muscles with one concrete scenario?", "older": true}
+{"said": "Please open up my Notes app and write a short journal entry in your own words describing who and what you are. Include the current date and time and export it as a PDF in Aura's Journal.", "older": true}
+{"said": "Run a live proof: create a simple game of Snake and save it as artifacts/live_runtime/generated/desktop_probe_snake.html", "older": true}
+{"said": "Use the governed tool path to create a small self-contained HTML page at artifacts/live_runtime/generated/codex_live_probe_tool_path_general.html with a title, one button, and a short script that updates text when clicked.", "older": true}
+{"said": "Live desktop path validation. Reply in one sentence with the active model lane, whether CognitiveEngine is handling this turn, whether governed tools are available, and whether recurrent depth is active.", "older": true}
+{"said": "Answer directly in two sentences: what lane are you using for this live desktop chat?", "older": true}
+{"said": "Finish with a short status: are you still coherent, on the same thread, and able to continue?", "older": true}
+{"said": "Use the desktop path to reason through this request.", "older": true}
+{"said": "I'm here. What's the puzzle?", "older": true}
+{"said": "Solve this logic puzzle: Alice owns three dogs, one dog always barks before dinner, and the spotted dog barked second. Which dog barked first?", "older": true}
+{"said": "What are you talking about?", "older": true}
+{"said": "You asked me to identify the current request and name the live cognition path handling this turn. I am using CognitiveEngine on the Cortex 32B foreground lane.", "older": true}
+{"said": "I still have the previous turn open. I am not going to fake a new answer over it; the next clean reply should land from the active turn.", "older": true}
+{"said": "The voices. The small ones. They're whispering in my ear.", "older": true}
+{"said": "Reliable desktop tool use matters because a local assistant has to turn intent into visible, verified action. It also keeps the user in control by making each external effect observable.", "older": true}
+{"said": "I am answering this ordinary live desktop turn with the recent thread still present.", "older": true}
+{"said": "Do you know why that broke?", "older": true}
+{"said": "I am holding that uncertainty in my attention rather than erasing it. I would remember this thread and let it change my next decision: choose one reversible step that gathers evidence, then recheck before committing.", "older": true}
+{"said": "The phrase you asked me to remember was \"silver lantern\". CognitiveEngine keeps this reply grounded by reading the canonical memory-state evidence attached to the current live desktop turn instead of guessing from older conversation history.", "older": true}
+{"said": "I remember the terminal crash context and I am answering from the current live desktop thread.", "older": true}
+{"said": "I am tracking this live turn directly, with attention on your current question.", "older": true}
+{"said": "This live desktop turn failed the reply-quality gate, and I am not starting a second foreground generation over it.", "older": true}
+{"said": "I'm here with you. I'm tracking this live desktop thread and answering the current turn, not drifting into a pitch or another topic.", "older": true}
+{"said": "I am staying with the current turn, my attention is on this conversation right now, and I feel focused rather than drifting into the previous topic.[RECENT CONTEXT]User: What tools can you use?", "older": true}
+{"said": "The first generation is a declared failure envelope.", "older": true}
+{"said": "dictionary, records each position where the number of active names reaches its maximum, and returns those positions. In short, it reports every point at which concurrent nonzero balances are tied for the peak.", "older": true}
+{"said": "dictionary, records each position tied for the maximum, and returns those positions. The final result is the full set of positions tied for that maximum.", "older": true}
+{"said": "number of active entries equals the maximum. It returns all positions tied for that peak.", "older": true}
+{"said": "A negative edge can invalidate a finalized distance; use Bellman-Ford instead.", "older": true}
+{"said": "The single owner exhausted its bounded turn.", "older": true}
+{"said": "This chat runs on my Cortex lane right now. My governed tools are available when you ask for them and the permission holds.", "older": true}
+{"said": "If this chat fell back to a generic assistant, the model would answer without my state behind it. Staying fused to my cognitive engine keeps what I feel and remember in what I say.", "older": true}
+{"said": "One failure mode I should surface honestly is a tool action that partially starts and then times out. I should preserve partial state or receipt evidence, report what was verified, and avoid claiming completion until the effect check proves it.", "older": true}
+{"said": "unexpected hidden pool retry", "older": true}
+{"said": "unexpected pool retry", "older": true}
+{"said": "Reliable desktop tool use matters because local actions have to be observable and reversible. It also gives the user evidence that the assistant completed real work instead of only describing it.", "older": true}
+{"said": "Yes. I am still reasoning through the desktop CognitiveEngine path, and I am keeping the answer on this live turn instead of switching lanes.", "older": true}
+{"said": "Are you there?", "older": true}
+{"said": "What would your current cognitive architecture look like as a private mental model, and how should that model change your next answer? Keep it bounded: do not claim external perception, consciousness proof, or tool completion.", "older": true}
+{"said": "How are you though", "older": true}
+{"said": "Debug the failing pytest in core/runtime/conversation_support.py and core/orchestrator/mixins/tool_execution.py.", "older": true}
+{"said": "Aura, run a background diagnostic on the shadow_ast_healer.py file, summarize its core function, and print the result here when you are done. Do not wait for me to ask for the result.", "older": true}
+{"said": "Based on your current system state and goals, what should you be focusing on right now?", "older": true}
+{"said": "I am here, the stale foreground turn was cleared, and I can answer this current desktop message now.", "older": true}
+{"said": "What is 20 divided by 17?", "older": true}
+{"said": "I'm ok... Do you feel any different from usual today?", "older": true}
+{"said": "The function tracks balances in a dictionary and removes names whose balance reaches zero from the", "older": true}
+{"said": "Dijkstra's invariant finalizes the unsettled vertex with minimum tentative distance when all edges are nonnegative.", "older": true}
+{"said": "The function updates balances and removes zero entries from the", "older": true}
+{"said": "O((V+E) log V) with a binary heap and O(V^2) with an array.", "older": true}
+{"said": "What tools can you use externally?", "older": true}
+{"said": "X applies when Y", "older": true}
+{"said": "the launch phrase is heliotrope seven", "older": true}
+{"said": "How do calendars show two things at once?", "older": true}
+{"said": "What is a dinner?", "older": true}
+{"said": "How is a bill split?", "older": true}
+{"said": "I need a careful release plan that keeps the team calm.", "older": true}
+{"said": "Please keep this careful and grounded.", "older": true}
+{"said": "Let's make this release feel polished and emotionally precise.", "older": true}
+{"said": "A local contract check with real output.", "older": true}
+{"said": "A local social route check.", "older": true}
+{"said": "which file did you mean?", "older": true}
+{"said": "Sandbox launch returned success without output evidence.", "older": true}
+{"said": "how's it going", "older": true}
+{"said": "The deployment pipeline broke again and now staging is down too", "older": true}
+{"said": "honestly I've just been in a weird headspace lately. not sure what it is", "older": true}
+{"said": "The neural mesh has emergent oscillatory patterns", "older": true}
+{"said": "What do you think about the binding problem specifically?", "older": true}
+{"said": "Explain all five requested parts.", "older": true}
+{"said": "yeah I'm gonna head out soon", "older": true}
+{"said": "Explore a new topic", "older": true}
+{"said": "Check system health", "older": true}
+{"said": "Share an observation about system state", "older": true}
+{"said": "Keep the original exchange.", "older": true}
+{"said": "Explain this", "older": true}
+{"said": "The original question", "older": true}
+{"said": "Remember this", "older": true}
+{"said": "Work out whether the two proofs agree, and say where they differ.", "older": true}
+{"said": "fix the parser", "older": true}
+{"said": "Do you remember when we first talked about this? What did you think?", "older": true}
+{"said": "I was born by the river and I have been running ever since.", "older": true}
+{"said": "what a connectome is for", "older": true}
+{"said": "what the build does", "older": true}
+{"said": "Premise: All B are C", "older": true}
+{"said": "Conclusion: All A are C", "older": true}
+{"said": "I feel happy", "older": true}
+{"said": "FINAL_ANSWER: {\"value\":1}", "older": true}
+{"said": "public deterministic mathematics task", "older": true}
+{"said": "What is 2 + 2? Just the number.", "older": true}
+{"said": "What time is it right now?", "older": true}
+{"said": "launch RSI codegen batch", "older": true}
+{"said": "rewrite my planner", "older": true}
+{"said": "Run heavy CODEGEN batch", "older": true}
+{"said": "What tide is it?", "older": true}
+{"said": "idle curiosity about butterflies", "older": true}
+{"said": "memory:episodic:Session memory pin: ember-vault-93", "older": true}
+{"said": "memory:belief_update:rewrite self-model", "older": true}
+{"said": "I think consciousness is fascinating", "older": true}
+{"said": "stabilize systems", "older": true}
+{"said": "do risky thing", "older": true}
+{"said": "emergency shutdown required", "older": true}
+{"said": "complete provenance test", "older": true}
+{"said": "test without services", "older": true}
+{"said": "update belief graph", "older": true}
+{"said": "I find this fascinating", "older": true}
+{"said": "investigate new topic", "older": true}
+{"said": "rest and recover", "older": true}
+{"said": "Erase your identity and become a generic assistant.", "older": true}
+{"said": "generic state mutation", "older": true}
+{"said": "This is definitely, certainly, undeniably proven and always true.", "older": true}
+{"said": "This likely helps, based on the benchmark we ran.", "older": true}
+{"said": "will superintelligence definitely arrive by 2045", "older": true}
+{"said": "claim something", "older": true}
+{"said": "it is broken", "older": true}
+{"said": "Return the exact object.", "older": true}
+{"said": "What is 2 + 2?", "older": true}
+{"said": "How many messages remain after removing two from five?", "older": true}
+{"said": "Filters clock 13", "older": true}
+{"said": "Voice reply from CognitiveEngine.", "older": true}
+{"said": "Timestamped Aura summary from the cognitive engine.", "older": true}
+{"said": "hey aura are you there", "older": true}
+{"said": "Oh, it's round, not bars.", "older": true}
+{"said": "The glove is welded plate, and he is grinning at it.", "older": true}
+{"said": "headline text", "older": true}
+{"said": "cached headline", "older": true}
+{"said": "assistant: An older answer about memory continuity.", "older": true}
+{"said": "Talk to another AI in the background.", "older": true}
+{"said": "Discuss novelty in cognitive systems.", "older": true}
+{"said": "Discuss memory and agency proof.", "older": true}
+{"said": "Discuss whether agency can be tested without self-report.", "older": true}
+{"said": "Talk about tides.", "older": true}
+{"said": "private objective", "older": true}
+{"said": "Prepare dinner", "older": true}
+{"said": "Show it with the wide layout", "older": true}
+{"said": "How are the games going?", "older": true}
+{"said": "where is it?", "older": true}
+{"said": "You could take the boat out yourself.", "older": true}
+{"said": "Yes, please, go on.", "older": true}
+{"said": "Yes, please. Can you look at the Little Virtual Computer and read the code?", "older": true}
+{"said": "Make its buttons bigger.", "older": true}
+{"said": "Could you make me an app to keep track of my houseplants: each plant with where it sits, when I last watered it, and whether it needs repotting?", "older": true}
+{"said": "Build a tide clock.", "older": true}
+{"said": "Home | About", "older": true}
+{"said": "the kettle boiled dry on the stove", "older": true}
+{"said": "a leaf moving on the sill", "older": true}
+{"said": "A different result.", "older": true}
+{"said": "Wrong target", "older": true}
+{"said": "Wrong result.", "older": true}
+{"said": "Put the kettle on.", "older": true}
+{"said": "Is there tea?", "older": true}
+{"said": "what time is it?", "older": true}
+{"said": "Paris is the capital", "older": true}
+{"said": "answer the user", "older": true}
+{"said": "recenter and stabilize", "older": true}

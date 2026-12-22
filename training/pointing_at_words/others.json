@@ -1,0 +1,140 @@
+{
+ "timer": {
+  "set": {
+   "wanted": "Someone wants a timer started.",
+   "asked_for": {
+    "span": "How long is the timer for?",
+    "label": "What is the timer called?"
+   }
+  },
+  "cancel": {
+   "wanted": "Someone wants a timer stopped.",
+   "asked_for": {
+    "label": "What is the timer called?"
+   }
+  }
+ },
+ "calendar": {
+  "add": {
+   "wanted": "Someone wants something put in their calendar.",
+   "asked_for": {
+    "event": "What is happening?",
+    "when": "When is it?",
+    "place": "Where is it?"
+   }
+  },
+  "list": {
+   "wanted": "Someone wants to know what is in their calendar.",
+   "asked_for": {
+    "when": "Which day is asked about?"
+   }
+  }
+ },
+ "music": {
+  "play": {
+   "wanted": "Someone wants music played.",
+   "asked_for": {
+    "song": "What is the piece called?",
+    "artist": "Who is it by?",
+    "room": "Where is it to play?"
+   }
+  },
+  "stop": {
+   "wanted": "Someone wants the music stopped.",
+   "asked_for": {}
+  }
+ },
+ "light": {
+  "set": {
+   "wanted": "Someone wants the lights changed.",
+   "asked_for": {
+    "room": "Which room is it?",
+    "colour": "What colour are they to be?",
+    "percent": "How bright are they to be?"
+   }
+  }
+ },
+ "weather": {
+  "": {
+   "wanted": "Someone wants to know the weather somewhere.",
+   "asked_for": {
+    "place": "Where is the weather asked about?",
+    "when": "When is the weather asked about?"
+   }
+  }
+ },
+ "route": {
+  "": {
+   "wanted": "Someone wants to be told the way to a place.",
+   "asked_for": {
+    "start": "Where do they set out from?",
+    "goal": "Where do they want to get to?",
+    "by": "How do they want to travel?"
+   }
+  }
+ },
+ "call": {
+  "": {
+   "wanted": "Someone wants a phone call made.",
+   "asked_for": {
+    "who": "Who is to be called?"
+   }
+  }
+ },
+ "translate": {
+  "": {
+   "wanted": "Someone wants words put into another language.",
+   "asked_for": {
+    "words": "What words are to be translated?",
+    "language": "Into which language?"
+   }
+  }
+ },
+ "list": {
+  "add": {
+   "wanted": "Someone wants something added to a list.",
+   "asked_for": {
+    "item": "What is to be added?",
+    "list": "Which list is it for?"
+   }
+  }
+ },
+ "heat": {
+  "": {
+   "wanted": "Someone wants the heating changed.",
+   "asked_for": {
+    "room": "Which room is it?",
+    "degrees": "How warm is it to be?"
+   }
+  }
+ },
+ "order": {
+  "": {
+   "wanted": "Someone wants something bought for them.",
+   "asked_for": {
+    "item": "What is to be bought?",
+    "count": "How many are wanted?",
+    "shop": "Where is it bought from?"
+   }
+  }
+ },
+ "resize": {
+  "": {
+   "wanted": "Someone wants a picture made bigger or smaller.",
+   "asked_for": {
+    "p": "Which picture is it?",
+    "w": "How many pixels wide?",
+    "h": "How many pixels high?"
+   }
+  }
+ },
+ "alarm": {
+  "": {
+   "wanted": "Someone wants an alarm set.",
+   "asked_for": {
+    "when": "What time is it for?",
+    "days": "On which days?"
+   }
+  }
+ }
+}
