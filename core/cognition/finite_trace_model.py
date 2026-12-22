@@ -6,7 +6,7 @@ from collections import deque
 from collections.abc import Collection, Mapping
 from heapq import heappop, heappush
 from itertools import count
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -17,6 +17,9 @@ from core.cognition.finite_state_abstraction import (
     recheck_finite_abstraction,
 )
 from core.runtime.chat_delivery_journal import canonical_request_hash
+
+if TYPE_CHECKING:
+    from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
 
 
 class StateObservation(BaseModel):
@@ -228,7 +231,9 @@ def _action_evidence(
     return gaps, disagreements, untested
 
 
-def learn_finite_trace(spec: FiniteTraceSpec, *, inspected_controls: Collection[str] = ()) -> dict[str, Any]:
+def learn_finite_trace(
+    spec: FiniteTraceSpec, *, inspected_controls: Collection[str] = (), memory: FiniteOutcomeMemory | None = None,
+) -> dict[str, Any]:
     """Compile deterministic observations and independently enumerated outcomes."""
     retained = spec.prior_certificate
     hidden_fields = {"show_certificate", "show_policy", "prior_certificate"}
@@ -366,7 +371,7 @@ def learn_finite_trace(spec: FiniteTraceSpec, *, inspected_controls: Collection[
         if retained is not None and recheck_finite_abstraction(world, retained):
             result.update(abstraction=retained, reuse="rechecked")
         else:
-            result["abstraction"] = abstract_finite_world(world)
+            result["abstraction"] = abstract_finite_world(world, memory=memory)
             if retained is not None:
                 result["reuse"] = "recomputed"
         result["world"] = world.model_dump(mode="json")

@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Mapping
 from itertools import combinations
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
 
@@ -23,6 +23,9 @@ from core.cognition.finite_trace_model import (
     learn_finite_trace,
 )
 from core.runtime.chat_delivery_journal import canonical_request_hash
+
+if TYPE_CHECKING:
+    from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
 
 _Name = Annotated[str, Field(min_length=1, max_length=128)]
 _Value = Annotated[int, Field(ge=-(1 << 63), lt=1 << 63)]
@@ -267,7 +270,7 @@ def _exact_state_signatures(
     return anchors, axes
 
 
-def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
+def ground_finite_trace(spec: GroundedFiniteTrace, *, memory: FiniteOutcomeMemory | None = None) -> dict[str, Any]:
     """Admit only compelled anchor identities and repeated observed successors."""
     if spec.outcome_region is not None and (
         spec.outcome is None or spec.outcome.targets
@@ -448,7 +451,7 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
             action_hints=hints,
             outcome_inventories=spec.outcome_inventories, require_outcome_inventories=spec.require_outcome_inventories,
             contradictory_read=contradiction,
-        ))
+        ), memory=memory if not gaps else None)
     body = {
         "schema": "aura.grounded_finite_trace.v1",
         "status": "proved" if not gaps and model is not None and model["status"] == "proved" else "unresolved",

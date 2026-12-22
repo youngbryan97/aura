@@ -372,3 +372,29 @@ def test_replay_requires_an_unambiguous_current_control_inventory(tmp_path: Path
         assert ambiguous["actions"] == [] and ambiguous["reason"] == "start_observation_changed"
     finally:
         db.close()
+
+
+def test_symbolic_outcomes_bound_an_independently_observed_sqlite_task(tmp_path: Path) -> None:
+    from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
+    from core.cognition.finite_state_abstraction import (
+        FiniteObservationWorld,
+        abstract_finite_outcomes,
+    )
+
+    path = tmp_path / "classes.sqlite"
+    source = FiniteObservationWorld.model_validate({"start": "expression", "states": {
+        "expression": {"observation": "x - x", "transitions": {"cancel": "zero"}},
+        "zero": {"observation": "0", "terminal": 1},
+    }})
+    abstract_finite_outcomes(source, memory=FiniteOutcomeMemory(path))
+    db = _Transaction(tmp_path / "target.sqlite", 719)
+    try:
+        baseline, trials = _learn(db.instrument())
+        memory = FiniteOutcomeMemory(path)
+        task = ObservedTask.from_trace(FiniteTraceSpec.model_validate(trials["trace"]), memory=memory)
+        assert 0 < memory.reused_decisions < task.certificate["classes"]
+        assert baseline.certificate == task.certificate
+        checked = replay_observed_task(task, db.instrument(), db.persisted, max_actions=4)
+        assert checked["status"] == "verified" and db.persisted()
+    finally:
+        db.close()

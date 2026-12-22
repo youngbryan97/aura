@@ -755,6 +755,7 @@ def _procedure_observation(given: Mapping[str, Any]) -> _EngineAnswer:
 
 
 def _finite_state_abstraction(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
     from core.cognition.finite_state_abstraction import (
         FiniteObservationWorld,
         abstract_finite_outcomes,
@@ -762,11 +763,14 @@ def _finite_state_abstraction(given: Mapping[str, Any]) -> _EngineAnswer:
     )
 
     world = FiniteObservationWorld.model_validate({key: given[key] for key in ("states", "start")})
-    receipt = abstract_finite_outcomes(world) if given.get("outcome_only") else abstract_finite_world(world)
-    return _finite_abstraction_result(
+    memory = FiniteOutcomeMemory()
+    solve = abstract_finite_outcomes if given.get("outcome_only") else abstract_finite_world
+    receipt = solve(world, memory=memory)
+    asked, answer, method, receipt = _finite_abstraction_result(
         receipt, "derive behavior classes from the observed finite world",
         show_certificate=given.get("show_certificate") is True, asked_start=world.start,
     )
+    return asked, answer, method + memory.report(), receipt
 
 
 def _distinct_placements(given: Mapping[str, Any]) -> _EngineAnswer:
@@ -797,11 +801,13 @@ def _distinct_placements(given: Mapping[str, Any]) -> _EngineAnswer:
 
 def _finite_history_game(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.finite_game_history import FiniteHistoryGame, solve_finite_history
+    from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
 
+    memory = FiniteOutcomeMemory()
     asked = "solve the game under the supplied history rules"
     try:
         spec = FiniteHistoryGame.model_validate({key: value for key, value in given.items() if key != "within_s"})
-        receipt = solve_finite_history(spec)
+        receipt = solve_finite_history(spec, memory=memory)
     except ValueError as exc:
         return asked, "history game unresolved", str(exc), {"status": "unresolved"}
     if receipt["status"] == "unresolved":
@@ -809,7 +815,7 @@ def _finite_history_game(given: Mapping[str, Any]) -> _EngineAnswer:
     _, answer, method, _ = _finite_abstraction_result(
         receipt["certificate"], asked, show_certificate=False, asked_start="0",
     )
-    return asked, answer, method, receipt
+    return asked, answer, method + memory.report(), receipt
 
 
 def _finite_product_game(given: Mapping[str, Any]) -> _EngineAnswer:
@@ -852,12 +858,18 @@ def _finite_product_game(given: Mapping[str, Any]) -> _EngineAnswer:
 
 
 def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
-    from core.cognition.finite_trace_model import FiniteTraceSpec, learn_finite_trace, winning_policy_diagram
+    from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
+    from core.cognition.finite_trace_model import (
+        FiniteTraceSpec,
+        learn_finite_trace,
+        winning_policy_diagram,
+    )
 
+    memory = FiniteOutcomeMemory()
     asked = "learn a finite transition model from observed trials"
     spec = FiniteTraceSpec.model_validate({key: value for key, value in given.items() if key != "within_s"})
     try:
-        receipt = learn_finite_trace(spec)
+        receipt = learn_finite_trace(spec, memory=memory)
     except ValueError as exc:
         return asked, "model unresolved", str(exc), {"status": "unresolved"}
     if receipt.get("contradictory_read") is not None:
@@ -940,6 +952,7 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
             f" This check covers {receipt['states_in_scope']} states reached through observed trials."
             f" The inventory lists {receipt['states_in_inventory']} states."
         )
+    method += memory.report()
     if spec.show_policy:
         if diagram := winning_policy_diagram(receipt):
             method += ("\n\nOne checked policy reaches the goal for every response in the model."
@@ -952,12 +965,14 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
 
 
 def _grounded_finite_trace(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
     from core.cognition.grounded_finite_trace import GroundedFiniteTrace, ground_finite_trace
 
+    memory = FiniteOutcomeMemory()
     asked = "check a transition model from the supplied captures"
     try:
         spec = GroundedFiniteTrace.model_validate({key: value for key, value in given.items() if key != "within_s"})
-        result = ground_finite_trace(spec)
+        result = ground_finite_trace(spec, memory=memory)
     except ValueError as exc:
         return asked, "the capture model remains open", str(exc), {"status": "unresolved"}
     if result["status"] == "proved":
@@ -974,7 +989,7 @@ def _grounded_finite_trace(given: Mapping[str, Any]) -> _EngineAnswer:
                 states = len(result["outcome_region_targets"])
                 detail += f" The measured outcome region contains {states} reachable {'state' if states == 1 else 'states'}."
             detail += f" The requested {outcome['question']} claim {verdict} under the checked reachable model."
-        return asked, "a checked transition model", detail, result
+        return asked, "a checked transition model", detail + memory.report(), result
     gap = result.get("next_observation")
     detail = "The observations do not yet establish the requested scope."
     if gap and gap.get("kind") == "observe_outcome_inventory":
@@ -1011,12 +1026,14 @@ def _grounded_finite_trace(given: Mapping[str, Any]) -> _EngineAnswer:
 
 
 def _observed_task_evaluation(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
     from core.cognition.observed_task_learning import ObservedTaskEvaluation, evaluate_observed_task
 
+    memory = FiniteOutcomeMemory()
     asked = "fit an outcome evaluator from the observed trials"
     spec = ObservedTaskEvaluation.model_validate({key: value for key, value in given.items() if key != "within_s"})
     try:
-        receipt = evaluate_observed_task(spec)
+        receipt = evaluate_observed_task(spec, memory=memory)
     except ValueError as error:
         return asked, "an unresolved fit", str(error), {"status": "unresolved"}
     estimates = []
@@ -1030,7 +1047,7 @@ def _observed_task_evaluation(given: Mapping[str, Any]) -> _EngineAnswer:
             estimates.append(f"{quoted} has a mean outcome of {row['mean']:.4g} across {count} observed {observations}.")
     detail = " ".join(estimates)
     return asked, "empirical outcome estimates", (
-        f"{detail} The outcomes come from the rechecked transition model within the supplied scope."
+        f"{detail} The outcomes come from the rechecked transition model within the supplied scope.{memory.report()}"
     ), receipt
 
 

@@ -6,7 +6,7 @@ from collections import defaultdict
 from collections.abc import Callable, Hashable
 from copy import deepcopy
 from dataclasses import asdict, dataclass
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -19,6 +19,9 @@ from core.cognition.finite_trace_acquisition import PublicHistoryInstrument, Pub
 from core.cognition.finite_trace_model import FiniteTraceSpec, StateObservation, learn_finite_trace
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
+if TYPE_CHECKING:
+    from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
+
 
 @dataclass(frozen=True, slots=True)
 class ObservedTask:
@@ -29,9 +32,9 @@ class ObservedTask:
     _environment_resolvers: frozenset[str] = frozenset()
 
     @classmethod
-    def from_trace(cls, trace: FiniteTraceSpec) -> ObservedTask:
+    def from_trace(cls, trace: FiniteTraceSpec, *, memory: FiniteOutcomeMemory | None = None) -> ObservedTask:
         snapshot = trace.model_copy(deep=True)
-        result = learn_finite_trace(snapshot)
+        result = learn_finite_trace(snapshot, memory=memory)
         if result["status"] != "proved":
             raise ValueError("task learning requires a closed observed trace")
         world = FiniteObservationWorld.model_validate(result["world"])
@@ -102,9 +105,9 @@ class ObservedTaskEvaluation(BaseModel):
     estimate: list[_FeatureClass] = Field(min_length=1, max_length=32)
 
 
-def evaluate_observed_task(spec: ObservedTaskEvaluation) -> dict[str, Any]:
+def evaluate_observed_task(spec: ObservedTaskEvaluation, *, memory: FiniteOutcomeMemory | None = None) -> dict[str, Any]:
     """Report means with their support, grounded in a rechecked outcome certificate."""
-    task = ObservedTask.from_trace(spec.trace)
+    task = ObservedTask.from_trace(spec.trace, memory=memory)
     observed = {row.observation for name, row in task.world.states.items()
                 if row.terminal is None and name not in task._environment_resolvers}
     if spec.feature_classes.keys() != observed:

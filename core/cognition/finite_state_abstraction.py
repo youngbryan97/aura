@@ -6,11 +6,14 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import combinations
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.runtime.chat_delivery_journal import canonical_request_hash
+
+if TYPE_CHECKING:
+    from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
 
 FINITE_STATE_LIMIT = 1024
 _LEGACY_SCHEMA = "aura.finite_state_abstraction.v1"
@@ -304,7 +307,9 @@ def _receipt(
     return {**result, "receipt_sha256": canonical_request_hash(result)}
 
 
-def abstract_finite_world(world: FiniteObservationWorld) -> dict[str, Any]:
+def abstract_finite_world(
+    world: FiniteObservationWorld, *, memory: FiniteOutcomeMemory | None = None,
+) -> dict[str, Any]:
     """Refine a partition, independently check its transitions, and solve its quotient."""
     from core.cognition.what_a_small_world_comes_to import worked_out_by_number
 
@@ -312,14 +317,21 @@ def abstract_finite_world(world: FiniteObservationWorld) -> dict[str, Any]:
     states = snapshot.checked()
     partition = _stable_classes(states)
     quotient = _checked_representatives(states, partition)
-    solved = worked_out_by_number(
-        len(quotient), quotient.__getitem__, lambda row: (partition[target] for target in row.transitions.values()),
-        lambda row: row.terminal, lambda row: row.owner,
-    )
-    if not solved.complete:
-        raise ValueError("the quotient did not settle on the declared transition model")
-    outcomes = list(zip(map(int, solved.forced), map(int, solved.turns), strict=True))
-    return _receipt(snapshot, partition, outcomes, _checked_policy(quotient, partition, outcomes))
+    boundary = memory.boundary(snapshot, partition) if memory is not None else {}
+    if len(boundary) == len(quotient):
+        outcomes = [boundary[i] for i in range(len(quotient))]
+    else:
+        solved = worked_out_by_number(
+            len(quotient), quotient.__getitem__, lambda row: (partition[target] for target in row.transitions.values()),
+            lambda row: row.terminal, lambda row: row.owner, checked_boundary=boundary,
+        )
+        if not solved.complete:
+            raise ValueError("the quotient did not settle on the declared transition model")
+        outcomes = list(zip(map(int, solved.forced), map(int, solved.turns), strict=True))
+    receipt = _receipt(snapshot, partition, outcomes, _checked_policy(quotient, partition, outcomes))
+    if memory is not None:
+        memory.keep(snapshot, receipt)
+    return receipt
 
 
 def _outcome_signature(row: FiniteStateObservation, groups: Mapping[str, int]) -> tuple:
@@ -397,28 +409,38 @@ def _outcome_certificate(
     return {**body, "receipt_sha256": canonical_request_hash(body)}
 
 
-def abstract_finite_outcomes(world: FiniteObservationWorld) -> dict[str, Any]:
+def abstract_finite_outcomes(
+    world: FiniteObservationWorld, *, memory: FiniteOutcomeMemory | None = None,
+) -> dict[str, Any]:
     """Solve a behavioral quotient while recovering legal choices in every original state."""
     snapshot = FiniteObservationWorld.model_validate(world.model_dump(mode="json"))
     states = dict(sorted(snapshot.checked().items()))
     groups = _outcome_partition(states)
-    return _solve_outcome_partition(snapshot, states, groups)
+    return _solve_outcome_partition(snapshot, states, groups, memory=memory)
 
 
 def _solve_outcome_partition(
     world: FiniteObservationWorld, states: dict[str, FiniteStateObservation], groups: dict[str, int],
+    *, memory: FiniteOutcomeMemory | None = None,
 ) -> dict[str, Any]:
     from core.cognition.what_a_small_world_comes_to import worked_out_by_number
 
     quotient = _check_outcome_partition(states, groups)
-    solved = worked_out_by_number(
-        len(quotient), quotient.__getitem__, lambda row: _outcome_signature(row, groups)[-1],
-        lambda row: row.terminal, lambda row: row.owner,
-    )
-    if not solved.complete:
-        raise ValueError("the outcome quotient is incomplete")
-    outcomes = list(zip(map(int, solved.forced), map(int, solved.turns), strict=True))
-    return _outcome_certificate(world, groups, outcomes)
+    boundary = memory.boundary(world, groups) if memory is not None else {}
+    if len(boundary) == len(quotient):
+        outcomes = [boundary[i] for i in range(len(quotient))]
+    else:
+        solved = worked_out_by_number(
+            len(quotient), quotient.__getitem__, lambda row: _outcome_signature(row, groups)[-1],
+            lambda row: row.terminal, lambda row: row.owner, checked_boundary=boundary,
+        )
+        if not solved.complete:
+            raise ValueError("the outcome quotient is incomplete")
+        outcomes = list(zip(map(int, solved.forced), map(int, solved.turns), strict=True))
+    receipt = _outcome_certificate(world, groups, outcomes)
+    if memory is not None:
+        memory.keep(world, receipt)
+    return receipt
 
 
 type _FeatureRows = Annotated[

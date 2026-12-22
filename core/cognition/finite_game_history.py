@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -17,6 +17,9 @@ from core.cognition.finite_state_abstraction import (
 )
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.utils.directed_graph import reachable_masks
+
+if TYPE_CHECKING:
+    from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
 
 _CLAIM = "claim draw"
 _DRAW = "draw"
@@ -63,7 +66,7 @@ def _history_features(
     return features
 
 
-def solve_finite_history(spec: FiniteHistoryGame) -> dict[str, Any]:
+def solve_finite_history(spec: FiniteHistoryGame, *, memory: FiniteOutcomeMemory | None = None) -> dict[str, Any]:
     base = spec.world.checked()
     for gates in (spec.clock_resets, spec.repetition_resets):
         if any(name not in base or set(actions) - base[name].transitions.keys() for name, actions in gates.items()):
@@ -155,7 +158,7 @@ def solve_finite_history(spec: FiniteHistoryGame) -> dict[str, Any]:
         ablation = refine_finite_outcomes(FiniteOutcomeRefinement(world=world, features=features))
         certificate = ablation.get("certificate")
         if certificate is None:
-            certificate = abstract_finite_outcomes(world)
+            certificate = abstract_finite_outcomes(world, memory=memory)
     elif spec.candidate_classes:
         candidates = {index: spec.candidate_classes[state] for (state, _, _), index in names.items()}
         if _DRAW in states:
@@ -164,7 +167,7 @@ def solve_finite_history(spec: FiniteHistoryGame) -> dict[str, Any]:
         certificate = refined["certificate"]
         refinement = {key: refined[key] for key in ("rounds", "counterexamples")}
     else:
-        certificate = abstract_finite_outcomes(world)
+        certificate = abstract_finite_outcomes(world, memory=memory)
     excluded = {"certificate"}
     if not spec.candidate_classes:
         excluded.add("candidate_classes")
