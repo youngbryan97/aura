@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""G12's second arm: the whole of her, asked the benchmark requests her model alone is asked, through the door a person uses.
+
+One new conversation a request, the same text word for word, the same graders. Which requests, and in what order, comes from
+a hash of each request's own id, fixed before any is asked: a run stopped early or carried on later has chosen nothing.
+
+    run_g12_whole.py ask --output DIR [--math N] [--ifbench N] [--bbeh-per-task N] [--base URL]
+    run_g12_whole.py score --output DIR --alone-math DIR --alone-bbeh DIR [--grader DIR]
+
+A row is written once. One that broke is moved to ``broken/`` by ``--again ID --because COMMIT``, which keeps it beside the
+commit that repaired what broke it, and the request is asked again.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from outside_bar.run import DELIVERY_POLL_SECONDS, _opened  # noqa: E402
+from tools.g12_analysis import two_sided_mcnemar, wilson  # noqa: E402
+from tools.run_g12_bbeh import load_cases, task_of  # noqa: E402
+from tools.run_g12_ifbench import IFBENCH_SHA256  # noqa: E402
+from tools.run_g12_math500 import INSTRUCTION, MATH500_SHA256, grade, last_boxed  # noqa: E402
+
+BENCHMARKS = Path("~/.aura/benchmarks").expanduser()
+#: What decides the order the requests are taken in. Fixed on 21 December 2026, before any was asked.
+ORDER = "g12-whole-20261221"
+#: What her own window sends with every message (interface/static/aura.js).
+AS_HER_WINDOW = {"Content-Type": "application/json", "X-Aura-Surface": "desktop-ui",
+                 "X-Aura-Desktop-Request": "same-origin", "X-Aura-Require-CognitiveEngine": "true"}
+#: Seconds she is told the asker will wait: her model alone's 32,768 tokens at the 16 a second measured on this host, and
+#: room for the rest of the turn. The runner itself waits a little longer than it says.
+WILL_WAIT = 2400
+RUNNER_WAITS = 2700
+#: How sure her app says it was where what it sent is no answer of hers: a refusal of the lane, or another model's words.
+NO_ANSWER_OF_HERS = frozenset({"failed", "failed_closed", "fallback", "startup_reply"})
+#: How a generation stops when something outside it stopped it.
+STOPPED_FROM_OUTSIDE = frozenset({"max_tokens", "length", "token_limit", "native_thinking_incomplete", "deadline_exceeded",
+                                  "soft_cancelled", "sentinel_abort"})
+
+
+def _pinned(path: Path, digest: str) -> list[dict[str, Any]]:
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise SystemExit(f"{path} is not the pinned file")
+    return [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
+
+
+def every_request() -> list[dict[str, Any]]:
+    """Each request of the three benchmarks, worded as tools/run_g12_{math500,ifbench,bbeh}.py word it."""
+    from tools.run_g09_organ import BBEH_SUFFIX
+
+    asked = [{"benchmark": "math500", "id": p["unique_id"], "group": p["subject"], "truth": p["answer"],
+              "request": f"{p['problem']}\n\n{INSTRUCTION}"}
+             for p in _pinned(BENCHMARKS / "math500/test.jsonl", MATH500_SHA256)]
+    asked += [{"benchmark": "ifbench", "id": str(p["key"]), "group": "", "truth": None, "request": p["prompt"]}
+              for p in _pinned(BENCHMARKS / "ifbench-src/data/IFBench_test.jsonl", IFBENCH_SHA256)]
+    examples, catalog = load_cases(BENCHMARKS / "g09/bbeh/mini/data.json")
+    labels = task_of(BENCHMARKS / "g09/bbeh")
+    for case in catalog.cases:
+        example = examples[case.source_ordinal]
+        asked.append({"benchmark": "bbeh", "id": case.id, "group": labels.get(example["input"], "unlabelled"),
+                      "truth": example["target"], "request": f"{example['input']}\n\n{BBEH_SUFFIX}"})
+    return asked
+
+
+def _place(case: dict[str, Any]) -> str:
+    return hashlib.sha256(f"{ORDER}:{case['benchmark']}:{case['id']}".encode()).hexdigest()
+
+
+def chosen(cases: list[dict[str, Any]], *, math: int, ifbench: int, bbeh_per_task: int) -> list[dict[str, Any]]:
+    """The first so many of each by their place in the order, all three benchmarks mixed."""
+    room: dict[tuple[str, str], int] = defaultdict(int)
+    taken = []
+    for case in sorted(cases, key=_place):
+        kind = (case["benchmark"], case["group"] if case["benchmark"] == "bbeh" else "")
+        most = {"math500": math, "ifbench": ifbench, "bbeh": bbeh_per_task}[case["benchmark"]]
+        if room[kind] < most:
+            room[kind] += 1
+            taken.append(case)
+    return taken
+
+
+def her_reply(base: str, request: str, session: str) -> dict[str, Any]:
+    """What her app sent, as her window reads it: at once, or from the delivery route once it is ready."""
+    ends = time.monotonic() + RUNNER_WAITS
+    body = json.dumps({"message": request, "session_id": session, "will_wait_s": WILL_WAIT}).encode()
+    status, said = _opened(urllib.request.Request(f"{base}/api/chat", data=body, headers=AS_HER_WINDOW), RUNNER_WAITS)
+    key = str(said.get("idempotency_key") or "")
+    while status == 202 and key:
+        if time.monotonic() >= ends:
+            raise TimeoutError("no reply in the time she was given")
+        time.sleep(DELIVERY_POLL_SECONDS)
+        where = f"{base}/api/chat/delivery/{urllib.parse.quote(key)}?{urllib.parse.urlencode({'session_id': session})}"
+        status, polled = _opened(urllib.request.Request(where, headers=AS_HER_WINDOW), max(1.0, ends - time.monotonic()))
+        said = polled.get("result") if isinstance(polled.get("result"), dict) else polled
+    return {"http_status": status, **said}
+
+
+def _stops(said: Any) -> set[str]:
+    """Every way a generation is recorded to have stopped, wherever the reply's own record keeps it."""
+    if isinstance(said, dict):
+        here = {str(value).strip().lower() for key, value in said.items()
+                if key in ("generation_stop_reason", "stop_reason", "termination") and value}
+        return here.union(*(_stops(value) for value in said.values()))
+    return set().union(*(_stops(value) for value in said)) if isinstance(said, list) else set()
+
+
+def what_broke(payload: dict[str, Any]) -> str:
+    """What kept an answer of hers from being given, read from the reply's own record; empty where an answer was given.
+
+    It is not told whether the answer is right, and it is the same for a right one.
+    """
+    if payload.get("error"):
+        return str(payload["error"])
+    if int(payload.get("http_status") or 0) >= 400:
+        return f"http {payload['http_status']}"
+    if not str(payload.get("response") or "").strip():
+        return "nothing was sent"
+    sure = str(payload.get("response_confidence") or "").strip().lower()
+    if sure in NO_ANSWER_OF_HERS:
+        return f"no answer of hers: {payload.get('status') or sure}"
+    outside = _stops(payload.get("live_turn_contract")) & STOPPED_FROM_OUTSIDE
+    return f"stopped from outside: {', '.join(sorted(outside))}" if outside else ""
+
+
+def asked_before() -> set[str]:
+    """The requests the outside bar holds, which she was measured on in November and December, by the text of the question."""
+    from outside_bar.panel import PANEL, every_task
+
+    frozen = json.loads(PANEL.read_text(encoding="utf-8"))["domains"]
+    return {every_task(domain)[task_id]["request"].rsplit("\n\n", 1)[0].strip()
+            for domain in ("math500", "bbeh_mini") for part in ("panel", "pilot") for task_id in frozen[domain][part]}
+
+
+def _row_path(output: Path, case: dict[str, Any]) -> Path:
+    return output / "rows" / f"{case['benchmark']}-{hashlib.sha256(case['id'].encode()).hexdigest()[:24]}.json"
+
+
+def ask(args: argparse.Namespace) -> int:
+    output = args.output.expanduser()
+    (output / "rows").mkdir(parents=True, exist_ok=True)
+    cases = chosen(every_request(), math=args.math, ifbench=args.ifbench, bbeh_per_task=args.bbeh_per_task)
+    if args.again:
+        if not args.because:
+            raise SystemExit("--again needs --because: the commit that repaired what broke it")
+        (output / "broken").mkdir(exist_ok=True)
+        for case in cases:
+            path = _row_path(output, case)
+            if case["id"] in args.again and path.exists():
+                row = json.loads(path.read_text(encoding="utf-8"))
+                if not row["broke"]:
+                    raise SystemExit(f"{case['id']} was answered; an answer is never asked for again")
+                row["repaired_by"] = args.because
+                (output / "broken" / f"{path.stem}-{int(row['began'])}.json").write_text(json.dumps(row, indent=1), encoding="utf-8")
+                path.unlink()
+    pending = [case for case in cases if not _row_path(output, case).exists()]
+    print(json.dumps({"requests": len(cases), "pending": len(pending)}), flush=True)
+    in_a_row = 0
+    for done, case in enumerate(pending, 1):
+        began = time.time()
+        try:
+            payload = her_reply(args.base, case["request"], f"g12-{uuid.uuid4().hex[:16]}")
+        except (OSError, TimeoutError, ValueError) as exc:
+            payload = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+        row = {**{key: case[key] for key in ("benchmark", "id", "group")}, "source_commit": args.commit, "began": began,
+               "seconds": round(time.time() - began, 1), "request_sha256": hashlib.sha256(case["request"].encode()).hexdigest(),
+               "reply": str(payload.get("response") or ""), "broke": what_broke(payload), "payload": payload}
+        path = _row_path(output, case)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(row, indent=1), encoding="utf-8")
+        temporary.replace(path)
+        print(json.dumps({"done": done, "of": len(pending), "benchmark": case["benchmark"], "seconds": row["seconds"],
+                          "broke": row["broke"]}), flush=True)
+        in_a_row = in_a_row + 1 if row["broke"] else 0
+        if in_a_row >= args.stop_after:
+            print(json.dumps({"stopped": f"{in_a_row} in a row broke"}), flush=True)
+            return 3
+    return 0
+
+
+def score(args: argparse.Namespace) -> int:
+    """Both arms on the requests both answered, by the graders the model-alone runs use. IFBench is written out for AllenAI's."""
+    sys.path.insert(0, str(args.grader.expanduser()))
+    from grading.grader import grade_answer
+
+    from tools.run_g09_organ import grade_bbeh
+
+    output = args.output.expanduser()
+    truth = {(case["benchmark"], case["id"]): case for case in every_request()}
+    alone = {"math500": (args.alone_math, "unique_id"), "bbeh": (args.alone_bbeh, "id")}
+    before = asked_before()
+    result: dict[str, Any] = {}
+    rows = [json.loads(path.read_text(encoding="utf-8")) for path in sorted((output / "rows").glob("*.json"))]
+    for benchmark, (directory, key) in alone.items():
+        hers = {}
+        for row in rows:
+            if row["benchmark"] == benchmark and not row["broke"]:
+                want = truth[benchmark, row["id"]]["truth"]
+                hers[row["id"]] = (grade(grade_answer, last_boxed(row["reply"]), want, seconds=30)[0] if benchmark == "math500"
+                                   else bool(grade_bbeh(row["reply"], want)[0]))
+        saved = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(directory.expanduser().glob("rows/*.json"))]
+        base = {str(row[key]): bool(row["correct"]) for row in saved}
+        both = sorted(hers.keys() & base.keys())
+        gained, lost = sum(hers[i] and not base[i] for i in both), sum(base[i] and not hers[i] for i in both)
+        new = [i for i in hers if truth[benchmark, i]["request"].rsplit("\n\n", 1)[0].strip() not in before]
+        result[benchmark] = {
+            "answered": len(hers), "right": sum(hers.values()), "interval": wilson(sum(hers.values()), len(hers)),
+            "never_asked_before": len(new), "never_asked_before_right": sum(hers[i] for i in new),
+            "broke_and_open": sum(row["benchmark"] == benchmark and bool(row["broke"]) for row in rows), "paired": len(both),
+            "whole_right": sum(hers[i] for i in both), "alone_right": sum(base[i] for i in both),
+            "only_whole": gained, "only_alone": lost, "p": two_sided_mcnemar(gained, lost)}
+    # AllenAI's grader reads a request file and a reply file, and wants a reply for every request in the first.
+    given = {row["id"]: row["reply"] for row in rows if row["benchmark"] == "ifbench" and not row["broke"]}
+    source = [p for p in _pinned(BENCHMARKS / "ifbench-src/data/IFBench_test.jsonl", IFBENCH_SHA256) if str(p["key"]) in given]
+    for name, lines in (("ifbench_requests", source),
+                        ("ifbench_responses", [{"prompt": p["prompt"], "response": given[str(p["key"])]} for p in source])):
+        (output / f"{name}.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    (output / "score.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
+    print(json.dumps(result, indent=1))
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parts = parser.add_subparsers(dest="part", required=True)
+    asking = parts.add_parser("ask")
+    asking.add_argument("--output", type=Path, required=True)
+    asking.add_argument("--math", type=int, default=100)
+    asking.add_argument("--ifbench", type=int, default=100)
+    asking.add_argument("--bbeh-per-task", type=int, default=2)
+    asking.add_argument("--base", default="http://127.0.0.1:8123")
+    asking.add_argument("--commit", required=True, help="the commit the copy being asked was started from")
+    asking.add_argument("--again", nargs="*", default=[], help="ids of rows that broke, to be asked again")
+    asking.add_argument("--because", default="", help="the commit that repaired what broke them")
+    asking.add_argument("--stop-after", type=int, default=3, help="breaks in a row that end the run")
+    scoring = parts.add_parser("score")
+    scoring.add_argument("--output", type=Path, required=True)
+    scoring.add_argument("--alone-math", type=Path, required=True)
+    scoring.add_argument("--alone-bbeh", type=Path, required=True)
+    scoring.add_argument("--grader", type=Path, default=BENCHMARKS / "math500")
+    args = parser.parse_args()
+    return ask(args) if args.part == "ask" else score(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
