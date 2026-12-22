@@ -39,8 +39,8 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Mapping
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
