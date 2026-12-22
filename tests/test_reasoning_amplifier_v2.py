@@ -862,3 +862,12 @@ async def test_a_rewrite_that_fails_its_own_check_keeps_the_verified_answer(tmp_
     assert "retained_verified_answer_after_rewrite" in out.receipt.fallbacks_used
     assert out.receipt.promotion_authority == "checked_verifier"
     assert not out.text_mutations
+
+
+def test_the_search_asks_the_question_as_it_was_asked():
+    amplifier = ReasoningAmplifierV2(generate=None)
+    question = "What is the only prime that is even, with no other? Give exactly one number."
+    problem = normalize_problem(question, task_type="math")
+    assert amplifier._build_prompt(problem, "") == question
+    problem.required_evidence.append("m1: two is even")
+    assert amplifier._build_prompt(problem, "") == f"{question}\n\nFound on this:\n- m1: two is even"

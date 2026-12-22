@@ -62,6 +62,39 @@ async def test_memory_evidence_uses_facade():
     assert any(s.source == "memory" and "Python" in s.text for s in spans)
 
 
+_A_LOG_LINE = "self-organization cycle | tick_and_stabilization | 10 cell activations, failures=0"
+
+
+class _HoldsALogLine:
+    async def search(self, query: str, limit: int = 5):
+        return [{"content": _A_LOG_LINE, "id": "m1"}, {"content": "Each ticket was nine dollars.", "id": "m2"}]
+
+
+def _read_by(monkeypatch, vector_of):
+    from core.memory import bears_on_it
+
+    monkeypatch.setattr(bears_on_it, "_vectors", lambda texts: [vector_of(text) for text in texts])
+
+
+@pytest.mark.asyncio
+async def test_a_memory_that_does_not_bear_on_a_problem_is_not_its_material(monkeypatch):
+    _read_by(monkeypatch, lambda text: [0.0, 1.0] if "cell activations" in text else [1.0, 0.0])
+    problem = "How many tickets were sold?"
+    for kind in ("math", "generic"):
+        spans = await EvidenceProvider(memory_facade=_HoldsALogLine()).gather(problem, task_type=kind)
+        assert [span.ref for span in spans] == ["m2"], kind
+
+
+@pytest.mark.asyncio
+async def test_a_memory_nothing_could_read_is_no_material_for_a_problem_that_did_not_ask_for_one(monkeypatch):
+    from core.memory import bears_on_it
+
+    monkeypatch.setattr(bears_on_it, "_vectors", lambda texts: [])
+    provider = EvidenceProvider(memory_facade=_HoldsALogLine())
+    assert await provider.gather("How many tickets were sold?", task_type="math") == []
+    assert len(await provider.gather("What did I say about the tickets?", task_type="factual")) == 2
+
+
 def test_reference_query_uses_subject_not_requested_answer_format():
     queries = reference_query_candidates(
         "Explain the Dijkstra shortest-path algorithm in one complete response. "

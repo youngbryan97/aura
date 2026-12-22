@@ -291,8 +291,10 @@ class EvidenceProvider:
             spans.extend(await self._repo_evidence(objective, limit=limit))
         if tt == "factual":
             spans.extend(await self.reference_evidence(objective, limit=limit))
-        if tt in {"factual", "self_claim", "generic", "architecture"} or not spans:
-            spans.extend(await self._memory_evidence(objective, limit=max(2, limit - len(spans))))
+        asks_her_memory = tt in {"factual", "self_claim", "generic", "architecture"}
+        if asks_her_memory or not spans:
+            spans.extend(await self._memory_evidence(objective, limit=max(2, limit - len(spans)),
+                                                     unread_is_kept=asks_her_memory))
         # De-dupe by rendered text, keep order.
         seen: set[str] = set()
         out: list[EvidenceSpan] = []
@@ -817,7 +819,14 @@ class EvidenceProvider:
             self._memory = None
         return self._memory
 
-    async def _memory_evidence(self, objective: str, *, limit: int) -> list[EvidenceSpan]:
+    async def _memory_evidence(self, objective: str, *, limit: int, unread_is_kept: bool = True) -> list[EvidenceSpan]:
+        """What her memory holds that bears on the question.
+
+        A search returns its nearest whether or not it is near. LIVE 21 December 2026 the nearest a new store held to a
+        problem about tickets was a line about her cells, and she was given it as the material to answer from. Her own
+        reading of whether a memory bears on what is asked (core/memory/bears_on_it.py) decides, as it does for recall in
+        talk. Where that reading is not there, ``unread_is_kept`` says whether the memories go in without it.
+        """
         facade = self._ensure_memory()
         if facade is None or not hasattr(facade, "search"):
             return []
@@ -836,7 +845,13 @@ class EvidenceProvider:
                 ref = "memory"
             if content:
                 spans.append(EvidenceSpan("memory", ref, content[:240]))
-        return spans
+        if not spans:
+            return []
+        from core.memory.bears_on_it import bear_on
+
+        bears = await asyncio.to_thread(bear_on, objective, [span.text for span in spans],
+                                        require_observation=not unread_is_kept)
+        return [span for span, kept in zip(spans, bears, strict=True) if kept]
 
 
 def get_evidence_provider() -> EvidenceProvider:

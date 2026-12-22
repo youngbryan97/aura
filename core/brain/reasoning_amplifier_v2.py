@@ -1661,15 +1661,18 @@ class ReasoningAmplifierV2:
         return [*seeds, *[r for r in results if r]]
 
     def _build_prompt(self, problem: ProblemRepresentation, guard_text: str) -> str:
+        """The question as it was asked, then what was found that bears on it.
+
+        The names of the checks an answer goes through, and what a word such as "only" in the question was taken for, are
+        this search's own records. LIVE 21 December 2026 they were written after the question, under "Use only this
+        material" and a line of a runtime log, and her thinking went to what a problem about a theater's tickets had to do
+        with cells and a sandbox. The checks run on the answer whether or not she is told of them.
+        """
         parts = [problem.objective]
-        if problem.constraints:
-            parts.append("Constraints: " + "; ".join(problem.constraints))
         if problem.required_evidence:
-            parts.append("Use only this material:\n" + "\n".join(f"- {e}" for e in problem.required_evidence[:6]))
+            parts.append("Found on this:\n" + "\n".join(f"- {e}" for e in problem.required_evidence[:6]))
         if guard_text:
             parts.append(guard_text)
-        if problem.verification_plan:
-            parts.append("Your answer will be checked by: " + "; ".join(problem.verification_plan))
         return "\n\n".join(parts)
 
     async def _verify(self, candidate: str, problem: ProblemRepresentation, context: dict[str, Any]) -> Any:
