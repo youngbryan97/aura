@@ -20,6 +20,7 @@ on:
       - core/learning/semantic_program_ir.py
       - core/learning/observed_procedure.py
       - core/learning/prose_observations.py
+      - core/learning/repeated_observations.py
       - tests/test_prose_observations.py
 permissions:
   contents: read

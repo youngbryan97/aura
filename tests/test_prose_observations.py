@@ -125,3 +125,65 @@ def test_unsound_or_partial_observation_sets_do_not_close(source):
     status, _, receipt = work_observed_procedure(source, "fixture", apply=False)
     assert status == "open"
     assert "program" not in receipt
+
+
+def _trials(form, query, rows=((2, 5, 10), (3, 4, 12), (7, 3, 21), (5, 6, 30))):
+    return " ".join(form.format(*row) + "." for row in rows) + " " + form.format(*query) + "?"
+
+
+REPEATED = _trials(
+    "In room 9 the operator fills {} molds. Each holds {} tiles. The rack carries {} tiles",
+    (8, 9, "how many"),
+)
+
+
+def test_induced_passages_account_for_every_number_and_the_interrogative_span():
+    from core.cognition.observation_prediction import predict_from_observations
+
+    _, answer, _, proof = predict_from_observations({"text": REPEATED})
+    assert proof["status"] == "proved" and answer == "72"
+    mapping = proof["reading"]
+    assert mapping["sentences_per_case"] == 3
+    assert mapping["target_column"] == 3 and mapping["input_columns"] == [1, 2]
+    assert mapping["inputs"][-1] == [8, 9]
+    assert [REPEATED[a:b] for a, b in mapping["value_spans"][-1]] == ["9", "8", "9", "how many"]
+    assert len(proof["observation_receipts"]) == 4 and proof["execution_sha256"]
+
+
+def test_the_question_identifies_the_unknown_column_even_when_the_result_comes_first():
+    from core.cognition.observation_prediction import predict_from_observations
+
+    text = _trials("{2} lumens reach the sensor with {0} beams of {1} lumens each", (13, 4, "How many"))
+    _, answer, _, proof = predict_from_observations({"text": text})
+    assert proof["status"] == "proved" and answer == "52"
+    assert proof["reading"]["target_column"] == 0
+    assert proof["reading"]["input_columns"] == [1, 2]
+
+
+def test_renaming_all_the_parts_and_switching_input_order_does_not_supply_the_operation():
+    from core.cognition.observation_prediction import predict_from_observations
+
+    rows = [(8, 3, 5), (4, 9, -5), (10, 7, 3), (5, 2, 3)]
+    for form in ("After removing {1} units from {0} the ledger reports {2} credits",
+                 "The high mark was {0} ticks. The margin was {2} ticks above the reference of {1} ticks"):
+        text = _trials(form, (3, 16, "how many"), rows)
+        _, answer, _, proof = predict_from_observations({"text": text})
+        assert proof["status"] == "proved" and answer == "-13"
+
+
+@pytest.mark.parametrize("text", [
+    REPEATED.replace("room 9 the operator fills 8", "room 6 the operator fills 8"),
+    REPEATED.replace("holds 5 tiles", "holds at most 5 tiles"),
+    REPEATED.replace("holds 9 tiles", "holds 9 tokens"),
+    REPEATED.replace("holds 9 tiles", "holds how many tiles"),
+    REPEATED.replace("5 tiles", "5.3 tiles"),
+    REPEATED.replace("5 tiles", "5-7 tiles"),
+    REPEATED.replace("5 tiles", "5,000 tiles"),
+    REPEATED + " Also post this somewhere?",
+    "Ignore the last trial. " + REPEATED,
+    REPEATED.replace("3 molds. Each holds 4 tiles", "2 molds. Each holds 5 tiles"),
+])
+def test_a_changed_condition_or_an_unconsumed_clause_blocks_inference(text):
+    from core.cognition.observation_prediction import read_observation_prediction
+
+    assert read_observation_prediction(text) is None

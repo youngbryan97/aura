@@ -9,13 +9,14 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.learning.procedure_induction import TaskInstance
+from core.learning.procedure_induction import Program, TaskInstance
 from core.learning.prose_observations import (
     read_named_values,
     read_observations,
     split_conditional,
     valid_label,
 )
+from core.learning.repeated_observations import PassageReading, infer_passages
 from core.learning.semantic_program_ir import MAX_SEMANTIC_PROGRAM_INPUTS
 
 _TEXT_LIMIT = 4096
@@ -35,9 +36,22 @@ class _Question:
     fields: tuple[str, ...]
     observations: tuple[TaskInstance, ...]
     inputs: tuple[int | bool, ...]
+    passage: PassageReading | None = None
 
 
 def _read_question(text: str) -> _Question:
+    from core.learning.active_procedure import _MAX_ROWS
+
+    if re.search(r"\bhow\s+(?:many|much)\b", text, re.IGNORECASE):
+        passage = infer_passages(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1)
+        observed = tuple(TaskInstance(row, output)
+                         for row, output in zip(passage.inputs[:-1], passage.outputs, strict=True))
+        fields = tuple(f"column {i + 1}" for i in passage.input_columns)
+        return _Question("missing quantity", fields, observed, passage.inputs[-1], passage)
+    return _named_question(text)
+
+
+def _named_question(text: str) -> _Question:
     from core.learning.active_procedure import _MAX_ROWS
 
     examples, separator, question = text.strip().rpartition(".")
@@ -90,6 +104,65 @@ def _predict_boolean(question: _Question, asked: str, source: str) -> tuple[str,
     return asked, str(value).lower(), method, evidence
 
 
+def _calculation(program: Program, inputs: tuple[int, ...]) -> str:
+    """Show one checked integer witness on the question's actual operands."""
+    symbols = {"add": "+", "sub": "−", "mul": "×", "idiv": "//", "mod": "mod"}
+    registers = [str(number) if number >= 0 else f"({number})" for number in inputs]
+    for step in program.instructions:
+        args = [registers[i] for i in step.args]
+        if step.op in symbols:
+            term = f"({args[0]} {symbols[step.op]} {args[1]})"
+        elif step.op == "neg":
+            term = f"(−{args[0]})"
+        elif step.op == "absv":
+            term = f"abs({args[0]})"
+        else:
+            raise ValueError("The witness uses an unsupported integer operation.")
+        registers.append(term)
+    return registers[program.result_register]
+
+
+def _disagreement(
+    question: _Question, viable: list[tuple[int, Program]], source: str, evidence: dict[str, Any],
+) -> str:
+    """Check two incompatible predictions and, if possible, a different case separating them."""
+    from core.learning.observed_procedure import _check, _check_rows
+
+    first = viable[0]
+    second = next(item for item in viable if item[0] != first[0])
+    witnesses = []
+    for expected, program in (first, second):
+        checks = _check_rows(program, question.observations, source)
+        result, receipt = _check(program, question.inputs, source)
+        if result != expected:
+            raise ValueError("The competing prediction failed replay.")
+        witnesses.append({"witness": program.to_dict(), "prediction": expected,
+                          "observation_receipts": checks, "execution_sha256": receipt})
+    evidence["disagreement"] = witnesses
+    detail = (f"Two rules agree on all {len(question.observations)} observations but disagree here. "
+              f"One gives `{_calculation(first[1], question.inputs)} = {first[0]}` "
+              f"and the other gives `{_calculation(second[1], question.inputs)} = {second[0]}`.")
+    seen = {row.inputs for row in question.observations} | {question.inputs}
+    for row in question.observations:
+        for index, value in enumerate(question.inputs):
+            probe = (*row.inputs[:index], value, *row.inputs[index + 1:])
+            if probe in seen:
+                continue
+            seen.add(probe)
+            values = [program.run(probe) for _, program in (first, second)]
+            if any(type(output) is not int for output in values) or values[0] == values[1]:
+                continue
+            checked = [_check(program, probe, source) for _, program in (first, second)]
+            evidence["proposed_observation"] = {
+                "fields": list(question.fields), "inputs": list(probe),
+                "predictions": [result for result, _ in checked],
+                "execution_receipts": [receipt for _, receipt in checked],
+            }
+            fields = ", ".join(f"{label} = {v}" for label, v in zip(question.fields, probe, strict=True))
+            return detail + f" A new observation with {fields} would distinguish these two rules."
+    return detail
+
+
 def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
     """Establish consensus over the bounded grammar, then replay a witness."""
     from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck
@@ -104,6 +177,8 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
         question = _read_question(text)
         asked = f"the predicted {question.target}"
         source = canonical_request_hash({"statement": text})
+        if question.passage is not None:
+            evidence["reading"] = question.passage.evidence()
         if type(question.inputs[0]) is bool:
             return _predict_boolean(question, asked, source)
         rows = tuple(dict.fromkeys([*(one.inputs for one in question.observations), question.inputs]))
@@ -124,10 +199,7 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
         if not answers:
             return asked, "an unresolved result", "No rule in the searched grammar reproduced every stated observation.", evidence
         if len(answers) > 1:
-            return asked, "an unresolved result", (
-                f"Rules consistent with the observations disagree on the new case. "
-                f"Their predictions include {answers[0]} and {answers[1]}."
-            ), evidence
+            return asked, "an unresolved result", _disagreement(question, viable, source, evidence), evidence
         value, program = viable[0]
         observation_checks = _check_rows(program, question.observations, source)
         verified, execution = _check(program, question.inputs, source)
@@ -135,10 +207,12 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
             raise ValueError("The prediction disagrees with the exact replay.")
         evidence.update(status="proved", result=verified, witness=program.to_dict(),
                         observation_receipts=observation_checks, execution_sha256=execution)
+        reading = "I aligned the cases by their repeated wording. " if question.passage is not None else ""
         return asked, str(verified), (
-            f"Within {_COMPOSITION_ROUNDS} rounds of composing the available operations, every rule defined on the supplied cases that fits "
-            f"the {len(checks)} observations gives this value on the new inputs. "
-            "The Floor replayed a rule on the observations and the new case."
+            reading + f"One rule that fits gives `{_calculation(program, question.inputs)} = {verified}`. "
+            f"Every rule I could form in {_COMPOSITION_ROUNDS} rounds that fits all {len(checks)} "
+            "observations and is defined on these inputs gives the same prediction. "
+            "The Floor replayed the calculation on every case."
         ), evidence
     except (ValueError, TypeError, FloorResourceLimit, OutOfFuel, Stuck) as exc:
         return asked, "an unresolved result", str(exc)[:240], evidence

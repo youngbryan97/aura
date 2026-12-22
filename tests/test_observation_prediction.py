@@ -10,13 +10,13 @@ import pytest
 from core.cognition.native_problem import native_directive_input, work_out_native_directive
 from core.cognition.observation_prediction import predict_from_observations
 from core.cognition.worked_apart import passes_required_replay
-from tests.test_prose_observations import BOOLEAN_QUERY, DEMONSTRATION
+from tests.test_prose_observations import BOOLEAN_QUERY, DEMONSTRATION, REPEATED
 
 QUERY = DEMONSTRATION + " What is the display total when the panel offset is 14 and the assembly count is 19?"
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("message", "answer"), ((QUERY, "33"), (BOOLEAN_QUERY, "true")))
+@pytest.mark.parametrize(("message", "answer"), ((QUERY, "33"), (BOOLEAN_QUERY, "true"), (REPEATED, "72")))
 async def test_owner_chat_answers_the_inline_problem_from_a_checked_prediction(monkeypatch, message, answer):
     from core.ethics.conscience import Verdict
     from core.security.defensive_runtime import IngressDecision
@@ -51,6 +51,14 @@ async def test_disagreeing_rules_leave_the_new_result_open():
     assert evidence["status"] == "unresolved" and evidence["complete_search"]
     assert evidence["prediction_count"] > 1
     assert "disagree" in result.text
+    pair = evidence["disagreement"]
+    assert len({entry["prediction"] for entry in pair}) == 2
+    assert all(len(entry["observation_receipts"]) == 4 for entry in pair)
+    probe = evidence["proposed_observation"]
+    assert probe["fields"] == ["adjustment", "panels"]
+    assert probe["inputs"] == [2, 4]
+    assert len(set(probe["predictions"])) == len(probe["execution_receipts"]) == 2
+    assert "result" not in evidence
 
 
 def test_a_replay_rejects_a_substituted_result():
@@ -68,3 +76,10 @@ def test_a_replay_rejects_a_substituted_result():
 ])
 def test_partial_questions_do_not_reach_the_exact_prediction_lane(text):
     assert native_directive_input(text) is None
+
+def test_worker_replay_rechecks_the_prose_alignment_as_well_as_the_prediction():
+    given = {"text": REPEATED}
+    claimed = predict_from_observations(given)
+    assert passes_required_replay("prediction from observations", given, claimed)
+    claimed[3]["reading"]["target_column"] = 1
+    assert not passes_required_replay("prediction from observations", given, claimed)
