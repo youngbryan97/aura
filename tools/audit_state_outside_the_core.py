@@ -99,6 +99,7 @@ OUTSIDE_K: dict[str, str] = {
     "affect.dominant_emotion": "the argmax of affect.emotions, which A reads in full",
     "cognition.last_response": "the text of the last reply, which no domain computes from",
     "cognition.last_retrieval_query": "the string the last recall used",
+    "cognition.last_retrieval_scope": "whose conversation the held recall belongs to: a visibility rule set by who is talking; a change empties the recall, which M reads",
     "cognition.kernel_decision_count": "a counter for the health report",
     "cognition.kernel_veto_count": "the same",
     "cognition.last_veto_reasons": "the reasons behind that counter, kept for the record",

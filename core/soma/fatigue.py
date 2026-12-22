@@ -136,6 +136,11 @@ class FatigueLedger:
         level = sum(1 for item in ordered if item == latest)
         return (below + 0.5 * level) / len(ordered)
 
+    def hardest_lately(self) -> bool:
+        """Whether this cycle asked more of her than every other one she still holds."""
+        held = list(self._seen)
+        return len(held) > _ENOUGH and held[-1] > max(held[:-1])
+
     def read(self) -> Fatigue:
         seen = len(self._seen)
         if seen < _ENOUGH:

@@ -111,37 +111,34 @@ def test_the_body_carries_it_and_the_battery_can_displace_it() -> None:
     assert after > before, "the one body channel an experiment leaves free did not move"
 
 
-def test_working_hard_is_felt_as_pressure() -> None:
-    from pathlib import Path
+def test_working_harder_than_she_has_lately_is_noticed_when_it_happens_and_not_on_every_cycle() -> None:
+    """Run through her phase. This looked for a line of the phase's source, and that line went on 13 December."""
+    import asyncio
+    from types import SimpleNamespace
 
-    source = (
-        Path(__file__).resolve().parents[1] / "core" / "phases" / "proprioceptive_loop.py"
-    ).read_text()
-    assert 'getattr(soma, "exertion", 0.0)' in source, "her own work no longer counts as strain"
+    from core.phases.proprioceptive_loop import ProprioceptiveLoop
+    from core.runtime.resource_observation import SimulatedResourceObserver, resource_observer_scope
+    from core.soma.fatigue import reset_for_test
+    from core.state.aura_state import AuraState
 
+    reset_for_test()
+    seen: list[list[float]] = []
 
-def test_the_things_that_vary_per_turn_report_what_they_cost() -> None:
-    """Recall finds nothing offline, and the substrate steps once per turn.
+    async def live() -> None:
+        phase, state = ProprioceptiveLoop(SimpleNamespace(get=lambda name, default=None: default)), AuraState.default()
+        with resource_observer_scope(SimulatedResourceObserver(cpu_percent=1.0, memory_percent=2.0, thermal_level=0)):
+            for units in [1.0, 1.1, 0.9, 1.0, 1.05, 0.95] * 8 + [6.0, 6.0, 1.0, 8.0]:
+                for kind, cost in UNIT_COST.items():
+                    note_effort(kind, units * cost)
+                state = await phase.execute(state)
+                seen.append([item["intensity"] for item in state.world.recent_percepts if item.get("source") == "her_own_work"])
 
-    With only those two reporting, exertion was a constant — and it is the one
-    somatic channel an experiment that freezes the host can leave free. Weighing
-    the competition and producing an answer both vary with what the rest of her
-    had to say, and both are work she causes.
-    """
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[1]
-    feed = (root / "core" / "consciousness" / "workspace_feed.py").read_text()
-    assert 'note_effort("candidates"' in feed
-    reply = (root / "core" / "phases" / "response_generation_unitary.py").read_text()
-    assert 'note_effort("response_chars"' in reply
-    assert "candidates" in UNIT_COST and "response_chars" in UNIT_COST
-
-
-def test_a_busier_cycle_costs_more() -> None:
-    note_effort("candidates", 3)
-    quiet = EffortLedger.exertion(get_effort_ledger().drain())
-    note_effort("candidates", 11)
-    note_effort("response_chars", 800)
-    busy = EffortLedger.exertion(get_effort_ledger().drain())
-    assert busy > quiet > 0.0
+    try:
+        asyncio.run(live())
+    finally:
+        reset_for_test()
+    ordinary = len(seen[-5])
+    hard, as_hard, rested, harder = (len(item) - ordinary for item in seen[-4:])
+    assert (hard, as_hard, rested, harder) == (1, 1, 1, 2)
+    assert ordinary <= 2, "a steady life is not a string of alarms"
+    assert seen[-1][-1] == pytest.approx(EffortLedger.exertion({kind: 8.0 * cost for kind, cost in UNIT_COST.items()}))

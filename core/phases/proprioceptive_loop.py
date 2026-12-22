@@ -296,6 +296,20 @@ def _what_she_holds_back_reaches_the_body(
         logger.debug("what she is holding back did not reach the body: %s", exc)
 
 
+def _notice_working_hard(state: Any, soma: Any, tiredness: Any) -> None:
+    """She notices a cycle that asked more of her than any in her recent record, as she notices a new limit on the machine.
+
+    Until 13 December her work was part of a pressure she perceived on every cycle. That became an event for each new
+    limit, and only the machine's limits were kept.
+    """
+    if tiredness.hardest_lately():
+        emit_percept(
+            state.world, "resource_pressure",
+            content=f"own work at {soma.exertion:.0%}, the most lately",
+            intensity=soma.exertion, source="her_own_work",
+        )
+
+
 async def _execute_new_state_new_state(self, state):
     new_state = state.derive("proprioceptive_loop")
     soma = new_state.soma
@@ -433,6 +447,7 @@ async def _execute_new_state_new_state(self, state):
         tiredness = get_fatigue_ledger()
         tiredness.note(soma.exertion)
         soma.fatigue = tiredness.read().as_dict()
+        _notice_working_hard(new_state, soma, tiredness)
     except (ImportError, AttributeError, TypeError, ValueError) as exc:
         self._mark_channel_degraded(
             soma,
