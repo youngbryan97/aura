@@ -204,7 +204,10 @@ When listening to overlap, restoration of playback volume alone leaves the
 meaning of the overlap unresolved. An audible acknowledgement needs a
 supporting transcript before the voice lane records it as such. A second
 burst can clarify the first within the same reply. Starting a new reply or
-interrupting the current reply clears that pending evidence.
+interrupting the current reply clears that pending evidence. A delayed
+volume change also checks the playback identity and overlap epoch before
+that overlap can interrupt a turn. The [race regression](../tests/test_a_second_burst_cuts_her_off.py)
+replaces the audio track while the volume message is in flight.
 The playback worklet tags its reports at the point of rendering, so a
 report queued by a previous reply cannot complete the current one. A drain
 before the end of the transmitted audio leaves delivery incomplete. If the

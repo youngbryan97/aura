@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from core.voice.duplex.overlap import OverlapArbiter, OverlapConfig
 from core.voice.duplex.session import SECOND_BURST_S, DuplexVoiceSession, _SpeakingTrack
 
 SPEECH, QUIET = SimpleNamespace(probability=0.95), SimpleNamespace(probability=0.0)
@@ -98,6 +99,37 @@ def test_a_cut_off_turn_is_waited_for_as_long_as_her_client_waits_for_its_cancel
         session._speaking = None
         await session._cancel_active_turn(reason="user_barge_in", return_to_listening=True)
         assert session._turn_task is None and session.state.value == "listening"
+        await session.close()
+
+    asyncio.run(exercise())
+
+
+def test_a_playback_change_during_ducking_cannot_apply_an_old_overlap_verdict():
+    async def exercise():
+        turns: list = []
+        session = _speaking_session(turns)
+        session._overlap = OverlapArbiter(OverlapConfig(duck_after_ms=1, decide_after_ms=1))
+        old = session._speaking
+        replacement = _SpeakingTrack(utterance_id=2, intended="The current answer.", started_at=0.0)
+        sending = asyncio.Event()
+        released = asyncio.Event()
+
+        async def send(_payload):
+            sending.set()
+            await released.wait()
+
+        session._send_json = send
+        frame = np.full(512, 0.1, dtype=np.float32)
+        pending = asyncio.create_task(session._handle_overlap(frame, SPEECH))
+        await asyncio.wait_for(sending.wait(), timeout=1.0)
+        assert session._speaking is old
+        session._speaking = replacement
+        session._overlap.reset()
+        session._overlap_audio.clear()
+        session._overlap_epoch += 1
+        released.set()
+        await pending
+        assert session._speaking is replacement and turns == []
         await session.close()
 
     asyncio.run(exercise())

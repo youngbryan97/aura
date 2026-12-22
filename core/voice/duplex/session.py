@@ -798,8 +798,11 @@ class DuplexVoiceSession:
         )
 
         if self._overlap.should_duck():
+            overlap_epoch = self._overlap_epoch
             self._echo.ducked(self._overlap.duck_gain)  # what plays is quieter now, and so is her echo
             await self._send_json({"type": protocol.EVT_DUCK, "gain": self._overlap.duck_gain, "ramp_ms": 60})
+            if self._closed or self._speaking is not track or self._overlap_epoch != overlap_epoch:
+                return
 
         if verdict is OverlapVerdict.PENDING:
             return
