@@ -27,6 +27,7 @@ import os
 import re
 import sys
 import time
+import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -166,6 +167,7 @@ class LiveRuntimeProbe:
             "computer_use_local_app": self._computer_use_local_app,
             "desktop_task_generic_plan": self._desktop_task_generic_plan,
             "regular_chat_desktop_chain": self._regular_chat_desktop_chain,
+            "native_acquisition_replay": self._native_acquisition_replay,
             "telemetry_neural_stream": self._telemetry_neural_stream,
         }
 
@@ -294,6 +296,49 @@ class LiveRuntimeProbe:
         if BANNED_REPLY_RE.search(reply):
             raise AssertionError(f"reset/canned desktop reply detected: {reply[:240]}")
         return payload
+
+    async def _native_acquisition_replay(self) -> tuple[str, dict[str, Any]]:
+        """Check native exploration, fresh replay, and session-scoped delivery."""
+        inputs = {
+            "history_depth": 2,
+            "world": {"start": "ready", "states": {
+                "ready": {"observation": "Workbench ready", "transitions": {"calibrate": "prepared"}},
+                "prepared": {"observation": "Meter calibrated", "transitions": {"sample": "goal"}},
+                "goal": {"observation": "Sample recorded", "terminal": 1},
+            }},
+        }
+        packet = {"schema": "aura.native_problem.v1", "backend": "finite trace acquisition", "inputs": inputs}
+        session = f"native-acquisition-{uuid.uuid4().hex}"
+        key = f"{session}:acquire"
+        headers = {"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"}
+        response = await self.client.post(
+            f"{self.base_url}/api/chat", headers={**headers, "X-Idempotency-Key": key},
+            json={"message": json.dumps(packet), "session_id": session},
+        )
+        response.raise_for_status()
+        payload = response.json()
+        contract = payload.get("live_turn_contract", {})
+        reply = str(payload.get("response") or "")
+        if (payload.get("status") != "native_problem_checked"
+                or contract.get("model_generation_used") is not False
+                or contract.get("response_authority_proven") is not True
+                or contract.get("semantic_completion_satisfied") is not True
+                or "confirmed the goal after 2 policy actions" not in reply):
+            raise AssertionError("The owner turn did not deliver the checked two-action simulator replay")
+        url = f"{self.base_url}/api/chat/delivery/{key}"
+        same = await self.client.get(url, params={"session_id": session}, headers=headers)
+        same.raise_for_status()
+        saved = same.json()
+        if (same.status_code != 200 or saved.get("terminal") is not True
+                or saved.get("result", {}).get("response") != reply):
+            raise AssertionError("The checked simulator replay did not survive exact delivery readback")
+        other = await self.client.get(url, params={"session_id": f"{session}-other"}, headers=headers)
+        if other.status_code != 404:
+            raise AssertionError("A different conversation could access the simulator replay")
+        return "Checked two actions in a fresh simulated trial and reread the owner reply", {
+            "contract": contract, "delivery": same.status_code, "foreign_delivery": other.status_code,
+            "reply": reply,
+        }
 
     async def _skill(self, skill_name: str, params: dict[str, Any]) -> dict[str, Any]:
         return await self._post(f"/api/skill/execute?skill_name={skill_name}", params)
@@ -1098,7 +1143,7 @@ def main() -> int:
     parser.add_argument("--list-probes", action="store_true")
     args = parser.parse_args()
     if args.list_probes:
-        print("\n".join(DEFAULT_PROBES))
+        print("\n".join((*DEFAULT_PROBES, "native_acquisition_replay")))
         return 0
     selected = tuple(
         item.strip()

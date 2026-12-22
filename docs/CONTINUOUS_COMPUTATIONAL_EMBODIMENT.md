@@ -735,6 +735,10 @@ a complete single-agent history with a winning outcome. It resets the
 instrument, follows fresh readings, and asks the simulator to confirm the
 goal. The receipt keeps execution separate from the induction proof.
 An incomplete trace supplies no policy to run.
+The optional `native_acquisition_replay` live probe checks desktop
+ingress, the replay finding, and durable readback in the originating
+conversation. It also checks that a second conversation cannot retrieve
+the reply. The probe uses a small supplied simulator.
 
 Retained task results for this evaluator replay the bound trace and
 compare the estimates, policy bound, and delivered wording with the

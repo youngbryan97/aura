@@ -1133,6 +1133,43 @@ def test_live_runtime_probe_rejects_unknown_probe_names():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("foreign_status", (404, 200))
+async def test_native_acquisition_probe_checks_scoped_delivery(foreign_status):
+    import httpx
+
+    from tools.live_runtime_probe import LiveRuntimeProbe
+
+    probe = LiveRuntimeProbe("http://127.0.0.1:8000", selected_probes=("native_acquisition_replay",))
+    name, run = probe._selected_probe_items()[0]
+    assert name == "native_acquisition_replay"
+    reply = "A fresh simulator run confirmed the goal after 2 policy actions."
+    contract = {"model_generation_used": False, "response_authority_proven": True, "semantic_completion_satisfied": True}
+    payload = {"status": "native_problem_checked", "response": reply, "live_turn_contract": contract}
+    posted = {}
+
+    def respond(request):
+        assert request.headers["X-Aura-Surface"] == "desktop-ui"
+        if request.method == "POST":
+            body = json.loads(request.content)
+            sent = json.loads(body["message"])
+            assert request.url.path == "/api/chat" and sent["backend"] == "finite trace acquisition"
+            posted.update(session=body["session_id"], key=request.headers["X-Idempotency-Key"])
+            return httpx.Response(200, json=payload)
+        assert request.url.path == f"/api/chat/delivery/{posted['key']}"
+        session = request.url.params["session_id"]
+        code = 200 if session == posted["session"] else foreign_status
+        return httpx.Response(code, json={"terminal": True, "result": payload} if code == 200 else {})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as probe.client:
+        if foreign_status == 404:
+            _, evidence = await run()
+            assert evidence["foreign_delivery"] == 404 and evidence["reply"] == reply
+        else:
+            with pytest.raises(AssertionError, match="different conversation"):
+                await run()
+
+
+@pytest.mark.asyncio
 async def test_live_runtime_probe_checks_desktop_capability_inventory_contract():
     from tools.live_runtime_probe import LiveRuntimeProbe
 
