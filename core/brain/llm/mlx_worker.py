@@ -23,6 +23,7 @@ from core.brain.live_mind_contract import (
 from core.brain.llm.a_model_on_the_cpu import reading_step
 from core.brain.llm.her_sampler import sampler_of
 from core.brain.llm.her_states_at_a_turn import as_a_job_of_the_worker as states_as_a_job
+from core.brain.llm.how_much_one_decode_may_write import most_one_decode_may_write
 from core.brain.llm.latent_cortex.action_state_capture import (
     UnknownActionStateApplicationError,
 )
@@ -6783,6 +6784,7 @@ def _mlx_worker_loop(
                     max_tokens,
                     _window_left,
                 )
+                _most_tokens = most_one_decode_may_write(max_tokens, _window_left)
                 hard_output_token_ceiling = _safe_int(
                     job.get("hard_output_token_ceiling"),
                     0,
@@ -6796,6 +6798,7 @@ def _mlx_worker_loop(
                 if hard_output_token_ceiling > 0:
                     max_tokens = min(max_tokens, hard_output_token_ceiling)
                 _channel_budget = _private_stream_allowance(job, max_tokens, _channel_budget, _answer_tokens)
+                _most_tokens = most_one_decode_may_write(max_tokens, _window_left)
                 schema = job.get("schema")
 
                 # [v11.0 HARDENING] Structured Generation Overrides
@@ -7969,12 +7972,11 @@ def _mlx_worker_loop(
                                         # reallocate GPU memory every 32 tokens, creating micro-stalls.
                                         # Post-generation cleanup (line ~988) still ensures clean state.
 
-                                        # Absolute safety cap: >= so the 8192nd token is
-                                        # the LAST admitted one (the old > check exposed
-                                        # an 8193rd token past the documented limit).
-                                        if token_count >= 8192:
+                                        # The stop behind the allowance: >= so the last
+                                        # token it names is the last one admitted.
+                                        if token_count >= _most_tokens:
                                             logger.warning(
-                                                "[WORKER] Hard token limit (8192) reached. Truncating."
+                                                "[WORKER] Hard token limit (%d) reached. Truncating.", _most_tokens
                                             )
                                             hard_token_limit_hit = True
                                             break
@@ -9131,6 +9133,7 @@ def _mlx_worker_loop(
                     max_tokens,
                     _window_left,
                 )
+                _most_tokens = most_one_decode_may_write(max_tokens, _window_left)
                 kwargs, logits_processors = _mlx_worker_loop_min_p(
                     job, logger, make_sampler, max_tokens, temp, tokenizer, top_p, native_thinking)
 
@@ -9343,11 +9346,11 @@ def _mlx_worker_loop(
                                         full_text = full_text[:stop_index]
                                         stop_hit = True
 
-                                    # Absolute cap check precedes emission so the
-                                    # 8193rd token is never visible.
-                                    if token_count > 8192:
+                                    # The stop precedes emission, so a token past it
+                                    # is never visible.
+                                    if token_count > _most_tokens:
                                         logger.warning(
-                                            "[WORKER] Hard token limit (8192) reached. Truncating."
+                                            "[WORKER] Hard token limit (%d) reached. Truncating.", _most_tokens
                                         )
                                         break
 
@@ -9365,7 +9368,7 @@ def _mlx_worker_loop(
                                         else "configured_stop"
                                         if stop_hit
                                         else "hard_token_limit"
-                                        if token_count > 8192
+                                        if token_count > _most_tokens
                                         else "eos"
                                         if getattr(response, "finish_reason", "") == "stop"
                                         else str(getattr(response, "finish_reason", "") or "")
