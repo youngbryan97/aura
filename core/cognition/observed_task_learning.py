@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Hashable
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
@@ -28,11 +29,19 @@ class ObservedTask:
             raise ValueError("task learning requires a closed observed trace")
         world = FiniteObservationWorld.model_validate(result["world"])
         certificate = result["abstraction"]
+        task = cls(world, certificate)
+        task._checked_snapshot()
+        return task
+
+    def _checked_snapshot(self) -> tuple[FiniteObservationWorld, dict[str, Any]]:
+        """Freeze the verified plan before asking any caller-owned instrument for a reading."""
+        world = self.world.model_copy(deep=True)
+        certificate = deepcopy(self.certificate)
         if not recheck_finite_abstraction(world, certificate):
             raise ValueError("task certificate did not replay against the observed world")
         if any(row.owner != "hers" for row in world.states.values()):
             raise ValueError("a single-agent task requires control of each step")
-        return cls(world, certificate)
+        return world, certificate
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,12 +57,11 @@ def fit_observed_task_evaluator(
     features: Callable[[StateObservation], Hashable],
 ) -> dict[Hashable, ObservedEstimate]:
     """Fit a categorical outcome evaluator from a replayed proof and public readings."""
-    if not recheck_finite_abstraction(task.world, task.certificate):
-        raise ValueError("cannot train from a certificate that fails replay")
+    world, certificate = task._checked_snapshot()
     samples: dict[Hashable, list[int]] = defaultdict(list)
     seen: set[tuple[Hashable, str, int]] = set()
-    groups = task.certificate["class_by_state"]
-    for name, state in task.world.states.items():
+    groups = certificate["class_by_state"]
+    for name, state in world.states.items():
         if state.terminal is not None:
             continue
         reading = StateObservation(
@@ -65,7 +73,7 @@ def fit_observed_task_evaluator(
         if row in seen:
             continue
         seen.add(row)
-        samples[key].append(task.certificate["outcomes"][group][0])
+        samples[key].append(certificate["outcomes"][group][0])
     return {key: ObservedEstimate(sum(values) / len(values), len(values)) for key, values in samples.items()}
 
 
@@ -79,11 +87,9 @@ def replay_observed_task(
     """Run a checked policy using a fresh reset. Stop at the first changed reading."""
     if type(max_actions) is not int or not 0 <= max_actions <= 512:
         raise ValueError("task replay requires a bounded action allowance")
-    if not recheck_finite_abstraction(task.world, task.certificate):
-        raise ValueError("task certificate did not replay against the observed world")
-    certificate = task.certificate
+    world, certificate = task._checked_snapshot()
     groups = certificate["class_by_state"]
-    state = task.world.start
+    state = world.start
     executed: list[str] = []
     measured: list[dict[str, Any]] = []
     goal = certificate["outcomes"][groups[state]]
@@ -102,7 +108,7 @@ def replay_observed_task(
     def matches(sample: PublicObservation) -> bool:
         reading = sample.reading
         measured.append(reading.model_dump(mode="json"))
-        expected = task.world.states[state]
+        expected = world.states[state]
         return (
             (reading.observation, reading.owner, reading.terminal)
             == (expected.observation, expected.owner, expected.terminal)
@@ -112,7 +118,7 @@ def replay_observed_task(
     def matches_with_controls(sample: PublicObservation) -> bool:
         if not matches(sample):
             return False
-        if (task.world.states[state].terminal is None and sample.reading.legal_actions is None
+        if (world.states[state].terminal is None and sample.reading.legal_actions is None
                 and instrument.read_controls is not None):
             controls = instrument.read_controls()
             return matches(controls) and controls.reading.legal_actions is not None
@@ -121,11 +127,11 @@ def replay_observed_task(
     if not matches_with_controls(instrument.reset()):
         return finish("start_observation_changed")
 
-    while task.world.states[state].terminal is None:
+    while world.states[state].terminal is None:
         action = certificate["optimal_actions"][groups[state]][0]
         accepted, sample = instrument.attempt(action)
         executed.append(action)
-        state = task.world.states[state].transitions[action]
+        state = world.states[state].transitions[action]
         if accepted is not True:
             measured.append(sample.reading.model_dump(mode="json"))
             return finish("action_or_observation_changed")

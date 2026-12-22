@@ -8,6 +8,9 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
+from core.cognition.finite_state_abstraction import abstract_finite_world
 from core.cognition.finite_trace_acquisition import PublicHistoryInstrument, PublicObservation, acquire_public_history
 from core.cognition.finite_trace_model import FiniteTraceSpec, StateObservation
 from core.cognition.observed_task_learning import ObservedTask, fit_observed_task_evaluator, replay_observed_task
@@ -143,5 +146,39 @@ def test_replay_stops_before_next_action_when_a_reading_changes(tmp_path: Path) 
         assert observed["reason"] == "action_or_observation_changed"
         assert observed["actions"] == ["write account"]
         assert not db.persisted()
+    finally:
+        db.close()
+
+
+def test_execution_uses_the_checked_snapshot_even_if_the_caller_changes_its_copy(tmp_path: Path) -> None:
+    db = _Transaction(tmp_path / "mutable-input.sqlite", 31)
+    try:
+        port = db.instrument()
+        task, _ = _learn(port)
+
+        def reset() -> PublicObservation:
+            actions = task.certificate["optimal_actions"][task.certificate["start_class"]]
+            actions[:] = ["commit"]
+            return port.reset()
+
+        selected = replay_observed_task(task, replace(port, reset=reset), db.persisted, max_actions=4)
+        assert selected["actions"] == ["write account", "write invoice", "commit"]
+        assert selected["status"] == "verified"
+        with pytest.raises(ValueError, match="did not replay"):
+            replay_observed_task(task, port, db.persisted, max_actions=4)
+    finally:
+        db.close()
+
+
+def test_a_checked_adversarial_graph_does_not_grant_control_of_another_actors_turn(tmp_path: Path) -> None:
+    db = _Transaction(tmp_path / "wrong-owner.sqlite", 31)
+    try:
+        task, _ = _learn(db.instrument())
+        world = task.world.model_copy(deep=True)
+        start = world.start
+        world.states[start] = world.states[start].model_copy(update={"owner": "against"})
+        against = ObservedTask(world, abstract_finite_world(world))
+        with pytest.raises(ValueError, match="requires control of each step"):
+            replay_observed_task(against, db.instrument(), db.persisted, max_actions=4)
     finally:
         db.close()
