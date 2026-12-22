@@ -1282,12 +1282,10 @@ def _semantic_type(info: Any) -> ArgumentType | None:
 
 
 def _nominal(value: str) -> bool:
-    doc = parse(value)
-    if doc is None:
+    if (doc := parse(value)) is None:
         return False
-    sentences = tuple(doc.sents)
     return (
-        len(sentences) == 1
+        len(sentences := tuple(doc.sents)) == 1
         and sentences[0].root.pos_ in {"NOUN", "PROPN"}
         and all(token.pos_ not in {"VERB", "AUX"} for token in doc)
     )
@@ -1333,9 +1331,8 @@ def _has_the_semantic_type(one: Held, kind: ArgumentType | None) -> bool:
             return True
         except InvalidName:
             return False
-    if kind is ArgumentType.APPLICATION and is_an_app_bundle(value):
-        return True
-    return kind in (ArgumentType.ENTITY_NAME, ArgumentType.APPLICATION) and _nominal(value)
+    named = kind in (ArgumentType.ENTITY_NAME, ArgumentType.APPLICATION) and _nominal(value)
+    return named or (kind is ArgumentType.APPLICATION and is_an_app_bundle(value))
 
 
 def _could_be(
