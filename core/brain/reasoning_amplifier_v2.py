@@ -71,6 +71,8 @@ _MODE_BUDGET = {
 _TEMPS = [0.2, 0.5, 0.7, 0.9, 1.0, 0.4, 0.6, 0.8, 1.1]
 _MAX_SAMPLES = len(_TEMPS)
 _MAX_SEED_CANDIDATE_CHARS = 32_768
+#: How a receipt says that no second answer was written, because no check of hers could have said it was right.
+NO_CHECK_REACHES = "no_check_reaches_this_answer"
 
 # Φ thresholds mirror core.phases.phi_consciousness. Between them, capacity
 # scales how much extra depth demand can buy; neither one caps a task's mode.
@@ -1083,7 +1085,7 @@ class ReasoningAmplifierV2:
             and not await asyncio.to_thread(self._a_check_could_reach_it, problem, request.context)
         )
         if nothing_would_be_served:
-            fallbacks.append("no_check_reaches_this_answer")
+            fallbacks.append(NO_CHECK_REACHES)
             guard_text, guards = "", []
         else:
             guard_text, guards = await self._amplify_retrieve_failure_mode(deadline, fallbacks, incumbent_is_clean, problem, read_only_evaluation, request, sealed_evaluation, start)

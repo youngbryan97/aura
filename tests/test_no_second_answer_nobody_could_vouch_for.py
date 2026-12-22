@@ -5,12 +5,13 @@ can say that a plan is right, so the second could never have been put in the fir
 """
 from __future__ import annotations
 
+import ast
 import inspect
 import sys
 
 import pytest
 
-from core.brain.reasoning_amplifier_v2 import amplify_turn
+from core.brain.reasoning_amplifier_v2 import NO_CHECK_REACHES, amplify_turn
 from core.brain.verifiers import get_verifier_registry
 from core.brain.verifiers.base import VerificationResult, could_reach_the_answer
 
@@ -38,16 +39,16 @@ async def test_a_plan_is_not_written_twice():
     asked, generate = _counted()
     out = await _over(PLAN, DRAFT, "planning", generate)
     assert not asked
-    assert "Set the red crate on the blue crate" in out.answer
+    assert out.answer.strip() == DRAFT
     assert not out.verified
-    assert "no_check_reaches_this_answer" in out.receipt.fallbacks_used
+    assert NO_CHECK_REACHES in out.receipt.fallbacks_used
 
 
 @pytest.mark.asyncio
 async def test_a_wrong_answer_with_an_exact_value_is_still_searched_past():
     asked, generate = _counted()
     out = await _over("What is 7 to the power of 5 mod 13?", "It comes to 4.", "math", generate)
-    assert "no_check_reaches_this_answer" not in out.receipt.fallbacks_used
+    assert NO_CHECK_REACHES not in out.receipt.fallbacks_used
 
 
 @pytest.mark.asyncio
@@ -56,13 +57,6 @@ async def test_a_search_with_no_draft_behind_it_goes_on():
     await amplify_turn(PLAN, generate, task_type="planning", time_budget_s=20.0,
                        extra_context={"skip_cache": True, "read_only_evaluation": True, "disable_batched_candidates": True})
     assert asked
-
-
-@pytest.mark.parametrize("kind", ["planning", "math", "code", "factual", "architecture", "writing", "prediction", "engineering"])
-def test_an_engine_that_says_it_never_vouches_never_does(kind):
-    for engine in get_verifier_registry().select(kind):
-        if getattr(engine, "could_reach", True) is False:
-            assert "reaches_the_answer=" not in inspect.getsource(sys.modules[type(engine).__module__])
 
 
 def test_what_each_check_needs_before_it_can_vouch():
@@ -80,3 +74,11 @@ def test_a_checker_that_does_not_say_is_taken_to_be_able():
         async def verify(self, candidate, *, context=None):
             return VerificationResult(domain="x", ok=True, checked=False)
     assert could_reach_the_answer(Unsaid(), {})
+
+
+@pytest.mark.parametrize("kind", ["planning", "math", "code", "factual", "architecture", "writing", "prediction", "engineering"])
+def test_an_engine_that_says_it_never_vouches_never_does(kind):
+    for engine in get_verifier_registry().select(kind):
+        if getattr(engine, "could_reach", True) is False:
+            written = ast.parse(inspect.getsource(sys.modules[type(engine).__module__]))
+            assert not [node for node in ast.walk(written) if isinstance(node, ast.keyword) and node.arg == "reaches_the_answer"]

@@ -25,6 +25,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from core.language.sentence_ends import sentences_in
+
 __all__ = [
     "CLOSED_ANSWER_WORDS",
     "adds_nothing_to_the_question",
@@ -91,8 +93,6 @@ def _is_an_answer_set_out(message: str, reply: str) -> bool:
     or two. One sentence of the message given back is no choice. LIVE 21 December 2026 every such answer was refused as
     adding nothing to the question, since all its words are in it.
     """
-    from core.language.asking_clauses import sentences_in
-
     said = _bare(reply)
     if not said or reply.rstrip().endswith("?"):
         return False

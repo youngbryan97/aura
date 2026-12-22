@@ -28,6 +28,8 @@ from __future__ import annotations
 import logging
 import re
 
+from core.language.sentence_ends import sentences_in
+
 __all__ = [
     "DELIVERABLE_NOUNS",
     "asking_clauses",
@@ -191,11 +193,6 @@ def _clause_asks(piece: str, *, settled: bool) -> bool:
         )
         learned = None
     return bool(learned)
-
-
-def sentences_in(text: str) -> list[str]:
-    """The message cut at its sentence ends, without a parse."""
-    return [part.strip() for part in re.split(r"(?<=[.?!])\s+", str(text or "")) if part.strip()]
 
 
 def asking_clauses(text: str) -> tuple[str, ...]:
