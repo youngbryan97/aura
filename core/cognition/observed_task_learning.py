@@ -5,10 +5,16 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Callable, Hashable
 from copy import deepcopy
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import asdict, dataclass
+from typing import Annotated, Any
 
-from core.cognition.finite_state_abstraction import FiniteObservationWorld, recheck_finite_abstraction
+from pydantic import BaseModel, ConfigDict, Field
+
+from core.cognition.finite_state_abstraction import (
+    FINITE_STATE_LIMIT,
+    FiniteObservationWorld,
+    recheck_finite_abstraction,
+)
 from core.cognition.finite_trace_acquisition import PublicHistoryInstrument, PublicObservation
 from core.cognition.finite_trace_model import FiniteTraceSpec, StateObservation, learn_finite_trace
 from core.runtime.chat_delivery_journal import canonical_request_hash
@@ -77,6 +83,36 @@ def fit_observed_task_evaluator(
     return {key: ObservedEstimate(sum(values) / len(values), len(values)) for key, values in samples.items()}
 
 
+_FeatureClass = Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class ObservedTaskEvaluation(BaseModel):
+    """Fit an evaluator from observed trials and a declarative observation projection."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    trace: FiniteTraceSpec
+    feature_classes: dict[Annotated[str, Field(max_length=256)], _FeatureClass] = Field(max_length=FINITE_STATE_LIMIT)
+    estimate: list[_FeatureClass] = Field(min_length=1, max_length=32)
+
+
+def evaluate_observed_task(spec: ObservedTaskEvaluation) -> dict[str, Any]:
+    """Report means with their support, grounded in a rechecked outcome certificate."""
+    task = ObservedTask.from_trace(spec.trace)
+    observed = {row.observation for row in task.world.states.values() if row.terminal is None}
+    if spec.feature_classes.keys() != observed:
+        raise ValueError("the projection must assign a class to each distinct nonterminal observation")
+    fitted = fit_observed_task_evaluator(task, lambda reading: spec.feature_classes[reading.observation])
+    body = {
+        "schema": "aura.observed_task_estimates.v1", "status": "proved",
+        "source_certificate_sha256": task.certificate["receipt_sha256"],
+        "feature_projection_sha256": canonical_request_hash(spec.feature_classes),
+        "estimates": {label: asdict(value) if (value := fitted.get(label)) is not None else None
+                      for label in spec.estimate},
+    }
+    return {**body, "receipt_sha256": canonical_request_hash(body)}
+
+
 def replay_observed_task(
     task: ObservedTask,
     instrument: PublicHistoryInstrument,
@@ -112,17 +148,18 @@ def replay_observed_task(
         return (
             (reading.observation, reading.owner, reading.terminal)
             == (expected.observation, expected.owner, expected.terminal)
-            and (reading.legal_actions is None or set(reading.legal_actions) == expected.transitions.keys())
+            and (reading.legal_actions is None or sorted(reading.legal_actions) == sorted(expected.transitions))
         )
 
     def matches_with_controls(sample: PublicObservation) -> bool:
         if not matches(sample):
             return False
-        if (world.states[state].terminal is None and sample.reading.legal_actions is None
-                and instrument.read_controls is not None):
-            controls = instrument.read_controls()
-            return matches(controls) and controls.reading.legal_actions is not None
-        return True
+        if world.states[state].terminal is not None or sample.reading.legal_actions is not None:
+            return True
+        if instrument.read_controls is None:
+            return False
+        controls = instrument.read_controls()
+        return matches(controls) and controls.reading.legal_actions is not None
 
     if not matches_with_controls(instrument.reset()):
         return finish("start_observation_changed")

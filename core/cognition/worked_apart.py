@@ -998,6 +998,30 @@ def _grounded_finite_trace(given: Mapping[str, Any]) -> _EngineAnswer:
     return asked, "the capture model remains open", detail, result
 
 
+def _observed_task_evaluation(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.observed_task_learning import ObservedTaskEvaluation, evaluate_observed_task
+
+    asked = "fit an outcome evaluator from the observed trials"
+    spec = ObservedTaskEvaluation.model_validate({key: value for key, value in given.items() if key != "within_s"})
+    try:
+        receipt = evaluate_observed_task(spec)
+    except ValueError as error:
+        return asked, "an unresolved fit", str(error), {"status": "unresolved"}
+    estimates = []
+    for name, row in receipt["estimates"].items():
+        quoted = json.dumps(name, ensure_ascii=False)
+        if row is None:
+            estimates.append(f"{quoted} has no fitted estimate.")
+        else:
+            count = row["samples"]
+            observations = "observation" if count == 1 else "observations"
+            estimates.append(f"{quoted} has a mean outcome of {row['mean']:.4g} across {count} observed {observations}.")
+    detail = " ".join(estimates)
+    return asked, "empirical outcome estimates", (
+        f"{detail} The outcomes come from the rechecked transition model within the supplied scope."
+    ), receipt
+
+
 def _finite_trace_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.finite_trace_acquisition import FiniteTraceAcquisitionSpec, explore_finite_snapshot
 
@@ -1774,6 +1798,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "finite outcome bounds": _finite_outcome_bounds,
     "finite outcome transfer": _finite_outcome_transfer,
     "grounded finite trace": _grounded_finite_trace,
+    "observed task evaluation": _observed_task_evaluation,
     "finite product game": _finite_product_game, "finite trace model": _finite_trace_model, "finite trace acquisition": _finite_trace_acquisition,
     "stochastic choice acquisition": _stochastic_choice_acquisition,
     "motion investigation": _motion_investigation,

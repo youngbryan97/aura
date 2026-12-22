@@ -182,3 +182,51 @@ def test_a_checked_adversarial_graph_does_not_grant_control_of_another_actors_tu
             replay_observed_task(against, db.instrument(), db.persisted, max_actions=4)
     finally:
         db.close()
+
+
+@pytest.mark.asyncio
+async def test_observed_task_evaluation_can_run_as_a_native_problem(tmp_path: Path) -> None:
+    from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, work_out_native_problem
+
+    db = _Transaction(tmp_path / "evaluation.sqlite", 31)
+    try:
+        _, training = _learn(db.instrument())
+    finally:
+        db.close()
+    categories = {
+        raw["observation"]: str(_features(StateObservation.model_validate(raw)))
+        for raw in training["trace"]["states"].values() if raw["terminal"] is None
+    }
+    request = {
+        "schema": "aura.native_problem.v1", "backend": "observed task evaluation",
+        "inputs": {"trace": training["trace"], "feature_classes": categories,
+                   "estimate": ["(0, False)", "(0, True)", "outside observed support"]},
+    }
+    answer = await work_out_native_problem(json.dumps(request), max_chars=OBSERVED_PROBLEM_CHARS, within_s=8)
+    assert answer is not None and answer.complete
+    assert answer.receipt["worker_evidence"]["estimates"] == {
+        "(0, False)": {"mean": 1.0, "samples": 4},
+        "(0, True)": {"mean": -1.0, "samples": 4},
+        "outside observed support": None,
+    }
+    assert "has no fitted estimate" in answer.text
+
+
+def test_replay_requires_an_unambiguous_current_control_inventory(tmp_path: Path) -> None:
+    db = _Transaction(tmp_path / "control-inventory.sqlite", 31)
+    try:
+        port = db.instrument()
+        task, _ = _learn(port)
+        missing = replay_observed_task(task, replace(port, read_controls=None), db.persisted, max_actions=4)
+        assert missing["actions"] == [] and missing["reason"] == "start_observation_changed"
+
+        def read_duplicate() -> PublicObservation:
+            sample = db.read(controls=True)
+            choices = sample.reading.legal_actions
+            assert choices
+            return replace(sample, reading=sample.reading.model_copy(update={"legal_actions": [*choices, choices[0]]}))
+
+        ambiguous = replay_observed_task(task, replace(port, read_controls=read_duplicate), db.persisted, max_actions=4)
+        assert ambiguous["actions"] == [] and ambiguous["reason"] == "start_observation_changed"
+    finally:
+        db.close()

@@ -620,6 +620,13 @@ replayed in its original session. The independent SQLite connection
 confirmed the commit in the instrumented replay. [Transaction controls](../tests/test_observed_task_learning.py)
 · [Signed evidence and observed trace](evidence/OBSERVED_SQLITE_TRANSACTION_2026-12-22.json)
 
+The native observed-task evaluator can fit and report the same estimates
+from a supplied trace and a grouping of its nonterminal observations.
+It rechecks the source proof and reports an empty estimate for a class
+with no training support. The evaluation receipt binds the grouping,
+the source certificate, and the observed sample counts.
+[Evaluator controls](../tests/test_observed_task_learning.py)
+
 The 2D and 3D chat plot controls expose the supplied coordinates in a
 keyboard-accessible data table and preserve the plot specification.
 Chromium and WebKit checked the data, point selection, and width at

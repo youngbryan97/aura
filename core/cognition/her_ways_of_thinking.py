@@ -68,6 +68,7 @@ from core.cognition.finite_time import FiniteTime
 from core.cognition.finite_trace_acquisition import FiniteTraceAcquisitionSpec
 from core.cognition.finite_trace_model import FiniteTraceSpec
 from core.cognition.grounded_finite_trace import GroundedFiniteTrace
+from core.cognition.observed_task_learning import ObservedTaskEvaluation
 from core.cognition.floor_problem import FloorProblemRequest
 from core.cognition.floor_procedure import FLOOR_PROBLEM, FLOOR_WAY, ObservedFloorProblem
 from core.cognition.integer_list_function import IntegerListFunction
@@ -811,6 +812,12 @@ async def grounded_finite_trace(concern: Concern) -> Worked | DeferredWork | Non
             "derives legal choices, behavior classes and a policy from observed action trials and a bounded inventory")
 async def finite_trace_model(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite trace model", FiniteTraceSpec, concern)
+
+
+@_exact_way("observed task evaluation", ObservedTaskEvaluation, "learning an evaluator from an observed task",
+            "fits empirical outcome estimates after independently replaying the source certificate")
+async def observed_task_evaluation(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("observed task evaluation", ObservedTaskEvaluation, concern)
 
 
 @_exact_way("finite trace acquisition", FiniteTraceAcquisitionSpec, "exploring a bounded simulated world",
