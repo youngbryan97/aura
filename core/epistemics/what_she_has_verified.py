@@ -423,7 +423,9 @@ def material_origins[T: (Attestation, SourceReading)](readings: Sequence[T]) -> 
         material = "digest:" + digest
         materials[reading] = material
         passage = reading.quote if isinstance(reading, Attestation) else reading.excerpt
-        if (not isinstance(reading, Attestation) or reading.basis_version == _PUBLICATION_BASIS_VERSION):
+        if isinstance(passage, str) and (
+            not isinstance(reading, Attestation) or reading.basis_version == _PUBLICATION_BASIS_VERSION
+        ):
             # A complete supporting passage may be reproduced inside pages
             # with different introductions, footers or unrelated material.
             sample = passage.split(maxsplit=19)
