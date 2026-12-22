@@ -39,6 +39,7 @@ from typing import Any
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from core.cognition import forms_her_engines_take as takes
+from core.cognition.boolean_expression import BooleanExpression, read_boolean_expression
 from core.cognition.distinct_placements import DistinctPlacementInput
 from core.cognition.finite_game_history import FiniteHistoryGame
 from core.cognition.finite_nonloss import FiniteNonLoss
@@ -631,6 +632,13 @@ async def finite_abstraction_transfer(concern: Concern) -> Worked | DeferredWork
             "transports tile-local positions and checks which permutations preserve unit adjacency")
 async def lattice_tiles(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("lattice tiles", LatticeTilesSpec, concern)
+
+
+@_exact_way("boolean expression", BooleanExpression, "deriving possible values of a Boolean expression",
+            "evaluates the supplied formula for its known inputs and all assignments to its unspecified ones",
+            read_surface=read_boolean_expression)
+async def boolean_expression(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("boolean expression", BooleanExpression, concern)
 
 
 @_exact_way("paired delimiters", PairedDelimiters, "completing nested delimiters",

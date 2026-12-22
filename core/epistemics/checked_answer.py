@@ -227,6 +227,10 @@ def answer_from_specialist(question: str, receipt: dict[str, Any] | None) -> Ans
         return None
     if receipt.get("receipt_sha256") != digest:
         return None
+    from core.cognition.worked_apart import passes_required_replay
+
+    if not passes_required_replay(admitted[0], admitted[2], (asked, value, method, receipt.get("worker_evidence"))):
+        return None
     text = f"{asked[0].upper()}{asked[1:]} yielded {value}. {method}"
     reading = Reading(_SPECIALIST_ADDRESS + digest, digest, text, artifact=receipt)
     return AnswerEvidence(question, text, (reading,), candidate=value)

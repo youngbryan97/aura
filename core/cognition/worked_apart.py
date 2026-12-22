@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from core.cognition.boolean_expression import evaluate_boolean_expression
 from core.cognition.paired_delimiters import complete_delimiter_prefix
 
 __all__ = ["DeferredWork", "ENGINES", "Worked", "worked_apart"]
@@ -1806,6 +1807,34 @@ def _finite_time(given: Mapping[str, Any]) -> _EngineAnswer:
 
 
 _EngineAnswer = tuple[str, str, str] | tuple[str, str, str, dict[str, Any]]
+# These workers are pure, deterministic, and cheap enough that the result
+# can be derived again both on receipt and when retained evidence is used.
+_REPLAYABLE_ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
+    "paired delimiters": complete_delimiter_prefix,
+    "boolean expression": evaluate_boolean_expression,
+}
+
+
+def passes_required_replay(engine: str, given: Mapping[str, Any], claimed: tuple[Any, ...]) -> bool:
+    """Enforce an exact replay wherever the worker declares one.
+
+    Other specialists retain their existing result contracts. A replay of
+    one of these workers has to reproduce the answer and evidence, including
+    the types of the serialized values.
+    """
+    replay = _REPLAYABLE_ENGINES.get(engine)
+    if replay is None:
+        return True
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    try:
+        # Map the tuple into a named envelope so receipt hashing keeps each
+        # field and JSON value type distinct.
+        return canonical_request_hash({"result": replay(given)}) == canonical_request_hash({"result": claimed})
+    except (TypeError, ValueError, KeyError, RecursionError):
+        return False
+
+
 ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "mathematics": _mathematics, "inequalities": _inequalities, "logic": _logic, "together": _together,
     "strict comparison order": _strict_comparison_order,
@@ -1844,7 +1873,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "finite abstraction transfer": _finite_abstraction_transfer,
     "quantity bounds": bound_supplied_quantity, "python syntax": _python_syntax,
     "integer function plot": _integer_function_plot,
-    "paired delimiters": complete_delimiter_prefix,
+    **_REPLAYABLE_ENGINES,
     "scale diagram": _scale_diagram,
     "thermal equilibration": _thermal_equilibration,
     "numeric scale": _numeric_scale,
@@ -1938,6 +1967,7 @@ async def worked_apart(engine: str, given: Mapping[str, Any], *, within_s: float
 
 
 async def _run_worker(engine: str, given: Mapping[str, Any], *, within_s: float) -> Worked | DeferredWork | None:
+    import asyncio
     import logging
     import signal
     import subprocess
@@ -1989,6 +2019,11 @@ async def _run_worker(engine: str, given: Mapping[str, Any], *, within_s: float)
         logger.info("%s worker did not return a complete answer", engine)
         return None
     evidence = came.get("evidence")
+    if engine in _REPLAYABLE_ENGINES and not await asyncio.to_thread(
+        passes_required_replay, engine, given, (came["asked"], came["answer"], came["how"], evidence),
+    ):
+        logger.info("%s worker's result failed its required replay", engine)
+        return None
     return Worked(engine, came["asked"], came["answer"], came["how"], evidence if isinstance(evidence, dict) else None)
 
 

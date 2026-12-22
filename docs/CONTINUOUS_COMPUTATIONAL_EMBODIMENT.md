@@ -583,6 +583,27 @@ include two fields pointing to the same words, competing targets and
 incompatible units. The [span test](../tests/test_pointing_at_words.py)
 checks against exhaustive start and end pairs in a three-piece span.
 
+The Boolean specialist evaluates a fully written formula under fixed
+inputs and every assignment to up to 16 unspecified inputs. It composes
+truth vectors over the proof system's formula graph, retaining a witness
+for each possible outcome. Comparing cofactors identifies which inputs
+can be removed under the current conditions. For every necessary input
+it supplies two assignments differing only at that input that change
+the outcome. The same operation can reason about circuit logic,
+application permissions or a scientific hypothesis expressed as a
+Boolean relation.
+
+The [tests](../tests/test_boolean_expression.py) generate 256 independent
+formulas and compare both truth counts and necessary inputs against a
+scalar oracle. They check 65,536 assignments of a larger formula and a
+desktop question without model generation. No scored benchmark
+questions were used. Boolean and delimiter workers declare required
+deterministic replay. A worker result must reproduce before acceptance,
+and retained task and inquiry receipts must reproduce from their
+original input. The forged-receipt regression changes the answer,
+recomputes the receipt digest, and checks that both recovery paths
+reject it.
+
 The paired-delimiter specialist checks arbitrary declared token pairs in one
 pass. It derives the unique shortest closing suffix for a valid prefix or
 identifies the first position that an appended suffix cannot repair. The

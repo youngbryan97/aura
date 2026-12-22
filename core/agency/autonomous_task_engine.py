@@ -2565,6 +2565,13 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             and admitted == (receipt.get("backend"), receipt.get("way"), receipt.get("inputs"))
         ):
             return False
+        from core.cognition.worked_apart import passes_required_replay
+
+        if not passes_required_replay(
+            admitted[0], admitted[2],
+            tuple(receipt.get(name) for name in ("asked", "answer", "method", "worker_evidence")),
+        ):
+            return False
         if admitted[0] == "observed task evaluation":
             from core.cognition.observed_task_learning import (
                 ObservedTaskEvaluation, describe_observed_task_evaluation, evaluate_observed_task,
