@@ -79,6 +79,10 @@ separately observed acquisitions allows their corroboration to resolve it.
 Downstream world updates check that the fused proposition still credits
 the acquisition they are copying. A contested proposition withdraws the
 pump's earlier belief and preserves evidence written by another owner.
+The affect and timing paths use the same acquisition check for microphone
+activity. The paired substrate test supplies a contradictory reading while
+the microphone channel is still available. The voice signal stops affecting
+affiliation and novelty, and the timing record keeps it unknown.
 
 | Surface | Current connection | Evidence still needed |
 | --- | --- | --- |

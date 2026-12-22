@@ -56,7 +56,7 @@ class TimescaleObservation:
     novelty: float = 0.0
     threat: float = 0.0
     social: float = 0.0
-    voice_activity: bool = False
+    voice_activity: bool | None = None
     screen_changed: bool = False
     ambient_event_count: int = 0
     ambient_summary: str = ""
@@ -180,6 +180,7 @@ class TimescaleBridge:
         novelty = self._salience(frame, "novelty_score")
         threat = self._salience(frame, "threat_score")
         social = self._salience(frame, "social_signal")
+        voice_activity = getattr(frame, "observed_voice_activity", getattr(audio, "voice_activity", None))
 
         self._observations.append(
             TimescaleObservation(
@@ -194,7 +195,7 @@ class TimescaleBridge:
                 novelty=_bounded_float(novelty),
                 threat=_bounded_float(threat),
                 social=_bounded_float(social),
-                voice_activity=bool(getattr(audio, "voice_activity", False)),
+                voice_activity=voice_activity,
                 screen_changed=bool(getattr(screen, "screen_changed", False)),
             )
         )

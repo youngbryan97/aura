@@ -422,6 +422,62 @@ def test_a_contested_projection_withdraws_its_own_world_belief(monkeypatch):
     assert (world.active_foreground_app, world.active_window_title, world.screen_content_hash) == ("", "", "")
 
 
+def test_contested_audio_stays_out_of_affect_substrate_and_timing(monkeypatch):
+    from time import monotonic_ns, time
+
+    from core.perception.multimodal_sync import Calibration, PerceptualClaim, PerceptualEvent
+    from core.runtime.timescale_bridge import TimescaleBridge
+
+    bodies, projections = [], []
+
+    def step(body, event, recurrent_cycles):
+        bodies.append((body, event))
+        return SimpleNamespace(valence=0.2, arousal=0.3)
+
+    services = {
+        "phenomenal_engine": SimpleNamespace(step=step),
+        "conscious_substrate": SimpleNamespace(inject_perceptual_frame=projections.append),
+    }
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: services.get(name, default))
+    pump = PerceptualPump(collect_ambient=True)
+    bridge = TimescaleBridge(sample_interval_s=0)
+    audio = AudioState(
+        timestamp=time(), monotonic_ns=monotonic_ns(), available=True,
+        confidence=0.9, missing_reason=None, source="meter", rms_energy=0.31, voice_activity=True,
+    )
+    pump._ingest_audio_state(audio)
+
+    def send_frame(label):
+        frame = PerceptualFrame(audio=audio, fusion=pump._synchronizer.fuse(label))
+        pump._inject_into_substrate_sync(frame)
+        bridge.ingest_perceptual_frame(frame)
+        return frame
+
+    clear = send_frame("supported")
+    assert clear.observed_voice_activity is True
+    assert bodies[-1][0].audio_energy == 0.31
+    assert projections[-1]["voice_activity"] == 1.0
+    assert bridge.get_status()["latest_observation"]["voice_activity"] is True
+    rival = PerceptualEvent(
+        "another_audio_meter", Modality.SPEECH, "independent meter", 1, audio.timestamp, audio.monotonic_ns,
+        "audio activity observed", 0.9,
+        claims=(PerceptualClaim("audio.voice_activity", False, 0.92),
+                PerceptualClaim("audio.rms_energy", 0.12, 0.85)),
+        calibration=Calibration("independent test meter", status="unknown", reliability=0.78),
+        acquisition_id="independent recording",
+    )
+    assert pump._synchronizer.ingest(rival).accepted
+    contested = send_frame("contested")
+    assert contested.fusion.has_usable(Modality.AUDIO)
+    assert contested.observed_voice_activity is None and contested.observed_audio_energy is None
+    body, event = bodies[-1]
+    assert body.audio_energy == 0.0 and body.voice_present is False
+    assert event.affiliation < bodies[0][1].affiliation
+    assert event.novelty < bodies[0][1].novelty
+    assert "voice_activity" not in projections[-1]
+    assert bridge.get_status()["latest_observation"]["voice_activity"] is None
+
+
 def test_device_prediction_learns_on_later_acquisitions_and_keeps_missing_open():
     from math import isclose
 

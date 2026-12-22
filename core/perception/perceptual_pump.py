@@ -282,10 +282,24 @@ class PerceptualFrame:
     monotonic_ns: int = field(default_factory=time.monotonic_ns)
     fusion: FusedPerceptualFrame | None = None
 
+    def _supports_audio(self, key: str) -> bool:
+        if self.fusion is None:
+            return True
+        acquisition = self.audio.acquisition_id or f"perceptual_pump.audio:{self.audio.monotonic_ns}"
+        return self.audio.available and self.fusion.supports_acquisition(Modality.AUDIO, key, acquisition)
+
+    @property
+    def observed_voice_activity(self) -> bool | None:
+        return self.audio.voice_activity if self._supports_audio("audio.voice_activity") else None
+
+    @property
+    def observed_audio_energy(self) -> float | None:
+        return self.audio.rms_energy if self._supports_audio("audio.rms_energy") else None
+
     def novelty_score(self) -> float:
         """How novel is this frame compared to baseline?"""
         screen_novelty = self.screen.change_magnitude
-        audio_novelty = 0.3 if self.audio.voice_activity else 0.0
+        audio_novelty = 0.3 if self.observed_voice_activity else 0.0
         system_novelty = max(0.0, (self.system.cpu_percent - 50) / 50)
         return min(1.0, 0.5 * screen_novelty + 0.3 * audio_novelty + 0.2 * system_novelty)
 
@@ -298,7 +312,7 @@ class PerceptualFrame:
 
     def social_signal(self) -> float:
         """Social engagement signal from this frame."""
-        voice = 0.6 if self.audio.voice_activity else 0.0
+        voice = 0.6 if self.observed_voice_activity else 0.0
         presence = self.user.presence
         recency = max(0.0, 1.0 - self.user.idle_seconds / 300.0)  # decays over 5 min
         return min(1.0, 0.4 * voice + 0.3 * presence + 0.3 * recency)
@@ -646,8 +660,8 @@ def frame_to_runtime_body(frame: PerceptualFrame) -> RuntimeBody:
         memory_pressure=min(1.0, max(0.0, memory_pressure)),
         error_pressure=min(1.0, max(0.0, error_pressure)),
         screen_novelty=frame.screen.change_magnitude,
-        audio_energy=frame.audio.rms_energy,
-        voice_present=frame.audio.voice_activity,
+        audio_energy=frame.observed_audio_energy or 0.0,
+        voice_present=frame.observed_voice_activity is True,
         foreground_app_familiar=0.8 if frame.screen.active_app else 0.2,
     )
 
@@ -1303,9 +1317,9 @@ class PerceptualPump:
                 event = Event(
                     label=f"perceptual_frame_{frame.frame_id}",
                     source="perceptual_pump",
-                    novelty=frame.novelty_score(),
+                    novelty=body.novelty,
                     threat=frame.threat_score(),
-                    affiliation=frame.social_signal(),
+                    affiliation=body.social_contact,
                     control_gain=max(0.0, frame.user.presence - 0.5) * 0.3,
                     goal_delta=0.0,
                 )
@@ -1321,16 +1335,17 @@ class PerceptualPump:
                         channels["user_presence"] = frame.user.presence
                     if frame.screen.available and (fusion is None or fusion.has_usable(Modality.VISION)):
                         channels["screen_changed"] = float(frame.screen.screen_changed)
-                    if frame.audio.available and (fusion is None or fusion.has_usable(Modality.AUDIO)):
-                        channels["voice_activity"] = float(frame.audio.voice_activity)
+                    voice_activity = frame.observed_voice_activity
+                    if frame.audio.available and voice_activity is not None:
+                        channels["voice_activity"] = float(voice_activity)
                     substrate.inject_perceptual_frame({
                         **channels,
                         "source": "perceptual_pump",
                         "valence": experience.valence,
                         "arousal": experience.arousal,
-                        "novelty": frame.novelty_score(),
+                        "novelty": body.novelty,
                         "threat": frame.threat_score(),
-                        "social": frame.social_signal(),
+                        "social": body.social_contact,
                         "active_app": frame.screen.active_app,
                         "timestamp": frame.timestamp,
                         "fusion_frame_id": fusion.frame_id if fusion is not None else "",
@@ -1352,8 +1367,8 @@ class PerceptualPump:
                     substrate.inject_observation({
                         "source": "perceptual_pump",
                         "confidence": fusion_confidence,
-                        "energy": frame.audio.rms_energy,
-                        "summary": f"app={frame.screen.active_app} voice={frame.audio.voice_activity}",
+                        "energy": body.audio_energy,
+                        "summary": f"app={frame.screen.active_app} voice={frame.observed_voice_activity}",
                         "timestamp_unix": frame.timestamp,
                         "uncertainty": fusion_uncertainty,
                         "fusion_frame_id": fusion.frame_id if fusion is not None else "",
@@ -1367,7 +1382,7 @@ class PerceptualPump:
                     substrate.inject_observation({
                         "source": "perceptual_pump",
                         "confidence": fusion_confidence,
-                        "energy": frame.audio.rms_energy,
+                        "energy": body.audio_energy,
                         "summary": f"screen={frame.screen.active_app} cpu={frame.system.cpu_percent:.0f}%",
                         "timestamp_unix": frame.timestamp,
                         "uncertainty": fusion_uncertainty,
@@ -1472,7 +1487,7 @@ class PerceptualPump:
             app_current = vision_available and supported(Modality.VISION, "screen.active_app", screen_acquisition)
             title_current = vision_available and supported(Modality.VISION, "screen.window_title", screen_acquisition)
             audio_available = self._collect_ambient or frame.audio.available
-            audio_current = audio_available and supported(Modality.AUDIO, "audio.voice_activity", audio_acquisition)
+            voice_activity = frame.observed_voice_activity if audio_available else None
             speech_current = audio_available and supported(Modality.SPEECH, "speech.transcript_digest", audio_acquisition)
             system_acquisition = f"perceptual_pump.system:{frame.system.monotonic_ns}"
 
@@ -1494,17 +1509,17 @@ class PerceptualPump:
                     previous = self._published_screen_fields.pop(attribute)
                     if getattr(ws, attribute, None) == previous:
                         setattr(ws, attribute, "")
-            if (audio_available and supported(Modality.AUDIO, "audio.rms_energy", audio_acquisition)
-                    and hasattr(ws, "ambient_audio_level")):
-                ws.ambient_audio_level = frame.audio.rms_energy
+            audio_energy = frame.observed_audio_energy if audio_available else None
+            if audio_energy is not None and hasattr(ws, "ambient_audio_level"):
+                ws.ambient_audio_level = audio_energy
             latest_voice_at = float(getattr(ws, "last_voice_activity_at", 0.0))
             if hasattr(ws, "voice_activity_detected"):
-                if audio_current and frame.audio.timestamp >= latest_voice_at:
-                    ws.voice_activity_detected = frame.audio.voice_activity
-                    if frame.audio.voice_activity and hasattr(ws, "last_voice_activity_at"):
+                if voice_activity is not None and frame.audio.timestamp >= latest_voice_at:
+                    ws.voice_activity_detected = voice_activity
+                    if voice_activity and hasattr(ws, "last_voice_activity_at"):
                         ws.last_voice_activity_at = frame.audio.timestamp
                         self._published_voice_activity_at = frame.audio.timestamp
-                elif (not audio_current and self._published_voice_activity_at
+                elif (voice_activity is None and self._published_voice_activity_at
                       and latest_voice_at == self._published_voice_activity_at):
                     ws.voice_activity_detected = False
                     self._published_voice_activity_at = 0.0
@@ -1617,7 +1632,7 @@ class PerceptualPump:
                 )
                 self._last_world_event_ids[Modality.VISION] = vision_event_id
 
-            if new_transcript and frame.audio.voice_activity and transcript_changed:
+            if new_transcript and voice_activity and transcript_changed:
                 ws.record_event(
                     f"Voice detected: {frame.audio.transcript_snippet[:80]}",
                     source="perception",
