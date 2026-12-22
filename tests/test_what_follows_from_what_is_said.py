@@ -118,6 +118,7 @@ def test_every_way_that_reads_words_is_a_registered_way_of_hers():
 
 def test_a_long_problem_reaches_her_engine_from_a_task_of_hers():
     from core.cognition.native_problem import native_directive_input, work_out_native_directive
+    from core.epistemics.checked_answer import answer_from_specialist
 
     names = [f"{first}{last}" for first in ("Bar", "Cor", "Dan", "Fer", "Gil", "Hol", "Mar", "Nor", "Tam", "Wil")
              for last in ("ton", "win", "mund", "ric", "leth", "by", "dor", "gar")]
@@ -126,6 +127,8 @@ def test_a_long_problem_reaches_her_engine_from_a_task_of_hers():
     assert len(native_directive_input(goal)) > 4096
     came_to = asyncio.run(work_out_native_directive(goal, within_s=20.0))
     assert came_to.complete and came_to.receipt["answer"] == "no" and came_to.receipt["way"] == PUT_TOGETHER.producer
+    evidence = answer_from_specialist(goal, came_to.receipt)
+    assert evidence is not None and evidence.matches(goal)
 
 
 def test_a_use_of_it_in_conversation_is_in_her_record_of_what_turning_to_it_came_to():

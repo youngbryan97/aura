@@ -192,6 +192,7 @@ def answer_from_specialist(question: str, receipt: dict[str, Any] | None) -> Ans
 
     from core.cognition.native_problem import (
         directed_equation_input,
+        directive_notation_limit,
         native_directive_input,
         read_native_problem,
     )
@@ -214,7 +215,7 @@ def answer_from_specialist(question: str, receipt: dict[str, Any] | None) -> Ans
             source = directed_equation_input(equation)
         if source is None or receipt.get("source_sha256") != sha256(source.encode()).hexdigest():
             return None
-    admitted = read_native_problem(source)
+    admitted = read_native_problem(source, max_chars=directive_notation_limit(question, source))
     if admitted is None or admitted != (receipt.get("backend"), receipt.get("way"), receipt.get("inputs")):
         return None
     asked, value, method = (receipt.get(field) for field in ("asked", "answer", "method"))

@@ -2522,7 +2522,12 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
     def _checked_computation_receipt(result: Mapping[str, Any], problem: Any) -> bool:
         from hashlib import sha256
 
-        from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, native_directive_input, read_native_problem
+        from core.cognition.native_problem import (
+            OBSERVED_PROBLEM_CHARS,
+            directive_notation_limit,
+            native_directive_input,
+            read_native_problem,
+        )
         from core.runtime.chat_delivery_journal import canonical_request_hash
 
         receipt = result.get("computation_receipt")
@@ -2549,7 +2554,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             if source is None:
                 return False
             roots = (sha256(problem.encode()).hexdigest(),) if source != problem else ()
-            admitted = read_native_problem(source)
+            admitted = read_native_problem(source, max_chars=directive_notation_limit(problem, source))
         else:
             return False
         if not (

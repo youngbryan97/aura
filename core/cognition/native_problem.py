@@ -78,6 +78,11 @@ def read_native_problem(text: str, *, max_chars: int = INLINE_PROBLEM_CHARS) -> 
     return backend, way, inputs
 
 
+def directive_notation_limit(source: str, notation: str) -> int:
+    """A reader can expand short words into a longer problem. Replay gets the same bound as execution."""
+    return INLINE_PROBLEM_CHARS if notation == source else OBSERVED_PROBLEM_CHARS
+
+
 def native_directive_input(source: str) -> str | None:
     """Bind one complete owner's directive, including a registered natural surface."""
     if read_native_problem(source) is not None:
@@ -99,7 +104,7 @@ async def work_out_native_directive(
     roots = (hashlib.sha256(source.encode()).hexdigest(),) if notation != source else ()
     return await work_out_native_problem(
         notation, within_s=within_s, activity_task=activity_task, source_roots=roots,
-        max_chars=INLINE_PROBLEM_CHARS if notation == source else OBSERVED_PROBLEM_CHARS,
+        max_chars=directive_notation_limit(source, notation),
     )
 
 

@@ -100,3 +100,26 @@ async def test_native_reader_audits_a_written_delimiter_trace():
         "reported_tokens": [">", "]"], "actual_tokens": ["]", ">"],
     }
     assert await work_out_native_directive(request + "\nThen close the application.", within_s=8) is None
+
+
+@pytest.mark.asyncio
+async def test_compact_request_keeps_its_expanded_proof_in_inquiry_and_task_recovery():
+    from core.agency.autonomous_task_engine import AutonomousTaskEngine
+    from core.agency.cognitive_loop_pathway import _ObservedInquiry
+    from core.cognition.native_problem import INLINE_PROBLEM_CHARS, native_directive_input
+    from core.epistemics.checked_answer import answer_from_specialist
+
+    prefix = "[]" * 570 + "("
+    request = f"Close the delimiters in `{prefix}`."
+    notation = native_directive_input(request)
+    assert len(request) < INLINE_PROBLEM_CHARS < len(notation)
+    assert native_directive_input(notation) is None
+    result = await work_out_native_directive(request, within_s=8)
+    assert result is not None and result.complete
+    retained = json.loads(json.dumps({"computation_receipt": result.receipt, "summary": result.text}))
+    assert AutonomousTaskEngine._checked_computation_receipt(retained, request)
+    assert not AutonomousTaskEngine._checked_computation_receipt(retained, notation)
+    evidence, status = await _ObservedInquiry()._answer(request)
+    assert status == "checked" and evidence is not None and evidence.matches(request)
+    assert answer_from_specialist(request.replace("(", "{"), result.receipt) is None
+    assert answer_from_specialist(notation, result.receipt) is None

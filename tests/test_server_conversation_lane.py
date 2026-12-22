@@ -20657,6 +20657,8 @@ async def test_polite_exact_arithmetic_completes_on_owner_ingress_without_genera
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("question", "expected_status", "finding"), [
+    ("Audit the delimiter trace for `<[]>`:\nAfter 2 tokens: copied `<[`, stack `<[`\nAfter 4 tokens: copied `>]`, stack ``",
+     "native_problem_checked", "input discrepancy at checkpoint 2"),
     ("Honestly. I want to see you model heat death", "native_problem_checked", "300 K"),
     ("Whats the largest number you can enumerate", "native_problem_checked", "513-digit example"),
     ("Compute (10^308)!", "native_problem_unresolved", r"10^{310}"),
