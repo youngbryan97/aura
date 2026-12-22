@@ -177,8 +177,23 @@ def _announced(verb: Any) -> bool:
     return False
 
 
+def _done_in_the_saying(verb: Any) -> bool:
+    """"I am answering through the desktop", "I am asking you for one thing": saying so does it. Telling, asking or writing
+    to anyone but the person who reads it is an act somewhere else."""
+    from core.language.what_a_word_names import an_act_of
+
+    name = verb.lemma_.lower()
+    writes = bool(an_act_of(name, most=0, write=1)) and any(child.dep_ == "xcomp" for child in verb.children)
+    if not writes and not an_act_of(name, answer=0, say=0, ask=0):
+        return False
+    to = [one for child in verb.children for one in (child, *child.children)
+          if one.dep_ in ("dobj", "obj", "dative") and one.pos_ != "ADP"
+          or one.dep_ == "pobj" and one.head.lemma_ in ("to", "with")]
+    return all(one.morph.get("Person") == ["2"] for one in to)
+
+
 def _in_progress(verb: Any) -> bool:
-    if verb.tag_ != "VBG" or verb.dep_ != "ROOT":
+    if verb.tag_ != "VBG" or verb.dep_ != "ROOT" or _done_in_the_saying(verb):
         return False
     subject = _whose(verb)
     helpers = tuple(child for child in verb.children if child.dep_ in ("aux", "auxpass"))

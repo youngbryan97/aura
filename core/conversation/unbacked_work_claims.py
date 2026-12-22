@@ -76,6 +76,69 @@ def _announces_nothing(draft: str, start: int, end: int, maths: tuple[tuple[int,
     return bool(section) and not section.startswith(("```", "~~~"))
 
 
+#: A line of marks that ends one part of a page.
+_RULE = re.compile(r"^[ \t]*(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$", re.MULTILINE)
+_BLOCK = re.compile(r"\S(?:.*\S)?(?:\n[ \t]*\S.*)*")
+
+
+def _points_at_it(sentence: str, before: str, called: frozenset[str]) -> bool:
+    """Whether the sentence speaks of the writing from outside: "I will email it to him" with nothing before it that "it"
+    could be, or "I am saving the letter". "This letter" is the letter speaking of itself."""
+    from core.language.english_grammar import parse
+
+    said, earlier = parse(sentence), parse(before) if before.strip() else ()
+    if said is None or earlier is None:
+        return True
+    named = any(word.pos_ in ("NOUN", "PROPN") for word in earlier)
+    for word in said:
+        if word.lemma_.lower() in called and word.dep_ != "compound":
+            if not any(child.lower_ in ("this", "my") for child in word.children):
+                return True
+        if word.pos_ == "PRON" and word.lower_ in ("it", "this", "that", "them", "these", "those") and word.dep_ in (
+                "dobj", "obj", "pobj", "dative") and not named:
+            return True
+        named = named or word.pos_ in ("NOUN", "PROPN")
+    return False
+
+
+def _hers_beside_the_piece(
+    draft: str, claims: list[UnbackedWorkClaim], sentences: list[int], user_message: str,
+) -> list[UnbackedWorkClaim]:
+    """The announcements that are her own, where she was asked for a piece of writing: the "I" of a letter is whoever signs it.
+
+    LIVE 21 December 2026 "I am writing to apply for the analyst role" was taken out of a cover letter, and "I will send you
+    photos of the unit tomorrow" out of a letter to a landlord, as work she had not done. What she says beside the piece is
+    still hers: a lead-in that ends on a colon, what comes after the rule under it, a sentence before or after it that speaks
+    of it, and an opening or a closing that only announces. A reply that is half announcements or more has no piece in it, and
+    where the piece is a block of code, what is written around it is hers.
+    """
+    from core.language.whose_words import what_she_is_to_write
+
+    promises = [claim for claim in claims if claim.code == "unbacked_execution_promise"]
+    if not promises or 2 * len(promises) >= len(sentences) or any(True for _ in markdown_fences(draft)):
+        return claims
+    called = what_she_is_to_write(user_message) if user_message.strip() else None
+    if called is None:
+        return claims
+    blocks = [match.span() for match in _BLOCK.finditer(draft) if not _RULE.fullmatch(match[0])]
+    ruled = max((match.end() for match in _RULE.finditer(draft)), default=None)
+
+    def hers(claim: UnbackedWorkClaim) -> bool:
+        at = next((n for n, (start, end) in enumerate(blocks) if start <= claim.start < end), None)
+        if at is None:
+            return True
+        start, end = blocks[at]
+        if at == 0 and len(blocks) > 1 and draft[start:end].rstrip("* ").endswith(":"):
+            return True
+        if at not in (0, len(blocks) - 1):
+            return False
+        if len(blocks) > 1 and sum(start <= one < end for one in sentences) == sum(start <= one.start < end for one in promises):
+            return True
+        return (ruled is not None and at > 0 and ruled <= start) or _points_at_it(claim.sentence, draft[start:claim.start], called)
+
+    return [claim for claim in claims if claim not in promises or hers(claim)]
+
+
 def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[UnbackedWorkClaim, ...]:
     """Find explicit execution promises and a false system-wide numeric limit.
 
@@ -97,7 +160,8 @@ def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[Unbacke
         spans.append((start, block.start))
         start = block.end
     spans.append((start, len(draft)))
-    claims = []
+    claims: list[UnbackedWorkClaim] = []
+    said: list[int] = []
     for begin, end in spans:
         offset = begin
         sentences = (
@@ -113,6 +177,7 @@ def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[Unbacke
                 continue
             if sentence.lstrip().startswith(">"):
                 continue
+            said.append(start)
             # An equation set on its own is a block, and any equation is one piece. The sentence before one ends where it
             # begins, so taking the sentence out leaves the equation whole.
             ends = next((low for low, high in maths if start < low < offset
@@ -131,4 +196,4 @@ def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[Unbacke
                     sentence, "The exact arithmetic backend uses integers and rationals. A binary64 limit only describes that floating-point format.",
                     "unsupported_arithmetic_limit", start, start + len(sentence),
                 ))
-    return tuple(claims)
+    return tuple(_hers_beside_the_piece(draft, claims, said, user_message))

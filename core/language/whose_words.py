@@ -12,6 +12,7 @@ lines" are, "the letter", "my notes" and "it" are not.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -20,7 +21,7 @@ from core.language.typography import quotation_spans
 from core.language.what_a_word_names import an_act_of, first_sense_is_a, gives_a_name, noun_senses_of_kind
 from core.language.what_she_is_asked_to_do import requested_predicates
 
-__all__ = ["leaves_her_words_to_supply", "the_words_are_there", "words_given_in_quotes"]
+__all__ = ["leaves_her_words_to_supply", "the_words_are_there", "what_she_is_to_write", "words_given_in_quotes"]
 
 _OBJECT = frozenset({"obj", "dobj", "attr", "oprd"})
 #: The prepositions that say what words are about. English has no more of them, and none says only this.
@@ -220,6 +221,29 @@ def _any_act(said: str, holds: Callable[[Any, tuple[tuple[int, int], ...]], bool
 def leaves_her_words_to_supply(said: str) -> bool | None:
     """Whether something asked of her in ``said`` is to be written by her; None where her grammar cannot be asked."""
     return _any_act(said, _asks_for_words)
+
+
+def _puts_in_other_words(act: Any) -> bool:
+    """"Rewrite this email", "translate the letter": the words that come back are somebody's, as the ones that went in were."""
+    return bool(an_act_of(act.lemma_.lower(), rewrite=0, paraphrase=0)) and bool(_things(act))
+
+
+def what_she_is_to_write(said: str) -> frozenset[str] | None:
+    """What the pieces of writing asked of her in ``said`` are called ("letter", "speech"), empty where one is asked for and
+    has no name; None where none is, or where her grammar cannot be asked."""
+    # "Rewrite this email: send me the file": what comes after the colon is the email, and is asked of nobody.
+    asking = re.split(r":\s|\n", said.strip(), maxsplit=1)[0]
+    for words in dict.fromkeys((said.strip(), asking)):
+        document = english_grammar.parse(words) if words else None
+        if document is None:
+            continue
+        quoted = quotation_spans(words, include_unclosed=True)
+        asked = {*requested_predicates(document), *(one.root.i for one in document.sents if _wants(one.root))}
+        writing = [document[at] for at in sorted(asked)
+                   if _asks_for_words(document[at], quoted) or _puts_in_other_words(document[at])]
+        if writing:
+            return frozenset(thing.lemma_.lower() for act in writing for thing in _things(act))
+    return None
 
 
 def words_given_in_quotes(said: str) -> str:
