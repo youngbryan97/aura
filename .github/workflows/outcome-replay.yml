@@ -8,6 +8,7 @@ on:
       - tools/replay_outcome_transfer.py
       - core/cognition/finite_outcome_memory.py
       - core/cognition/finite_state_abstraction.py
+      - core/cognition/finite_trace_acquisition.py
       - core/cognition/finite_trace_model.py
       - core/cognition/observed_task_learning.py
       - tests/test_observed_task_learning.py

@@ -577,6 +577,27 @@ def _explore_public_snapshot(
 
     instrument = PublicHistoryInstrument(reset, attempt, partial(observe, controls=True) if spec.separate_control_reads else None)
     assert spec.history_depth is not None
-    return acquire_public_history(instrument=instrument, observation_budget=spec.observation_budget,
-                                  transition_budget=spec.transition_budget, history_depth=spec.history_depth,
-                                  stop_at_success=spec.stop_at_success, memory=memory)
+    result = acquire_public_history(instrument=instrument, observation_budget=spec.observation_budget,
+                                    transition_budget=spec.transition_budget, history_depth=spec.history_depth,
+                                    stop_at_success=spec.stop_at_success, memory=memory)
+    model = result["model"]
+    if model["status"] != "proved" or result.get("replayed_success") is not None:
+        return result
+
+    learned = FiniteObservationWorld.model_validate(model["world"])
+    proof = model["abstraction"]
+    if (any(row.owner != "hers" for row in learned.states.values())
+            or proof["outcomes"][proof["start_class"]][0] != 1):
+        return result
+
+    from core.cognition.observed_task_learning import ObservedTask, replay_observed_task
+
+    # Only the simulator adapter checks its terminal state. Replay sees
+    # fresh readings from the same port that was used to acquire the model.
+    replay = replay_observed_task(
+        ObservedTask(learned, proof), instrument, lambda: states[state].terminal == 1,
+        max_actions=spec.history_depth,
+    )
+    body = {key: value for key, value in result.items() if key != "receipt_sha256"}
+    body["checked_policy_replay"] = replay
+    return {**body, "receipt_sha256": canonical_request_hash(body)}

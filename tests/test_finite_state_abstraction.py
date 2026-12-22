@@ -1041,9 +1041,15 @@ async def test_native_acquisition_builds_classes_from_histories_of_indistinguish
     complete, partial = await learn(1)
     assert not complete and partial["termination"] == "history_depth"
     assert partial["model"]["next_observation"]["action"] == "turn dial"
+    assert "checked_policy_replay" not in partial
 
     complete, result = await learn(2)
     assert complete and result["state_representation"] == "public_action_history"
+    checked = result["checked_policy_replay"]
+    assert checked["status"] == "verified" and checked["reason"] == "goal_confirmed"
+    assert checked["actions"] == ["amber", "turn dial"]
+    assert [reading["observation"] for reading in checked["observations"]] == ["cabinet", "locked", "output"]
+    assert checked["certificate_sha256"] == result["model"]["abstraction"]["receipt_sha256"]
     assert result["trace"]["action_candidates"] is None
     assert set(result["trace"]["states"]).isdisjoint(world["states"])
     certificate = result["model"]["abstraction"]

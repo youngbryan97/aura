@@ -1059,6 +1059,13 @@ def _finite_trace_acquisition(given: Mapping[str, Any]) -> _EngineAnswer:
         return asked, "a replayed route to the goal", method + memory.report(), result
     if result["status"] == "proved":
         _, answer, method, _ = _finite_abstraction_result(result["model"]["abstraction"], asked, show_certificate=False)
+        if (replay := result.get("checked_policy_replay")) is not None:
+            if replay["status"] == "verified":
+                count = len(replay["actions"])
+                unit = "action" if count == 1 else "actions"
+                method += f" A fresh simulator run confirmed the goal after {count} policy {unit}."
+            else:
+                method += f" A fresh run left policy execution unresolved ({replay['reason'].replace('_', ' ')})."
     else:
         answer = "model unresolved"
         if result["model"].get("contradictory_read") is not None:

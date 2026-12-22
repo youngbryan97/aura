@@ -693,6 +693,9 @@ second transaction. A unique record identifier supplies no support by
 itself. Reformatting a training record cannot qualify it as held out.
 This accepts structured readings from an instrument and searches a bounded
 field vocabulary.
+The acquisition, held-out scoring, outcome transfer, and separate
+connection verification also ran on clean Linux with repository-authored
+transactions. [Hosted SQLite replay](https://github.com/youngbryan97/aura/actions/runs/51119621125)
 
 The same replay can follow a recorded action with several outcomes when
 the trace supplies and verifies its outcome inventory. The proof counts
@@ -712,6 +715,12 @@ leaves the task open before the instrument is touched. The native
 observed-task evaluator can report this bound from the same closed trace.
 These checks use a bounded transition model and a complete current control
 reading before each action.
+
+The native simulator acquisition also runs a checked policy after learning
+a complete single-agent history with a winning outcome. It resets the
+instrument, follows fresh readings, and asks the simulator to confirm the
+goal. The receipt keeps execution separate from the induction proof.
+An incomplete trace supplies no policy to run.
 
 Retained task results for this evaluator replay the bound trace and
 compare the estimates, policy bound, and delivered wording with the
