@@ -2541,6 +2541,19 @@ def test_located_literal_effects_keep_their_recipient_and_execution_context():
     assert bind_exact_literal_action(terminal.input_model, "Run `printf proofs` if the file is ready.")[0] is None
 
 
+@pytest.mark.parametrize(("said", "shows"), [
+    ("Generate picture of green kettle on a stone wall please.", "green kettle on a stone wall"),
+    ("Draw a picture of an owl for me please", "an owl"),
+    ("Generate a picture of a sign that says yes please", "a sign that says yes please"),
+    ("Draw a picture of a scarf for my uncle", "a scarf for my uncle"),
+])
+def test_how_a_picture_is_asked_for_is_not_in_the_picture(said, shows):
+    from core.cognition.what_each_input_is import bind_exact_literal_action
+    from core.skills.image_gen import ImageGenInput
+
+    assert bind_exact_literal_action(ImageGenInput, said)[0] == {"prompt": shows}
+
+
 def test_declared_property_groups_preserve_literals_and_only_ask_for_missing_fields():
     from core.cognition.what_each_input_is import bind_exact_literal_action
     from core.skills.email_adapter import EmailInput
@@ -4632,6 +4645,9 @@ async def test_owner_chat_uses_one_group_across_file_and_compute_capabilities(mo
 
     async def execute(name, arguments, *, objective, extra_context):
         attempted.append((name, extra_context["authorised_effect_scope"]))
+        if name == FileOperationSkill.name and not read_only:
+            assert arguments["action"] == "append"
+            return {"ok": False, "status": "refused", "input_dispatched": False}
         if name == FileOperationSkill.name:
             assert arguments["action"] == "read"
             return await FileOperationSkill().execute(arguments, extra_context)
@@ -4656,8 +4672,11 @@ async def test_owner_chat_uses_one_group_across_file_and_compute_capabilities(mo
         assert attempted == [(FileOperationSkill.name, "read_only"), (DeviceEnergy.name, "read_only"),
                              (LocalReferenceSearchSkill.name, "read_only")]
     else:
-        assert payload["status"] == "operation_group_open", payload
-        assert not attempted
+        # An act takes its turn with the rest, under its own scope. What only reads does not depend on it.
+        assert payload["status"] == "bound_operation_group_observed", payload
+        assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
+        assert attempted == [(FileOperationSkill.name, "state_mutation"), (DeviceEnergy.name, "read_only"),
+                             (LocalReferenceSearchSkill.name, "read_only")]
     assert notes.read_text() == "A measurement note.\n"
 
 

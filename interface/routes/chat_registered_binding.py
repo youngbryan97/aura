@@ -33,6 +33,7 @@ from core.skills.file_operation import FileOperationSkill
 from core.skills.http_request import HttpRequestSkill
 from core.verify.turn_receipt import record_latency
 from interface.routes.chat_bound_operation import (
+    RETURNED,
     _OperationReading,
     _read_operations,
     execute_bound_operation,
@@ -58,13 +59,22 @@ from interface.routes.chat_inquiry_clarification import (
     serve_binding_clarification,
 )
 from interface.routes.chat_readings_compared import (
+    NOTHING_NAMED,
+    Group,
     GroupMember,
     Readings,
+    acts_in_turn,
+    changes_nothing,
     completes_arguments,
+    each_by_itself,
     group_source,
+    in_any_words,
+    is_fuller,
+    read_part_by_part,
     single_argument_reading,
     source_computation,
 )
+from interface.routes.chat_request_reading import Asked, all_in_any_words
 
 _WRITTEN_LOCATORS = frozenset({ArgumentType.FILESYSTEM_PATH, ArgumentType.WEB_ADDRESS})
 
@@ -192,7 +202,6 @@ def _read_operation_group(
 ) -> tuple[bool, tuple[GroupMember, ...]] | SourceComputationRequest | str | None:
     from core.cognition.invoking_herself import discoverable_skills
     from core.cognition.operation_requests import operation_clauses, result_consumer
-    from core.skills.action_scope import declared_action_scopes, resolve_skill_target
 
     clauses = operation_clauses(said, allow_single=allow_single)
     if clauses is None:
@@ -207,10 +216,7 @@ def _read_operation_group(
                       if (item.arguments is not None and item.effect_scope) or item.pending is not None]
         file = read_file_operation(part, file_registration) if file_registration is not None else None
         if file is not None and (file.arguments is not None or file.pending is not None):
-            action = file.arguments["action"] if file.arguments is not None else file.pending.operation
-            scopes = declared_action_scopes(resolve_skill_target(file.registration))
-            identified.append(_OperationReading(FileOperationSkill.name, file.registration, action, scopes.get(action),
-                                                file.arguments, file.gap, file.pending))
+            identified.append(single_argument_reading(([], file, [], [])))
         inquiries = _bound_inquiries(part, catalog=catalog, include_default_source=False)
         for name, registration, source, arguments, gap in inquiries:
             if arguments is not None or isinstance(gap, PendingArguments):
@@ -293,29 +299,32 @@ async def _open_operation_group(said: str, reason: str) -> JSONResponse:
                                    user_message=said, awaiting_input=True)
 
 
-async def _serve_operation_group(said: str) -> JSONResponse | None:
+async def _group_in(said: str) -> Group | None:
     began = time.monotonic()
     try:
         with share_registered_argument_schemas(), share_inquiry_sources():
-            group = await asyncio.to_thread(_read_operation_group, said)
+            return await asyncio.to_thread(_read_operation_group, said)
     finally:
         record_latency("binding", time.monotonic() - began)
-    if group is None:
-        return None
+
+
+async def _serve_operation_group(said: str, group: Group) -> JSONResponse | None:
     if isinstance(group, SourceComputationRequest):
         return await run_bound_source_computation(said, group, budget_s=_MAX_GROUP_SECONDS)
+    if isinstance(group, str):
+        return await _open_operation_group(said, group)
+    return await _serve_members(said, *group)
+
+
+async def _serve_members(said: str, denied: bool, members: tuple[GroupMember, ...]) -> JSONResponse | None:
     from core.conversation.runtime_notice import the_runtimes_notice
     from core.runtime.turn_outcome import current_turn
     from interface.routes.chat_no_reply import no_reply_response
 
-    if isinstance(group, str):
-        return await _open_operation_group(said, group)
-    denied, members = group
     readings = tuple(map(group_source, members))
     waiting = any(reading.pending for reading in readings)
-    safe_to_compose = all(reading.effect_scope in {"pure_compute", "read_only"} for reading in readings)
-    if not denied and not waiting and safe_to_compose and len(members) <= _MAX_GROUP_MEMBERS:
-        return await _execute_operation_group(said, members)
+    if not denied and not waiting and all(reading.effect_scope for reading in readings) and len(members) <= _MAX_GROUP_MEMBERS:
+        return await _execute_operation_group(said, acts_in_turn(members))
     if (turn := current_turn()) is not None:
         turn.record_receipt("operation_group_withheld", {
             "denied": denied,
@@ -341,7 +350,7 @@ async def _serve_operation_group(said: str) -> JSONResponse | None:
     elif len(members) > _MAX_GROUP_MEMBERS:
         reason = f"This request has more than {_MAX_GROUP_MEMBERS} operations. Split it into smaller requests."
     else:
-        reason = "This group includes an operation with side effects. Send it separately so its outcome can be tracked."
+        reason = "Aura could not establish how far one of these operations reaches. Send it separately."
     return await no_reply_response(
         why=the_runtimes_notice(why=reason), status="operation_group_open",
         user_message=said, awaiting_input=True,
@@ -350,6 +359,7 @@ async def _serve_operation_group(said: str) -> JSONResponse | None:
 
 async def _execute_operation_group(
     said: str, members: tuple[GroupMember, ...], *, original_turn_id: str = "", question_at: int | None = None,
+    question_end: int | None = None,
 ) -> JSONResponse | None:
     from core.cognition.invoking_herself import discoverable_skills
     from core.conversation.our_shared_past import current_shared_past_scope
@@ -376,7 +386,8 @@ async def _execute_operation_group(
         )
     turn.record_receipt("operation_group_bound", {
         "utterance_digest": sha256(said.encode()).hexdigest(),
-        "execution_policy": "independently_bound_reads_and_computations",
+        "execution_policy": ("independently_bound_reads_and_computations" if all(map(changes_nothing, readings))
+                             else "acts_in_the_order_asked_each_after_what_came_before_it"),
         **({"original_turn_id": original_turn_id} if original_turn_id else {}),
         "members": [{"capability": reading.name, "operation": reading.operation, "effect_scope": reading.effect_scope,
                      **({"inquiry_source": reading.inquiry_source} if reading.inquiry_source else {}),
@@ -410,8 +421,10 @@ async def _execute_operation_group(
             independent = sum(not parents & unavailable for parents in ancestors[ordinal + 1:])
             now = loop.time()
             step_deadline = now + (deadline - now) / (1 + independent)
+            acts = not changes_nothing(reading)
             try:
-                async with asyncio.timeout_at(step_deadline):
+                # An act that is cut off part way may or may not have happened. It keeps to its own capability's limit, as it does alone.
+                async with asyncio.timeout_at(None if acts else step_deadline):
                     if isinstance(operation, SourceComputationRequest):
                         output = await execute_source_computation(
                             operation, budget_s=max(0.0, step_deadline - loop.time()), show_receipt=False,
@@ -423,7 +436,9 @@ async def _execute_operation_group(
             except _CHAT_RECOVERABLE_ERRORS as exc:
                 record_degradation("chat.bound_operation_group", exc, enforce_failure_policy=False,
                                    action="retained observations from completed group members")
-                output = OperationOutput("The capability could not return an observation.", status="operation_unverified")
+                output = OperationOutput(
+                    "The capability could not confirm the effect. Check its current state before retrying.", status="delivery_ambiguous",
+                ) if acts else OperationOutput("The capability could not return an observation.", status="operation_unverified")
         if output.terminal_view is not None:
             terminal = output.terminal_view
             content = terminal["text"][:body_limit]
@@ -433,6 +448,8 @@ async def _execute_operation_group(
                 text += "\n\nThe displayed preview is truncated."
             output = replace(output, text=text, complete=output.complete and not truncated, terminal_view=None,
                              execution_complete=output.prerequisite_complete)
+            if acts:
+                deadline += loop.time() - now
         outputs.append(output)
         turn.record_receipt("operation_group_member", {
             "ordinal": len(outputs), "capability": reading.name, "operation": reading.operation,
@@ -443,7 +460,10 @@ async def _execute_operation_group(
         if output.status in {"approval_required", "delivery_ambiguous"}:
             break
 
-    if question_at is not None:
+    done = len(outputs) == len(members) and all(output.status in RETURNED and output.approval is None for output, reading
+                                                in zip(outputs, readings, strict=True) if not changes_nothing(reading))
+    # An act that did not come off, or waits for a yes, is told now. Nothing is answered as if it had been done.
+    if question_at is not None and done:
         for index, (consumer, member) in enumerate(members):
             output = outputs[index] if index < len(outputs) else OperationOutput(
                 "This operation was not reached before the group stopped.", status="operation_not_reached",
@@ -453,15 +473,26 @@ async def _execute_operation_group(
                 record_source_computation_for_question(said, f"{member.source_clause} {consumer}", medium,
                                                        question_at, output, ordinal=index + 1)
             else:
-                from core.conversation.supporting_evidence import record_source_reading_for_question
+                from core.conversation.supporting_evidence import (
+                    record_source_reading_for_question,
+                    record_supporting_reply_evidence,
+                )
 
-                record_source_reading_for_question(said, consumer, question_at, ordinal=index + 1,
+                record_source_reading_for_question(said, consumer, question_at, question_end=question_end, ordinal=index + 1,
                                                    status=output.status, complete=output.complete, text=output.text)
+                if not changes_nothing(member) and (at := said.find(consumer)) >= 0:
+                    # What was done is told in the words it came back with, whatever her reply goes on to say.
+                    record_supporting_reply_evidence(
+                        said, producer=member.name, source=consumer, observed=output.text, completes_clause=True,
+                        scope="This was carried out during this turn.", source_span=(at, at + len(consumer)),
+                        evidence_roots=(sha256(f"{member.name}\n{member.operation}\n{output.text}".encode()).hexdigest(),),
+                    )
         return None
 
     labels = (member.computation_name if isinstance(member, SourceComputationRequest) else member.operation
               for _, member in members)
-    lines = [f"**{index}. {label.replace('_', ' ').capitalize()}**\n\n{output.text}"
+    lines = [output.text for output in outputs] if len(members) == 1 else [
+             f"**{index}. {label.replace('_', ' ').capitalize()}**\n\n{output.text}"
              for index, (label, output) in enumerate(zip(labels, outputs, strict=False), start=1)]
     if len(outputs) < len(members):
         lines.append(f"{len(members) - len(outputs)} remaining operations did not run.")
@@ -505,6 +536,40 @@ def _read_unresolved_transport(said: str) -> PendingArguments | None:
     return unresolved_transport_request(said, predicates)
 
 
+async def _asked_in_any_words(said: str, named: Readings) -> tuple[Asked, ...]:
+    """What the reader of ordinary requests makes of ``said``. One that an exact reading has settled is put to it only where it
+    has more than one clause, since the exact reader does not notice what else was said."""
+    from core.cognition.invoking_herself import discoverable_skills
+    from core.cognition.reading_a_request import says_more_than_one_thing
+
+    settled = any(one.arguments is not None for one in each_by_itself(named))
+    with share_registered_argument_schemas(), share_inquiry_sources(), share_held_observations():
+        if settled and not await asyncio.to_thread(says_more_than_one_thing, said):
+            return ()
+        return await asyncio.to_thread(all_in_any_words, said, dict(discoverable_skills()))
+
+
+async def _serve_parts(said: str, asked: tuple[Asked, ...], named: Readings) -> tuple[bool, JSONResponse | None]:
+    """Whether a request for several things was taken up, and the response where that closes the turn. What no tool is asked for is
+    left to her reply, which is given what came of the rest."""
+    if (read := read_part_by_part(said, asked, named)) is None:
+        return False, None
+    members, places, left = read
+    readings = [group_source(member) for member in members]
+    if not members:
+        return False, None
+    if not left:
+        return True, await _serve_members(said, False, tuple(members))
+    question = left[0][0], left[-1][1]
+    if any(question[0] < start < question[1] for start, _ in places):
+        return False, None
+    if missing := tuple(dict.fromkeys(one.pending.question for one in readings if one.pending is not None)):
+        return True, await _open_operation_group(said, " ".join(missing))
+    if all(one.effect_scope for one in readings) and len(members) <= _MAX_GROUP_MEMBERS:
+        return True, await _execute_operation_group(said, acts_in_turn(tuple(members)), question_at=question[0], question_end=question[1])
+    return True, await _serve_members(said, False, tuple(members))
+
+
 async def run_registered_binding(said: str) -> JSONResponse | None:
     if not _active_owner(said):
         return None
@@ -545,24 +610,44 @@ async def run_registered_binding(said: str) -> JSONResponse | None:
             recovered = single_argument_reading(([], None, retention, []))
             if not identified_inquiries or (prior is not None and completes_arguments(prior, recovered)):
                 return await run_bound_inquiry(said, bound=retention, remember=True)
-    if (identified_count != 1 or requires_prior) and (group := await _serve_operation_group(said)) is not None:
-        return group
-    if identified_count == 0:
+    asked: tuple[Asked, ...] | None = None
+    if (identified_count != 1 or requires_prior) and (group := await _group_in(said)) is not None:
+        asked = () if requires_prior else await _asked_in_any_words(said, NOTHING_NAMED)
+        if not is_fuller(said, asked, group):
+            if (response := await _serve_operation_group(said, group)) is not None:
+                return response
+            asked = None
+        else:
+            identified_operations, identified_file, identified_inquiries, clarifications = [], False, [], []
+            identified_count = 0
+    if identified_count == 0 and asked is None:
         if (contextual := await _gather_contextual_source_computation(said)) is not None:
             return contextual
     # "Find k if the line passes through (1, 2)" asks no tool for anything, so there is nothing here to hold.
     if requires_prior and (identified_count or operations or file is not None):
         return await _open_operation_group(said, "What should I verify before taking the requested action?")
-    if identified_count == 0:
-        if question_after_bound_sources(said):
-            return None
+    if identified_count == 0 and asked is None and question_after_bound_sources(said):
+        return None
+    named = (identified_operations, file if identified_file else None, identified_inquiries, clarifications)
+    if asked is None:
+        asked = await _asked_in_any_words(said, named)
+    if requires_prior and any(part.readings is not None for part in asked):
+        return await _open_operation_group(said, "What should I verify before taking the requested action?")
+    if identified_count == 0 and not asked:
         with share_registered_argument_schemas():
             pending_transport = await asyncio.to_thread(_read_unresolved_transport, said)
         if pending_transport is not None:
             from interface.routes.chat_pending_arguments import serve_pending_arguments
 
             return await serve_pending_arguments("resource_transport", pending_transport, said=said)
-    if identified_operations or identified_file or identified_inquiries or clarifications:
+    if len(asked) > 1:
+        taken_up, response = await _serve_parts(said, asked, named)
+        if taken_up:
+            return response
+    if (fuller := in_any_words(asked, named)) is not None:
+        operations, file, inquiries = fuller
+        clarifications = []
+    elif identified_count:
         operations = identified_operations
         file = file if identified_file else None
         inquiries = identified_inquiries

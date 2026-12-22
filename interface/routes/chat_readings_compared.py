@@ -4,6 +4,10 @@ The binder reads a request in more than one way (chat_registered_binding.py). Wh
 sets them side by side. It reads no words and carries nothing out."""
 from __future__ import annotations
 
+from collections.abc import Iterable
+from dataclasses import replace
+
+from core.cognition.what_each_input_is import InquiryScopeGap
 from core.runtime.pending_arguments import PendingArguments
 from core.skills.file_operation import FileOperationSkill
 from core.skills.http_request import HttpRequestSkill
@@ -11,11 +15,13 @@ from interface.routes.chat_bound_operation import _OperationReading
 from interface.routes.chat_file_binding import FileReading
 from interface.routes.chat_floor_analysis import SourceComputationRequest
 from interface.routes.chat_inquiry_clarification import BindingClarification, InquiryReading
+from interface.routes.chat_request_reading import Asked
 
 Readings = tuple[list[_OperationReading], FileReading | None, list[InquiryReading], list[BindingClarification]]
 GroupMember = tuple[str, _OperationReading | SourceComputationRequest]
 Group = tuple[bool, tuple[GroupMember, ...]] | SourceComputationRequest | str
 
+NOTHING_NAMED: Readings = ([], None, [], [])
 
 
 def single_argument_reading(readings: Readings) -> _OperationReading | None:
@@ -80,3 +86,87 @@ def source_computation(clause: str, source: _OperationReading, consumer: str) ->
     if len(matching) == 1:
         return SourceComputationRequest(clause, source, matching[0])
     return None
+
+
+def changes_nothing(reading: _OperationReading) -> bool:
+    return reading.effect_scope in {"pure_compute", "read_only"}
+
+
+def acts_in_turn(members: tuple[GroupMember, ...]) -> tuple[GroupMember, ...]:
+    """The members with each act waiting on all that was asked before it. A copy that failed is no reason to delete the original."""
+    return tuple(
+        (clause, replace(operation, prerequisites=tuple(range(index))))
+        if isinstance(operation, _OperationReading) and not changes_nothing(operation) else (clause, operation)
+        for index, (clause, operation) in enumerate(members)
+    )
+
+
+def each_by_itself(named: Readings) -> list[_OperationReading]:
+    operations, file, inquiries, _ = named
+    ones = (single_argument_reading(one) for one in (
+        *(([one], None, [], []) for one in operations), ([], file, [], []), *(([], None, [one], []) for one in inquiries)))
+    return [one for one in ones if one is not None]
+
+
+def read_part_by_part(said: str, asked: tuple[Asked, ...], named: Readings) -> tuple[list[GroupMember], list[tuple[int, int]],
+                                                                                     list[tuple[int, int]]] | None:
+    """Each part of ``said`` that asks something of a tool, where it is, and where the parts are that ask nothing of one. None
+    where what an exact reading settled has no one part it was read from."""
+    settled = [one for one in each_by_itself(named) if one.arguments is not None]
+    members: list[GroupMember] = []
+    places, left = [], []
+    for part in asked:
+        reading = None if part.readings is None else single_argument_reading((*part.readings, []))
+        if reading is None:
+            left.append(part.at)
+            continue
+        members.append((said[slice(*part.at)], reading))
+        places.append(part.at)
+    for one in settled:
+        # What the exact reader settled stands as it settled it, in the part it was read from. Where the same thing is asked for
+        # twice, that is the part that was read the same way.
+        alike = [index for index, (_, read) in enumerate(members)
+                 if isinstance(read, _OperationReading) and (read.name, read.operation) == (one.name, one.operation)]
+        alike = alike if len(alike) == 1 else [index for index in alike if group_source(members[index]).arguments == one.arguments]
+        if not alike:
+            return None
+        members[alike[0]] = (members[alike[0]][0], one)
+    return members, places, left
+
+
+def is_fuller(said: str, asked: tuple[Asked, ...], group: Group) -> bool:
+    """Whether what the reader of ordinary requests made of ``said`` leaves less open than ``group``, and gives a place to every
+    word of the request that ``group`` had one for. In "mail Ada and tell her "it's done"" the exact reader took the telling for an
+    act of its own, and asked what the mail was to say."""
+    if not isinstance(group, tuple) or group[0]:
+        return False
+    before = [group_source(member) for member in group[1]]
+    after = [None if part.readings is None else single_argument_reading((*part.readings, [])) for part in asked]
+    if not after or any(one is None for one in after):
+        return False
+
+    def still_open(readings: Iterable[_OperationReading]) -> int:
+        return sum(len(one.pending.missing) for one in readings if one.pending is not None)
+
+    def held(readings: Iterable[_OperationReading]) -> set[str]:
+        given = (one.arguments if one.arguments is not None else one.pending.observed if one.pending is not None else {} for one in readings)
+        return {value for values in given for value in values.values() if isinstance(value, str) and value in said}
+
+    return still_open(after) < still_open(before) and held(before) <= held(after)
+
+
+def in_any_words(asked: tuple[Asked, ...], named: Readings) -> tuple[list[_OperationReading], FileReading | None, list[InquiryReading]] | None:
+    """The one thing ``asked`` for: whatever it is where nothing was ``named``, and where what was named is open, only a reading
+    that is about the same thing and leaves nothing open."""
+    _, _, inquiries, clarifications = named
+    ones = each_by_itself(named)
+    read = asked[0].readings if len(asked) == 1 else None
+    if any(one.arguments is not None for one in ones):
+        return None
+    if read is None or not any(named):
+        return read
+    whole = single_argument_reading((*read, []))
+    if whole is None or whole.arguments is None:
+        return None
+    unsettled = {one.capability for one in clarifications} | {one[0] for one in inquiries if isinstance(one[4], InquiryScopeGap)}
+    return read if whole.name in unsettled or any(completes_arguments(one, whole) for one in ones) else None

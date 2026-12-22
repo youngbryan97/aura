@@ -449,7 +449,8 @@ def read_artifact_description(
     if bound.open.keys() - {content} or not bound.assignment_complete:
         return None, operation, "Some artifact settings could not both be established."
 
-    covered = {root.i, *(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})}
+    # The parser can hang a closing "please" on the verb as an adverb. By its part of speech it is still how the thing is asked.
+    covered = {root.i, *(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"} or word.pos_ == "INTJ")}
     if caller is not None:
         covered.add(caller.i)
     if action.object_kind:
@@ -572,6 +573,7 @@ def read_artifact_description(
         subject, = subjects
         first = subject.left_edge.i
         covered.add(locator.i)
+        covered.update(_caller_beneficiary_terms(subject))
     else:
         subject = artifact
         first = artifact.left_edge.i
@@ -585,6 +587,9 @@ def read_artifact_description(
     else:
         end = min((index for index in option_terms if index > first), default=root.sent.end)
         scene = [word for word in document[first:end] if not word.is_punct and not word.is_space]
+        # A closing "for me, please" is how the picture is asked for and nothing in it.
+        while scene and scene[-1].i in covered:
+            scene.pop()
         if not scene:
             return None, operation, "What should the artifact depict?"
         start, stop = bounds(scene[0])[0], bounds(scene[-1])[1]

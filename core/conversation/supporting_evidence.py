@@ -116,11 +116,14 @@ def has_supporting_reply_evidence() -> bool:
 
 def record_source_reading_for_question(
     request: str, source: str, question_at: int, *, ordinal: int, status: str, complete: bool, text: str,
+    question_end: int | None = None,
 ) -> None:
-    """Keep source text in private turn custody and log only its digest."""
+    """Keep source text in private turn custody and log only its digest. The question runs to the request's end, or to
+    ``question_end`` where what was carried out came after it."""
     turn, custody = current_turn(), current_turn_evidence_custody()
     if (turn is None or custody is None or turn.turn_id != custody.turn_id
-            or not custody.admits_current_execution() or not 0 < question_at < len(request)):
+            or not custody.admits_current_execution() or not 0 <= question_at < (question_end or len(request)) <= len(request)
+            or (question_at == 0 and question_end is None)):
         return
     complete = complete and bool(text)
     observation_sha256 = None
@@ -133,6 +136,7 @@ def record_source_reading_for_question(
         "request_sha256": sha256(request.encode()).hexdigest(),
         "source_sha256": sha256(source.encode()).hexdigest(),
         "question_at": question_at, "ordinal": ordinal, "status": status, "complete": complete,
+        **({"question_end": question_end} if question_end is not None else {}),
         "observation_sha256": observation_sha256,
     }, once=True)
 
@@ -143,19 +147,20 @@ def _source_reading_status(item: dict) -> str:
 
 
 def question_after_bound_sources(request: str) -> str:
-    """Return the independently bound suffix in the same originating turn."""
+    """Return the part of the request that is left to answer, bound independently in the same originating turn."""
     digest = sha256(request.encode()).hexdigest()
     readings = (
         *_supporting_observations("source_computation_for_question"),
         *_supporting_observations(_SOURCE_READING_KIND),
     )
-    boundaries = {at for item in readings
-                  if item.get("request_sha256") == digest
-                  and type(at := item.get("question_at")) is int and 0 < at < len(request)}
-    if len(boundaries) != 1:
+    spans = {(at, end) for item in readings
+             if item.get("request_sha256") == digest
+             and type(at := item.get("question_at")) is int and type(end := item.get("question_end", len(request))) is int
+             and 0 <= at < end <= len(request) and (at, end) != (0, len(request))}
+    if len(spans) != 1:
         return ""
-    at, = boundaries
-    return request[at:].strip()
+    (at, end), = spans
+    return request[at:end].strip()
 
 
 def remaining_composition_budget(request: str) -> int | None:

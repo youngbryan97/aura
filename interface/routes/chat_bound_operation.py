@@ -108,6 +108,10 @@ def _observed_property_output(
     return OperationOutput(rendered, True)
 
 
+#: How an operation stands that came back with what it was asked for.
+RETURNED = frozenset({"bound_operation_observed", "bound_file_observed", "bound_file_effect_verified"})
+
+
 async def execute_bound_operation(
     said: str, reading: _OperationReading, *, body_limit: int = 12_000, observe_http_text: bool = False,
 ) -> OperationOutput:
@@ -292,7 +296,7 @@ async def run_bound_operation(said: str, *, readings: list[_OperationReading] | 
         **effects,
     }, once=True)
     output = await execute_bound_operation(said, reading)
-    if output.status not in {"bound_operation_observed", "bound_file_observed", "bound_file_effect_verified"}:
+    if output.status not in RETURNED:
         control = {"approval": output.approval} if output.approval is not None else {}
         return await notice(output.text, output.status, **control)
     record_response_path(output.status, model_generation=False)
