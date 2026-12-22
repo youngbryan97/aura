@@ -11,7 +11,7 @@ import sys
 import threading
 from enum import StrEnum
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -248,6 +248,14 @@ class SecurityConfig(BaseModel):
     allowed_domains: list[str] = Field(default_factory=lambda: ["*"])
     enable_stealth_mode: bool = True
     force_unity_on: bool = False
+
+
+#: The names INSTALL.md and docker-compose.yml give the security settings, and the field each one sets.
+SECURITY_BY_DOCUMENTED_NAME = {
+    "AURA_SECURITY_PROFILE": "security_profile",
+    "AURA_INTERNAL_ONLY": "internal_only_mode",
+    "AURA_ALLOW_NETWORK_ACCESS": "allow_network_access",
+}
 
 
 class DynamicScalingConfig(BaseModel):
@@ -570,6 +578,24 @@ class AuraConfig(BaseSettings):
 
     # Remove __new__ as it conflicts with Pydantic V2 BaseSettings
     # Use module-level instance at the end of the file instead.
+
+    @model_validator(mode='before')
+    @classmethod
+    def security_by_its_documented_names(cls, given: Any) -> Any:
+        """The security settings under the names the install guide gives them.
+
+        Nested settings load as AURA_SECURITY__<FIELD>. INSTALL.md, the README and docker-compose.yml name
+        AURA_INTERNAL_ONLY and its two companions, which nothing read: the mirror below then wrote "0" over a
+        person's "1", and a runtime asked to stay on localhost listened on every interface. The nested name wins
+        where both are given.
+        """
+        if not isinstance(given, dict):
+            return given
+        security = given.get("security") or {}
+        if not isinstance(security, dict):
+            return given
+        named = {field: os.environ[name] for name, field in SECURITY_BY_DOCUMENTED_NAME.items() if os.environ.get(name)}
+        return {**given, "security": {**named, **security}} if named else given
 
     @model_validator(mode='after')
     def setup_infrastructure(self) -> AuraConfig:
