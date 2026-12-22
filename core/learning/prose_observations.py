@@ -52,7 +52,8 @@ def read_named_values(text: str) -> NamedValues:
     return values
 
 
-def _read_observation(sentence: str) -> tuple[NamedValues, str, Scalar]:
+def split_conditional(sentence: str) -> tuple[str, str]:
+    """Separate a complete condition from the statement or question it qualifies."""
     condition = tuple(_CONDITION.finditer(sentence))
     if len(condition) != 1:
         raise ValueError("Each observation needs one explicit condition and one outcome.")
@@ -64,6 +65,11 @@ def _read_observation(sentence: str) -> tuple[NamedValues, str, Scalar]:
     else:
         inputs = sentence[marker.end():]
         output = sentence[:marker.start()].strip().removesuffix(",")
+    return inputs, output
+
+
+def _read_observation(sentence: str) -> tuple[NamedValues, str, Scalar]:
+    inputs, output = split_conditional(sentence)
     values = read_named_values(inputs)
     label, value = _valued_clause(output)
     if label in values:

@@ -41,6 +41,7 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 from core.cognition import forms_her_engines_take as takes
 from core.cognition.boolean_expression import BooleanExpression, read_boolean_expression
 from core.cognition.boolean_law import BooleanLaw, BooleanLawApplication
+from core.cognition.observation_prediction import ObservationPrediction, read_observation_prediction
 from core.cognition.distinct_placements import DistinctPlacementInput
 from core.cognition.finite_game_history import FiniteHistoryGame
 from core.cognition.finite_nonloss import FiniteNonLoss
@@ -645,6 +646,13 @@ async def boolean_law(concern: Concern) -> Worked | DeferredWork | None:
             "replays a previously checked law and evaluates independently supplied assignments")
 async def boolean_law_application(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("boolean law application", BooleanLawApplication, concern)
+
+
+@_exact_way("prediction from observations", ObservationPrediction, "predicting an outcome from observed cases",
+            "induces a bounded family of rules from named observations and checks whether they agree on the new case",
+            read_surface=read_observation_prediction)
+async def prediction_from_observations(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("prediction from observations", ObservationPrediction, concern)
 
 
 @_exact_way("boolean expression", BooleanExpression, "deriving possible values of a Boolean expression",

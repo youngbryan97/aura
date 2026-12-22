@@ -688,6 +688,12 @@ def _floor(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
     return request.problem.kind, outcome.disposition, "checked by the integer Floor", receipt
 
 
+def _observation_prediction(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.observation_prediction import predict_from_observations
+
+    return predict_from_observations({"text": given.get("text")})
+
+
 def _observed_procedure(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
     from core.learning.observed_procedure import work_observed_procedure
 
@@ -1819,6 +1825,7 @@ _EngineAnswer = tuple[str, str, str] | tuple[str, str, str, dict[str, Any]]
 # can be derived again both on receipt and when retained evidence is used.
 _REPLAYABLE_ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "paired delimiters": complete_delimiter_prefix,
+    "prediction from observations": _observation_prediction,
     "boolean expression": evaluate_boolean_expression,
     "boolean law": derive_boolean_law,
     "boolean law application": apply_boolean_law,
@@ -1854,6 +1861,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "grid": _grid, "game": _game, "total": _total, "sequence": _sequence,
     "how many": _how_many, "how sure": _how_sure, "quantity": _quantity, "floor": _floor,
     "observed_procedure": _observed_procedure,
+    "prediction from observations": _observation_prediction,
     "observed procedure comparison": _observed_procedure_comparison,
     "procedure observation": _procedure_observation,
     "finite state abstraction": _finite_state_abstraction,
