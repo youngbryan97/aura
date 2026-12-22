@@ -684,6 +684,16 @@ label list. Missing fields, duplicate object keys and composite values leave
 the requested evaluation open. A second SQLite regression applies the same
 two measured fields to a fresh transaction and scores every held-out reading.
 
+The evaluator can also select one or two scalar fields from the structured
+training readings. It leaves each reading out as a group, requires support
+from another reading in each class, and compares prediction error with the
+training mean before selecting a projection. The SQLite control found a
+projection before seeing the second transaction and then scored it on the
+second transaction. A unique record identifier supplies no support by
+itself. Reformatting a training record cannot qualify it as held out.
+This accepts structured readings from an instrument and searches a bounded
+field vocabulary.
+
 The same replay can follow a recorded action with several outcomes when
 the trace supplies and verifies its outcome inventory. The proof counts
 real control actions on the worst branch. A fresh observation and, when

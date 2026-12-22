@@ -543,4 +543,36 @@ async def test_native_evaluator_applies_the_same_measured_fields_to_both_sqlite_
     assert evidence["holdout"]["mean_absolute_error"] < evidence["holdout"]["baseline_mean_absolute_error"]
     request["inputs"]["feature_fields"] = [["missing"]]
     invalid = await read()
-    assert not invalid.complete and "select scalars" in invalid.text
+    assert not invalid.complete and "select bounded scalars" in invalid.text
+
+    del request["inputs"]["feature_fields"]
+    request["inputs"]["discover_feature_fields"] = True
+    inferred = await read()
+    assert inferred.complete
+    checked = inferred.receipt["worker_evidence"]
+    assert ["record"] not in checked["feature_fields"]
+    assert checked["projection_discovery"]["candidate_projections"] >= 2
+    assert checked["holdout"]["scored"] == checked["holdout"]["observations"]
+    assert checked["holdout"]["mean_absolute_error"] < checked["holdout"]["baseline_mean_absolute_error"]
+
+
+def test_field_discovery_rejects_unique_identifiers_and_holdout_reformatting():
+    from core.cognition.observed_task_learning import ObservedTaskEvaluation, evaluate_observed_task
+
+    trace = _ambiguous_trial()
+    for name, state in trace.states.items():
+        trace.states[name] = state.model_copy(update={
+            "observation": json.dumps({"unique": name, "constant": True}),
+        })
+    with pytest.raises(ValueError, match="no supported field projection"):
+        evaluate_observed_task(ObservedTaskEvaluation(trace=trace, discover_feature_fields=True))
+
+    reformatted = trace.model_copy(deep=True)
+    for name, state in reformatted.states.items():
+        reformatted.states[name] = state.model_copy(update={
+            "observation": json.dumps(json.loads(state.observation), sort_keys=True, separators=(",", ":")),
+        })
+    with pytest.raises(ValueError, match="absent from training"):
+        evaluate_observed_task(ObservedTaskEvaluation.model_validate({
+            "trace": trace, "feature_fields": [["constant"]], "holdout": {"trace": reformatted},
+        }))

@@ -7,6 +7,9 @@ from collections import defaultdict, deque
 from collections.abc import Callable, Hashable
 from copy import deepcopy
 from dataclasses import asdict, dataclass
+from fractions import Fraction
+from itertools import combinations
+from math import isfinite
 from typing import TYPE_CHECKING, Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -129,20 +132,35 @@ class ObservedTaskEvaluation(ObservedTaskProjection):
                                    Field(min_length=1, max_length=6)]] | None = Field(
         default=None, min_length=1, max_length=8,
     )
+    discover_feature_fields: bool = False
     check_replay_policy: bool = False
     holdout: ObservedTaskProjection | None = None
 
 
-def _project_fields(reading: str, fields: list[list[str]]) -> str:
-    """Apply a fixed field projection with exact scalar identity and no fallback for missing fields."""
+def _structured_reading(reading: str) -> dict[str, Any]:
     def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         values = dict(pairs)
         if len(values) != len(pairs):
             raise ValueError("duplicate field")
         return values
 
+    decoded = json.loads(reading, object_pairs_hook=unique)
+    if not isinstance(decoded, dict):
+        raise ValueError("feature fields require a structured observation")
+    return decoded
+
+
+def _label(parts: list[Any]) -> str:
+    label = json.dumps(parts, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+    if len(label) > 128:
+        raise ValueError("a projected feature class exceeds the receipt limit")
+    return label
+
+
+def _project_fields(reading: str, fields: list[list[str]]) -> str:
+    """Apply a fixed field projection with exact scalar identity and no fallback for missing fields."""
     try:
-        record = json.loads(reading, object_pairs_hook=unique)
+        record = _structured_reading(reading)
         parts = []
         for path in fields:
             value = record
@@ -153,12 +171,90 @@ def _project_fields(reading: str, fields: list[list[str]]) -> str:
             if type(value) not in (str, int, float, bool, type(None)):
                 raise ValueError("feature fields must select scalar values")
             parts.append(value)
-        label = json.dumps(parts, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
-        if len(label) <= 128:
-            return label
+        return _label(parts)
     except (ValueError, TypeError, KeyError, RecursionError) as exc:
-        raise ValueError("the requested feature fields must select scalars in every observed record") from exc
-    raise ValueError("a projected feature class exceeds the receipt limit")
+        raise ValueError("the requested feature fields must select bounded scalars in every observed record") from exc
+
+
+def _scalar_fields(record: dict[str, Any], prefix: tuple[str, ...] = ()) -> dict[tuple[str, ...], Any]:
+    fields = {}
+    for key, value in record.items():
+        if not 0 < len(key) <= 64:
+            continue
+        path = (*prefix, key)
+        if isinstance(value, dict) and len(path) < 6:
+            fields.update(_scalar_fields(value, path))
+        elif type(value) in (str, int, bool, type(None)) or (type(value) is float and isfinite(value)):
+            if len(json.dumps(value, ensure_ascii=True)) <= 60:
+                fields[path] = value
+    return fields
+
+
+def _training_measurements(task: ObservedTask) -> dict[str, tuple[int, ...]]:
+    world, proof = task._checked_snapshot()
+    classes: dict[str, set[int]] = defaultdict(set)
+    for name, row in world.states.items():
+        if row.terminal is None and name not in task._environment_resolvers:
+            classes[row.observation].add(proof["class_by_state"][name])
+    return {observation: tuple(proof["outcomes"][group][0] for group in sorted(groups))
+            for observation, groups in sorted(classes.items())}
+
+
+def _leave_reading_out_error(
+    outcomes: dict[str, tuple[int, ...]], labels: dict[str, str],
+) -> Fraction | None:
+    totals: dict[str, tuple[int, int]] = {}
+    error_by_count: dict[int, int] = defaultdict(int)
+    for reading, values in outcomes.items():
+        label = labels[reading]
+        total, count = totals.get(label, (0, 0))
+        totals[label] = total + sum(values), count + len(values)
+    for reading, values in outcomes.items():
+        total, count = totals[labels[reading]]
+        # Remove all observations associated with this exact public reading,
+        # including hidden states that were resolved only in the training trace.
+        remaining = count - len(values)
+        if not remaining:
+            return None
+        expected_numerator = total - sum(values)
+        error_by_count[remaining] += sum(abs(value * remaining - expected_numerator) for value in values)
+    return sum((Fraction(error, count) for count, error in error_by_count.items()), Fraction())
+
+
+def _discover_fields(task: ObservedTask) -> tuple[list[list[str]], dict[str, str], dict[str, Any]]:
+    outcomes = _training_measurements(task)
+    if len(outcomes) < 2:
+        raise ValueError("field discovery needs multiple distinct training readings")
+    try:
+        rows = {reading: _scalar_fields(_structured_reading(reading)) for reading in outcomes}
+    except (ValueError, TypeError, RecursionError) as exc:
+        raise ValueError("field discovery needs unambiguous structured training readings") from exc
+    common = sorted(set.intersection(*(set(row) for row in rows.values())))
+    varying = [field for field in common if len({_label([row[field]]) for row in rows.values()}) > 1]
+    if len(varying) > 16:
+        raise ValueError("field discovery exceeded its varying-field budget")
+    baseline = _leave_reading_out_error(outcomes, dict.fromkeys(outcomes, "all"))
+    assert baseline is not None
+    best = baseline
+    best_fields = None
+    best_labels = {}
+    tried = 0
+    for width in (1, 2):
+        for fields in combinations(varying, width):
+            labels = {reading: _label([row[field] for field in fields]) for reading, row in rows.items()}
+            tried += 1
+            error = _leave_reading_out_error(outcomes, labels)
+            if error is not None and error < best:
+                best, best_fields, best_labels = error, fields, labels
+    if best_fields is None:
+        raise ValueError("no supported field projection beat the training-mean control")
+    count = sum(map(len, outcomes.values()))
+    return [list(path) for path in best_fields], best_labels, {
+        "candidate_projections": tried,
+        "training_readings": len(outcomes),
+        "leave_reading_out_mean_absolute_error": float(best / count),
+        "leave_reading_out_baseline_mean_absolute_error": float(baseline / count),
+    }
 
 
 def _holdout_evaluation(
@@ -201,13 +297,28 @@ def evaluate_observed_task(spec: ObservedTaskEvaluation, *, memory: FiniteOutcom
     fields = spec.feature_fields
     if fields is not None and len({tuple(path) for path in fields}) != len(fields):
         raise ValueError("feature field paths must be distinct")
-    if fields is None and spec.estimate is None:
-        raise ValueError("name the classes to estimate or specify feature fields")
-    task, labels = spec.checked_task(memory=memory, fields=fields)
+    discovery = None
+    if spec.discover_feature_fields:
+        if spec.feature_classes is not None or fields is not None:
+            raise ValueError("field discovery requires training readings without a supplied projection")
+        task = ObservedTask.from_trace(spec.trace, memory=memory)
+        fields, labels, discovery = _discover_fields(task)
+    else:
+        if fields is None and spec.estimate is None:
+            raise ValueError("name the classes to estimate or specify feature fields")
+        task, labels = spec.checked_task(memory=memory, fields=fields)
     held_task = held_labels = None
     if spec.holdout is not None:
         held_task, held_labels = spec.holdout.checked_task(fields=fields)
-        if labels.keys() & held_labels.keys():
+        if fields is None:
+            repeated = bool(labels.keys() & held_labels.keys())
+        else:
+            # Field projections have already validated these records. Layout
+            # and key order cannot turn a training record into a fresh reading.
+            training_records = {json.dumps(_structured_reading(reading), sort_keys=True) for reading in labels}
+            repeated = any(json.dumps(_structured_reading(reading), sort_keys=True) in training_records
+                           for reading in held_labels)
+        if repeated:
             raise ValueError("the holdout must use nonterminal readings absent from training")
     fitted = fit_observed_task_evaluator(task, lambda reading: labels[reading.observation])
     requested = spec.estimate if spec.estimate is not None else sorted(set(labels.values()))[:32]
@@ -221,6 +332,8 @@ def evaluate_observed_task(spec: ObservedTaskEvaluation, *, memory: FiniteOutcom
     if fields is not None:
         body["feature_fields"] = fields
         body["fitted_classes"] = len(fitted)
+    if discovery is not None:
+        body["projection_discovery"] = discovery
     if held_task is not None and held_labels is not None:
         body["holdout"] = _holdout_evaluation(fitted, held_task, held_labels)
     if spec.check_replay_policy:

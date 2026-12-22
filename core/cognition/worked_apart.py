@@ -1046,6 +1046,13 @@ def _observed_task_evaluation(given: Mapping[str, Any]) -> _EngineAnswer:
             observations = "observation" if count == 1 else "observations"
             estimates.append(f"{quoted} has a mean outcome of {row['mean']:.4g} across {count} observed {observations}.")
     detail = " ".join(estimates)
+    if (discovery := receipt.get("projection_discovery")) is not None:
+        fields = json.dumps(receipt["feature_fields"], ensure_ascii=False)
+        detail += (f" Training selected {fields} from {discovery['candidate_projections']} candidate projections."
+                   f" Leaving each reading out in turn gave error"
+                   f" {discovery['leave_reading_out_mean_absolute_error']:.4g},"
+                   f" compared with {discovery['leave_reading_out_baseline_mean_absolute_error']:.4g}"
+                   " for the training-mean control.")
     if (held := receipt.get("holdout")) is not None:
         detail += f" Scored {held['scored']} of {held['observations']} held-out observations against checked outcomes."
         if held["scored"]:
