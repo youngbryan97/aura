@@ -14,8 +14,15 @@ import pytest
 
 from core.brain.her_turn_as_asked import a_turn_is_asked, her_draft_ended, she_ended_it_there
 from core.brain.inference_gate import InferenceGate
-from core.brain.llm.mlx_worker_surface_quality import _classify_generation_stop_reason, the_model_ended_its_turn
-from core.conversation.how_a_reply_ended import ENDED_BY_HER_MODEL, her_model_ended_it, it_was_finished
+from core.brain.llm.mlx_worker_surface_quality import (
+    _classify_generation_stop_reason,
+    the_model_ended_its_turn,
+)
+from core.conversation.how_a_reply_ended import (
+    ENDED_BY_HER_MODEL,
+    her_model_ended_it,
+    it_was_finished,
+)
 from core.utils.deadlines import get_deadline
 from interface.routes.chat_reply_repair import _what_she_finished
 
