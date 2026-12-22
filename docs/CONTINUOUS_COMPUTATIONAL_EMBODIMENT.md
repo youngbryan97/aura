@@ -147,6 +147,18 @@ or a related test never credits the row by itself.
   representation or its observations cannot decide an outcome. Memory and
   checkpoint ownership remain scoped, including while programs or workers change.
 
+### Digital sound observations
+
+The microphone capture paths measure sample count, rate, peak and RMS from
+the captured samples. A narrow dominant spectral band requires agreement
+across multiple windows. The observations carry the capture time into
+multimodal fusion, so transcription latency cannot make an old observation
+appear current. Ordinary transcription uses the governed Whisper worker
+with an in-memory signal. Audio reaches disk only when the caller supplies
+a recording destination through the file gateway. The focused tests inject
+samples at the capture boundary and check the observations, uncertainty,
+transcription handoff and explicit WAV export.
+
 ## Integrated evaluation
 
 Seal the runtime revision, model and configuration hashes, hardware and budgets,

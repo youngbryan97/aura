@@ -4,8 +4,10 @@ Gives Aura access to cameras, microphones, speakers, and A/V production tools
 import asyncio
 import base64
 import hashlib
+import io
 import json
 import logging
+import math
 import threading
 import time
 from collections import deque
@@ -14,6 +16,11 @@ from pathlib import Path
 from typing import Any
 
 from core.container import ServiceContainer, ServiceLifetime
+from core.perception.acoustic_measurement import (
+    acoustic_claim_values,
+    measure_acoustic_signal,
+    resample_mono,
+)
 from core.perception.multimodal_sync import (
     Calibration,
     MissingReason,
@@ -154,7 +161,11 @@ class SensorySystem:
 
                 elif modality == SensoryModality.HEARING:
                     perception["data"] = await self.hearing.listen(**kwargs)
-                    perception["interpretation"] = await self.hearing.transcribe(perception["data"])
+                    try:
+                        perception["interpretation"] = await self.hearing.transcribe(perception["data"])
+                    finally:
+                        if isinstance(perception["data"], dict):
+                            perception["data"].pop("_audio_samples", None)
 
                 elif modality == SensoryModality.TEXT:
                     perception["data"] = kwargs.get("text")
@@ -206,6 +217,7 @@ class SensorySystem:
         data = stored.get("data")
         if isinstance(data, dict):
             safe_data = dict(data)
+            safe_data.pop("_audio_samples", None)
             encoded = safe_data.pop("data", None)
             if isinstance(encoded, str):
                 safe_data["data_digest"] = hashlib.sha256(
@@ -232,7 +244,7 @@ class SensorySystem:
         stored["privacy"] = {
             "classification": "sensitive",
             "retention": "session_bounded",
-            "raw_media_retained": False,
+            "raw_media_retained": isinstance(data, dict) and data.get("raw_retained") is True,
         }
         self.sensory_memory.append(stored)
     
@@ -269,20 +281,22 @@ class SensorySystem:
         claims: tuple[PerceptualClaim, ...] = (),
         missing_reason: MissingReason | None = None,
         quality_flags: tuple[str, ...] = (),
+        captured_at: float | None = None,
+        captured_ns: int | None = None,
     ) -> None:
         synchronizer = self._synchronizer()
         if synchronizer is None:
             return
         sequence_source = f"sensory_system:{source}:{modality.value}"
         sequence = self._next_synchronizer_sequence(sequence_source)
-        observed_monotonic_ns = time.monotonic_ns()
+        observed_monotonic_ns = captured_ns if captured_ns is not None else time.monotonic_ns()
         synchronizer.ingest(
             PerceptualEvent(
                 event_id=f"sensory-system:{modality.value}:{sequence}:{observed_monotonic_ns}",
                 modality=modality,
                 source=source,
                 sequence=sequence,
-                observed_at=time.time(),
+                observed_at=captured_at if captured_at is not None else time.time(),
                 observed_monotonic_ns=observed_monotonic_ns,
                 summary=f"redacted {modality.value} observation from sensory system",
                 confidence=0.0 if missing_reason is not None else confidence,
@@ -344,20 +358,27 @@ class SensorySystem:
                 quality_flags=("single_capture", "raw_image_not_retained"),
             )
         elif modality == SensoryModality.HEARING.value:
+            captured_ns = data.get("capture_end_ns")
+            captured_at = data.get("timestamp")
+            if (type(captured_ns) is not int or captured_ns <= 0 or captured_ns > time.monotonic_ns()
+                    or type(captured_at) not in (int, float) or not math.isfinite(captured_at)):
+                captured_ns = captured_at = None
+            acoustic = acoustic_claim_values(data.get("acoustic_measurements", {}))
+            retained = data.get("raw_retained")
+            retention_flag = ("raw_audio_saved" if retained is True else "raw_audio_not_retained"
+                              if retained is False else "audio_retention_unmeasured")
             self._publish_event(
                 modality=SynchronizedModality.AUDIO,
                 source="sensory_system_microphone",
                 confidence=0.72,
                 claims=(
                     PerceptualClaim("audio.capture_available", not bool(error), 0.95),
-                    PerceptualClaim(
-                        "audio.duration_s",
-                        max(0.0, float(data.get("duration", 0.0) or 0.0)),
-                        0.90,
-                    ),
+                    PerceptualClaim("audio.duration_s", max(0.0, float(data.get("duration", 0.0) or 0.0)), 0.90),
+                    *(PerceptualClaim(key, value, 0.95) for key, value in acoustic.items()),
                 ),
                 missing_reason=missing,
-                quality_flags=("bounded_capture", "raw_audio_not_retained"),
+                quality_flags=("bounded_capture", retention_flag),
+                captured_at=captured_at, captured_ns=captured_ns,
             )
             transcript = str(interpretation.get("text") or "").strip()
             if transcript and not error and "transcription failed" not in transcript.lower():
@@ -379,6 +400,7 @@ class SensorySystem:
                         ),
                     ),
                     quality_flags=("audio_transcript_not_visual_speech",),
+                    captured_at=captured_at, captured_ns=captured_ns,
                 )
         elif modality == SensoryModality.TEXT.value:
             text = str(perception.get("data") or "")
@@ -756,12 +778,8 @@ class HearingSystem:
         def _do_listen() -> dict[str, Any]:
             try:
                 import sounddevice as sd
-                import soundfile as sf
-                
-                path = save_path or f"recording_{int(time.time())}.wav"
+
                 channels, rate = 1, 44100
-                
-                # Record as numpy array
                 recording = record_sounddevice_array(
                     sd,
                     holder="sensory_integration.hearing",
@@ -771,26 +789,43 @@ class HearingSystem:
                     samplerate=rate,
                     channels=channels,
                     dtype="float32",
-                )
-                
-                # Save using soundfile
-                sf.write(path, recording, rate)
-                
-                return {"type": "audio", "path": path, "duration": duration, "timestamp": time.time()}
-            except (ImportError, AttributeError, RuntimeError) as e:
-                record_degradation('sensory_integration', e)
+                ).reshape(-1)
+                end_ns, captured_at = time.monotonic_ns(), time.time()
+                measured = measure_acoustic_signal(recording, rate)
+                data = {"type": "audio", "duration": len(recording) / rate, "timestamp": captured_at,
+                        "capture_end_ns": end_ns, "sample_rate": rate, "raw_retained": False,
+                        "acoustic_measurements": measured.intervals() if measured is not None else {}}
+                if save_path:
+                    # A file is produced only for a specified destination.
+                    import soundfile as sf
+
+                    from core.runtime.file_write_gateway import get_file_write_gateway
+
+                    destination = str(save_path)
+                    stream = io.BytesIO()
+                    stream.name = destination
+                    sf.write(stream, recording, rate)
+                    get_file_write_gateway().write_bytes(destination, stream.getvalue(), source="sensory_integration.hearing")
+                    data.update(path=destination, raw_retained=True)
+                else:
+                    data["_audio_samples"] = recording
+                return data
+            except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as e:
+                record_degradation("sensory_integration", e)
                 return {"error": str(e)}
 
         result = await asyncio.to_thread(_do_listen)
         if "error" not in result:
-            self.last_recording = result
+            self.last_recording = {name: value for name, value in result.items() if name != "_audio_samples"}
         return result
-    
+
     async def transcribe(self, audio_data: dict[str, Any]) -> dict[str, Any]:
         """Transcribe audio to text (Async)."""
         if not audio_data or "error" in audio_data:
             return {"error": "invalid_audio"}
         
+        samples = audio_data.pop("_audio_samples", None)
+
         def _do_transcribe() -> dict[str, Any]:
             try:
                 from core.senses.voice_socket_logic import get_whisper_model
@@ -803,7 +838,11 @@ class HearingSystem:
                         "disposition": "unavailable",
                         "backend": "canonical_whisper",
                     }
-                segments, info = model.transcribe(audio_data["path"], beam_size=5)
+                if samples is None:
+                    source = audio_data["path"]
+                else:
+                    source = resample_mono(samples, audio_data["sample_rate"], 16000)
+                segments, info = model.transcribe(source, beam_size=5)
                 text = " ".join(str(segment.text).strip() for segment in segments).strip()
                 if not text:
                     return {

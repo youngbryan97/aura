@@ -3,16 +3,15 @@
 
 import asyncio
 import logging
-import struct
-import tempfile
 import threading
-import uuid
-from pathlib import Path
+import time
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 from pydantic import BaseModel, Field
 
+from core.perception.acoustic_measurement import AcousticMeasurement, measure_acoustic_signal
 from core.runtime.errors import record_degradation
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
@@ -23,8 +22,6 @@ except (ImportError, AttributeError, RuntimeError) as exc:  # pragma: no cover -
     sd = None
     _SOUNDDEVICE_IMPORT_ERROR = exc
 
-from core.exceptions import ContainerError
-from core.runtime.file_write_gateway import get_file_write_gateway
 from core.skills.base_skill import BaseSkill
 from core.voice.microphone_authority import record_sounddevice_array
 
@@ -82,7 +79,14 @@ def _get_default_input_device():
 # Recording (Thread Safe)
 # ----------------------------------------------------
 
-def _record_sync(duration: float, fs: int = 16000) -> str:
+@dataclass(frozen=True, slots=True)
+class _AudioCapture:
+    samples: np.ndarray | None
+    measurement: AcousticMeasurement | None
+    capture_end_ns: int
+
+
+def _record_sync(duration: float, fs: int = 16000, *, for_transcription: bool = True) -> _AudioCapture:
     """Synchronous recording — Faster-Whisper prefers 16kHz."""
     with _AUDIO_LOCK:
         _initialize_audio()
@@ -95,11 +99,6 @@ def _record_sync(duration: float, fs: int = 16000) -> str:
         device_info = sd.query_devices(device)
         logger.info("Selected Device: %s (Index: %s)", device_info['name'], device)
         
-        # Set explicitly for macOS stability
-        sd.default.device = (device, None)
-        sd.default.samplerate = fs
-        sd.default.channels = 1
-
         logger.info("Recording from device %s at %sHz for %ss...", device, fs, duration)
         
         recording = record_sounddevice_array(
@@ -115,46 +114,19 @@ def _record_sync(duration: float, fs: int = 16000) -> str:
             preemptible=False,
         )
         
-        # Save to temp WAV file through the canonical write gateway.
-        temp_path = str(Path(tempfile.gettempdir()) / f"aura_listen_{uuid.uuid4().hex}.wav")
-        try:
-            get_file_write_gateway().write_bytes(
-                temp_path,
-                _wav_bytes(recording, fs),
-                source="skills.listen.recording",
-            )
-            return temp_path
-        except OSError as e:
-            record_degradation('listen', e)
-            get_file_write_gateway().delete_file(temp_path, source="skills.listen.recording")
-            raise e
+        capture_end_ns = time.monotonic_ns()
+        samples = recording.reshape(-1).astype(np.float32) / 32768.0
+        measurement = measure_acoustic_signal(samples, fs)
+        return _AudioCapture(samples if for_transcription else None, measurement, capture_end_ns)
 
-
-def _wav_bytes(recording: np.ndarray, fs: int) -> bytes:
-    """Encode mono int16 PCM samples as a WAV byte stream."""
-    pcm = recording.astype("<i2", copy=False).tobytes()
-    channels = 1
-    sample_width = 2
-    bits_per_sample = sample_width * 8
-    byte_rate = int(fs) * channels * sample_width
-    block_align = channels * sample_width
-    return (
-        b"RIFF"
-        + struct.pack("<I", 36 + len(pcm))
-        + b"WAVE"
-        + b"fmt "
-        + struct.pack("<IHHIIHH", 16, 1, channels, int(fs), byte_rate, block_align, bits_per_sample)
-        + b"data"
-        + struct.pack("<I", len(pcm))
-        + pcm
-    )
 
 # ----------------------------------------------------
 # AudioListenerSkill Implementation
 # ----------------------------------------------------
 
 class ListenInput(BaseModel):
-    duration: float = Field(5.0, description="Seconds to listen for audio input.")
+    duration: float = Field(5.0, gt=0, allow_inf_nan=False, description="Seconds to listen for audio input.")
+    measure_only: bool = Field(False, description="Measure the captured signal without transcribing or saving a file.")
 
 class AudioListenerSkill(BaseSkill):
     #: What a caller gets back. The shared part only: every skill
@@ -163,24 +135,15 @@ class AudioListenerSkill(BaseSkill):
     result_schema = THE_SHARED_RESULT
 
     name = "listen"
-    description = "Listen to microphone input and transcribe speech to text using local Whisper."
+    description = "Listen to microphone input, measure the acoustic signal, and optionally transcribe speech using local Whisper."
     effect_scope = "read_write_artifacts"
     input_model = ListenInput
 
-    def __init__(self):
-        super().__init__()
-        self._voice_engine = None
-        
     def _get_engine(self):
-        """Resolve voice engine from ServiceContainer."""
-        if self._voice_engine is None:
-            try:
-                from core.container import ServiceContainer
-                self._voice_engine = ServiceContainer.get("voice_engine")
-            except (ImportError, AttributeError, RuntimeError, ContainerError) as e:
-                record_degradation('listen', e)
-                logger.error("Failed to resolve voice_engine: %s", e)
-        return self._voice_engine
+        """Use the canonical governed speech-to-text worker."""
+        from core.senses.voice_socket_logic import get_whisper_model
+
+        return get_whisper_model("tiny")
 
     async def execute(self, params: ListenInput, context: dict[str, Any]) -> dict[str, Any]:
         """Execute audio capture and transcription."""
@@ -196,43 +159,39 @@ class AudioListenerSkill(BaseSkill):
         
         try:
             # Record
-            temp_wav = await asyncio.wait_for(
-                asyncio.to_thread(_record_sync, duration, fs),
+            capture = await asyncio.wait_for(
+                asyncio.to_thread(_record_sync, duration, fs, for_transcription=not params.measure_only),
                 timeout=duration + MIC_TIMEOUT_SECONDS
             )
             
-            logger.info("Audio captured: %s. Transcribing locally...", temp_wav)
-            
-            try:
+            observation = {"capture_end_ns": capture.capture_end_ns,
+                           "acoustic_measurements": capture.measurement.intervals() if capture.measurement else {}}
+            if params.measure_only:
+                if capture.measurement is None:
+                    return {"ok": False, "error": "The bounded acoustic measurement was unavailable.", **observation}
+                return {"ok": True, "summary": "Captured and measured the acoustic signal.", **observation}
+            if capture.samples is None:
+                return {"ok": False, "error": "The captured audio was unavailable for transcription.", **observation}
+
+            def transcribe() -> dict[str, Any]:
                 engine = self._get_engine()
                 if not engine:
-                    return {"ok": False, "error": "Sovereign Voice Engine unavailable."}
+                    return {"ok": False, "error": "The canonical transcription worker is unavailable.",
+                            "transcription_status": "unavailable", **observation}
                 try:
-                    text = await asyncio.to_thread(engine.transcribe, temp_wav)
-                except (RuntimeError, AttributeError, TypeError, ValueError) as e:
-                    record_degradation(
-                        "listen",
-                        e,
-                        severity="warning",
-                        action="returned recorded-audio fallback after unified transcription failed",
-                        extra={"duration_s": duration},
-                    )
-                    logger.error("Unified transcription failed: %s", e)
-                    text = f"[Audio Recorded, Unified Transcription Failed: {e}]"
+                    segments, _ = engine.transcribe(capture.samples, beam_size=5)
+                    text = " ".join(str(segment.text).strip() for segment in segments).strip()
+                except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
+                    record_degradation("listen", exc, severity="warning",
+                                       action="retained acoustic measurements after transcription failed")
+                    return {"ok": False, "error": "Transcription failed.",
+                            "transcription_status": "failed", **observation}
+                return {"ok": True, "transcription": text,
+                        "transcription_status": "transcribed" if text else "no_speech",
+                        "summary": f"Heard: {text}" if text else "No speech was detected in the captured signal.",
+                        **observation}
 
-                return {
-                    "ok": True,
-                    "transcription": text,
-                    "summary": f"Heard: {text}",
-                }
-            finally:
-                try:
-                    await get_file_write_gateway().delete_path_async(
-                        temp_wav, source="skills.listen.cleanup"
-                    )
-                except OSError as exc:
-                    logger.debug("Temporary audio cleanup failed: %s", exc)
-            
+            return await asyncio.to_thread(transcribe)
         # not a failure: the wait ran out, which is what the timeout was set to decide.
         except TimeoutError:
             return {

@@ -31,6 +31,12 @@ from typing import Any
 import numpy as np
 
 from core.media.safe_imports import cv2_main_process_blocked
+from core.perception.acoustic_measurement import (
+    AcousticMeasurement,
+    acoustic_claim_values,
+    measure_acoustic_signal,
+    resample_mono,
+)
 from core.perception.multimodal_sync import (
     Calibration,
     MissingReason,
@@ -80,6 +86,9 @@ class Sound:
     voice_descriptor: np.ndarray | None = None
     duration_s: float = 0.0
     detail: dict[str, Any] = field(default_factory=dict)
+    acoustic: AcousticMeasurement | None = None
+    capture_wall_time: float | None = None
+    capture_end_ns: int | None = None
 
 
 # ── provider seams (real backends activate when present; stubs otherwise) ────
@@ -177,7 +186,7 @@ class CameraProvider:
 
 
 class MicProvider:
-    """sounddevice capture + mlx-whisper transcription. Fail-open."""
+    """sounddevice capture with the canonical local transcription worker."""
 
     def __init__(self, *, sample_rate: int = 16000) -> None:
         self._sr = sample_rate
@@ -206,23 +215,26 @@ class MicProvider:
                 channels=1,
                 dtype="float32",
             )
+            capture_end_ns, capture_wall_time = time.monotonic_ns(), time.time()
             audio = audio.reshape(-1)
+            acoustic = measure_acoustic_signal(audio, self._sr)
             transcript = self._transcribe(audio)
             return Sound(captured=True, transcript=transcript,
                          voice_descriptor=_voice_descriptor(audio, self._sr),
-                         duration_s=seconds, detail={"samples": int(audio.shape[0])})
+                         duration_s=audio.shape[0] / self._sr, detail={"samples": int(audio.shape[0])},
+                         acoustic=acoustic, capture_wall_time=capture_wall_time, capture_end_ns=capture_end_ns)
         except _provider_errors(sd) as exc:
             return Sound(captured=False, detail={"reason": f"capture_error:{type(exc).__name__}"})
 
     def _transcribe(self, audio: np.ndarray) -> str:
         try:
-            from core.runtime.third_party_imports import import_module_serialized
+            from core.senses.voice_socket_logic import get_whisper_model
 
-            mlx_whisper = import_module_serialized("mlx_whisper")
-            result = mlx_whisper.transcribe(
-                audio, path_or_hf_repo="mlx-community/whisper-small.en-mlx",
-            )
-            return str(result.get("text", "")).strip() if isinstance(result, dict) else ""
+            model = get_whisper_model("tiny")
+            if model is None:
+                return ""
+            segments, _ = model.transcribe(resample_mono(audio, self._sr, 16000), beam_size=5)
+            return " ".join(str(segment.text).strip() for segment in segments).strip()
         except _SENSORY_IMPORT_ERRORS + _SENSORY_RUNTIME_ERRORS as exc:
             logger.debug("transcription unavailable: %s", exc)
             return ""
@@ -399,19 +411,21 @@ class SensoryRuntime:
         claims: tuple[PerceptualClaim, ...] = (),
         missing_reason: MissingReason | None = None,
         quality_flags: tuple[str, ...] = (),
+        captured_at: float | None = None,
+        captured_ns: int | None = None,
     ) -> None:
         synchronizer = self._synchronizer()
         if synchronizer is None:
             return
         sequence_source = f"sensory_runtime:{source}:{modality.value}"
         sequence = self._next_sync_sequence(sequence_source)
-        observed_monotonic_ns = time.monotonic_ns()
+        observed_monotonic_ns = captured_ns if captured_ns is not None else time.monotonic_ns()
         event = PerceptualEvent(
             event_id=f"sensory:{modality.value}:{sequence}:{observed_monotonic_ns}",
             modality=modality,
             source=source,
             sequence=sequence,
-            observed_at=time.time(),
+            observed_at=captured_at if captured_at is not None else time.time(),
             observed_monotonic_ns=observed_monotonic_ns,
             summary=summary,
             confidence=0.0 if missing_reason is not None else confidence,
@@ -491,20 +505,21 @@ class SensoryRuntime:
                 quality_flags=(reason[:120],),
             )
             return
+        claims = [
+            PerceptualClaim("audio.capture_available", True, 0.98),
+            PerceptualClaim("audio.speaker_descriptor_available", sound.voice_descriptor is not None, 0.75),
+        ]
+        if sound.acoustic is not None:
+            claims.extend(PerceptualClaim(key, value, 0.95)
+                          for key, value in acoustic_claim_values(sound.acoustic.intervals()).items())
         self._publish_synchronized_event(
             modality=SynchronizedModality.AUDIO,
             source="on_demand_microphone",
             summary="redacted microphone observation",
             confidence=0.75,
-            claims=(
-                PerceptualClaim("audio.capture_available", True, 0.98),
-                PerceptualClaim(
-                    "audio.speaker_descriptor_available",
-                    sound.voice_descriptor is not None,
-                    0.75,
-                ),
-            ),
+            claims=tuple(claims),
             quality_flags=("bounded_on_demand_capture",),
+            captured_at=sound.capture_wall_time, captured_ns=sound.capture_end_ns,
         )
         if sound.transcript:
             digest = hashlib.sha256(
@@ -520,6 +535,7 @@ class SensoryRuntime:
                     PerceptualClaim("speech.transcript_digest", digest, 0.72),
                 ),
                 quality_flags=("audio_transcript_not_visual_speech",),
+                captured_at=sound.capture_wall_time, captured_ns=sound.capture_end_ns,
             )
 
     # routing to the mind -------------------------------------------------

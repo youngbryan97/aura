@@ -5518,6 +5518,14 @@
       "category": "file_write_gateway",
       "count": 1,
       "path": "core/perception/sensory_integration.py",
+      "scope": "<module>.HearingSystem.listen._do_listen"
+    },
+    {
+      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_bytes",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/perception/sensory_integration.py",
       "scope": "<module>.VisionSystem.capture._do_capture"
     },
     {
@@ -7031,30 +7039,6 @@
       "count": 1,
       "path": "core/skills/inter_agent_comm.py",
       "scope": "<module>.InterAgentCommSkill._log_communication"
-    },
-    {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().delete_path_async",
-      "canonical_owner": false,
-      "category": "file_write_gateway",
-      "count": 1,
-      "path": "core/skills/listen.py",
-      "scope": "<module>.AudioListenerSkill.execute"
-    },
-    {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().delete_file",
-      "canonical_owner": false,
-      "category": "file_write_gateway",
-      "count": 1,
-      "path": "core/skills/listen.py",
-      "scope": "<module>._record_sync"
-    },
-    {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_bytes",
-      "canonical_owner": false,
-      "category": "file_write_gateway",
-      "count": 1,
-      "path": "core/skills/listen.py",
-      "scope": "<module>._record_sync"
     },
     {
       "callee": "<file_write_gateway>.ensure_directory_async",
@@ -17522,6 +17506,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "9044f626a6ee4b5ba5f1f80e30caa2985b5a33f4fce6fa9ab6c452a423ae7440",
+  "inventory_sha256": "5353eea5aef2f4b58619f19cd7d31b7203fd9ef03579dc16a650689429a30dfb",
   "schema_version": 1
 }

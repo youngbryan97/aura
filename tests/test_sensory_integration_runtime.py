@@ -194,3 +194,132 @@ async def test_hearing_transcription_fails_truthfully_without_local_stt(monkeypa
     assert result["error"] == "canonical_stt_unavailable"
     assert result["disposition"] == "unavailable"
     assert result["backend"] == "canonical_whisper"
+
+
+@pytest.mark.asyncio
+async def test_audio_grounding_and_transcription_share_an_in_memory_capture(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from core.perception import sensory_integration
+
+    rate = 44100
+    signal = (0.2 * np.sin(2 * np.pi * 320 * np.arange(rate) / rate)).astype(np.float32)
+    monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace())
+    monkeypatch.setattr(sensory_integration, "record_sounddevice_array",
+                        lambda *a, **k: signal.reshape(-1, 1))
+    async def available(self):
+        return True
+    monkeypatch.setattr(HearingSystem, "_get_microphone_available", available)
+    class Model:
+        def transcribe(self, source, *, beam_size):
+            assert isinstance(source, np.ndarray) and source.shape == (16000,)
+            return [SimpleNamespace(text="observed audio")], SimpleNamespace(language="en")
+    monkeypatch.setattr("core.senses.voice_socket_logic.get_whisper_model", lambda _name: Model())
+    ServiceContainer.clear()
+    synchronizer = MultimodalSynchronizer()
+    ServiceContainer.register_instance("multimodal_synchronizer", synchronizer, required=False)
+    try:
+        system = SensorySystem()
+        observed = await system.perceive(SensoryModality.HEARING, duration=1.0)
+        data = observed["data"]
+        assert observed["interpretation"]["text"] == "observed audio"
+        assert "_audio_samples" not in data and "path" not in data and data["raw_retained"] is False
+        assert "_audio_samples" not in system.hearing.last_recording
+        assert system.get_recent_perceptions()[0]["privacy"]["raw_media_retained"] is False
+        frame = synchronizer.fuse("measured-acoustic-capture")
+        assert frame.has_usable(Modality.AUDIO)
+        assert frame.observations[Modality.AUDIO].observed_monotonic_ns == data["capture_end_ns"]
+        assert frame.belief("audio.dominant_spectral_band_hz.lower").value <= 320
+        assert frame.belief("audio.dominant_spectral_band_hz.upper").value >= 320
+    finally:
+        ServiceContainer.clear()
+
+
+@pytest.mark.asyncio
+async def test_listen_skill_can_measure_without_transcription_or_a_file(monkeypatch):
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from core.skills import listen
+
+    rate = 16000
+    signal = (6000 * np.sin(2 * np.pi * 500 * np.arange(rate) / rate)).astype(np.int16)
+    device = SimpleNamespace(name="fixture", max_input_channels=1)
+    mock = SimpleNamespace(query_devices=lambda *a: {"name": device.name}, default=SimpleNamespace())
+    monkeypatch.setattr(listen, "sd", mock)
+    monkeypatch.setattr(listen, "_initialize_audio", lambda: None)
+    monkeypatch.setattr(listen, "_get_default_input_device", lambda: 0)
+    monkeypatch.setattr(listen, "record_sounddevice_array", lambda *a, **k: signal.reshape(-1, 1))
+    monkeypatch.setattr(listen.AudioListenerSkill, "_get_engine", lambda self: pytest.fail("no transcription needed"))
+    result = await listen.AudioListenerSkill().execute({"duration": 1.0, "measure_only": True}, {})
+    assert result["ok"] is True
+    low, high = result["acoustic_measurements"]["dominant_spectral_band_hz"]
+    assert low <= 500 <= high
+    assert "transcription" not in result
+
+    class Model:
+        def transcribe(self, samples, *, beam_size):
+            assert isinstance(samples, np.ndarray) and samples.shape == (rate,)
+            return [SimpleNamespace(text="heard through the canonical worker")], None
+    monkeypatch.setattr(listen.AudioListenerSkill, "_get_engine", lambda self: Model())
+    speech = await listen.AudioListenerSkill().execute({"duration": 1.0}, {})
+    assert speech["transcription"] == "heard through the canonical worker"
+    assert speech["transcription_status"] == "transcribed"
+
+
+@pytest.mark.asyncio
+async def test_explicit_audio_destination_retains_a_decodable_recording(monkeypatch, tmp_path):
+    import io
+    import sys
+    import wave
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from core.perception import sensory_integration
+
+    destination = str(tmp_path / "recording.wav")
+    rate = 44100
+    samples = np.zeros((rate, 1), dtype=np.float32)
+    monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace())
+    monkeypatch.setattr(sensory_integration, "record_sounddevice_array", lambda *a, **k: samples)
+
+    async def available(self):
+        return True
+
+    def write_bytes(path, payload, *, source):
+        assert path == destination
+        assert source == "sensory_integration.hearing"
+        with wave.open(io.BytesIO(payload)) as recording:
+            assert recording.getframerate() == rate
+            assert recording.getnframes() == rate
+            assert recording.getnchannels() == 1
+
+    class Model:
+        def transcribe(self, source, *, beam_size):
+            assert source == destination
+            return [SimpleNamespace(text="saved recording")], None
+
+    monkeypatch.setattr(HearingSystem, "_get_microphone_available", available)
+    monkeypatch.setattr("core.runtime.file_write_gateway.get_file_write_gateway",
+                        lambda: SimpleNamespace(write_bytes=write_bytes))
+    monkeypatch.setattr("core.senses.voice_socket_logic.get_whisper_model", lambda _name: Model())
+    ServiceContainer.clear()
+    synchronizer = MultimodalSynchronizer()
+    ServiceContainer.register_instance("multimodal_synchronizer", synchronizer, required=False)
+    try:
+        system = SensorySystem()
+        result = await system.perceive(SensoryModality.HEARING, duration=1.0, save_path=destination)
+        assert result["data"]["path"] == destination
+        assert result["data"]["raw_retained"] is True
+        assert "_audio_samples" not in result["data"]
+        assert result["interpretation"]["text"] == "saved recording"
+        assert system.get_recent_perceptions()[0]["privacy"]["raw_media_retained"] is True
+        frame = synchronizer.fuse("saved-audio")
+        assert "raw_audio_saved" in frame.observations[Modality.AUDIO].quality_flags
+    finally:
+        ServiceContainer.clear()
