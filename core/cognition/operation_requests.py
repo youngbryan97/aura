@@ -31,14 +31,14 @@ class OperationClauses:
 
 def admits_direct_operation_fallback(said: str) -> bool:
     """Keep undirected speech and unresolved exclusions out of legacy plans."""
-    if has_leading_after_clause(said):
+    if _has_leading_qualification(said):
         return False
     plain, _ = _in_plain_words(said, _written_in(said))
     document, _ = _read_as_asked(plain)
     if document is None:
         return False
     directed = directed_predicates(document)
-    return bool(directed) and not denied_predicates(document) and not _after_markers(document, directed)
+    return bool(directed) and not denied_predicates(document) and not _qualification_markers(document, directed)
 
 
 def operation_clauses(said: str, *, allow_single: bool = False) -> OperationClauses | None:
@@ -77,7 +77,7 @@ def _operation_clauses(said: str, *, recover_order: bool, allow_single: bool = F
             if not part:
                 return None
             if (requested.intersection(range(sentence.start, sentence.end)) == {sentence.root.i}
-                    and not has_leading_after_clause(part) and not _after_markers(sentence, requested)):
+                    and not _has_leading_qualification(part) and not _qualification_markers(sentence, requested)):
                 clauses = OperationClauses((part,))
             else:
                 clauses = _operation_clauses(part, recover_order=recover_order)
@@ -100,14 +100,16 @@ def _operation_clauses(said: str, *, recover_order: bool, allow_single: bool = F
         if any(word.dep_ == "neg" and word.i >= root.i for word in root.children):
             return None
         return OperationClauses((said[_back(written, root.idx - ahead):],), denied=True)
-    after = _after_markers(sentence, requested)
-    if after or has_leading_after_clause(said):
-        if not recover_order or denied or root.i not in requested or len(after) != 1:
+    qualifications = _qualification_markers(sentence, requested)
+    if qualifications or _has_leading_qualification(said):
+        if not recover_order or denied or root.i not in requested or len(qualifications) != 1:
             return None
-        marker, = after
+        marker, = qualifications
+        if marker.lower_ not in {"after", "once"}:
+            return None
         if marker.i != sentence.start and requested != {root.i}:
             return None
-        return _read_after_clause(said, document, written, ahead, marker)
+        return _read_prerequisite_clause(said, document, written, ahead, marker)
     if recover_order and not denied and root.i in requested:
         ordered = _read_explicit_sequence(said, document, written, ahead)
         if ordered is not None:
@@ -153,30 +155,36 @@ def _operation_clauses(said: str, *, recover_order: bool, allow_single: bool = F
     return OperationClauses(parts, prerequisites=tuple(prerequisites))
 
 
-def has_leading_after_clause(said: str) -> bool:
-    return re.match(r"\s*after\b", said, re.IGNORECASE) is not None
+_QUALIFICATION_WORDS = frozenset({"after", "before", "if", "once", "unless", "until", "when"})
+_QUALIFICATION_WORD = re.compile(r"\b(?:" + "|".join(sorted(_QUALIFICATION_WORDS)) + r")\b", re.IGNORECASE)
+_LEADING_QUALIFICATION = re.compile(r"\s*(?:(?:after|before|if|unless|until|when)\b|once\s+you\b)", re.IGNORECASE)
 
 
-def _after_markers(words: Iterable[Any], predicates: Collection[int]) -> tuple[Any, ...]:
-    """Find temporal dependents attached to a requested action."""
-    return tuple(word for word in words if word.lower_ == "after" and (
+def _has_leading_qualification(said: str) -> bool:
+    return _LEADING_QUALIFICATION.match(said) is not None
+
+
+def _qualification_markers(words: Iterable[Any], predicates: Collection[int]) -> tuple[Any, ...]:
+    """Find timing and conditions attached to a requested action."""
+    return tuple(word for word in words if word.lower_ in _QUALIFICATION_WORDS and (
         (word.dep_ == "prep" and word.head.i in predicates)
-        or (word.dep_ == "mark" and word.head.dep_ == "advcl" and word.head.head.i in predicates)
+        or ((word.dep_ == "mark" or (word.lower_ == "when" and word.dep_ == "advmod"))
+            and word.head.dep_ == "advcl" and word.head.head.i in predicates)
     ))
 
 
 def has_operation_prerequisite(said: str) -> bool:
-    """Withhold immediate dispatch when a requested action has a temporal qualification."""
-    if has_leading_after_clause(said):
-        return True
-    if not re.search(r"\bafter\b", said, re.IGNORECASE):
+    """Withhold immediate dispatch while an attached condition is unresolved."""
+    if not _QUALIFICATION_WORD.search(said):
         return False
     plain, _ = _in_plain_words(said, _written_in(said))
     document, _ = _read_as_asked(plain)
-    return document is not None and bool(_after_markers(document, directed_predicates(document)))
+    if document is None or not (directed := directed_predicates(document)):
+        return False
+    return _has_leading_qualification(said) or bool(_qualification_markers(document, directed))
 
 
-def _read_after_clause(
+def _read_prerequisite_clause(
     said: str, document: Any, written: list[tuple[str, str, int, int]], ahead: int, lead: Any,
 ) -> OperationClauses | None:
     """Bind a temporal clause only when its actor is the addressee."""
@@ -262,7 +270,9 @@ def _read_explicit_sequence(
             syntax, _ = _read_as_asked(plain)
             if syntax is None or len(sentences := tuple(syntax.sents)) != 1:
                 return None
-            if denied_predicates(syntax) or requested_predicates(syntax) != {sentences[0].root.i}:
+            predicates = requested_predicates(syntax)
+            if (denied_predicates(syntax) or predicates != {sentences[0].root.i}
+                    or _has_leading_qualification(part) or _qualification_markers(syntax, predicates)):
                 return None
             clauses = OperationClauses((part,))
         current_start = len(parts)

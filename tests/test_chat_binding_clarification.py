@@ -4309,6 +4309,8 @@ async def test_a_proved_group_keeps_order_and_observations_across_registered_cap
     ("After you have measured 'birch panel', survey 'kiln'. Measure 'cedar panel'.", [1]),
     ("Survey 'kiln' after measuring 'birch panel'. Measure 'cedar panel'.", [1]),
     ("Survey 'kiln' after you have measured 'birch panel'. Measure 'cedar panel'.", [1]),
+    ("Once you have measured 'birch panel', survey 'kiln'. Measure 'cedar panel'.", [1]),
+    ("Survey 'kiln' once you have measured 'birch panel'. Measure 'cedar panel'.", [1]),
 ])
 async def test_a_failed_observation_blocks_only_the_explicitly_dependent_chat_read(monkeypatch, said, ordering):
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
@@ -4348,6 +4350,11 @@ async def test_a_failed_observation_blocks_only_the_explicitly_dependent_chat_re
     "Survey 'kiln' after the inspector measures 'birch panel'.",
     "Survey 'kiln' after you have not measured 'birch panel'.",
     "Survey 'kiln' after lunch.",
+    "If the inspector is available, survey 'kiln'.",
+    "Survey 'kiln' unless the inspector is unavailable.",
+    "Survey 'kiln' when the temperature drops.",
+    "Survey 'kiln' before lunch.",
+    "Measure 'birch panel' and then survey 'kiln' if the inspector agrees.",
 ])
 def test_a_prerequisite_cannot_be_replaced_by_a_direct_dispatch(said):
     from core.cognition.operation_requests import (
@@ -4361,8 +4368,19 @@ def test_a_prerequisite_cannot_be_replaced_by_a_direct_dispatch(said):
     assert not admits_direct_operation_fallback(said)
 
 
+def test_an_if_question_and_a_quoted_condition_do_not_create_operational_prerequisites():
+    from core.cognition.operation_requests import admits_direct_operation_fallback, has_operation_prerequisite
+
+    assert not has_operation_prerequisite("If X is 5, what is X plus two?")
+    assert admits_direct_operation_fallback("Retrieve 'before winter if possible'.")
+
+
 @pytest.mark.asyncio
-async def test_a_trailing_prerequisite_stays_open_when_the_operation_is_already_bound(monkeypatch):
+@pytest.mark.parametrize("said", [
+    "Survey 'kiln' after the inspector measures 'birch panel'.",
+    "Survey 'kiln' if the inspector approves.",
+])
+async def test_a_trailing_prerequisite_stays_open_when_the_operation_is_already_bound(monkeypatch, said):
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from interface.routes import chat_registered_binding
     from tests.fixtures.binder_transfer_capabilities import DeviceEnergy
@@ -4372,9 +4390,7 @@ async def test_a_trailing_prerequisite_stays_open_when_the_operation_is_already_
     monkeypatch.setattr(chat_registered_binding, "run_bound_operation", perform)
     turn = TurnOutcome()
     with _owned_turn(turn.turn_id), bind_turn(turn):
-        response = await chat_registered_binding.run_registered_binding(
-            "Survey 'kiln' after the inspector measures 'birch panel'."
-        )
+        response = await chat_registered_binding.run_registered_binding(said)
     assert json.loads(response.body)["status"] == "operation_group_open"
     perform.assert_not_awaited()
 

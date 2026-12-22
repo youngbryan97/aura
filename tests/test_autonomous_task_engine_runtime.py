@@ -990,6 +990,11 @@ async def test_registered_reads_keep_the_requested_dependency_in_an_executable_p
     )
     assert not held_plan.steps and "verified prerequisite" in held_plan.context["unbound_result"]
 
+    conditioned = await engine._decompose_goal(
+        "Send a GET request to https://example.com/a if the operator approves.", "missing-condition", None,
+    )
+    assert not conditioned.steps and "verified prerequisite" in conditioned.context["unbound_result"]
+
     changed = goal.replace("HEAD", "DELETE")
     held = await engine._decompose_goal(changed, "effects-in-series", None)
     assert not held.steps and held.context["unbound_result"]

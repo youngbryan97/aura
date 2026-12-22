@@ -588,7 +588,10 @@ async def run_registered_binding(said: str) -> JSONResponse | None:
         item for item in inquiries if item[3] is not None or isinstance(item[4], (PendingArguments, InquiryScopeGap))
     ]
     identified_count = len(identified_operations) + int(identified_file) + len(identified_inquiries) + len(clarifications)
-    if not (identified_operations or identified_file or clarifications) and not any(
+    from core.cognition.operation_requests import has_operation_prerequisite
+
+    requires_prior = await asyncio.to_thread(has_operation_prerequisite, said)
+    if not requires_prior and not (identified_operations or identified_file or clarifications) and not any(
         item[3] is not None for item in identified_inquiries
     ):
         with share_registered_argument_schemas(), share_inquiry_sources():
@@ -598,9 +601,6 @@ async def run_registered_binding(said: str) -> JSONResponse | None:
             recovered = _single_argument_reading(([], None, retention, []))
             if not identified_inquiries or (prior is not None and _completes_arguments(prior, recovered)):
                 return await run_bound_inquiry(said, bound=retention, remember=True)
-    from core.cognition.operation_requests import has_operation_prerequisite
-
-    requires_prior = await asyncio.to_thread(has_operation_prerequisite, said)
     if (identified_count != 1 or requires_prior) and (group := await _serve_operation_group(said)) is not None:
         return group
     if identified_count == 0:

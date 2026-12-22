@@ -303,6 +303,9 @@ Spoken operation sequences now preserve explicit ordering across sentences
 and comma-separated directives. A registered read sequence binds each
 complete clause through its own contract. The task executor checks those
 contracts again before dispatch and records the order as dependencies.
+Requests that put a prerequisite after its dependent operation can still
+bind the earlier action. A conditional request with no verified trigger
+stays open at both chat ingress and task planning.
 Declared result consumers still have to bind a unique typed output from an
 earlier step. A [signed-app trial](evidence/F25_SIGNED_ORDERED_OPERATIONS_2026-12-17.json)
 ran both local reads in order and withheld a dependent read when the
