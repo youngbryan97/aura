@@ -121,6 +121,26 @@ def test_novel_count_inputs_are_bound_by_their_declared_noun_phrases():
     assert reading_of(conflict, tools, points=pointing({declaration: (conflict, 8.0)})) is None
 
 
+@pytest.mark.parametrize(("unit", "expected"), (("centimeters", 30), ("seconds", None)))
+def test_a_novel_tool_takes_the_unit_declared_in_its_question(unit, expected):
+    class FixtureGap(BaseModel):
+        wanted: ClassVar[dict[str, Wanted]] = {
+            "": Wanted("Someone wants the fixture gap set.", ("gap",)),
+        }
+        asked_for: ClassVar[dict[str, str]] = {"gap": "What is the gap in millimeters?"}
+        gap: Annotated[int | None, Field(ge=0, le=40)] = None
+
+    said = f"Set the fixture gap to 3 {unit}."
+    read = reading_of(said, {"fixture_gap": FixtureGap}, points=pointing({
+        FixtureGap.wanted[""].sentence: (said, 8.0),
+        FixtureGap.asked_for["gap"]: (f"3 {unit}", 6.0),
+    }))
+    if expected is None:
+        assert read is None or read.open == ("gap",)
+    else:
+        assert read is not None and read.open == () and read.arguments == {"gap": expected}
+
+
 def test_nothing_is_read_where_nothing_is_asked_for():
     said = "the blue bowls were fired last week"
     assert reading_of(said, TOOLS, points=pointing({Kiln.asked_for["pots"]: ("the blue bowls", 5.0)})) is None

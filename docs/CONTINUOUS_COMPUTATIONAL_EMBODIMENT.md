@@ -525,6 +525,12 @@ counts for the same role leave the request open. A paired CPU replay of
 and without this change. That replay used the direct reader and found
 22 exact, six incorrect and 20 unresolved readings in each run.
 
+A numeric input question that explicitly ends in a unit can also bind a
+measurement in compatible units. The declared schema unit takes precedence.
+A paired direct-reader CPU replay on the same 48 previously opened requests
+went from 22 exact to 24 exact. Both changes were previously unresolved.
+Six incorrect readings persisted and 18 requests remained unresolved.
+
 The paired-delimiter specialist checks arbitrary declared token pairs in one
 pass. It derives the unique shortest closing suffix for a valid prefix or
 identifies the first position that an appended suffix cannot repair. The

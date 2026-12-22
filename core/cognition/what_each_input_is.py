@@ -1335,7 +1335,9 @@ def _has_the_semantic_type(one: Held, kind: ArgumentType | None) -> bool:
     return kind is ArgumentType.ENTITY_NAME and _nominal(value)
 
 
-def _could_be(one: Held, info: Any, kind: ArgumentType | None = None) -> tuple[bool, Any]:
+def _could_be(
+    one: Held, info: Any, kind: ArgumentType | None = None, *, question_unit: QuantityInput | None = None,
+) -> tuple[bool, Any]:
     """Whether what she has could be an input, by the input's own type and limits, and what it is as that type."""
     from pydantic import TypeAdapter, ValidationError
 
@@ -1363,7 +1365,7 @@ def _could_be(one: Held, info: Any, kind: ArgumentType | None = None) -> tuple[b
                 return True, value
         return False, None
     try:
-        unit = next((item for item in _argument_metadata(info) if isinstance(item, QuantityInput)), None)
+        unit = next((item for item in _argument_metadata(info) if isinstance(item, QuantityInput)), question_unit)
         if one.measure is not None:
             if unit is None:
                 return False, None

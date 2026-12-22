@@ -45,7 +45,7 @@ from core.cognition.what_each_input_is import (
     _written_in,
     held_in,
 )
-from core.engineering.units import UnitMagnitude
+from core.engineering.units import QuantityInput, UnitMagnitude
 from core.language.english_grammar import parse
 from core.language.pointing_at_words import Pointed, point
 from core.language.what_she_is_asked_to_do import (
@@ -128,7 +128,10 @@ class _Way:
         if one.sort in ("quoted words", "words") and kind in (ArgumentType.QUOTED_TEXT, ArgumentType.ENTITY_NAME):
             # What is quoted, or pointed at as the answer, is the text or the name that was asked for.
             kind = None
-        fits, value = _could_be(one, info, kind)
+        question_unit = None
+        if one.measure is not None and {int, float} & _kinds(info):
+            question_unit = _question_unit(self.asked_for.get(name, ""))
+        fits, value = _could_be(one, info, kind, question_unit=question_unit)
         return value if fits else None
 
     def names_a_thing(self, name: str) -> bool:
@@ -251,6 +254,22 @@ def _count_role(question: str) -> str:
                if word.lemma_ == "many" and word.head.pos_ == "NOUN"
                and any(child.lemma_ == "how" and child.dep_ == "advmod" for child in word.children)]
     return _role_label(counted[0].head, unit_at=counted[0].i) if len(counted) == 1 else ""
+
+
+def _question_unit(question: str) -> QuantityInput | None:
+    """Read a unit supplied by the field's own question."""
+    document = parse(question) if question else None
+    if document is None:
+        return None
+    for word in document:
+        if (word.dep_ == "pobj" and word.head.lemma_ == "in" and not tuple(word.children)
+                and word.head.i + 1 == word.i and all(tail.is_punct for tail in document[word.i + 1:])):
+            for unit in dict.fromkeys((word.text, word.lemma_)):
+                try:
+                    return QuantityInput(unit)
+                except (KeyError, ValueError):
+                    continue
+    return None
 
 
 def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed]) -> dict[str, Held] | None:
