@@ -43,8 +43,8 @@ Where her record shows a judge better than her own look (core/cognition/who_judg
 out by that judge (``a_better_ones_look``), looking at as many positions as her look's time affords it. Her own search
 cannot examine a better one: MEASURED 3 December 2026 on 1,699 positions of her games, every examiner made of her
 search judged worse two judgements that Stockfish and 240 games each showed better (learning_from_a_better_one_at_a_
-board._the_examiner). So an answer a better one worked out stands at the board under the rules it was worked out by,
-and is not put to her look at game pace to check, which would turn a stronger answer back for a weaker one. On 4
+board._the_examiner). That finding measured the relative judges. Externally chosen answers remain practice data
+and do not enter the live decision cache. On 4
 December 2026, in a game in her model against the program at full strength, one move of hers cost 190 hundredths of a
 piece by Stockfish to depth 24; her look chose it at 2.5 s and again at 10 s, and only under a judgement Stockfish had
 taught her did a 10 s look find Stockfish's own best.
@@ -273,12 +273,10 @@ class Prepared:
 
     @staticmethod
     def certified(held: dict[str, Any], family: Any, weights: Any = None) -> bool:
-        """Whether an answer was worked out under the rules she plays by now (``the_rules_of``) and, given her
-        ``weights``, under the judgement she plays by now (``judged_by``), or by a judge her record showed better than
-        her look (``by_a_better_one``), whose answer her judgement does not change: else it is a hint."""
-        if held.get("rules") != the_rules_of(family):
+        """Whether an internally worked answer matches the current rules and judgment."""
+        if held.get("by_a_better_one") or held.get("rules") != the_rules_of(family):
             return False
-        return weights is None or bool(held.get("by_a_better_one")) or held.get("judged_by") == judged_by(weights)
+        return weights is None or held.get("judged_by") == judged_by(weights)
 
     def prepare(self, family: Any, start: Any, weights: Any, *, they_answered: Any = None, went_wrong: Any = None,
                 positions: int, plies: int, seconds: float = LOOKS_FOR_S, threads: int = 1, search: Any = None,
@@ -304,7 +302,7 @@ class Prepared:
         six. An ask costs the share of a look its time comes to: against a program that answers at once, asking takes
         none of her looks, and against one that thinks for a few seconds, a few seconds' worth. With
         ``by_a_better_one`` (the name of the judge her record shows better than her look whose look ``search`` is),
-        each answer is kept as that judge's, to stand at the board whatever her own judgement becomes. No look or ask
+        each answer is kept as that judge's practice result. No look or ask
         is begun once ``called_away`` says she is wanted elsewhere. ``reached``, where given, gathers the share of her
         games that reach each situation of hers whose answer is new: worked out again to the answer she held, it
         changes nothing she will do. How many situations it worked out or asked about."""

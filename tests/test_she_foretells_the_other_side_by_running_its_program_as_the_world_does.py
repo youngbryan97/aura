@@ -241,7 +241,7 @@ def test_a_program_that_answers_nothing_her_rules_allow_ends_the_round() -> None
     assert done == 1 and len(searched) == 1
 
 
-def test_at_the_board_she_thinks_on_their_time_about_the_answer_their_program_gave_where_they_gave_none() -> None:
+def test_an_offline_opponent_forecast_is_not_used_for_live_pondering() -> None:
     import core.agency.playing_pieces_by_kind as playing
     from core.agency.how_the_pieces_move import HowThePiecesMove
     from core.agency.pieces_by_their_kind import Move
@@ -260,12 +260,9 @@ def test_at_the_board_she_thinks_on_their_time_about_the_answer_their_program_ga
         line = [mine, other]
         by = "compiled"
 
-    playing._expect_back(game, CHESS, mine, _Found(), prepared)
-    assert game.expected is not None and game.expected[0] == foretold
-    # Asked among other choices than she has there, what the copy gave does not count: her search's expectation does.
-    prepared.foretold[_key(_a_place(made))]["among"] = "other choices"
-    playing._expect_back(game, CHESS, mine, _Found(), prepared)
-    assert game.expected[0] == other
+    assert prepared.foretold_most(_a_place(made), among(moves(CHESS, made))) == _named(foretold)
+    playing._expect_back(game, CHESS, mine, _Found())
+    assert game.expected is not None and game.expected[0] == other
 
 
 def test_where_the_other_side_moves_first_the_copys_board_is_lined_up_with_it(tmp_path: Path, monkeypatch) -> None:

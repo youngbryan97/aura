@@ -222,7 +222,7 @@ def a_game_unseen(kept: dict[str, Any], rehearsal: Any, *, family: Any, first: i
         if found is None or found.move is None:
             return None
         game.last_share = thinks
-        _expect_back(game, family, found.move, found, prepared)
+        _expect_back(game, family, found.move, found)
         # Kept as a judgement where it was one, as at a board: not the only move, nor one worked out to the end.
         if found.by not in ("the only move", "worked out to the end", "nothing can change after it"):
             _judged(game, _a_place(position, rules.start, family), found.move, found)

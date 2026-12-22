@@ -1,10 +1,4 @@
-"""Where her record shows a judge better than her own look, the situations she prepares are worked out by it, and what
-it worked out stands at the board (core/agency/thinking_before_it_comes.py).
-
-Her own search cannot examine a better one: measured 3 December 2026, every examiner made of her search judged worse
-two judgements that a stronger program and 240 games each showed better. A prepared answer put to her game-pace look
-to check would be turned back exactly where the better one saw further.
-"""
+"""External coaches can supply practice data without selecting the live action."""
 from __future__ import annotations
 
 import time
@@ -32,27 +26,21 @@ def _the_last_offered(asked: list) -> object:
     return choose
 
 
-def test_an_answer_a_better_one_worked_out_stands_whatever_her_judgement_and_falls_with_her_rules() -> None:
+def test_an_externally_prepared_answer_cannot_bypass_native_decision_with_matching_rules() -> None:
     start, weights = CHESS.the_start(), first_weights(CHESS)
     prepared = Prepared()
     prepared.prepare(CHESS, start, weights, positions=1, plies=2, seconds=0.05, search=a_better_ones_look(
         _the_last_offered([]), JUDGE, at_least=1_000), by_a_better_one=JUDGE)
-    held = prepared.answer(_a_place(start), among(moves(CHESS, start)))
+    # Previously retained books pass through exactly the same admission boundary.
+    retained = Prepared.from_bytes(prepared.as_bytes())
+    legal = moves(CHESS, start)
+    held = retained.answer(_a_place(start), among(legal))
     assert held["by_a_better_one"] == JUDGE
     game = _Game(learned=HowThePiecesMove.from_the_start(CHESS.rows, CHESS.columns, dict(start.cells)),
                  believed=start)
-    assert _worked_out_ahead(prepared, game, CHESS, weights, moves(CHESS, start)).by == "worked out ahead"
-    # Her own judgement changed since: the better one's answer does not rest on it.
-    other = replace(weights, tempo=weights.tempo + 7)
-    assert _worked_out_ahead(prepared, game, CHESS, other, moves(CHESS, start)).by == "worked out ahead"
-    # Her rules changed elsewhere: it was worked out under rules she no longer plays by, and is a hint.
-    grown = replace(CHESS, count_to_draw=CHESS.count_to_draw + 1)
-    assert _worked_out_ahead(prepared, game, grown, weights, moves(grown, start)).by == "worked out ahead, to check"
-    # Its move would bring back a situation of this game, which the better one was not shown.
-    move = next(m for m in moves(CHESS, start) if _named(m) == held["move"])
-    game.believed = replace(start, seen=(after(CHESS, start, move).key(),))
-    assert _worked_out_ahead(prepared, game, CHESS, weights, moves(CHESS, game.believed)).by == \
-        "worked out ahead, to check"
+    assert not retained.certified(held, CHESS, weights)
+    assert _worked_out_ahead(retained, game, CHESS, weights, legal) is None
+    assert _worked_out_ahead(retained, game, CHESS, None, legal) is None
 
 
 def test_her_own_answers_are_still_held_to_the_judgement_they_were_worked_out_under() -> None:
