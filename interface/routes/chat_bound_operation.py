@@ -34,7 +34,7 @@ def _inbox_output(arguments: Mapping[str, Any], result: Mapping[str, Any], *, bo
 def _inbox_search_output(arguments: Mapping[str, Any], result: Mapping[str, Any], *, body_limit: int) -> OperationOutput:
     """Bind the result to the query and its entire requested calendar scope."""
     if any(arguments.get(field) != result.get(field)
-           for field in ("query", "search_field", "received_month", "received_year")):
+           for field in ("query", "search_field", "received_month", "received_year", "mailbox_selection")):
         return OperationOutput("The inbox did not confirm the requested search.", status="operation_output_unavailable")
     return _inbox_previews(arguments.get("limit"), result.get("total"), result.get("results"),
                            result.get("effect_verified"), "No inbox messages matched the search.", body_limit=body_limit)

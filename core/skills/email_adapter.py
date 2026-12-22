@@ -273,7 +273,8 @@ class EmailInput(BaseModel):
     received_year: Annotated[
         int | None, ArgumentRole("received year", designation="year"), OperationField("mode", _SEARCH_MODE),
     ] = Field(None, ge=1, le=9998)
-    mailbox_selection: Literal["unread", "all"] = Field("unread", description="Inbox messages eligible for previews")
+    mailbox_selection: Literal["unread", "all"] | None = Field(
+        None, description="Which inbox messages count. When it is not said, a check takes the unread and a search takes all.")
     limit: Annotated[
         int, RecentCollection("check", "inbox", "for", "email", "check", _MAX_MAILBOX_RESULTS,
                               ("mailbox_selection", "all"), ordered_by_default=True, delivery="show",
@@ -284,6 +285,12 @@ class EmailInput(BaseModel):
     ] = Field(10, description="Max results for 'check' / 'search'")
     in_reply_to: str | None = Field(None, description="Message-ID to reply to (internal use)")
     references: str | None = Field(None, description="References header (internal use)")
+
+    @model_validator(mode="after")
+    def settle_which_messages_count(self):
+        if self.mailbox_selection is None:
+            self.mailbox_selection = {"check": "unread", "search": "all"}.get(self.mode)
+        return self
 
     @model_validator(mode="after")
     def check_mailbox_window(self):
@@ -976,6 +983,7 @@ class EmailAdapterSkill(BaseSkill):
             window = calendar_month_bounds(params.received_year, params.received_month)
         addr, pwd = await asyncio.to_thread(self._get_creds)
         limit = self._bounded_limit(params.limit)
+        selection = params.mailbox_selection
 
         def _imap_search():
             with imaplib.IMAP4_SSL(self.IMAP_HOST, self.IMAP_PORT, timeout=self.timeout_seconds) as mail:
@@ -983,7 +991,7 @@ class EmailAdapterSkill(BaseSkill):
                 selected, _ = mail.select("INBOX", readonly=True)
                 if selected != "OK":
                     return {"ok": False, "error": "The inbox could not be opened for reading."}
-                keys = []
+                keys = ["UNSEEN"] if selection == "unread" else []
                 if window is not None:
                     start, end = (f"{value.day:02d}-{imaplib.Months[value.month]}-{value.year:04d}" for value in window)
                     keys.extend(("SINCE", start, "BEFORE", end))
@@ -992,7 +1000,7 @@ class EmailAdapterSkill(BaseSkill):
                     keys.extend((search_field, b'"' + escaped + b'"'))
                     status, data = mail.uid("SEARCH", "CHARSET", "UTF-8", *keys)
                 else:
-                    status, data = mail.uid("SEARCH", None, "ALL")
+                    status, data = mail.uid("SEARCH", None, *(keys or ["ALL"]))
                 if status != "OK" or not data or not isinstance(data[0], bytes):
                     return {"ok": False, "error": "The inbox did not return a confirmed search result."}
                 uids = set(data[0].split())
@@ -1016,7 +1024,7 @@ class EmailAdapterSkill(BaseSkill):
                 return {
                     "ok": True, "results": messages, "query": query, "total": len(uids),
                     "received_month": params.received_month, "received_year": params.received_year,
-                    "search_field": search_field,
+                    "search_field": search_field, "mailbox_selection": selection,
                     "effect_verified": len(messages) == len(newest),
                 }
 

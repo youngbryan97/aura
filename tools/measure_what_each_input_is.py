@@ -68,11 +68,17 @@ def _same(given: Any, meant: Any) -> bool:
 
 def judged(case: Case, given: Mapping[str, Any], *, include_all: bool = False) -> tuple[str, list[str]]:
     """How what was given came out, and why where it is not exact. What is as the form has it anyway is not judged."""
-    fields = form_of(case).model_fields
+    form = form_of(case)
+    fields = form.model_fields
+    try:
+        # A form may settle an input by the others: a mail search looks through all of it, and a check through what is unread.
+        anyway = form(**{name: value[0] if isinstance(value, list) else value for name, value in case.given.items()}).model_dump()
+    except (TypeError, ValueError):
+        anyway = {}
     aside = frozenset() if include_all else NOT_JUDGED.get(case.ability, frozenset()) - (case.given.keys() | case.open)
     said = {name: value for name, value in given.items() if name not in aside and (
         name in case.given or name in case.open or name not in fields or fields[name].is_required()
-        or not _same(value, [fields[name].get_default(call_default_factory=True)]))}
+        or not _same(value, [anyway.get(name, fields[name].get_default(call_default_factory=True))]))}
     wrong = [f"{name}={value!r}" for name, value in said.items() if name not in case.given or not _same(value, case.given[name])]
     if wrong:
         return WRONG, wrong
