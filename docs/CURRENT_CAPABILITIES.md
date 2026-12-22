@@ -9,13 +9,13 @@
 > [All docs](DOCUMENTATION_INDEX.md) · [Glossary](GLOSSARY.md) · [Worked formulas](FORMULAS.md)
 <!-- reader-navigation:end -->
 
-Source reviewed on 30 November 2026 at [`2db0d674b`](https://github.com/youngbryan97/aura/commit/2db0d674b96c24b77c191f83502e430c0bd5f7fd).
+Source reviewed on 21 December 2026 at [`635032024`](https://github.com/youngbryan97/aura/commit/635032024a5de6dde8d79dfafb33c1a5377c2f25).
 Aura is a local Mac assistant that can talk with you, keep track of work,
 use tools, and learn some things from what happens. This guide describes what
 the current software can attempt, examples that worked, and what the tests
 still leave open.
 
-[Watch the demos](DEMOS_AND_RELATED_WORK.md#the-seven-recordings) ·
+[Watch the demos](DEMOS_AND_RELATED_WORK.md#recorded-demos) ·
 [Install Aura](../INSTALL.md) · [Technical architecture](../ARCHITECTURE.md)
 
 ## Contents
@@ -39,8 +39,15 @@ windows ended up and retain their prior positions.
 
 The current conversation path prepares recall and other readings alongside each other, then uses them
 to answer or start work. A question that needs outside information can go
-through the browser. A question about this conversation, Aura's records, or
-a calculation can take a different route.
+through the browser. Supported calculations and some questions about Aura's
+operations can be answered from checked results or runtime records. A signed
+20 December probe delivered one answer of each kind and replayed them in
+their originating chat sessions. For dated web questions the search
+path checks publisher article pages for source text and dates. It can
+follow links or a feed from a publisher collection to an article. The
+latest correction has direct instrument evidence. Its signed chat replay
+is still open. [Signed delivery probe](evidence/F25_SIGNED_SCOPED_DELIVERY_AND_WINDOW_READ_2026-12-20.json) ·
+[December search record](AURA_1_0_MASTER_TODO.md#original-13-item-continuation-docket)
 [User guide](USER_GUIDE.md) · [Voice and media](AMBIENT_VOICE_AND_MEDIA.md) ·
 [Technical guide to taking requests](REQUESTS_AND_WORK.md)
 
@@ -66,7 +73,9 @@ available permission can be held for the owner to review on the Mac.
 
 The making and restart paths have live examples in the November work record.
 One flat-sharing app reached 41 of 43 checks in a recorded run. A later
-dinner-planning app still had controls that failed in use. The acceptance
+dinner-planning app still had controls that failed in use. On 7 December
+a film-library app passed 36 automated checks. Hands-on use found three
+defects, including Undo switching tabs. The acceptance
 items for consistently finished apps and across-session work remain open.
 [Technical guide to taking requests](REQUESTS_AND_WORK.md) ·
 [Building and testing programs](BUILDING_AND_TESTING_PROGRAMS.md)
@@ -77,10 +86,15 @@ The board-game system records what the board offers and what actually
 happens after a move. It can infer candidate movement rules, search with
 them, keep useful positions for later, and practice a recorded game while
 idle. It records when it read the board, whether an input was accepted, and
-what the game reported at the end. The November work uses chess-like boards
-and draughts. The 2048 and Pong videos come from earlier paths.
-[Board-game learning and practice](LEARNING_FROM_GAMES.md) ·
-[Videos](DEMOS_AND_RELATED_WORK.md#the-seven-recordings)
+what the game reported at the end. Practice can use better judges to teach
+position evaluation and can reuse checked endings within their rule scope.
+
+In Demo 08, Aura reads and plays through En Croissant, uses its own search,
+and draws Stockfish 19 by threefold repetition after 63 moves. The same
+match is available at real time and 3× speed. The published series reports
+three draws and two losses across five finished games at those settings.
+[Demo 08 and settings](DEMOS_AND_RELATED_WORK.md#demo-08) ·
+[Board-game learning and practice](LEARNING_FROM_GAMES.md)
 
 ## Understand how it chooses its own work
 
@@ -133,6 +147,14 @@ tasks. The broader everyday-use comparison remains open. A separate
 reasoning experiment recorded a typed answer successfully checked by the
 deep reasoning path. A matched-budget follow-up on 54 requests found zero
 gains and zero losses over the original drafts on that tested revision.
+
+December added a first-run outside audit of registered request binding,
+checked strategy proofs over supplied models, and transfer between
+differently named finite worlds. The ledger keeps broader end-to-end
+acceptance open. [Semantic binder](SEMANTIC_BINDER.md) ·
+[Universal Floor results](F25_SYMBOLIC_REASONING_PLAN.md#december-results) ·
+[Structural Rosetta Stone follow-on](STRUCTURAL_ROSETTA_STONE.md) ·
+[F-Ledger status](F_LEDGER_STATUS.md)
 
 The November subjecthood preprint reports 24/24 under ISC-v7 on its
 confirmatory run. Its findings describe the specified operational tests.

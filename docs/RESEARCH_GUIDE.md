@@ -9,7 +9,7 @@
 > [All docs](DOCUMENTATION_INDEX.md) · [Glossary](GLOSSARY.md) · [Worked formulas](FORMULAS.md)
 <!-- reader-navigation:end -->
 
-Status: Guide · Includes the November 2026 preprint results
+Status: Guide · Includes the November preprint and December 2026 software results
 
 Aura gives researchers a system they can change while keeping the rest of
 an experiment comparable. For example, save a running moment, restore it twice,
@@ -17,7 +17,7 @@ change memory in one copy, and measure what happens to attention or recall.
 The same app can talk, use the screen, and work through a task in front of a
 user. [Software tour](PLAIN_ENGLISH_GUIDE.md) ·
 [Worked variables](VARIABLES_EXPLAINED.md) ·
-[Demo recordings](DEMOS_AND_RELATED_WORK.md#the-seven-recordings)
+[Demo recordings](DEMOS_AND_RELATED_WORK.md#recorded-demos)
 
 ## Follow a claim to its evidence
 
@@ -35,7 +35,10 @@ program building, game practice, and source repair.
 | What is the experiment meant to test? | [ISC explained](ISC_EXPLAINED.md), [worked variables](ISC_VARIABLES.md), [readers' guide](ISC_READERS_GUIDE.md) | Definition, comparison, decision rule and open questions |
 | How was it measured? | [ISC reproduction](ISC_REPRODUCTION.md) and the linked frozen protocols | Commands from the actual manifest, measurement readers, artifacts and refusal reasons |
 | Does the reasoning machinery help? | [RLC programme](RECURSIVE_LATENT_CORTEX.md), [reasoning engines](REASONING_ENGINES.md) | Task family, held-out results, public answers and qualification status |
-| What did a demonstration show? | [Demos and evidence](DEMOS_AND_RELATED_WORK.md) | Footage, fixture, script or controlled experiment, with that scope retained |
+| How does Aura bind a request to an operation? | [Semantic binder](SEMANTIC_BINDER.md) | Exact arguments, typed gaps, dispatch errors, and first run versus replay |
+| What can Aura calculate or transfer with a proof? | [Universal Floor](F25_SYMBOLIC_REASONING_PLAN.md#december-results), [Structural Rosetta Stone follow-on](STRUCTURAL_ROSETTA_STONE.md) | Supplied rules and observations, independent checks, and unresolved cases |
+| What did a demonstration show? | [Demos and evidence](DEMOS_AND_RELATED_WORK.md), [Stockfish match](DEMOS_AND_RELATED_WORK.md#demo-08) | Recorded outcome, setup, and what the recording tests |
+| What remains on the F-Ledger? | [F-Ledger status](F_LEDGER_STATUS.md) | The criterion and the evidence for that entry |
 | Where is a particular document? | [Complete document map](DOCUMENTATION_INDEX.md) | Whether it is a current guide, historical record, frozen standard or generated report |
 
 ## The current ISC qualification matters

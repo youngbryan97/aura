@@ -4,23 +4,24 @@ Status: Generated navigation · Updated 2026-11-21
 
 | If you want to | Start here |
 |---|---|
-| See Aura use a computer | [Seven recorded demos](DEMOS_AND_RELATED_WORK.md#the-seven-recordings) |
+| See Aura use a computer | [Recorded demos](DEMOS_AND_RELATED_WORK.md#recorded-demos) |
 | Understand how Aura works | [Plain-English tour](PLAIN_ENGLISH_GUIDE.md) · [Variables and examples](VARIABLES_EXPLAINED.md) |
 | Run it or get help | [Install](../INSTALL.md) · [Use the app](USER_GUIDE.md) · [Operate and troubleshoot](OPERATOR_GUIDE.md) |
 | Read about the subjecthood experiments | [What ISC asks](ISC_EXPLAINED.md) · [Results and open questions](ISC_STATUS.md) |
+| Follow the F-Ledger | [Status](F_LEDGER_STATUS.md) · [Semantic binder](SEMANTIC_BINDER.md) · [Floor](F25_SYMBOLIC_REASONING_PLAN.md#december-results) · [Checked transfer](STRUCTURAL_ROSETTA_STONE.md) |
 | Check a project claim | [Research guide](RESEARCH_GUIDE.md) · [Claims and their evidence](../CLAIMS_MATRIX.md) |
 
 Below is the full inventory. Use a guide for an explanation and a dated record for what happened in a particular run. Frozen protocols, standards, and generated references give the original rules or their source.
 
 [Guides](#guide-or-reference) · [Open work](#living-status-or-append-only-ledger) · [Standards and policies](#standard-policy-or-contributor-reference) · [Generated references](#generated-reference) · [Historical records](#historical-or-frozen-record)
 
-**1023 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
+**1026 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
 
 Definitions, examples and reading notes come from [the reviewed topic catalogue](../config/documentation_reading_topics.json). Regenerate navigation with `python tools/render_reader_navigation.py`; verify it with `--check`.
 
 ## Guide or reference
 
-177 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
+179 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
 
 | Page | Plain-language context |
 |---|---|
@@ -137,10 +138,12 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [R Runtime Acceptance Matrix](R_RUNTIME_ACCEPTANCE_MATRIX.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
 | [The science behind the ideas, and what each source supports](SCIENCE_AND_SOURCES.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
 | [Scoped Computational Knowledge](SCOPED_COMPUTATIONAL_KNOWLEDGE.md) | [Engineering calculations and drawings](PLAIN_ENGLISH_GUIDE.md#engineering) |
+| [Aura’s semantic binder](SEMANTIC_BINDER.md) | [Reasoning and checking answers](PLAIN_ENGLISH_GUIDE.md#reasoning) |
 | [SIMA 2 in Aura](SIMA2_ADAPTATION.md) | [Visual control and moving worlds](PLAIN_ENGLISH_GUIDE.md#vision) |
 | [Aura SLO Contract](SLO.md) | [Staying alive and recovering](PLAIN_ENGLISH_GUIDE.md#reliability) |
 | [What eighteen records do, and which of it she cannot do yet](SOUL.md) | [Affect and operating condition](PLAIN_ENGLISH_GUIDE.md#affect) |
 | [Spark pre-training legs (F7, Fable lane)](SPARK_PRETRAINING_LEGS.md) | [Learning and kept procedures](PLAIN_ENGLISH_GUIDE.md#learning) |
+| [From the Structural Rosetta Stone to checked transfer](STRUCTURAL_ROSETTA_STONE.md) | [Reasoning and checking answers](PLAIN_ENGLISH_GUIDE.md#reasoning) |
 | [The Intrinsic Subject Core battery](SUBJECT_CORE.md) | [ISC and the subjecthood research](PLAIN_ENGLISH_GUIDE.md#isc) |
 | [Subject Core v25: the intrinsic carrier](SUBJECT_CORE_V25.md) | [ISC and the subjecthood research](PLAIN_ENGLISH_GUIDE.md#isc) |
 | [Terminology](TERMINOLOGY.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
@@ -204,12 +207,13 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 
 ## Living status or append-only ledger
 
-4 pages. Current status and append-only entries share a file. Read the latest scoped item without erasing earlier history.
+5 pages. Current status and append-only entries share a file. Read the latest scoped item without erasing earlier history.
 
 | Page | Plain-language context |
 |---|---|
 | [Aura 1.0 master work queue](AURA_1_0_MASTER_TODO.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
 | [Aura Execution Tracker](AURA_EXECUTION_TRACKER.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
+| [F-Ledger status](F_LEDGER_STATUS.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
 | [RLC Spark Execution Ledger](RLC_SPARK_EXECUTION_LEDGER.md) | [Reasoning and checking answers](PLAIN_ENGLISH_GUIDE.md#reasoning) |
 | [The open list](THE_OPEN_LIST.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 

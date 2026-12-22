@@ -11,8 +11,7 @@
 
 When you ask Aura to build something or use an app, it has to determine what
 you want, find the part that can do it, and tell you what actually happened.
-On 30 November 2026, those jobs span the chat path, the work queue, and the
-permission system described here.
+These jobs span the chat path, the work queue, and the permission system.
 
 ## Contents
 
@@ -25,11 +24,14 @@ permission system described here.
 ## Reading the request
 
 The chat path distinguishes a question, a request to act, and something Aura
-says it will do. It can read those distinctions from the conversation and
-model state. The result travels to the component that carries out the work.
-The earlier prompt or a generated reply alone gives no evidence of a
-finished action. The tool and work records supply the evidence used to
-check a claim about the result.
+says it will do. For supported requests, the semantic binder uses the
+conversation and registered tools to resolve the requested operation and
+its inputs. The responsible component runs the operation and returns a
+record of what happened. When a completion claim names an operation and
+input in that record, a matching attempt needs a verified outcome before
+Aura can report completion. An unconfirmed attempt leaves the result open.
+[Semantic binder](SEMANTIC_BINDER.md) ·
+[Completion-evidence tests](../tests/test_what_her_record_refutes.py)
 
 The request-handling code lives in [`core/understanding`](../core/understanding/).
 The [chat entry point](../interface/routes/chat_what_is_asked.py) reads what
@@ -39,7 +41,8 @@ describes what the action needs to show.
 
 The [request-state reader](../core/brain/llm/her_states_at_a_turn.py) can
 classify the conversation from intermediate model calculations without
-generating a reply. The source records a 23 November fitted-classifier
+generating a reply and remains available for some request recognition
+paths. The source records a 23 November fitted-classifier
 comparison on 135 held-out sentences with a 9B model from the same family:
 94.8% on the 13-way classification and 97.8% on whether someone asked for
 anything. These are scores for the stated dataset and reader. Live request
@@ -52,7 +55,10 @@ progress, and a record of what remains. The
 [work route](../interface/routes/work.py) serves that record to the Work
 panel. [The background runner](../core/understanding/carrying_out.py) picks
 up retained requests. [The runtime work marker](../core/runtime/work_somebody_asked_for.py)
-lets idle activities give way to requested builds.
+lets idle activities give way to requested builds. Screen work can continue
+alongside chat. Its pending progress and result are delivered to the
+conversation and work record they belong to. [Screen work delivery](../interface/routes/chat_work_beside.py) ·
+[Conversation-switch test](../tests/test_work_at_the_screen_goes_on_beside_the_conversation.py)
 
 The November ledger records one app repair interrupted by shutdown and
 resumed shortly after launch. Restart behavior for interrupted requests is

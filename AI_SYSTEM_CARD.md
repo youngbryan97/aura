@@ -52,12 +52,15 @@ What she does:
 
 ## System Architecture
 
-The November source adds durable program-building work, an owner approval
-card for held actions, board-game learning and practice, and scheduled
-utility programs that can run outside the assistant process. The
-[capability guide](docs/CURRENT_CAPABILITIES.md) describes their acceptance
-status. The [architecture reference](ARCHITECTURE.md#21-request-interpretation-and-durable-work)
-links each path to its implementation.
+Aura has durable program-building work, an owner approval card for held
+actions, board-game learning and practice, and scheduled utility programs
+that can run outside the assistant process. The semantic binder grounds
+supported requests in declared operations and inputs. The operation's
+result and effect checks supply evidence for the reply.
+[Capability guide](docs/CURRENT_CAPABILITIES.md) ·
+[Architecture reference](ARCHITECTURE.md#21-request-interpretation-and-durable-work) ·
+[Semantic binder evaluation](docs/SEMANTIC_BINDER.md) ·
+[F-Ledger status](docs/F_LEDGER_STATUS.md)
 
 
 ```

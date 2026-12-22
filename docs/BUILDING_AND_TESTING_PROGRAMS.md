@@ -12,7 +12,6 @@
 An app that opens can still have a Save button that does nothing. Aura's
 program builder turns a request into checks it can run, then uses the results
 to decide what to keep. It supports browser apps, games, and Python tools.
-This page describes the path reviewed on 30 November 2026.
 
 ## From request to working draft
 
@@ -47,7 +46,7 @@ standing version.
 The [browser repair search](../core/making/searching.py) and
 [Python repair search](../core/making/searching_python.py) try candidates.
 [Program-building tests](../tests/test_making_programs.py) cover the
-pipeline. The pinned source includes the latest checks for
+pipeline. The November changes include checks for
 [headings in app reports](https://github.com/youngbryan97/aura/commit/2ebc59b42)
 and [changes visible in play](https://github.com/youngbryan97/aura/commit/2db0d674b).
 
@@ -68,9 +67,12 @@ earlier. The current program's tests still decide whether to keep it.
 The November record includes a kite-game build with 26 of 28 checks
 passing and a flat-sharing app that reached 41 of 43 after revision.
 The dinner-planning example surfaced controls that did not work. Those
-runs establish what happened to those projects. The F17 question of
-consistently delivering a complete, polished result remains open.
-[November work and acceptance record](AURA_1_0_MASTER_TODO.md#6-bryans-evaluation-fixes-f01-to-f12)
+runs establish what happened to those projects. On 7 December, a
+film-library app passed 36 automated checks. Hands-on use found an
+incorrect plural label, a watched status that could only be changed
+in its form, and Undo returning to a previous tab. The F17 criterion
+of consistently delivering a complete, polished result remains open.
+[Recorded runs and acceptance criteria](AURA_1_0_MASTER_TODO.md#6-bryans-evaluation-fixes-f01-to-f12)
 
 [How requests survive a restart](REQUESTS_AND_WORK.md) ·
 [How Aura checks repairs to its own source](RSI_ARCHITECTURE.md)

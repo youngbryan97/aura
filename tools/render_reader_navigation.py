@@ -39,7 +39,7 @@ GENERATED = {
 }
 LIVING_STATUS = {
     "docs/AURA_1_0_MASTER_TODO.md", "docs/AURA_EXECUTION_TRACKER.md",
-    "docs/RLC_SPARK_EXECUTION_LEDGER.md", "docs/THE_OPEN_LIST.md",
+    "docs/RLC_SPARK_EXECUTION_LEDGER.md", "docs/THE_OPEN_LIST.md", "docs/F_LEDGER_STATUS.md",
 }
 RECORDS = {
     "CHANGELOG.md", "docs/SUBJECT_CORE_TARGET.md", "docs/SUBJECT_CORE_WORK_LOG.md",
@@ -93,6 +93,7 @@ OVERRIDES = {
     "docs/G_GENERALIZATION_REPAIR_DESIGN.md": "reasoning",
     "docs/INTRINSIC_RECURRENCE.md": "reasoning",
     "docs/RLC_KNOWLEDGE_SOURCE_MATRIX.md": "reasoning",
+    "docs/STRUCTURAL_ROSETTA_STONE.md": "reasoning",
     "docs/FLAGSHIP_READINESS.md": "measurement",
     "docs/OMEGA_CAPABILITY_MATRIX.md": "measurement",
     "docs/AURA_RISK_REGISTER.md": "reliability",
@@ -193,7 +194,7 @@ def tour(topics: list[dict], date: str) -> str:
     doc = "docs/PLAIN_ENGLISH_GUIDE.md"
     out = ["# Aura in plain English", "", f"Status: Guide · Reading explanations updated {date}", "",
            "Aura is an experimental AI desktop assistant and a cognitive architecture for Apple Silicon Macs. You can talk to it, ask it to look something up, or give it work in an app. The language model drafts the reply. Other parts keep track of work, decide what to do, check permissions, and record what happened.", "",
-           "Start with a task you recognise. You can watch Aura work through a game or build a small document editor in the [recorded demos](DEMOS_AND_RELATED_WORK.md#the-seven-recordings). The topics below explain the software behind those examples. For measured outcomes, see each topic’s evidence and the [claim boundaries](../CLAIMS_NOT_SUPPORTED.md). The [ISC status page](ISC_STATUS.md) covers the separate subjecthood experiments.", "",
+           "Start with a task you recognise. You can watch Aura work through a game or build a small document editor in the [recorded demos](DEMOS_AND_RELATED_WORK.md#recorded-demos), including a [full chess game against Stockfish 19](DEMOS_AND_RELATED_WORK.md#demo-08). The topics below explain the software behind those examples. For measured outcomes, see each topic’s evidence and the [claim boundaries](../CLAIMS_NOT_SUPPORTED.md). The [ISC status page](ISC_STATUS.md) covers the separate subjecthood experiments.", "",
            "The [scientific source map](SCIENCE_AND_SOURCES.md) explains the research behind the ideas, what each source supports and where Aura's own evidence is required.", "",
            "## A short explanation you can use", "",
            "> Aura is a Mac assistant built to carry work across conversations. It can pick up an earlier task, use information you gave it, and check whether it has permission to act. If it changes a file, the record can tell you what it tried and what happened. The research measures where those features actually help.", "",
@@ -273,10 +274,11 @@ def document_map(root: Path, paths: list[str], topics: list[dict], date: str) ->
         groups.setdefault(category(path, text), []).append((path, title, topic_for(path)))
     out = ["# Aura documentation: every tracked Markdown page", "", f"Status: Generated navigation · Updated {date}", "",
            "| If you want to | Start here |", "|---|---|",
-           "| See Aura use a computer | [Seven recorded demos](DEMOS_AND_RELATED_WORK.md#the-seven-recordings) |",
+           "| See Aura use a computer | [Recorded demos](DEMOS_AND_RELATED_WORK.md#recorded-demos) |",
            "| Understand how Aura works | [Plain-English tour](PLAIN_ENGLISH_GUIDE.md) · [Variables and examples](VARIABLES_EXPLAINED.md) |",
            "| Run it or get help | [Install](../INSTALL.md) · [Use the app](USER_GUIDE.md) · [Operate and troubleshoot](OPERATOR_GUIDE.md) |",
            "| Read about the subjecthood experiments | [What ISC asks](ISC_EXPLAINED.md) · [Results and open questions](ISC_STATUS.md) |",
+           "| Follow the F-Ledger | [Status](F_LEDGER_STATUS.md) · [Semantic binder](SEMANTIC_BINDER.md) · [Floor](F25_SYMBOLIC_REASONING_PLAN.md#december-results) · [Checked transfer](STRUCTURAL_ROSETTA_STONE.md) |",
            "| Check a project claim | [Research guide](RESEARCH_GUIDE.md) · [Claims and their evidence](../CLAIMS_MATRIX.md) |", "",
            "Below is the full inventory. Use a guide for an explanation and a dated record for what happened in a particular run. Frozen protocols, standards, and generated references give the original rules or their source.", "",
            "[Guides](#guide-or-reference) · [Open work](#living-status-or-append-only-ledger) · [Standards and policies](#standard-policy-or-contributor-reference) · [Generated references](#generated-reference) · [Historical records](#historical-or-frozen-record)", "",

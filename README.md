@@ -3,9 +3,10 @@
 Aura is an experimental AI desktop assistant and a cognitive architecture
 for Apple Silicon Macs. It can talk with you by voice or text, look things up
 in a local copy of Wikipedia, and work with apps, files, and webpages when
-given access. The demos show Aura winning a game of 2048, fixing and test-playing
-Pong, building a small document editor and exporting a file, and commenting on
-a video as it plays. In another demo, an Apple Notes request goes unfinished.
+given access. In the latest demo, Aura plays chess through the En Croissant
+desktop app and draws Stockfish 19 by threefold repetition after 63 moves.
+Earlier demos show Aura reaching 2048, fixing and test-playing Pong, and
+building a small document editor that exports a file.
 
 The **cognitive architecture** is the software that coordinates how Aura pays
 attention, remembers, decides what to do, and checks what happened. The language
@@ -24,11 +25,18 @@ depend on each other while it runs. The preprint reports a pass on all 24
 checks in its confirmatory run. What those results mean for subjective
 experience remains open.
 
-[What Aura can do today](docs/CURRENT_CAPABILITIES.md) covers the November
-work on program building, work that survives restarts, and board games
-learned from play.
+[What Aura can do today](docs/CURRENT_CAPABILITIES.md) covers program
+building, work that can resume after a restart, and what Aura learned from play.
 
-[What to watch in each demo](docs/DEMOS_AND_RELATED_WORK.md#the-seven-recordings) · [AuraDemos channel](https://www.youtube.com/@AuraDemos) · [Desktop control demo](https://www.youtube.com/watch?v=iTyxeugcZtI)
+**Demo 08 · Chess against Stockfish 19**
+
+[Watch at 3× speed](https://www.youtube.com/watch?v=v_tNYMzn63g) ·
+[Watch in real time](https://www.youtube.com/watch?v=wOig0qHra8g) ·
+[Match settings and result](docs/DEMOS_AND_RELATED_WORK.md#demo-08)
+
+[What to watch in each demo](docs/DEMOS_AND_RELATED_WORK.md#recorded-demos) · [AuraDemos channel](https://www.youtube.com/@AuraDemos) · [Desktop control demo](https://www.youtube.com/watch?v=iTyxeugcZtI)
+
+[Semantic binder](docs/SEMANTIC_BINDER.md) · [Universal Floor results](docs/F25_SYMBOLIC_REASONING_PLAN.md#december-results) · [Structural Rosetta Stone follow-on](docs/STRUCTURAL_ROSETTA_STONE.md) · [F-Ledger status](docs/F_LEDGER_STATUS.md)
 
 [What the learning tests found](#knowledge-procedures-and-learning-in-use) · [ISC preprint on Zenodo](https://zenodo.org/records/24075466) · [Independent Φ audit](https://arxiv.org/html/2610.41604v1#S8)
 
@@ -40,7 +48,7 @@ learned from play.
 
 | I want to… | Start here |
 |---|---|
-| **See what Aura can do** | [Current capabilities](docs/CURRENT_CAPABILITIES.md) · [Recorded demos](docs/DEMOS_AND_RELATED_WORK.md#the-seven-recordings) · [November architecture additions](#november-architecture-additions) |
+| **See what Aura can do** | [Current capabilities](docs/CURRENT_CAPABILITIES.md) · [Recorded demos](docs/DEMOS_AND_RELATED_WORK.md#recorded-demos) · [Current architecture paths](#current-architecture-paths) |
 | **Run Aura** | [Quick start](#quick-start) · [Learning demo](#see-it-learn-one-command) · [Tracked and local files](#tracked-vs-local-workspace) |
 | **Understand the system** | [Why Aura is built this way](#why-aura-is-different) · [Architecture overview](#architecture-overview) · [Decision authority](#decision-authority) · [Inference-time steering](#inference-time-steering) |
 | **See how a subsystem works** | [Memory architecture](docs/MEMORY_ARCHITECTURE.md) · [Reasoning engines](docs/REASONING_ENGINES.md) · [Self-improvement architecture](docs/RSI_ARCHITECTURE.md) · [Personality training](#personality-training) · [Data layer](#data-layer) |
@@ -99,7 +107,7 @@ learned from play.
   - [What Git tracks](#what-git-tracks)
   - [What a reproduction needs](#what-a-reproduction-needs)
 - [Architecture overview](#architecture-overview)
-  - [November architecture additions](#november-architecture-additions)
+  - [Current architecture paths](#current-architecture-paths)
   - [Kernel (`core/kernel/`)](#kernel-corekernel)
   - [Brain (`core/brain/`)](#brain-corebrain)
   - [Decisive evidence runner](#decisive-evidence-runner)
@@ -939,13 +947,16 @@ SQLite, the lock releases.
 Crash in the middle of that and the write-ahead log replays on restart. No
 half-written thought survives.
 
-### November architecture additions
+<a id="november-architecture-additions"></a>
 
-| What changed | Where to read about it |
+### Current architecture paths
+
+| What the system does | Where to read about it |
 |---|---|
 | Requests can become durable jobs, with progress and results in the Work panel. Held actions can wait for owner approval. | [Requests and work](docs/REQUESTS_AND_WORK.md) |
 | The program builder writes checks before code and compares revisions by running the app, game, or Python tool. | [Building and testing programs](docs/BUILDING_AND_TESTING_PROGRAMS.md) |
-| The board-game engine learns movement rules from observed play and can practise a recorded game between turns. | [Learning from games](docs/LEARNING_FROM_GAMES.md) |
+| The board-game engine learns movement rules from play. It can learn position evaluation from outside judges during practice and use its own search at the board. | [Learning from games](docs/LEARNING_FROM_GAMES.md) |
+| Checked calculations and some questions about Aura's operation can be answered from runtime evidence. | [Requests and work](docs/REQUESTS_AND_WORK.md#reading-the-request) |
 | Background choices can use the outcomes of earlier work, and an objective can keep its steps across restarts. | [Background work and objectives](docs/REQUESTS_AND_WORK.md#background-work-and-objectives) |
 | The repair system can learn from refused drafts and run a separate verifier before promotion. | [Repair architecture](docs/RSI_ARCHITECTURE.md#november-repair-and-verification) |
 
@@ -1352,7 +1363,7 @@ subpackages. Some of its central mechanisms are:
 | Unified Field | Combined internal field record from contributing subsystems | `unified_field.py` |
 | Dreaming | Offline consolidation, identity repair, compression | `dreaming.py` |
 | Heartbeat | 1 Hz background cognitive clock | `heartbeat.py` |
-| Stream of Being | Continuous narrative thread | `stream_of_being.py` |
+| Stream of Being | Descriptions rendered from runtime readings | `stream_of_being.py` |
 | Executive Closure | Constitutional stamp per tick | `executive_closure.py` |
 | Somatic Marker Gate | Body-state gating (Damasio-inspired) | `somatic_marker_gate.py` |
 | Embodied Interoception | Internal body-state sensing + homeostatic regulation | `embodied_interoception.py` |
@@ -1450,9 +1461,11 @@ and the plain-English tour in
 - **Runtime resilience** — background housekeeping yields to the live
   conversation instead of fighting it for the model, honest heartbeat/liveness
   under load, a `degraded_ready` UI that stays up whenever she can still talk,
-  and a chat turn-death floor so a turn never returns a server error. Honest
-  open edge: the local model can't be interrupted mid-thought, so a slow deep
-  answer still costs a reload — a soft-cancel path is deliberate future work.
+  and a fallback response for some known turn failures. Local workers can
+  check for cancellation during generation. The CPU emergency lane also sizes
+  prompt-reading steps so cancellation can be checked between them.
+  Live response times under load still need measurement.
+  [Cancellation evidence and open checks](CLAIMS_MATRIX.md)
 - **Ablation legibility** — a reviewer can run Aura with pieces switched off
   (memory, Will, substrate, verifier, planner) and see the measured difference
   each makes, with no-difference results reported honestly. See
@@ -1711,9 +1724,9 @@ phenomenology. Here is what the corresponding code and measurements cover.
 - **Production readiness.** Aura is research software being hardened. Its
   monolithic runtime, numerous fallbacks, and tolerance of exceptions limit
   what can be promised for an enterprise deployment.
-- **Generated descriptions.** The `stream_of_being` module pairs substrate
-  state with words for sensory texture. The language model can use those
-  words to continue the description across replies.
+- **Runtime descriptions.** The stream and current-state reports render the
+  measurements the runtime could read.
+  [State description code](core/consciousness/what_was_read_of_her.py)
 - **Steering evidence.** The CAA pipeline extracts contrastive vectors and
   includes historical production 32B validation. Claims about that pipeline
   point to `CAA_32B_RESULTS.json` in the proof bundle.

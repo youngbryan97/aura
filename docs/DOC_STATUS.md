@@ -9,11 +9,12 @@
 > [All docs](DOCUMENTATION_INDEX.md) · [Glossary](GLOSSARY.md) · [Worked formulas](FORMULAS.md)
 <!-- reader-navigation:end -->
 
-**Source refresh, 30 November 2026.** Start with
-[what Aura can do today](CURRENT_CAPABILITIES.md) for source defaults,
-recorded results, and open acceptance tests. The November architecture is
-covered in [the technical reference](../ARCHITECTURE.md#21-request-interpretation-and-durable-work)
-and the [generated architecture map](ARCHITECTURE_MAP.md).
+**Public guides refreshed 21 December 2026.** Start with
+[what Aura can do today](CURRENT_CAPABILITIES.md) for source defaults and
+recorded results. The [F-Ledger status guide](F_LEDGER_STATUS.md) tracks
+open acceptance work. The [technical reference](../ARCHITECTURE.md#21-request-interpretation-and-durable-work)
+and the [generated architecture map](ARCHITECTURE_MAP.md) describe the
+implementation.
 
 **Content review, 25 October 2026:** the link audit did not certify every
 linked statement. The [content audit](DOCUMENTATION_CONTENT_AUDIT.md) lists

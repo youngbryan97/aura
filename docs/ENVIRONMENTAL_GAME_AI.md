@@ -13,6 +13,14 @@ The strongest references for Aura are **Rain World** for bodies that live in a w
 
 The implementation accounts below identify what is documented by developers or in published work. Player and modding accounts cover observed behavior and reproducible failure cases. The transfer proposals apply to original simulations, game screens and ordinary authorized desktop use. Keep the observations and action interfaces explicit in each case.
 
+For Aura's turn-based board work, the December demo records a full
+En Croissant game against Stockfish 19. Aura uses the screen and mouse
+for play, with its own search and a position evaluator trained during
+practice. The board guide covers retained positions, exact endings that
+match their rule scope, and the conditions under which a resumed game
+can continue. [Demo 08](DEMOS_AND_RELATED_WORK.md#demo-08) ·
+[Board-game learning and control](LEARNING_FROM_GAMES.md)
+
 ## Environmental awareness and behavior
 
 | Reference | What is documented | What made it effective or difficult |

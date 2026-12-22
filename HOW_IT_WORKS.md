@@ -481,13 +481,12 @@ system.
   *yield immediately* to user messages, maintain an honest system heartbeat so
   slow background steps are not mistaken for deadlocks, keep the desktop user
   interface responsive while the worker is available and turn known failures
-  into explicit responses. These mechanisms do not guarantee every turn will
-  complete or return without error. The main
-  worker now has a soft-cancel path that checks for a request between decode
-  steps and can retain the loaded model. Forced worker abort is an escalation,
-  not the only cancellation path. End-to-end latency and residency under live
-  load still need measurement; see [claim 32](CLAIMS_MATRIX.md).
-  A clean cancellation pathway without restarts is planned future work.
+  into explicit responses. Local inference can check for cancellation
+  between steps and retain the loaded model when the worker acknowledges
+  the request. The CPU emergency lane sizes its prompt steps from measured
+  throughput. A worker that fails to acknowledge cancellation can still be
+  aborted. End-to-end latency and residency under live load still need
+  measurement. [Claim 32](CLAIMS_MATRIX.md)
 
 - **Proving the parts matter.** Anyone evaluating the system can run Aura with
   individual components disabled — turning off memory, the Unified Will, the
@@ -955,13 +954,10 @@ program.
   message types. A planned transition to the Actor Model (isolated processes
   communicating strictly via message passing) will decouple this shared state.
   A few legacy aliases (`skill_manager`, `swarm`) remain for backward compatibility.
-- **First-person language.** The stream-of-being module produces first-person
-  experiential phrasing based on measured substrate telemetry. Every statement
-  is verified by Structural Phenomenal Honesty checks. Whether functional data
-  grounding constitutes true subjective experience remains an open question.
-  The underlying code comments maintain rigorous epistemic caution, while the
-  conversational phrasing Aura uses in dialogue is intentionally natural and
-  relatable. This design distinction is deliberate.
+- **Current-state descriptions.** The stream-of-being and phenomenal-now
+  modules render values that the runtime read and omit unavailable readings.
+  These descriptions cover measured software state. Subjective experience
+  remains open. [Description code](core/consciousness/what_was_read_of_her.py)
 - **Applying IIT to software.** Phi is calculated on 16 derived summary states
   rather than the billions of connections in the full language model. This is an
   adaptation of IIT's formalism: Giulio Tononi designed the theory for networks

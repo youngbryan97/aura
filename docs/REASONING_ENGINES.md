@@ -105,6 +105,17 @@ Implemented in `core.learning.procedures_from_solved_examples`, with the shared 
 - Kinds are also learned in use: answers people state in chat become solved examples, and an idle job induces procedures from them (`core.learning.examples_she_meets`).
 - **Evidence:** G09 closed 17 October 2026: on held-out kinds in math and planning the kept procedures gained 29 and lost none against her own answers ([result](evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md)); what is still missing is in `CLAIMS_NOT_SUPPORTED.md` §21.
 
+## The Universal Floor and checked transfer
+
+The Floor can reason over compact sets of possibilities, check strategies
+against legal replies, and retain proofs for reuse when the applicable
+rules match. One December signed trial proved progress across a declared
+family of initial configurations without visiting them individually.
+The correspondence worker can map different action and observation labels
+and recheck a transferred policy. Results depend on the evidence available
+for both worlds. [December Floor results](F25_SYMBOLIC_REASONING_PLAN.md#december-results) ·
+[Structural Rosetta Stone follow-on](STRUCTURAL_ROSETTA_STONE.md)
+
 ## 10. Evidence Boundaries: What These Engines DON'T Replace
 While Aura enforces strict verification on logic, math, and execution, it is critical to note what these boundaries **do not** do:
 - They **do not** replace the model's world knowledge. The verifiers check *consistency*, not external truth (unless explicitly grounded via Evidence Clerk).

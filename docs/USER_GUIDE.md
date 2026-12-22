@@ -15,7 +15,7 @@ memory and voice settings.
 ## Contents
 
 - [Install](#install) · [Talk to Aura](#talk-to-aura) · [Use voice](#use-voice)
-- [Follow background work](#follow-background-work) · [Manage memory](#manage-memory) · [Troubleshoot](#common-issues) · [Update](#update-aura) · [Uninstall](#uninstall)
+- [Play a board game](#play-a-board-game) · [Follow background work](#follow-background-work) · [Manage memory](#manage-memory) · [Troubleshoot](#common-issues) · [Update](#update-aura) · [Uninstall](#uninstall)
 
 ## Install
 
@@ -65,6 +65,15 @@ Give the correction as part of your message, for example “No, it's 1049.”
 Aura keeps it as a solved example. It can learn a procedure from several
 examples during idle time. When the correction conflicts with an existing
 kept procedure, Aura marks it disputed.
+
+## Play a board game
+
+With screen and input access, Aura can play a supported board through
+its app window. Name the app, the opponent and any settings you want
+to be checked. To continue a game already on screen, name the app and
+say whether to use the current position. Aura needs to be able to read
+the board and determine whose turn it is before moving.
+[Board-game guide](LEARNING_FROM_GAMES.md) · [En Croissant demo](DEMOS_AND_RELATED_WORK.md#demo-08)
 
 ## Follow background work
 

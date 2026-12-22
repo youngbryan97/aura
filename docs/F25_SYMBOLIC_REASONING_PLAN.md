@@ -14,6 +14,36 @@ The main F25 goal stays whole-mind action and communication. This work extends t
 The [shared semantic faculty](F25_SEMANTIC_FACULTY.md) tracks what happens when
 meaning has to carry from one capability to another and how Aura can measure it.
 
+## December results
+
+The **Universal Floor** is Aura's checked computation path for questions
+with expressible rules and inputs. It can retain a set of possible states,
+rule out proven impossibilities, and check whether an outcome or strategy
+holds over the remaining set. A proof records the rules it used and can
+leave unresolved cases open when evidence or budget runs out.
+[Evaluator](../core/cognition/the_floor_she_stands_on.py) ·
+[Typed dispatch](../core/cognition/floor_problem.py) ·
+[Procedure registration](../core/cognition/floor_procedure.py)
+
+| Result | Evidence and scope |
+|---|---|
+| Exact optimization in desktop chat | A signed 14 December build maximized `x × (1,000,000 − x)` over the stated interval. It returned 250,000,000,000 at 500,000 in 1.14 s. That build still carried a startup lock flag. [Signed desktop result](#signed-desktop-floor-result-14-december-2026) |
+| Strategy without enumerating the initial states | A signed 17 December run checked 50 obligations for a queue and review model with 10⁹⁰ declared initial configurations. It visited zero individual states. A stalling opponent and an invalid rule variant both left the result open. The model supplied the legal rules and a rank. [Strategy receipt](evidence/F25_SIGNED_SYMBOLIC_STRATEGY_2026-12-17.json) |
+| Checked transfer and recomposition | An independent fixed-point calculation agreed on all 2,916 accepted transfers out of 3,840 generated cases. The other cases stayed unresolved. Seven subsequent graph expansions matched fresh solves, with 522 of 523 states reused on the last. The check and reduction cost more than a full solve in that small expansion test. [Transfer checks](#measure-structural-savings-across-the-whole-computation) · [Proof composition](#verified-outcome-classes-and-endgame-scaling) |
+| Exact board endings | The 16 December six-piece class covered 2,352,867,384 legal placements under stated reference rules. A second six-piece class covered 9,640,732,816 legal placements on 17 December. Both have independent Syzygy samples and fresh process load checks. Aura's learned desktop rule set could reject a table when its movement rules differed. [16 December receipt](evidence/F25_ENDGAME_LADDER_2026-12-16.json) · [17 December receipt](evidence/F25_SIX_PIECE_INDEXED_ENDING_2026-12-17.json) |
+| Observation and strategy acquisition | A signed 20 December chat run used 10 visits to a supplied simulator and checked a policy over five observed behavior classes. A control with a one-transition budget stayed open. [Acquisition receipt](evidence/F25_SIGNED_OUTCOME_ACQUISITION_2026-12-20.json) |
+
+A signed 21 December chat replay also checked a retained composition
+covering four states and three reused classes with zero model generations.
+[Signed runtime notes](AURA_1_0_MASTER_TODO.md#original-13-item-continuation-docket)
+
+These results cover typed calculations, supplied models, and scoped
+observations. F25 still asks for wider acquisition in ordinary environments
+and verified results through the normal work paths. The
+[semantic binder](SEMANTIC_BINDER.md) covers how supported requests reach
+those paths. [The Rosetta Stone follow-on](STRUCTURAL_ROSETTA_STONE.md)
+covers discovery and verification across different names.
+
 ## The working set
 
 1. **Represent the possibilities as sets.** Use finite sets, integer intervals or progressions, disjoint products, then relational constraints when choices depend on one another. An interval can stand for a million values without allocating any of them. Membership establishes that a value is admissible. A separate universal claim establishes that a property holds for every member. For a million even values, a progression can represent exactly the admissible members. A consumer may omit a second validation only if its producer contract already guarantees the same set membership.

@@ -9,7 +9,7 @@
 > [All docs](DOCUMENTATION_INDEX.md) · [Glossary](GLOSSARY.md) · [Worked formulas](FORMULAS.md)
 <!-- reader-navigation:end -->
 
-Status: Guide · Source defaults reviewed 30 November 2026
+Status: Guide · Source defaults reviewed 21 December 2026
 
 Every model Aura loads, which lane it serves, and the measurement that put it
 there. Lanes churn, so the reason for each choice is recorded here.
@@ -52,6 +52,12 @@ narration was preferred on eleven. Reported times were 1.6 s and 2.4 s.
 That comparison concerns the narration prompts. Consult the active
 worker for the model that served a particular request.
 [Source and comparison note](https://github.com/youngbryan97/aura/commit/154f6a08)
+
+On 21 December, direct rendering of measured state replaced periodic
+Reflex narration. The CPU emergency worker also gained shorter,
+throughput-based prompt steps for cancellation.
+[State rendering](../core/consciousness/what_was_read_of_her.py) ·
+[CPU worker](../core/brain/llm/a_model_on_the_cpu.py)
 
 
 ### Why the Brainstem could move and the Reflex could not

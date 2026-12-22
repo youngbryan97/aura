@@ -92,6 +92,11 @@ pump's earlier belief and preserves evidence written by another owner.
 | Affect and self-knowledge | [Policy coupling](../core/being/policy_coupler.py) implements modulation. [Operational self-report](../core/conversation/her_operational_self.py) reads capability and run evidence. | Show a measured state change reallocating computation under the same task and resource budget. Verify the resulting difference and the receipt Aura uses to explain it. |
 | Inquiry and verification | [Inquiry](../core/epistemics/inquiry_engine.py) uses typed readings and [checked answers](../core/epistemics/checked_answer.py). | Supply conflicting sources and an inaccessible preferred source. Check that the request, selected authority, uncertainty, and resulting claim stay attributable. |
 
+For the request-to-operation path and its outside assessment, see the
+[semantic binder guide](SEMANTIC_BINDER.md). The [December Floor results](F25_SYMBOLIC_REASONING_PLAN.md#december-results)
+and [checked transfer guide](STRUCTURAL_ROSETTA_STONE.md) describe the
+computation and correspondence work.
+
 ## Ground indirect requests before acting
 
 Carry the utterance span, identified speaker, conversation and turn, proposed

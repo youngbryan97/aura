@@ -11,8 +11,9 @@
 
 Status: Runbook · How to run the live demos so that they work, and what to check when they do not
 
-All demos are typed into her chat on the live app (http://localhost:8000), the
-way a person would ask. Nothing is started from a script.
+Send the demo request through chat in the live app at http://localhost:8000.
+Some demos use setup scripts before the request.
+[Public recordings](../DEMOS_AND_RELATED_WORK.md#recorded-demos)
 
 ## Before any demo
 
@@ -37,6 +38,24 @@ way a person would ask. Nothing is started from a script.
 4. Wait for `healthy: true` and `conversation_ready: true` on
    `curl -s localhost:8000/api/health`. Boot time depends on the resident model
    and host state; use the readiness result.
+
+## Recorded Demo 08
+
+Use En Croissant with Stockfish 19 available and screen control permitted.
+For a comparable match, record the starting position and check the engine
+limits, move time, threads, hash, and tablebases in the app. The recording
+used the standard starting position, 33 seconds per move for Stockfish,
+16 threads, 8 GiB of hash, and Syzygy tablebases through six pieces.
+Stockfish's strength limit was off.
+[Recording and match settings](../DEMOS_AND_RELATED_WORK.md#demo-08)
+
+Ask Aura to play Stockfish in En Croissant. Check that the game actually
+starts and the board accepts a move. A changed setting by itself only
+establishes setup. For an interrupted game, check that the window and
+position still match before asking Aura to resume. Record accepted moves
+and the result shown by the board.
+[Board receipts](../../tools/board_game_receipts.py) ·
+[Game controller and evidence](../LEARNING_FROM_GAMES.md)
 
 ## Demo 2: mend a broken game and play three attempts
 

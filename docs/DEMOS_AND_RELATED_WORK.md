@@ -1,11 +1,11 @@
 # Demonstrations, evidence and related work
 
-Status: Guide · Seven recordings reviewed alongside the experiment records
+Status · Guide to the public demos and their evidence
 
 Start here if you want to see the desktop app in use. The recordings go from
 conversation and browser interaction to game control, code repair, document
-export, and watching a video together. Each row below points out what you can
-see and where that particular run stops.
+export, and watching a video together. Demo 08 follows a full game of chess
+against Stockfish 19.
 
 A recording shows what happened once. A controlled experiment can tell you
 whether changing a software component made a difference. The
@@ -16,16 +16,45 @@ bibliography for following those sources.
 
 ## Contents
 
-- [The seven recordings](#the-seven-recordings) · [How to read the evidence](#what-kind-of-evidence-is-linked)
+- [Demo 08](#demo-08) · [Recorded demos](#recorded-demos) · [How to read the evidence](#what-kind-of-evidence-is-linked)
 - [Talk with Aura](#interaction) · [Remembering and recall](#memory) · [How state can change a reply](#steering)
 - [How the parts work together](#cognitive-architectures) · [Reasoning](#reasoning) · [Learning](#learning) · [Taking action](#agents)
 - [Internal condition](#affect) · [Keeping the app running](#runtime) · [Engineering tools](#engineering)
 - [Subjecthood research](#isc) · [Measurement](#measurement) · [The outside Φ audit](#independent-audit-of-the-φ-core) · [Writing a comparison](#how-to-state-an-extension-or-comparison)
 
-## The seven recordings
+## Demo 08
 
-The recordings are collected on the [AuraDemos channel](https://www.youtube.com/@AuraDemos).
-Each title below opens the corresponding recording.
+In this 21 December 2026 demo, Aura plays Stockfish 19. It starts a game in
+En Croissant, reads the board from the screen, moves pieces with the mouse,
+and announces its moves in chat. The game ends in a draw by threefold repetition after 63 moves.
+Both videos show the same game.
+
+- [3× speed](https://www.youtube.com/watch?v=v_tNYMzn63g) · [Draw at 26:46](https://www.youtube.com/watch?v=v_tNYMzn63g&t=1606s)
+- [Real time](https://www.youtube.com/watch?v=wOig0qHra8g) · [Draw at 1:20:20](https://www.youtube.com/watch?v=wOig0qHra8g&t=4820s)
+
+The published settings give Stockfish 19 33 seconds per move, 16 threads,
+8 GiB of hash, and Syzygy tablebases through six pieces. Stockfish's strength
+limit was off. Both players ran on the same M5 Pro Mac with 64 GB of memory.
+
+Aura chose its moves through its own search and reused work on the first
+ten moves from unfinished games earlier that day. The published description
+reports about 110 million positions per typical Aura move and about
+274 million per typical Stockfish move. Before the game, Stockfish's
+scores helped train Aura's position evaluator.
+[How Aura learns a board game](LEARNING_FROM_GAMES.md#looking-ahead-and-practising)
+
+The video description reports three draws and two losses across the five
+finished games at these settings from the standard starting position. It
+also reports unfinished games. This recording documents one of the draws.
+The board guide also covers the separately logged December 19 Stockfish
+draw, stop and resume, changes to screen reading, and the checked endgame
+work. [December board-play results](LEARNING_FROM_GAMES.md#what-to-count-as-evidence)
+
+<a id="the-seven-recordings"></a>
+
+## Recorded demos
+
+All eight demos are listed below. [AuraDemos channel](https://www.youtube.com/@AuraDemos)
 
 | Recording | What to watch for |
 |---|---|
@@ -36,6 +65,7 @@ Each title below opens the corresponding recording.
 | [5. Pong repair](https://www.youtube.com/watch?v=0FKDBQkvIPs) | Aura edits a broken local game file and plays the repaired game. The play session makes the result of the edit visible. |
 | [6. Document editor](https://www.youtube.com/watch?v=C6wtBY4DmJ8) | Aura builds a small Word-inspired editor and exports a document. The recording shows document creation and export for that example. |
 | [7. Watching a video together](https://www.youtube.com/watch?v=kM-B8mh314E) | Aura comments on specific moments in a YouTube video and helps choose what to watch next. Some remarks are late, and a later recap misstates what happened. |
+| [8. Chess against Stockfish 19](#demo-08) | Aura plays through En Croissant and draws by threefold repetition. The match is available at real time and 3× speed. |
 
 The [November preprint](https://zenodo.org/records/24075466) discusses the
 8 November watch-along in Section 3.1, including a recap error. The videos
@@ -177,8 +207,13 @@ example in a game environment. Aura's [browser work](BROWSER_PURSUIT.md) and
 [visual-control handoff](PLAYING_GAMES_HANDOFF.md) concern related feedback
 problems, with different environments and evidence.
 
-A concrete bounded Aura result is the moving paint-world fixture in the
-handoff, measured at declared decision rates and delays. The
+On a turn-based board, Aura keeps a position from screen observations,
+checks a move against the rules it inferred, and looks for the accepted
+change before advancing. The December Stockfish recording shows this path
+in En Croissant. [Demo 08](#demo-08) · [Board-game guide](LEARNING_FROM_GAMES.md)
+
+For continuous play, the handoff records a moving paint-world fixture
+at declared decision rates and delays. The
 [test](../tests/test_she_plays_at_the_pace_she_decides.py) and
 [source-reading checks](../tests/test_what_a_world_s_code_says_is_what_it_does.py)
 name their scope. The same handoff repeatedly leaves native-app and broader

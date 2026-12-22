@@ -29,6 +29,9 @@ startup. Its receipt lists the grammars that loaded and the preparation
 time separately from request latency. The frozen first-run v15 receipt
 predates this preparation record.
 
+The [semantic binder guide](SEMANTIC_BINDER.md) summarizes the implementation
+and separates the first outside run from replays of the published suite.
+
 ## Prepare the suite
 
 1. Use [the existing JSON format](../tests/fixtures/binder_ingress_outside_author_gemini_v3_20261211.json).

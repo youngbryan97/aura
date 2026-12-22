@@ -238,9 +238,12 @@ These items require more time, dedicated hardware, or outside verification. None
 * A continuous 30-day live test run collecting identity-hash stability data.
 * Testing the smart-home IoT bridge against real physical devices rather than simulated software plugs.
 
-**Architecturally open, not backlog**
+**Open architecture work**
 
-* **F16 — the MLX cold-lane cascade.** The MLX machine learning framework cannot gracefully cancel an in-flight token generation. As a result, releasing a busy worker requires terminating the process and reloading an 18 GB model into memory. The process restart is currently the recovery mechanism. Mitigations make it survivable and bounded, but a true fix requires either a cancellation path in the worker or a dedicated model serving daemon. See [docs/runbooks/mlx-worker-cold-lane-cascade.md](docs/runbooks/mlx-worker-cold-lane-cascade.md).
+See the [F-Ledger status](docs/F_LEDGER_STATUS.md) for the December
+acceptance criteria and results.
+
+* **MLX cold-lane cascade.** Workers can acknowledge cancellation between decode steps. The CPU emergency lane now also sizes prompt steps to allow timely checks. An unresponsive worker can still require a reload. Cancellation latency and residency under live load remain open. [Recovery runbook](docs/runbooks/mlx-worker-cold-lane-cascade.md) · [Interruption claim](CLAIMS_MATRIX.md)
 * **RR-10 — the Reality Reach acceptance battery.** Every test in this validation suite remains uncompleted. This includes acoustic control, optical control, thermal monitoring, cross-channel interactions, sensitivity baselines, spatial coordinates, and physical environment consistency. While the software foundation exists, no physical actuation, effect, or ambient result is claimed yet.
 * **RR-07 — P0–P6 evidence promotion.** Not implemented. `EvidenceLevel` defines data structures with confidence ceilings per channel, but `core/reality_reach/` does not yet contain a promotion module to automatically verify and promote evidence through these tiers.
 * **Compounded capability scaling.** The automated self-improvement training loop runs end-to-end and records results to the ledger, but remains classified as `BOUNDED_SELF_OPTIMIZATION`: no test run has yet demonstrated consistently improving scores on separate, held-out test sets across multiple model generations. The training pipeline works, but continuous compounding improvement has not been proven.

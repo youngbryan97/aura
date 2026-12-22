@@ -59,10 +59,15 @@ independently replicated.
 
 ## Interpret results within their scope
 
-The ISC seed-23 outputs and later measurement corrections must be read
-together. The 22/24 record is not a completed full pass. The component demo is
-not the current ISC experiment. The [demos guide](DEMOS_AND_RELATED_WORK.md)
-separates scripts, fixtures, recorded interactions and controlled experiments.
+The ISC seed-23 outputs have later measurement corrections. The November
+preprint reports the separate seed-101 confirmation. For desktop work,
+Demo 08 documents a single draw against Stockfish 19 through En Croissant.
+The binder audit observes isolated dispatch. The Floor and correspondence
+results cover named models and proof scopes.
+[ISC status](ISC_STATUS.md) · [Demo 08](DEMOS_AND_RELATED_WORK.md#demo-08) ·
+[Binder audit](F25_BINDER_OUTSIDE_AUDIT.md) ·
+[Floor results](F25_SYMBOLIC_REASONING_PLAN.md#december-results) ·
+[Checked transfer](STRUCTURAL_ROSETTA_STONE.md)
 
 A runner does not establish a 30-day result. Physical interfaces do not
 establish a measured physical effect. A method motivated by a consciousness

@@ -1,7 +1,7 @@
 # docs/
 
 If you came here to find out what Aura does, start with the
-[seven demo recordings](DEMOS_AND_RELATED_WORK.md#the-seven-recordings).
+[recorded demos](DEMOS_AND_RELATED_WORK.md#recorded-demos).
 To understand how it follows a conversation, uses a tool, or learns a
 procedure, start with the [plain-English tour](PLAIN_ENGLISH_GUIDE.md).
 This folder also contains setup guides, technical references, and the
@@ -11,6 +11,7 @@ historical records, generated references, and evidence standards.
 ## Contents
 
 - [Current capabilities](CURRENT_CAPABILITIES.md) · [Requests and work](REQUESTS_AND_WORK.md) · [Program building](BUILDING_AND_TESTING_PROGRAMS.md) · [Board games](LEARNING_FROM_GAMES.md)
+- [Semantic binder](SEMANTIC_BINDER.md) · [Universal Floor results](F25_SYMBOLIC_REASONING_PLAN.md#december-results) · [Structural Rosetta Stone follow-on](STRUCTURAL_ROSETTA_STONE.md) · [F-Ledger status](F_LEDGER_STATUS.md)
 
 - [Start without the jargon](#start-without-the-jargon)
 - [Run or troubleshoot Aura](#running-it)
@@ -26,8 +27,8 @@ historical records, generated references, and evidence standards.
 and recorded results. [How requests become work](REQUESTS_AND_WORK.md)
 explains the Work panel, restarts, and owner approvals.
 [How Aura builds programs](BUILDING_AND_TESTING_PROGRAMS.md) and
-[how it learns a board game](LEARNING_FROM_GAMES.md) cover two paths added
-in November.
+[how it learns a board game](LEARNING_FROM_GAMES.md) trace those paths
+from a request or observation to a checked result.
 
 Read [the plain-English tour](PLAIN_ENGLISH_GUIDE.md) for the project's moving
 parts, [variables and practical examples](VARIABLES_EXPLAINED.md) for the

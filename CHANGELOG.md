@@ -17,6 +17,38 @@ Status categories:
 
 ---
 
+## 2026-12 through 21 December
+
+- **Board play.** Demo 08 records a 63-move draw against Stockfish 19
+  through En Croissant. December work also improved board reading, play
+  from an existing position, retention after stopping, and scoped reuse
+  of checked endings. [Recording](docs/DEMOS_AND_RELATED_WORK.md#demo-08) ·
+  [Board-game guide](docs/LEARNING_FROM_GAMES.md)
+- **Request binding.** The first outside v15 audit passed 42 stages
+  through isolated owner chat. It checked typed inputs and gaps before
+  external effects. [Semantic binder](docs/SEMANTIC_BINDER.md)
+- **Checked reasoning.** The Universal Floor can prove strategies over
+  supplied state families, and the correspondence work can recheck
+  transferred policies across differently named finite models.
+  [Floor results](docs/F25_SYMBOLIC_REASONING_PLAN.md#december-results) ·
+  [Checked transfer](docs/STRUCTURAL_ROSETTA_STONE.md)
+- **Runtime.** The goal ledger records restart closure for F24.
+  Current-state descriptions now render the runtime's readings directly.
+  The CPU emergency worker checks for cancellation between shorter prompt
+  steps. [F-Ledger status](docs/F_LEDGER_STATUS.md) · [Model roster](docs/MODEL_ROSTER.md)
+
+## 2026-11
+
+- **ISC preprint.** The November release packages the research record for
+  the preregistered test of computational subjecthood. The confirmatory
+  run passed 24 of 24 operational checks under ISC-v7.
+  [Research status](docs/ISC_STATUS.md) ·
+  [GitHub release](https://github.com/youngbryan97/aura/releases/tag/isc-preprint-2026-11)
+- **Desktop capabilities.** November guides document durable work, local
+  owner approval, program building, and learning rules from board play.
+  The Brainstem default moved to Ternary Bonsai 2.5 27B.
+  [Capabilities](docs/CURRENT_CAPABILITIES.md) · [Model roster](docs/MODEL_ROSTER.md)
+
 ## 2026-10 (1–17 October) — 1,163 commits (259 features, 446 fixes)
 
 ### Added

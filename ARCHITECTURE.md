@@ -424,28 +424,38 @@ Tests running the AI model in loops to see if it improves reasoning. Looping the
 - **In chat** (`core/brain/cognitive_engine_quick_reply.py`, `core/phases/kept_procedures_in_a_turn.py`): the desktop path consults the book before she drafts. A words-route answer is served when her draft does not state it; a meaning-route answer, after a restatement checked by `restates()`, is evidence only.
 - **Learning in use** (`core/learning/examples_she_meets.py`, `core/brain/reasoning_background.py`): answers a person states and answers independent programs agree on become solved examples; an idle job groups them by meaning and induces one procedure per ready group, at most three requests a group.
 
-*(End of document)*
-
 ---
 
 ## 21. Request interpretation and durable work
 
-The November request path reads the conversation and the model's intermediate
-state to tell questions, work requests, and promises apart. It sends a
-request to its handler, and the result is read back from the handler's
-evidence. The workbench persists progress. The desktop Work panel shows
-what ran and what remains. Held actions bind the exact tool inputs to a
-single local owner confirmation. See [request handling and permissions](docs/REQUESTS_AND_WORK.md).
+The semantic binder grounds supported requests in registered operations,
+typed inputs, and the active conversation. Some recognition paths also
+read intermediate model state. Execution and result checking use the
+handler's evidence. The workbench persists progress, and screen work can
+return to the conversation where it started. Held actions bind exact tool
+inputs to a single local owner confirmation.
+[Semantic binder](docs/SEMANTIC_BINDER.md) ·
+[Request handling and permissions](docs/REQUESTS_AND_WORK.md)
 
 ## 22. Program building and board-game learning
 
 The program builder in [`core/making`](core/making/) maps requested
 features to tests, builds a draft, runs it, and compares candidate fixes.
 The board engine infers movement rules from observations, rates positions
-under those rules, and tests refinements in bounded matches. These systems
-keep their own evidence, available through
-[program building](docs/BUILDING_AND_TESTING_PROGRAMS.md) and
-[game learning](docs/LEARNING_FROM_GAMES.md).
+under those rules, and tests refinements in paired matches. It can learn
+position evaluations from outside judges during practice and reopen
+checked endings whose rules and state match. The recorded chess path
+reads and operates the En Croissant desktop board.
+[Program building](docs/BUILDING_AND_TESTING_PROGRAMS.md) ·
+[Game learning](docs/LEARNING_FROM_GAMES.md) ·
+[Demo 08](docs/DEMOS_AND_RELATED_WORK.md#demo-08)
+
+The Universal Floor can prove bounded outcomes using explicit state,
+action, and goal constraints. A retained proof can be replayed or combined
+with other source proofs. A checked correspondence can carry a policy
+between finite models with different action and observation names.
+[Floor results](docs/F25_SYMBOLIC_REASONING_PLAN.md#december-results) ·
+[Checked correspondence and transfer](docs/STRUCTURAL_ROSETTA_STONE.md)
 
 ## 23. Foreground scheduling and local resource limits
 
