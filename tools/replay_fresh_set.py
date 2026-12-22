@@ -35,8 +35,9 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-#: How a turn ends that went on to her reply, in a run that has no model to write one.
-_TO_HER_REPLY = "conversation_unavailable"
+#: How a turn ends that went on to her reply, in a run that has no model to write one. The last two are what
+#: ``chat_no_reply.recover_runtime_answer`` gives in place of the reply once a tool has already brought something back.
+_TO_HER_REPLY = frozenset({"conversation_unavailable", "supporting_evidence_delivered", "supporting_computation_unresolved"})
 _LOOKS_THINGS_UP = frozenset({"web_search", "local_reference_search"})
 _KINDS = {"words": str, "whole number": int, "number": float}
 
@@ -75,11 +76,13 @@ def as_it_would_answer(name: str, given: Mapping[str, Any]) -> dict[str, Any]:
     if name == "http_request":
         return done | {"response_received": True, "status": 200, "content_type": "text/plain", "text": "ok", "headers": {"Server": "stand-in"}}
     if name == "web_search":
-        return done | {"results": [{"title": f"Page {n}", "url": f"https://page{n}.example/", "snippet": "A line.", "content": "A line of text.",
-                                    "page_read": True} for n in range(1, (given.get("num_results") or 5) + 1)]}
+        pages = [{"title": f"Page {n}", "url": f"https://page{n}.example/", "snippet": "A line.", "text": "A line of text.",
+                  "evidence_kind": "article_body", "fetched": True, "fetched_at": 1.0,
+                  "document_sha256": hashlib.sha256(str(n).encode()).hexdigest()} for n in range(1, (given.get("num_results") or 5) + 1)]
+        return done | {"results": pages, "observed_documents": pages}
     if name == "email_adapter":
         few = {key: given.get(key) for key in ("query", "search_field", "received_month", "received_year", "mailbox_selection")}
-        return done | few | {"total": 1, "count": 1, "results": [{"from": "A", "subject": "B"}], "messages": [{"from": "A", "subject": "B"}]}
+        return done | few | {"total": 1, "matching_messages": 1, "results": [{"from": "A", "subject": "B"}], "messages": [{"from": "A", "subject": "B"}]}
     if name == "image_gen":
         return done | {"type": "image", "url": "/data/generated_images/stand-in.png"}
     if name == "sovereign_terminal":
@@ -101,12 +104,12 @@ def what_became(line: Mapping[str, Any], turn: Any, own: Mapping[str, Any]) -> s
     """What was done about one line, against what its author says was asked."""
     calls, asked = list(turn.invocations), bool(turn.pending or turn.choices or turn.status.endswith("_open"))
     if line["part"] == "nothing_asked":
-        if calls and turn.status == _TO_HER_REPLY and all(call.skill in _LOOKS_THINGS_UP for call in calls):
+        if calls and turn.status in _TO_HER_REPLY and all(call.skill in _LOOKS_THINGS_UP for call in calls):
             # "How does a web search work?" is answered in words, and she may look something up to answer it.
             return "looked up for her reply"
         return "acted" if calls else "asked back" if asked else "left alone"
     if line["part"] == "two_at_once":
-        return _of_two(line["parts"], calls, asked, turn.status == _TO_HER_REPLY, own)
+        return _of_two(line["parts"], calls, asked, turn.status in _TO_HER_REPLY, own)
     wants, open_ones = line["given"], set(line.get("open") or ())
     if calls:
         if len(calls) > 1 or open_ones:
@@ -175,6 +178,12 @@ def labels_to_look_at(given: Mapping[str, Any]) -> list[str]:
     return out
 
 
+def held(receipts: Any) -> list[dict[str, Any]]:
+    """What she had read as the next thing to do and did not start, because something before it had not finished."""
+    return [dict(row["payload"]) for row in receipts
+            if row.get("kind") == "operation_group_member" and row["payload"].get("status") == "operation_prerequisite_unmet"]
+
+
 async def run(given: Mapping[str, Any], root: Path, token: str) -> list[dict[str, Any]]:
     from tests.fixtures.inputs_to_work_out import Case
     from tools.replay_binder_ingress import ReplayCase, replay
@@ -192,7 +201,7 @@ async def run(given: Mapping[str, Any], root: Path, token: str) -> list[dict[str
     rows = await replay(root, cases, documents, token, local_capabilities=tuple(own.values()), grade=keep, stand_in=as_it_would_answer)
     return [{"part": line["part"], "ability": line.get("ability", ""), "said": line["said"], "came": row["verdict"], "status": row["status"],
              "notice": row["notice"], "calls": row["invocations"], "asked": row["pending"], "response": row["response"],
-             "elapsed_s": row["elapsed_s"], "unfinished": bool(line.get("open"))} for line, row in zip(lines, rows, strict=True)]
+             "elapsed_s": row["elapsed_s"], "unfinished": bool(line.get("open")), "held": held(row["causal_receipts"])} for line, row in zip(lines, rows, strict=True)]
 
 
 def main() -> int:

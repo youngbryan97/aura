@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from core.runtime.what_is_wanted import wants_of
-from tools.replay_fresh_set import as_it_would_answer, labels_to_look_at, made_up, what_became
+from tools.replay_fresh_set import as_it_would_answer, held, labels_to_look_at, made_up, what_became
 
 PRINTER = {"name": "label_printer", "wanted": "Someone wants a sticky label printed.", "inputs": {
     "label_text": {"question": "What is to be on the label?", "needed": True, "kind": "words"},
@@ -71,6 +71,9 @@ def test_a_line_that_asks_nothing_is_acted_on_or_left_alone():
     ([READ, WORDS], turn(READ_IT), "one, and the other dropped"),
     ([READ, WORDS], turn(READ_IT, status="conversation_unavailable"), "both"),
     ([READ, WORDS], turn(status="conversation_unavailable"), "handed on"),
+    ([READ, WORDS], turn(READ_IT, status="supporting_evidence_delivered"), "both"),
+    ([READ, TELL], turn(READ_IT, status="supporting_evidence_delivered"), "one, and the other handed on"),
+    ([READ, WORDS], turn(call("file_operation", action="read", path="notes/b.txt"), status="supporting_evidence_delivered"), "wrong"),
 ])
 def test_of_two_things_asked_neither_may_be_dropped_unsaid(parts, given, came):
     assert what_became({"part": "two_at_once", "parts": parts}, given, {}) == came
@@ -92,3 +95,21 @@ def test_labels_that_are_not_in_the_words_are_pointed_out():
 def test_what_stands_in_for_a_tool_answers_for_what_it_was_given():
     assert as_it_would_answer("file_operation", {"path": "notes/a.txt"})["path"] == "notes/a.txt"
     assert len(as_it_would_answer("web_search", {"num_results": 3})["results"]) == 3
+
+
+def test_what_stands_in_for_a_reading_is_a_finished_reading_to_her():
+    """LIVE 22 December 2026: an inbox and a web search that did not pass for finished held back the second thing asked."""
+    from core.search.inquiry_evidence import observed_inquiry_entries
+    from interface.routes.chat_bound_operation import _inbox_output, _inbox_search_output
+
+    pages = as_it_would_answer("web_search", {"num_results": 4})
+    assert len(observed_inquiry_entries(pages, "public_web", 4, require_read_pages=True)) == 4
+    look = {"mode": "check", "mailbox_selection": "unread", "limit": 5}
+    assert _inbox_output(look, as_it_would_answer("email_adapter", look), body_limit=900).prerequisite_complete
+    find = {"mode": "search", "query": "kiln", "mailbox_selection": "all", "limit": 5}
+    assert _inbox_search_output(find, as_it_would_answer("email_adapter", find), body_limit=900).prerequisite_complete
+
+
+def test_what_she_read_and_held_back_is_told():
+    row = {"kind": "operation_group_member", "payload": {"ordinal": 2, "capability": "speak", "status": "operation_prerequisite_unmet"}}
+    assert held([row, {"kind": "operation_group_bound", "payload": {}}, {**row, "payload": {"status": "observed"}}]) == [row["payload"]]
