@@ -827,12 +827,21 @@ async def _admit_to_foreground_lane(
             # on its own is worth waiting out. Retry inside the budget
             # already reserved for admission, and only report the
             # deferral if it is still true when that budget is gone.
-            if (
+            #
+            # A smaller lane is the answer to memory that will not come back.
+            # What her chat is still reading in at boot comes in seconds (6.9 on
+            # 21 December 2026, when a question typed as she finished waking went
+            # to the smallest lane at once and was cut off part-way), and whoever
+            # says how long they will wait has asked for her and not for speed.
+            from core.runtime.response_policy import how_long_the_asker_waits
+
+            still_waking = str(admission_exc).strip() == "chat_dependencies_warming"
+            if still_waking or (
                 _lane_warmup_is_deliberately_deferred(
                     {"last_failure_reason": str(admission_exc or "")}
                 )
-                or str(admission_exc).strip() == "chat_dependencies_warming"
-            ) and not _a_smaller_lane_already_fits():
+                and (how_long_the_asker_waits() is not None or not _a_smaller_lane_already_fits())
+            ):
                 retry_deadline = monotonic_time() + max(0.0, admission_budget - 2.0)
                 logger.info(
                     "Foreground lane deferred (%s); waiting up to %.0fs "
