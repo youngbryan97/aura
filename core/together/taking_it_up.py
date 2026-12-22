@@ -166,10 +166,16 @@ class TakingItUp:
             record_degradation("together", exc, severity="warning", action="her senses were not measured for this turn")
         if held is None or self._withs().current(who) is not held:
             return
-        screen = await begun(SCREEN, (who, held.began), _the_screen_now)
-        if screen and self._withs().current(who) is held:
+        async def read_view() -> tuple[str, float, float]:
+            began = time.time()
+            screen = await _the_screen_now()
+            return screen, began, time.time()
+
+        screen, began, at = await begun(SCREEN, (who, held.began), read_view)
+        if screen and self._withs().record_view(
+            held, _what_is_in_front(screen), set(screen.lower().split()), began=began, at=at,
+        ):
             read["screen"] = screen
-            held.shown(_what_is_in_front(screen), time.time(), change=_how_much_changed(held, screen), shared=False)
 
     def of_this_turn(self, said: str) -> str:
         """The readings her model is handed with what was said: her answer, her senses, the screen."""
@@ -351,14 +357,8 @@ def _what_is_in_front(screen: str) -> str:
     return next((line.strip() for line in screen.splitlines() if line.strip()), "")
 
 
-def _how_much_changed(held: Any, screen: str) -> float | None:
-    """How different this screen reading is from the last one the with saw, in [0, 1]."""
-    words = set(screen.lower().split())
-    last = held._screen_words
-    held._screen_words = words
-    if last is None or not (words | last):
-        return None
-    return 1.0 - len(words & last) / len(words | last)
+def _how_much_changed(held: With, screen: str) -> float | None:
+    return held.measure_view_change(set(screen.lower().split()))
 
 
 _TAKING: TakingItUp | None = None

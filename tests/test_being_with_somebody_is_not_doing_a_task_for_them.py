@@ -1145,6 +1145,32 @@ def test_a_delayed_capture_does_not_replace_the_shared_referent_in_view():
     assert not held.in_common("a figure on the dock")
 
 
+@pytest.mark.asyncio
+async def test_an_overlapping_screen_read_cannot_replace_the_view_or_enter_the_turn(record, monkeypatch):
+    from core.together import taking_it_up
+
+    taking, together = _taking(record)
+    _senses_and_screen(monkeypatch, taking_it_up)
+    activity = together.begin(INES, FILM)
+
+    async def delayed():
+        activity.shown("A newer reading", time.time())
+        return "An earlier view"
+
+    monkeypatch.setattr(taking_it_up, "_the_screen_now", delayed)
+    asked = "Can you compare what we saw with me?"
+    reading = taking.read(asked, who=INES)
+    await taking.take_what_it_needs(reading)
+    assert [view.what for view in activity.field_of_view] == ["A newer reading"]
+    assert "screen" not in reading
+    assert taking_it_up.SCREEN_HEADER not in taking.of_this_turn(asked)
+
+    _senses_and_screen(monkeypatch, taking_it_up, screen="A fresh view")
+    await taking.take_what_it_needs(reading)
+    assert reading["screen"] == "A fresh view"
+    assert activity.in_view(time.time()).what == "A fresh view"
+
+
 def test_a_remark_does_not_follow_a_view_that_changed_while_it_was_composed(monkeypatch):
     import asyncio
 

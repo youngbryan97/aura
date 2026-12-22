@@ -288,6 +288,13 @@ class With:
 
     # ── what is in view ───────────────────────────────────────────────
 
+    def measure_view_change(self, words: set[str]) -> float | None:
+        last = self._screen_words
+        self._screen_words = words
+        if last is None or not (words | last):
+            return None
+        return 1.0 - len(words & last) / len(words | last)
+
     def shown(
         self,
         what: str,
@@ -412,6 +419,19 @@ class Together:
             if any(turn.by != IT and turn.at > at for turn in held.turns):
                 return False
             held.said(by, at, about=about, until=at, unprompted=unprompted)
+            return True
+
+    def record_view(self, expected: With, title: str, words: set[str], *, began: float, at: float) -> bool:
+        """Attach the view only when no newer observation overlaps this capture."""
+        if expected.session_id != current_conversation_session():
+            return False
+        with self._lock:
+            held = self._withs.get((expected.session_id, expected.who))
+            if held is not expected or not held.open or not held.began <= began <= at:
+                return False
+            if any(view.at >= began for view in held.field_of_view):
+                return False
+            held.shown(title, at, change=held.measure_view_change(words))
             return True
 
     def end(self, who: str, *, by: str, at: float | None = None,

@@ -260,3 +260,9 @@ time, so a delayed write cannot move a reply into a replacement activity
 or settle a newer remark. The [outbox regression](../tests/test_a_turn_with_somebody_in_it_is_read_for_what_it_was_worth.py)
 runs the same participant in two conversations and reopens the saved
 record before replaying the first item.
+
+A screen read taken for a conversation retains the interval in which
+it was acquired. If another observation lands during that interval,
+the delayed reading cannot replace the activity's current view or
+enter the turn's grounding. A subsequent fresh capture can still
+contribute. [Shared activity controls](../tests/test_being_with_somebody_is_not_doing_a_task_for_them.py)
