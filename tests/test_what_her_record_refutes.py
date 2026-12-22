@@ -426,12 +426,17 @@ def test_a_typed_operands_attempts_settle_a_completed_work_claim_without_inferen
     for sentence in ("I opened Notes.", "I have opened Notes.", "Notes was opened by me."):
         found, = what_her_record_refutes([sentence], [failed, competing])
         assert found.sentence == sentence and found.inference_used is False
-        assert found.record[0].acted_on == "Notes"
+        assert found.code == "failed_action_claim" and found.record[0].acted_on == "Notes"
 
     assert what_her_record_refutes(["I opened Calculator."], [failed, competing]) == []
     assert what_her_record_refutes(["I opened Notes."], [failed, {**competing, "object_ref": "Notes"}]) == []
     unresolved = {**failed, "verification": "unconfirmed", "input_dispatched": True}
-    assert what_her_record_refutes(["I opened Notes."], [failed, unresolved]) == []
+    pending, = what_her_record_refutes(["I opened Notes."], [failed, unresolved])
+    assert pending.code == "unconfirmed_action_claim" and pending.inference_used is False
+    assert "remains unconfirmed" in pending.said()
+    assert what_her_record_refutes(["I opened Notes."], [
+        failed, unresolved, {**competing, "object_ref": "Notes"},
+    ]) == []
     assert what_her_record_refutes([
         "I opened Notes yesterday.", "I didn't open Notes.", "I will open Notes.",
         "You opened Notes.", "If I opened Notes, the window was blank.",
@@ -475,6 +480,9 @@ def test_a_desktop_step_carries_the_object_and_unconfirmed_effect_into_reply_rev
             "result": {"manual_reconciliation_required": True, "input_dispatched": True}}
     reply = "I tried to open Notes. I still need to check where it landed."
     assert asyncio.run(chat_desktop_objective._what_her_steps_leave("Open Notes.", reply, [step])) == reply
+    assert asyncio.run(chat_desktop_objective._what_her_steps_leave(
+        "Open Notes.", "I opened Notes. The window still needs checking.", [step],
+    )) == "The window still needs checking."
 
     from core.epistemics.turn_effects import step_effect_custody
 
@@ -506,7 +514,9 @@ def test_a_confirmed_failure_cannot_settle_a_later_attempt_that_still_needs_reco
         ["I opened Notes."], [failed, uncertain], asked="Open Notes.", read=reader,
         act_of=lambda action: "opened an application",
     )
-    assert held == []
+    claim, = held
+    assert claim.code == "unconfirmed_action_claim" and not claim.inference_used
+    assert any(line.outcome == "unconfirmed" for line in claim.record)
 
 
 # ── her reply path ──────────────────────────────────────────────────────────

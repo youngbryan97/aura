@@ -118,10 +118,12 @@ The reduced-model fallback leaves first-person affect and self-description
 to the primary and native evidence paths. The delivery trace records
 inference-assisted excision separately from independently checked edits.
 A completed first-person action can now bind to its declared runtime
-predicate and exact operand. Failed attempts refute that claim when every
-matching attempt failed. A successful or unconfirmed alternative leaves it
-alone. The tested cases bypass the entailment reader, including when the
-claim uses passive voice. Inference-assisted excision for other claims
+predicate and exact operand. For claims with a matching recorded attempt,
+the runtime requires one checked completion. An unconfirmed attempt
+withholds an assertion of completion and preserves the evidence that the
+outcome is still open. A verified attempt for the same operand supports
+completion. The tested cases bypass the entailment reader, including
+when the claim uses passive voice. Inference-assisted excision for other claims
 remains an open F25 authority dependency.
 [Fallback controls](../tests/runtime/test_fallback_ladder_answers.py)
 · [Delivery claim checks](../tests/test_what_her_record_refutes.py)
@@ -174,7 +176,8 @@ follow-up reused it. The repair carries the collection type through
 retrieval, response and follow-up. With no feed link on the section,
 a bounded read can discover the same publisher's feed at its homepage.
 A direct run from that exact section read two individual article bodies.
-A signed chat replay of this repair is still open.
+The follow-up now includes publisher dates carried with the checked
+readings. A signed chat replay of this repair is still open.
 
 The same signed build returned both a proved and a refuted measured-region
 claim against supplied captures. A separate scale comparison delivered

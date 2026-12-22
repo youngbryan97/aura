@@ -129,11 +129,12 @@ class RecordLine:
 
 @dataclass(frozen=True)
 class Refuted:
-    """A sentence of her reply, and the lines of the record that refute it."""
+    """A sentence withheld from delivery and the record that establishes why."""
 
     sentence: str
     record: tuple[RecordLine, ...]
     inference_used: bool = True
+    code: str = ""
 
     def said(self) -> str:
         return " ".join(line.said() for line in self.record)
@@ -523,7 +524,7 @@ def _bound_effect_attempts(lines: Iterable[RecordLine]) -> dict[tuple[str, str],
 def _the_bound_effect_it_claims(
     attempts: Mapping[tuple[str, str], list[RecordLine]], sentence: str,
 ) -> tuple[RecordLine, ...] | None:
-    """Refute a plain completed act only when every bound attempt failed."""
+    """A completed-work claim needs one verified outcome for the bound act."""
     from core.epistemics.what_a_sentence_says import acts_in, is_past, named_in_full, with_its_particle
     from core.language.english_grammar import parse
     from core.language.typography import fold_typography
@@ -546,9 +547,9 @@ def _the_bound_effect_it_claims(
     competing = attempts.get((with_its_particle(claim.act), operand), ())
     if not competing:
         return None
-    if all(line.outcome == "failed" for line in competing):
-        return tuple(competing)
-    return ()
+    if any(line.outcome == "done" for line in competing):
+        return ()
+    return tuple(competing)
 
 
 def _says_it_was_done(read: Callable[[str, str], str], asked: str, sentence: str) -> bool:
@@ -606,7 +607,11 @@ def what_her_record_refutes(
             continue
         if attempts and (bound := _the_bound_effect_it_claims(attempts, said)) is not None:
             if bound:
-                refuted.append(Refuted(str(sentence).strip(), bound, inference_used=False))
+                unresolved = any(line.outcome == "unconfirmed" for line in bound)
+                refuted.append(Refuted(
+                    str(sentence).strip(), bound, inference_used=False,
+                    code="unconfirmed_action_claim" if unresolved else "failed_action_claim",
+                ))
             continue
         if may_load_reader:
             read = _reader()
