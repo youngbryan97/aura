@@ -216,3 +216,47 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
         ), evidence
     except (ValueError, TypeError, FloorResourceLimit, OutOfFuel, Stuck) as exc:
         return asked, "an unresolved result", str(exc)[:240], evidence
+
+
+def potential_observation_followup(said: str) -> bool:
+    """Limit history reads to questions with values or a full conditional observation."""
+    if not 0 < len(said) <= _TEXT_LIMIT or not re.search(r"\b(?:true|false|[0-9]+)\b", said, re.I):
+        return False
+    if said.rstrip().endswith("?"):
+        return bool(re.search(r"\b(?:how\s+(?:many|much)|(?:when|if))\s+", said, re.I))
+    return bool(re.search(r"\b(?:when|if)\s+", said, re.I)) and said.rstrip().endswith(".")
+
+
+def continue_observations(previous: str, said: str) -> str | None:
+    """Rebind the next case to the earlier *supplied* data, never a prediction.
+
+    For a bare observation, only a reply giving the requested distinguishing
+    measurement can reopen a question. Recompute that request from source.
+    """
+    if not potential_observation_followup(said) or read_observation_prediction(previous) is None:
+        return None
+    before = _read_question(previous)
+    count = before.passage.sentences_per_case if before.passage else 1
+    parts = previous.strip().rsplit(".", count)
+    examples = parts[0] + "."
+    if said.rstrip().endswith("?"):
+        combined = examples + " " + said.strip()
+    else:
+        if before.passage or type(before.inputs[0]) is bool or said.count(".") != 1:
+            return None
+        combined = examples + " " + said.strip() + " " + parts[-1].strip()
+    if read_observation_prediction(combined) is None:
+        return None
+    after = _read_question(combined)
+    if (before.fields != after.fields or before.target != after.target
+            or before.observations != after.observations[:len(before.observations)]):
+        return None
+    if before.passage and (not after.passage or before.passage.target_column != after.passage.target_column
+                           or before.passage.sentences_per_case != after.passage.sentences_per_case):
+        return None
+    if not said.rstrip().endswith("?"):
+        prior = predict_from_observations({"text": previous})[3]
+        proposal = prior.get("proposed_observation")
+        if not proposal or proposal["inputs"] != list(after.observations[-1].inputs):
+            return None
+    return combined

@@ -66,7 +66,7 @@ def _render_floor_answer(answer: FloorAnswer, admitted: FloorTurnInput) -> str:
 
 
 async def _work_observed_native_problem(
-    message: str, *, medium: str, digest: str, budget_s: float,
+    message: str, *, medium: str, digest: str, budget_s: float, reference: str = "",
 ) -> OperationOutput | None:
     from core.brain.tool_augmented_reasoning import read_observed_equation
     from core.cognition.invoking_herself import Concern, record_closed_invocation
@@ -84,9 +84,19 @@ async def _work_observed_native_problem(
     loop = asyncio.get_running_loop()
     began = loop.time()
     roots = (f"{medium}-reading:{digest}",)
+    if reference:
+        roots += (f"observation-history:{reference}",)
     if (equation := read_observed_equation(message)) is not None:
         answer = await work_out_directed_equation(message, equation, within_s=budget, source_roots=roots)
     else:
+        if medium != "operator" and not message.lstrip().startswith("{"):
+            # The operator already selected pure computation. The observed
+            # text can supply a prediction problem, never another operation.
+            from core.cognition.observation_prediction import read_observation_prediction
+
+            if inputs := read_observation_prediction(message):
+                message = json.dumps({"schema": "aura.native_problem.v1",
+                                      "backend": "prediction from observations", "inputs": inputs})
         answer = await work_out_native_problem(
             message, within_s=budget, source_roots=roots,
             max_chars=OBSERVED_PROBLEM_CHARS,
@@ -96,6 +106,7 @@ async def _work_observed_native_problem(
     if (turn := current_turn()) is not None:
         turn.record_receipt("observed_native_problem", {
             "medium": medium, "observation_sha256": digest, "backend": answer.backend,
+            **({"observation_history_sha256": reference} if reference else {}),
             "complete": answer.complete, "receipt_sha256": answer.receipt["receipt_sha256"],
         }, once=True)
     way = answer.receipt["way"]
@@ -153,7 +164,11 @@ async def _work_observed_problem(
 
 
 async def run_scale_diagram(said: str) -> JSONResponse | None:
-    from core.cognition.scale_diagram import earth_moon_diagram, earth_moon_view, might_continue_scale_diagram
+    from core.cognition.scale_diagram import (
+        earth_moon_diagram,
+        earth_moon_view,
+        might_continue_scale_diagram,
+    )
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.runtime.chat_delivery_journal import canonical_request_hash
     from core.runtime.turn_outcome import current_turn
@@ -184,6 +199,40 @@ async def run_scale_diagram(said: str) -> JSONResponse | None:
     return await _deliver_source_computation(said, output, "the NASA reference dimensions", scope.session_id)
 
 
+def _continued_prediction(
+    exchanges: list[dict[str, Any]], said: str, session: str,
+) -> tuple[str, str] | None:
+    from core.cognition.native_problem import read_native_request
+    from core.cognition.observation_prediction import (
+        continue_observations,
+        read_observation_prediction,
+    )
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+    from core.utils.injected_blocks import is_stamped_runtime_payload
+
+    # The nearest complete source anchors a contiguous series of questions.
+    # An intervening turn cannot be skipped to find a more convenient answer.
+    latest = []
+    for item in reversed(exchanges):
+        if (not is_stamped_runtime_payload(item) or item.get("session_id") != session
+                or not item.get("exchange_id") or not isinstance(item.get("user"), str)):
+            return None
+        text = item["user"]
+        latest.append((item["exchange_id"], text))
+        if read_observation_prediction(text) is None:
+            continue
+        combined = text
+        for question in [*(content for _, content in reversed(latest[:-1])), said]:
+            combined = continue_observations(combined, question)
+            if combined is None:
+                return None
+        notation = read_native_request(combined)
+        if notation is None or json.loads(notation)["backend"] != "prediction from observations":
+            return None
+        return notation, canonical_request_hash({"session": session, "sources": list(reversed(latest))})
+    return None
+
+
 async def run_explicit_native_problem(said: str, *, allow_named: bool = True) -> JSONResponse | None:
     """Deliver a whole typed problem through the same checked path as a source read."""
     from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, read_native_request
@@ -201,10 +250,24 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
         # A specialist's reader may parse the request twice, and one of her parsers may not run on the loop.
         notation = (await asyncio.to_thread(read_native_request, said) if allow_named else None) or read_written_plot(said)
     scope = current_shared_past_scope()
-    if notation is None or scope is None:
+    if scope is None:
+        return None
+    reference = ""
+    if notation is None and allow_named:
+        from core.cognition.observation_prediction import potential_observation_followup
+        from interface.routes.chat_memory_state import _recent_completed_conversation_exchanges
+
+        if potential_observation_followup(said):
+            recent = await _recent_completed_conversation_exchanges(
+                current_user_message=said, session_id=scope.session_id, limit=4, allow_cross_session=False,
+            )
+            continuation = await asyncio.to_thread(_continued_prediction, recent, said, scope.session_id)
+            if continuation is not None:
+                notation, reference = continuation
+    if notation is None:
         return None
     result = await _work_observed_native_problem(
-        notation, medium="operator", digest=sha256(said.encode()).hexdigest(), budget_s=6.0,
+        notation, medium="operator", digest=sha256(said.encode()).hexdigest(), budget_s=6.0, reference=reference,
     )
     if result is None:
         return None
