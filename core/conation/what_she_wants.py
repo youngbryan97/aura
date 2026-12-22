@@ -84,10 +84,10 @@ from pathlib import Path
 from typing import Any
 
 from core.conation.epistemic import UncertaintyTrace
-from core.conation.state import Incentive
 from core.conation.what_an_exchange_is_about import READ_AS, WhatItIsAbout, name_of
 from core.conation.what_her_talk_is_about import WhatHerTalkIsAbout, terms_of
 from core.conation.what_she_cares_about import WhatSheCaresAbout
+from core.conation.which_she_would_rather import Drawn, how_she_is_drawn
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
 from core.runtime.named_referents import name_key, named_referents
@@ -390,6 +390,9 @@ class Want:
 class _WantReadouts:
     """Read the retained wants and their public summary under the record lock."""
 
+    #: How unsure she is of a thing she has never met.
+    unknown: float = _UNKNOWN
+
     def standing(self) -> list[Want]:
         """What she wanted the last time it was asked, without asking again.
 
@@ -413,6 +416,17 @@ class _WantReadouts:
                 "care": self.care.status(),
             }
 
+    def called(self, name: str) -> str | None:
+        """The key of the one thing of hers that ``name`` names, by its label without its sense; None for none, or two."""
+        wanted = name_key(name)
+        with self._lock:
+            found = [thing.key for thing in self._things.values() if thing.reachable and name_key(name_of(thing.label)) == wanted]
+        return found[0] if len(found) == 1 else None
+
+    def drawn_to(self, things: Iterable[Thing]) -> dict[str, Drawn]:
+        """How each of these things draws her now, by its key."""
+        engine, noise = _conation(self), self._noise
+        return {thing.key: how_she_is_drawn(self, thing, engine, noise, noise / _WINDOW) for thing in things}
 
 
 class WhatSheWants(_WantReadouts):
@@ -1022,41 +1036,8 @@ class WhatSheWants(_WantReadouts):
             # no looking somebody up to find out what they are to her.
             if thing.kind == "person" and way == FIND_OUT:
                 continue
-            gain = thing.unsure / (thing.unsure + noise)
-            after = max(noise / _WINDOW, thing.unsure * (1.0 - gain))
-            # What she has to go on. Curiosity needs a foothold: it rises with
-            # how much of an exchange the thing was, and something mentioned
-            # in passing leaves little to be curious about (Loewenstein 1994;
-            # Silvia 2005). A thing no exchange named is one she went to, and
-            # that is a whole foothold.
-            # A stake in a thing is something to go on, however briefly it
-            # was mentioned: she wants to find out about what comes with a
-            # thing she cares about for that thing's sake.
-            stake = self.care.stake(thing.key)
-            foothold = max(thing.stood_out if thing.named else 1.0, stake)
-            pictured = self.pictured(thing.key)
-            state = engine.appraise(
-                Incentive(
-                    key=thing.key,
-                    description=thing.label,
-                    # Her own share of what its turns were worth, or what it
-                    # is pictured to be worth from its company, whichever is
-                    # more: she can want what she has only pictured.
-                    cached_value=max(
-                        max(0.0, thing.liking),
-                        pictured,
-                        # And what the doing was worth while it lasted: a
-                        # thing worth doing is wanted whatever it came to.
-                        max(0.0, thing.during.liking) if thing.during.times else 0.0,
-                    ) if thing.contacts else None,
-                    cue_salience=thing.stood_out,
-                ),
-                epistemic_affordance=foothold,
-                observed_errors=tuple(thing.prediction_errors),
-                prior_variance=[thing.unsure],
-                posterior_variance=[after],
-            )
-            utility = float(engine.utility(state))
+            drawn = how_she_is_drawn(self, thing, engine, noise, noise / _WINDOW)
+            state, utility = drawn.state, drawn.utility
             known = self.known(thing.key)
             if utility <= 0.0 or known is False:
                 continue
@@ -1084,9 +1065,9 @@ class WhatSheWants(_WantReadouts):
                     why=(
                         f"{thing.contacts} contacts, {thing.good} of them worth more than she expected; "
                         f"her share of their worth {thing.liking:+.3f}, variance {thing.unsure:.4f}; "
-                        f"pictured from its company {pictured:.3f}; "
+                        f"pictured from its company {drawn.pictured:.3f}; "
                         f"the doing was worth {thing.during.liking:+.3f} over {thing.during.times} turns; "
-                        f"her stake in how it fares {stake:.3f}; "
+                        f"her stake in how it fares {drawn.stake:.3f}; "
                         f"{state.why()}"
                     ),
                     liking=thing.liking,

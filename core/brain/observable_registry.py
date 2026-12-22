@@ -186,6 +186,20 @@ async def _read_stated_preferences(prompt: str) -> str:
     return await asyncio.to_thread(stated_preference_block, prompt)
 
 
+# ── which of the things offered she would rather have ────────────────────────
+
+def _matches_what_she_would_rather(prompt: str) -> bool:
+    from core.conversation.her_own_answer import is_offered_a_choice
+
+    return is_offered_a_choice(prompt)
+
+
+async def _read_what_she_would_rather(prompt: str) -> str:
+    from core.conversation.her_own_answer import what_she_would_rather
+
+    return await asyncio.to_thread(what_she_would_rather, prompt)
+
+
 # ── what she is like, from what she has chosen ───────────────────────────────
 
 def _matches_what_she_is_like(prompt: str) -> bool:
@@ -1330,6 +1344,24 @@ _DEFAULT_OBSERVABLES: tuple[Observable, ...] = (
             "what did I just copy?",
             "what's on my screen?",
             "what was my first question?",
+        ),
+    ),
+    Observable(
+        "what_she_would_rather",
+        "## WHICH OF THEM YOU WOULD RATHER HAVE",
+        _matches_what_she_would_rather,
+        _read_what_she_would_rather,
+        examples=(
+            "would you rather have tea or coffee?",
+            "tea or coffee?",
+            "Which do you prefer, the ocean or the mountains?",
+            "Choose one, and answer with only that word: rain or snow.",
+        ),
+        counter_examples=(
+            "Is Paris or London bigger?",
+            "did you use Python or Rust?",
+            "Should I take the train or the bus?",
+            'Translate "tea or coffee" into French.',
         ),
     ),
     Observable(

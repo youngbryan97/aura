@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-__all__ = ["answers_the_scale_it_was_asked_for", "asked_scale", "asks_for_a_rating"]
+__all__ = ["answers_the_scale_it_was_asked_for", "asked_scale", "asks_for_a_rating", "what_the_ends_mean"]
 
 #: A rating scale the person names: "from -1 (very bad) to 1 (very good)",
 #: "on a scale of 1 to 10", "between 0 and 5", "a 0-10 scale".
@@ -41,6 +41,20 @@ def asked_scale(prompt: Any) -> tuple[float, float] | None:
         high = float(out_of.group(1))
         return (0.0, high) if high > 0.0 else None
     return None
+
+
+#: An end with what it means beside it: "-1 (very bad)", "10 being great", "1 = awful".
+_WHAT_AN_END_MEANS_RE = re.compile(
+    r"([+\-−]?\d+(?:\.\d+)?)\s*(?:\(([^)]{1,40})\)|(?:being|is|=|means|meaning)\s+([^,.;?!()]{1,40}?)(?=\s+(?:and|to)\s|[,.;?!()]|$))",
+    re.IGNORECASE,
+)
+
+
+def what_the_ends_mean(prompt: Any, scale: tuple[float, float]) -> tuple[str, str]:
+    """What the message says the low end and the high end of its scale stand for; "" for an end it says nothing of."""
+    said = {float(number.replace("−", "-")): (inside or after).strip()
+            for number, inside, after in _WHAT_AN_END_MEANS_RE.findall(str(prompt or ""))}
+    return said.get(scale[0], ""), said.get(scale[1], "")
 
 
 def answers_the_scale_it_was_asked_for(prompt: Any, reply_text: Any) -> bool:

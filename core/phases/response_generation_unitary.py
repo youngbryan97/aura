@@ -38,6 +38,7 @@ from core.brain.reasoning_amplifier_flags import (
     reasoning_amplifier_v2_enabled,  # noqa: F401  (read at call time by the lifted module)
 )
 from core.container import ServiceContainer
+from core.conversation.her_own_answer import her_whole_answer
 from core.kernel.bridge import Phase
 from core.phases.dialogue_policy import enforce_dialogue_contract, validate_dialogue_response
 from core.phases.response_contract import (
@@ -3136,9 +3137,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 )
                 if allow_task_fast_path:
                     deterministic_task_reply = await asyncio.to_thread(
-                        self._build_deterministic_task_reply, new_state,
-                        objective,
-                        contract,
+                        self._build_deterministic_task_reply, new_state, objective, contract,
                     )
                 elif await asyncio.to_thread(
                     self._build_deterministic_task_reply, new_state, objective, contract,
@@ -3148,20 +3147,18 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 logger.info("UnitaryResponse: answered directly from task state.")
                 return self._commit_response(new_state, deterministic_task_reply, fixed=True)
             if deterministic_tool_reply:
-                logger.info(
-                    "UnitaryResponse: answered directly from deterministic tool result (%s).",
-                    new_state.response_modifiers.get("last_skill_run", "tool"),
-                )
+                logger.info("UnitaryResponse: answered directly from deterministic tool result (%s).",
+                            new_state.response_modifiers.get("last_skill_run", "tool"))
                 return self._commit_response(new_state, deterministic_tool_reply)
+            if is_user_facing and (own := await her_whole_answer(objective, new_state)) is not None:
+                return self._commit_response(new_state, own.answer)
 
             if benchmark_turn:
                 synthesized_response = _try_benchmark_artifact_synthesis(
                     "pre_model_visible_artifact_contract"
                 )
                 if synthesized_response:
-                    logger.info(
-                        "UnitaryResponse: benchmark artifact satisfied before model inference."
-                    )
+                    logger.info("UnitaryResponse: benchmark artifact satisfied before model inference.")
                     return self._commit_response(new_state, synthesized_response)
 
             if is_user_facing and not contract.requires_search:
