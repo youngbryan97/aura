@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from itertools import combinations
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer
 
 from core.cognition.finite_outcome_laws import (
     FiniteOutcomeLaw,
@@ -49,6 +49,21 @@ class CapturedMeasurement(BaseModel):
     capture_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     measurements: MeasurementIntervals
     controls: list[_Name] | None = Field(default=None, max_length=32)
+    action_hints: list[_Name] = Field(default_factory=list, max_length=32)
+
+    @field_validator("action_hints")
+    @classmethod
+    def _distinct_hints(cls, hints: list[str]) -> list[str]:
+        if len(set(hints)) != len(hints):
+            raise ValueError("the observed action hints repeat a choice")
+        return hints
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, serialize):
+        result = serialize(self)
+        if not self.action_hints:
+            result.pop("action_hints", None)
+        return result
 
 
 class MeasuredTrial(BaseModel):
@@ -269,6 +284,7 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
     anchors = {name: anchor.measurements for name, anchor in state_anchors.items()}
     need_observed_controls = spec.require_observed_controls or spec.anchors is None
     control_reads: dict[str, dict[tuple[str, ...], set[int]]] = defaultdict(lambda: defaultdict(set))
+    observed_hints: dict[str, set[str]] = defaultdict(set)
 
     def next_read(sample: CapturedMeasurement, candidates: list[str]) -> tuple[list[str], dict[str, Any] | None]:
         sample_axes, best = distinguish_anchors(anchors, sample.measurements, candidates)
@@ -281,6 +297,8 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
         if sample.measurements.keys() - axes or any(lo > hi for lo, hi in sample.measurements.values()):
             raise ValueError("measurements need declared axes and ordered bounds")
         name, candidates = match_measured_anchors(anchors, sample.measurements)
+        if name is not None and sample.action_hints:
+            observed_hints[name].update(sample.action_hints)
         if name is not None and sample.controls is not None:
             actions = tuple(sorted(set(sample.controls)))
             if len(actions) != len(sample.controls):
@@ -380,6 +398,10 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
         (options, sequences), = choices.items()
         if len(sequences) >= spec.repetitions:
             inventories.append(ActionInventoryObservation(state=name, actions=list(options)))
+    # A hint proposes a trial. An observed action, even one awaiting
+    # repetition, should not be proposed again as an untried control.
+    hints = {name: sorted(choices - attempted_actions[name]) for name, choices in sorted(observed_hints.items())
+             if state_anchors[name].reading.terminal is None and choices - attempted_actions[name]}
     states = {
         name: anchor.reading.model_copy(update={"legal_actions": None}) if need_observed_controls else anchor.reading
         for name, anchor in state_anchors.items()
@@ -394,6 +416,7 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
         ) if contradictions else None
         model = learn_finite_trace(FiniteTraceSpec(
             start=start, states=states, observations=observations, action_inventories=inventories, coverage="reachable",
+            action_hints=hints,
             outcome_inventories=spec.outcome_inventories, require_outcome_inventories=spec.require_outcome_inventories,
             contradictory_read=contradiction,
         ))

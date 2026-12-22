@@ -118,6 +118,10 @@ class ObservedWindowControl:
     properties: tuple[str, ...]
     kind: str
 
+    @property
+    def action_hint(self) -> str:
+        return f"control:{canonical_request_hash(asdict(self.selector))}" if self.kind else ""
+
 
 @dataclass(frozen=True, slots=True)
 class WindowControls:
@@ -239,6 +243,8 @@ def measure_window(
         witnesses[axis] = witness
     if not readings:
         return None
+    visible_controls = discover_window_controls(inventory, window_scope=window_scope)
+    hints = sorted(hint for control in visible_controls.controls if (hint := control.action_hint)) if visible_controls else []
     return CapturedMeasurement(
         surface=_measured_surface(inventory.app, inventory.window, window_scope),
         epoch=canonical_request_hash({axis: {"role": f.role, "name": f.name, "under": f.under, "property": f.property,
@@ -250,8 +256,9 @@ def measure_window(
                                                                  if value is not None}} if f.relative_to is not None else {})}
                                       for axis, f in features.items()}),
         sequence=sequence,
-        capture_sha256=canonical_request_hash({"at": inventory.captured_at, "elements": witnesses, "observed": readings}),
-        measurements=readings,
+        capture_sha256=canonical_request_hash({"at": inventory.captured_at, "elements": witnesses, "observed": readings,
+                                               **({"control_hints": hints} if hints else {})}),
+        measurements=readings, action_hints=hints,
     )
 
 

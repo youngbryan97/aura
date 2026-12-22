@@ -515,7 +515,7 @@ def test_scoped_pixel_trials_feed_the_transition_model_from_measured_pixels(monk
 
 
 def test_window_measurements_leave_aliased_or_ocr_only_controls_unmeasured():
-    from core.agency.measure_window_transitions import WindowMeasurement, measure_window
+    from core.agency.measure_window_transitions import WindowMeasurement, discover_window_controls, measure_window
     from core.perception.element_inventory import ElementInventory, ScreenElement
 
     def element(identity, before, value, source="accessibility"):
@@ -536,6 +536,13 @@ def test_window_measurements_leave_aliased_or_ocr_only_controls_unmeasured():
     measured = measure_window(readings, features, window_scope="scoped-owner", sequence=2)
     assert measured is not None and measured.measurements == {"input": [23, 23], "visible": [1, 1]}
     assert measured.controls is None
+    discovery = discover_window_controls(readings, window_scope="scoped-owner")
+    assert discovery is not None and len(measured.action_hints) == 3
+    assert set(measured.action_hints) == {control.action_hint for control in discovery.controls}
+    trace = ground_finite_trace(GroundedFiniteTrace(starting_read=measured, trials=[]))
+    assert trace["status"] == "unresolved" and trace["model"]["observed_state_actions"] == 0
+    assert trace["next_observation"]["kind"] == "probe_action"
+    assert trace["next_observation"]["action"] in measured.action_hints
     assert measure_window(replace(readings, captured_at=0), features, window_scope="scoped-owner", sequence=3) is None
     assert measure_window(replace(readings, captured_at=time.time() + 60), features,
                           window_scope="scoped-owner", sequence=3) is None
@@ -547,6 +554,7 @@ def test_window_measurements_leave_aliased_or_ocr_only_controls_unmeasured():
     measurement = measure_window(readings, scaled, window_scope="scoped-owner", sequence=4)
     assert measurement is not None
     assert measurement.measurements == {"output_tenths": [605, 605], "trim_hundredths": [-2, -1]}
+    assert measurement.action_hints == measured.action_hints
     assert measurement.epoch != measure_window(
         readings, {**scaled, "trim_hundredths": replace(scaled["trim_hundredths"], scale=1000)},
         window_scope="scoped-owner", sequence=5,
@@ -909,6 +917,9 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
         assert "Level (slider) under Input" in result["response"]
         assert "Level (slider) under Output" in result["response"]
         assert "visibility or a unique selector for 3 controls" in result["response"]
+        hints = result["data"]["window_observation"]["discovery"]["action_hints"]
+        assert set(hints) == set(measurement.action_hints)
+        assert hints[first.action_hint] == {"role": "slider", "name": "Level", "under": ["Input"], "kind": "slide"}
         assert all(word not in result["response"] for word in (
             "private value", "Duplicated", "Hidden", "Disabled", "OCR only", "Unknown visibility",
         ))
@@ -924,6 +935,7 @@ async def test_owner_can_discover_window_controls_without_supplying_selectors(mo
         assert result["status"] == ("window_grounding_open" if index else "window_measurement_observed")
         assert result["live_turn_contract"]["model_generation_used"] is False
         assert '"input" = 12' in result["response"]
+        assert result["data"]["window_observation"]["capture"]["action_hints"] == measurement.action_hints
         assert ('could not uniquely measure "output"' in result["response"]) is bool(index)
         assert ('"reference"' in result["response"]) is bool(index)
         assert result["data"]["window_observation"].get("missing_axes", []) == (

@@ -550,6 +550,10 @@ The [window controls](../tests/test_grounded_finite_trace.py) feed a discovered
 selector back into the measurement reader and leave an indistinguishable
 control unresolved. A discovery receipt identifies the capture and its
 coverage. Action trials and hidden controls still need independent evidence.
+The same capture can now suggest a visible, uniquely identified control
+for the next trial. Its identifier follows the observed selector across
+measurements. Candidate controls leave the full inventory open and grant
+no authority to execute a trial.
 
 The same foreground reader can capture named measurements before any state
 definitions exist. The finite trace worker can derive identities from

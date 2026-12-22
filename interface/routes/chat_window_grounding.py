@@ -153,6 +153,9 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
         **({"discovery": {
             "capture_sha256": discovery.capture_sha256, "controls": len(discovery.controls),
             "unresolved_controls": discovery.unresolved_controls, "omitted_controls": discovery.omitted_controls,
+            "action_hints": {hint: {"role": control.selector.role, "name": control.selector.name,
+                                    "under": control.selector.under, "kind": control.kind}
+                             for control in discovery.controls if (hint := control.action_hint)},
         }} if discovery is not None else {}),
     }
     turn.record_receipt("window_grounding", observation, once=True)
