@@ -5,16 +5,28 @@ from __future__ import annotations
 import pytest
 
 
-def test_availability_guard_is_the_o1_check_not_a_table_scan() -> None:
+def test_finding_out_whether_the_library_holds_anything_never_counts_it(monkeypatch, tmp_path) -> None:
     """The 6-second guard in front of a 47-millisecond answer."""
-    import inspect
+    from core.knowledge import local_corpus
+    from core.skills.local_reference import LocalReferenceInput, LocalReferenceSearchSkill
+    from core.skills.web_search import EnhancedWebSearchSkill
 
-    from core.skills import local_reference, web_search
+    store = local_corpus.LocalCorpusStore(tmp_path / "library.db")
+    monkeypatch.setattr(local_corpus, "get_local_corpus_store", lambda: store)
+    monkeypatch.setattr(store, "document_count", lambda: pytest.fail("every document was counted to see whether there is one"))
+    asked = []
+    monkeypatch.setattr(store, "search", lambda query, **kwargs: asked.append(query) or [])
+    look_up = LocalReferenceInput(query="who wrote Solaris")
 
-    for module in (web_search, local_reference):
-        source = inspect.getsource(module)
-        assert "has_documents()" in source, module.__name__
-        assert "document_count() <= 0" not in source, module.__name__
+    assert EnhancedWebSearchSkill._local_corpus_fallback("who wrote Solaris", 3) is None
+    assert LocalReferenceSearchSkill._lookup(look_up)["success"] is False
+    assert asked == []
+
+    monkeypatch.setattr(store, "has_documents", lambda: True)
+    store.db_path.touch()
+    EnhancedWebSearchSkill._local_corpus_fallback("who wrote Solaris", 3)
+    LocalReferenceSearchSkill._lookup(look_up)
+    assert asked == ["who wrote Solaris"] * 2
 
 
 @pytest.mark.asyncio
