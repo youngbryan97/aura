@@ -624,6 +624,14 @@ replayed in its original session. The independent SQLite connection
 confirmed the commit in the instrumented replay. [Transaction controls](../tests/test_observed_task_learning.py)
 · [Signed evidence and observed trace](evidence/OBSERVED_SQLITE_TRANSACTION_2026-12-22.json)
 
+A separate Chromium test learned a three-action export workflow from the
+labels of visible buttons and the page's public status. It replayed the
+policy in a fresh page and checked the downloaded CSV bytes. The fixture
+supplies the reset, status outcomes and complete control reader. This is
+evidence from the acquisition and replay code running against a local
+browser fixture. Signed-app discovery of an unfamiliar desktop application
+remains open. [Browser workflow check](../tests/test_observed_task_learning.py)
+
 The native observed-task evaluator can fit and report the same estimates
 from a supplied trace and a grouping of its nonterminal observations.
 It rechecks the source proof and reports an empty estimate for a class

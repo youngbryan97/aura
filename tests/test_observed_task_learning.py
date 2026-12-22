@@ -90,7 +90,7 @@ class _Transaction:
 
 def _learn(port: PublicHistoryInstrument) -> tuple[ObservedTask, dict]:
     result = acquire_public_history(instrument=port, history_depth=4, observation_budget=160, transition_budget=600)
-    assert result["status"] == "proved", result["termination"]
+    assert result["status"] == "proved", (result["termination"], result.get("stopped_read"))
     return ObservedTask.from_trace(FiniteTraceSpec.model_validate(result["trace"])), result
 
 
@@ -148,6 +148,95 @@ def test_replay_stops_before_next_action_when_a_reading_changes(tmp_path: Path) 
         assert not db.persisted()
     finally:
         db.close()
+
+
+def test_a_browser_task_discovers_a_download_workflow_from_visible_controls(tmp_path: Path) -> None:
+    playwright = pytest.importorskip("playwright.sync_api")
+    document = """<!doctype html><main>
+      <p role="status"></p><div id="controls"></div>
+      <script>(() => {
+        const status = document.querySelector('[role=status]');
+        const controls = document.querySelector('#controls');
+        function phase(label, choices) {
+          status.textContent = label;
+          controls.replaceChildren();
+          for (const [name, action] of choices) {
+            const button = document.createElement('button');
+            button.textContent = name;
+            button.onclick = action;
+            controls.append(button);
+          }
+        }
+        function exportReport() {
+          const report = new Blob(['category,total\\nallocations,19\\n'], {type: 'text/csv'});
+          const link = document.createElement('a');
+          link.download = 'allocation.csv';
+          link.href = URL.createObjectURL(report);
+          link.click();
+          phase('Report exported', []);
+        }
+        const discard = () => phase('Draft discarded', []);
+        const preview = () => phase('Report preview', [['Discard draft', discard], ['Export CSV', exportReport]]);
+        const prepare = () => phase('Allocation draft', [['Discard draft', discard], ['Preview draft', preview]]);
+        phase('Awaiting input', [['Close workbench', discard], ['Prepare allocations', prepare]]);
+      })();</script></main>"""
+    with playwright.sync_playwright() as driver:
+        try:
+            browser = driver.chromium.launch()
+        except playwright.Error as exc:
+            if "Executable doesn't exist" in str(exc):
+                pytest.skip("Chromium is unavailable")
+            raise
+        try:
+            page = browser.new_page(accept_downloads=True)
+            page.route("**/*", lambda route: route.abort())
+
+            def read(*, include_controls=False):
+                output = page.get_by_role("status").inner_text(timeout=1000)
+                terminal = {"Report exported": 1, "Draft discarded": -1}.get(output)
+                buttons = [button.inner_text(timeout=1000) for button in page.get_by_role("button").all()
+                           if button.is_visible() and button.is_enabled()]
+                return PublicObservation(StateObservation(
+                    observation=output, terminal=terminal,
+                    legal_actions=buttons if include_controls and terminal is None else None,
+                ), action_hints=tuple(buttons))
+
+            def reset():
+                page.set_content(document, timeout=3000)
+                return read()
+
+            def attempt(action):
+                page.get_by_role("button", name=action, exact=True).click(timeout=1000)
+                return True, read()
+
+            instrument = PublicHistoryInstrument(reset, attempt, lambda: read(include_controls=True))
+            task, report = _learn(instrument)
+            assert report["instrument_activity"]["control_reads"] > 0
+            assert fit_observed_task_evaluator(task, lambda reading: reading.observation)["Awaiting input"].mean == 1
+
+            page.close()
+            page = browser.new_page(accept_downloads=True)
+            page.route("**/*", lambda route: route.abort())
+            downloads = []
+            page.on("download", lambda download: downloads.append(download))
+
+            def check_export():
+                if not downloads:
+                    try:
+                        page.wait_for_event("download", timeout=1000)
+                    except playwright.TimeoutError:
+                        return False
+                if len(downloads) != 1 or downloads[0].suggested_filename != "allocation.csv":
+                    return False
+                artifact = tmp_path / "allocation.csv"
+                downloads[0].save_as(artifact)
+                return artifact.read_bytes() == b"category,total\nallocations,19\n"
+
+            replay = replay_observed_task(task, instrument, check_export, max_actions=3)
+            assert replay["status"] == "verified"
+            assert replay["actions"] == ["Prepare allocations", "Preview draft", "Export CSV"]
+        finally:
+            browser.close()
 
 
 def test_execution_uses_the_checked_snapshot_even_if_the_caller_changes_its_copy(tmp_path: Path) -> None:
