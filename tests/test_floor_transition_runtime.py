@@ -272,7 +272,8 @@ async def test_floor_interaction_decomposition_separates_binary_component_groups
     from itertools import product
 
     names = [*("a", "b", "c", "d", "e"), *(f"idle{i}" for i in range(43))]
-    axes = [{"head": "the one it was given", "value": i} for i in range(5)]
+    # Counted from the last one declared, as every other kind counts them.
+    axes = [{"head": "the one it was given", "value": len(names) - 1 - i} for i in range(5)]
     a, b, c, d, e = axes
 
     def number(value):
@@ -1444,3 +1445,13 @@ def test_projection_cannot_replace_an_eliminated_integer_domain_with_its_hull():
             {"y": AffineExpression((), 0), "z": AffineExpression((), 0)},
             AffineWork(10_000, 1024),
         )
+
+
+def test_each_component_is_given_its_own_effect_and_not_anothers():
+    from core.cognition.the_floor_she_stands_on import MINUS, TIMES, N, V, build, written_down
+
+    written = written_down(build(MINUS(V("x"), TIMES(N(10), V("y"))), ("x", "y")))
+    found = solve_floor_problem(FloorProblemRequest.model_validate({"schema": "aura.floor_problem.v1", "problem": {
+        "kind": "interactions", "variables": ["x", "y"], "polynomial": written, "removed": ["y"]}}))
+    assert {row["components"][0]: row["coefficient"] for row in found["terms"]} == {"x": "1", "y": "-10"}
+    assert (found["full_value"], found["after_removal"]) == ("-9", "1")

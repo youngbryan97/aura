@@ -1996,7 +1996,7 @@ def _interactions(
     except OutOfFuel as exc:
         return {"status": "unresolved", "reason": str(exc), "work": meter.used}
     interactions = {
-        tuple(name for name, power in zip(names, powers, strict=True) if power): coefficient
+        tuple(name for name, power in zip(names, reversed(powers), strict=True) if power): coefficient
         for powers, coefficient in form.items()
     }
     linked: dict[str, set[str]] = {}
