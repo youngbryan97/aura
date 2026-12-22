@@ -81,8 +81,8 @@ def source_computation(clause: str, source: _OperationReading, consumer: str) ->
         return None
     if consumer == "solve":
         return SourceComputationRequest(clause, source)
-    matching = [adapter for transform, adapter in OBSERVED_PROCEDURE_TRANSFORMS
-                if is_file_read and transform.predicate == consumer]
+    matching = [adapter for transform, adapter, _ in OBSERVED_PROCEDURE_TRANSFORMS
+                if is_file_read and transform.predicate == consumer and transform.peer_field is None]
     if len(matching) == 1:
         return SourceComputationRequest(clause, source, matching[0])
     return None
