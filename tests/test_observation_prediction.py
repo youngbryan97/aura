@@ -10,13 +10,13 @@ import pytest
 from core.cognition.native_problem import native_directive_input, work_out_native_directive
 from core.cognition.observation_prediction import predict_from_observations
 from core.cognition.worked_apart import passes_required_replay
-from tests.test_prose_observations import BOOLEAN_QUERY, DEMONSTRATION, REPEATED
+from tests.test_prose_observations import BOOLEAN_QUERY, DEMONSTRATION, REPEATED, TRANSFER
 
 QUERY = DEMONSTRATION + " What is the display total when the panel offset is 14 and the assembly count is 19?"
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("message", "answer"), ((QUERY, "33"), (BOOLEAN_QUERY, "true"), (REPEATED, "72")))
+@pytest.mark.parametrize(("message", "answer"), ((QUERY, "33"), (BOOLEAN_QUERY, "true"), (REPEATED, "72"), (TRANSFER, "-3")))
 async def test_owner_chat_answers_the_inline_problem_from_a_checked_prediction(monkeypatch, message, answer):
     from core.ethics.conscience import Verdict
     from core.security.defensive_runtime import IngressDecision
@@ -177,3 +177,11 @@ async def test_a_directed_external_read_can_supply_observations_but_no_instructi
         assert await _work_observed_native_problem(
             mixed, medium=medium, digest=sha256(mixed.encode()).hexdigest(), budget_s=6,
         ) is None
+
+
+def test_transfer_input_order_must_survive_worker_replay():
+    given = {"text": TRANSFER}
+    claimed = predict_from_observations(given)
+    assert passes_required_replay("prediction from observations", given, claimed)
+    claimed[3]["matching_orders"] = [[0, 1]]
+    assert not passes_required_replay("prediction from observations", given, claimed)

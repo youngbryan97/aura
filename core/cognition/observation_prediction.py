@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from itertools import permutations
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -37,17 +38,57 @@ class _Question:
     observations: tuple[TaskInstance, ...]
     inputs: tuple[int | bool, ...]
     passage: PassageReading | None = None
+    reference: str = ""
+
+
+def _paired_passages(text: str, limit: int) -> tuple[str, PassageReading]:
+    """Find the boundary without relying on a tag or on a paragraph break.
+
+    A source with named roles can teach a second, sparsely observed frame.
+    Never search for a split based on which answers agree with the model.
+    """
+    from core.learning.observed_procedure import _named_observations
+
+    found = []
+    for count, stop in enumerate(re.finditer(r"\.", text), 1):
+        if count < 4:
+            continue
+        if count > limit - 2:
+            break
+        prefix = text[:stop.end()]
+        try:
+            source = _named_observations(prefix)
+        except ValueError:
+            # Every longer prefix must include this failed sentence.
+            break
+        arity = len(source["fields"])
+        if arity > 3:
+            continue
+        try:
+            target = infer_passages(text[stop.end():], max_inputs=arity, max_rows=limit - count,
+                                    min_observations=2, offset=stop.end())
+        except ValueError:
+            continue
+        if len(target.input_columns) == arity:
+            found.append((prefix, target))
+    if len(found) != 1:
+        raise ValueError("The two sets of observations need a unique boundary and matching input counts.")
+    return found[0]
 
 
 def _read_question(text: str) -> _Question:
     from core.learning.active_procedure import _MAX_ROWS
 
     if re.search(r"\bhow\s+(?:many|much)\b", text, re.IGNORECASE):
-        passage = infer_passages(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1)
+        reference = ""
+        try:
+            passage = infer_passages(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1)
+        except ValueError:
+            reference, passage = _paired_passages(text, _MAX_ROWS - 1)
         observed = tuple(TaskInstance(row, output)
                          for row, output in zip(passage.inputs[:-1], passage.outputs, strict=True))
         fields = tuple(f"column {i + 1}" for i in passage.input_columns)
-        return _Question("missing quantity", fields, observed, passage.inputs[-1], passage)
+        return _Question("missing quantity", fields, observed, passage.inputs[-1], passage, reference)
     return _named_question(text)
 
 
@@ -163,10 +204,115 @@ def _disagreement(
     return detail
 
 
+def _candidates(observations: tuple[TaskInstance, ...], inputs: tuple[int, ...]):
+    from core.learning.active_procedure import compile_observation_pool
+
+    rows = tuple(dict.fromkeys([*(one.inputs for one in observations), inputs]))
+    positions = {values: index for index, values in enumerate(rows)}
+    pool = compile_observation_pool(rows, depth=_COMPOSITION_ROUNDS)
+    checks = [(positions[one.inputs], one.output) for one in observations]
+    target = positions[inputs]
+    viable = [(values[target], program) for values, program in pool.hypotheses
+              if type(values[target]) is int
+              and all(type(values[index]) is int and values[index] == observed for index, observed in checks)]
+    return pool, viable
+
+
+def _transfer(
+    question: _Question, source: str, evidence: dict[str, Any],
+) -> tuple[str, str, str, dict[str, Any]]:
+    """Freeze on source support. Test every alignment, including rival explanations."""
+    from core.learning.observed_procedure import (
+        _acquire,
+        _check,
+        _check_rows,
+        _named_observations,
+        _restore,
+        reindex_inputs,
+    )
+    from core.learning.procedure_induction import ProcedureInducer
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    asked = "the prediction assuming a shared rule"
+    examples = _named_observations(question.reference)
+    artifact = _acquire(
+        examples, canonical_request_hash({"statement": question.reference}),
+        inducer=ProcedureInducer(max_depth=_COMPOSITION_ROUNDS, max_bank=1500, max_evaluations=120_000),
+    )
+    frozen, original = _restore(artifact)
+    evidence.update(source_sha256=source, source_artifact=artifact, reference_end=len(question.reference),
+                    composition_rounds=_COMPOSITION_ROUNDS, complete_search=False)
+    # Compile a separate pool per alignment. A partial operation undefined
+    # on inputs from a *different* permutation may still be a valid rival.
+    surviving = []
+    rivals = {}
+    rival_orders = {}
+    evaluated = 0
+    for order in permutations(range(frozen.n_inputs)):
+        target = tuple(TaskInstance(tuple(row.inputs[i] for i in order), row.output)
+                       for row in question.observations)
+        inputs = tuple(question.inputs[i] for i in order)
+        pool, viable = _candidates((*original, *target), inputs)
+        if not pool.complete:
+            return asked, "an unresolved result", "The search stopped before checking every alignment.", evidence
+        evaluated += pool.evaluated
+        for result, program in viable:
+            if result not in rivals:
+                rivals[result] = reindex_inputs(program, order)
+                rival_orders[result] = order
+        if all(frozen.run(row.inputs) == row.output for row in target):
+            value = frozen.run(inputs)
+            if type(value) is not int:
+                return asked, "an unresolved result", "A matching alignment is undefined on this question.", evidence
+            surviving.append((order, value))
+    evidence.update(complete_search=True, candidate_value_evaluations=evaluated,
+                    matching_orders=[list(order) for order, _ in surviving],
+                    distinct_predictions=sorted(rivals)[:8], prediction_count=len(rivals))
+    if not surviving:
+        return asked, "an unresolved result", "Every input order failed to reproduce the new observations with the frozen rule.", evidence
+    if len(rivals) > 1:
+        detail = _disagreement(question, list(rivals.items()), source, evidence)
+        for witness in evidence["disagreement"]:
+            value = witness["prediction"]
+            mapping = rival_orders[value]
+            back = tuple(sorted(range(frozen.n_inputs), key=mapping.__getitem__))
+            witness["order"] = list(mapping)
+            witness["source_checks"] = _check_rows(reindex_inputs(rivals[value], back), original, source)
+        return asked, "an unresolved result", "The shared rule is ambiguous. " + detail, evidence
+    order, expected = surviving[0]
+    if set(rivals) != {expected} or any(value != expected for _, value in surviving):
+        raise ValueError("The transferred calculation disagrees with the bounded search.")
+    moved = reindex_inputs(frozen, order)
+    inverse = tuple(sorted(range(frozen.n_inputs), key=order.__getitem__))
+    restored = reindex_inputs(moved, inverse)
+    if restored != frozen:
+        raise ValueError("The calculation did not survive the return to its original inputs.")
+    mapped = tuple(TaskInstance(tuple(row.inputs[i] for i in inverse), row.output) for row in original)
+    checks = _check_rows(moved, (*mapped, *question.observations), source)
+    value, receipt = _check(moved, question.inputs, source)
+    back, reverse = _check(restored, tuple(question.inputs[i] for i in order), source)
+    if type(value) is not int or value != expected or back != value:
+        raise ValueError("The transferred calculation failed replay.")
+    evidence.update(status="proved", result=value, witness=moved.to_dict(), observation_receipts=checks,
+                    execution_sha256=receipt, reverse_execution_sha256=reverse, witness_order=list(order))
+    if len(surviving) == 1:
+        pairs = [f"{name} to {question.fields[i]}" for name, i in zip(examples["fields"], order, strict=True)]
+        alignment = "I matched " + " and ".join(pairs) + "."
+    else:
+        alignment = f"{len(surviving)} input orders fit and give the same answer."
+    method = (
+        f"I learned a rule from {len(examples['support'])} cases and checked it on {len(examples['checks'])} "
+        f"other cases before applying it to the second set. {alignment} "
+        f"All fitting calculations in {_COMPOSITION_ROUNDS} rounds agree on this prediction. "
+        f"The Floor checked all {len(checks)} observations and both versions of "
+        f"`{_calculation(moved, question.inputs)} = {value}`."
+    )
+    return asked, str(value), method, evidence
+
+
 def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
     """Establish consensus over the bounded grammar, then replay a witness."""
     from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck
-    from core.learning.active_procedure import compile_observation_pool
     from core.learning.observed_procedure import _check, _check_rows
     from core.runtime.chat_delivery_journal import canonical_request_hash
 
@@ -181,19 +327,14 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
             evidence["reading"] = question.passage.evidence()
         if type(question.inputs[0]) is bool:
             return _predict_boolean(question, asked, source)
-        rows = tuple(dict.fromkeys([*(one.inputs for one in question.observations), question.inputs]))
-        positions = {values: index for index, values in enumerate(rows)}
-        pool = compile_observation_pool(rows, depth=_COMPOSITION_ROUNDS)
-        checks = [(positions[one.inputs], one.output) for one in question.observations]
-        target = positions[question.inputs]
-        viable = [(values[target], program) for values, program in pool.hypotheses
-                  if type(values[target]) is int
-                  and all(type(values[index]) is int and values[index] == observed for index, observed in checks)]
+        if question.reference:
+            return _transfer(question, source, evidence)
+        pool, viable = _candidates(question.observations, question.inputs)
         answers = sorted({result for result, _ in viable})
         evidence.update(source_sha256=source, composition_rounds=_COMPOSITION_ROUNDS,
                         candidate_value_evaluations=pool.evaluated, complete_search=pool.complete,
                         distinct_predictions=answers[:8], prediction_count=len(answers),
-                        observations=len(checks))
+                        observations=len(question.observations))
         if not pool.complete:
             return asked, "an unresolved result", "The bounded search stopped before it established agreement.", evidence
         if not answers:
@@ -210,7 +351,7 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
         reading = "I aligned the cases by their repeated wording. " if question.passage is not None else ""
         return asked, str(verified), (
             reading + f"One rule that fits gives `{_calculation(program, question.inputs)} = {verified}`. "
-            f"Every rule I could form in {_COMPOSITION_ROUNDS} rounds that fits all {len(checks)} "
+            f"Every rule I could form in {_COMPOSITION_ROUNDS} rounds that fits all {len(question.observations)} "
             "observations and is defined on these inputs gives the same prediction. "
             "The Floor replayed the calculation on every case."
         ), evidence
@@ -219,12 +360,14 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
 
 
 def potential_observation_followup(said: str) -> bool:
-    """Limit history reads to questions with values or a full conditional observation."""
+    """Limit history reads to questions with values or potential measurements."""
     if not 0 < len(said) <= _TEXT_LIMIT or not re.search(r"\b(?:true|false|[0-9]+)\b", said, re.I):
         return False
     if said.rstrip().endswith("?"):
         return bool(re.search(r"\b(?:how\s+(?:many|much)|(?:when|if))\s+", said, re.I))
-    return bool(re.search(r"\b(?:when|if)\s+", said, re.I)) and said.rstrip().endswith(".")
+    return said.rstrip().endswith(".") and bool(
+        re.search(r"\b(?:when|if)\s+", said, re.I) or len(re.findall(r"\b[0-9]+\b", said)) >= 3
+    )
 
 
 def continue_observations(previous: str, said: str) -> str | None:
@@ -242,13 +385,15 @@ def continue_observations(previous: str, said: str) -> str | None:
     if said.rstrip().endswith("?"):
         combined = examples + " " + said.strip()
     else:
-        if before.passage or type(before.inputs[0]) is bool or said.count(".") != 1:
+        if type(before.inputs[0]) is bool or said.count(".") != count:
             return None
-        combined = examples + " " + said.strip() + " " + parts[-1].strip()
+        combined = examples + " " + said.strip() + " " + ".".join(parts[1:]).strip()
     if read_observation_prediction(combined) is None:
         return None
     after = _read_question(combined)
-    if (before.fields != after.fields or before.target != after.target
+    if not before.passage and after.reference == examples:
+        return combined
+    if (before.reference.strip() != after.reference.strip() or before.fields != after.fields or before.target != after.target
             or before.observations != after.observations[:len(before.observations)]):
         return None
     if before.passage and (not after.passage or before.passage.target_column != after.passage.target_column
@@ -257,6 +402,7 @@ def continue_observations(previous: str, said: str) -> str | None:
     if not said.rstrip().endswith("?"):
         prior = predict_from_observations({"text": previous})[3]
         proposal = prior.get("proposed_observation")
-        if not proposal or proposal["inputs"] != list(after.observations[-1].inputs):
+        if (len(after.observations) != len(before.observations) + 1 or before.inputs != after.inputs
+                or not proposal or proposal["inputs"] != list(after.observations[-1].inputs)):
             return None
     return combined

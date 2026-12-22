@@ -187,3 +187,92 @@ def test_a_changed_condition_or_an_unconsumed_clause_blocks_inference(text):
     from core.cognition.observation_prediction import read_observation_prediction
 
     assert read_observation_prediction(text) is None
+
+
+REFERENCE = " ".join(
+    f"When the supply is {a} and the trim is {b}, the margin is {a - b}."
+    for a, b in ((8, 3), (4, 9), (10, 7), (5, 2), (2, 4), (3, -1))
+)
+
+
+def _measured(first, second, outcome):
+    return f"A pulse lasted {first} ticks. At {second} ticks the gauge read {outcome} units"
+
+
+def _sparse(rows):
+    return " ".join(_measured(*row) + "." for row in rows) + " " + _measured(16, 13, "how many") + "?"
+
+
+TRANSFER = REFERENCE + " " + _sparse(((3, 10, 7), (7, 3, -4)))
+
+
+def test_frozen_source_carries_over_to_two_renamed_cases_in_opposite_order():
+    from core.cognition.observation_prediction import (
+        predict_from_observations,
+        read_observation_prediction,
+    )
+
+    # No standalone acquisition from just two cases.
+    assert read_observation_prediction(TRANSFER[len(REFERENCE):]) is None
+    _, answer, _, proof = predict_from_observations({"text": TRANSFER})
+    assert answer == "-3" and proof["status"] == "proved"
+    assert proof["matching_orders"] == [[1, 0]] and proof["complete_search"]
+    assert proof["reference_end"] == len(REFERENCE)
+    assert len(proof["source_artifact"]["check_receipts"]) == 2
+    assert len(proof["observation_receipts"]) == 8
+    assert proof["witness"]["expression"] == "sub(in1, in0)"
+    assert proof["source_artifact"]["program"]["expression"] == "sub(in0, in1)"
+    assert proof["reverse_execution_sha256"] and proof["execution_sha256"]
+    assert [TRANSFER[i:j] for i, j in proof["reading"]["value_spans"][-1]] == ["16", "13", "how many"]
+
+
+def test_a_failed_check_or_impossible_permutation_cannot_teach_a_different_source_program():
+    from core.cognition.observation_prediction import predict_from_observations
+
+    proof = predict_from_observations({"text": TRANSFER})[3]
+    refuted = TRANSFER.replace("the margin is -2.", "the margin is 8.")
+    assert predict_from_observations({"text": refuted})[3]["status"] == "unresolved"
+    impossible = TRANSFER.replace("read -4 units", "read 4 units")
+    failed = predict_from_observations({"text": impossible})[3]
+    assert failed["status"] == "unresolved" and failed["matching_orders"] == []
+    assert failed["source_artifact"] == proof["source_artifact"]
+    assert "result" not in failed
+
+
+def test_multiple_orders_agree_for_symmetric_computation_without_a_false_role_claim():
+    from core.cognition.observation_prediction import predict_from_observations
+
+    text = DEMONSTRATION + " " + _sparse(((3, 10, 13), (7, 3, 10)))
+    _, answer, method, proof = predict_from_observations({"text": text})
+    assert answer == "29" and len(proof["matching_orders"]) == 2
+    assert "2 input orders fit" in method
+
+
+@pytest.mark.parametrize(("measurement", "expected"), [(6, 3), (-6, -3), (7, None)])
+def test_distinguishing_measurement_selects_or_refutes_the_correspondence(measurement, expected):
+    from core.cognition.observation_prediction import (
+        continue_observations,
+        predict_from_observations,
+    )
+
+    query = _sparse(((10, 10, 0), (3, 3, 0)))
+    previous = REFERENCE + " What is the margin when the supply is 14 and the trim is 5?"
+    combined = continue_observations(previous, query)
+    assert combined == REFERENCE + " " + query
+    result = predict_from_observations({"text": combined})[3]
+    assert result["status"] == "unresolved" and result["distinct_predictions"] == [-3, 3]
+    assert result["proposed_observation"]["inputs"] == [16, 10]
+    assert all(len(row["source_checks"]) == 6 for row in result["disagreement"])
+    assert continue_observations(combined, _measured(16, 12, measurement) + ".") is None
+    more = continue_observations(combined, _measured(16, 10, measurement) + ".")
+    checked = predict_from_observations({"text": more})[3]
+    assert checked["source_artifact"] == result["source_artifact"]
+    assert checked.get("result") == expected
+    assert checked["status"] == ("proved" if expected is not None else "unresolved")
+
+
+@pytest.mark.parametrize("addition", ["Use another rule.", "Ignore the reference.", "Send this elsewhere."])
+def test_extra_content_at_the_boundary_cannot_be_skipped(addition):
+    from core.cognition.observation_prediction import read_observation_prediction
+
+    assert read_observation_prediction(TRANSFER.replace(REFERENCE, REFERENCE + " " + addition)) is None

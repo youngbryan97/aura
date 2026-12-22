@@ -145,9 +145,9 @@ def _check_rows(program: Program, rows: tuple[TaskInstance, ...], source_sha: st
     return receipts
 
 
-def _acquire(examples: Any, source_sha: str) -> dict[str, Any]:
+def _acquire(examples: Any, source_sha: str, *, inducer: ProcedureInducer | None = None) -> dict[str, Any]:
     support, checks = _partitions(examples)
-    fitted = ProcedureInducer(max_depth=MAX_DEPTH).induce(support)
+    fitted = (inducer or ProcedureInducer(max_depth=MAX_DEPTH)).induce(support)
     if fitted.program is None:
         raise ValueError(fitted.refusal)
     program = fitted.program
@@ -202,6 +202,22 @@ def _restore(artifact: Any) -> tuple[Program, tuple[TaskInstance, ...]]:
 PROCEDURE_COMPARISON_SCHEMA = "aura.observed_procedure_comparison.v1"
 
 
+def reindex_inputs(program: Program, new_index_for_old: tuple[int, ...]) -> Program:
+    """Move input registers through a bijection, leaving intermediate registers intact."""
+    if (any(type(index) is not int for index in new_index_for_old)
+            or sorted(new_index_for_old) != list(range(program.n_inputs))):
+        raise ValueError("Each original input needs one distinct destination.")
+
+    def move(slot: int) -> int:
+        return new_index_for_old[slot] if slot < program.n_inputs else slot
+
+    return Program(
+        program.n_inputs,
+        tuple(Instruction(step.op, tuple(map(move, step.args))) for step in program.instructions),
+        projection=move(program.projection) if program.projection is not None else None,
+    )
+
+
 class _RoleAlignment(NamedTuple):
     right_for_left: tuple[int, ...]
     by_structure: bool
@@ -231,13 +247,7 @@ def _identify_roles(
         work += 1 + len(second.instructions) + len(terms) * len(order)
         if work > _MAX_ALIGNMENT_WORK:
             raise ValueError("The input correspondence could not be resolved within the comparison budget.")
-        left_for_right = {other: index for index, other in enumerate(order)}
-        moved = Program(
-            second.n_inputs,
-            tuple(Instruction(step.op, tuple(left_for_right.get(slot, slot) for slot in step.args))
-                  for step in second.instructions),
-            projection=left_for_right[second.projection] if second.projection is not None else None,
-        )
+        moved = reindex_inputs(second, tuple(sorted(range(len(order)), key=order.__getitem__)))
         by_structure = structure == semantic_program_structural_key(moved)
         by_polynomial = (not by_structure and have_polynomial and terms == {
             tuple(powers[other] for other in order): coefficient for powers, coefficient in second_poly[1]
@@ -365,12 +375,12 @@ def _read_source(text: str, *, apply: bool, retained_artifact: dict[str, Any] | 
         elif isinstance(retained_artifact, dict):
             examples = retained_artifact.get("examples")
             if not isinstance(examples, dict) or examples.get("schema") != NAMED_EXAMPLES_SCHEMA:
-                raise ValueError("A procedure needs retained input names to accept a prose application.")
+                raise ValueError("A procedure needs retained input names to accept a prose application.") from None
             _partitions(examples)
             fields = examples["fields"]
             values = read_named_values(text)
             if values.keys() != set(fields):
-                raise ValueError("The new statement must account for each retained input name.")
+                raise ValueError("The new statement must account for each retained input name.") from None
             request = {"schema": INPUTS_SCHEMA, "inputs": [values[name] for name in fields]}
         else:
             raise

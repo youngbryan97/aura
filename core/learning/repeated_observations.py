@@ -43,8 +43,12 @@ class PassageReading:
         }
 
 
-def infer_passages(text: str, *, max_inputs: int, max_rows: int) -> PassageReading:
+def infer_passages(
+    text: str, *, max_inputs: int, max_rows: int, min_observations: int = 4, offset: int = 0,
+) -> PassageReading:
     """Find a unique segmentation that accounts for the whole problem."""
+    if not 2 <= min_observations <= max_rows or offset < 0:
+        raise ValueError("The alignment requires at least two observed cases and a source offset.")
     if len(text) > 4096 or not text.rstrip().endswith("?") or text.count("?") != 1:
         raise ValueError("The repeated cases need one final question.")
     tokens = []
@@ -68,7 +72,7 @@ def infer_passages(text: str, *, max_inputs: int, max_rows: int) -> PassageReadi
     if len(holes) != 1 or not any(token and token.isalpha() for token in tokens):
         raise ValueError("There must be one missing quantity in a passage.")
     found = []
-    for cases in range(5, min(max_rows + 1, len(slots) // 2) + 1):
+    for cases in range(min_observations + 1, min(max_rows + 1, len(slots) // 2) + 1):
         width, remainder = divmod(len(tokens), cases)
         if remainder or len(slots) % cases or tokens[width - 1] != ".":
             continue
@@ -97,7 +101,7 @@ def infer_passages(text: str, *, max_inputs: int, max_rows: int) -> PassageReadi
                 continue
             found.append(PassageReading(
                 inputs=inputs, outputs=tuple(int(row[target][0]) for row in known),
-                spans=tuple(tuple(item.span() for item in row) for row in groups),
+                spans=tuple(tuple((offset + item.start(), offset + item.end()) for item in row) for row in groups),
                 input_columns=tuple(variables), target_column=target,
                 sentences_per_case=frame.count("."),
             ))
