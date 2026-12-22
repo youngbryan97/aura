@@ -88,6 +88,12 @@ respective captures. Editing text or opening another window in the same
 application can affect novelty. Only an observed change of applications
 creates an app switch in world history.
 
+One-shot camera readings are visible in the conversation, principal and
+surface that admitted the look. They can inform a later turn in that
+sitting. A current camera claim requires the current turn's sensory
+receipt. The observation controls check both paths and read the runtime's
+camera state from an independent conversation.
+
 | Surface | Current connection | Evidence still needed |
 | --- | --- | --- |
 | Conversation and binding | [Owner ingress](../interface/routes/chat_registered_binding.py) carries exact inputs and typed gaps into registered dispatch. [Indirect meaning](../core/cognition/indirect_meaning.py) represents scoped claims, rival readings, and evidence that could distinguish them. | Ground an indirect goal through the ordinary chat route. Verify the selected evidence source, conversation scope, and behavior when that source is unavailable. |

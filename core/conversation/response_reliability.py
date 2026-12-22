@@ -5507,7 +5507,6 @@ _CAMERA_PERCEPTION_CLAIM_RE = re.compile(
     r")",
     re.IGNORECASE,
 )
-_CAMERA_OBSERVATION_MAX_AGE_SECONDS = 30.0
 
 
 def _screen_perception_is_live() -> bool:
@@ -5523,20 +5522,6 @@ def _screen_perception_is_live() -> bool:
     if age is None:
         return False
     return age <= _SCREEN_FRAME_MAX_AGE_SECONDS
-
-
-def _camera_perception_is_live() -> bool:
-    """Is there a recent interpreted camera frame behind this claim?"""
-    try:
-        from core.senses.sight import camera_observation_age_seconds
-
-        age = camera_observation_age_seconds()
-    except (ImportError, RuntimeError, AttributeError):
-        # not a failure: no readable observation age means no recent frame behind the claim.
-        return False
-    if age is None:
-        return False
-    return age <= _CAMERA_OBSERVATION_MAX_AGE_SECONDS
 
 
 def _typed_sensory_evidence_is_live(value: Any, channel: str) -> bool:
@@ -5688,9 +5673,11 @@ def _has_unfounded_tool_execution_claim(
 
     match = _CAMERA_PERCEPTION_CLAIM_RE.search(raw)
     if match:
+        from core.conversation.turn_evidence_custody import turn_sensory_evidence
+
         supported = bool(
-            _camera_perception_is_live()
-            or _typed_sensory_evidence_is_live(sensory_evidence, "camera")
+            _typed_sensory_evidence_is_live(sensory_evidence, "camera")
+            or any(_typed_sensory_evidence_is_live(item, "camera") for item in turn_sensory_evidence())
         )
         if not supported:
             start = max(0, raw.rfind(".", 0, match.start()) + 1)

@@ -79,18 +79,27 @@ def test_interaction_signals_voice_and_vision_raise_attention_and_engagement():
 
 
 def test_explicit_camera_observation_is_fresh_without_inventing_face_count():
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
     engine = InteractionSignalsEngine()
+    observation = "A person is seated in front of the computer and another person is behind them."
+    assert not engine.record_explicit_vision_observation(observation)
 
-    assert engine.record_explicit_vision_observation(
-        "A person is seated in front of the computer and another person is behind them."
-    )
+    with bind_shared_past_scope(SharedPastScope("desktop", "owner", "owner")):
+        assert engine.record_explicit_vision_observation(observation)
 
-    vision = engine.get_status()["vision"]
-    assert vision["sample_available"] is True
-    assert vision["presence_assessed"] is False
-    assert vision["method"] == "qwen_vl_one_shot"
-    assert "another person" in vision["observation"]
-    assert "fresh interpreted scene observation" in engine.get_prompt_guidance()
+        vision = engine.get_status()["vision"]
+        assert vision["sample_available"] is True
+        assert vision["presence_assessed"] is False
+        assert vision["method"] == "qwen_vl_one_shot"
+        assert "another person" in vision["observation"]
+        assert "fresh interpreted scene observation" in engine.get_prompt_guidance()
+
+    with bind_shared_past_scope(SharedPastScope("desktop", "guest", "owner")):
+        status = engine.get_status()
+        assert status["vision"]["observation"] == ""
+        assert "vision" not in status["fused"]["active_modalities"]
+        assert "interpreted scene observation" not in engine.get_prompt_guidance()
 
 
 def test_failed_camera_analysis_is_not_reported_as_a_valid_sample():

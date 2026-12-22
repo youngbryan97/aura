@@ -29,7 +29,6 @@ import time
 import pytest
 
 import core.senses.continuous_vision as continuous_vision
-import core.senses.sight as sight
 from core.senses.turn_evidence import build_camera_turn_evidence
 from core.conversation.response_reliability import (
     _has_unfounded_tool_execution_claim,
@@ -102,10 +101,6 @@ class TestTheOriginalGuardStillHolds:
 
 
 class TestPhysicalPerceptionNeedsAnInterpretedCameraFrame:
-    @pytest.fixture(autouse=True)
-    def reset_camera_receipt(self, monkeypatch):
-        monkeypatch.setattr(sight, "_LAST_CAMERA_OBSERVATION_AT", 0.0)
-
     def test_camera_timeout_cannot_become_an_empty_room_claim(self):
         assert _has_unfounded_tool_execution_claim(
             "No one else is physically here with you.", tool_receipts=()
@@ -117,11 +112,16 @@ class TestPhysicalPerceptionNeedsAnInterpretedCameraFrame:
             tool_receipts=(),
         )
 
-    def test_a_successful_camera_observation_backs_the_claim(self):
-        sight._note_camera_observation()
-        assert not _has_unfounded_tool_execution_claim(
-            "I can see two people in front of me.", tool_receipts=()
-        )
+    def test_a_successful_camera_observation_backs_only_its_turn(self):
+        from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+
+        reply = "I can see two people in front of me."
+        observation = build_camera_turn_evidence("Can you see anyone?", ok=True, observation=reply)
+        with bind_turn_evidence_custody(session_id="desktop", turn_id="sight") as custody:
+            assert custody.record_sensory_evidence(observation)
+            assert not _has_unfounded_tool_execution_claim(reply, tool_receipts=())
+        with bind_turn_evidence_custody(session_id="desktop", turn_id="elsewhere"):
+            assert _has_unfounded_tool_execution_claim(reply, tool_receipts=())
 
     def test_cross_process_typed_evidence_backs_the_claim(self):
         evidence = build_camera_turn_evidence(

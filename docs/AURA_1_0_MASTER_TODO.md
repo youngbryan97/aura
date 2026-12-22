@@ -70,7 +70,8 @@ current finding.
 
 The published v15 suite replayed through isolated owner HTTP ingress
 with 32 exact stages and 10 typed open stages. Each external effect
-was intercepted.
+was intercepted. The same regression passed at `ab7507fc6`, with no
+wrong dispatches or missing generation receipts.
 
 ### Earlier continuation evidence
 

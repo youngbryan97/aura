@@ -16,10 +16,22 @@ from dataclasses import dataclass
 
 from core.runtime.lockdep import checked_lock
 
-__all__ = ["Looked", "how_long_ago", "looks_this_sitting", "she_looked"]
+__all__ = ["Looked", "how_long_ago", "looks_this_sitting", "sight_conversation_scope", "she_looked"]
 
 _LOCK = checked_lock("senses.her_looks")
-_LOOKS: list[Looked] = []
+type SightScope = tuple[str, str, str]
+_LOOKS: list[tuple[SightScope, Looked]] = []
+_MAX_LOOKS = 128
+
+
+def sight_conversation_scope() -> SightScope | None:
+    """Bind a private camera reading to the conversation and its admitted principal."""
+    from core.conversation.our_shared_past import current_shared_past_scope
+
+    scope = current_shared_past_scope()
+    if scope is None or not all((scope.session_id, scope.principal_id, scope.principal_surface)):
+        return None
+    return scope.session_id, scope.principal_id, scope.principal_surface
 
 
 @dataclass(frozen=True)
@@ -64,16 +76,21 @@ def she_looked(channel: str, asked: str, *, ok: bool, saw: str = "", why_not: st
     """Keep a look of hers; the looks of an earlier sitting are let go."""
     look = Looked(str(channel), time.time() if at is None else float(at), " ".join(str(asked or "").split()), bool(ok),
                   " ".join(str(saw or "").split()), " ".join(str(why_not or "").split()))
-    with _LOCK:
-        _LOOKS.append(look)
-        _LOOKS[:] = _of_this_sitting(_LOOKS, look.at)
+    if (scope := sight_conversation_scope()) is not None:
+        with _LOCK:
+            _LOOKS.append((scope, look))
+            del _LOOKS[:-_MAX_LOOKS]
     return look
 
 
 def looks_this_sitting(now: float | None = None) -> list[Looked]:
     """Her looks of the sitting going on now, the oldest first."""
+    scope = sight_conversation_scope()
+    if scope is None:
+        return []
     at = time.time() if now is None else now
     with _LOCK:
-        held = list(_LOOKS)
+        held = [look for owner, look in _LOOKS if owner == scope and look.at <= at]
+    held.sort(key=lambda look: look.at)
     # A sitting ends after a quiet that long since the last look as well (core/conversation/sitting.py).
     return _of_this_sitting([*held, Looked("", at, "", False)], at)[:-1] if held else []

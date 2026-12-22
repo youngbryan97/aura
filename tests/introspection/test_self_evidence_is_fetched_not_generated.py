@@ -361,12 +361,12 @@ def test_an_uninterpretable_sample_is_not_promoted_to_a_reading() -> None:
 
 def test_explicit_camera_observation_reaches_shared_present_evidence(monkeypatch) -> None:
     from core.container import ServiceContainer
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
     from core.conversation.chat_preflight import _sense_availability_summary
     from core.introspection.self_evidence import resolve_shared_present
     from core.senses.interaction_signals import InteractionSignalsEngine
 
     engine = InteractionSignalsEngine()
-    engine.record_explicit_vision_observation("Two people are visible.")
     original_get = ServiceContainer.get
 
     def get_service(_cls, name, default=None):
@@ -376,19 +376,21 @@ def test_explicit_camera_observation_reaches_shared_present_evidence(monkeypatch
 
     monkeypatch.setattr(ServiceContainer, "get", classmethod(get_service))
 
-    camera = next(
-        reading
-        for reading in resolve_shared_present().readings
-        if reading.channel == "camera"
-    )
+    with bind_shared_past_scope(SharedPastScope("desktop", "owner", "owner")):
+        engine.record_explicit_vision_observation("Two people are visible.")
+        camera = next(
+            reading
+            for reading in resolve_shared_present().readings
+            if reading.channel == "camera"
+        )
 
-    assert camera.present is True
-    assert camera.value["sample_available"] is True
-    assert camera.value["observation"] == "Two people are visible."
-    assert not any(
-        line.lstrip().startswith("camera:")
-        for line in _sense_availability_summary()
-    )
+        assert camera.present is True
+        assert camera.value["sample_available"] is True
+        assert camera.value["observation"] == "Two people are visible."
+        assert not any(
+            line.lstrip().startswith("camera:")
+            for line in _sense_availability_summary()
+        )
 
 
 def test_missing_sense_service_still_names_every_channel() -> None:

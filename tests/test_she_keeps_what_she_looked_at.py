@@ -11,6 +11,7 @@ import asyncio
 
 import pytest
 
+from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
 from core.epistemics import what_her_record_refutes as refutes
 from core.epistemics.what_her_record_refutes import what_her_record_refutes
 from core.senses.her_looks import how_long_ago, looks_this_sitting, she_looked
@@ -18,6 +19,12 @@ from core.senses.turn_evidence import build_camera_turn_evidence
 
 NOW = 1_000_000.0
 COLOR = "What color am I wearing?"
+
+
+@pytest.fixture(autouse=True)
+def scoped_look_history():
+    with bind_shared_past_scope(SharedPastScope("desktop", "owner", "owner")):
+        yield
 
 
 def test_a_look_is_kept_with_when_what_was_asked_and_what_she_saw():
@@ -93,6 +100,22 @@ def test_what_she_is_told_of_her_camera_has_her_last_look(monkeypatch):
     assert camera.summary.startswith("I have a camera; it is switched off at the moment")
     assert camera.summary.endswith(f'I looked through my camera just now, when asked "{COLOR}", and saw: Blue.')
     assert camera.evidence["last_look"] and camera.usable_now is False
+
+
+@pytest.mark.parametrize("scope", [
+    SharedPastScope("separate-chat", "owner", "owner"),
+    SharedPastScope("desktop", "guest", "owner"),
+    SharedPastScope("desktop", "owner", "shared-room"),
+])
+def test_a_private_look_does_not_reach_another_scope(scope):
+    from core.self.capability_ledger import _probe_camera
+
+    look = she_looked("camera", COLOR, ok=True, saw="private fabric swatch")
+    with bind_shared_past_scope(scope):
+        assert looks_this_sitting() == []
+        assert "private fabric swatch" not in _probe_camera().summary
+        assert _probe_camera().evidence["last_look"] == ""
+    assert looks_this_sitting() == [look]
 
 
 DENIAL = "I did not look through my camera."

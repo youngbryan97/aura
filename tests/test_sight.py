@@ -577,6 +577,7 @@ def test_the_dependency_check_reports_the_real_environment() -> None:
 
 @pytest.mark.asyncio
 async def test_successful_look_updates_canonical_camera_evidence(monkeypatch) -> None:
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
     from core.runtime import service_registry
     from core.senses import sight as sight_module
     from core.senses.interaction_signals import InteractionSignalsEngine
@@ -610,8 +611,10 @@ async def test_successful_look_updates_canonical_camera_evidence(monkeypatch) ->
         lambda: VisionClient(),
     )
 
-    result = await sight_module.look("whether anyone else is here")
-    vision = engine.get_status()["vision"]
+    with bind_shared_past_scope(SharedPastScope("desktop", "owner", "owner")):
+        result = await sight_module.look("whether anyone else is here")
+        vision = engine.get_status()["vision"]
+    assert engine.get_status()["vision"]["observation"] == ""
 
     assert result.ok is True
     assert vision["sample_available"] is True

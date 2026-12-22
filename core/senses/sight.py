@@ -47,23 +47,6 @@ from core.runtime.service_access import resolve_orchestrator
 
 logger = logging.getLogger("Aura.Senses.Sight")
 
-# Successful camera interpretation is perceptual evidence, not a tool
-# receipt. Retain only its monotonic age; no pixels or descriptions live here.
-_LAST_CAMERA_OBSERVATION_AT = 0.0
-
-
-def _note_camera_observation() -> None:
-    global _LAST_CAMERA_OBSERVATION_AT
-    _LAST_CAMERA_OBSERVATION_AT = time.monotonic()
-
-
-def camera_observation_age_seconds() -> float | None:
-    """Seconds since a frame was successfully interpreted, or None."""
-    if _LAST_CAMERA_OBSERVATION_AT <= 0.0:
-        return None
-    return max(0.0, time.monotonic() - _LAST_CAMERA_OBSERVATION_AT)
-
-
 def _record_canonical_camera_observation(observation: str) -> None:
     """Converge one-shot sight with the runtime's canonical sense state."""
 
@@ -485,7 +468,6 @@ async def look(
         return Look(ok=False, frame=frame, cause="empty", detail="vision returned nothing")
 
     _record_canonical_camera_observation(text)
-    _note_camera_observation()
     _kept(question, ok=True, saw=text, at=frame.captured_at)
     logger.info("look: %d bytes -> %d chars", len(frame.data), len(text))
     return Look(ok=True, answer=text, frame=frame)
@@ -500,7 +482,6 @@ __all__ = [
     "Frame",
     "Look",
     "camera_enabled",
-    "camera_observation_age_seconds",
     "decode_frame",
     "get_capture_broker",
     "look",

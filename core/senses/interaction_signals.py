@@ -10,6 +10,7 @@ from typing import Any
 
 from core.media.safe_imports import cv2_main_process_blocked
 from core.runtime.errors import record_degradation
+from core.senses.her_looks import SightScope, sight_conversation_scope
 from core.utils.queues import BackpressuredQueue
 from core.utils.task_tracker import get_task_tracker
 
@@ -106,6 +107,7 @@ class InteractionSignalsEngine:
     _TYPING_HALF_LIFE_S = 8.0
     _VOICE_HALF_LIFE_S = 5.0
     _VISION_HALF_LIFE_S = 6.0
+    _MAX_SCOPED_VISION = 16
 
     def __init__(self) -> None:
         self._typing_queue = BackpressuredQueue(maxsize=96)
@@ -118,6 +120,7 @@ class InteractionSignalsEngine:
         self._typing = TypingSignalState()
         self._voice = VoiceSignalState()
         self._vision = VisionSignalState()
+        self._scoped_vision: dict[SightScope, VisionSignalState] = {}
         self._fused = FusedInteractionState()
 
         self._face_cascade = None
@@ -188,9 +191,10 @@ class InteractionSignalsEngine:
         """
 
         text = " ".join(str(observation or "").split()).strip()
-        if not text:
+        scope = sight_conversation_scope()
+        if not text or scope is None:
             return False
-        self._vision = VisionSignalState(
+        vision = VisionSignalState(
             updated_at=float(observed_at or time.time()),
             sample_available=True,
             presence_assessed=False,
@@ -199,8 +203,19 @@ class InteractionSignalsEngine:
             reliability="fresh_interpreted_scene",
             observation=text[:1200],
         )
+        self._scoped_vision.pop(scope, None)
+        self._scoped_vision[scope] = vision
+        if len(self._scoped_vision) > self._MAX_SCOPED_VISION:
+            del self._scoped_vision[next(iter(self._scoped_vision))]
         self._fused = self._compute_fused_state()
         return True
+
+    def _vision_for_scope(self) -> VisionSignalState:
+        scope = sight_conversation_scope()
+        explicit = self._scoped_vision.get(scope) if scope is not None else None
+        if explicit is not None and explicit.updated_at >= self._vision.updated_at:
+            return explicit
+        return self._vision
 
     def _publish_voice_activity_to_world_state(self, payload: dict[str, Any]) -> None:
         speech_ratio = _safe_float(payload.get("speech_ratio"), 0.0)
@@ -240,7 +255,7 @@ class InteractionSignalsEngine:
         return {
             "typing": asdict(self._typing),
             "voice": asdict(self._voice),
-            "vision": asdict(self._vision),
+            "vision": asdict(self._vision_for_scope()),
             "fused": asdict(fused),
             "queues": {
                 "typing_depth": self._typing_queue.qsize(),
@@ -262,15 +277,16 @@ class InteractionSignalsEngine:
 
         voice_label = self._voice.label if _freshness_weight(self._voice.updated_at, self._VOICE_HALF_LIFE_S) > 0.15 else "unknown"
         typing_label = self._typing.label if _freshness_weight(self._typing.updated_at, self._TYPING_HALF_LIFE_S) > 0.15 else "unknown"
+        vision = self._vision_for_scope()
         vision_bits = []
         if (
-            self._vision.sample_available
-            and _freshness_weight(self._vision.updated_at, self._VISION_HALF_LIFE_S) > 0.15
+            vision.sample_available
+            and _freshness_weight(vision.updated_at, self._VISION_HALF_LIFE_S) > 0.15
         ):
-            if not self._vision.presence_assessed:
+            if not vision.presence_assessed:
                 vision_bits.append("fresh interpreted scene observation available")
-            elif self._vision.face_present:
-                vision_bits.append(f"face present, gaze={self._vision.gaze_direction}, head={self._vision.head_pose}")
+            elif vision.face_present:
+                vision_bits.append(f"face present, gaze={vision.gaze_direction}, head={vision.head_pose}")
             else:
                 vision_bits.append("no face currently visible")
 
@@ -454,12 +470,13 @@ class InteractionSignalsEngine:
         )
 
     def _compute_fused_state(self) -> FusedInteractionState:
+        vision = self._vision_for_scope()
         now = time.time()
         typing_weight = _freshness_weight(self._typing.updated_at, self._TYPING_HALF_LIFE_S)
         voice_weight = _freshness_weight(self._voice.updated_at, self._VOICE_HALF_LIFE_S)
         vision_weight = (
-            _freshness_weight(self._vision.updated_at, self._VISION_HALF_LIFE_S)
-            if self._vision.sample_available
+            _freshness_weight(vision.updated_at, self._VISION_HALF_LIFE_S)
+            if vision.sample_available
             else 0.0
         )
 
@@ -485,11 +502,11 @@ class InteractionSignalsEngine:
 
         if vision_weight > 0.15:
             active_modalities.append("vision")
-            if self._vision.presence_assessed:
+            if vision.presence_assessed:
                 total_weight += vision_weight
-                activation_sum += vision_weight * (0.18 if self._vision.face_present else 0.0)
-                steadiness_sum += vision_weight * max(0.15, self._vision.attention_available)
-                engagement_sum += vision_weight * self._vision.attention_available
+                activation_sum += vision_weight * (0.18 if vision.face_present else 0.0)
+                steadiness_sum += vision_weight * max(0.15, vision.attention_available)
+                engagement_sum += vision_weight * vision.attention_available
 
         activation = activation_sum / total_weight if total_weight > 0 else 0.0
         steadiness = steadiness_sum / total_weight if total_weight > 0 else 0.5
@@ -501,8 +518,8 @@ class InteractionSignalsEngine:
         )
         hesitation = _clamp01(hesitation)
 
-        if vision_weight > 0.15 and self._vision.presence_assessed:
-            attention_available = self._vision.attention_available
+        if vision_weight > 0.15 and vision.presence_assessed:
+            attention_available = vision.attention_available
         else:
             attention_available = _clamp01(0.42 + (typing_weight * 0.18) + (voice_weight * 0.14) - (hesitation * 0.25))
 
@@ -530,10 +547,10 @@ class InteractionSignalsEngine:
         if voice_weight > 0.15 and self._voice.label != "quiet":
             summary_bits.append(f"voice sounds {self._voice.label}")
         if vision_weight > 0.15:
-            if not self._vision.presence_assessed:
+            if not vision.presence_assessed:
                 summary_bits.append("camera has a fresh interpreted scene observation")
-            elif self._vision.face_present:
-                summary_bits.append(f"camera shows attention {self._vision.gaze_direction}")
+            elif vision.face_present:
+                summary_bits.append(f"camera shows attention {vision.gaze_direction}")
             else:
                 summary_bits.append("camera does not currently see a face")
         summary = ", ".join(summary_bits) if summary_bits else "No live human-signal cues yet."
