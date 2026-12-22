@@ -67,10 +67,14 @@ _SHOWN = 6
 
 def asks_what_is_established(prompt: Any) -> bool:
     """True when the turn asks what is established about her, or denies it."""
-    text = str(prompt or "").strip()
-    if not text or not _ABOUT_HER.search(text):
-        return False
-    return bool(_CHALLENGES_IT.search(text) or _DENIES_IT.search(text))
+    from core.language.asking_clauses import sentences_in
+
+    # Her and the challenge have to be in one sentence. On 21 December a puzzle about stacking blocks said "once you
+    # stack a block" in one line and "was really on top" in another, and was handed six of her test records to read.
+    return any(
+        _ABOUT_HER.search(sentence) and (_CHALLENGES_IT.search(sentence) or _DENIES_IT.search(sentence))
+        for sentence in sentences_in(str(prompt or ""))
+    )
 
 
 def _words(text: str) -> set[str]:

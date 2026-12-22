@@ -38,6 +38,7 @@ __all__ = [
     "asks_what_the_person_said",
     "recalls_what_the_person_said",
     "recounts_what_she_did",
+    "sentences_in",
     "states_a_quantity",
 ]
 
@@ -192,7 +193,8 @@ def _clause_asks(piece: str, *, settled: bool) -> bool:
     return bool(learned)
 
 
-def _sentences(text: str) -> list[str]:
+def sentences_in(text: str) -> list[str]:
+    """The message cut at its sentence ends, without a parse."""
     return [part.strip() for part in re.split(r"(?<=[.?!])\s+", str(text or "")) if part.strip()]
 
 
@@ -204,7 +206,7 @@ def asking_clauses(text: str) -> tuple[str, ...]:
     returned as requests rather than one being read as a trailing remark.
     """
     found: list[str] = []
-    for sentence in _sentences(text):
+    for sentence in sentences_in(text):
         interrogative = sentence.endswith("?")
         pieces = [part.strip() for part in _JOINED.split(sentence) if part.strip()]
         opening_asks = bool(interrogative) or _clause_asks(

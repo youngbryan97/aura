@@ -64,7 +64,15 @@ _NOT_BIOGRAPHY = frozenset(
 
 def needed_person_fact(prompt: Any) -> str:
     """The biographical fact this question depends on, or ""."""
+    from core.language.asking_clauses import asking_clauses, sentences_in
+
+    # The question depends on what its own clause names. "Restrictions on my actions", in the rules of a puzzle, is
+    # not a fact about the person that anything depends on.
     text = " ".join(str(prompt or "").split())
+    asked = " ".join(asking_clauses(text))
+    if not asked and len(sentences_in(text)) > 1:
+        return ""
+    text = asked or text
     if not text:
         return ""
     matches = list(_RELATIVE_FACT_RE.finditer(text))
@@ -94,7 +102,10 @@ def _known_about_person() -> list[str]:
             ServiceContainer.get("world_model", default=None)
         )
         if graph is not None and hasattr(graph, "get_beliefs"):
-            for key, value in list(dict(graph.get_beliefs() or {}).items())[:40]:
+            # What she holds about herself says nothing of the person.
+            herself = f"{getattr(graph, 'self_node_id', 'AURA_SELF')}->"
+            theirs = [item for item in dict(graph.get_beliefs() or {}).items() if not str(item[0]).startswith(herself)]
+            for key, value in theirs[:40]:
                 lines.append(f"{key}: {value}")
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
         logger.debug(
