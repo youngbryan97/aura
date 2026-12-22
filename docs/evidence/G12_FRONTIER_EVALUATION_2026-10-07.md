@@ -69,3 +69,24 @@ model's time, half of it the base model's runs. To give that time back:
   digits of the arithmetic.
 * BBEH Mini rows that G09 needs are decoded first, into this run's own
   directory, so neither item decodes a question twice.
+
+## Amendment, 21 December 2026, before the runs above are resumed
+
+Saved so far: 72 MATH-500 rows and 40 BBEH Mini rows, all from October. They
+stand, and those questions are not asked again. No IFBench request has been
+sent.
+
+* The runs above are now called arm A, her model alone. The model file, the
+  wording of the requests, greedy decoding and the 32,768 token allowance are
+  unchanged.
+* Arm A resumes at commit `558933417` with MLX 0.32.0, mlx_lm 0.31.3 and
+  transformers 5.6.2. The width stays at eight. A group that falls below half
+  full hands its unfinished sequences to the next one (`--carry`), so the
+  machine is not left waiting on one long answer.
+* The order is BBEH Mini, MATH-500, IFBench. The run may be stopped and
+  resumed between answers. An answer that was unfinished when the run stopped
+  is decoded again from its start, and nothing is kept of it.
+* An answer that spends its whole allowance without finishing is wrong.
+* A second arm will ask the whole of her: her solvers, her checks and her
+  delivery together, through the route her window uses. Its protocol will be
+  added here before any scored question is put to it.
