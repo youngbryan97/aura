@@ -40,6 +40,44 @@ additions in the linked ledgers and apply the execution contract to each item.
 
 ### December 22 continuation evidence
 
+The integer Floor worker now plans a search followed by a check that its
+receipt belongs to the admitted request. A receipt for another request
+fails the second step. This check verifies request identity and disposition.
+The solver still owns the mathematical proof.
+
+Retained outcome classes contain numbered choices and outcomes. They omit
+source labels and control names. Fresh workers recover the classes inside
+one authenticated principal and surface, derive actions from the current
+graph, and check the resulting policy. A local replay reused a symbolic
+decision inside a SQLite workflow and checked the committed rows on a
+second connection. Across 16 graph pairs, clean macOS and
+[hosted Linux](https://github.com/youngbryan97/aura/actions/runs/51050149921)
+runs each agreed with an independent oracle on 576 rows. Each reused 256
+decisions after relabeling and zero after a decision owner changed.
+This reproduced a repository-authored challenge on a second machine.
+The bounded finite model and independently designed replication remain open.
+
+The substrate checkpoint routes a recent heartbeat to the live priority,
+memory, attention, and self-status readers. Closed-loop policy fields affect
+retrieval, planning lookahead, autonomous effect limits, and optional
+inference resources. A stale or failed sample loses influence. The backward
+channel stays held by default. Its forecast log compares aligned, shuffled,
+and unchanged values on a later sample. A refused or unchanged stimulus
+does not count as a write. The forecast measures prediction error.
+Benefit from persistent writes remains unqualified.
+
+The revised service scan found 234 registrations and 106 names without a
+resolved literal lookup. It found dynamic lookups in 110 files. These counts
+identify candidates for a liveness review. Direct imports and other access
+paths can still use these services.
+
+F25 now checks completed first-person conjunctions when every predicate
+and operand matches a recorded attempt. The source checker counts matching
+substantive passages as shared evidence even on distinct URLs. The published
+v15 binder replay on `2c1cf8c16` recorded 32 exact stages, 10 typed open
+stages, and zero wrong dispatches or model generations. The running resident
+evaluation prevented a signed desktop replay of these checkpoints.
+
 The checked task learner acquired a bounded SQLite transaction from
 public control readings and observed operation results. It derived 22
 classes across 32 states. A fresh replay followed its three-action
