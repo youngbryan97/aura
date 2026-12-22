@@ -113,6 +113,47 @@ def test_an_answer_two_articles_give_is_surer_than_one_only_one_gives():
     assert _sureness(asked, one, ("Sava", "It flows through Zagreb, the capital of Croatia.", "Zagreb"))[0] > _sureness(asked, one)[0]
 
 
+@pytest.mark.parametrize(("left", "right"), [
+    ("7", "7 million"),
+    ("-7", "+7"),
+    ("12 mW", "12 MW"),
+    ("North transit terminal", "Transit terminal North"),
+])
+def test_distinct_values_do_not_boost_each_other(left, right):
+    question = "What value does the field survey give for the terminal?"
+    first = ("Field survey", f"The field survey gives {left} for the terminal.", left)
+    second = ("Terminal review", f"The review says the field survey gives {right} for the terminal.", right)
+    assert len(_sureness(question, first, second)) == 2
+
+
+def test_a_copied_sentence_does_not_supply_corroboration():
+    question = "What district has the terminal?"
+    sentence = "The district that has the terminal is Northborough."
+    one = ("Terminal", sentence, "Northborough")
+    copy = ("Transit atlas", sentence, "Northborough")
+    assert _sureness(question, one, copy) == _sureness(question, one)
+
+
+def test_a_year_does_not_corroborate_the_day_of_an_event():
+    question = "When did the terminal open?"
+    date = ("Terminal", "The terminal opened on 16 March 1972.", "16 March 1972")
+    year = ("Transit", "The terminal opened in 1972.", "1972")
+    places = [(title, paragraph) for title, paragraph, _ in (date, year)]
+    read = [_at(f"{t}: {p}", words, 18.0) for t, p, words in (date, year)]
+    pointed = library._pointed_at(question, places, read)
+    precise = next(one for one in pointed if one.words == "16 March 1972")
+    assert library._weight(question, precise, places, 6.0, pointed) == library._weight(
+        question, precise, places, 6.0, [precise],
+    )
+    assert len(_sureness(question, date, year)) == 1
+
+
+def test_an_answer_in_a_title_needs_a_passage_that_actually_contains_it():
+    places = [("Northborough", "A station opened there.")]
+    read = [_at("Northborough: A station opened there.", "Northborough", 20.0)]
+    assert library.answers_among("What district has the station?", places, read) == ()
+
+
 def test_speaking_of_all_of_a_question_says_more_where_the_question_says_more():
     short = _sureness("When did Tesla start?", ("Giga New York", "Tesla said it would start in 2017.", "2017"))
     long = _sureness("When did Tesla start building solar roofs in Buffalo with Panasonic?",

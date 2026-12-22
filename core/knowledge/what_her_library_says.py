@@ -19,7 +19,9 @@ import re
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
+from unicodedata import normalize
 
 from core.language.does_it_answer import how_well_each_answers
 from core.language.pointing_at_words import Pointed, point_in_each
@@ -150,11 +152,11 @@ def answers_among(question: str, places: Sequence[tuple[str, str]], read: Sequen
     pointed = _pointed_at(question, places, read)
     different: list[_Pointing] = []
     for one in pointed:
-        if len(different) < _CLOSELY and not any(_say_the_same(one, other) for other in different):
+        if len(different) < _CLOSELY and not any(_compatible_answer(one, other) for other in different):
             different.append(one)
     if not different:
         return ()
-    sentences = [_sentence_at(places[one.place][1], max(0, one.at)) for one in different]
+    sentences = [one.sentence for one in different]
     answers = how_well_each_answers(question, [f"{places[one.place][0]}: {sentence}" for one, sentence in zip(different, sentences, strict=True)])
     if answers is None:
         return None
@@ -169,28 +171,73 @@ class _Pointing:
     """Words pointed at: which place they are in and where, how much better it answers than silence, and how much of the question it speaks of."""
 
     words: str
-    plain: frozenset[str]
+    answer: str
+    calendar: tuple[int, int, int] | None
+    sentence: str
     place: int
-    at: int
     worth: float
     share: float
 
 
+def _normalized_span(words: str) -> str:
+    # Preserve order, signs, units and letter case. Each can change the
+    # answer even where a bag of words is the same.
+    return " ".join(normalize("NFC", words).split())
+
+
+def _asks_calendar_time(question: str) -> bool:
+    from core.language.english_grammar import parse
+
+    return any(word.tag_ == "WRB" and word.lemma_ == "when" or (
+        word.tag_ == "WDT" and word.head.lemma_ in {"date", "year"}
+    ) for word in parse(question) or ())
+
+
+def _calendar_date(answer: str) -> tuple[int, int, int] | None:
+    if re.fullmatch(r"[1-9][0-9]{3}", answer):
+        return int(answer), 0, 0
+    for form in ("%Y-%m-%d", "%d %B %Y", "%B %d, %Y", "%d %b %Y", "%b %d, %Y"):
+        try:
+            value = datetime.strptime(answer, form)
+        except ValueError:
+            continue
+        return value.year, value.month, value.day
+    return None
+
+
 def _pointed_at(question: str, places: Sequence[tuple[str, str]], read: Sequence[Pointed]) -> list[_Pointing]:
-    """What is pointed at in each place, the best at first look first. Words the question itself says are no answer to it."""
+    """Use answer spans inside the passage that supplies the cited sentence."""
     asked = _plain(question)
+    temporal = _asks_calendar_time(question)
     found = []
     for place, ((title, paragraph), one, share) in enumerate(zip(places, read, _shares(question, places), strict=True)):
-        worth, start, end = one.best()
-        words = f"{title}: {paragraph}"[start:end].strip()
+        offset = len(title) + 2
+        worth, start, end = one.best(((0, offset - 1),))
+        if worth <= 0 or not offset - 1 <= start < end <= offset + len(paragraph):
+            continue
+        shown = f"{title}: {paragraph}"[start:end]
+        start += len(shown) - len(shown.lstrip())
+        words = shown.strip()
         if (plain := _plain(words)) and not plain <= asked:
-            found.append(_Pointing(words, plain, place, start - len(title) - 2, worth, share))
+            canonical = _normalized_span(words)
+            calendar = _calendar_date(canonical) if temporal else None
+            sentence = _sentence_at(paragraph, start - offset)
+            if words in sentence:
+                found.append(_Pointing(words, canonical, calendar, sentence, place, worth, share))
     return sorted(found, key=lambda one: -(_WORTH * one.worth + _SHARE * one.share))
 
 
 def _say_the_same(one: _Pointing, other: _Pointing) -> bool:
-    """Whether two places give the same words, or one of them words inside the other's."""
-    return one.plain <= other.plain or other.plain <= one.plain
+    return one.answer == other.answer or (one.calendar is not None and one.calendar == other.calendar)
+
+
+def _compatible_answer(one: _Pointing, other: _Pointing) -> bool:
+    if _say_the_same(one, other):
+        return True
+    # A year and a specific day within it need not compete for the same
+    # question, but the year supplies no corroboration of that day.
+    return (one.calendar is not None and other.calendar is not None and one.calendar[0] == other.calendar[0]
+            and (one.calendar[1] == 0 or other.calendar[1] == 0))
 
 
 def _weight(question: str, one: _Pointing, places: Sequence[tuple[str, str]], answers: float, pointed: Sequence[_Pointing]) -> float:
@@ -198,7 +245,13 @@ def _weight(question: str, one: _Pointing, places: Sequence[tuple[str, str]], an
     from core.knowledge.passages_about import _terms
 
     asked, title = _terms(question), _terms(places[one.place][0])
-    agreeing = {places[other.place][0] for other in pointed if other.worth > 0 and _say_the_same(one, other)}
+    corroborating = {places[one.place][0]}
+    seen_sentences = {_normalized_span(one.sentence)}
+    for other in pointed:
+        sentence = _normalized_span(other.sentence)
+        if other.worth > 0 and _say_the_same(one, other) and sentence not in seen_sentences:
+            corroborating.add(places[other.place][0])
+            seen_sentences.add(sentence)
     asks = math.log(max(1, len(asked)))
     speaks_for_it = {
         "at": 1.0,
@@ -207,7 +260,7 @@ def _weight(question: str, one: _Pointing, places: Sequence[tuple[str, str]], an
         "asks": asks,
         "spoken": one.share * asks,
         "answers": math.tanh(answers / 4),
-        "agree": math.log(max(1, len(agreeing))),
+        "agree": math.log(len(corroborating)),
         "title": len(title & asked) / max(1, len(title)),
         "named": len(title & asked) / max(1, len(asked)),
         "first": -math.log(1 + one.place) / 3,
