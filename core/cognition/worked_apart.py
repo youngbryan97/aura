@@ -1008,6 +1008,13 @@ def _grounded_finite_trace(given: Mapping[str, Any]) -> _EngineAnswer:
         )]
         for stage, measurement in recommended:
             if measurement is not None:
+                if (joint := measurement.get("joint_measurement")) is not None:
+                    count = joint["max_compatible_anchors"]
+                    names = [json.dumps(axis) for axis in joint["axes"]]
+                    labels = ", ".join(names[:-1]) + " and " + names[-1]
+                    detail += (f" Exact readings of {labels} in one capture {stage} would leave at most"
+                               f" {count} candidate {'state' if count == 1 else 'states'} under these anchors.")
+                    continue
                 count = measurement['max_compatible_anchors']
                 label = json.dumps(measurement['axis'])
                 if (fewest := measurement.get("min_compatible_anchors")) is not None:

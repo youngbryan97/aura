@@ -454,6 +454,41 @@ def test_joint_reading_can_distinguish_states_that_either_axis_alone_leaves_ambi
     assert recommendation["joint_measurement"]["max_compatible_anchors"] == 2
 
 
+@pytest.mark.asyncio
+async def test_grounding_delivers_a_three_axis_read_that_no_pair_can_replace(monkeypatch):
+    from itertools import product
+
+    from core.cognition import grounded_finite_trace as grounding
+
+    axes = ("phase", "signal", "volume")
+    anchors = {
+        "-".join(map(str, point)): StateAnchor(
+            measurements={axis: [value, value] for axis, value in zip(axes, point, strict=True)},
+            reading=StateObservation(observation=str(point), terminal=1),
+        )
+        for point in product((0, 1), repeat=len(axes))
+    }
+    spec = GroundedFiniteTrace(
+        anchors=anchors,
+        starting_read=_measurement(0, [0, 1]).model_copy(update={"measurements": {"signal": [0, 1]}}),
+        trials=[],
+    )
+    finding = ground_finite_trace(spec)["next_observation"]["next_measurement"]
+    assert finding["joint_measurement"]["axes"] == list(axes)
+    assert finding["joint_measurement"]["max_compatible_anchors"] == 1
+    request = json.dumps({"schema": "aura.native_problem.v1", "backend": "grounded finite trace",
+                          "inputs": spec.model_dump(mode="json")})
+    answer = await work_out_native_problem(request, within_s=8)
+    assert answer is not None and not answer.complete
+    assert 'Exact readings of "phase", "signal" and "volume" in one capture' in answer.text
+    assert "at most 1 candidate state" in answer.text
+
+    monkeypatch.setattr(grounding, "_JOINT_INTERSECTION_LIMIT", 12)
+    limited = ground_finite_trace(spec)["next_observation"]["next_measurement"]
+    assert limited["joint_search_limited"]
+    assert limited["joint_measurement"]["max_compatible_anchors"] == 2
+
+
 def test_scoped_pixel_trials_feed_the_transition_model_from_measured_pixels(monkeypatch):
     def frame(sequence, at, level):
         pixels = bytes([level]) * (24 * 24 * 3)

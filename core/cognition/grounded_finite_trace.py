@@ -40,6 +40,8 @@ _Value = Annotated[int, Field(ge=-(1 << 63), lt=1 << 63)]
 _Bounds = Annotated[list[_Value], Field(min_length=2, max_length=2)]
 MeasurementIntervals = Annotated[dict[_Name, _Bounds], Field(min_length=1, max_length=16)]
 RegionStatus = Literal["inside", "outside", "unresolved"]
+_JOINT_AXIS_LIMIT = 4
+_JOINT_INTERSECTION_LIMIT = 65_536
 
 
 class StateAnchor(BaseModel):
@@ -155,7 +157,7 @@ def match_measured_anchors(
 def distinguish_anchors(
     anchors: Mapping[str, Mapping[str, list[int]]], measurements: Mapping[str, list[int]], candidates: list[str],
 ) -> tuple[list[str], dict[str, Any] | None]:
-    """Find a singleton or pair of coordinates that narrows the compatible states."""
+    """Find a bounded set of coordinates that narrows the compatible states."""
     if not candidates:
         return [], None
     if len(candidates) == 1:
@@ -207,18 +209,42 @@ def distinguish_anchors(
     # boxes under the recorded bounds, without assuming independence in the
     # world or assigning a probability to any particular reading.
     if worst > 1:
-        improving_pairs = []
-        for first, second in combinations(survivors, 2):
-            sizes = [(a & b).bit_count() for a in survivors[first] for b in survivors[second] if a & b]
-            if sizes and max(sizes) < worst:
-                improving_pairs.append((max(sizes), min(sizes), first, second))
-        if improving_pairs:
-            joint_worst, joint_best, first, second = min(improving_pairs)
-            recommendation["joint_measurement"] = {
-                "axes": [first, second], "max_compatible_anchors": joint_worst, "min_compatible_anchors": joint_best,
-                "requires_same_capture": True,
-            }
+        joint, limited = _joint_anchor_read(survivors, worst)
+        if joint is not None:
+            recommendation["joint_measurement"] = joint
+        if limited:
+            recommendation["joint_search_limited"] = True
     return list(survivors), recommendation
+
+
+def _joint_anchor_read(survivors: Mapping[str, set[int]], worst_single: int) -> tuple[dict[str, Any] | None, bool]:
+    prefixes = {(axis,): masks for axis, masks in survivors.items()}
+    remaining = _JOINT_INTERSECTION_LIMIT
+    recommendation = None
+    best = (worst_single, 1, 0, ())
+    for width in range(2, min(len(survivors), _JOINT_AXIS_LIMIT) + 1):
+        combined: dict[tuple[str, ...], set[int]] = {}
+        for axes in combinations(survivors, width):
+            prior, final = prefixes[axes[:-1]], survivors[axes[-1]]
+            remaining -= len(prior) * len(final)
+            if remaining < 0:
+                return recommendation, True
+            masks = {joined for a in prior for b in final if (joined := a & b)}
+            combined[axes] = masks
+            if not masks:
+                continue
+            counts = [mask.bit_count() for mask in masks]
+            score = (max(counts), width, min(counts), axes)
+            if score < best:
+                best = score
+                recommendation = {
+                    "axes": list(axes), "max_compatible_anchors": score[0], "min_compatible_anchors": score[2],
+                    "requires_same_capture": True,
+                }
+                if score[0] == 1:
+                    return recommendation, False
+        prefixes = combined
+    return recommendation, len(survivors) > _JOINT_AXIS_LIMIT
 
 
 def _admit_recorded_trials(

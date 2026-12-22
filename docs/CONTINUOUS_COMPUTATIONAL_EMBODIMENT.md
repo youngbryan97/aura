@@ -605,6 +605,13 @@ The pair selection matched exhaustive comparison on 250 seeded four-axis
 instances.
 [Grounding controls](../tests/test_grounded_finite_trace.py)
 
+Joint measurements now extend to four axes with a bounded intersection
+search. Each recommendation reports the worst remaining ambiguity under
+the supplied intervals. A regression required three axes in one capture
+to identify one of eight candidate states. When the budget stopped that
+search early, it retained the checked two-axis bound and recorded the
+limit. Native and window replies report the same joint reading.
+
 Public-history acquisition now reports actual resets, control reads,
 and accepted, rejected, and unconfirmed attempts separately from its
 transition budget. A replay that detects state drift records the calls

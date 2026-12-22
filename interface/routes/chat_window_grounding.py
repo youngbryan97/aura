@@ -106,8 +106,11 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
             text += " The reading leaves the state unresolved."
             joint = (result.next_measurement or {}).get("joint_measurement")
             if joint:
-                pair = " and ".join(json.dumps(labels.get(axis, axis)) for axis in joint["axes"])
-                text += f" Exact readings of {pair} from one capture could narrow it down."
+                names = [json.dumps(labels.get(axis, axis)) for axis in joint["axes"]]
+                features = ", ".join(names[:-1]) + " and " + names[-1]
+                count = joint["max_compatible_anchors"]
+                text += (f" Exact readings of {features} from one capture could leave at most"
+                         f" {count} candidate {'state' if count == 1 else 'states'}.")
             elif next_label is not None:
                 text += f" An exact reading of {json.dumps(next_label)} could narrow it down."
         elif result.status == "discovered_values_partial":
