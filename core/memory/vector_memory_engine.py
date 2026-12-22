@@ -902,9 +902,29 @@ class EmbeddingEngine(_EmbedsWithoutAModel):
         width and the cosines look plausible. MiniLM was symmetric, so this
         distinction did not exist before 12 Aug 2026 and no call site made it.
 
-        Falls back to the document path when the model has no named prompts,
-        so a recall is never lost to a missing prompt template.
+        Falls back to the document path when nothing was measured, so a recall
+        is never lost to a missing model. The fallback is never kept: until 22
+        December 2026 it was, under the question's own key, and went on
+        answering for it after the model had come up.
         """
+        try:
+            vector = self.embed_query_by_meaning(text, task=task)
+            if vector is not None:
+                return vector
+        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
+            record_degradation(
+                "vector_memory_engine.embed_query",
+                exc,
+                action="fell back to symmetric query encoding",
+            )
+        return self.embed(text)
+
+    def _embed_query_uncached(self, text: str, query_task: str) -> np.ndarray | None:
+        vectors = self.embed_queries_by_meaning([text], task=query_task)
+        return None if vectors is None else vectors[0]
+
+    def embed_query_by_meaning(self, text: str, *, task: str | None = None) -> np.ndarray | None:
+        """An asymmetric semantic query vector, measured once however many ask, or None when none was measured."""
         key = (str(task or embedding_model.DEFAULT_TASK), str(text))
         with self._query_lock:
             known = self._query_vectors.get(key)
@@ -917,7 +937,8 @@ class EmbeddingEngine(_EmbedsWithoutAModel):
                 making = self._query_inflight[key] = Future()
         if not mine:
             try:
-                return np.array(making.result(timeout=_QUERY_WAIT_S))
+                made = making.result(timeout=_QUERY_WAIT_S)
+                return None if made is None else np.array(made)
             except (FutureTimeout, RuntimeError, AttributeError, TypeError, ValueError) as exc:
                 logger.debug(
                     "the in-flight embedding did not arrive, so this thread makes it (%s: %s)",
@@ -933,31 +954,14 @@ class EmbeddingEngine(_EmbedsWithoutAModel):
                 making.set_exception(exc)
             raise
         with self._query_lock:
-            self._query_vectors[key] = vector
-            while len(self._query_vectors) > _QUERY_VECTORS_KEPT:
-                self._query_vectors.popitem(last=False)
+            if vector is not None:
+                self._query_vectors[key] = vector
+                while len(self._query_vectors) > _QUERY_VECTORS_KEPT:
+                    self._query_vectors.popitem(last=False)
             self._query_inflight.pop(key, None)
         if mine:
             making.set_result(vector)
-        return vector.copy()
-
-    def _embed_query_uncached(self, text: str, query_task: str) -> np.ndarray:
-        try:
-            vector = self.embed_query_by_meaning(text, task=query_task)
-            if vector is not None:
-                return vector
-        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-            record_degradation(
-                "vector_memory_engine.embed_query",
-                exc,
-                action="fell back to symmetric query encoding",
-            )
-        return self.embed(text)
-
-    def embed_query_by_meaning(self, text: str, *, task: str | None = None) -> np.ndarray | None:
-        """Produce an asymmetric semantic query vector, or report that none was measured."""
-        vectors = self.embed_queries_by_meaning([text], task=task)
-        return None if vectors is None else vectors[0]
+        return None if vector is None else vector.copy()
 
     def embed_queries_by_meaning(self, texts: list[str], *, task: str | None = None) -> np.ndarray | None:
         """Measure several queries in the same asymmetric retrieval geometry."""

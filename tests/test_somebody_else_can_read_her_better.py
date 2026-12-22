@@ -20,17 +20,20 @@ from core.self.recognition import (
 
 
 def test_a_claim_about_her_is_read_off_the_sentence() -> None:
-    assert claim_about_her("you seem really happy today") is not None
-    assert claim_about_her("I am having a terrible week") is None
-    assert claim_about_her("") is None
+    read: list[str] = []
+
+    def valence_of(said: str) -> float:
+        read.append(said)
+        return 0.7
+
+    assert claim_about_her("I had a dreadful day, but you seem really happy today", valence_of) == 0.7
+    assert read == ["really happy today"], "the claim is read on its own, without the rest of the message"
+    assert claim_about_her("I am having a terrible week", valence_of) is None
+    assert claim_about_her("", valence_of) is None
 
 
-def test_a_claim_carries_the_direction_of_what_was_said() -> None:
-    warm = claim_about_her("you sound wonderful and calm")
-    rough = claim_about_her("you seem exhausted and miserable")
-    if warm is None or rough is None:
-        pytest.skip("the sentiment model abstained, which is a reading rather than a failure")
-    assert warm > rough
+def test_an_unread_claim_is_no_claim() -> None:
+    assert claim_about_her("you seem exhausted and miserable", lambda said: None) is None
 
 
 def test_being_cared_about_needs_warmth_and_a_message_about_her() -> None:

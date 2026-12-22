@@ -215,3 +215,23 @@ def test_the_machines_traffic_is_held_with_the_rest_of_the_host() -> None:
         set_resource_observer_for_test(previous)
     assert (first.read_bytes, first.write_bytes) == (second.read_bytes, second.write_bytes)
     assert machine.reads == 1
+
+
+def test_a_moment_lived_again_from_another_folder_reads_the_disk_it_was_lived_on(tmp_path, monkeypatch) -> None:
+    """A shard keeps its state in a folder of its own, and the disk has filled a little by the time it starts."""
+    def lives_in(name: str, free: int) -> tuple[_DeclaredHost, str]:
+        folder = tmp_path / name
+        folder.mkdir()
+        monkeypatch.setattr("core.runtime.state_ownership.state_root", lambda: folder)
+        machine = SimulatedResourceObserver(cpu_percent=5.0, memory_percent=20.0, cpu_count=18)
+        machine.configure_disk(total_bytes=1000, free_bytes=free)
+        return _DeclaredHost(machine, CALM), str(folder)
+
+    writer, first = lives_in("writer", free=400)
+    assert writer.disk(first).free_bytes == 400
+    answers = writer.answers()
+    reader, second = lives_in("reader", free=300)
+    assert reader.disk(second).free_bytes == 300, "it asks its own question of the machine until it is given a moment"
+    reader.adopt(answers)
+    assert (reader.disk(second).free_bytes, reader.disk(second).path) == (400, second)
+    assert reader.disk("/").free_bytes == 300, "another volume is another question"

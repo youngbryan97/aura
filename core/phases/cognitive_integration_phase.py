@@ -180,7 +180,6 @@ class CognitiveIntegrationPhase(Phase):
     def __init__(self, kernel: Any):
         self.kernel = kernel
         # Lazy references (resolved on first tick)
-        self._sentiment_tracker = None
         self._anomaly_detector = None
         self._autonomous_resilience_mesh = None
         self._adaptive_immune_system = None
@@ -209,7 +208,6 @@ class CognitiveIntegrationPhase(Phase):
     #: Each attribute this phase holds, and the container name it is read under.
     #: The registrar for every name is core/providers/self_maintenance_provider.py.
     SERVICES: tuple[tuple[str, str], ...] = (
-        ("_sentiment_tracker", "sentiment_tracker"),
         ("_anomaly_detector", "anomaly_detector"),
         ("_autonomous_resilience_mesh", "autonomous_resilience_mesh"),
         ("_adaptive_immune_system", "adaptive_immune_system"),
@@ -467,34 +465,29 @@ class CognitiveIntegrationPhase(Phase):
     # ── Subsystem Runners ────────────────────────────────────────────────
 
     async def _run_sentiment(self, state: AuraState, text: str) -> None:
-        if not self._sentiment_tracker or not text.strip():
+        """What the person expressed, kept for the parts of her that answer them; nothing when nobody spoke.
+
+        It is not written over what she feels. Until 22 December 2026 two fifths of her valence was replaced with the
+        tone of each message here: told she had become very sad, she went from 0.53 to 0.03, and any plain question
+        flattened what she felt.
+        """
+        from core.kernel.turn_door import USER_ORIGINS, what_they_expressed
+
+        if not text.strip() or state.cognition.current_origin not in USER_ORIGINS:
             return
         try:
-            ev = await self._sentiment_tracker.analyze(text, role="user")
-            # The person's tone, kept for the parts of her that answer the person (core/social/witness.py,
-            # core/self/recognition.py). What the turn did to her is her appraisal's to say, and it has said it by now
-            # (core/affect/appraisal.py). Until 22 December 2026 two fifths of her valence was replaced with this tone here:
-            # told she had become very sad, she went from 0.53 to 0.03, and any plain question flattened what she felt.
-            state.response_modifiers["user_sentiment"] = {
-                "valence": ev.valence,
-                "arousal": ev.arousal,
-                "dominance": ev.dominance,
-                "urgency": ev.urgency,
-                "warmth": ev.warmth,
-                "frustration": ev.frustration,
-            }
-            mood = self._sentiment_tracker.get_mood_narrative()
-            if mood:
-                state.response_modifiers["mood_narrative"] = mood
-        except (RuntimeError, AttributeError, TypeError) as exc:
+            expressed = await asyncio.to_thread(what_they_expressed, text)
+            if expressed is not None:
+                state.response_modifiers["user_sentiment"] = expressed
+        except (ImportError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
             _record_cognitive_degradation(
                 exc,
                 method="_run_sentiment",
-                action="continued tick with substrate affect after sentiment analysis failed",
+                action="continued the turn without a reading of what the person expressed",
                 severity="degraded",
                 state=state,
             )
-            logger.error("Sentiment analysis failed: %s", exc, exc_info=True)
+            logger.error("What the person expressed was not read: %s", exc, exc_info=True)
 
     async def _run_anomaly_detection(self, state: AuraState, text: str):
         if not self._anomaly_detector:

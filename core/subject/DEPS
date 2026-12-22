@@ -69,6 +69,10 @@ include_rules = [
     # The units planted outside K* in a validation run act at the close of her
     # affect phase, wrapping the settle it ends with (core/subject/planted.py).
     "+core.phases.memory_retrieval",
+    # What people will say in a run, read before it starts by the reader her
+    # live turns use, and what a line claims she feels, read on its own
+    # (what_is_said.py).
+    "+core.self.recognition",
     # Her habits: the driver's acts go on the record as hers, and a habit
     # that has done worse than her weighing is discounted on drive alone.
     "+core.agency.habits_are_hers",

@@ -6,7 +6,7 @@ if/else rules with dynamic, emergent intelligence.
 
 Modules:
     anomaly_detector  — Embedding-based threat detection (replaces keyword matching)
-    sentiment_tracker — Text-aware emotional trajectory (replaces hardware-only mood)
+    sentiment_tracker — The tone of a text of her own, for the check of what she drafted
     tree_of_thoughts  — Multi-draft reasoning with internal critique
     autopoiesis       — Self-monitoring and self-repair
     homeostatic_rl    — Energy-based intrinsic motivation

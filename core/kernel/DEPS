@@ -30,6 +30,11 @@ include_rules = [
     "+core.governance_context",
     "+core.health",
     "+core.initiative_synthesis",
+    # What a person's turn did, read and appraised in the step both paths take
+    # (turn_door.appraise_the_turn): the reader, the event, and the layer that lands it.
+    "+core.interiority.service",
+    "+core.interiority.text_features",
+    "+core.interiority.what_a_turn_did",
     "+core.introspection",
     "+core.learning",
     # Organ startup warms the existing shared encoder; it does not own a second model.
@@ -45,6 +50,8 @@ include_rules = [
     # The growth engine enters its language organ's verdict into the growth
     # ledger as a step; it takes nothing else from core.self.
     "+core.self.growth",
+    # What a person said she is feeling, picked out of their message (turn_door.what_they_expressed).
+    "+core.self.recognition",
     # Keyword markers are matched as words. See core/conversation/word_markers.py.
     "+core.conversation.word_markers",
     # Her history is kept at the close of each tick.

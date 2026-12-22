@@ -565,7 +565,11 @@ def test_the_incoming_turn_reaches_apply(monkeypatch):
         "faculty conclusion ends in a dataclass again"
     )
     hook = inspect.getsource(incoming_logic.IncomingLogicMixin._observe_interior_turn)
-    assert "apply_soon" in hook and "tick" in hook
+    assert "appraise_the_turn" in hook
+    from core.kernel import turn_door
+
+    shared = inspect.getsource(turn_door.appraise_the_turn)
+    assert "service.apply(service.tick(event))" in shared
 
 
 def test_play_reward_requires_an_observed_improvement_without_regression():

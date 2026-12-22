@@ -174,7 +174,7 @@ async def main() -> int:
     runtime = build_runtime(run_dir, seed=args.seed)
     if state_leaks():
         raise SystemExit(f"refusing: a module kept a path into the shared state root: {state_leaks()[:6]}")
-    await start_organism(runtime)
+    await start_organism(runtime, hears=True)
     await calibrate_clock(runtime, CONDITIONS)
     rng = np.random.default_rng(args.seed)
     sources = sketched_sources()

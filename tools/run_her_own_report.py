@@ -87,7 +87,7 @@ async def main(argv: list[str] | None = None) -> int:
     runtime = build_runtime(run_dir, seed=args.seed, whole=args.whole)
     if state_leaks():
         raise SystemExit(f"refusing: a module kept a path into the shared state root: {state_leaks()[:6]}")
-    await start_organism(runtime)
+    await start_organism(runtime, hears=True)
     evidence: dict[str, Any] = {
         "evidence_source": source, "environment": environment(), "clock": await calibrate_clock(runtime, CONDITIONS),
         "whole": bool(args.whole), "asked": {"question": reports.QUESTION, "denied": DENIED, "claimed": CLAIMED, "told": TOLD},

@@ -44,10 +44,12 @@ negative and ambiguous.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -78,8 +80,16 @@ JUDGING = frozenset({"disapproval", "disappointment"})
 #: What is distress in the one speaking: what happened to them, not what they think of her.
 DISTRESS = frozenset({"sadness", "grief", "fear", "nervousness", "remorse", "embarrassment", "disappointment"})
 
-#: Where the trained reader lives, under her data directory.
+#: What is warmth toward somebody, of the feelings a person can express to them.
+WARM = frozenset({"admiration", "caring", "gratitude", "love"})
+
+#: Where a reader trained on this machine lives, under her data directory.
 HEAD_RELATIVE = "interiority/turn_reader_head.npz"
+#: The reader that comes with her, trained 18 October 2026 by tools/train_turn_reader.py. It used to be only in
+#: the state folder of the machine it was trained on, so a copy of her with its own state read nothing anybody
+#: said: every campaign and every practice copy ran without it.
+SHIPPED_HEAD = Path(__file__).parent / "assets" / "turn_reader_v1" / "turn_reader_head.npz"
+SHIPPED_SHA256 = "05d180dee6fe1d820e70b4e0e4a76a8ee1875021d7eb44ccca7448cd3d040cb6"
 #: The embedding instruction the reader was trained under (core/memory/embedding_model.py).
 TASK = "feeling_in_a_message"
 
@@ -102,12 +112,23 @@ class TurnReading:
 
     @property
     def valence(self) -> float | None:
-        """Positive mass less negative mass, over what carries either; None when nothing was read."""
+        """How good or bad what was expressed is, from -1 to 1; None when nothing was read.
+
+        The difference of the two masses, so a message that expresses little
+        counts for little. Until 22 December 2026 it was their share, which
+        divides by how little there was: "What time is it?" read +0.49. On the
+        dataset's held-out messages that people called neutral, 59% counted for
+        more than a half as a share and 16% do as a difference, and which way
+        a message leans is told as well either way (0.957 against 0.963).
+        """
         if not self.feelings:
             return None
-        positive, negative = self._mass(POSITIVE), self._mass(NEGATIVE)
-        total = positive + negative
-        return 0.0 if total <= 0.0 else (positive - negative) / total
+        return max(-1.0, min(1.0, self._mass(POSITIVE) - self._mass(NEGATIVE)))
+
+    @property
+    def warmth(self) -> float:
+        """How much warmth toward somebody was expressed, from 0 to 1."""
+        return min(1.0, self._mass(WARM))
 
     @property
     def hostile_share(self) -> float:
@@ -185,12 +206,22 @@ def head_path() -> Path:
 
 
 def her_turn_reader() -> TurnReader | None:
-    """Her trained reader, or None when none has been trained on this machine."""
+    """The reader trained on this machine, else the one that comes with her; None when neither opens."""
+    own = head_path()
+    path = own if own.exists() else SHIPPED_HEAD
     try:
-        return TurnReader.load(head_path())
+        return _reader_at(str(path), path.stat().st_mtime_ns)
     except (OSError, ValueError, KeyError) as exc:
         logger.debug("no turn reader: %s", exc)
         return None
+
+
+@lru_cache(maxsize=2)
+def _reader_at(path: str, _written: int) -> TurnReader | None:
+    """The reader in this file, read once for as long as the file is the same one."""
+    if Path(path) == SHIPPED_HEAD and hashlib.sha256(SHIPPED_HEAD.read_bytes()).hexdigest() != SHIPPED_SHA256:
+        raise ValueError("the turn reader that came with her is not the one that was measured")
+    return TurnReader.load(Path(path))
 
 
 def read_turn(message: str, *, reader: TurnReader | None, embed: Callable[[str], Any] | None,
@@ -246,5 +277,5 @@ def note_what_it_did(ledger: Any, event: InteriorEvent, reading: TurnReading, *,
     return pointed
 
 
-__all__ = ["DISTRESS", "HEAD_RELATIVE", "head_path", "HOSTILE", "JUDGING", "LABELS", "NEGATIVE", "POSITIVE", "TASK",
-           "TurnReader", "TurnReading", "her_turn_reader", "note_what_it_did", "read_turn"]
+__all__ = ["DISTRESS", "HEAD_RELATIVE", "head_path", "HOSTILE", "JUDGING", "LABELS", "NEGATIVE", "POSITIVE", "SHIPPED_HEAD",
+           "TASK", "TurnReader", "TurnReading", "WARM", "her_turn_reader", "note_what_it_did", "read_turn"]

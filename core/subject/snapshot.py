@@ -1756,6 +1756,8 @@ class Snapshot:
     #: Each stepped layer's object that no service or organ carries, by layer
     #: name. See `_layer_state`.
     layers: dict[str, dict[str, Any]] | None = None
+    #: The machine the run declares, as it had answered by then. See `_DeclaredHost.adopt`.
+    host: dict[str, Any] | None = None
     #: Private module slots that were empty when the snapshot was taken, so a
     #: restore can empty again whatever an arm made in them.
     empty_module_slots: frozenset[str] = frozenset()

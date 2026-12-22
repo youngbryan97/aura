@@ -30,6 +30,7 @@ def _fresh_ledger():
 
 def test_the_conversation_phase_records_what_was_said_about_her() -> None:
     state = AuraState.default()
+    state.response_modifiers["user_sentiment"] = {"valence": -0.4, "warmth": 0.0, "claimed_of_her": -0.8}
     ConversationalDynamicsPhase._read_recognition(state, "you seem exhausted tonight")
     assert "pairs" in state.identity.read_by_other
     assert state.identity.read_by_other["cared_for"] == 0.0

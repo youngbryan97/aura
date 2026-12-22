@@ -406,8 +406,8 @@ class ConversationalDynamicsPhase(Phase):
     def _read_witness(state: AuraState) -> None:
         """Whether she is being asked to keep somebody company rather than help.
 
-        Read off the register this phase just measured and the sentiment the
-        integration phase read earlier in the turn, and written to cognition
+        Read off the register this phase just measured and what the integration
+        phase read the person expressing earlier in the turn, and written to cognition
         so routing, the reply and the affect phase all read one stance.
         """
         try:
@@ -475,14 +475,13 @@ class ConversationalDynamicsPhase(Phase):
             from core.runtime.service_registry import get_runtime_service
             from core.self.recognition import (
                 cared_for,
-                claim_about_her,
                 get_recognition_ledger,
             )
             from core.social.met_as_a_type import get_type_ledger, met_as_a_type
             from core.state.percepts import emit_percept
 
             ledger = get_recognition_ledger()
-            claimed = claim_about_her(message)
+            claimed = (state.response_modifiers.get("user_sentiment") or {}).get("claimed_of_her")
             # Said to a kind of thing rather than to her: told she cannot be
             # tired, addressed as the role, or judged as the class she is in.
             # A statement about a type is not evidence about the individual,

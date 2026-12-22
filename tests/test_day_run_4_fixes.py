@@ -44,24 +44,21 @@ async def test_the_origin_the_engine_resolves_takes_her_goal_lease(tool, args):
     assert decision.approved and decision.grant_id == OWN_GOAL_GRANT, decision.reason
 
 
-def test_the_sentiment_organ_writes_nothing_its_phase_does_not_declare():
+def test_reading_what_the_person_expressed_writes_nothing_its_phase_does_not_declare(monkeypatch):
     import core.phases.cognitive_integration_phase as phase_module
 
-    class Tracker:
-        async def analyze(self, text, role="user"):
-            return SimpleNamespace(valence=0.8, arousal=0.6, dominance=0.5, urgency=0.1, warmth=0.7, frustration=0.0)
-
-        def get_mood_narrative(self):
-            return ""
-
+    monkeypatch.setattr("core.kernel.turn_door.what_they_expressed",
+                        lambda text: {"valence": 0.8, "warmth": 0.7, "distress": 0.0, "confidence": 0.9, "claimed_of_her": None})
     phase = phase_module.CognitiveIntegrationPhase(SimpleNamespace(cycle_count=0))
-    phase._sentiment_tracker = Tracker()
     state = AuraState.default()
+    state.cognition.current_origin = "user"
     transformation = provenance.begin_transformation("CognitiveIntegrationPhase", state)
     asyncio.run(phase._run_sentiment(state, "That is wonderful news, thank you!"))
     receipt = transformation.complete(state, publish_violation=False)
+    assert state.response_modifiers["user_sentiment"]["valence"] == 0.8
     assert not {"affect.valence", "affect.arousal"} & set(receipt.observed_writes)
     assert receipt.undeclared_writes == ()
+
 
 
 def test_a_skill_s_text_fields_keep_their_strings_and_other_fields_are_still_read():

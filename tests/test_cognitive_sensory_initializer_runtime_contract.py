@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import pytest
 
 LEARNED_SERVICE_MODULES = {
-    "sentiment_tracker": ("core.cognitive.sentiment_tracker", "get_sentiment_tracker"),
     "anomaly_detector": ("core.cognitive.anomaly_detector", "AnomalyDetector"),
     "strange_loop": ("core.cognitive.strange_loop", "get_strange_loop"),
     "homeostatic_rl": ("core.cognitive.homeostatic_rl", "get_homeostatic_rl"),

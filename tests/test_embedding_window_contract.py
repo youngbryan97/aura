@@ -109,7 +109,7 @@ def test_semantic_evidence_does_not_use_retrieval_fallback_vectors(monkeypatch):
     from core.cognition import evidence_relevance as evidence
     from core.memory.vector_memory_engine import EmbeddingEngine
 
-    engine = EmbeddingEngine.__new__(EmbeddingEngine)
+    engine = EmbeddingEngine()
     checkout = Mock(return_value=None)
     monkeypatch.setattr(engine, "_checkout_model", checkout)
     fallback = Mock(return_value=[1.0, 0.0])
@@ -124,8 +124,10 @@ def test_semantic_evidence_does_not_use_retrieval_fallback_vectors(monkeypatch):
     assert not reading.measured and reading.score is None
     fallback.assert_not_called()
     assert not evidence._DOCUMENT_CACHE and not evidence._ALIGNMENT_QUERY_CACHE
-    assert engine._embed_query_uncached("Where is the report?", "evidence") == [1.0, 0.0]
+    # A recall is still answered, by the weaker match, and the weaker match is not kept as the question's vector.
+    assert engine.embed_query("Where is the report?", "evidence") == [1.0, 0.0]
     fallback.assert_called_once()
+    assert not engine._query_vectors
 
 
 def test_whole_episode_is_one_vector():

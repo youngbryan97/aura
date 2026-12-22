@@ -106,12 +106,12 @@ def test_a_ledger_write_to_the_notes_is_not_dropped():
 
 
 def test_the_exchange_before_a_turn_is_found_in_her_history():
-    from core.orchestrator.mixins.incoming_logic import _the_exchange_before
+    from core.kernel.turn_door import exchange_before
 
     history = [
         {"role": "user", "content": "How many days between March 14, 2019 and January 26, 2022?"},
         {"role": "assistant", "content": "1048 days."},
         {"role": "user", "content": "No, it's 1049."},
     ]
-    assert _the_exchange_before(history, "No, it's 1049.") == (history[0]["content"], "1048 days.")
-    assert _the_exchange_before([], "hello") == ("", "")
+    assert exchange_before(history, "No, it's 1049.") == (history[0]["content"], "1048 days.")
+    assert exchange_before([], "hello") == ("", "")

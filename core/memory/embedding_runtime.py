@@ -326,3 +326,46 @@ def close_shared_embedding_runtime() -> None:
 
 
 atexit.register(close_shared_embedding_runtime)
+
+
+#: Her own claim on the shared engine, taken the first time she reads a request by meaning.
+_HER_LEASE: dict[str, SharedEmbeddingLease] = {}
+#: Vectors measured before a run for lines it is known to say, by task and text.
+_HELD: dict[tuple[str, str], Any] = {}
+
+
+def her_query_vector(text: str, task: str) -> Any:
+    """Her embedding of a request, only from an embedding model the runtime already holds; None otherwise.
+
+    None as well when the model is refused or has given up its lane. What reads
+    this vector was trained on the model's own, and until 22 December 2026 it
+    was handed hashed words instead, of the same width and meaning nothing.
+    """
+    held = _HELD.get((task, text))
+    if held is not None:
+        return held.copy()
+    try:
+        if not shared_embedding_runtime_snapshot().get("engine_live"):
+            return None
+        engine = _HER_LEASE.get("lease")
+        if engine is None:
+            engine = _HER_LEASE["lease"] = acquire_shared_embedding_engine("kinds_by_meaning")
+        return engine.embed_query_by_meaning(text, task=task)
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        logger.debug("no embedding of the request by meaning: %s", exc)
+        return None
+
+
+def hold_query_vectors(texts: list[str], task: str) -> int:
+    """Measure these texts once and hold them for the life of the process. How many are held.
+
+    For a run whose lines are known before it starts: every arm then reads one
+    line as the same numbers, and her encoder is loaded for a moment and not for the run.
+    """
+    wanted = [t for t in dict.fromkeys(texts) if t.strip() and (task, t) not in _HELD]
+    if wanted:
+        with acquire_shared_embedding_engine("lines_known_before_the_run") as engine:
+            vectors = engine.embed_queries_by_meaning(wanted, task=task)
+        if vectors is not None:
+            _HELD.update({(task, text): vector for text, vector in zip(wanted, vectors, strict=True)})
+    return sum((task, t) in _HELD for t in dict.fromkeys(texts))

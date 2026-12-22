@@ -291,7 +291,7 @@ async def main() -> int:
         raise SystemExit(
             f"refusing: a module kept a path into the shared state root: {state_leaks()[:6]}"
         )
-    await start_organism(runtime)
+    await start_organism(runtime, hears=True)
     condition = CONDITIONS[0]
 
     evidence: dict[str, Any] = {

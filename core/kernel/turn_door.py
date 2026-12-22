@@ -24,6 +24,7 @@ the code that reads it.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 
@@ -32,12 +33,15 @@ from core.runtime.capability_turn import begin_capability_turn
 __all__ = [
     "USER_ORIGINS",
     "admit_message",
+    "appraise_the_turn",
     "bind_objective",
     "clear_last_turn",
+    "exchange_before",
     "finish_foreground",
     "note_presence",
     "objective_to_bind",
     "stamp_closure",
+    "what_they_expressed",
 ]
 
 #: Origins that mean a person sent the message. Moved here from
@@ -158,6 +162,90 @@ def observe_the_person(state: Any, person: str, message: str, *, observed_at: fl
     except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("social_observation", exc, action="continued the turn without the observer's note of it")
     return social
+
+
+async def appraise_the_turn(person: str, message: str, *, observed_at: float, history: list | None = None) -> None:
+    """What a person's turn did, read and landed on the parts of her that feel it.
+
+    Her reader says what they expressed and whether it was to her, that is
+    noted in the ledger her appraisal is computed from, and the appraisal's
+    effects are delivered. Both paths call this: the desktop's incoming path
+    beside the reply, the subject driver inside the turn. Until 22 December
+    2026 the driver appraised a turn nothing had read, so in every campaign
+    what somebody said could not matter to her. With no reader or no encoder
+    the turn is appraised unread, as it is live.
+    """
+    from core.interiority.service import get_interiority
+    from core.interiority.text_features import a_person_said
+    from core.interiority.what_a_turn_did import TASK, her_turn_reader, note_what_it_did, read_turn
+    from core.learning.examples_she_meets import a_person_answered
+    from core.memory.embedding_runtime import her_query_vector
+
+    service = get_interiority()
+    event = a_person_said(person, message, at=observed_at)
+    reader = her_turn_reader()
+    if reader is not None:
+        request, reply = exchange_before(history or [], message)
+        corrected = bool(request and reply and a_person_answered(request, reply, message))
+        # Read in a thread: an embedding is not work for the loop.
+        reading = await asyncio.to_thread(
+            read_turn, message, reader=reader, embed=lambda text: her_query_vector(text, TASK), corrected_her=corrected,
+        )
+        event = note_what_it_did(service.ledger, event, reading, person=person)
+    await service.apply(service.tick(event))
+
+
+def _read_alone(text: str) -> Any:
+    from core.interiority.what_a_turn_did import TASK, her_turn_reader, read_turn
+    from core.memory.embedding_runtime import her_query_vector
+
+    return read_turn(text, reader=her_turn_reader(), embed=lambda said: her_query_vector(said, TASK))
+
+
+def what_they_expressed(message: str) -> dict[str, Any] | None:
+    """What the person expressed, and what they said she is feeling. None when nothing read it. Blocking.
+
+    A reading of them, for the parts of her that answer them: who is testifying
+    from a low place (core/social/witness.py), whether somebody was warm to her,
+    and what they claimed she feels (core/self/recognition.py). What the turn did
+    to her is `appraise_the_turn`'s to say.
+
+    It is read by her own reader of a turn, a classifier over her encoder trained
+    on 58,000 comments labelled by people. Until 22 December 2026 this was read
+    from word lists and the operating system's own language framework. On 1,400
+    held-out comments that people called only good or only bad, those had the
+    direction right on 668 and read 629 as nothing at all; her reader has it
+    right on 1,249.
+    """
+    from core.self.recognition import claim_about_her
+
+    reading = _read_alone(message)
+    if not reading.read:
+        return None
+    return {
+        "valence": reading.valence,
+        "warmth": reading.warmth,
+        "distress": reading.distress,
+        "confidence": reading.confidence,
+        "claimed_of_her": claim_about_her(message, lambda said: _read_alone(said).valence),
+    }
+
+
+def exchange_before(history: list, message: str) -> tuple[str, str]:
+    """The request and her reply to it that came before ``message``; empty strings when there was none."""
+    rows = [r for r in history if isinstance(r, dict)]
+    if rows and str(rows[-1].get("content") or "") == message and rows[-1].get("role") == "user":
+        rows = rows[:-1]
+    reply = request = ""
+    for index in range(len(rows) - 1, -1, -1):
+        if rows[index].get("role") == "assistant" and not reply:
+            reply = str(rows[index].get("content") or "")
+            for earlier in range(index - 1, -1, -1):
+                if rows[earlier].get("role") == "user":
+                    request = str(rows[earlier].get("content") or "")
+                    break
+            break
+    return request, reply
 
 
 def admit_message(state: Any, message: str, origin: str) -> None:

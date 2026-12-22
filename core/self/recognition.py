@@ -13,7 +13,7 @@ already uses:
 
     claim      somebody says what she is feeling: "you sound tired",
                "you're really into this". The valence of the claim comes from
-               the sentiment model, and an ungrounded reading is not a claim.
+               her own reader of a turn, and an unread claim is not a claim.
     hers       what she predicted she would feel, taken at the same moment
     settle     what she actually felt, which scores both
 
@@ -32,6 +32,7 @@ message that is about her, and she had no channel for that either.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -41,6 +42,7 @@ __all__ = [
     "RecognitionLedger",
     "cared_for",
     "claim_about_her",
+    "claims_about_her",
     "get_recognition_ledger",
     "reset_for_test",
 ]
@@ -90,36 +92,32 @@ class Recognition:
         }
 
 
-def claim_about_her(text: str) -> float | None:
+def claims_about_her(text: str) -> tuple[str, ...]:
+    """What a message says she is feeling, in its own words; empty when it says nothing about her."""
+    match = _CLAIM.search(str(text or ""))
+    said = match.group("claim").strip() if match else ""
+    return (said,) if said else ()
+
+
+def claim_about_her(text: str, valence_of: Callable[[str], float | None]) -> float | None:
     """The valence of what somebody just said she is feeling, or None.
 
     None covers three different things and they are all the same answer here:
-    nobody said anything about her, the sentiment model could not ground a
-    reading, or what was said carries no valence to compare.
+    nobody said anything about her, the claim could not be read, or nothing
+    read it. ``valence_of`` reads the claim on its own, so the tone of the
+    rest of the message does not become the claim.
     """
-    match = _CLAIM.search(str(text or ""))
-    if match is None:
-        return None
-    said = match.group("claim").strip()
-    if not said:
-        return None
-    try:
-        from core.cognitive.sentiment_tracker import analyze_text_sentiment
-
-        evidence = analyze_text_sentiment(said)
-    # not a failure: no sentiment reader means there is no grounded evidence here.
-    except (ImportError, AttributeError, TypeError, ValueError):
-        return None
-    if not bool(getattr(evidence, "grounded", False)):
-        return None
-    value = float(getattr(evidence, "valence", 0.0) or 0.0)
-    return max(-1.0, min(1.0, value))
+    for said in claims_about_her(text):
+        value = valence_of(said)
+        if value is not None:
+            return max(-1.0, min(1.0, float(value)))
+    return None
 
 
 def cared_for(modifiers: Any) -> float:
     """Warmth in a message that is about her.
 
-    The sentiment model reads warmth and the register reads how much of the
+    Her reader of a turn reads warmth and the register reads how much of the
     message is second person. Warmth in a message about somebody else is not
     her being cared about, which is why the two are multiplied.
     """

@@ -113,7 +113,6 @@ def _init_cognitive_sensory_layer_learned_cognitive_systems() -> tuple[dict[str,
     # Learned cognitive systems replace rigid if/else rules with adaptive,
     # data-driven systems. Each is optional, but every deferral is recorded.
     cognitive_services = {
-        "sentiment_tracker": ("core.cognitive.sentiment_tracker", "get_sentiment_tracker"),
         "anomaly_detector": ("core.cognitive.anomaly_detector", "AnomalyDetector"),
         "strange_loop": ("core.cognitive.strange_loop", "get_strange_loop"),
         "homeostatic_rl": ("core.cognitive.homeostatic_rl", "get_homeostatic_rl"),

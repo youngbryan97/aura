@@ -50,7 +50,7 @@ async def _organism(run_dir: Path, seed: int, rounds: int):
     # changes again (the mesh's weights) is the same in both processes.
     _seed_every_generator(seed)
     runtime = build_runtime(run_dir, seed=seed)
-    await start_organism(runtime)
+    await start_organism(runtime, hears=True)
     await quiesce_organism(runtime)
     await calibrate_clock(runtime, CONDITIONS)
     for _ in range(rounds):

@@ -128,7 +128,7 @@ async def main(argv: list[str] | None = None) -> int:
     started = time.monotonic()
     source = evidence_source(args.seed)
     runtime = build_runtime(run_dir, seed=args.seed)
-    await start_organism(runtime)
+    await start_organism(runtime, hears=True)
     await quiesce_organism(runtime)
     await calibrate_clock(runtime, CONDITIONS)
     for _ in range(args.warm):

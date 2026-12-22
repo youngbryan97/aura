@@ -8,6 +8,8 @@ core/subject/snapshot.py, which re-exports both classes.
 """
 from __future__ import annotations
 
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 
@@ -195,3 +197,45 @@ class _DeclaredHost(_HeldObserver):
     def thermal(self, *args: Any, **kwargs: Any) -> Any:
         with self._declared_lock:
             return self._thermal
+
+    def disk(self, path: Any = "/") -> Any:
+        """One answer for the volume she keeps herself on, whichever folder of it a run was given.
+
+        Held under the folder's name it was asked again by every process, since each has a folder of its own. On
+        22 December 2026 the saved moments themselves, 431 MB of them, filled the disk between the two questions,
+        and that parted the mesh's sensory input by 8e-06 one turn after a restore that was exact.
+        """
+        from core.runtime.state_ownership import state_root
+
+        where = Path(path).expanduser()
+        hers = where.is_relative_to(Path(state_root()).expanduser())
+        answer = self._held_as(("disk", "the volume she keeps herself on" if hers else str(where)), path)
+        return replace(answer, path=str(where))
+
+    def _held_as(self, key: tuple, path: Any) -> Any:
+        with self._declared_lock:
+            held = self._answers.get(key)
+        if held is None:
+            held = self._inner.disk(path)
+            with self._declared_lock:
+                held = self._answers.setdefault(key, held)
+        return held
+
+    def answers(self) -> dict[str, Any]:
+        """What this run's machine has been found to be: every answer held so far, and her process's size."""
+        with self._declared_lock:
+            return {"held": dict(self._answers), "rss": self._held_rss}
+
+    def adopt(self, answers: dict[str, Any] | None) -> None:
+        """Be the machine these answers describe. Inside one run it already is, and nothing changes.
+
+        A shard asks its own questions of the real machine a minute after its
+        coordinator did, so a moment lived on one count of processes was lived
+        again on another. On 22 December 2026 that parted the mesh's sensory
+        input by 0.30 one turn after a restore that was exact.
+        """
+        if not answers:
+            return
+        with self._declared_lock:
+            self._answers.update(answers["held"])
+            self._held_rss = answers["rss"]

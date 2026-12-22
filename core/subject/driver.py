@@ -106,6 +106,7 @@ WILL_DEFERRAL_BAR: float = 0.3
 from core.kernel.turn_door import (
     USER_ORIGINS,
     admit_message,
+    appraise_the_turn,
     bind_objective,
     clear_last_turn,
     finish_foreground,
@@ -490,6 +491,7 @@ class SubjectRuntime(_HeldHost):
             stores=_store_state(),
             intentions=_intentions_state(self._intentions),
             layers=_layer_state(self.organism, carried),
+            host=_host_answers(self),
         )
         # Her monotonic readings are on the experiment clock when one is
         # installed, and rewind with it; re-aging them as real readings would
@@ -552,6 +554,7 @@ class SubjectRuntime(_HeldHost):
         _restore_services(snapshot.services)
         _restore_layers(self.organism, snapshot.layers)
         _restore_effort(snapshot.effort)
+        _adopt_host(self, snapshot.host)
         self.frame_index = snapshot.frame_index
         self.fork_frame = snapshot.frame_index
         self.spoken = snapshot.spoken
@@ -617,11 +620,9 @@ class SubjectRuntime(_HeldHost):
                     source="subject_core.scripted_partner",
                 )
             observe_the_person(self.state, self.PARTNER, message, observed_at=observed_at)
-            from core.interiority.service import get_interiority
-            from core.interiority.text_features import a_person_said
-
-            service = get_interiority()
-            await service.apply(service.tick(a_person_said(self.PARTNER, message, at=observed_at)))
+            await appraise_the_turn(
+                self.PARTNER, message, observed_at=observed_at, history=self.state.cognition.working_memory
+            )
         except Exception as exc:  # noqa: BLE001 - a door that fails is a reading
             self.failures["turn_door.person"] = self.failures.get("turn_door.person", 0) + 1
             logger.warning("the person's turn was not observed: %s", exc)
@@ -1760,6 +1761,17 @@ def install_declared_host(runtime: Any) -> Any:
     return declared
 
 
+def _host_answers(runtime: Any) -> dict[str, Any] | None:
+    declared = getattr(runtime, "declared_host", None)
+    return None if declared is None else declared.answers()
+
+
+def _adopt_host(runtime: Any, answers: dict[str, Any] | None) -> None:
+    declared = getattr(runtime, "declared_host", None)
+    if declared is not None:
+        declared.adopt(answers)
+
+
 def release_declared_host(runtime: Any) -> None:
     """Put back the observer that was installed before the run's declared host."""
     if getattr(runtime, "declared_host", None) is None:
@@ -1902,14 +1914,16 @@ async def quiesce_organism(runtime: SubjectRuntime, *, stepped_only: bool = Fals
     return stopped
 
 
-async def start_organism(runtime: SubjectRuntime, *, quiet: bool = False) -> dict[str, Any]:
+async def start_organism(runtime: SubjectRuntime, *, quiet: bool = False, hears: bool = False) -> dict[str, Any]:
     """Bring the layers up, then bind the runtime to what came up.
 
     Separate from `build_runtime` because it is async and because a caller who
     wants only the phase pipeline — a unit test, say — should not be made to
-    boot the consciousness stack to get one.
+    boot the consciousness stack to get one. With ``hears``, what people will say to
+    her in the run is read before she lives a turn of it (core/subject/what_is_said.py).
     """
     from core.subject.organism import bring_up
+    from core.subject.what_is_said import lines_people_say, read_in_advance
 
     organism = await bring_up(quiet=quiet)
     # After the bring-up, because it registers the services again and its own
@@ -1944,6 +1958,7 @@ async def start_organism(runtime: SubjectRuntime, *, quiet: bool = False) -> dic
     )
     runtime.organism = organism
     summary = organism.summary()
+    summary["hears"] = read_in_advance(lines_people_say(runtime)) if hears else None
     if runtime.whole:
         summary["language"] = await bring_up_language(runtime)
     # And learn what the fork has to carry. A hundred and ten services are

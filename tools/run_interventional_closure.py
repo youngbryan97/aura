@@ -306,7 +306,7 @@ async def main(argv: list[str] | None = None) -> int:
         observations = ObservationPlan(observation_declaration)
         observations.digest_budget()
     runtime = build_runtime(out, seed=args.seed)
-    await start_organism(runtime)
+    await start_organism(runtime, hears=True)
     if args.planted:
         from core.subject.planted import install
 

@@ -34,12 +34,6 @@ from core.runtime.service_registry import SERVICE_LIFETIME_SINGLETON
 logger = logging.getLogger("Aura.Providers.SelfMaintenance")
 
 
-def _sentiment_tracker() -> Any:
-    from core.cognitive.sentiment_tracker import get_sentiment_tracker
-
-    return get_sentiment_tracker()
-
-
 def _anomaly_detector() -> Any:
     from core.cognitive.anomaly_detector import AnomalyDetector
 
@@ -149,8 +143,6 @@ def _dead_letter_queue() -> Any:
 #: (name, factory, owner, what reads it). The phase that reads each name is the
 #: one the test pairs it with, so a reader added there without a row here fails.
 SELF_MAINTENANCE_SERVICES: tuple[tuple[str, Callable[[], Any], str, str], ...] = (
-    ("sentiment_tracker", _sentiment_tracker, "core/cognitive/sentiment_tracker.py",
-     "CognitiveIntegrationPhase: the person's tone into her affect"),
     ("anomaly_detector", _anomaly_detector, "core/cognitive/anomaly_detector.py",
      "CognitiveIntegrationPhase: the threat level immunity reads"),
     ("autonomous_resilience_mesh", _autonomous_resilience_mesh, "core/adaptation/autonomous_resilience.py",

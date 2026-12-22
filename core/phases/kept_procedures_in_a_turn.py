@@ -24,12 +24,10 @@ import logging
 from dataclasses import replace
 from typing import Any
 
+from core.memory.embedding_runtime import her_query_vector
 from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Aura.KeptProceduresInATurn")
-
-_HER_EMBEDDER: dict[str, Any] = {}
-
 
 def _a_problem() -> Any:
     from core.brain.llm.an_envelope_the_decoder_enforces import AnEnvelope
@@ -39,25 +37,6 @@ def _a_problem() -> Any:
 
 
 A_PROBLEM = _a_problem()
-
-
-def her_query_vector(text: str, task: str) -> Any:
-    """Her embedding of a request, only from an embedding model the runtime already holds; None otherwise."""
-    try:
-        from core.memory.embedding_runtime import (
-            acquire_shared_embedding_engine,
-            shared_embedding_runtime_snapshot,
-        )
-
-        if not shared_embedding_runtime_snapshot().get("engine_live"):
-            return None
-        engine = _HER_EMBEDDER.get("lease")
-        if engine is None:
-            engine = _HER_EMBEDDER["lease"] = acquire_shared_embedding_engine("kinds_by_meaning")
-        return engine.embed_query(text, task=task)
-    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
-        logger.debug("no embedding of the request by meaning: %s", exc)
-        return None
 
 
 async def _check_kept_answer(objective: str, candidate: str) -> Any:

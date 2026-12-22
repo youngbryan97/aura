@@ -544,7 +544,7 @@ async def main() -> int:
     # a different world from the one the run records.
     evidence["perception"] = _attach_tape(runtime, args)
     evidence["conversation"] = _attach_conversation(runtime, args)
-    organism = await start_organism(runtime)
+    organism = await start_organism(runtime, hears=True)
     evidence["organism"] = organism
     # Whether anything kept a path into the root the process would otherwise
     # have used. Fifty-eight modules build such a path when they are imported,
