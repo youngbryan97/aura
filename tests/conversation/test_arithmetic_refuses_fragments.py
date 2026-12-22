@@ -22,10 +22,11 @@ import pytest
 from core.conversation.arithmetic_check import requested_arithmetic_result
 
 
-def test_the_live_case_now_computes_correctly() -> None:
-    assert requested_arithmetic_result(
-        "compute 2^31 - 1 and tell me if it's prime"
-    ) == 2147483647
+def test_the_live_case_is_never_answered_from_a_fragment() -> None:
+    """The step alone is computed. With "and tell me if it's prime" beside it the number is half of what was asked, and
+    a computed value takes the place of a whole reply that does not hold it, so the question is left to be answered whole."""
+    assert requested_arithmetic_result("compute 2^31 - 1") == 2147483647
+    assert requested_arithmetic_result("compute 2^31 - 1 and tell me if it's prime") is None
 
 
 @pytest.mark.parametrize(
