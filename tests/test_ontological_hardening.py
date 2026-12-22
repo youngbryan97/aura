@@ -547,6 +547,7 @@ def test_research_cycle_prefers_continuity_restored_initiative_after_silence():
             "goal": "Fresh curiosity spike",
             "urgency": 0.74,
             "timestamp": time.time(),
+            "metadata": {"research_subject": "tide mills"},
         },
         {
             "goal": "Continue the interrupted continuity thread",
@@ -554,6 +555,7 @@ def test_research_cycle_prefers_continuity_restored_initiative_after_silence():
             "timestamp": time.time() - 3600,
             "continuity_restored": True,
             "metadata": {
+                "research_subject": "the interrupted thread",
                 "continuity_restored": True,
                 "continuity_pressure": 0.9,
             },
