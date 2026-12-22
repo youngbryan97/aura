@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import functools
 import hashlib
 import json
 import sqlite3
@@ -406,6 +407,24 @@ def _desktop_live_mind_snapshot(monkeypatch):
         }
 
     monkeypatch.setattr(live_mind_snapshot, "collect_live_mind_snapshot", _ready_snapshot)
+
+
+@functools.lru_cache(maxsize=1)
+def _load_what_a_turn_reads() -> None:
+    from interface.routes.chat_desktop_mode import _build_live_mind_context_payload
+
+    _build_live_mind_context_payload(user_message="hello", lane={}, require_engine=True)
+
+
+@pytest.fixture(autouse=True)
+def _loaded_as_in_a_running_app(_desktop_live_mind_snapshot):
+    """Read a turn's context once before the first test, as her app has long done before anybody writes to it.
+
+    A turn gives that reading 2.5 seconds. The first one in a new process took 2.4 on 22 December 2026, nearly all of it
+    imports, and the second 0.008. On a busy machine the first test of a run went over and was served without its context.
+    None of 359 turns in her own logs had reached the limit.
+    """
+    _load_what_a_turn_reads()
 
 
 def _mock_orch(**kwargs):
