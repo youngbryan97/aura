@@ -548,7 +548,10 @@ native reader. [Delimiter tests](../tests/test_paired_delimiters.py)
 
 The same computation can audit recorded open stacks in order. It identifies
 the first inconsistent checkpoint and keeps both the recorded and computed
-stacks in the receipt. An independent adjacent-pair reducer agreed on all
+stacks in the receipt. If a checkpoint includes a copy of the consumed
+input, the worker also checks its order against the original stream. A
+copied segment can be wrong even when the reported stack is correct.
+An independent adjacent-pair reducer agreed on all
 1,365 prefixes through length five for two delimiter pairs. A retrospective
 run on the 20 public BBEH Mini delimiter questions matched 19 labels and
 missed one using a standalone format adapter. Those questions still need

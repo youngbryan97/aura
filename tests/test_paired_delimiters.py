@@ -66,3 +66,20 @@ async def test_native_audit_reports_the_first_incorrect_checkpoint():
     inputs["checkpoints"].reverse()
     with pytest.raises(ValueError, match="checkpoints must follow the input order"):
         complete_delimiter_prefix(inputs)
+
+
+def test_audit_checks_each_copied_segment_against_the_source():
+    inputs = {
+        "tokens": ["begin", "await", "ready", "end"], "pairs": {"begin": "end", "await": "ready"},
+        "checkpoints": [
+            {"consumed": 1, "stack": ["begin"], "copied": ["begin"]},
+            {"consumed": 3, "stack": ["begin"], "copied": ["ready", "await"]},
+            {"consumed": 4, "stack": [], "copied": ["end"]},
+        ],
+    }
+    assert complete_delimiter_prefix(inputs)[3] == {
+        "status": "refuted", "checkpoint": 2, "checked_tokens": 3,
+        "reported_tokens": ["ready", "await"], "actual_tokens": ["await", "ready"],
+    }
+    inputs["checkpoints"][1]["copied"].reverse()
+    assert complete_delimiter_prefix(inputs)[3]["checked_checkpoints"] == 3
