@@ -12,7 +12,8 @@ import sys
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -28,6 +29,12 @@ from core.runtime.state_ownership import state_root
 from core.search.how_near import nothing_about
 from core.search.page_text import observed_page_passages
 from core.search.recent_pages import ddg_within, ddgs_timelimit, recency_key
+from core.search.what_a_page_says_of_itself import (
+    PUBLICATION_FEED_MAX_BYTES,
+    DatedPublication,
+    publication_index,
+    read_publication_feed,
+)
 from core.search.what_pages_agree_on import borne_out
 from core.security.search_query_privacy import LOCAL_ADDRESS_ERROR, has_private_search_address
 from core.thought_stream import get_emitter
@@ -352,6 +359,10 @@ class SearchPage:
     read_chars: int = 0
     resolved_url: str = ""
     canonical_url: str = ""
+    publications: tuple[DatedPublication, ...] = ()
+    publication_feed: str = ""
+    listed_on: str = ""
+    publisher_date: str = ""
 
     def observed_document(self) -> dict[str, Any]:
         """Describe the full reading even when a consumer keeps only an excerpt."""
@@ -366,6 +377,7 @@ class SearchPage:
             "resolved_url": self.resolved_url,
             "canonical_url": self.canonical_url,
             "evidence_kind": "article_body",
+            **({"listed_on": self.listed_on, "publisher_date": self.publisher_date} if self.publisher_date else {}),
         }
 
 
@@ -641,7 +653,6 @@ class ResearchSearchPipeline:
             if budget_ended:
                 break
         pages = list(opened.values())
-        timing_ms["source_fetch"] = round((time.perf_counter() - stage_started) * 1000.0, 1)
 
         # Record what is in hand BEFORE the summary is attempted.
         #
@@ -660,13 +671,31 @@ class ResearchSearchPipeline:
             # does not land puts it back, silently.
             logger.warning("Gathered sources were not recorded: %s", exc)
 
+        if recent_days and not budget_ended:
+            linked_hits, linked_pages, link_budget_ended = await self._read_listed_publications(
+                cleaned_query, pages, attempted, days=recent_days, limit=min(2, wanted_pages), deadline=deadline,
+            )
+            attempted.extend(linked_hits)
+            if linked_pages:
+                pages = [*linked_pages, *pages]
+                linked_addresses = {page.url for page in linked_pages}
+                hits = [*(hit for hit in linked_hits if hit.url in linked_addresses), *hits]
+                try:
+                    record_gathered(cleaned_query, pages)
+                except (ImportError, AttributeError, TypeError, ValueError) as exc:
+                    logger.warning("Linked source readings were not recorded: %s", exc)
+            budget_ended = budget_ended or link_budget_ended
+        timing_ms["source_fetch"] = round((time.perf_counter() - stage_started) * 1000.0, 1)
+
         if pages:
             emitter.emit("Reading Results", f"Selecting passages from {len(pages)} pages.", category="Research")
         else:
             emitter.emit("Search Snippets", "The result contains search snippets.", level="warning", category="Research")
 
         evidence_limit = max(5, wanted_pages)
-        chunks = self._rerank_chunks(cleaned_query, admitted_queries, pages, attempted,
+        read_addresses = {page.url for page in pages}
+        evidence_hits = [hit for hit in attempted if hit.source_engine != "publisher_listing" or hit.url in read_addresses]
+        chunks = self._rerank_chunks(cleaned_query, admitted_queries, pages, evidence_hits,
                                      evidence_limit=max(8, evidence_limit))
         allow_model = ctx.get("consult_model") is True and not evidence_only
         stage_started = time.perf_counter()
@@ -737,6 +766,72 @@ class ResearchSearchPipeline:
                 result["artifact_id"] = artifact.artifact_id
 
         return result
+
+    async def _read_listed_publications(
+        self, query: str, pages: list[SearchPage], attempted: list[SearchHit], *,
+        days: int, limit: int, deadline: float,
+    ) -> tuple[list[SearchHit], list[SearchPage], bool]:
+        now = datetime.now(UTC)
+        already_read = {address.rstrip("/") for page in pages for address in (page.url, page.resolved_url)}
+        already_read.update(hit.url.rstrip("/") for hit in attempted)
+        candidates: dict[str, tuple[DatedPublication, str]] = {}
+        def collect(publications: tuple[DatedPublication, ...], source: str) -> None:
+            for publication in publications:
+                age_days = (now - publication.published_at).total_seconds() / 86400
+                if 0 <= age_days <= days and publication.address.rstrip("/") not in already_read:
+                    candidates.setdefault(publication.address, (publication, source))
+
+        for page in pages:
+            collect(page.publications, page.resolved_url or page.url)
+        if len(candidates) < limit:
+            feed = next((page.publication_feed for page in pages if page.publication_feed), "")
+            if feed:
+                remaining = deadline - asyncio.get_running_loop().time()
+                if remaining <= 0:
+                    return [], [], True
+                feed_budget = asyncio.timeout(min(remaining, 4.0))
+                try:
+                    async with feed_budget:
+                        response = await self._fetch_public_resource(
+                            feed, timeout_val=min(remaining, 4.0), max_response_bytes=PUBLICATION_FEED_MAX_BYTES,
+                            follow_redirects=False,
+                        )
+                        publications = await asyncio.to_thread(
+                            read_publication_feed, bytes(response.get("content") or b""), feed,
+                        ) if response.get("ok") and response.get("url") == feed else ()
+                except TimeoutError:
+                    if not feed_budget.expired():
+                        raise
+                    publications = ()
+                collect(publications, feed)
+        source_reading = query_requires_source_reading(query)
+        chosen = sorted(candidates.values(), key=lambda row: (
+            -self._hit_relevance_score(query, row[0].title, row[0].address, rank=1, source_reading=source_reading),
+            -row[0].published_at.timestamp(), row[0].address,
+        ))[:limit]
+        hits = [SearchHit(publication.title, publication.address, source_engine="publisher_listing", position=index)
+                for index, (publication, _) in enumerate(chosen, 1)]
+        if not hits:
+            return [], [], False
+        if asyncio.get_running_loop().time() >= deadline:
+            return [], [], True
+        completed: dict[str, SearchPage] = {}
+        timed_out = False
+        within_budget = asyncio.timeout_at(deadline)
+        try:
+            async with within_budget:
+                found = await self._fetch_pages(hits, deep=False, current=False, completed=completed)
+        except TimeoutError:
+            if not within_budget.expired():
+                raise
+            found = list(completed.values())
+            timed_out = True
+        retained = []
+        for page in found:
+            if page.url in candidates and page.url.rstrip("/") == page.resolved_url.rstrip("/"):
+                publication, source = candidates[page.url]
+                retained.append(replace(page, listed_on=source, publisher_date=publication.published_at.isoformat()))
+        return hits, retained, timed_out
 
     async def _search_candidates(
         self, queries: Iterable[str], *, num_results: int, recent_days: int = 0, allow_cached: bool = True,
@@ -1143,39 +1238,38 @@ class ResearchSearchPipeline:
 
             async def rendered(hit: SearchHit) -> SearchPage | None:
                 async with asyncio.timeout(self.BROWSER_READ_BUDGET_S):
-                    return await self._fetch_page_with_browser(hit)
+                    rendered_page = await self._fetch_page_with_browser(hit)
+                initial_page = pages.get(hit.url)
+                if (rendered_page is not None and initial_page is not None
+                        and rendered_page.resolved_url == initial_page.resolved_url):
+                    return replace(rendered_page, publications=initial_page.publications,
+                                   publication_feed=initial_page.publication_feed)
+                return rendered_page
 
             await read_in_parallel(browser_hits, rendered, self.CONCURRENT_BROWSER_READS)
 
         return [pages[hit.url] for hit in hits if hit.url in pages]
 
-    async def _fetch_page(self, client: Any, hit: SearchHit, *, timeout_val: float = 8.0) -> SearchPage | None:
+    async def _fetch_public_resource(
+        self, url: str, *, timeout_val: float, max_response_bytes: int | None = None, follow_redirects: bool = True,
+    ) -> dict[str, Any]:
         try:
-            response = await asyncio.to_thread(
-                get_network_gateway().request,
-                "GET",
-                hit.url,
-                headers=_HEADERS,
-                timeout=timeout_val,
-                source="research_pipeline.fetch_page",
-                read_only=True,
-                public_network_only=True,
+            return await asyncio.to_thread(
+                get_network_gateway().request, "GET", url, headers=_HEADERS, timeout=timeout_val,
+                source="research_pipeline.fetch_page", read_only=True, public_network_only=True,
+                **({"max_response_bytes": max_response_bytes} if max_response_bytes else {}),
+                **({"follow_redirects": False} if not follow_redirects else {}),
             )
-            status = int(response.get("status_code") or 0)
-            if status >= 400 or not response.get("ok"):
-                # Component A3: Error classification
-                if status in (403, 404, 410, 451):
-                    logger.debug("Page fetch permanent error (%d) for %s", status, hit.url)
-                else:
-                    logger.debug("Page fetch transient error (%d) for %s", status, hit.url)
-                return None
-        except Exception as exc:  # noqa: BLE001 - one page is optional
-            # Same rule as the browser path below: fetching one source must
-            # never be able to destroy the whole search. Whatever an HTTP
-            # client, a codec, or a redirect chain decides to raise, the
-            # answer is the same — skip this hit, keep the search.
-            record_degradation('research_pipeline', exc)
-            logger.debug("Page fetch failed for %s: %s", hit.url, exc)
+        except Exception as exc:  # noqa: BLE001 - an unavailable source cannot discard independent readings
+            record_degradation("research_pipeline", exc)
+            logger.debug("Page fetch failed for %s: %s", url, exc)
+            return {}
+
+    async def _fetch_page(self, client: Any, hit: SearchHit, *, timeout_val: float = 8.0) -> SearchPage | None:
+        response = await self._fetch_public_resource(hit.url, timeout_val=timeout_val)
+        status = int(response.get("status_code") or 0)
+        if status >= 400 or not response.get("ok"):
+            logger.debug("Page fetch failed with HTTP status %d for %s", status, hit.url)
             return None
 
         content_type = str(dict(response.get("headers") or {}).get("content-type", ""))
@@ -1202,6 +1296,10 @@ class ResearchSearchPipeline:
 
         title = _extract_title(body) or hit.title
         resolved = str(response.get("url") or hit.url)
+        lowered = body.lower()
+        publications, feed = await asyncio.to_thread(publication_index, body, resolved) if (
+            "application/ld+json" in lowered or "+xml" in lowered
+        ) else ((), "")
         return SearchPage(
             url=hit.url,
             title=title,
@@ -1212,6 +1310,8 @@ class ResearchSearchPipeline:
             read_chars=len(read),
             resolved_url=resolved,
             canonical_url=published_canonical_url(body, resolved),
+            publications=publications,
+            publication_feed=feed,
         )
 
     async def _fetch_page_with_browser(self, hit: SearchHit) -> SearchPage | None:
@@ -1331,7 +1431,9 @@ class ResearchSearchPipeline:
                         }
                 )
 
-        ranked.sort(key=lambda item: (item["fetched"], float(item["score"])), reverse=True)
+        ranked.sort(key=lambda item: (
+            item["fetched"], float(item["score"]) + (0.15 if item.get("publisher_date") else 0.0),
+        ), reverse=True)
 
         # Preserve source diversity before taking additional chunks from the
         # same page.  Without this, the top eight chunks could all come from one

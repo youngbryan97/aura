@@ -9,11 +9,16 @@ from __future__ import annotations
 import json
 import re
 import urllib.parse
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import UTC, date, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
-__all__ = ["PageSays", "has_lapsed", "page_says"]
+__all__ = ["DatedPublication", "PageSays", "has_lapsed", "page_says", "publication_index", "read_publication_feed"]
+
+_FEED_TYPES = frozenset({"application/rss+xml", "application/atom+xml"})
+PUBLICATION_FEED_MAX_BYTES = 400_000
 
 #: Kinds of structured data that are about the site or the page and not about a thing on it.
 _NOT_A_THING = frozenset({"WebSite", "WebPage", "BreadcrumbList", "SearchAction", "ImageObject", "Organization", "Corporation",
@@ -40,6 +45,13 @@ class PageSays:
         return "\n".join(lines)
 
 
+@dataclass(frozen=True, slots=True)
+class DatedPublication:
+    title: str
+    address: str
+    published_at: datetime
+
+
 def _flat(value: Any, *, deep: int = 0) -> str:
     if isinstance(value, dict):
         if deep >= 3:
@@ -61,9 +73,15 @@ def _things(data: Any) -> list[dict[str, str]]:
         if isinstance(data.get("@graph"), list):
             found += _things(data["@graph"])
         kinds = data.get("@type")
-        kinds = [kinds] if isinstance(kinds, str) else [str(k) for k in (kinds or [])]
+        if isinstance(kinds, str):
+            kinds = [kinds]
+        elif isinstance(kinds, list):
+            kinds = [kind for kind in kinds if isinstance(kind, str)]
+        else:
+            kinds = []
         if "ItemList" in kinds:
-            for item in data.get("itemListElement") or []:
+            children = data.get("itemListElement")
+            for item in children if isinstance(children, list) else ():
                 found += _things(item.get("item") if isinstance(item, dict) and isinstance(item.get("item"), dict) else item)
         elif kinds and not set(kinds) <= _NOT_A_THING and "ListItem" not in kinds:
             facts = {"is": ", ".join(kinds)}
@@ -103,6 +121,101 @@ def page_says(html: str, url: str) -> PageSays:
             break
     says.text = _html_to_text(html)[:MOST_TEXT]
     return says
+
+
+def _publisher_address(address: str, link: str) -> str:
+    try:
+        base = urllib.parse.urlsplit(address)
+        target = urllib.parse.urlsplit(urllib.parse.urljoin(address, link))
+    except ValueError:
+        return ""
+    if (base.scheme not in {"http", "https"} or not base.hostname
+            or (target.scheme, target.netloc) != (base.scheme, base.netloc)
+            or target.username or target.password):
+        return ""
+    url = target._replace(fragment="").geturl()
+    return url if url.rstrip("/") != address.rstrip("/") else ""
+
+
+def _publication(address: str, title: str, link: str, timestamp: str, *, rss: bool = False) -> DatedPublication | None:
+    if not (title and link and timestamp):
+        return None
+    if not (url := _publisher_address(address, link)):
+        return None
+    try:
+        when = parsedate_to_datetime(timestamp) if rss else datetime.fromisoformat(timestamp)
+        if when.tzinfo is None and (rss or len(timestamp) != 10):
+            return None
+        published_utc = when.replace(tzinfo=when.tzinfo or UTC).astimezone(UTC)
+    except (ValueError, OverflowError):
+        return None
+    return DatedPublication(title[:180], url, published_utc)
+
+
+def _unambiguous(items: list[DatedPublication]) -> tuple[DatedPublication, ...]:
+    published: dict[str, DatedPublication] = {}
+    conflicts: set[str] = set()
+    for item in items:
+        if published.setdefault(item.address, item) != item:
+            conflicts.add(item.address)
+    return tuple(item for url, item in published.items() if url not in conflicts)
+
+
+def publication_index(html: str, address: str) -> tuple[tuple[DatedPublication, ...], str]:
+    """Read a publisher's declared articles and the address of its alternate feed."""
+    from bs4 import BeautifulSoup, SoupStrainer
+
+    soup = BeautifulSoup(html, "html.parser", parse_only=SoupStrainer(["script", "link"]))
+    published: list[DatedPublication] = []
+    for script in soup.find_all("script", type=re.compile(r"^application/ld\+json$", re.IGNORECASE), limit=12):
+        raw = script.string or script.get_text()
+        if not raw or len(raw) > 250_000:
+            continue
+        try:
+            things = _things(json.loads(raw))
+        except (ValueError, TypeError, RecursionError):
+            continue
+        for thing in things[:60]:
+            if {"Article", "NewsArticle", "Report", "BlogPosting"} & set(thing["is"].split(", ")):
+                item = _publication(address, thing.get("headline") or thing.get("name", ""),
+                                    thing.get("url", ""), thing.get("datePublished", ""))
+                if item:
+                    published.append(item)
+
+    feed = next((url for tag in soup.find_all("link", rel="alternate", limit=30)
+                 if str(tag.get("type")).lower() in _FEED_TYPES
+                 if (url := _publisher_address(address, str(tag.get("href") or "")))), "")
+    return _unambiguous(published), feed
+
+
+def read_publication_feed(body: bytes, address: str) -> tuple[DatedPublication, ...]:
+    """Read bounded RSS or Atom entries with an explicit publication date."""
+    if not body or len(body) > PUBLICATION_FEED_MAX_BYTES:
+        return ()
+    try:
+        xml = body.decode("utf-8-sig")
+        if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", xml, re.IGNORECASE):
+            return ()
+        root = ET.fromstring(xml)
+    except (UnicodeDecodeError, ET.ParseError):
+        return ()
+    atom = "{http://www.w3.org/2005/Atom}"
+    published = []
+    if root.tag == "rss":
+        for row in root.findall("./channel/item")[:60]:
+            item = _publication(address, row.findtext("title", "").strip(), row.findtext("link", "").strip(),
+                                row.findtext("pubDate", "").strip(), rss=True)
+            if item:
+                published.append(item)
+    elif root.tag == atom + "feed":
+        for row in root.findall(atom + "entry")[:60]:
+            link = next((str(tag.get("href") or "") for tag in row.findall(atom + "link")
+                         if tag.get("rel", "alternate") == "alternate"), "")
+            item = _publication(address, row.findtext(atom + "title", "").strip(), link,
+                                row.findtext(atom + "published", "").strip())
+            if item:
+                published.append(item)
+    return _unambiguous(published)
 
 
 def has_lapsed(thing: dict[str, str], *, today: date | None = None) -> bool:

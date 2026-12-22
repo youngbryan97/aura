@@ -1,6 +1,9 @@
 import asyncio
+import json
 import threading
 import time
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -955,3 +958,98 @@ def test_cached_mixed_results_rebuild_only_from_observed_pages(tmp_path):
     legacy = pipeline._artifact_to_result(replace(artifact, evidence=[]), cached=True)
     assert legacy["results"] and legacy["facts"] == legacy["citations"] == []
     assert "unverified" in legacy["answer"] and not legacy["answer_verified"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("feed_type", ("json-ld", "rss", "atom"))
+async def test_recent_search_reads_a_publishers_dated_links_and_checks_the_address(tmp_path, monkeypatch, feed_type):
+    from core.search import research_pipeline
+
+    root = "https://publisher.example/"
+    recent = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=1)
+    old = recent - timedelta(days=15)
+
+    def listing(link, when=None, headline="Weathering report"):
+        row = {"@type": "NewsArticle", "url": link, "headline": headline}
+        if when is not None:
+            row["datePublished"] = when.isoformat()
+        return {"@type": "ListItem", "item": row}
+
+    data = {"@type": "ItemList", "itemListElement": [
+        listing("/ridge", recent, "Volcanic ridge weathering measurements"),
+        listing("/elsewhere", recent, "Volcanic ridge weathering diversion"),
+        listing("/past", old),
+        listing("/undated"),
+        listing("/", recent),
+        listing("https://other.example/ridge", recent),
+        listing("/ambiguous", recent),
+        listing("/ambiguous", old),
+        {"@type": "ListItem", "item": {"@type": 7}},
+    ]}
+    alternate = root + "feed.xml"
+    if feed_type == "json-ld":
+        markup = '<script type="application/ld+json">{"@type":"Thing","junk":}</script>'
+        markup += f'<script type="application/ld+json">{json.dumps(data)}</script>'
+        feed = ""
+    else:
+        markup = f'<link rel="alternate" type="application/{feed_type}+xml" href="/feed.xml">'
+        markup = '<link rel="alternate" type="application/rss+xml" href="https://other.example/feed">' + markup
+        rows = [row["item"] for row in data["itemListElement"][:-1]]
+        if feed_type == "rss":
+            entries = "".join(
+                f'<item><title>{row["headline"]}</title><link>{row["url"]}</link><pubDate>'
+                + (format_datetime(datetime.fromisoformat(row["datePublished"])) if "datePublished" in row else "")
+                + "</pubDate></item>"
+                for row in rows
+            )
+            feed = f"<rss><channel>{entries}</channel></rss>"
+        else:
+            entries = "".join(
+                f'<entry><title>{row["headline"]}</title><link href="{row["url"]}"/>'
+                f'<published>{row.get("datePublished", "")}</published></entry>'
+                for row in rows
+            )
+            feed = f'<feed xmlns="http://www.w3.org/2005/Atom">{entries}</feed>'
+    body = f"<head>{markup}</head><main><p>" + (
+        "The publisher archives on-site research reports and regional bulletins. " * 10 + "</p></main>"
+    )
+    report = ("Volcanic ridge weathering left a measurable layer of sediment. "
+              "The field team measured the layer at each of six stations. ") * 7
+    fetched = []
+
+    class Gateway:
+        def request(self, method, url, **kwargs):
+            assert method == "GET" and kwargs["public_network_only"] is True
+            fetched.append(url)
+            if url == alternate:
+                assert kwargs["follow_redirects"] is False and kwargs["max_response_bytes"] > len(feed)
+                content = feed
+            else:
+                content = body if url == root else "<article><p>" + report + "</p></article>"
+            return {
+                "ok": True, "status_code": 200, "headers": {"content-type": "text/html"},
+                "url": root + "unrelated" if url.endswith("/elsewhere") else url, "content": content.encode(),
+            }
+
+    async def discover(queries, *, num_results, recent_days, allow_cached):
+        assert list(queries) == ["volcanic ridge weathering"] and recent_days == 7 and not allow_cached
+        return [SearchHit("Publisher index", root, position=1)]
+
+    pipeline = ResearchSearchPipeline(SearchArtifactStore(tmp_path / "research.jsonl"))
+    monkeypatch.setattr(research_pipeline, "get_network_gateway", Gateway)
+    monkeypatch.setattr(pipeline, "_search_candidates", discover)
+    result = await pipeline.search(
+        "volcanic ridge weathering", num_results=3, retain=False, force_refresh=True,
+        context={"recent_days": 7, "evidence_only": True},
+    )
+
+    entry_offset = 2 if feed else 1
+    assert fetched[:entry_offset] == ([root, alternate] if feed else [root])
+    assert set(fetched[entry_offset:]) == {root + "ridge", root + "elsewhere"}
+    article, *_ = result["chunks"]
+    assert "measurable layer" in article["text"] and article["fetched"]
+    assert article["url"] == article["resolved_url"] == root + "ridge"
+    assert article["listed_on"] == (alternate if feed else root) and article["publisher_date"] == recent.isoformat()
+    assert result["results"][0]["url"] == root + "ridge"
+    assert {item["url"] for item in result["citations"]} == {root, root + "ridge"}
+    assert result["reading_coverage"]["attempted"] == 3

@@ -162,7 +162,12 @@ summary remained open. Signed revision `74a183c96` reran the query and
 reported only material from that turn's retrieval receipt. Both replies
 used zero model generations and remained open for synthesis. Both replayed
 only in their owning conversation. The follow-up linked the publisher
-homepage it had read. Article-level discovery remains open.
+homepage it had read. The candidate retrieval pipeline now follows dated
+article links declared in publisher markup or in an advertised RSS or Atom
+feed. It uses the original read deadline and retains passages only from a
+confirmed article read. A direct run of the governed search instrument
+followed the same publisher's advertised feed and read two article bodies.
+The signed chat replay of article delivery remains open.
 
 The same signed build returned both a proved and a refuted measured-region
 claim against supplied captures. A separate scale comparison delivered

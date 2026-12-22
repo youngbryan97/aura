@@ -7982,7 +7982,7 @@
       "category": "network_gateway",
       "count": 1,
       "path": "core/search/research_pipeline.py",
-      "scope": "<module>.ResearchSearchPipeline._fetch_page"
+      "scope": "<module>.ResearchSearchPipeline._fetch_public_resource"
     },
     {
       "callee": "core.runtime.network_gateway.get_network_gateway().request",
@@ -17522,6 +17522,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "7ebcfec20df302917ca5c7be803da3805577378f3cd998d24962054a6e434580",
+  "inventory_sha256": "9044f626a6ee4b5ba5f1f80e30caa2985b5a33f4fce6fa9ab6c452a423ae7440",
   "schema_version": 1
 }
