@@ -12,6 +12,7 @@ from core.runtime.errors import record_degradation
 from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS, logger
 from pathlib import Path
 from typing import Any
+import hashlib
 import re
 
 # Lifted alongside this module; imported rather than re-derived.
@@ -334,6 +335,30 @@ def _serve_lifetime(user_message: object, reply: object) -> object:
     return reply
 
 
+def _settled_before_the_draft(user_message: object) -> bool:
+    """Whether her engines had already settled a question of this message, so that their answer is in the reply."""
+    from core.cognition.settled_from_the_words import READERS
+    from core.conversation.supporting_evidence import checked_specialist_observations
+
+    asked = hashlib.sha256(str(user_message or "").encode()).hexdigest()
+    producers = {one.producer for one in READERS}
+    return any(item["request_sha256"] == asked and item["producer"] in producers for item in checked_specialist_observations())
+
+
+def _beside_the_rest(user_message: object, reply: object, worked_out: str) -> object:
+    """``worked_out`` alone where it is all that was asked, and otherwise with what was written for the rest."""
+    from core.cognition.settled_from_the_words import asks_nothing_else, settled_parts
+
+    written = str(reply or "").strip()
+    request = str(user_message or "")
+    if not written or worked_out in written:
+        return written or worked_out
+    parts = settled_parts(request)
+    if not parts or asks_nothing_else(request, parts):
+        return worked_out
+    return f"{worked_out}\n\n{written}"
+
+
 def _serve_worked_out_sequence(user_message: object, reply: object) -> object:
     """Answer a "what does this become" question by working the rule out.
 
@@ -355,11 +380,13 @@ def _serve_worked_out_sequence(user_message: object, reply: object) -> object:
     try:
         from core.cognition.sequence_induction import answer_sequence_question
 
+        if _settled_before_the_draft(user_message):
+            return reply
         worked_out = answer_sequence_question(str(user_message or ""))
         if not worked_out:
             return reply
         logger.info("Served a sequence question from the rule it worked out.")
-        return worked_out
+        return _beside_the_rest(user_message, reply, worked_out)
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation(
             "chat.worked_out_sequence",
@@ -387,18 +414,16 @@ def _serve_positional_solution(user_message: object, reply: object) -> object:
     model.
     """
     try:
-        from core.reasoning.positional_constraints import (
-            answer_positional_problem,
-            describe_positional_answer,
-        )
+        from core.cognition.settled_from_the_words import seating_worked_out
 
-        described = describe_positional_answer(
-            answer_positional_problem(str(user_message or ""))
-        )
+        if _settled_before_the_draft(user_message):
+            return reply
+        # Only where every clue was read. One the engine cannot read leaves it with another puzzle than the one asked.
+        described = seating_worked_out(str(user_message or ""))
         if not described:
             return reply
         logger.info("Served a seating problem from the enumeration.")
-        return described
+        return _beside_the_rest(user_message, reply, described)
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation(
             "chat.positional_solution",

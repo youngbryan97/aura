@@ -398,10 +398,22 @@ def _relations(text: str, names: Iterable[str], seats: int, cyclic: bool) -> lis
 
         # Which side of whom, in a row. "somewhere to the left of" is an
         # ordering; "directly to the left of" is adjacency with a direction.
+        left_of = re.search(r"\bto\s+the\s+left\s+of\b|\bleft\s+of\b", middle)
+        right_of = re.search(r"\bto\s+the\s+right\s+of\b|\bright\s+of\b", middle)
+        immediate = bool(re.search(r"\b(?:directly|immediately)\b", middle))
+        # People round a table face its middle, so whoever is at somebody's left hand is the next one clockwise. Which of
+        # two is further left has no meaning in a ring, so it is read only where it says who is directly there.
+        #
+        # 21 December 2026: "Petra sits immediately to the left of Nadia" was dropped at a round table without a trace,
+        # and what was left of the puzzle was served as worked out.
+        if cyclic and immediate and (left_of or right_of):
+            step = (1 if left_of else -1)
+            if negated:
+                add(sentence, lambda s, n, a=first, b=second, d=step: (s[b] + d) % n != s[a] % n)
+            else:
+                add(sentence, lambda s, n, a=first, b=second, d=step: (s[b] + d) % n == s[a] % n)
+            continue
         if not cyclic:
-            left_of = re.search(r"\bto\s+the\s+left\s+of\b|\bleft\s+of\b", middle)
-            right_of = re.search(r"\bto\s+the\s+right\s+of\b|\bright\s+of\b", middle)
-            immediate = bool(re.search(r"\b(?:directly|immediately)\b", middle))
             if left_of or right_of:
                 if left_of:
                     if immediate:

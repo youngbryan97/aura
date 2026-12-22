@@ -358,12 +358,9 @@ def _known_answer_for_this_turn() -> str:
         # spent another 105 seconds generating text that was replaced by that
         # same answer at the end. An exact answer is not an improvement on a
         # generated one, it is a reason not to generate.
-        from core.reasoning.positional_constraints import (
-            answer_positional_problem,
-            describe_positional_answer,
-        )
+        from core.cognition.settled_from_the_words import seating_worked_out
 
-        seating = describe_positional_answer(answer_positional_problem(question))
+        seating = seating_worked_out(question)
         if seating:
             return seating
 

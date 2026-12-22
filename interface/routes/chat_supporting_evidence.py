@@ -9,7 +9,11 @@ from dataclasses import dataclass
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
-from core.conversation.computable_math import complete_arithmetic_term, complete_arithmetic_terms, contains_arithmetic_notation
+from core.conversation.computable_math import (
+    complete_arithmetic_term,
+    complete_arithmetic_terms,
+    contains_arithmetic_notation,
+)
 from core.conversation.supporting_evidence import (
     record_supporting_computation_disposition,
     record_supporting_reply_evidence,
@@ -23,6 +27,9 @@ if TYPE_CHECKING:
     from core.cognition.worked_apart import Worked
 
 
+#: How long her engines may take over the questions they can read. A filled grid is given eight seconds of its own
+#: (core/brain/observable_registry.py), and a draft takes longer than that.
+SETTLED_WITHIN_S = 10.0
 _MARKED_MATH = re.compile(r"\\\((?P<inline>[^\r\n]*?)\\\)|\\\[(?P<display>.*?)\\\]", re.DOTALL)
 
 
@@ -335,9 +342,34 @@ def _named_specialist_inputs(request: str) -> tuple[_FormalSubproblem, ...]:
     return tuple(found)
 
 
+async def _keep_what_her_engines_settle(request: str) -> None:
+    """Keep the answer to each question her engines settle from the request's own words, with what it rests on."""
+    from core.cognition.settled_from_the_words import settled_parts
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    try:
+        parts = await run_interactive_cpu(settled_parts, request, timeout_s=time_for_supporting_read(SETTLED_WITHIN_S))
+    except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
+        record_degradation(
+            "chat.settled_from_the_words", exc, severity="info", enforce_failure_policy=False,
+            action="left the question to the rest of the turn",
+        )
+        return
+    for part in parts:
+        digest = canonical_request_hash({"engine": part.producer, "asked": part.asked, "premises": part.premises,
+                                         "answer": part.answer})
+        record_supporting_reply_evidence(
+            request, producer=part.producer, source=part.asked, observed=part.answer, scope=part.scope,
+            evidence_roots=(digest,), completes_clause=True, premises=part.premises, source_span=part.span,
+        )
+
+
 async def record_computational_support(request: str, *, allow_named: bool = True) -> None:
     """Carry independent native calculations or proofs into a mixed reply."""
     from core.language.english_grammar import held as grammar_is_warm
+
+    if allow_named:
+        await _keep_what_her_engines_settle(request)
 
     possibly_bounded = len(request) <= 4096 and "?" in request and bool(
         re.search(r"\beach\b|\ball\s+(?:between|from|[0-9])\b", request, re.IGNORECASE)

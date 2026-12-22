@@ -48,7 +48,7 @@ from core.cognition.relation_language import RelationLanguage
 from core.cognition.value_order import solve_ordering, solve_ordering_then_move
 from core.runtime.errors import record_degradation
 
-__all__ = ["SequenceQuestion", "answer_sequence_question", "read_sequence_question"]
+__all__ = ["SequenceQuestion", "answer_sequence_question", "read_sequence_question", "worked_out_sequence"]
 
 logger = logging.getLogger("Aura.SequenceInduction")
 
@@ -112,7 +112,8 @@ def _cells(inside: str) -> tuple[Any, ...] | None:
 
     try:
         parsed = ast.literal_eval(f"[{inside}]")
-    except (SyntaxError, ValueError):
+    # Brackets inside brackets ("{ { } }") read as a set of what no set can hold: text, like anything else that is no value.
+    except (SyntaxError, ValueError, TypeError):
         parsed = [
             piece.strip().strip("'\"")
             for piece in inside.split(",")
@@ -1229,6 +1230,11 @@ def answer_sequence_question(text: Any) -> str:
     that induces a meaning, because what a change is worth is read off what
     answering costs and most answers do not come from that path.
     """
+    result = _answered(text)
+    return result.text if result is not None else ""
+
+
+def _answered(text: Any) -> _SequenceAnswer | None:
     from core.cognition.an_invented_kind import (
         how_many_were_walked,
         start_counting_again,
@@ -1237,7 +1243,7 @@ def answer_sequence_question(text: Any) -> str:
 
     question = read_sequence_question(text)
     if question is None:
-        return ""
+        return None
     start_counting_again()
     result = _the_sequence_answer(text)
     solved = result is not None and result.status is _SequenceStatus.RESOLVED
@@ -1270,7 +1276,13 @@ def answer_sequence_question(text: Any) -> str:
         WHAT_WOULD_SETTLE_IT.pop(family, None)
     if solved:
         _she_may_improve_a_working_answer(pairs, family, walked)
-    return result.text if result is not None else ""
+    return result
+
+
+def worked_out_sequence(text: Any) -> str:
+    """The answer where one rule was settled on, or "" where the examples leave it open or no rule was found."""
+    result = _answered(text)
+    return result.text if result is not None and result.status is _SequenceStatus.RESOLVED else ""
 
 
 def _the_sequence_answer(text: Any) -> _SequenceAnswer | None:

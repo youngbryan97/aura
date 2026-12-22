@@ -750,13 +750,9 @@ def _matches_positional_problem(prompt: str) -> bool:
 
 async def _read_positional_problem(prompt: str) -> str:
     """A seating or order problem, solved by enumerating the arrangements."""
-    from core.reasoning.positional_constraints import (
-        answer_positional_problem,
-        describe_positional_answer,
-    )
+    from core.cognition.settled_from_the_words import seating_worked_out
 
-    answer = await asyncio.to_thread(answer_positional_problem, prompt)
-    return describe_positional_answer(answer)
+    return await asyncio.to_thread(seating_worked_out, prompt)
 
 
 def _matches_grid_puzzle(prompt: str) -> bool:
