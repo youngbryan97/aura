@@ -607,4 +607,6 @@ async def execute_bound_inquiry(
         }, once=True)
         turn.observe_effect(retention, f"Memory record {record} committed", verification=VerificationGrade.OBSERVED)
         text += "\n\nSaved the observed entries as provisional research."
-    return OperationOutput(text, complete, status=status)
+    # A source that answered with fewer than were asked for, or that says it holds none, has been looked through, and what was asked
+    # after it need not wait. One whose answers could not be used has not.
+    return OperationOutput(text, complete, status=status, execution_complete=bool(entries) or result.get("results") == [])

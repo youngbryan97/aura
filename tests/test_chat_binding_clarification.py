@@ -4467,6 +4467,35 @@ async def test_a_display_limit_cannot_hold_an_operation_after_a_complete_read(mo
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("came_back", "whole", "looked_through"), [
+    (2, True, True),
+    (1, False, True),  # Fewer than were asked for.
+    (0, False, True),  # It says that it holds none.
+    ("unusable", False, False),
+    ("failed", False, False),
+])
+async def test_a_source_that_was_looked_through_holds_nothing_back(monkeypatch, came_back, whole, looked_through):
+    """LIVE 22 December 2026: "just 2 matches", fewer were found, and the second thing asked was never done."""
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.skills.local_reference import LocalReferenceSearchSkill
+    from interface.routes import chat_capability_inventory
+    from interface.routes.chat_inquiry_clarification import execute_bound_inquiry
+
+    library = _registration(LocalReferenceSearchSkill)
+    _registry(monkeypatch, library)
+    rows = [{"title": f"Dunes {n}", "snippet": "Wind moves sand.", "source": "Field Archive", "doc_id": n,
+             "document_digest": str(n) * 64, "provenance": "local_corpus"} for n in (1, 2)]
+    results = rows[:came_back] if isinstance(came_back, int) else [{"title": "No source"}]
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill",
+                        AsyncMock(return_value={"success": came_back != "failed", "results": results}))
+    turn = TurnOutcome()
+    with _owned_turn(turn.turn_id), bind_turn(turn):
+        output = await execute_bound_inquiry("Find 2 entries on dunes.", library.name, "local_corpus",
+                                             {"query": "dunes", "limit": 2}, registration=library)
+    assert (output.complete, output.prerequisite_complete) == (whole, looked_through)
+
+
+@pytest.mark.asyncio
 async def test_a_timed_out_read_leaves_time_for_unrelated_work(monkeypatch):
     import asyncio
 

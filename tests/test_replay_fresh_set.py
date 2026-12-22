@@ -119,6 +119,23 @@ def test_what_stands_in_for_a_reading_is_a_finished_reading_to_her():
     assert _inbox_search_output(find, as_it_would_answer("email_adapter", find), body_limit=900).prerequisite_complete
 
 
+def test_what_stands_in_for_her_library_is_a_finished_search_to_her():
+    from core.search.inquiry_evidence import observed_inquiry_entries
+
+    found = as_it_would_answer("local_reference_search", {"collection": "Print Studio", "limit": 2})
+    assert len(observed_inquiry_entries(found, "local_corpus", 2, "Print Studio")) == 2
+
+
+def test_an_input_her_form_settles_by_itself_is_no_mistake():
+    sent = {"mode": "send", "to": "bo@example.org", "subject": "Van", "body": "It is parked."}
+    line = {"part": "cases", "ability": "email", "given": sent}
+    assert what_became(line, turn(call("email_adapter", **sent, mailbox_selection=None)), {}) == "exact"
+    looked = {"mode": "search", "query": "kiln"}
+    line = {"part": "cases", "ability": "email", "given": looked}
+    assert what_became(line, turn(call("email_adapter", **looked, mailbox_selection="all")), {}) == "exact"
+    assert what_became(line, turn(call("email_adapter", **looked, mailbox_selection="unread")), {}) == "wrong"
+
+
 def test_what_she_read_and_held_back_is_told():
     row = {"kind": "operation_group_member", "payload": {"ordinal": 2, "capability": "speak", "status": "operation_prerequisite_unmet"}}
     assert held([row, {"kind": "operation_group_bound", "payload": {}}, {**row, "payload": {"status": "observed"}}]) == [row["payload"]]

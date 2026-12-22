@@ -80,6 +80,11 @@ def as_it_would_answer(name: str, given: Mapping[str, Any]) -> dict[str, Any]:
                   "evidence_kind": "article_body", "fetched": True, "fetched_at": 1.0,
                   "document_sha256": hashlib.sha256(str(n).encode()).hexdigest()} for n in range(1, (given.get("num_results") or 5) + 1)]
         return done | {"results": pages, "observed_documents": pages}
+    if name == "local_reference_search":
+        held = [{"title": f"Entry {n}", "source": given.get("collection") or "Stand-in", "doc_id": n, "snippet": "A line.",
+                 "provenance": "local_corpus", "document_digest": hashlib.sha256(str(n).encode()).hexdigest()}
+                for n in range(1, (given.get("limit") or 5) + 1)]
+        return done | {"success": True, "results": held, "count": len(held), "provenance": "local_corpus"}
     if name == "email_adapter":
         few = {key: given.get(key) for key in ("query", "search_field", "received_month", "received_year", "mailbox_selection")}
         return done | few | {"total": 1, "matching_messages": 1, "results": [{"from": "A", "subject": "B"}], "messages": [{"from": "A", "subject": "B"}]}
