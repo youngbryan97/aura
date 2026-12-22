@@ -5,8 +5,11 @@ here that is small enough is checked against one counted another way.
 """
 from __future__ import annotations
 
+import ast
 import itertools
+import operator
 import random
+from fractions import Fraction
 
 import pytest
 
@@ -128,13 +131,28 @@ def test_a_sum_too_long_to_add_up_is_worked_out():
     assert sum_by_formula("k", "k", 1, str(10 ** 12)) == str(10 ** 12 * (10 ** 12 + 1) // 2)
 
 
-def test_a_decimal_is_read_as_the_fraction_it_writes():
-    from fractions import Fraction
+def _worked_out(formula: str, n: Fraction) -> Fraction:
+    """The formula's value in exact fractions, read here and not by the code under test."""
+    does = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv, ast.Pow: operator.pow}
 
+    def value(node: ast.expr) -> Fraction:
+        if isinstance(node, ast.BinOp):
+            return Fraction(does[type(node.op)](value(node.left), value(node.right)))
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            return -value(node.operand)
+        if isinstance(node, ast.Name) and node.id == "n":
+            return n
+        assert isinstance(node, ast.Constant) and isinstance(node.value, int), ast.unparse(node)
+        return Fraction(node.value)
+
+    return value(ast.parse(formula, mode="eval").body)
+
+
+def test_a_decimal_is_read_as_the_fraction_it_writes():
     formula = sum_by_formula("0.3*k**2 - 0.07*k", "k", 1, "n")
     for n in range(1, 30):
         by_hand = sum(Fraction(3, 10) * k * k - Fraction(7, 100) * k for k in range(1, n + 1))
-        assert eval(formula, {"__builtins__": {}}, {"n": Fraction(n)}) == by_hand, formula
+        assert _worked_out(formula, Fraction(n)) == by_hand, formula
 
 
 @pytest.mark.parametrize(("expression", "first", "last"), [
