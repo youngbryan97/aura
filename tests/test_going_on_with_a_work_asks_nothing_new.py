@@ -73,15 +73,14 @@ def test_a_rule_of_the_whole_a_program_was_given_before_is_let_go_with_its_test(
 
 def test_a_work_is_gone_on_with_and_nothing_is_added_to_what_was_asked(monkeypatch):
     from core.understanding import carrying_out
+    from core.understanding.requests_of_her import Request
     from interface.routes import chat_carrying_out
 
-    class _Request:
-        id, said, effect, added, removed_at = "r1", "a supper planner", "program", ["more"], 0.0
-        user_held = False
+    request = Request(id="r1", conversation="c", said="a supper planner", effect="program", added=["more"], user_held=False)
 
     class _Ledger:
         def get(self, work_id):
-            return _Request() if work_id == "r1" else None
+            return request if work_id == "r1" else None
 
     begun = []
     monkeypatch.setattr(chat_carrying_out, "get_requests_of_her", lambda: _Ledger())
