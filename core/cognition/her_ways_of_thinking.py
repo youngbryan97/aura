@@ -41,7 +41,7 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 from core.cognition import forms_her_engines_take as takes
 from core.cognition.boolean_expression import BooleanExpression, read_boolean_expression
 from core.cognition.boolean_law import BooleanLaw, BooleanLawApplication
-from core.cognition.observation_prediction import ObservationPrediction, read_observation_prediction
+from core.cognition.count_relations import CountProblem, read_count_relations
 from core.cognition.distinct_placements import DistinctPlacementInput
 from core.cognition.finite_game_history import FiniteHistoryGame
 from core.cognition.finite_nonloss import FiniteNonLoss
@@ -82,6 +82,7 @@ from core.cognition.lattice_tiles import LatticeTilesSpec
 from core.cognition.numeric_scale import NumericScale, read_numeric_scale_request
 from core.cognition.observed_dynamics import MotionInvestigation
 from core.cognition.observed_task_learning import ObservedTaskEvaluation
+from core.cognition.observation_prediction import ObservationPrediction, read_observation_prediction
 from core.cognition.paired_delimiters import PairedDelimiters, read_paired_delimiters
 from core.cognition.plot_integer_function import IntegerFunctionPlot
 from core.cognition.ranked_threshold_game import RankedThresholdGame
@@ -646,6 +647,13 @@ async def boolean_law(concern: Concern) -> Worked | DeferredWork | None:
             "replays a previously checked law and evaluates independently supplied assignments")
 async def boolean_law_application(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("boolean law application", BooleanLawApplication, concern)
+
+
+@_exact_way("count relations", CountProblem, "deriving counts from related quantities",
+            "checks a shared assignment to the counts and proves the requested quantity from both sides",
+            read_surface=read_count_relations)
+async def count_relations(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("count relations", CountProblem, concern)
 
 
 @_exact_way("prediction from observations", ObservationPrediction, "predicting an outcome from observed cases",

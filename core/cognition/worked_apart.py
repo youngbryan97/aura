@@ -688,6 +688,12 @@ def _floor(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
     return request.problem.kind, outcome.disposition, "checked by the integer Floor", receipt
 
 
+def _count_relations(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.count_relations import solve_count_relations
+
+    return solve_count_relations({key: value for key, value in given.items() if key != "within_s"})
+
+
 def _observation_prediction(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.observation_prediction import predict_from_observations
 
@@ -1825,6 +1831,7 @@ _EngineAnswer = tuple[str, str, str] | tuple[str, str, str, dict[str, Any]]
 # can be derived again both on receipt and when retained evidence is used.
 _REPLAYABLE_ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "paired delimiters": complete_delimiter_prefix,
+    "count relations": _count_relations,
     "prediction from observations": _observation_prediction,
     "boolean expression": evaluate_boolean_expression,
     "boolean law": derive_boolean_law,

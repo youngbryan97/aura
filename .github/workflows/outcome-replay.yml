@@ -14,6 +14,10 @@ on:
       - tests/test_observed_task_learning.py
       - core/cognition/finite_game_history.py
       - core/cognition/what_a_small_world_comes_to.py
+      - core/cognition/count_relations.py
+      - core/reasoning/count_constraints.py
+      - core/reasoning/linear_arithmetic.py
+      - tests/test_count_relations.py
       - core/cognition/observation_prediction.py
       - core/cognition/boolean_law.py
       - core/learning/active_procedure.py
@@ -35,7 +39,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install numpy==2.4.4 pydantic==2.13.3 pytest==9.0.3 sympy==1.14.0
+      - run: python -m pip install numpy==2.4.4 pydantic==2.13.3 pytest==9.0.3 sympy==1.14.0 inflect==7.5.0
       - shell: bash
         run: python tools/replay_outcome_transfer.py | tee outcome-replay.json
       - name: Learn, score and verify fresh SQLite transactions
@@ -50,7 +54,7 @@ jobs:
         run: |
           export AURA_STATE_ROOT="$RUNNER_TEMP/prose-procedure-state"
           python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider --junitxml=outcome-prose.xml \
-            tests/test_prose_observations.py
+            tests/test_prose_observations.py tests/test_count_relations.py
       - uses: actions/upload-artifact@v4
         with:
           name: outcome-replay

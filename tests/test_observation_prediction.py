@@ -10,13 +10,14 @@ import pytest
 from core.cognition.native_problem import native_directive_input, work_out_native_directive
 from core.cognition.observation_prediction import predict_from_observations
 from core.cognition.worked_apart import passes_required_replay
+from tests.test_count_relations import EMBEDDED
 from tests.test_prose_observations import BOOLEAN_QUERY, DEMONSTRATION, REPEATED, TRANSFER
 
 QUERY = DEMONSTRATION + " What is the display total when the panel offset is 14 and the assembly count is 19?"
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("message", "answer"), ((QUERY, "33"), (BOOLEAN_QUERY, "true"), (REPEATED, "72"), (TRANSFER, "-3")))
+@pytest.mark.parametrize(("message", "answer"), ((QUERY, "33"), (BOOLEAN_QUERY, "true"), (REPEATED, "72"), (TRANSFER, "-3"), (EMBEDDED, "60")))
 async def test_owner_chat_answers_the_inline_problem_from_a_checked_prediction(monkeypatch, message, answer):
     from core.ethics.conscience import Verdict
     from core.security.defensive_runtime import IngressDecision
@@ -185,3 +186,14 @@ def test_transfer_input_order_must_survive_worker_replay():
     assert passes_required_replay("prediction from observations", given, claimed)
     claimed[3]["matching_orders"] = [[0, 1]]
     assert not passes_required_replay("prediction from observations", given, claimed)
+
+
+def test_changing_a_count_proof_or_its_original_words_breaks_replay():
+    from core.cognition.count_relations import solve_count_relations
+
+    words = {"text": "There are 3 blocks. Each block has 5 pins. How many pins are there?"}
+    result = solve_count_relations(words)
+    assert passes_required_replay("count relations", words, result)
+    assert not passes_required_replay("count relations", {"text": words["text"].replace("3", "7")}, result)
+    result[3]["bounds"]["upper"]["multipliers"][0][1] = "0"
+    assert not passes_required_replay("count relations", words, result)

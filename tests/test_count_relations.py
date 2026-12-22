@@ -1,0 +1,109 @@
+"""Composed count statements, exact solutions and independently checked bounds."""
+
+import itertools
+import random
+
+import pytest
+
+from core.cognition.count_relations import read_count_relations, solve_count_relations
+from core.reasoning.count_constraints import CountEquation, prove_count
+from core.reasoning.linear_arithmetic import FarkasCertificate, check_farkas
+
+FORWARD = ("Each crate holds 6 trays. Every tray contains 4 sockets. There are 5 crates. "
+           "How many sockets are there in total?")
+REVERSE = "Each kit contains 2 modules. Each module contains 7 valves. There are 28 valves. How many kits are there?"
+COMBINED = ("There are 4 more blue tokens than green tokens. "
+            "The total number of blue tokens and green tokens is 30. How many green tokens are there?")
+RATIO = ("For every 7 amber lamps, there are 3 clear lamps. There are 10 more clear lamps than red lamps. "
+         "There are 2 red lamps. How many amber lamps?")
+EMBEDDED = "Each chip has 2 contacts. There are 10 chips per strip. How many contacts are there in 3 strips?"
+
+
+@pytest.mark.parametrize(("text", "result"), [
+    (FORWARD, 120), (REVERSE, 2), (COMBINED, 13), (RATIO, 28), (EMBEDDED, 60),
+    ("Each goose has 2 wings. There are 6 geese. How many wings are there?", 12),
+    ("There are 3 crates in total. There are twice as many boxes as crates. How many boxes are there?", 6),
+    ("There are 3 fewer rows than columns. There are 8 columns. How many rows?", 5),
+    ("There are 3 times as many pins as pads. There are 0 pins. How many pads?", 0),
+])
+def test_the_original_sentences_anchor_both_sides_of_the_answer(text, result):
+    assert read_count_relations(text) == {"text": text}
+    _, value, _, result_data = solve_count_relations({"text": text})
+    assert int(value) == result == result_data["result"]
+    assert result_data["status"] == "proved"
+    a, b = result_data["question_span"]
+    assert text[a:b].strip().startswith("How many")
+    equations = [CountEquation(row["terms"], row["total"]) for row in result_data["relations"]]
+    assert "".join(text[s:e] for s, e in (row["span"] for row in result_data["relations"])) in (text, text[:a])
+    premises = [eq.bound(direction) for eq in equations for direction in (1, -1)]
+    for side, sign in (("upper", -1), ("lower", 1)):
+        cert = FarkasCertificate.from_dict(result_data["bounds"][side])
+        goal = CountEquation({result_data["target"]: 1}, result)
+        assert check_farkas([*premises, goal.bound(sign, strict=True)], cert).verified
+        assert not check_farkas([*premises, goal.bound(-sign, strict=True)], cert).verified
+
+
+def test_reordering_every_premise_and_replacing_every_noun_keeps_the_answer():
+    items = RATIO.replace("amber lamps", "teal flags").replace("clear lamps", "round disks").replace("red lamps", "buttons")
+    *facts, query = items.split(". ")
+    for ordered in itertools.permutations(facts):
+        answer = solve_count_relations({"text": ". ".join((*ordered, query))})[3]
+        assert answer["result"] == 28
+        assert answer["assignment"] == {"teal flags": 28, "round disks": 12, "buttons": 2}
+
+
+def test_unique_requested_count_does_not_require_every_other_count_to_be_unique():
+    eqs = [CountEquation({"u": 1, "v": 1}, 9), CountEquation({"t": 1, "u": -2, "v": -2}, 3)]
+    result = prove_count(eqs, "t")
+    assert result["result"] == 21 and result["determined"] == ["t"]
+    with pytest.raises(ValueError, match="undetermined"):
+        prove_count(eqs, "v")
+
+
+def test_checked_results_match_an_exhaustive_oracle_on_small_systems():
+    rng = random.Random(9791)
+    verified = 0
+    for _ in range(90):
+        total = rng.randrange(1, 20)
+        a, b = rng.sample(range(-12, 13), 2)
+        f = rng.randrange(total + 1)
+        rhs = a * f + b * (total - f) + rng.choice([0, 0, 0, 1])
+        possible = [x for x in range(total + 1) if a * x + b * (total - x) == rhs]
+        eqs = [CountEquation({"x": 1, "y": 1}, total), CountEquation({"x": a, "y": b}, rhs)]
+        rng.shuffle(eqs)
+        if possible:
+            assert [prove_count(eqs, "x")["result"]] == possible
+            verified += 1
+        else:
+            with pytest.raises(ValueError):
+                prove_count(eqs, "x")
+    assert verified > 40
+
+
+@pytest.mark.parametrize("text", [
+    FORWARD.replace("6 trays", "up to 6 trays"),
+    FORWARD.replace("6 trays", "at least 6 trays"),
+    FORWARD.replace("5 crates", "5 crates or 6 crates"),
+    FORWARD.replace("4 sockets", "4 sockets and 7 bolts"),
+    FORWARD.replace("4 sockets", "4.5 sockets"),
+    FORWARD.replace("contains", "sometimes contains"),
+    FORWARD.replace("5 crates", "5 black crates"),
+    FORWARD.replace("How many", "There are 4 apples. How many"),
+    FORWARD.replace("How many", "Save this. How many"),
+    FORWARD + " Send it to the manager?",
+    "There are 2 bolts. How many bolts?",
+])
+def test_unaccounted_material_does_not_become_a_solved_problem(text):
+    assert read_count_relations(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    REVERSE.replace("28 valves", "27 valves"),  # no verified whole assignment
+    COMBINED.replace("is 30", "is 2"),  # negative count
+    "Each frame holds 3 panels. How many panels are there?",  # free scale
+    FORWARD.replace("How many", "There are 4 crates. How many"),  # inconsistent
+])
+def test_no_explosion_from_impossible_premises_or_missing_information(text):
+    assert read_count_relations(text)
+    result = solve_count_relations({"text": text})[3]
+    assert result["status"] == "unresolved" and "result" not in result and "bounds" not in result
