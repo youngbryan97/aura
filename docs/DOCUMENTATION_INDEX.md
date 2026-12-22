@@ -15,7 +15,7 @@ Below is the full inventory. Use a guide for an explanation and a dated record f
 
 [Guides](#guide-or-reference) · [Open work](#living-status-or-append-only-ledger) · [Standards and policies](#standard-policy-or-contributor-reference) · [Generated references](#generated-reference) · [Historical records](#historical-or-frozen-record)
 
-**1026 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
+**1027 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
 
 Definitions, examples and reading notes come from [the reviewed topic catalogue](../config/documentation_reading_topics.json). Regenerate navigation with `python tools/render_reader_navigation.py`; verify it with `--check`.
 
@@ -290,7 +290,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 
 ## Historical or frozen record
 
-785 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
+786 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
 
 | Page | Plain-language context |
 |---|---|
@@ -870,6 +870,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [Runtime ledger continuation](evidence/R_LEDGER_CONTINUATION_2026-09-07.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
 | [Runtime replay, September 7](evidence/R_LIVE_REPLAY_2026-09-07.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Self-repair on defects from her own history: first measurement, 18-19 October 2026](evidence/SELF_REPAIR_ON_HER_HISTORY_2026-10-19.md) | [Staying alive and recovering](PLAIN_ENGLISH_GUIDE.md#reliability) |
+| [Her solvers' largest answers, worked out a second way](evidence/SOLVER_REACH_2026-12-21/README.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
 | [Steering directions from her own replies: the first capture is one axis, 18-19 October 2026](evidence/STEERING_FROM_HER_OWN_REPLIES_2026-10-19.md) | [Language models and internal steering](PLAIN_ENGLISH_GUIDE.md#models) |
 | [Stopping in-flight inference, 10 October 2026](evidence/STOP_REACHES_INFLIGHT_INFERENCE_2026-10-10.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Subject evidence effect ownership repair](evidence/SUBJECT_EFFECT_OWNERSHIP_2026-09-08.md) | [ISC and the subjecthood research](PLAIN_ENGLISH_GUIDE.md#isc) |

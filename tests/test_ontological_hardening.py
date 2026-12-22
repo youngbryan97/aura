@@ -540,6 +540,7 @@ async def test_initiative_arbiter_keeps_restored_continuity_work_alive_after_sil
 
 def test_research_cycle_prefers_continuity_restored_initiative_after_silence():
     cycle = ResearchCycle.__new__(ResearchCycle)
+    cycle._retry_after = {}
     state = AuraState.default()
     state.cognition.pending_initiatives = [
         {
