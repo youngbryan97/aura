@@ -19393,6 +19393,11 @@ async def test_a_checked_plot_survives_in_a_reply_to_a_mixed_request():
         plot = json.loads(block.body)
         assert plot["series"][0]["points"] == [[-1, 0], [0, -1], [1, 0]]
         assert restore_checked_reply_plots(request, rendered) == rendered
+        reformatted = "```aura-plot\n" + json.dumps(plot, indent=2, sort_keys=True) + "\n```"
+        assert restore_checked_reply_plots(request, reply + "\n\n" + reformatted) == rendered
+        copied = restore_checked_reply_plots(request, rendered + "\n\n" + reformatted)
+        only, = markdown_fences(copied)
+        assert json.loads(only.body) == plot and copied.startswith(reply)
         fabricated = {**plot, "series": [{**plot["series"][0], "points": [[-1, 80], [0, 90], [1, 80]]}]}
         draft = "This figure shows the result.\n\n" + "```aura-plot\n" + json.dumps(fabricated) + "\n```"
         checked = restore_checked_reply_plots(request, draft)

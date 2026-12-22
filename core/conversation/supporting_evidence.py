@@ -261,7 +261,18 @@ def complete_supported_reply(request: str) -> str:
 
 def restore_checked_reply_plots(request: str, reply: str) -> str:
     """Restore checked visuals and reserve computed attribution for native plot data."""
+    from core.cognition.structured_operation_arguments import read_json_literal
     from core.conversation.request_coverage import markdown_fences
+
+    if not reply.strip():
+        return reply
+
+    def parse_plot(body: str) -> dict | None:
+        try:
+            value = read_json_literal(body.strip())
+        except (ValueError, RecursionError):
+            return None
+        return value if isinstance(value, dict) else None
 
     digest = sha256(request.encode()).hexdigest()
     plots = {}
@@ -271,23 +282,27 @@ def restore_checked_reply_plots(request: str, reply: str) -> str:
             continue
         for block in markdown_fences(text):
             if block.closed and block.info == "aura-plot" and len(block.body) <= 32_000:
-                plots.setdefault(block.body.strip(), text[block.start:block.end].strip())
-    if not reply.strip() or (not plots and "aura-plot" not in reply):
+                if (observed := parse_plot(block.body)) is not None:
+                    plots.setdefault(canonical_request_hash(observed), text[block.start:block.end].strip())
+    if not plots and "aura-plot" not in reply:
         return reply
     blocks = markdown_fences(reply)
     delivered = set()
     for block in reversed(blocks):
         if block.info != "aura-plot" or len(block.body) > 32_000:
             continue
-        body = block.body.strip()
-        if block.closed and body in plots:
-            delivered.add(body)
+        data = parse_plot(block.body)
+        if data is None:
             continue
-        try:
-            data = json.loads(body)
-        except (ValueError, RecursionError):
+        identity = canonical_request_hash(data)
+        if block.closed and identity in plots:
+            replacement = "" if identity in delivered else plots[identity]
+            delivered.add(identity)
+            if replacement and reply[block.start:block.end].endswith("\n"):
+                replacement += "\n"
+            reply = reply[:block.start] + replacement + reply[block.end:]
             continue
-        if isinstance(data, dict) and data.get("basis") == "computed":
+        if data.get("basis") == "computed":
             data["basis"] = "illustrative"
             rendered = json.dumps(data, separators=(",", ":"))
             terminator = "\n" if block.body.endswith("\n") else ""
