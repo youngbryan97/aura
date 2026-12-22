@@ -408,6 +408,10 @@ def _build_live_turn_contract_payload_raw_surface_control_receipt(
                 "surface_quality_gate_error",
                 "latent_final_output_quality",
                 "generation_max_tokens",
+                # How her generation ended, and whether that was her doing. Without it a reply cut off by a deadline
+                # and one she finished carry the same record.
+                "generation_stop_reason",
+                "ended_by_the_model",
                 "caller_requested_max_tokens",
                 "adaptive_suggested_max_tokens",
                 "output_contract_generation_floor",

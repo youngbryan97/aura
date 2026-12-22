@@ -30,6 +30,8 @@ ANSWERED = {"http_status": 200, "status": "cognitive_engine", "response": "The a
 
 @pytest.mark.parametrize("payload", [
     ANSWERED, {**ANSWERED, "response_confidence": "degraded"}, {**ANSWERED, "live_turn_contract": None},
+    # Settled by a solver: no generation, so there is no way for one to have stopped.
+    {**ANSWERED, "live_turn_contract": {"foreground_model_generation_consumed": False}},
 ])
 def test_an_answer_stands_whatever_it_says(payload: dict[str, object]) -> None:
     assert arm.what_broke(payload) == ""
@@ -39,9 +41,27 @@ def test_an_answer_stands_whatever_it_says(payload: dict[str, object]) -> None:
     {"error": "TimeoutError: no reply in the time she was given"}, {"http_status": 503}, {"response": "  "},
     {"response_confidence": "fallback", "status": "cognitive_engine_fallback_ladder"},
     {"live_turn_contract": {"surface": [{"generation_stop_reason": "deadline_exceeded"}]}},
+    {"live_turn_contract": {"foreground_model_generation_consumed": True}},
 ])
 def test_a_reply_that_is_no_answer_of_hers_broke(change: dict[str, object]) -> None:
     assert arm.what_broke({**ANSWERED, **change})
+
+
+@pytest.mark.parametrize("sent", [{}, {"response": ""}, {"response_confidence": "fallback"}])
+def test_a_request_that_spent_every_token_is_wrong_and_did_not_break(sent: dict[str, object]) -> None:
+    spent = {"receipt": {"generation_stop_reason": "max_tokens", "generated_tokens": 31163, "generation_max_tokens": 31163}}
+    assert arm.what_broke({**ANSWERED, "live_turn_contract": spent, **sent}) == ""
+    early = {"receipt": {"generation_stop_reason": "max_tokens", "generated_tokens": 900, "generation_max_tokens": 31163}}
+    assert arm.what_broke({**ANSWERED, "live_turn_contract": early, **sent}), "stopped with most of her allowance left"
+
+
+def test_the_record_a_reply_carries_says_how_it_ended() -> None:
+    from interface.routes.chat_turn_contract import (
+        _build_live_turn_contract_payload_raw_surface_control_receipt as built,
+    )
+
+    receipt, _ = built({"live_mind_surface_control_receipt": {"generation_stop_reason": "eos", "ended_by_the_model": True}})
+    assert receipt["generation_stop_reason"] == "eos" and receipt["ended_by_the_model"] is True
 
 
 def test_only_what_broke_is_asked_again_and_it_is_kept(tmp_path, monkeypatch) -> None:

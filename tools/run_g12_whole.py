@@ -120,6 +120,18 @@ def _stops(said: Any) -> set[str]:
     return set().union(*(_stops(value) for value in said)) if isinstance(said, list) else set()
 
 
+def _spent_her_allowance(said: Any) -> bool:
+    """Whether a generation is on record as having used every token it was allowed. With no answer in it, that request is
+    wrong, as it is for her model alone."""
+    if isinstance(said, dict):
+        allowed, used = said.get("generation_max_tokens"), said.get("generated_tokens")
+        if (str(said.get("generation_stop_reason") or "").lower() in {"max_tokens", "hard_token_limit"}
+                and allowed and used and int(used) >= int(allowed)):
+            return True
+        return any(_spent_her_allowance(value) for value in said.values())
+    return isinstance(said, list) and any(_spent_her_allowance(value) for value in said)
+
+
 def what_broke(payload: dict[str, Any]) -> str:
     """What kept an answer of hers from being given, read from the reply's own record; empty where an answer was given.
 
@@ -127,6 +139,9 @@ def what_broke(payload: dict[str, Any]) -> str:
     """
     if payload.get("error"):
         return str(payload["error"])
+    record = payload.get("live_turn_contract")
+    if _spent_her_allowance(record):
+        return ""
     if int(payload.get("http_status") or 0) >= 400:
         return f"http {payload['http_status']}"
     if not str(payload.get("response") or "").strip():
@@ -134,8 +149,12 @@ def what_broke(payload: dict[str, Any]) -> str:
     sure = str(payload.get("response_confidence") or "").strip().lower()
     if sure in NO_ANSWER_OF_HERS:
         return f"no answer of hers: {payload.get('status') or sure}"
-    outside = _stops(payload.get("live_turn_contract")) & STOPPED_FROM_OUTSIDE
-    return f"stopped from outside: {', '.join(sorted(outside))}" if outside else ""
+    stops = _stops(record)
+    if stops & STOPPED_FROM_OUTSIDE:
+        return f"stopped from outside: {', '.join(sorted(stops & STOPPED_FROM_OUTSIDE))}"
+    if isinstance(record, dict) and record.get("foreground_model_generation_consumed") and not stops:
+        return "its record does not say how it ended"
+    return ""
 
 
 def asked_before() -> set[str]:
