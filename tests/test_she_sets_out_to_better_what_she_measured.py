@@ -456,11 +456,18 @@ def test_what_each_costs_and_what_came_of_each_before_both_speak():
 
 def test_what_was_heard_is_kept_and_each_faculty_is_told_of_it_after_a_restart(her, monkeypatch):
     from core.cognition import a_decision_asked_of_her_mind as mind
+    from core.runtime.evidence_ancestry import MODEL_ROOT
 
     told = []
 
     async def ask_her_mind(asked):
-        return mind.Heard(asked, [mind.Answer("how often it happens", {asked.options[0]: 1.0})], asked.options[0], "")
+        return mind.Heard(asked, [
+            mind.Answer("how often it happens", {asked.options[0]: 1.0},
+                        rests_on=frozenset({"retained:outcomes"})),
+            mind.Answer("advisory interpretation", {asked.options[0]: 0.2},
+                        rests_on=frozenset({MODEL_ROOT, "retained:outcomes"}),
+                        record="advisory interpretation, by the original model", reads_words=True),
+        ], asked.options[0], "")
 
     monkeypatch.setattr(mind, "ask_her_mind", ask_her_mind)
     monkeypatch.setattr(mind, "came_of_it", lambda heard, option, good: told.append((heard, option, good)))
@@ -469,7 +476,12 @@ def test_what_was_heard_is_kept_and_each_faculty_is_told_of_it_after_a_restart(h
     better._told_what_came_of_it(again, True)
     heard, option, good = told[0]
     assert (option, good) == ("act:carry_on", True) and heard.asked.kind == better.WHICH and heard.asked.options == ("act:carry_on",)
-    assert [(a.faculty, dict(a.favours)) for a in heard.answers] == [("how often it happens", {"act:carry_on": 1.0})]
+    measured, advisory = heard.answers
+    assert measured.favours == {"act:carry_on": 1.0} and measured.decides
+    assert measured.rests_on == frozenset({"retained:outcomes"})
+    assert advisory.rests_on == frozenset({MODEL_ROOT, "retained:outcomes"})
+    assert advisory.record == "advisory interpretation, by the original model"
+    assert advisory.reads_words and not advisory.decides
 
 
 def test_no_model_is_asked_for_any_of_it():

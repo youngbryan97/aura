@@ -75,6 +75,12 @@ The board adapter applies that check to an unusually large change. When a
 reread identifies a different legal sequence, the rejected score leaves the
 retained judgement unchanged. The next accepted score can settle the
 preceding decision. [Judgement checks](../tests/test_a_judgement_moved_far_reads_the_board_again.py)
+
+A developmental objective's saved decision now retains the evidence roots
+of each contributing faculty. The project replay recovers the native
+measurement roots and the advisory model roots from the reopened ledger.
+The advisory answer remains ineligible to decide. Its delayed observed
+outcome is credited to the model that produced the answer.
 Signed build `341fb9426` recovered the rehearsal reply from the preceding
 run within its original conversation. It returned 15,688 for the exact
 arithmetic request and completed the two-roll workshop handoff in 0.939 seconds.
@@ -216,7 +222,9 @@ In a separate owner turn the finite composition replay checked four states
 and three reused classes with zero model generations. The live browser
 also received and rendered the checked two-circle plot at widths of 1,240
 and 390 pixels. The rendered radii preserved their 2.25 ratio and the
-figure stayed within the chat message at both widths.
+figure stayed within the chat message at both widths. In a later live
+health read, the mesh sample count advanced from 190 to 262 while the
+vault reported ready and the integrity blocker list stayed empty.
 
 The December 21 signed runtime also reported the vault ready. Its mesh
 sample count advanced from 192 to 264 across two read-only health

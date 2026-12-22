@@ -250,7 +250,8 @@ def _heard_as_kept(heard: Any) -> dict[str, Any]:
             "answers": [{"faculty": one.faculty, "favours": dict(one.favours), "rules_out": sorted(one.rules_out),
                          # What its record is kept by is of when it spoke: the model it was is not always the one she has
                          # by the time what came of it is known.
-                         "record": one.record} for one in heard.answers]}
+                         "record": one.record, "rests_on": sorted(one.rests_on),
+                         "reads_words": one.reads_words} for one in heard.answers]}
 
 
 def _told_what_came_of_it(project: Project, better: bool) -> None:
@@ -264,7 +265,8 @@ def _told_what_came_of_it(project: Project, better: bool) -> None:
     asked = Asked(kind=WHICH, options=tuple(kept.get("options") or (key,)), key=str(kept.get("key") or ""), asks_her_sources=False,
                   **({"id": str(kept["id"])} if kept.get("id") else {}))
     answers = [Answer(str(one["faculty"]), dict(one.get("favours") or {}), frozenset(one.get("rules_out") or ()),
-                      record=str(one.get("record") or "")) for one in kept.get("answers") or []]
+                      rests_on=frozenset(one.get("rests_on") or ()), record=str(one.get("record") or ""),
+                      reads_words=one.get("reads_words") is True) for one in kept.get("answers") or []]
     try:
         came_of_it(Heard(asked, answers, key, "as it was kept"), key, better)
     except _READ_FAILS as exc:
