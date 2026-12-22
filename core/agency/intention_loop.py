@@ -18,15 +18,10 @@ The loop provides:
 """
 from __future__ import annotations
 from core.runtime.errors import record_degradation
-from core.runtime.tool_result_contracts import (
-    observed_input_dispatch,
-    tool_receipt_is_unconfirmed,
-    tool_result_is_deferred,
-)
+from core.runtime.recorded_action import RecordedAction, recorded_action
 from core.utils.task_tracker import get_task_tracker
 
 
-import ast
 import hashlib
 import json
 import logging
@@ -68,11 +63,12 @@ class ActionRecord:
     duration_ms: float
 
     @property
+    def evidence(self) -> RecordedAction:
+        return recorded_action(self.result, self.success)
+
+    @property
     def outcome_measured(self) -> bool:
-        return not (
-            isinstance(self.result, dict)
-            and (tool_receipt_is_unconfirmed(self.result) or tool_result_is_deferred(self.result))
-        )
+        return self.evidence.succeeded is not None
 
 
 @dataclass(frozen=True)
@@ -100,19 +96,6 @@ class CarriedOut:
     last_at: float = 0.0
     #: Each time it was carried out, newest first.
     occasions: tuple[Occasion, ...] = ()
-
-
-def _recorded_result(result: Any) -> dict[str, Any] | None:
-    """A step's result as it was recorded: kept as itself, or as the text Python writes for it."""
-    if isinstance(result, dict):
-        return result
-    if not isinstance(result, str) or not result.startswith("{"):
-        return None
-    try:
-        read = ast.literal_eval(result)
-    except (SyntaxError, ValueError, MemoryError, RecursionError):
-        return None
-    return read if isinstance(read, dict) else None
 
 
 @dataclass
@@ -575,10 +558,8 @@ class IntentionLoop:
         result is described in any other wording is a failure, which is how a
         run of successful writes taught the self model an efficacy of zero.
         """
-        for action in reversed(rec.actions_taken or []):
-            flag = getattr(action, "success", None)
-            if isinstance(flag, bool):
-                return flag
+        if rec.actions_taken:
+            return rec.actions_taken[-1].evidence.succeeded is True
         return self._actual_outcome_is_success(rec.observation or "", actual_outcome)
 
     def observe(
@@ -601,10 +582,12 @@ class IntentionLoop:
             # A governed deferral is not a contradiction of the intention; it means
             # runtime policy intentionally postponed the action to protect a higher
             # priority foreground lane.
-            succeeded = self._actual_outcome_is_success(observation, actual_outcome)
-            measured = not self._actual_outcome_is_deferred(actual_outcome) and (
-                not rec.actions_taken or rec.actions_taken[-1].outcome_measured
-            )
+            if rec.actions_taken:
+                verdict = rec.actions_taken[-1].evidence.succeeded
+                measured, succeeded = verdict is not None, verdict is True
+            else:
+                measured = not self._actual_outcome_is_deferred(actual_outcome)
+                succeeded = self._actual_outcome_is_success(observation, actual_outcome)
             if succeeded or not measured:
                 rec.surprise = 0.0
             else:
@@ -731,7 +714,7 @@ class IntentionLoop:
             tool_worked = False
             if rec.actions_taken:
                 tool = str(getattr(rec.actions_taken[-1], "tool_name", "") or "")
-                tool_worked = bool(getattr(rec.actions_taken[-1], "success", False))
+                tool_worked = rec.actions_taken[-1].evidence.succeeded is True
             words = str(rec.intention or "").split()
             act = words[0].strip(".,:;!?'\"()").lower() if words else ""
             succeeded = self._succeeded(rec, actual_outcome)
@@ -782,10 +765,12 @@ class IntentionLoop:
         attempts = 0
         for record in self._completed_intentions:
             for action in record.actions_taken:
-                if action.tool_name != tool_name or not action.outcome_measured:
+                if action.tool_name != tool_name:
                     continue
-                attempts += 1
-                successes += 1 if action.success else 0
+                worked = action.evidence.succeeded
+                if worked is not None:
+                    attempts += 1
+                    successes += int(worked)
         return (successes + 1) / (attempts + 2), attempts
 
     def _beliefs_this_cycle_established(
@@ -807,10 +792,11 @@ class IntentionLoop:
         seen: dict[str, bool] = {}
         for action in rec.actions_taken:
             name = str(action.tool_name or "").strip()
-            if not name or name == "unknown" or not action.outcome_measured:
+            worked = action.evidence.succeeded
+            if not name or name == "unknown" or worked is None:
                 continue
             # A capability used twice in one cycle is one observation of it.
-            seen[name] = seen.get(name, True) and bool(action.success)
+            seen[name] = seen.get(name, True) and worked
         updates: List[BeliefUpdate] = []
         for name, worked in seen.items():
             before, attempts = self._capability_confidence(name)
@@ -1053,20 +1039,23 @@ class IntentionLoop:
                 actions = json.loads(actions_json or "[]")
             except (TypeError, ValueError):
                 continue
-            acted = [(str(action.get("tool_name") or ""), result) for action in actions if isinstance(action, dict)
-                     if (result := _recorded_result(action.get("result"))) is not None
-                     and (result.get("ok") is True or observed_input_dispatch(result) is True)]
+            if not isinstance(actions, list):
+                continue
+            acted = [
+                (str(action.get("tool_name") or ""), evidence, action.get("executed_at"))
+                for action in actions if isinstance(action, dict)
+                if (evidence := recorded_action(action.get("result"), action.get("success"))).attempted
+            ]
             if not acted:
                 continue
-            said = next((str(result.get("said")) for _tool, result in acted if result.get("said")), "")
-            ended = max((float(action.get("executed_at") or 0.0) for action in actions if isinstance(action, dict)
-                         and _recorded_result(action.get("result")) in [result for _tool, result in acted]), default=0.0)
+            said = next((step.said for _, step, _ in acted if step.said), "")
+            ended = max((at for _, _, at in acted if isinstance(at, (float, int))), default=0.0)
             occasion = Occasion(float(intended_at or 0.0), ended, said)
             if asked in seen:
                 seen[asked] = replace(seen[asked], times=seen[asked].times + 1,
                                       occasions=(*seen[asked].occasions, occasion))
                 continue
-            seen[asked] = CarriedOut(asked, tuple(dict.fromkeys(tool for tool, _result in acted if tool)), said,
+            seen[asked] = CarriedOut(asked, tuple(dict.fromkeys(tool for tool, _, _ in acted if tool)), said,
                                      last_at=float(intended_at or 0.0), occasions=(occasion,))
         found = tuple(seen.values())
         with self._lock:

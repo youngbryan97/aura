@@ -823,7 +823,7 @@ async def _read_recent_activity(prompt: str) -> str:
 
     window = await asyncio.to_thread(read_recent_activity, since_seconds=seconds_named(prompt))
     described = describe_recent_activity(window)
-    if described:
+    if described and (getattr(window, "with_successful_step", None) != 0):
         # The read is this turn's evidence for the work she retells from it. LIVE 13 November 2026: her draft for "So
         # what did you get up to tonight?" named work from this record, her worker refused it twice as claiming work
         # no receipt showed, and the person was served a stock line that she could not answer.
@@ -831,7 +831,7 @@ async def _read_recent_activity(prompt: str) -> str:
         from core.conversation.what_a_record_vouches_for import WHAT_IT_HOLDS
 
         record_tool_receipt("her_work_record", ok=True, action="read", object_ref="her intention log",
-                            effect_observed=True, verification="her own record of the work she finished, read this turn",
+                            effect_observed=True, verification="her intention log and successful tool returns, read this turn",
                             observed_content=described[:2000], vouches_for=WHAT_IT_HOLDS)
     return described
 

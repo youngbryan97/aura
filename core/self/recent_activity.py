@@ -19,6 +19,7 @@ covers, and it is stated.
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import time
@@ -27,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from core.runtime.errors import record_degradation
+from core.runtime.recorded_action import recorded_action
 
 __all__ = [
     "ActivityWindow",
@@ -53,8 +55,20 @@ _HER_OWN_DRIVES = (
     "self_development",
 )
 
-#: "Use tool 'x'" is how an intention is written down, not what it was for.
-_TOOL_INTENTION_RE = re.compile(r"^use tool ['\"]?([\w.-]+)", re.IGNORECASE)
+def _measured_tools(actions_json: str | None) -> list[str]:
+    """Use the actions stored by the executor. The planned tool name is not a receipt."""
+    try:
+        actions = json.loads(actions_json or "[]")
+    except (TypeError, ValueError, RecursionError):
+        return []
+    if not isinstance(actions, list):
+        return []
+    return [
+        step["tool_name"] for step in actions
+        if isinstance(step, dict) and isinstance(step.get("tool_name"), str)
+        and re.fullmatch(r"[\w.-]{1,96}", step["tool_name"])
+        and recorded_action(step.get("result"), step.get("success")).succeeded is True
+    ]
 
 
 def _readable(value: object) -> str:
@@ -110,6 +124,9 @@ class ActivityWindow:
     #: How many were finished before she last woke, and how long ago she woke.
     before_waking: int = 0
     woke_seconds_ago: float = 0.0
+    # "completed" is the intention lifecycle count. A separate count records
+    # how many of those rows contain at least one measured successful step.
+    with_successful_step: int | None = None
 
     def is_empty(self) -> bool:
         return self.completed == 0 and self.failed == 0
@@ -182,11 +199,13 @@ def read_recent_activity(
         floor = 0.0
         if since_seconds and since_seconds > 0:
             floor = max(0.0, time.time() - float(since_seconds))
+        columns = {item[1] for item in connection.execute("PRAGMA table_info(intentions)")}
+        actions = "CASE WHEN length(actions_json) <= 262144 THEN actions_json END" if "actions_json" in columns else "NULL"
         rows = connection.execute(
-            "SELECT intention, drive, status, completed_at, actual_outcome "
-            "FROM intentions WHERE completed_at > ? "
+            f"SELECT drive, status, completed_at, actual_outcome, {actions} "
+            "FROM intentions WHERE completed_at > ? AND completed_at <= ? AND status IN ('completed', 'failed') "
             "ORDER BY completed_at DESC LIMIT ?",
-            (floor, max(1, int(limit))),
+            (floor, time.time(), max(1, int(limit))),
         ).fetchall()
     except _RECOVERABLE as exc:
         record_degradation(
@@ -203,16 +222,17 @@ def read_recent_activity(
     if not rows:
         return ActivityWindow()
 
+    with_successful_step = 0
     completed = failed = for_them = her_own = before_waking = 0
     woke = _woke_at()
     tools: Counter[str] = Counter()
     drives: Counter[str] = Counter()
     subjects: list[str] = []
-    newest = oldest = float(rows[0][3] or 0.0)
+    newest = time.time()
+    oldest = newest
 
-    for intention, drive, status, done_at, outcome in rows:
+    for drive, status, done_at, outcome, actions_json in rows:
         stamp = float(done_at or 0.0)
-        newest = max(newest, stamp)
         oldest = min(oldest, stamp)
         state = str(status or "").strip().lower()
         if state == "completed":
@@ -237,23 +257,21 @@ def read_recent_activity(
             her_own += 1
         elif from_a_person:
             for_them += 1
-        text = str(intention or "").strip()
-        match = _TOOL_INTENTION_RE.match(text)
-        if match:
-            tools[match.group(1)] += 1
-            continue
-        # Anything that is not a bare tool invocation is a thing she set out
-        # to do, and is worth naming as itself. The outcome is preferred when
-        # it reads like a sentence; a serialised payload says less about the
-        # work than the intention that produced it does.
         if not naming:
             continue
-        subject = _readable(outcome) or ("" if from_a_person else _readable(text))
+        measured = _measured_tools(actions_json)
+        if measured:
+            with_successful_step += 1
+            tools.update(measured)
+        # Never promote the words of the intention to an observed effect.
+        # Preserve older reported observations only as such.
+        subject = _readable(outcome) if measured or actions_json is None else ""
         if subject and subject not in subjects:
             subjects.append(subject)
 
     return ActivityWindow(
         completed=completed,
+        with_successful_step=with_successful_step,
         failed=failed,
         span_seconds=max(0.0, newest - oldest),
         tools=tuple(tools.most_common(6)),
@@ -275,6 +293,9 @@ def describe_recent_activity(window: ActivityWindow | None = None) -> str:
     lines: list[str] = []
     span = _humanise(reading.span_seconds) if reading.span_seconds > 0 else ""
     head = f"{reading.completed} pieces of work finished"
+    if reading.with_successful_step is not None:
+        head = (f"{reading.completed} intentions marked complete, "
+                f"{reading.with_successful_step} with at least one successful tool return")
     if span:
         head += f" in the last {span}"
     if reading.failed:
@@ -295,7 +316,7 @@ def describe_recent_activity(window: ActivityWindow | None = None) -> str:
         used = ", ".join(f"{name} ({count})" for name, count in reading.tools)
         lines.append(f"What I actually ran: {used}.")
     if reading.subjects:
-        lines.append("Work that was not just a tool call:")
+        lines.append("Reported observations from the record")
         lines.extend(f"- {subject}" for subject in reading.subjects)
     return "\n".join(lines)
 
@@ -367,13 +388,21 @@ def narrate_recent_activity(window: ActivityWindow | None = None) -> str:
         f"I have finished {reading.completed}"
     )
     opening += " things" if reading.completed != 1 else " thing"
+    if reading.with_successful_step is not None:
+        opening = (f"My record marks {reading.completed} intentions complete"
+                   + (f" in the last {span}" if span else "")
+                   + f". I can trace a successful tool return for {reading.with_successful_step} of those")
     if reading.failed:
-        opening += f", and {reading.failed} of them did not work"
+        opening += f", and {reading.failed} of them did not work" if reading.with_successful_step is None else (
+            f". Another {reading.failed} intentions failed"
+        )
     sentences = [opening + "."]
 
     if reading.tools:
         named = [name.replace("_", " ") for name, _count in reading.tools[:3]]
-        if len(named) == 1:
+        if reading.with_successful_step is not None:
+            sentences.append("The successful calls included " + ", ".join(named) + ".")
+        elif len(named) == 1:
             sentences.append(f"Most of that was {named[0]}.")
         else:
             sentences.append(
