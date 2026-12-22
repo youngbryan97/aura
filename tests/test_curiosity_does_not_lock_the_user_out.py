@@ -47,11 +47,22 @@ def test_only_a_requested_synthesis_retries_on_the_foreground_lane():
     assert "leaving" in source and "foreground lane alone" in source
 
 
-def test_the_skill_derives_who_asked_from_its_context():
-    import inspect
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("origin", "waited_on"), [
+    ("user", True), ("voice", True), ("curiosity_explorer", False), ("autonomous_thought", False), ("", False),
+])
+async def test_the_one_call_a_search_makes_says_whether_a_person_is_waiting(origin, waited_on):
+    """The search has worded its own findings since 7 December 2026, with one call to her model, and it is there that who
+    asked decides the lane."""
+    from core.search.research_pipeline import ResearchSearchPipeline
 
-    from core.skills import web_search
+    asked = []
 
-    source = inspect.getsource(web_search)
-    assert "_requested_by_user" in source
-    assert "requested_by_user=_requested_by_user" in source
+    class Router:
+        async def think(self, prompt, **how):
+            asked.append(how)
+            return "{}"
+
+    pipeline = object.__new__(ResearchSearchPipeline)
+    await pipeline._reason("orcas", context={"llm_router": Router(), "origin": origin}, timeout_seconds=5.0)
+    assert [how["is_background"] for how in asked] == [not waited_on]
