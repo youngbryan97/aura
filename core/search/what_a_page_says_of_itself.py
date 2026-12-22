@@ -123,7 +123,7 @@ def page_says(html: str, url: str) -> PageSays:
     return says
 
 
-def _publisher_address(address: str, link: str) -> str:
+def _publisher_address(address: str, link: str, *, allow_self: bool = False) -> str:
     try:
         base = urllib.parse.urlsplit(address)
         target = urllib.parse.urlsplit(urllib.parse.urljoin(address, link))
@@ -134,22 +134,27 @@ def _publisher_address(address: str, link: str) -> str:
             or target.username or target.password):
         return ""
     url = target._replace(fragment="").geturl()
-    return url if url.rstrip("/") != address.rstrip("/") else ""
+    return url if allow_self or url.rstrip("/") != address.rstrip("/") else ""
 
 
-def _publication(address: str, title: str, link: str, timestamp: str, *, rss: bool = False) -> DatedPublication | None:
-    if not (title and link and timestamp):
-        return None
-    if not (url := _publisher_address(address, link)):
-        return None
+def _publication_time(timestamp: str, *, rss: bool = False) -> datetime | None:
     try:
         when = parsedate_to_datetime(timestamp) if rss else datetime.fromisoformat(timestamp)
         if when.tzinfo is None and (rss or len(timestamp) != 10):
             return None
-        published_utc = when.replace(tzinfo=when.tzinfo or UTC).astimezone(UTC)
+        return when.replace(tzinfo=when.tzinfo or UTC).astimezone(UTC)
     except (ValueError, OverflowError):
         return None
-    return DatedPublication(title[:180], url, published_utc)
+
+
+def _publication(
+    address: str, title: str, link: str, timestamp: str, *, rss: bool = False, allow_self: bool = False,
+) -> DatedPublication | None:
+    if not (title and link and timestamp):
+        return None
+    url = _publisher_address(address, link, allow_self=allow_self)
+    published_at = _publication_time(timestamp, rss=rss)
+    return DatedPublication(title[:180], url, published_at) if url and published_at is not None else None
 
 
 def _unambiguous(items: list[DatedPublication]) -> tuple[DatedPublication, ...]:
@@ -161,12 +166,16 @@ def _unambiguous(items: list[DatedPublication]) -> tuple[DatedPublication, ...]:
     return tuple(item for url, item in published.items() if url not in conflicts)
 
 
-def publication_index(html: str, address: str) -> tuple[tuple[DatedPublication, ...], str, bool]:
-    """Read declared articles, an alternate feed, and a declared collection type."""
+def publication_index(html: str, address: str) -> tuple[tuple[DatedPublication, ...], str, bool, str]:
+    """Read a page's own publication date, linked publications, and alternate feed."""
     from bs4 import BeautifulSoup, SoupStrainer
 
-    soup = BeautifulSoup(html, "html.parser", parse_only=SoupStrainer(["script", "link"]))
+    soup = BeautifulSoup(html, "html.parser", parse_only=SoupStrainer(["script", "link", "meta"]))
     published: list[DatedPublication] = []
+    own_dates = {
+        when for tag in soup.find_all("meta", property="article:published_time", limit=12)
+        if (when := _publication_time(str(tag.get("content") or ""))) is not None
+    }
     collection = False
     for script in soup.find_all("script", type=re.compile(r"^application/ld\+json$", re.IGNORECASE), limit=12):
         raw = script.string or script.get_text()
@@ -187,14 +196,18 @@ def publication_index(html: str, address: str) -> tuple[tuple[DatedPublication, 
         for thing in things[:60]:
             if {"Article", "NewsArticle", "Report", "BlogPosting"} & set(thing["is"].split(", ")):
                 item = _publication(address, thing.get("headline") or thing.get("name", ""),
-                                    thing.get("url", ""), thing.get("datePublished", ""))
-                if item:
-                    published.append(item)
+                                    thing.get("url", ""), thing.get("datePublished", ""), allow_self=True)
+                if item is not None:
+                    if item.address.rstrip("/") == address.rstrip("/"):
+                        own_dates.add(item.published_at)
+                    else:
+                        published.append(item)
 
     feed = next((url for tag in soup.find_all("link", rel="alternate", limit=30)
                  if str(tag.get("type")).lower() in _FEED_TYPES
                  if (url := _publisher_address(address, str(tag.get("href") or "")))), "")
-    return _unambiguous(published), feed, collection
+    own_date = next(iter(own_dates)).isoformat() if not collection and len(own_dates) == 1 else ""
+    return _unambiguous(published), feed, collection, own_date
 
 
 def read_publication_feed(body: bytes, address: str) -> tuple[DatedPublication, ...]:

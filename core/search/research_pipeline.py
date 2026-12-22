@@ -849,7 +849,10 @@ class ResearchSearchPipeline:
         for page in found:
             if page.url in candidates and page.url.rstrip("/") == page.resolved_url.rstrip("/"):
                 publication, source = candidates[page.url]
-                retained.append(replace(page, listed_on=source, publisher_date=publication.published_at.isoformat()))
+                own_date = page.publisher_date
+                if own_date and not 0 <= (now - datetime.fromisoformat(own_date)).total_seconds() <= days * 86400:
+                    continue
+                retained.append(replace(page, listed_on=source, publisher_date=own_date or publication.published_at.isoformat()))
         return hits, retained, timed_out
 
     async def _search_candidates(
@@ -1320,9 +1323,9 @@ class ResearchSearchPipeline:
         title = _extract_title(body) or hit.title
         resolved = str(response.get("url") or hit.url)
         lowered = body.lower()
-        publications, feed, collection = await asyncio.to_thread(publication_index, body, resolved) if (
-            "application/ld+json" in lowered or "+xml" in lowered
-        ) else ((), "", False)
+        publications, feed, collection, publisher_date = await asyncio.to_thread(publication_index, body, resolved) if (
+            "application/ld+json" in lowered or "+xml" in lowered or "article:published_time" in lowered
+        ) else ((), "", False, "")
         collection = collection or bool(feed and urlparse(resolved).path in {"", "/"})
         return SearchPage(
             url=hit.url,
@@ -1337,6 +1340,7 @@ class ResearchSearchPipeline:
             publications=publications,
             publication_feed=feed,
             publication_collection=collection,
+            publisher_date=publisher_date if not collection else "",
         )
 
     async def _fetch_page_with_browser(self, hit: SearchHit) -> SearchPage | None:

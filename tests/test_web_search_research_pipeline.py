@@ -1068,3 +1068,27 @@ async def test_recent_search_reads_a_publishers_dated_links_and_checks_the_addre
     assert pages[root + "ridge"]["evidence_kind"] == "article_body"
     assert pages[offered]["evidence_kind"] == ("publication_collection" if feed else "article_body")
     assert result["reading_coverage"]["attempted"] == 3
+
+
+def test_publisher_date_is_bound_to_the_article_itself():
+    import json
+
+    from core.search.what_a_page_says_of_itself import publication_index
+
+    address = "https://publication.example/research"
+    linked = {"@type": "NewsArticle", "url": "/other", "headline": "Another article",
+              "datePublished": "2026-12-21T13:00:00+00:00"}
+    own = {"@type": "Article", "url": address, "headline": "The inspected article",
+           "datePublished": "2026-12-20T13:00:00+00:00"}
+
+    def inspected(rows: list[dict], meta: str = "") -> tuple:
+        return publication_index(f'<script type="application/ld+json">{json.dumps(rows)}</script>{meta}', address)
+
+    publications, _, _, dated = inspected([linked, own])
+    assert dated == own["datePublished"]
+    assert [entry.address for entry in publications] == ["https://publication.example/other"]
+    assert inspected([linked])[3] == ""
+    metadata = '<meta property="article:published_time" content="2026-12-19T13:00:00Z">'
+    assert inspected([own], metadata)[3] == ""
+    assert inspected([], metadata)[3] == "2026-12-19T13:00:00+00:00"
+    assert inspected([{"@type": "CollectionPage"}, own], metadata)[3] == ""
