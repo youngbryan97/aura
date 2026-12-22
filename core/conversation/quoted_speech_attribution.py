@@ -215,14 +215,12 @@ def _role_sources(
         text = _visible(content)
         quotes = quotation_spans(text, include_unclosed=True)
         visible = _masked(text, quotes)
-        # A prior reply that quoted the other person does not establish that
-        # those words were the replying speaker's own. An unattributed quote
-        # may still make the other role's claim ambiguous.
+        # A reported quotation names a prior utterance. Repeating the
+        # attribution cannot make it evidence of the claimed original.
         at = 0
         for first, last in quotes:
             all_words[role].append(_words(text[at:first]))
-            report = _REPORT.search(visible[:first])
-            if report is None or report["person"].lower() == "i":
+            if _REPORT.search(visible[:first]) is None:
                 all_words[role].append(_words(text[first + 1:last - 1]))
             at = last
         all_words[role].append(_words(text[at:]))

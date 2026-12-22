@@ -26,6 +26,16 @@ def test_explicit_self_quote_of_an_owner_utterance_keeps_actual_speaker(prior_qu
     assert conflict.sentence == 'When I said “I’m anxious because my orchid wilted,” I meant it.'
 
 
+def test_repeated_attribution_cannot_stand_in_for_the_original_utterance():
+    prior_attribution = f'I said "{OWNER_WORDS}" earlier.'
+    dialogue = [{"role": "user", "content": OWNER_WORDS}, {"role": "assistant", "content": prior_attribution}]
+    reply = f'When I said "{OWNER_WORDS}" I was describing my situation.'
+    conflict, = quoted_speech_attribution_conflicts(reply, dialogue)
+    assert conflict.reason == "other_speaker" and conflict.evidence_role == OWNER
+    dialogue.append({"role": "assistant", "content": OWNER_WORDS})
+    assert not quoted_speech_attribution_conflicts(reply, dialogue)
+
+
 def test_prior_assistant_address_can_prove_a_reversed_speech_frame():
     earlier = "You were worried about your climbing class."
     reply = 'I wrote “I was worried about my climbing class”.'
