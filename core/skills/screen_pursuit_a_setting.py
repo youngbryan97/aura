@@ -230,12 +230,24 @@ def _noted(target_app: str, name: str, before: str | None, value: str) -> None:
     change(PUT_BACK, noted)
 
 
+def _shown_setting(numbers: list[dict[str, Any]], *, choice: bool) -> str | None:
+    selected = [number for number in numbers if number.get("selected")] if choice else numbers
+    return str(selected[0]["text"]) if len(selected) == 1 else None
+
+
 def note_a_way_on_pressed(keep: dict[str, Any], reading: dict[str, Any], target_app: str = "") -> None:
-    """A way on pressed from ``reading``: whether each setting set and waiting on what it comes to stood on that
-    screen, and what that screen showed each setting she knows the control of at."""
+    """Read the settings that the submitted form actually held."""
     beside = numbers_beside_labels(reading)
     for waiting in keep.get("settings_waiting", []):
-        waiting["on_the_screen_sent"] = waiting["label"] in beside
+        waiting.pop("submitted_matches", None)
+        if not (target_app and waiting.get("app") == target_app and waiting.get("window")
+                and waiting["window"] == reading.get("window_number")):
+            continue
+        numbers = beside.get(waiting["label"], [])
+        if waiting.get("control"):
+            numbers = [number for number in numbers if number.get("at") == waiting["control"]]
+        if (value := _shown_setting(numbers, choice=waiting["choice"])) is not None:
+            waiting["submitted_matches"] = _the_same_number(value, waiting["value"])
     if target_app:
         keep.setdefault("settings_shown", {}).update(settings_shown(target_app, reading))
 
@@ -269,14 +281,14 @@ def settings_shown(target_app: str, reading: dict[str, Any]) -> dict[str, str]:
 
 
 def what_was_asked_began(keep: dict[str, Any]) -> None:
-    """What the goal asks has begun: each setting set in this pursuit came out well where it stood on the screen it
-    began from, and otherwise was not what set it."""
+    """Settle settings only when the submitted form supplied a value from the same control."""
     from core.cognition.a_decision_asked_of_her_mind import came_of_it
 
     from .screen_pursuit_a_way_on import ways_on_came_to
 
     for waiting in keep.pop("settings_waiting", []):
-        came_of_it(waiting["heard"], waiting["label"], bool(waiting.get("on_the_screen_sent")))
+        if (matches := waiting.get("submitted_matches")) is not None:
+            came_of_it(waiting["heard"], waiting["label"], matches)
     ways_on_came_to(keep, led_on=True)
 
 
@@ -559,7 +571,10 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
         # control stood on the screen it began from.
         heard = _HEARD.get()
         if heard is not None:
-            keep.setdefault("settings_waiting", []).append({"heard": heard, "label": label})
+            keep.setdefault("settings_waiting", []).append({
+                "heard": heard, "label": label, "value": value, "app": target_app, "window": window_number,
+                "choice": is_choice, "control": numbers[0].get("at"),
+            })
         _HEARD.reset(heard_token)
         _tell(f"I set \"{label}\" to {value}, for {name}.")
         logger.info("set %r to %s in %r, for %s", label, value, target_app, name)

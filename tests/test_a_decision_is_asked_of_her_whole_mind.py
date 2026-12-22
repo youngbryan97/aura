@@ -285,19 +285,31 @@ def test_a_setting_needs_its_observed_label_or_outcomes_for_this_application(mon
     assert asyncio.run(setting._the_label_for("Mixer", "input volume", ["INPUT VOLUME", "Input Volume"])) is None
 
 
-def test_a_setting_comes_out_well_only_where_it_stood_on_the_screen_what_was_asked_began_from(monkeypatch) -> None:
+@pytest.mark.parametrize("number,app,window,expected", [
+    ("8.00", "An App", 12, [1, 1]),
+    ("24", "An App", 12, [0, 1]),
+    ("8", "An App", 13, None),
+    ("8", "Another App", 12, None),
+    ("", "An App", 12, None),
+])
+def test_a_setting_is_graded_against_the_value_on_its_submitted_form(number, app, window, expected):
     import core.skills.screen_pursuit_a_setting as setting
     from core.runtime.what_she_learned import recall
 
-    asked = Asked(kind=setting.WHICH_CONTROL, options=("Depth", "Unknown ELO"), key="An App|strength", one_right=True)
-    heard = mind.Heard(asked=asked, answers=[], chosen="Unknown ELO", why="")
-    keep = {"settings_waiting": [{"heard": heard, "label": "Unknown ELO"}]}
-    the_form = {"layout": [{"text": "Depth", "center_x": 0.6, "center_y": 0.4},
-                           {"text": "24", "center_x": 0.8, "center_y": 0.4}]}
-    setting.note_a_way_on_pressed(keep, the_form)
+    asked = Asked(kind=setting.WHICH_CONTROL, options=("Depth", "Level"), key="An App|strength", one_right=True)
+    heard = mind.Heard(asked=asked, answers=[], chosen="Depth", why="")
+    keep = {"settings_waiting": [{
+        "heard": heard, "label": "Depth", "value": "8", "app": "An App", "window": 12, "choice": False,
+    }]}
+    form = {"window_number": window, "layout": [
+        {"text": "Depth", "center_x": 0.6, "center_y": 0.4},
+        {"text": number, "center_x": 0.8, "center_y": 0.4},
+    ]}
+    setting.note_a_way_on_pressed(keep, form, app)
     setting.what_was_asked_began(keep)
-    situations = recall(mind.KEPT)[setting.WHICH_CONTROL]["situations"]["An App|strength"]
-    assert situations["Unknown ELO"] == [0, 1] and "settings_waiting" not in keep
+    situations = (recall(mind.KEPT) or {}).get(setting.WHICH_CONTROL, {}).get("situations", {})
+    assert situations.get("An App|strength", {}).get("Depth") == expected
+    assert "settings_waiting" not in keep
 
 
 def test_a_costly_faculty_is_not_asked_where_every_option_is_ruled_out(faculties) -> None:
