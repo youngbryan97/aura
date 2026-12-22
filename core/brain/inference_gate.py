@@ -8731,43 +8731,36 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         # PHI scaling is now restricted to background requests only, and
         # even then the floor is 0.6x instead of 0.2x.
         _is_user_facing_for_phi = bool(
-            not is_background
-            and (explicit_foreground or protected_foreground_lane or self._origin_is_user_facing(origin))
+            explicit_foreground or protected_foreground_lane or self._origin_is_user_facing(origin)
         )
+        unscaled_max_tokens = max_tokens
+        if (is_background and not _is_user_facing_for_phi and not health_probe and not strict_answer_contract
+                and not benchmark_request and not document_output_contract and not isolated_generation_contract):
+            from core.being.runtime import current_closed_loop_policy
+
+            policy = current_closed_loop_policy()
+            if policy is not None:
+                max_tokens = policy.limit_background_tokens(max_tokens)
         if not _is_user_facing_for_phi:
             try:
                 from core.container import ServiceContainer
-                phi_val = 1.0  # default
-                phi_is_measured = False
                 phi_core = ServiceContainer.get("phi_core", default=None)
-                if phi_core is not None:
-                    if hasattr(phi_core, "get_live_phi"):
-                        # include_surrogate=True means this number may be a
-                        # PROXY, not an exact-MIP integrated-information
-                        # measurement. It still scales the BACKGROUND token
-                        # budget — which is a defensible use of a rough
-                        # signal — but it must not be recorded as Φ, and the
-                        # foreground lane is already excluded above.
-                        phi_val = max(
-                            0.0,
-                            _finite(
-                                phi_core.get_live_phi(include_surrogate=True), 1.0
-                            )
-                            or 1.0,
-                        )
-                        phi_is_measured = False
-                    elif hasattr(phi_core, "_last_result") and phi_core._last_result:
-                        phi_val = max(
-                            0.0, _finite(phi_core._last_result.phi_s, 1.0) or 1.0
-                        )
-                        phi_is_measured = True
-                context["background_budget_signal"] = {
-                    "value": round(float(phi_val), 4),
-                    # The name of the thing, not the name of the ideal.
-                    "kind": "phi_measured" if phi_is_measured else "phi_surrogate",
-                    "scales": "background_token_budget",
-                }
-                
+                phi_val = _finite(getattr(phi_core, "measured_phi", None), None)
+                phi_is_measured = phi_val is not None
+                if not phi_is_measured and hasattr(phi_core, "get_live_phi"):
+                    # The legacy display API also returns zero before sampling.
+                    proxy = _finite(phi_core.get_live_phi(include_surrogate=True), None)
+                    if proxy is not None and proxy > 0:
+                        phi_val = proxy
+                if phi_val is not None:
+                    context["background_budget_signal"] = {
+                        "value": round(float(phi_val), 4),
+                        "kind": "phi_measured" if phi_is_measured else "phi_surrogate",
+                        "scales": "background_token_budget",
+                    }
+                else:
+                    context.pop("background_budget_signal", None)
+
                 # Scale token budget for background requests only:
                 # When Φ is high, allow full budget. When Φ is low, scale down
                 # but never below 60% — the old 20% floor was destructive.
@@ -8786,7 +8779,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                 # are not symmetric, and on one laptop serving one person
                 # there is nothing on the other side of the trade.
                 if (
-                    phi_val < 0.8
+                    phi_val is not None and phi_val < 0.8
                     and is_background
                     and not strict_answer_contract
                     and not health_probe
@@ -8795,7 +8788,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                     and not document_output_contract
                 ):
                     phi_scale = max(0.6, 0.6 + 0.4 * (phi_val / 0.8))
-                    max_tokens = max(512, int(max_tokens * phi_scale))
+                    max_tokens = min(max_tokens, max(512, int(unscaled_max_tokens * phi_scale)))
                     logger.info("[PHI CONTROL] Integration Φ=%.3f -> scaling token budget by %.2f (max_tokens=%d)", 
                                 phi_val, phi_scale, max_tokens)
             except _INFERENCE_RECOVERABLE_ERRORS as exc:

@@ -1076,6 +1076,18 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             metadata["entity_mentions"] = sorted(list(mentions))
             logger.debug(f"Extracted entity mentions: {metadata['entity_mentions']}")
 
+    @staticmethod
+    def _episodic_priority(importance: float) -> float:
+        """Weight ordinary episodes within the existing storage band, before approval."""
+        from core.affect.phenomenal_integration import current_influence
+
+        reading = current_influence()
+        if reading is None or not 0 < importance < 0.7:
+            return importance
+        # Keep the explicit floor, vector storage threshold and protected
+        # episodes fixed. This reading cannot open an additional write path.
+        return importance + 0.1 * (reading.episodic_write - 0.5) * min(importance, 0.7 - importance)
+
     async def commit_interaction(self,
                                  context: str,
                                  action: str,
@@ -1136,6 +1148,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         if should_skip_deferral and self._unity_requires_write_deferral(metadata):
             logger.info("MemoryFacade: BYPASSING deferral for relational conversation (bonding memory protection)")
         
+        importance = self._episodic_priority(float(importance or 0.0))
         resolved_source = self._resolve_memory_write_source(metadata)
         governance_decision = None
         try:

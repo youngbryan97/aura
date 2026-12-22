@@ -5,7 +5,7 @@ import asyncio
 import logging
 import time
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field, is_dataclass
+from dataclasses import asdict, dataclass, field, is_dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +52,30 @@ class EnvironmentFrame:
     post_parsed_state: ParsedState | None = None
     outcome_assessment: OutcomeAssessment | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+
+
+def _restrict_environment_effect(
+    decision: ActionSemanticDecision, command: CommandSpec, receipt_id: str, *, autonomous: bool = True,
+) -> ActionSemanticDecision:
+    """Read the measured policy only as additional constraints on a compiled effect."""
+    from core.being.runtime import current_closed_loop_policy
+
+    if not decision.allowed or not command.is_effectful():
+        return decision
+    policy = current_closed_loop_policy()
+    reasons = []
+    if not receipt_id or command.receipt_id != receipt_id or (
+        policy is not None and policy.require_receipts and command.trace_id != receipt_id
+    ):
+        reasons.append("command_not_bound_to_current_receipt")
+    if policy is not None and autonomous:
+        if not 0 <= decision.risk_score <= policy.tool_risk_budget:
+            reasons.append("closed_loop_risk_budget_exceeded")
+        if not policy.allow_high_risk_tools and command.intent.risk in {"risky", "irreversible", "forbidden"}:
+            reasons.append("closed_loop_high_risk_disabled")
+    if not reasons:
+        return decision
+    return replace(decision, allowed=False, reasons=[*decision.reasons, *reasons])
 
 
 class EnvironmentKernel:
@@ -211,6 +235,7 @@ class EnvironmentKernel:
             return await self._step(requested)
 
     async def _step(self, intent: ActionIntent | None) -> EnvironmentFrame:
+        autonomous = intent is None
         started = time.time()
         frame = await self._observe()
         parsed = frame.parsed_state
@@ -368,6 +393,9 @@ class EnvironmentKernel:
             command=command,
             parsed_state=parsed,
             simulation=sim,
+        )
+        semantic_decision = _restrict_environment_effect(
+            semantic_decision, command, receipt.receipt_id, autonomous=autonomous,
         )
         frame.metadata["action_semantics"] = semantic_decision.to_dict()
         if not semantic_decision.allowed:

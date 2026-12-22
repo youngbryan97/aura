@@ -145,12 +145,15 @@ class IntrospectionRenderer:
                 observations.append("attribution of the outcome to my own intention remains open")
             elif now.ownership.agency_confidence <= 0.40:
                 observations.append("agency confidence is low, so outcomes should be attributed cautiously")
-            elif now.ownership.agency_confidence >= 0.70:
+            elif ("stable operational identity" not in now.report_boundary.forbidden_claims
+                  and now.ownership.agency_confidence >= 0.70):
                 observations.append("agency confidence is high enough to support owned action")
 
             if now.body.total_pressure >= 0.20:
                 observations.append("body and runtime pressure are materially present")
 
+            if "stable operational identity" in now.report_boundary.forbidden_claims:
+                observations.append("this sample does not establish a stable operational identity")
             if not observations:
                 observations.append("attention, affect, prediction, memory, and ownership are stable and low-salience")
 

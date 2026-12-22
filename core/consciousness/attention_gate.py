@@ -300,7 +300,13 @@ class AttentionGate:
 
         Higher threshold = narrower gate = less context passes through.
         """
+        from core.affect.phenomenal_integration import current_influence
+
         threshold = BASE_ATTENTION_THRESHOLD
+        reading = current_influence()
+        if reading is not None:
+            direction = {"threat": 1, "curiosity": -1}.get(reading.winner, 0)
+            threshold += 0.05 * direction * reading.availability
 
         try:
             from core.container import ServiceContainer

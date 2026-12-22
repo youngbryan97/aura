@@ -216,6 +216,42 @@ def _shuffled(deltas: dict[int, float]) -> dict[int, float]:
     return {to: float(deltas[frm]) for frm, to in zip(indices, turned, strict=True)}
 
 
+def _score_held_reading(client: Any, substrate: Any, deltas: dict[int, float]) -> None:
+    """One forecast per drain, scored only on a subsequent revision of the same substrate.
+
+    Compare the unmodified activations with the two proposed stimuli under
+    the unit-weight update law. Prediction error alone cannot authorize a
+    write or establish a benefit to task outcomes.
+    """
+    import weakref
+
+    prior = getattr(client, "_held_forecast", None)
+    client._held_forecast = None
+    if substrate is None or not hasattr(substrate, "sample_activations"):
+        return
+    indices = set(deltas)
+    if prior is not None and prior[0]() is substrate:
+        indices.update(prior[3])
+    sample = substrate.sample_activations(tuple(sorted(indices)))
+    if sample is None:
+        return
+    revision, current = sample
+    now = time.monotonic()
+    if (prior is not None and prior[0]() is substrate and revision > prior[1]
+            and 0 < now - prior[2] <= 60):
+        _, _, _, before, predicted = prior
+        count, totals = getattr(client, "_held_errors", (0, {"unchanged": 0.0, "aligned": 0.0, "shuffled": 0.0}))
+        arms = {"unchanged": dict.fromkeys(before, 0.0), "aligned": predicted, "shuffled": _shuffled(predicted)}
+        squared = {
+            arm: sum((max(-1.0, min(1.0, value + 0.1 * steps[i])) - current[i]) ** 2
+                     for i, value in before.items()) / len(before)
+            for arm, steps in arms.items()
+        }
+        client._held_errors = count + 1, {arm: totals[arm] + loss for arm, loss in squared.items()}
+    if len(set(deltas.values())) > 1:
+        client._held_forecast = weakref.ref(substrate), revision, now, {i: current[i] for i in deltas}, dict(deltas)
+
+
 class _ReasonsInLatentSpace:
     """Lifted whole from MLXLocalClient; see mlx_client.py."""
 
@@ -1874,9 +1910,13 @@ class _ReasonsInLatentSpace:
         """What the backward arrow has read and written since she woke, and how it is set."""
         held = dict(getattr(self, "_latent_readings", {}) or {})
         drained = int(held.get("drained", 0))
+        pairs, totals = getattr(self, "_held_errors", (0, {}))
         return {
             "mode": str(BACKWARD_COUPLING.value() or "held"),
             "readings_drained": drained,
+            "held_forecasts_scored": pairs,
+            "held_next_read_mse": {arm: loss / pairs for arm, loss in totals.items()} if pairs else None,
+            "unchanged_or_refused": int(getattr(self, "_latent_not_applied", 0)),
             "written": int(getattr(self, "_latent_injections", 0)),
             "mean_abs_by_neuron": {str(k): round(v / drained, 4) for k, v in (held.get("abs_sum") or {}).items()}
             if drained else {},
@@ -1916,6 +1956,12 @@ class _ReasonsInLatentSpace:
             # (review of 29 November 2026: "it has to earn influence through results"). "on" writes it as it was;
             # "shuffled" writes the same readings to other neurons, the control a reciprocal arm is compared with.
             coupling = str(BACKWARD_COUPLING.value() or "held").strip().lower()
+            if coupling == "held":
+                from core.container import ServiceContainer
+
+                _score_held_reading(self, ServiceContainer.peek("conscious_substrate", default=None), deltas)
+                return 0.0
+            self._held_forecast = None
             if coupling not in {"on", "shuffled"}:
                 return 0.0
             if coupling == "shuffled":
@@ -1939,7 +1985,9 @@ class _ReasonsInLatentSpace:
             if magnitude <= 0.005:
                 return 0.0
 
-            await substrate.inject_stimulus(stimulus, weight=1.0)
+            if await substrate.inject_stimulus(stimulus, weight=1.0) is not True:
+                self._latent_not_applied = int(getattr(self, "_latent_not_applied", 0)) + 1
+                return 0.0
             self._latent_injections = int(getattr(self, "_latent_injections", 0)) + 1
             self._latent_magnitude = (
                 float(getattr(self, "_latent_magnitude", 0.0)) + magnitude

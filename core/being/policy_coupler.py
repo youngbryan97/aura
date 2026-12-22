@@ -30,6 +30,11 @@ class ClosedLoopPolicy:
     self_claim_policy: str = "functional_i_claim_allowed"
     reasons: tuple[str, ...] = field(default_factory=tuple)
 
+    def limit_background_tokens(self, requested: int) -> int:
+        """Limit optional work without growing short requests or compounding two strain factors."""
+        share = min(1.0, max(0.0, self.background_budget / 0.5))
+        return min(requested, self.max_tokens, max(512, int(requested * share)))
+
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 

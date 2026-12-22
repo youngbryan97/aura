@@ -28,8 +28,10 @@ Integration points:
 
 import asyncio
 import logging
+import math
 import threading
 import time
+from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 from core.phenomenal_substrate import (
@@ -54,6 +56,47 @@ _PHENOMENAL_RECOVERABLE_ERRORS = (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class HeartbeatInfluence:
+    """A bounded reading from a successful heartbeat, without any person or text fields."""
+
+    captured: float
+    seek_information: float
+    continue_goal: float
+    episodic_write: float
+    winner: str
+    availability: float
+    self_presence: float
+    mineness: float
+    integration: float
+
+    @classmethod
+    def read(cls, state: ExperienceState) -> Optional["HeartbeatInfluence"]:
+        broadcast = state.global_broadcast
+        if broadcast.get("degraded"):
+            return None
+        values = (
+            state.policy_priors.get("seek_information"), state.policy_priors.get("continue_goal"),
+            state.memory_weights.get("episodic_write"), broadcast.get("availability"),
+            state.self_presence, state.mineness, state.integration,
+        )
+        if not all(type(v) in (int, float) and math.isfinite(v) and 0 <= v <= 1 for v in values):
+            return None
+        winner = broadcast.get("winner") if broadcast.get("ignited") is True else "none"
+        if winner not in ("curiosity", "threat", "goal", "social_bond", "self_stability", "none"):
+            return None
+        return cls(time.monotonic(), *values[:3], winner, *values[3:])
+
+
+def current_influence() -> Optional[HeartbeatInfluence]:
+    """Read a published value without starting an engine. Allow one missed minute pulse."""
+    integrator = PhenomenalIntegrator._instance
+    value = integrator._published if integrator is not None else None
+    if value is not None and 0 <= time.monotonic() - value.captured <= 125:
+        return value
+    return None
+
+
 class PhenomenalIntegrator:
     """Bridge between Aura's runtime and the phenomenal substrate.
 
@@ -74,6 +117,7 @@ class PhenomenalIntegrator:
     _sync_lock = threading.Lock()
 
     def __init__(self):
+        self._published: Optional[HeartbeatInfluence] = None
         self.engine = PhenomenalEngine()
         self.reporter = ExperienceReporter(self.engine.attachments)
         self.last_state: Optional[ExperienceState] = None
@@ -199,6 +243,7 @@ class PhenomenalIntegrator:
             # the blocking pulse path. engine.step is synchronous CPU work with
             # no await inside, so the lock is held only briefly.
             with self._engine_lock:
+                self._published = None
                 state = self.engine.step(
                     body,
                     event,
@@ -206,6 +251,7 @@ class PhenomenalIntegrator:
                     recurrent_cycles=recurrent_cycles,
                 )
                 self.last_state = state
+                self._published = HeartbeatInfluence.read(state)
                 self.step_count += 1
 
             logger.debug(
@@ -545,13 +591,6 @@ class PhenomenalIntegrator:
                 recurrent_cycles=7,
             )
 
-            # Try to route to downstream systems if they're available
-            if orchestrator:
-                try:
-                    await self._route_to_downstream(orchestrator, state)
-                except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
-                    logger.debug("Failed to route phenomenal state downstream: %s", exc)
-
             return state
 
         except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
@@ -595,6 +634,7 @@ class PhenomenalIntegrator:
             # Run one step of phenomenal engine (blocking) under the shared
             # execution lock so it cannot interleave with the async step path.
             with self._engine_lock:
+                self._published = None
                 state = self.engine.step(
                     body=RuntimeBody(
                         energy=observations.get("energy", 0.75),
@@ -617,64 +657,12 @@ class PhenomenalIntegrator:
                     ),
                 )
                 self.last_state = state
+                self._published = HeartbeatInfluence.read(state)
                 self.step_count += 1
-            # CAUSAL FIX: the blocking heartbeat path previously computed the
-            # phenomenal state and stored it but never routed it downstream — so the
-            # rich planner/memory/attention/self-model coupling was dead on the live
-            # path. The routing is all synchronous, so route it here too: this is what
-            # makes the phenomenal state actually drive behavior, not just decorate a log.
-            self._route_to_downstream_sync(orchestrator, state)
             return state
         except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
             logger.debug("Blocking phenomenal pulse failed: %s", exc)
             return None
-
-    def _route_to_downstream_sync(self, orchestrator: Any, state: ExperienceState) -> None:
-        """Synchronous downstream routing (all the calls below are sync).
-
-        policy_priors → planner, memory_weights → memory, global_broadcast → attention,
-        self_presence/mineness/integration → self-model.
-        """
-        try:
-            planner = getattr(orchestrator, 'planner', None)
-            if planner and hasattr(planner, 'consume_affect'):
-                planner.consume_affect(state)
-        except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
-            logger.debug("Failed to route to planner: %s", exc)
-        try:
-            memory = getattr(orchestrator, 'memory', None)
-            if memory and hasattr(memory, 'set_write_weights'):
-                memory.set_write_weights(state.memory_weights)
-        except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
-            logger.debug("Failed to route to memory: %s", exc)
-        try:
-            attention = getattr(orchestrator, 'attention', None)
-            if attention and hasattr(attention, 'route'):
-                attention.route(state.global_broadcast)
-        except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
-            logger.debug("Failed to route to attention: %s", exc)
-        try:
-            self_model = getattr(orchestrator, 'self_model', None)
-            if self_model and hasattr(self_model, 'update_presence'):
-                self_model.update_presence(
-                    self_presence=state.self_presence,
-                    mineness=state.mineness,
-                    integration=state.integration,
-                )
-        except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
-            logger.debug("Failed to route to self-model: %s", exc)
-
-    async def _route_to_downstream(
-        self, orchestrator: Any, state: ExperienceState
-    ) -> None:
-        """Route the phenomenal state to downstream systems.
-
-        This makes the phenomenal state causally active:
-        - policy_priors guide planner goal selection
-        - memory_weights determine consolidation priority
-        - global_broadcast routes attention resources
-        """
-        self._route_to_downstream_sync(orchestrator, state)
 
 
 async def get_phenomenal_integrator() -> PhenomenalIntegrator:

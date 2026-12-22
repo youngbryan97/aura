@@ -137,3 +137,55 @@ def test_shuffled_the_same_readings_reach_other_neurons(monkeypatch) -> None:
     assert _shuffled({0: 0.3, 1: -0.2, 4: 0.25}) == {1: 0.3, 4: -0.2, 0: 0.25}
     client, written, moved = _drained(monkeypatch, "shuffled")
     assert written > 0.0 and client.backward_coupling_status()["written"] == 1
+
+
+def test_held_readings_predict_a_later_revision_without_writing_it(monkeypatch):
+    import asyncio
+    import multiprocessing as mp
+
+    from core.brain.llm.mlx_client import MLXLocalClient
+    from core.consciousness.latent_readout_channel import create_channel, publish_deltas
+    from core.consciousness.liquid_substrate import LiquidSubstrate
+    from core.container import ServiceContainer
+
+    substrate = LiquidSubstrate()
+    monkeypatch.setattr(ServiceContainer, "peek", lambda name, default=None: substrate)
+    monkeypatch.setenv("AURA_BACKWARD_COUPLING", "held")
+    client = object.__new__(MLXLocalClient)
+    client._latent_readout_mem = create_channel(mp.get_context("spawn"))
+
+    async def run():
+        await client._drain_latent_readouts()
+        with substrate.sync_lock:
+            substrate.x[:2] = 0.0
+            substrate.mark_state_mutated_locked("test fixture")
+        for _ in range(2):
+            publish_deltas(client._latent_readout_mem, {0: 0.2, 1: -0.2})
+            assert await client._drain_latent_readouts() == 0
+        assert client.backward_coupling_status()["held_next_read_mse"] is None
+        assert np.allclose(substrate.x[:2], [0.0, 0.0])
+        with substrate.sync_lock:
+            substrate.x[:2] = (0.02, -0.02)
+            substrate.mark_state_mutated_locked("independent observation")
+        publish_deltas(client._latent_readout_mem, {0: -0.3, 1: 0.3})
+        await client._drain_latent_readouts()
+        status = client.backward_coupling_status()
+        assert status["written"] == 0 and status["held_forecasts_scored"] == 1
+        error = status["held_next_read_mse"]
+        assert error["aligned"] < error["unchanged"] < error["shuffled"]
+        assert np.allclose(substrate.x[:2], [0.02, -0.02])
+
+    asyncio.run(run())
+
+
+def test_refused_stimulus_does_not_count_as_a_write(monkeypatch):
+    from core.consciousness.liquid_substrate import LiquidSubstrate
+
+    async def refuse(self, vector, weight):
+        return False
+
+    monkeypatch.setattr(LiquidSubstrate, "inject_stimulus", refuse)
+    client, magnitude, moved = _drained(monkeypatch, "on")
+    status = client.backward_coupling_status()
+    assert status["written"] == 0 and status["unchanged_or_refused"] == 1
+    assert magnitude == 0 and np.allclose(moved, 0.0)

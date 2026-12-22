@@ -35,7 +35,7 @@ from .functional_soul import FunctionalSoul
 from .higher_order_monitor import HigherOrderMonitor
 from .interoceptive_model import InteroceptiveModel
 from .introspection_renderer import IntrospectionRenderer
-from .policy_coupler import ClosedLoopPolicyCoupler
+from .policy_coupler import ClosedLoopPolicy, ClosedLoopPolicyCoupler
 from .self_model_attractor import FunctionalIAttractor
 from .self_ownership import OwnershipTracker
 from .self_report_calibrator import SelfReportCalibrator
@@ -303,7 +303,7 @@ class BeingRuntime:
         self.self_attractor = FunctionalIAttractor()
         self.policy_coupler = ClosedLoopPolicyCoupler(production_mode=True)
         self._last_self_attractor_state: Any | None = None
-        self._last_closed_loop_policy: Any | None = None
+        self._last_closed_loop_policy: tuple[float, ClosedLoopPolicy] | None = None
 
     def start(self, *, hz: float = 20.0) -> None:
         if self._running:
@@ -314,6 +314,7 @@ class BeingRuntime:
 
     def stop(self) -> None:
         self.field.stop()
+        self._last_closed_loop_policy = None
         self._running = False
 
     def _register_lesion_targets(self) -> None:
@@ -540,6 +541,15 @@ class BeingRuntime:
         self._last_blind_report = blind_report
         self._last_body_snapshot = body_snapshot
         self._refresh_causal_self_vector(now)
+        policy = self.closed_loop_policy()
+        if policy is not None and policy.self_claim_policy != "functional_i_claim_allowed":
+            boundary = now.report_boundary
+            now = replace(now, report_boundary=replace(
+                boundary,
+                allowed_claims=tuple(claim for claim in boundary.allowed_claims if claim != "state-grounded self-presence"),
+                forbidden_claims=(*boundary.forbidden_claims, "stable operational identity"),
+            ))
+            self._last_now = now
         self._refresh_unified_felt_state(state, now, welfare_outputs)
         self._publish(now)
         return now
@@ -1097,6 +1107,7 @@ class BeingRuntime:
             self._refresh_functional_i(now, causal_vector, action_policy=action_policy)
             return causal_vector
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            self._last_closed_loop_policy = None
             record_degradation(
                 "being_runtime",
                 exc,
@@ -1166,12 +1177,14 @@ class BeingRuntime:
                         ).strip("; "),
                     )
 
-            self._last_closed_loop_policy = self.policy_coupler.modulate(
+            policy = self.policy_coupler.modulate(
                 vector=causal_vector,
                 self_state=self_state,
                 action_policy=action_policy,
             )
+            self._last_closed_loop_policy = (time.monotonic(), policy)
         except (AttributeError, RuntimeError, TypeError, ValueError, KeyError) as exc:
+            self._last_closed_loop_policy = None
             record_degradation(
                 "being_runtime",
                 exc,
@@ -1183,14 +1196,17 @@ class BeingRuntime:
         """The latest functional-"I" state, or None before the first sample."""
         return self._last_self_attractor_state
 
-    def closed_loop_policy(self) -> Any | None:
+    def closed_loop_policy(self) -> ClosedLoopPolicy | None:
         """The generation and action constraints the current "I" implies.
 
         Read by the generation-control assembly. Returns None before the first
         sample, and callers must treat that as "no constraint" rather than as
         a permissive one — an absent self-model is not evidence of a calm one.
         """
-        return self._last_closed_loop_policy
+        sample = self._last_closed_loop_policy
+        if sample is None or not 0 <= time.monotonic() - sample[0] <= 60:
+            return None
+        return sample[1]
 
     def _build_self_state(self, state: Any | None, lesions: set[str]) -> SelfState:
         identity = getattr(state, "identity", None)
@@ -1304,6 +1320,12 @@ class BeingRuntime:
 
 
 _RUNTIME: BeingRuntime | None = None
+
+
+def current_closed_loop_policy() -> ClosedLoopPolicy | None:
+    """A read cannot create a runtime, refresh a sample or grant authority."""
+    runtime = _RUNTIME
+    return runtime.closed_loop_policy() if runtime is not None else None
 
 
 def get_being_runtime() -> BeingRuntime:

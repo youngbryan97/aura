@@ -909,7 +909,10 @@ class MemoryRetrievalPhase(BasePhase):
             imagination_memory_pressure,
             bicameral_memory_priority,
         )
-        retrieval_limit = 5
+        from core.being.runtime import current_closed_loop_policy
+
+        policy = current_closed_loop_policy()
+        retrieval_limit = 5 if policy is None else max(5, min(16, policy.memory_retrieval_depth))
         if (
             contract.get("requires_memory_grounding")
             or response_modifiers.get("requires_memory_grounding")

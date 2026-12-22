@@ -101,6 +101,28 @@ def _the_foreground_is_owned(
     return foreground_owned
 
 
+def _order_background_peers(ordered: list[EndpointHealth]) -> None:
+    """Prefer lighter artifacts only among already admitted local fast peers."""
+    from core.being.runtime import current_closed_loop_policy
+
+    policy = current_closed_loop_policy()
+    if policy is None or policy.model_size_preference != "small":
+        return
+    from core.brain.llm.model_artifact_profile import cached_weight_bytes
+
+    indices = []
+    measured = []
+    for index, endpoint in enumerate(ordered):
+        if not endpoint.is_local or getattr(endpoint.tier, "value", endpoint.tier) != "local_fast":
+            continue
+        size = cached_weight_bytes(str(getattr(endpoint.client, "model_path", "") or ""))
+        if size is not None:
+            indices.append(index)
+            measured.append((size, endpoint))
+    for index, (_, endpoint) in zip(indices, sorted(measured, key=lambda row: row[0]), strict=True):
+        ordered[index] = endpoint
+
+
 class _CallsTheEndpoint:
     """Lifted whole out of HealthAwareLLMRouter; see llm_health_router.py."""
 
@@ -785,6 +807,9 @@ class _CallsTheEndpoint:
                     if self._matches_selector(ep, selector):
                         ordered.append(ep)
                         seen.add(ep.name)
+            if (is_bg and not prefer_endpoint and not benchmark_request and not strict_primary_proof_lane
+                    and not isolated_generation_contract and len(ordered) > 1):
+                _order_background_peers(ordered)
             available = self._generate_core_part_6(available, deep_handoff, ordered, origin, prefer_tier)
         
         # Apply Mycelial Preference as an ORDERING, never a filter: guidance

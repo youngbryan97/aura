@@ -492,6 +492,16 @@ def _store_fast_locked(
         _PROFILE_FAST_CACHE.pop(next(iter(_PROFILE_FAST_CACHE)), None)
 
 
+def cached_weight_bytes(model_path: str) -> int | None:
+    """No stat or load in the router. Unknown dimensions cannot rank a lane."""
+    with _PROFILE_CACHE_LOCK:
+        entry = _PROFILE_FAST_CACHE.get(model_path)
+    if entry is None or not 0 <= time.monotonic() - entry[0] < _PROFILE_REVALIDATE_INTERVAL_S:
+        return None
+    profile = entry[1]
+    return profile.weight_bytes if profile.measured and profile.weight_bytes > 0 else None
+
+
 def reset_model_artifact_profile_cache() -> None:
     """Drop both caches. For tests and for an artifact swapped under a run."""
 

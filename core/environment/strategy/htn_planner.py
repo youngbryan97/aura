@@ -244,7 +244,30 @@ class HTNPlanner:
     def get_active_tasks(self) -> list[TaskNode]:
         """Returns the frontier of currently active actionable subtasks."""
         active = [t for t in self.tasks.values() if t.status == "active" and not t.subtasks]
-        return sorted(active, key=lambda t: t.priority, reverse=True)
+        if len(active) < 2:
+            return active
+        from core.being.runtime import current_closed_loop_policy
+
+        policy = current_closed_loop_policy()
+        if policy is None:
+            return sorted(active, key=lambda t: t.priority, reverse=True)
+
+        # Look ahead only to break ties. A projected completion cannot
+        # activate a task, bypass a gate or satisfy an unmet prerequisite.
+        completed = {t.task_id for t in self.tasks.values() if t.status == "completed"}
+        waiting = {t.task_id: set(t.prerequisites) - completed for t in self.tasks.values()
+                   if t.status == "pending" and t.prerequisites and not t.gate_condition and not t.subtasks}
+
+        def unlocks(task: TaskNode) -> int:
+            reached = {task.task_id}
+            for _ in range(min(9, policy.planning_depth)):
+                following = {key for key, needs in waiting.items() if key not in reached and needs and needs <= reached}
+                if not following:
+                    break
+                reached.update(following)
+            return len(reached) - 1
+
+        return sorted(active, key=lambda t: (t.priority, unlocks(t)), reverse=True)
 
     def get_blocked_tasks(self) -> list[TaskNode]:
         """Returns tasks blocked by unmet gates."""

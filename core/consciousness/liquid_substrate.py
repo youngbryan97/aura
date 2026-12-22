@@ -1165,6 +1165,20 @@ class LiquidSubstrate(_HowTheSubstrateLearns, _KeepsItsStateOnDisk):
                 self.x[self.idx_focus], self.x[self.idx_curiosity]
             )
 
+    def sample_activations(self, indices: tuple[int, ...]) -> tuple[int, dict[int, float]] | None:
+        """Read one coherent revision or miss the sample. Never block the generation loop."""
+        if not self.sync_lock.acquire(blocking=False):
+            return None
+        try:
+            if any(not 0 <= i < len(self.x) for i in indices):
+                return None
+            values = {i: float(self.x[i]) for i in indices}
+            if not all(-1 <= value <= 1 for value in values.values()):
+                return None
+            return self._state_revision, values
+        finally:
+            self.sync_lock.release()
+
     async def inject_stimulus(self, vector: np.ndarray | list[float], weight: float = 1.0) -> bool:
         """Apply a stimulus and report whether the activations changed."""
         # Substrate authority gate: stimulus injections are state mutations

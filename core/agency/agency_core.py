@@ -1068,7 +1068,7 @@ class AgencyCore:
         if self._expression_task is not None and not self._expression_task.done():
             proposed_actions = [action for action in proposed_actions if action.get("type") not in EXPRESSION_ACTION_TYPES]
         if proposed_actions:
-            proposed_actions.sort(key=lambda a: a.get("priority", 0), reverse=True)
+            self._rank_proposals(proposed_actions)
             winner = proposed_actions[0]
             expression = not winner.get("internal_only") and winner.get("type") in EXPRESSION_ACTION_TYPES
             visible = self._is_visible_output_action(winner)
@@ -1186,6 +1186,17 @@ class AgencyCore:
             )
 
         self._trigger_phenomenological_pulse()
+
+    @staticmethod
+    def _rank_proposals(proposals: list[dict[str, Any]]) -> None:
+        """A small preference between existing goals and exploration, after admission."""
+        from core.affect.phenomenal_integration import current_influence
+
+        reading = current_influence()
+        bias = 0.0 if reading is None else 0.04 * (reading.seek_information - reading.continue_goal)
+        shifts = {"autonomous_research": bias, "pursue_goal": -bias}
+        proposals.sort(key=lambda action: action.get("priority", 0) + shifts.get(action.get("type"), 0.0),
+                       reverse=True)
 
     def _trigger_phenomenological_pulse(self):
         """Triggers the phenomenal substrate heartbeat and routes to downstream systems.

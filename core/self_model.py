@@ -596,7 +596,15 @@ class SelfModel:
 
     def get_status(self) -> dict[str, Any]:
         canonical = resolve_canonical_self(default=None)
+        from core.affect.phenomenal_integration import current_influence
+
         status = self.get_introspection()
+        reading = current_influence()
+        if reading is not None:
+            status["functional_presence"] = {
+                "self_presence": reading.self_presence, "mineness": reading.mineness,
+                "integration": reading.integration,
+            }
         status["name"] = self.name
         status["current_intention"] = ""
         if canonical is not None:
