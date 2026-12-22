@@ -90,3 +90,14 @@ sent.
 * A second arm will ask the whole of her: her solvers, her checks and her
   delivery together, through the route her window uses. Its protocol will be
   added here before any scored question is put to it.
+
+## Amendment, 21 December 2026, the order of arm A
+
+* From here arm A runs MATH-500, then IFBench, then the rest of BBEH Mini. The
+  amendment above put BBEH Mini first.
+* The reason is time. At the pace measured tonight BBEH Mini needs 24 to 37
+  more hours, and the other two sets are much shorter.
+* 48 BBEH Mini rows and 72 MATH-500 rows are saved at this point. They stand.
+  The BBEH answers in progress are dropped unread and decoded again later.
+* The commit, the model file, the requests, the decoding, the allowance and
+  the width are unchanged.
