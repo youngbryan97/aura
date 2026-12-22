@@ -89,6 +89,38 @@ def test_an_engine_that_refuses_is_not_asked_again():
     assert sum("yahoo" in url for url in asked) == 1
 
 
+def test_one_recent_candidate_does_not_prevent_an_independent_provider_read(monkeypatch):
+    from core.search import engines_in_her_browser
+
+    asked: list[str] = []
+    first = {"href": "https://first.example/story", "heading": "A dated local report",
+             "around": "A dated local report and its description"}
+    second = {"href": "https://second.example/story", "heading": "An independent report",
+              "around": "An independent report and its description"}
+
+    class Page:
+        async def wait_for_timeout(self, _ms):
+            return None
+
+        async def evaluate(self, _script):
+            return [first] if "startpage" in asked[-1] else [first, second]
+
+    class Browser:
+        page = Page()
+
+        async def ensure_ready(self):
+            return True
+
+        async def browse(self, url):
+            asked.append(url)
+            return True
+
+    monkeypatch.setattr(engines_in_her_browser, "left_alone", lambda _address: False)
+    found = asyncio.run(search_in_her_browser(["a dated report"], browser=Browser(), recent_days=1, at_most=2))
+    assert [row[0] for row in found["a dated report"]] == [first["href"], second["href"]]
+    assert len(asked) == 2
+
+
 def test_an_empty_engine_response_does_not_close_later_queries():
     asked = []
 

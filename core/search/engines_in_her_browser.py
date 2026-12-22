@@ -106,7 +106,7 @@ def are_decoys(query: str, hits: Sequence[Any], words_of: Any) -> bool:
 
 async def search_in_her_browser(queries: Sequence[str], *, at_most: int = 10, principal: str = "research_pipeline",
                                 browser: Any = None, recent_days: int = 0) -> dict[str, list[tuple[str, str, str]]]:
-    """For each query, what the first engine that answers it finds: (address, title, words around it)."""
+    """Collect browser results, retaining sparse recent results across engines."""
     answers: dict[str, list[tuple[str, str, str]]] = {query: [] for query in queries}
     admitted = [query for query in queries if not has_private_search_address(query)]
     if not admitted:
@@ -123,6 +123,7 @@ async def search_in_her_browser(queries: Sequence[str], *, at_most: int = 10, pr
         if not await browser.ensure_ready():
             return answers
         for query in admitted:
+            found: dict[str, tuple[str, str, str]] = {}
             for engine in engines:
                 if engine in refused or left_alone(engine):
                     continue
@@ -137,9 +138,11 @@ async def search_in_her_browser(queries: Sequence[str], *, at_most: int = 10, pr
                                 str(exc)[:120])
                     refused.add(engine)
                     continue
-                answers[query] = result_links(rows, engine=engine, at_most=at_most)
-                if answers[query]:
+                for row in result_links(rows, engine=engine, at_most=at_most):
+                    found.setdefault(row[0].split("#")[0].rstrip("/"), row)
+                if found and (not recent_days or len(found) >= at_most):
                     break
+            answers[query] = list(found.values())[:at_most]
     except (ImportError, OSError, RuntimeError, AttributeError) as exc:
         record_degradation("search.browser", exc, severity="info", action="searched without her browser")
     finally:
