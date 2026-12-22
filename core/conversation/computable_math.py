@@ -255,6 +255,17 @@ def contains_arithmetic_notation(text: str) -> bool:
     )
 
 
+#: Verbs that name one operation, and the mark that writes it.
+_WRITTEN_AS = {"add": "+", "subtract": "-", "multiply": "*", "divide": "/"}
+
+
+def _names_the_operation_written(verb: str, expression: str) -> bool:
+    """Whether the verb says no more than the expression does ("Divide 1,000 / 8"). "Divide 6 + 3" asks for something
+    the expression does not write."""
+    mark = _WRITTEN_AS.get(verb.strip().lower())
+    return mark is not None and set(re.findall(r"[-+*/%^]", expression)) == {mark}
+
+
 class _ArithmeticPattern:
     """Normalises words to operators before looking for an expression.
 
@@ -291,7 +302,9 @@ class _ArithmeticPattern:
         if entire_request:
             # A bare date or identifier can share the arithmetic grammar.
             # A result slot or a complete arithmetic question frames the term.
-            if before and _ASKS_TO_COMPUTE_RE.fullmatch(before) and _blank_result_suffix(after):
+            if before and _blank_result_suffix(after) and (
+                _ASKS_TO_COMPUTE_RE.fullmatch(before) or _names_the_operation_written(before, found[0])
+            ):
                 return found
             if not before and after and after != "." and _blank_result_suffix(after):
                 return found
@@ -338,11 +351,28 @@ class _ArithmeticPattern:
         return found
 
 
+#: One word called out before the question.
+_AN_EXCLAMATION = re.compile(r"([^\W\d_]+)!\s+(?=\S)")
+
+
+def _after_an_exclamation(text: str) -> str:
+    """The question after a word called out before it ("Quick! ..."). A noun or a verb there may be part of it."""
+    called = _AN_EXCLAMATION.match(text)
+    if called is None:
+        return text
+    from core.language.english_grammar import parse
+
+    document = parse(called[0].strip())
+    if document is None or not len(document) or document[0].pos_ not in {"ADJ", "ADV", "INTJ"}:
+        return text
+    return text[called.end():]
+
+
 def complete_arithmetic_term(question: str) -> tuple[str, Fraction] | None:
     """Read the full requested term together with its exact rational value."""
     if len(question) > 4096:
         return None
-    text = _polite_math_body(_normalize_notation(question).strip())
+    text = _polite_math_body(_after_an_exclamation(_normalize_notation(question).strip()))
     if head := _ARITHMETIC_LIST_HEAD.match(text):
         # A single operator distributes over an explicit list of literals.
         # A unit, an unknown term or a condition leaves this reader open.

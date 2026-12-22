@@ -49,3 +49,24 @@ def test_a_question_read_in_part_is_left_open(question: str) -> None:
 @pytest.mark.parametrize(("question", "answer"), STILL_ANSWERED)
 def test_a_question_read_whole_is_answered(question: str, answer: float) -> None:
     assert requested_arithmetic_result(question) == pytest.approx(answer)
+
+
+@pytest.mark.parametrize(("question", "value"), [("Quick! (3 + 4) × 2 = ?", 14), ("Hello! What is 12 x 7?", 84)])
+def test_a_word_called_out_before_the_question_is_no_part_of_it(question, value):
+    from core.conversation.computable_math import complete_arithmetic_term
+
+    assert complete_arithmetic_term(question)[1] == value
+
+
+def test_a_noun_called_out_before_the_question_may_be_part_of_it():
+    from core.conversation.computable_math import complete_arithmetic_term
+
+    assert complete_arithmetic_term("Factorial! (3 + 4) × 2 = ?") is None
+
+
+def test_a_verb_that_names_the_operation_written_asks_for_it():
+    from core.conversation.computable_math import complete_arithmetic_term
+
+    assert complete_arithmetic_term("Divide 1,000 ÷ 8")[1] == 125
+    assert complete_arithmetic_term("Divide 6 + 3") is None
+    assert complete_arithmetic_term("Divide 1,000 ÷ 8 + 2") is None

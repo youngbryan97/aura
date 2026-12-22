@@ -1899,11 +1899,12 @@ def _time_to_answer() -> float:
 
 
 def _worked_out(question: str) -> str:
-    """Give the exact value of the question's single complete calculation."""
-    from core.reasoning.mechanisms import arithmetic_question_value
+    """Give the exact value of a question that is one calculation and nothing else. It is typed, so a number that only
+    stands in the words ("Catch-22") or is one step of what is asked is no answer."""
+    from core.conversation.computable_math import complete_arithmetic_term
 
-    value = arithmetic_question_value(str(question or ""))
-    return str(value) if value is not None else ""
+    term = complete_arithmetic_term(str(question or ""))
+    return str(term[1]) if term is not None else ""
 
 
 async def _an_answer_she_has(question: str) -> str | None:
