@@ -375,7 +375,17 @@ def ground_finite_trace(spec: GroundedFiniteTrace) -> dict[str, Any]:
                              "inventories": sorted(sorted(row) for row in inventory), "successors": sorted(results)})
                 inconsistent.add((before, action))
         elif len(results) > 1:
-            gaps.append({"kind": "reconcile_transition", "state": before, "action": action, "successors": sorted(results)})
+            ordered_results = sorted(results)
+            witnesses = []
+            for following in ordered_results[:2]:
+                first, last = occurrences[before, action, following][0]
+                witnesses.append({
+                    "successor": following,
+                    "before_sequence": first, "before_capture_sha256": captures[first].capture_sha256,
+                    "after_sequence": last, "after_capture_sha256": captures[last].capture_sha256,
+                })
+            gaps.append({"kind": "reconcile_transition", "state": before, "action": action,
+                         "successors": ordered_results, "witnesses": witnesses})
             inconsistent.add((before, action))
     for (before, action, after), samples in sorted(occurrences.items()):
         if (before, action) in inconsistent:

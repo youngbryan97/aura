@@ -65,9 +65,21 @@ async def test_grounding_discovers_state_signatures_without_supplied_state_names
     assert result.receipt["worker_evidence"]["observed_state_signatures"] == proof["observed_state_signatures"]
 
     changed = repeat.model_copy(update={"after": capture(3, 50, [])})
-    contradictory = ground_finite_trace(spec.model_copy(update={"trials": [spec.trials[0], changed]}))
+    conflicting_spec = spec.model_copy(update={"trials": [spec.trials[0], changed]})
+    contradictory = ground_finite_trace(conflicting_spec)
     assert contradictory["status"] == "unresolved"
-    assert contradictory["next_observation"]["kind"] == "reconcile_transition"
+    gap = contradictory["next_observation"]
+    assert gap["kind"] == "reconcile_transition"
+    assert {witness["successor"] for witness in gap["witnesses"]} == set(gap["successors"])
+    assert {witness["before_capture_sha256"]: witness["after_capture_sha256"] for witness in gap["witnesses"]} == {
+        start.capture_sha256: end.capture_sha256, changed.before.capture_sha256: changed.after.capture_sha256,
+    }
+    conflicting_request = json.dumps({"schema": "aura.native_problem.v1", "backend": "grounded finite trace",
+                                       "inputs": conflicting_spec.model_dump(mode="json", exclude_none=True)})
+    conflicting_answer = await work_out_native_problem(conflicting_request, within_s=8)
+    assert conflicting_answer is not None and not conflicting_answer.complete
+    assert "from the same measured state reached different successors" in conflicting_answer.text
+    assert "0 → 1" in conflicting_answer.text and "2 → 3" in conflicting_answer.text
 
     blurred = start.model_copy(update={"measurements": {"indicator": [11, 13]}})
     unresolved = ground_finite_trace(spec.model_copy(update={"starting_read": blurred, "trials": [repeat]}))

@@ -979,6 +979,10 @@ def _grounded_finite_trace(given: Mapping[str, Any]) -> _EngineAnswer:
     detail = "The observations do not yet establish the requested scope."
     if gap and gap.get("kind") == "observe_outcome_inventory":
         detail += f" Obtain the full list of possible outcomes of {gap['action']!r} at {gap['state']!r}."
+    elif gap and gap.get("kind") == "reconcile_transition":
+        pairs = [f"{witness['before_sequence']} → {witness['after_sequence']}" for witness in gap["witnesses"]]
+        detail += (f" Trials of {gap['action']!r} from the same measured state reached different successors."
+                   f" Compare capture pairs {' and '.join(pairs)} for an unmeasured distinction or a variable outcome.")
     elif gap and gap.get("kind"):
         detail += f" The next evidence gap is {gap['kind'].replace('_', ' ')}."
         axes = sorted(set(gap.get("sample_axes", ())) | set(gap.get("before_sample_axes", ()))
@@ -998,9 +1002,11 @@ def _grounded_finite_trace(given: Mapping[str, Any]) -> _EngineAnswer:
                     detail += (f" An exact reading of {label} {stage} would leave at most"
                                f" {count} candidate {'state' if count == 1 else 'states'} under these anchors.")
         if axes and not any(measurement for _, measurement in recommended):
-            detail += " A fresh or more precise reading could distinguish the remaining anchors on " + ", ".join(
-                json.dumps(axis) for axis in axes
-            ) + "."
+            labels = ", ".join(json.dumps(axis) for axis in axes)
+            if spec.anchors is None:
+                detail += f" State discovery needs exact readings on {labels}."
+            else:
+                detail += f" A fresh or more precise reading could distinguish the remaining anchors on {labels}."
     return asked, "the capture model remains open", detail, result
 
 

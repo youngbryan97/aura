@@ -563,6 +563,10 @@ Missing coordinates and conflicting successors leave the graph unresolved.
 Window captures retain the declared measurement axes even when a reading
 is unavailable. An unread axis cannot disappear from the state definition
 merely because it was absent throughout the trace.
+When two accepted trials disagree under one measured state and action, the
+grounding receipt keeps a capture pair for each competing successor. The
+reply names the two pairs so the readings can be compared for an omitted
+state variable or an outcome that varies across trials.
 The capture-derived identities carry no terminal values. The [grounding
 controls](../tests/test_grounded_finite_trace.py) exercise both paths.
 Separate reads within the same capture scope can settle a missing control
