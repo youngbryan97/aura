@@ -15,13 +15,13 @@ Below is the full inventory. Use a guide for an explanation and a dated record f
 
 [Guides](#guide-or-reference) · [Open work](#living-status-or-append-only-ledger) · [Standards and policies](#standard-policy-or-contributor-reference) · [Generated references](#generated-reference) · [Historical records](#historical-or-frozen-record)
 
-**1027 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
+**1028 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
 
 Definitions, examples and reading notes come from [the reviewed topic catalogue](../config/documentation_reading_topics.json). Regenerate navigation with `python tools/render_reader_navigation.py`; verify it with `--check`.
 
 ## Guide or reference
 
-179 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
+180 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
 
 | Page | Plain-language context |
 |---|---|
@@ -204,6 +204,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [orjson 3.13.0 with its four published flaws fixed](../third_party/orjson/README.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
 | [Replicate the substrate battery on your Mac](../tools/replicate/README.md) | [ISC and the subjecthood research](PLAIN_ENGLISH_GUIDE.md#isc) |
 | [Unattended LoRA Training (macOS)](../training/README_UNATTENDED.md) | [Learning and kept procedures](PLAIN_ENGLISH_GUIDE.md#learning) |
+| [What her reader of ordinary requests is taught](../training/pointing_at_words/README.md) | [Learning and kept procedures](PLAIN_ENGLISH_GUIDE.md#learning) |
 
 ## Living status or append-only ledger
 
