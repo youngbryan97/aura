@@ -111,3 +111,26 @@ async def test_separate_native_workers_recover_a_decision_without_a_supplied_sou
     task = await solve("finite trace model", _trace())
     assert "reused outcomes for 1 decision class" in task.text
     assert task.receipt["worker_evidence"]["abstraction"]["optimal_actions"].count(["publish"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_native_workers_share_outcomes_only_within_an_admitted_principal(tmp_path, monkeypatch):
+    from core.cognition.native_problem import work_out_native_problem
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    monkeypatch.setenv("AURA_STATE_ROOT", str(tmp_path))
+
+    async def solve(principal, surface, session, backend, inputs):
+        with bind_shared_past_scope(SharedPastScope(session, principal, surface)):
+            result = await work_out_native_problem(json.dumps({
+                "schema": "aura.native_problem.v1", "backend": backend, "inputs": inputs,
+            }), within_s=8)
+        assert result is not None and result.complete
+        return result
+
+    await solve("first", "owner", "train", "finite history game", {"world": _board()})
+    for principal, surface in (("second", "owner"), ("first", "guest"), ("", "owner")):
+        answer = await solve(principal, surface, "test", "finite trace model", _trace())
+        assert "reused outcomes" not in answer.text
+    answer = await solve("first", "owner", "test", "finite trace model", _trace())
+    assert "reused outcomes for 1 decision class" in answer.text

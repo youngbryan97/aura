@@ -1931,14 +1931,24 @@ async def _run_worker(engine: str, given: Mapping[str, Any], *, within_s: float)
     import signal
     import subprocess
 
+    from core.conversation.our_shared_past import current_shared_past_scope
     from core.governance_context import local_internal_governed_scope
+    from core.runtime.chat_delivery_journal import canonical_request_hash
     from core.runtime.constrained_exec import scrubbed_env
     from core.runtime.state_ownership import state_root
     from core.runtime.subprocess_gateway import get_subprocess_gateway
 
     logger = logging.getLogger("Aura.Cognition.WorkedApart")
     problem = json.dumps({"engine": engine, "given": {**given, "within_s": within_s}})
-    env = scrubbed_env(AURA_STATE_ROOT=str(state_root()))
+    scope = current_shared_past_scope()
+    family = ""
+    if scope is not None:
+        family = "unresolved"
+        if scope.principal_id and scope.principal_surface:
+            family = canonical_request_hash({"surface": scope.principal_surface, "principal": scope.principal_id})
+    # This namespace comes from the admitted conversation. A form cannot
+    # choose which other principal's work is available to the worker.
+    env = scrubbed_env(AURA_STATE_ROOT=str(state_root()), AURA_FINITE_OUTCOME_SCOPE=family)
     try:
         with local_internal_governed_scope("cognition.worked_apart", domain="tool_execution", receipt_prefix="worked-apart",
                                            constraints={"artifact": "aura.worked_apart.v1", "operation": engine}):

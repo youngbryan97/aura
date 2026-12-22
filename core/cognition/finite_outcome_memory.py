@@ -1,6 +1,7 @@
 """Reuse verified decision classes without retaining observations or control names."""
 from __future__ import annotations
 
+import os
 import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
@@ -57,6 +58,9 @@ class FiniteOutcomeMemory:
 
     def __init__(self, path: Path | None = None) -> None:
         self.store = FloorPolicyMemory(path or state_root() / "data" / "finite_outcome_classes.sqlite3")
+        scope = os.environ.get("AURA_FINITE_OUTCOME_SCOPE", "")
+        self._family = f"{_FAMILY}:{scope}" if scope else _FAMILY
+        self._retention_allowed = scope != "unresolved"
         self.reused_decisions = 0
         self.rejected = 0
         self.retained = False
@@ -65,9 +69,11 @@ class FiniteOutcomeMemory:
         """Recheck sources, match structure, then lift only matching decisions into this task."""
         self.reused_decisions = self.rejected = 0
         self.retained = False
+        if not self._retention_allowed:
+            return {}
         sources = []
         try:
-            for raw in self.store.candidates(_FAMILY):
+            for raw in self.store.candidates(self._family):
                 try:
                     source = FiniteOutcomeSource.model_validate(raw)
                     if len(source.world.states) > _MAX_CLASSES or not recheck_finite_outcomes(source.world, source.receipt):
@@ -96,9 +102,11 @@ class FiniteOutcomeMemory:
             return {}
 
     def keep(self, world: FiniteObservationWorld, proof: Mapping[str, Any]) -> None:
+        if not self._retention_allowed:
+            return
         try:
             source = _anonymous_source(world, proof)
-            self.retained = source is not None and self.store.keep(_FAMILY, source.model_dump(mode="json"))
+            self.retained = source is not None and self.store.keep(self._family, source.model_dump(mode="json"))
         except (OSError, sqlite3.Error, ValueError, RecursionError) as exc:
             record_degradation("finite_outcome_memory", exc, action="returned the checked policy without retaining it")
 
