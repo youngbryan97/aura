@@ -669,6 +669,15 @@ with no training support. The evaluation receipt binds the grouping,
 the source certificate, and the observed sample counts.
 [Evaluator controls](../tests/test_observed_task_learning.py)
 
+The evaluator can score a separate trace against its frozen training
+estimates and compare them with the training mean on the same observations.
+It rejects a shared nonterminal reading and reports coverage separately
+from error. An unsupported feature class receives no prediction. The
+local SQLite check measured different record IDs and confirmed that the
+projected estimates beat the training-mean baseline on the scored readings.
+The feature projection and both traces are supplied. This measures
+bounded evaluator transfer under that projection.
+
 The same replay can follow a recorded action with several outcomes when
 the trace supplies and verifies its outcome inventory. The proof counts
 real control actions on the worst branch. A fresh observation and, when

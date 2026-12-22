@@ -473,3 +473,44 @@ async def test_native_evaluator_checks_the_policy_against_indistinguishable_stat
     assert answer.receipt["worker_evidence"]["replay_policy"] == {
         "status": "proved", "worst_case_actions": 3, "initial_action": "sample",
     }
+
+
+@pytest.mark.asyncio
+async def test_native_evaluator_scores_held_out_sqlite_readings_and_keeps_unsupported_classes_open(tmp_path):
+    from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, work_out_native_problem
+
+    first = _Transaction(tmp_path / "training.sqlite", 31)
+    second = _Transaction(tmp_path / "holdout.sqlite", 97)
+    try:
+        traces = [_learn(db.instrument())[1]["trace"] for db in (first, second)]
+    finally:
+        first.close()
+        second.close()
+
+    def project(trace):
+        return {
+            observation: str(_features(StateObservation.model_validate(row)))
+            for row in trace["states"].values() if row["terminal"] is None
+            for observation in (row["observation"],)
+        }
+
+    training = project(traces[0])
+    held = project(traces[1])
+    held[next(iter(held))] = "new class"
+    request = {"schema": "aura.native_problem.v1", "backend": "observed task evaluation", "inputs": {
+        "trace": traces[0], "feature_classes": training, "estimate": ["new class"],
+        "holdout": {"trace": traces[1], "feature_classes": held},
+    }}
+    result = await work_out_native_problem(json.dumps(request), max_chars=OBSERVED_PROBLEM_CHARS, within_s=8)
+    assert result is not None and result.complete
+    evidence = result.receipt["worker_evidence"]
+    assert evidence["estimates"] == {"new class": None}
+    measured = evidence["holdout"]
+    assert 0 < measured["scored"] < measured["observations"]
+    assert measured["unsupported_classes"] == ["new class"]
+    assert measured["certificate_sha256"] != evidence["source_certificate_sha256"]
+    assert measured["mean_absolute_error"] < measured["baseline_mean_absolute_error"]
+
+    request["inputs"]["holdout"] = {"trace": traces[0], "feature_classes": training}
+    leaked = await work_out_native_problem(json.dumps(request), max_chars=OBSERVED_PROBLEM_CHARS, within_s=8)
+    assert leaked is not None and not leaked.complete and "absent from training" in leaked.text

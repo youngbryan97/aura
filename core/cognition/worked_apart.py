@@ -1046,6 +1046,14 @@ def _observed_task_evaluation(given: Mapping[str, Any]) -> _EngineAnswer:
             observations = "observation" if count == 1 else "observations"
             estimates.append(f"{quoted} has a mean outcome of {row['mean']:.4g} across {count} observed {observations}.")
     detail = " ".join(estimates)
+    if (held := receipt.get("holdout")) is not None:
+        detail += f" Scored {held['scored']} of {held['observations']} held-out observations against checked outcomes."
+        if held["scored"]:
+            detail += (f" Mean absolute error was {held['mean_absolute_error']:.4g}."
+                       f" The training-mean baseline had error {held['baseline_mean_absolute_error']:.4g}"
+                       " on the same observations.")
+        if held["unsupported_classes"]:
+            detail += " No training estimate covered " + ", ".join(map(json.dumps, held["unsupported_classes"])) + "."
     if (policy := receipt.get("replay_policy")) is not None:
         if policy["status"] == "proved":
             bound = policy["worst_case_actions"]

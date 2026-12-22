@@ -95,24 +95,72 @@ def fit_observed_task_evaluator(
 _FeatureClass = Annotated[str, Field(min_length=1, max_length=128)]
 
 
-class ObservedTaskEvaluation(BaseModel):
-    """Fit an evaluator from observed trials and a declarative observation projection."""
+class ObservedTaskProjection(BaseModel):
+    """One trace and the feature class assigned to each of its public readings."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     trace: FiniteTraceSpec
     feature_classes: dict[Annotated[str, Field(max_length=256)], _FeatureClass] = Field(max_length=FINITE_STATE_LIMIT)
+
+    def checked_task(self, *, memory: FiniteOutcomeMemory | None = None) -> ObservedTask:
+        task = ObservedTask.from_trace(self.trace, memory=memory)
+        observed = {row.observation for name, row in task.world.states.items()
+                    if row.terminal is None and name not in task._environment_resolvers}
+        if self.feature_classes.keys() != observed:
+            raise ValueError("the projection must assign a class to each distinct nonterminal observation")
+        return task
+
+
+class ObservedTaskEvaluation(ObservedTaskProjection):
+    """Fit and optionally measure transfer to separately supplied observations."""
+
     estimate: list[_FeatureClass] = Field(min_length=1, max_length=32)
     check_replay_policy: bool = False
+    holdout: ObservedTaskProjection | None = None
+
+
+def _holdout_evaluation(
+    fitted: dict[Hashable, ObservedEstimate], holdout: ObservedTaskProjection,
+) -> dict[str, Any]:
+    task = holdout.checked_task()
+    world, proof = task._checked_snapshot()
+    groups = proof["class_by_state"]
+    # Keep each public reading and verified outcome class once. A hidden
+    # distinction may give one public reading more than one checked value.
+    readings = {(row.observation, groups[name]) for name, row in world.states.items()
+                if row.terminal is None and name not in task._environment_resolvers}
+    baseline = sum(value.mean * value.samples for value in fitted.values()) / max(
+        1, sum(value.samples for value in fitted.values()),
+    )
+    errors = []
+    baseline_errors = []
+    unsupported = set()
+    for observation, group in sorted(readings):
+        label = holdout.feature_classes[observation]
+        estimate = fitted.get(label)
+        if estimate is None:
+            unsupported.add(label)
+            continue
+        value = proof["outcomes"][group][0]
+        errors.append(abs(value - estimate.mean))
+        baseline_errors.append(abs(value - baseline))
+    return {
+        "certificate_sha256": proof["receipt_sha256"],
+        "feature_projection_sha256": canonical_request_hash(holdout.feature_classes),
+        "observations": len(readings),
+        "scored": len(errors),
+        "unsupported_classes": sorted(unsupported),
+        "mean_absolute_error": sum(errors) / len(errors) if errors else None,
+        "baseline_mean_absolute_error": sum(baseline_errors) / len(baseline_errors) if baseline_errors else None,
+    }
 
 
 def evaluate_observed_task(spec: ObservedTaskEvaluation, *, memory: FiniteOutcomeMemory | None = None) -> dict[str, Any]:
     """Report means with their support, grounded in a rechecked outcome certificate."""
-    task = ObservedTask.from_trace(spec.trace, memory=memory)
-    observed = {row.observation for name, row in task.world.states.items()
-                if row.terminal is None and name not in task._environment_resolvers}
-    if spec.feature_classes.keys() != observed:
-        raise ValueError("the projection must assign a class to each distinct nonterminal observation")
+    if spec.holdout is not None and spec.feature_classes.keys() & spec.holdout.feature_classes.keys():
+        raise ValueError("the holdout must use nonterminal readings absent from training")
+    task = spec.checked_task(memory=memory)
     fitted = fit_observed_task_evaluator(task, lambda reading: spec.feature_classes[reading.observation])
     body = {
         "schema": "aura.observed_task_estimates.v1", "status": "proved",
@@ -121,6 +169,8 @@ def evaluate_observed_task(spec: ObservedTaskEvaluation, *, memory: FiniteOutcom
         "estimates": {label: asdict(value) if (value := fitted.get(label)) is not None else None
                       for label in spec.estimate},
     }
+    if spec.holdout is not None:
+        body["holdout"] = _holdout_evaluation(fitted, spec.holdout)
     if spec.check_replay_policy:
         world, certificate = task._checked_snapshot()
         policy, reason = _observable_policy(world, certificate, task._environment_resolvers)
