@@ -209,3 +209,39 @@ def test_how_she_is_is_read_when_she_is_asked_and_not_remembered_from_before(mon
         state.affect.valence = valence
         given.append(float(own.her_own_answer(said, state).answer))
     assert given[0] > given[2] > given[1], given
+
+
+@pytest.mark.parametrize(("said", "seconds"), [
+    ("Suppose I asked you in ten minutes: '", 600.0), ("ten minutes from now", 600.0), ("in an hour", 3600.0), ("in 30 seconds", 30.0),
+    ("Suppose I asked you: '", None), ("of the last hour", None), ("in the last ten minutes", None),
+])
+def test_a_time_ahead_is_read_and_a_time_gone_by_is_not_one(said, seconds) -> None:
+    from core.language.stated_window import seconds_ahead
+
+    assert seconds_ahead(said) == seconds
+
+
+def test_what_she_will_want_later_is_not_what_she_wants_having_just_had_it(record) -> None:
+    """Having just had a thing holds the want for it down, and that comes back. She can run it forward without living it."""
+    _met(record, "Tea", 0.6), _met(record, "Coffee", 0.3)
+    which_she_would_rather(record, ["topic:Tea", "topic:Coffee"])
+    dynamics = record._engine.dynamics
+    dynamics.consummate("topic:Tea", 0.9)
+    held, seen = dynamics.satiation("topic:Tea").suppression, record._engine.salience._records["topic:Tea"].last_wanting
+    asked = f"Suppose I asked you in ten minutes: '{TEA_OR_COFFEE}'. Which would you choose? Answer with only that word."
+    assert own.her_own_answer(asked).answer == "tea"
+    assert record._engine.salience._records["topic:Tea"].last_wanting == seen
+    assert dynamics.satiation("topic:Tea").suppression == pytest.approx(held, rel=1e-3)
+    assert own.her_own_answer(TEA_OR_COFFEE).answer == "coffee"
+
+
+def test_how_she_will_feel_later_is_not_made_up(monkeypatch) -> None:
+    _feeling(monkeypatch, 0.5)
+    assert own.her_own_answer("Suppose I asked you in ten minutes: 'How are you feeling, on a scale of 0 to 10?' What would you say?") is None
+
+
+def test_with_her_reading_of_herself_withheld_she_has_no_answer_of_her_own(record, monkeypatch) -> None:
+    _met(record, "Tea", 0.6), _met(record, "Coffee", 0.1), _feeling(monkeypatch, 0.5)
+    monkeypatch.setenv("AURA_READINGS_OF_HERSELF", "withheld")
+    assert own.her_own_answer(TEA_OR_COFFEE) is None
+    assert own.her_own_answer("How are you feeling, on a scale of 0 to 10?") is None

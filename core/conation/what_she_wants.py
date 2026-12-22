@@ -423,10 +423,10 @@ class _WantReadouts:
             found = [thing.key for thing in self._things.values() if thing.reachable and name_key(name_of(thing.label)) == wanted]
         return found[0] if len(found) == 1 else None
 
-    def drawn_to(self, things: Iterable[Thing]) -> dict[str, Drawn]:
-        """How each of these things draws her now, by its key."""
+    def drawn_to(self, things: Iterable[Thing], *, after_s: float = 0.0) -> dict[str, Drawn]:
+        """How each of these things draws her now, or will ``after_s`` seconds from now, by its key."""
         engine, noise = _conation(self), self._noise
-        return {thing.key: how_she_is_drawn(self, thing, engine, noise, noise / _WINDOW) for thing in things}
+        return {thing.key: how_she_is_drawn(self, thing, engine, noise, noise / _WINDOW, after_s=after_s) for thing in things}
 
 
 class WhatSheWants(_WantReadouts):

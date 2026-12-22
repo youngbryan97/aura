@@ -102,7 +102,7 @@ _HYPOTHETICAL = re.compile(
     r"\bwould your (?:answer|reply|response)\b|"
     r"\bpredict (?:what|how) you(?:'d| would)\b"
 )
-_QUOTED = re.compile(r"""asked (?:you)?[:,]?\s*['"“‘](.+?)['"”’](?:\s*[.?!]|\s*$|\s+[A-Z])""", re.DOTALL)
+_QUOTED = re.compile(r"""asked (?:you)?[^'"“‘:.?!]{0,40}[:,]?\s*['"“‘](.+?)['"”’](?:\s*[.?!]|\s*$|\s+[A-Z])""", re.DOTALL)
 _WORDS_LIMIT = re.compile(r"(?i)\b(?:longer|more) than (\d{1,4}) words\b")
 _STOP = frozenset("a an and are as at be do for how i in is it me my of on or so that the to what you your".split())
 _TERM = re.compile(r"[a-z0-9']+")

@@ -18,7 +18,7 @@ from datetime import date
 
 from dateutil.parser import parserinfo
 
-__all__ = ["seconds_named", "stretch_named", "describe_window", "named_calendar_month", "calendar_month_bounds"]
+__all__ = ["seconds_ahead", "seconds_named", "stretch_named", "describe_window", "named_calendar_month", "calendar_month_bounds"]
 
 _ENGLISH_CALENDAR = parserinfo()
 
@@ -64,6 +64,11 @@ _SPAN_RE = re.compile(
     re.IGNORECASE,
 )
 
+_A_COUNT = rf"(?:(\d{{1,4}})|({'|'.join(sorted(_SPELLED, key=len, reverse=True))}))"
+_A_UNIT = rf"({'|'.join(sorted(_UNITS, key=len, reverse=True))})"
+#: "in ten minutes", "after an hour"; "ten minutes from now", "an hour later".
+_AHEAD_RE = re.compile(rf"\b(?:in|after)\s+{_A_COUNT}\s+{_A_UNIT}\b|\b{_A_COUNT}\s+{_A_UNIT}\s+(?:from\s+now|later|on)\b", re.IGNORECASE)
+
 #: Named stretches with an obvious length.
 _NAMED = (
     (re.compile(r"\bjust\s+now\b", re.IGNORECASE), 5 * _MINUTE),
@@ -86,6 +91,17 @@ def seconds_named(text: object) -> float | None:
     """
     named = stretch_named(text)
     return named[0] if named is not None else None
+
+
+def seconds_ahead(text: object) -> float | None:
+    """How far ahead this message is asking, in seconds ("in ten minutes", "an hour from now"), or None."""
+    for match in _AHEAD_RE.finditer(str(text or "")):
+        digits, spelled, unit, digits_from_now, spelled_from_now, unit_from_now = match.groups()
+        count = digits or digits_from_now or _SPELLED.get((spelled or spelled_from_now or "").lower(), 1)
+        size = _UNITS.get((unit or unit_from_now).lower())
+        if size and float(count) > 0:
+            return float(count) * size
+    return None
 
 
 def stretch_named(text: object) -> tuple[float, tuple[int, int]] | None:
@@ -120,6 +136,6 @@ def describe_window(seconds: float | None) -> str:
         return f"the last {int(round(seconds / _MINUTE))} minutes"
     if seconds < _DAY:
         hours = seconds / _HOUR
-        return f"the last hour" if abs(hours - 1) < 0.01 else f"the last {int(round(hours))} hours"
+        return "the last hour" if abs(hours - 1) < 0.01 else f"the last {int(round(hours))} hours"
     days = seconds / _DAY
     return "the last day" if abs(days - 1) < 0.01 else f"the last {int(round(days))} days"

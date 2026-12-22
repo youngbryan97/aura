@@ -17,6 +17,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.brain.what_she_is_given import readings_of_herself_withheld
 from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Aura.HerOwnAnswer")
@@ -37,13 +38,18 @@ class OwnAnswer:
 def her_own_answer(said: str, state: Any = None) -> OwnAnswer | None:
     """Her answer to ``said`` from her own records, or None where they settle nothing. ``state`` is her state as it stands."""
     said = str(said or "").strip()
-    if not said:
+    if not said or readings_of_herself_withheld():
         return None
     try:
+        from core.language.stated_window import seconds_ahead
         from core.self.how_i_answer import asks_how_she_would_answer, the_question_inside
 
         # Asked what she would answer, she answers it to herself. Working it out changes nothing in her record.
         inside = the_question_inside(said) if asks_how_she_would_answer(said) else ""
+        later = seconds_ahead(said.replace(inside, "")) if inside else None
+        if later:
+            # Her wants she can run forward. How she will feel is not hers to say from here, so that is left unanswered.
+            return _which_she_would_rather(inside, after_s=later)
         return _how_she_is(inside or said, state) or _which_she_would_rather(inside or said)
     except (ImportError, ArithmeticError, AttributeError, LookupError, OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("her_own_answer", exc, severity="warning",
@@ -102,7 +108,7 @@ def _choice_put_to_her(said: str) -> Any:
     return offer if hers else None
 
 
-def _which_she_would_rather(said: str) -> OwnAnswer | None:
+def _which_she_would_rather(said: str, *, after_s: float = 0.0) -> OwnAnswer | None:
     offer = _choice_put_to_her(said)
     if offer is None:
         return None
@@ -111,11 +117,11 @@ def _which_she_would_rather(said: str) -> OwnAnswer | None:
 
     record = get_what_she_wants()
     called = {record.called(name) or record.called(_as_her_library_calls_it(name)) or f"topic:{name}": name for name in offer.things}
-    rather = which_she_would_rather(record, called)
+    rather = which_she_would_rather(record, called, after_s=after_s)
     if rather.chosen is None:
         logger.info("Asked to choose between %d things, and her record tells none of them apart.", len(offer.things))
         return None
-    return OwnAnswer(called[rather.chosen], "preference", rather.as_dict())
+    return OwnAnswer(called[rather.chosen], "preference", {**rather.as_dict(), "after_s": after_s})
 
 
 def _as_her_library_calls_it(name: str) -> str:

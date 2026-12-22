@@ -36,8 +36,9 @@ class Drawn:
     stake: float
 
 
-def how_she_is_drawn(record: Any, thing: Any, engine: Any, noise: float, floor: float) -> Drawn:
-    """One thing of hers, appraised as it stands now. ``floor`` is the least variance a contact can leave."""
+def how_she_is_drawn(record: Any, thing: Any, engine: Any, noise: float, floor: float, *, after_s: float = 0.0) -> Drawn:
+    """One thing of hers, appraised as it stands now, or as it will ``after_s`` seconds from now. ``floor`` is the least
+    variance a contact can leave."""
     gain = thing.unsure / (thing.unsure + noise)
     after = max(floor, thing.unsure * (1.0 - gain))
     # What she has to go on. Curiosity needs a foothold: it rises with how much of an exchange the thing was, and something
@@ -62,6 +63,7 @@ def how_she_is_drawn(record: Any, thing: Any, engine: Any, noise: float, floor: 
         observed_errors=tuple(thing.prediction_errors),
         prior_variance=[thing.unsure],
         posterior_variance=[after],
+        after_s=after_s,
     )
     return Drawn(state, float(engine.utility(state)), pictured, stake)
 
@@ -80,11 +82,12 @@ class Rather:
                 "worth": {key: round(value, 6) for key, value in self.worth.items()}}
 
 
-def which_she_would_rather(record: Any, offered: Iterable[str]) -> Rather:
-    """Her preference among ``offered``, each a thing's key in her record ("topic:Tea")."""
+def which_she_would_rather(record: Any, offered: Iterable[str], *, after_s: float = 0.0) -> Rather:
+    """Her preference among ``offered``, each a thing's key in her record ("topic:Tea"): the one she has now, or the one she
+    will have ``after_s`` seconds from now."""
     keys = [str(key) for key in dict.fromkeys(offered) if str(key).strip()]
     met = {key: thing for key in keys if (thing := record.thing(key)) is not None and thing.contacts > 0}
-    drawn = record.drawn_to(met.values())
+    drawn = record.drawn_to(met.values(), after_s=after_s)
     worth = {}
     for key in keys:
         thing = met.get(key)

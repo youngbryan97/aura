@@ -262,10 +262,15 @@ class ConativeDynamics:
         """Record that a motive was satisfied. Suppresses it, then recovers."""
         return self.satiation(key).consume(completeness)
 
-    def attenuate(self, key: str, magnitude: float) -> float:
-        """Apply recent satisfaction to a freshly computed magnitude."""
+    def attenuate(self, key: str, magnitude: float, *, after_s: float = 0.0) -> float:
+        """Apply recent satisfaction to a freshly computed magnitude, as it stands or as it will after ``after_s`` seconds."""
         state = self._satiation.get(key)
-        return magnitude if state is None else state.apply(magnitude)
+        if state is None:
+            return magnitude
+        if after_s <= 0.0:
+            return state.apply(magnitude)
+        left = state.decay() * half_life_decay(state.RECOVERY_HALF_LIFE_S, after_s)
+        return max(0.0, float(magnitude) * (1.0 - left))
 
     # ── frustration ──────────────────────────────────────────────────────
 

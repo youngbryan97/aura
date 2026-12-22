@@ -226,8 +226,12 @@ class ConationEngine:
         norm_violation: float = 0.0,
         governed: bool = False,
         theory_of_mind: float = 1.0,
+        after_s: float = 0.0,
     ) -> ConativeState:
         """Build the typed motivational stance toward one incentive.
+
+        ``after_s`` asks how it will stand that many seconds from now if nothing else happens: what having just had it
+        holds down will have come back. A moment only pictured is not one she lived, so it leaves no trace on her.
 
         ``theory_of_mind`` scales the comparison sting, which needs a model of
         the other as somebody who could have been you. A system without one
@@ -373,12 +377,13 @@ class ConationEngine:
             relevance=incentive.homeostatic_relevance,
             cue_salience=incentive.cue_salience,
         )
-        wanting = self.dynamics.attenuate(incentive.key, wanting)
-        self.salience.observe(incentive.key, wanting)
-        if dominant is not None:
-            self.salience.attribute(incentive.key, dominant)
-        self.access.observe_want(incentive.key, wanting)
-        self.dynamics.register_motive(wanting)
+        wanting = self.dynamics.attenuate(incentive.key, wanting, after_s=after_s)
+        if after_s <= 0.0:
+            self.salience.observe(incentive.key, wanting)
+            if dominant is not None:
+                self.salience.attribute(incentive.key, dominant)
+            self.access.observe_want(incentive.key, wanting)
+            self.dynamics.register_motive(wanting)
         borrowed = next(
             (r for r in available if r.origin is ValueOrigin.VICARIOUS), None
         )
@@ -430,6 +435,8 @@ class ConationEngine:
             sting=sting,
             sting_evidence=sting_evidence,
         )
+        if after_s > 0.0:
+            return state
         self._last_state = state
         if len(self._states) >= self.MAX_TRACKED_STATES:
             self._states.pop(next(iter(self._states)), None)
