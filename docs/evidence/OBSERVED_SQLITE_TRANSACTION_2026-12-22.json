@@ -1,0 +1,711 @@
+{
+  "schema": "aura.observed_task_evidence.v1",
+  "recorded_at": "2026-12-22T09:43:08.373370+00:00",
+  "environment": "SQLite file-backed database",
+  "objective": "Commit a related account and invoice and read them from an independent connection.",
+  "scope": {
+    "controls": "Caller-supplied instrument exposing four one-use operations.",
+    "state_identity": "Public action history.",
+    "reset": "Fresh database with the same schema and record.",
+    "terminal_observation": "The instrument reports the transaction result after a commit attempt.",
+    "learning": "A categorical evaluator fit to nonterminal outcomes in the verified acquisition graph.",
+    "holdout": "Two readings from a fresh database using a different record identifier.",
+    "signed_chat": "Checked the attached observed trace without model generation."
+  },
+  "source": {
+    "schema": "aura.native_problem.v1",
+    "backend": "finite trace model",
+    "inputs": {
+      "start": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "states": {
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945": {
+          "observation": "{\"account\":0,\"invoice\":0,\"record\":413,\"tried\":{}}",
+          "owner": "hers",
+          "terminal": null,
+          "legal_actions": [
+            "commit",
+            "defer checks",
+            "write account",
+            "write invoice"
+          ]
+        },
+        "cf88fdb61a9129abf235a7db86840a8d84be526ffe919b796fa309aaef2e85a7": {
+          "observation": "{\"account\":0,\"invoice\":0,\"record\":413,\"tried\":{\"commit\":true}}",
+          "owner": "hers",
+          "terminal": -1,
+          "legal_actions": null
+        },
+        "50bd326f6527eb6af24e05df434e27e5c50ff83d7b4064c0f11ebbe3430dc844": {
+          "observation": "{\"account\":0,\"invoice\":0,\"record\":413,\"tried\":{\"defer checks\":true}}",
+          "owner": "hers",
+          "terminal": null,
+          "legal_actions": [
+            "commit",
+            "write account",
+            "write invoice"
+          ]
+        },
+        "3889e77a6f83a6ec863f2d8800ad09ee51a246edf5d8cbcb426abbeedc18dc18": {
+          "observation": "{\"account\":1,\"invoice\":0,\"record\":413,\"tried\":{\"write account\":true}}",
+          "owner": "hers",
+          "terminal": null,
+          "legal_actions": [
+            "commit",
+            "defer checks",
+            "write invoice"
+          ]
+        },
+        "b8995bd7c6a6edd2a160ef319121c1467bb9c0ff8912a8835464db47553fdf3b": {
+          "observation": "{\"account\":0,\"invoice\":0,\"record\":413,\"tried\":{\"write invoice\":false}}",
+          "owner": "hers",
+          "terminal": null,
+          "legal_actions": [
+            "commit",
+            "defer checks",
+            "write account"
+          ]
+        },
+        "20af2f782a73f0d1d7a310247b315ef4a8a555483529ebe923ffdaaeef9a4a60": {
+          "observation": "{\"account\":0,\"invoice\":0,\"record\":413,\"tried\":{\"commit\":true,\"defer checks\":true}}",
+          "owner": "hers",
+          "terminal": -1,
+          "legal_actions": null
+        },
+        "edc6c6b1568c0c3379d7b8982cdbae7c8b7769bd4fc559e075f2ee2b05b272ab": {
+          "observation": "{\"account\":1,\"invoice\":0,\"record\":413,\"tried\":{\"defer checks\":true,\"write account\":true}}",
+          "owner": "hers",
+          "terminal": null,
+          "legal_actions": [
+            "commit",
+            "write invoice"
+          ]
+        },
+        "cdd0b18038adc989de99dce6677e1111379a40808562de9a3dca11b0d058cb02": {
+          "observation": "{\"account\":0,\"invoice\":1,\"record\":413,\"tried\":{\"defer checks\":true,\"write invoice\":true}}",
+          "owner": "hers",
+          "terminal": null,
+          "legal_actions": [
+            "commit",
+            "write account"
+          ]
+        },
+        "5bcbf8b0bd72e828c86698be2994acbc3680b489a0f119bbcbca05f27e483e96": {
+          "observation": "{\"account\":1,\"invoice\":0,\"record\":413,\"tried\":{\"commit\":true,\"write account\":true}}",
+          "owner": "hers",
+          "terminal": -1,
+          "legal_actions": null
+        },
+        "3769240db7bd2643b9d73bc27256e78504210f223ed92b2b7f9016e05d66bb5a": {
+          "observation": "{\"account\":1,\"invoice\":0,\"record\":413,\"tried\":{\"defer checks\":true,\"write account\":true}}",
+          "owner": "hers",
+          "terminal": null,
+          "legal_actions": [
+            "commit",
+            "write invoice"
+          ]
+        },
+        "4799dcc91ab8f59b50d9c7cc80e5914b9e91352e8d677b7662c5ef81229b6eb8": {
+          "observation": "{\"account\":1,\"invoice\":1,\"record\":413,\"tried\":{\"write account\":true,\"write invoice\":true}}",
+          "owner": "hers",
+          "terminal": null,
+          "legal_actions": [
+            "commit",
+            "defer checks"
+          ]
+        },
+        "99a11922ec9fc51569d3a9a1813c6e30e049c14adabedea3e4017ca03c035714": {
+          "observation": "{\"account\":0,\"invoice\":0,\"record\":413,\"tried\":{\"commit\":true,\"write invoice\":false}}",
+          "owner": "hers",
+          "terminal": -1,
+          "legal_actions": null
+        },
+        "df0a89cf0bd613ff3fbd8c232abde35c5bbc31330ca716b8115e33c3e66a8e83": {
+          "observation": "{\"account\":0,\"invoice\":0,\"record\":413,\"tried\":{\"defer checks\":true,\"write invoice\":false}}",
+          "owner": "hers",
+          "terminal": null,
+          "legal_actions": [
+            "commit",
+            "write account"
+          ]
+        },
+        "d4362ca102967e151e82370b9e301ba6ea8c8252be7e1003f8cbb8401664fa28": {
+          "observation": "{\"account\":1,\"invoice\":0,\"record\":413,\"tried\":{\"write account\":true,\"write invoice\":false}}",
+          "owner": "hers",
+          "terminal": null,
+          "legal_actions": [
+            "commit",
+            "defer checks"
+          ]
+        },
+        "b12937f01e5833af30e51940dc73ace6ecaa9e76ef664b0d824a1b95b1563aba": {
+          "observation": "{\"account\":1,\"invoice\":0,\"record\":413,\"tried\":{\"commit\":true,\"defer checks\":true,\"write account\":true}}",
+          "owner": "hers",
+          "terminal": -1,
+          "legal_actions": null
+        },
+        "dc774d1114111a9c04f032449cb41b0e939ce1663dbfabc091b65fc6475c6529": {
+          "observation": "{\"account\":1,\"invoice\":1,\"record\":413,\"tried\":{\"defer checks\":true,\"write account\":true,\"write invoice\":true}}",
+          "owner": "hers",
+          "terminal": null,
+          "legal_actions": [
+            "commit"
+          ]
+        },
+        "35f816a9dc7c65cc52abcdc400531a55df8f6b77ba2366eb0f2e2332aee33794": {
+          "observation": "{\"account\":0,\"invoice\":1,\"record\":413,\"tried\":{\"commit\":false,\"defer checks\":true,\"write invoice\":true}}",
+          "owner": "hers",
+          "terminal": -1,
+          "legal_actions": null
+        },
+        "f143c4c5fdabd3ab206677b174b861200844acb76f8c31e1f44e67ff423ea5ea": {
+          "observation": "{\"account\":1,\"invoice\":1,\"record\":413,\"tried\":{\"defer checks\":true,\"write account\":true,\"write invoice\":true}}",
+          "owner": "hers",
+          "terminal": null,
+          "legal_actions": [
+            "commit"
+          ]
+        },
+        "0b0197cb26aa3e182dd0a1f435645d7d59b3ff888d89579414d71169710385fd": {
+          "observation": "{\"account\":1,\"invoice\":0,\"record\":413,\"tried\":{\"commit\":true,\"defer checks\":true,\"write account\":true}}",
+          "owner": "hers",
+          "terminal": -1,
+          "legal_actions": null
+        },
+        "413e959bddc912a02d1aeab7f0b45945b3a3fc8cd19a316be955deacd3fecc3b": {
+          "observation": "{\"account\":1,\"invoice\":1,\"record\":413,\"tried\":{\"defer checks\":true,\"write account\":true,\"write invoice\":true}}",
+          "owner": "hers",
+          "terminal": null,
+          "legal_actions": [
+            "commit"
+          ]
+        },
+        "4b4652ca81d37781dca9de659d24aa75fe94554dff3e45f5b3f985a3dce54b4b": {
+          "observation": "{\"account\":1,\"invoice\":1,\"record\":413,\"tried\":{\"commit\":true,\"write account\":true,\"write invoice\":true}}",
+          "owner": "hers",
+          "terminal": 1,
+          "legal_actions": null
+        },
+        "a28d78f0e7983c38eb68d009023499436ad0a74160532db8703df24c71556adc": {
+          "observation": "{\"account\":1,\"invoice\":1,\"record\":413,\"tried\":{\"defer checks\":true,\"write account\":true,\"write invoice\":true}}",
+          "owner": "hers",
+          "terminal": null,
+          "legal_actions": [
+            "commit"
+          ]
+        },
+        "0c6e78e4022a236fc74f0ca77e04f15e5a780924092af1c9267aec94ae053fce": {
+          "observation": "{\"account\":0,\"invoice\":0,\"record\":413,\"tried\":{\"commit\":true,\"defer checks\":true,\"write invoice\":false}}",
+          "owner": "hers",
+          "terminal": -1,
+          "legal_actions": null
+        },
+        "cc2f69d41b428cba4cc87f068b096e29758efae8e8d9056e5795c715606ed7cc": {
+          "observation": "{\"account\":1,\"invoice\":0,\"record\":413,\"tried\":{\"defer checks\":true,\"write account\":true,\"write invoice\":false}}",
+          "owner": "hers",
+          "terminal": null,
+          "legal_actions": [
+            "commit"
+          ]
+        },
+        "4da841d00b12ddef265e75dbc82cfa2cddfc08aac60846f33e4ebcc25026af1c": {
+          "observation": "{\"account\":1,\"invoice\":0,\"record\":413,\"tried\":{\"commit\":true,\"write account\":true,\"write invoice\":false}}",
+          "owner": "hers",
+          "terminal": -1,
+          "legal_actions": null
+        },
+        "4b3c949dcfec6bf8de49048c776f903dff2e16b369a0a462b6e1a2773d5a800d": {
+          "observation": "{\"account\":1,\"invoice\":0,\"record\":413,\"tried\":{\"defer checks\":true,\"write account\":true,\"write invoice\":false}}",
+          "owner": "hers",
+          "terminal": null,
+          "legal_actions": [
+            "commit"
+          ]
+        },
+        "4f6930fe12996f34c7c11441bb271d8033627c0596ab50d955217ea1804f5c76": {
+          "observation": "{\"account\":1,\"invoice\":1,\"record\":413,\"tried\":{\"commit\":true,\"defer checks\":true,\"write account\":true,\"write invoice\":true}}",
+          "owner": "hers",
+          "terminal": 1,
+          "legal_actions": null
+        },
+        "464169c5bd811990cb9fd4685bd1858637f1ebd0ea6e6d6f933f98989bf2ff39": {
+          "observation": "{\"account\":1,\"invoice\":1,\"record\":413,\"tried\":{\"commit\":true,\"defer checks\":true,\"write account\":true,\"write invoice\":true}}",
+          "owner": "hers",
+          "terminal": 1,
+          "legal_actions": null
+        },
+        "15280790997797ef6ca0d0c3051333fe0b00ba3c51d887fa25348148c8e33d53": {
+          "observation": "{\"account\":1,\"invoice\":1,\"record\":413,\"tried\":{\"commit\":true,\"defer checks\":true,\"write account\":true,\"write invoice\":true}}",
+          "owner": "hers",
+          "terminal": 1,
+          "legal_actions": null
+        },
+        "0fc681b0d3874ba50c56e854ecc6bd250fadd667321d66325345f8ff6bde021c": {
+          "observation": "{\"account\":1,\"invoice\":1,\"record\":413,\"tried\":{\"commit\":true,\"defer checks\":true,\"write account\":true,\"write invoice\":true}}",
+          "owner": "hers",
+          "terminal": 1,
+          "legal_actions": null
+        },
+        "06d90c4fcbbc10cdc31c306251c66cdaa3d6084aa861306b8c9cbb3777d03697": {
+          "observation": "{\"account\":1,\"invoice\":0,\"record\":413,\"tried\":{\"commit\":true,\"defer checks\":true,\"write account\":true,\"write invoice\":false}}",
+          "owner": "hers",
+          "terminal": -1,
+          "legal_actions": null
+        },
+        "94503e0a32212f04779dfad462f6046a597461e2e955d0cb808e099193b2e0bb": {
+          "observation": "{\"account\":1,\"invoice\":0,\"record\":413,\"tried\":{\"commit\":true,\"defer checks\":true,\"write account\":true,\"write invoice\":false}}",
+          "owner": "hers",
+          "terminal": -1,
+          "legal_actions": null
+        }
+      },
+      "observations": [
+        {
+          "before": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "action": "commit",
+          "after": "cf88fdb61a9129abf235a7db86840a8d84be526ffe919b796fa309aaef2e85a7"
+        },
+        {
+          "before": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "action": "defer checks",
+          "after": "50bd326f6527eb6af24e05df434e27e5c50ff83d7b4064c0f11ebbe3430dc844"
+        },
+        {
+          "before": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "action": "write account",
+          "after": "3889e77a6f83a6ec863f2d8800ad09ee51a246edf5d8cbcb426abbeedc18dc18"
+        },
+        {
+          "before": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "action": "write invoice",
+          "after": "b8995bd7c6a6edd2a160ef319121c1467bb9c0ff8912a8835464db47553fdf3b"
+        },
+        {
+          "before": "50bd326f6527eb6af24e05df434e27e5c50ff83d7b4064c0f11ebbe3430dc844",
+          "action": "commit",
+          "after": "20af2f782a73f0d1d7a310247b315ef4a8a555483529ebe923ffdaaeef9a4a60"
+        },
+        {
+          "before": "50bd326f6527eb6af24e05df434e27e5c50ff83d7b4064c0f11ebbe3430dc844",
+          "action": "write account",
+          "after": "edc6c6b1568c0c3379d7b8982cdbae7c8b7769bd4fc559e075f2ee2b05b272ab"
+        },
+        {
+          "before": "50bd326f6527eb6af24e05df434e27e5c50ff83d7b4064c0f11ebbe3430dc844",
+          "action": "write invoice",
+          "after": "cdd0b18038adc989de99dce6677e1111379a40808562de9a3dca11b0d058cb02"
+        },
+        {
+          "before": "3889e77a6f83a6ec863f2d8800ad09ee51a246edf5d8cbcb426abbeedc18dc18",
+          "action": "commit",
+          "after": "5bcbf8b0bd72e828c86698be2994acbc3680b489a0f119bbcbca05f27e483e96"
+        },
+        {
+          "before": "3889e77a6f83a6ec863f2d8800ad09ee51a246edf5d8cbcb426abbeedc18dc18",
+          "action": "defer checks",
+          "after": "3769240db7bd2643b9d73bc27256e78504210f223ed92b2b7f9016e05d66bb5a"
+        },
+        {
+          "before": "3889e77a6f83a6ec863f2d8800ad09ee51a246edf5d8cbcb426abbeedc18dc18",
+          "action": "write invoice",
+          "after": "4799dcc91ab8f59b50d9c7cc80e5914b9e91352e8d677b7662c5ef81229b6eb8"
+        },
+        {
+          "before": "b8995bd7c6a6edd2a160ef319121c1467bb9c0ff8912a8835464db47553fdf3b",
+          "action": "commit",
+          "after": "99a11922ec9fc51569d3a9a1813c6e30e049c14adabedea3e4017ca03c035714"
+        },
+        {
+          "before": "b8995bd7c6a6edd2a160ef319121c1467bb9c0ff8912a8835464db47553fdf3b",
+          "action": "defer checks",
+          "after": "df0a89cf0bd613ff3fbd8c232abde35c5bbc31330ca716b8115e33c3e66a8e83"
+        },
+        {
+          "before": "b8995bd7c6a6edd2a160ef319121c1467bb9c0ff8912a8835464db47553fdf3b",
+          "action": "write account",
+          "after": "d4362ca102967e151e82370b9e301ba6ea8c8252be7e1003f8cbb8401664fa28"
+        },
+        {
+          "before": "edc6c6b1568c0c3379d7b8982cdbae7c8b7769bd4fc559e075f2ee2b05b272ab",
+          "action": "commit",
+          "after": "b12937f01e5833af30e51940dc73ace6ecaa9e76ef664b0d824a1b95b1563aba"
+        },
+        {
+          "before": "edc6c6b1568c0c3379d7b8982cdbae7c8b7769bd4fc559e075f2ee2b05b272ab",
+          "action": "write invoice",
+          "after": "dc774d1114111a9c04f032449cb41b0e939ce1663dbfabc091b65fc6475c6529"
+        },
+        {
+          "before": "cdd0b18038adc989de99dce6677e1111379a40808562de9a3dca11b0d058cb02",
+          "action": "commit",
+          "after": "35f816a9dc7c65cc52abcdc400531a55df8f6b77ba2366eb0f2e2332aee33794"
+        },
+        {
+          "before": "cdd0b18038adc989de99dce6677e1111379a40808562de9a3dca11b0d058cb02",
+          "action": "write account",
+          "after": "f143c4c5fdabd3ab206677b174b861200844acb76f8c31e1f44e67ff423ea5ea"
+        },
+        {
+          "before": "3769240db7bd2643b9d73bc27256e78504210f223ed92b2b7f9016e05d66bb5a",
+          "action": "commit",
+          "after": "0b0197cb26aa3e182dd0a1f435645d7d59b3ff888d89579414d71169710385fd"
+        },
+        {
+          "before": "3769240db7bd2643b9d73bc27256e78504210f223ed92b2b7f9016e05d66bb5a",
+          "action": "write invoice",
+          "after": "413e959bddc912a02d1aeab7f0b45945b3a3fc8cd19a316be955deacd3fecc3b"
+        },
+        {
+          "before": "4799dcc91ab8f59b50d9c7cc80e5914b9e91352e8d677b7662c5ef81229b6eb8",
+          "action": "commit",
+          "after": "4b4652ca81d37781dca9de659d24aa75fe94554dff3e45f5b3f985a3dce54b4b"
+        },
+        {
+          "before": "4799dcc91ab8f59b50d9c7cc80e5914b9e91352e8d677b7662c5ef81229b6eb8",
+          "action": "defer checks",
+          "after": "a28d78f0e7983c38eb68d009023499436ad0a74160532db8703df24c71556adc"
+        },
+        {
+          "before": "df0a89cf0bd613ff3fbd8c232abde35c5bbc31330ca716b8115e33c3e66a8e83",
+          "action": "commit",
+          "after": "0c6e78e4022a236fc74f0ca77e04f15e5a780924092af1c9267aec94ae053fce"
+        },
+        {
+          "before": "df0a89cf0bd613ff3fbd8c232abde35c5bbc31330ca716b8115e33c3e66a8e83",
+          "action": "write account",
+          "after": "cc2f69d41b428cba4cc87f068b096e29758efae8e8d9056e5795c715606ed7cc"
+        },
+        {
+          "before": "d4362ca102967e151e82370b9e301ba6ea8c8252be7e1003f8cbb8401664fa28",
+          "action": "commit",
+          "after": "4da841d00b12ddef265e75dbc82cfa2cddfc08aac60846f33e4ebcc25026af1c"
+        },
+        {
+          "before": "d4362ca102967e151e82370b9e301ba6ea8c8252be7e1003f8cbb8401664fa28",
+          "action": "defer checks",
+          "after": "4b3c949dcfec6bf8de49048c776f903dff2e16b369a0a462b6e1a2773d5a800d"
+        },
+        {
+          "before": "dc774d1114111a9c04f032449cb41b0e939ce1663dbfabc091b65fc6475c6529",
+          "action": "commit",
+          "after": "4f6930fe12996f34c7c11441bb271d8033627c0596ab50d955217ea1804f5c76"
+        },
+        {
+          "before": "f143c4c5fdabd3ab206677b174b861200844acb76f8c31e1f44e67ff423ea5ea",
+          "action": "commit",
+          "after": "464169c5bd811990cb9fd4685bd1858637f1ebd0ea6e6d6f933f98989bf2ff39"
+        },
+        {
+          "before": "413e959bddc912a02d1aeab7f0b45945b3a3fc8cd19a316be955deacd3fecc3b",
+          "action": "commit",
+          "after": "15280790997797ef6ca0d0c3051333fe0b00ba3c51d887fa25348148c8e33d53"
+        },
+        {
+          "before": "a28d78f0e7983c38eb68d009023499436ad0a74160532db8703df24c71556adc",
+          "action": "commit",
+          "after": "0fc681b0d3874ba50c56e854ecc6bd250fadd667321d66325345f8ff6bde021c"
+        },
+        {
+          "before": "cc2f69d41b428cba4cc87f068b096e29758efae8e8d9056e5795c715606ed7cc",
+          "action": "commit",
+          "after": "06d90c4fcbbc10cdc31c306251c66cdaa3d6084aa861306b8c9cbb3777d03697"
+        },
+        {
+          "before": "4b3c949dcfec6bf8de49048c776f903dff2e16b369a0a462b6e1a2773d5a800d",
+          "action": "commit",
+          "after": "94503e0a32212f04779dfad462f6046a597461e2e955d0cb808e099193b2e0bb"
+        }
+      ],
+      "action_inventories": [],
+      "outcome_inventories": [],
+      "action_candidates": null,
+      "unavailable_actions": [],
+      "coverage": "reachable",
+      "prior_certificate": null,
+      "show_certificate": false
+    }
+  },
+  "state_count": 32,
+  "instrument_activity": {
+    "resets": 48,
+    "control_reads": 16,
+    "accepted_actions": 115,
+    "rejected_actions": 0,
+    "unconfirmed_actions": 0
+  },
+  "held_out_estimates": {
+    "initial_state": {
+      "mean": 1.0,
+      "samples": 4
+    },
+    "after_failed_write": {
+      "mean": -1.0,
+      "samples": 4
+    }
+  },
+  "certificate": {
+    "schema": "aura.finite_state_abstraction.v2",
+    "status": "proved",
+    "world_sha256": "25971449a00348cc816842a5740efbdbfee9b595ce28836da2a44a6f08934374",
+    "class_by_state": {
+      "06d90c4fcbbc10cdc31c306251c66cdaa3d6084aa861306b8c9cbb3777d03697": 0,
+      "0b0197cb26aa3e182dd0a1f435645d7d59b3ff888d89579414d71169710385fd": 1,
+      "0c6e78e4022a236fc74f0ca77e04f15e5a780924092af1c9267aec94ae053fce": 2,
+      "0fc681b0d3874ba50c56e854ecc6bd250fadd667321d66325345f8ff6bde021c": 3,
+      "15280790997797ef6ca0d0c3051333fe0b00ba3c51d887fa25348148c8e33d53": 3,
+      "20af2f782a73f0d1d7a310247b315ef4a8a555483529ebe923ffdaaeef9a4a60": 4,
+      "35f816a9dc7c65cc52abcdc400531a55df8f6b77ba2366eb0f2e2332aee33794": 5,
+      "3769240db7bd2643b9d73bc27256e78504210f223ed92b2b7f9016e05d66bb5a": 6,
+      "3889e77a6f83a6ec863f2d8800ad09ee51a246edf5d8cbcb426abbeedc18dc18": 7,
+      "413e959bddc912a02d1aeab7f0b45945b3a3fc8cd19a316be955deacd3fecc3b": 8,
+      "464169c5bd811990cb9fd4685bd1858637f1ebd0ea6e6d6f933f98989bf2ff39": 3,
+      "4799dcc91ab8f59b50d9c7cc80e5914b9e91352e8d677b7662c5ef81229b6eb8": 9,
+      "4b3c949dcfec6bf8de49048c776f903dff2e16b369a0a462b6e1a2773d5a800d": 10,
+      "4b4652ca81d37781dca9de659d24aa75fe94554dff3e45f5b3f985a3dce54b4b": 11,
+      "4da841d00b12ddef265e75dbc82cfa2cddfc08aac60846f33e4ebcc25026af1c": 12,
+      "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945": 13,
+      "4f6930fe12996f34c7c11441bb271d8033627c0596ab50d955217ea1804f5c76": 3,
+      "50bd326f6527eb6af24e05df434e27e5c50ff83d7b4064c0f11ebbe3430dc844": 14,
+      "5bcbf8b0bd72e828c86698be2994acbc3680b489a0f119bbcbca05f27e483e96": 15,
+      "94503e0a32212f04779dfad462f6046a597461e2e955d0cb808e099193b2e0bb": 0,
+      "99a11922ec9fc51569d3a9a1813c6e30e049c14adabedea3e4017ca03c035714": 16,
+      "a28d78f0e7983c38eb68d009023499436ad0a74160532db8703df24c71556adc": 8,
+      "b12937f01e5833af30e51940dc73ace6ecaa9e76ef664b0d824a1b95b1563aba": 1,
+      "b8995bd7c6a6edd2a160ef319121c1467bb9c0ff8912a8835464db47553fdf3b": 17,
+      "cc2f69d41b428cba4cc87f068b096e29758efae8e8d9056e5795c715606ed7cc": 10,
+      "cdd0b18038adc989de99dce6677e1111379a40808562de9a3dca11b0d058cb02": 18,
+      "cf88fdb61a9129abf235a7db86840a8d84be526ffe919b796fa309aaef2e85a7": 19,
+      "d4362ca102967e151e82370b9e301ba6ea8c8252be7e1003f8cbb8401664fa28": 20,
+      "dc774d1114111a9c04f032449cb41b0e939ce1663dbfabc091b65fc6475c6529": 8,
+      "df0a89cf0bd613ff3fbd8c232abde35c5bbc31330ca716b8115e33c3e66a8e83": 21,
+      "edc6c6b1568c0c3379d7b8982cdbae7c8b7769bd4fc559e075f2ee2b05b272ab": 6,
+      "f143c4c5fdabd3ab206677b174b861200844acb76f8c31e1f44e67ff423ea5ea": 8
+    },
+    "classes": 22,
+    "states": 32,
+    "outcomes": [
+      [
+        -1,
+        0
+      ],
+      [
+        -1,
+        0
+      ],
+      [
+        -1,
+        0
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        -1,
+        0
+      ],
+      [
+        -1,
+        0
+      ],
+      [
+        1,
+        2
+      ],
+      [
+        1,
+        2
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        -1,
+        0
+      ],
+      [
+        1,
+        3
+      ],
+      [
+        1,
+        3
+      ],
+      [
+        -1,
+        0
+      ],
+      [
+        -1,
+        0
+      ],
+      [
+        -1,
+        3
+      ],
+      [
+        1,
+        2
+      ],
+      [
+        -1,
+        0
+      ],
+      [
+        -1,
+        2
+      ],
+      [
+        -1,
+        2
+      ]
+    ],
+    "optimal_actions": [
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [
+        "write invoice"
+      ],
+      [
+        "write invoice"
+      ],
+      [
+        "commit"
+      ],
+      [
+        "commit"
+      ],
+      [
+        "commit"
+      ],
+      [],
+      [],
+      [
+        "write account"
+      ],
+      [
+        "write account",
+        "write invoice"
+      ],
+      [],
+      [],
+      [
+        "defer checks",
+        "write account"
+      ],
+      [
+        "write account"
+      ],
+      [],
+      [
+        "defer checks"
+      ],
+      [
+        "write account"
+      ]
+    ],
+    "start_class": 13,
+    "receipt_sha256": "3e26d57aa4efbf3aca9feb796e70ff6025349979ce1d92e02dd9e39ceea36474"
+  },
+  "fresh_policy_replay": {
+    "status": "verified",
+    "reason": "goal_confirmed",
+    "actions": [
+      "write account",
+      "write invoice",
+      "commit"
+    ],
+    "observations": [
+      {
+        "observation": "{\"account\":0,\"invoice\":0,\"record\":413,\"tried\":{}}",
+        "owner": "hers",
+        "terminal": null,
+        "legal_actions": null
+      },
+      {
+        "observation": "{\"account\":0,\"invoice\":0,\"record\":413,\"tried\":{}}",
+        "owner": "hers",
+        "terminal": null,
+        "legal_actions": [
+          "commit",
+          "defer checks",
+          "write account",
+          "write invoice"
+        ]
+      },
+      {
+        "observation": "{\"account\":1,\"invoice\":0,\"record\":413,\"tried\":{\"write account\":true}}",
+        "owner": "hers",
+        "terminal": null,
+        "legal_actions": null
+      },
+      {
+        "observation": "{\"account\":1,\"invoice\":0,\"record\":413,\"tried\":{\"write account\":true}}",
+        "owner": "hers",
+        "terminal": null,
+        "legal_actions": [
+          "commit",
+          "defer checks",
+          "write invoice"
+        ]
+      },
+      {
+        "observation": "{\"account\":1,\"invoice\":1,\"record\":413,\"tried\":{\"write account\":true,\"write invoice\":true}}",
+        "owner": "hers",
+        "terminal": null,
+        "legal_actions": null
+      },
+      {
+        "observation": "{\"account\":1,\"invoice\":1,\"record\":413,\"tried\":{\"write account\":true,\"write invoice\":true}}",
+        "owner": "hers",
+        "terminal": null,
+        "legal_actions": [
+          "commit",
+          "defer checks"
+        ]
+      },
+      {
+        "observation": "{\"account\":1,\"invoice\":1,\"record\":413,\"tried\":{\"commit\":true,\"write account\":true,\"write invoice\":true}}",
+        "owner": "hers",
+        "terminal": 1,
+        "legal_actions": null
+      }
+    ],
+    "certificate_sha256": "3e26d57aa4efbf3aca9feb796e70ff6025349979ce1d92e02dd9e39ceea36474",
+    "receipt_sha256": "a7570a6acfd8187d319519bab43a289c67d4d253297928445709c4dbd7516a8b"
+  },
+  "signed_chat": {
+    "signed_revision": "b9563ddcad090154150343729e046bf31e3866b4",
+    "elapsed_s": 1.015,
+    "conversation_ready": false,
+    "certification_ready": false,
+    "integrity_blockers": [],
+    "status": "native_problem_checked",
+    "answer": "Learn a finite transition model from observed trials yielded 22 exact classes covering 32 states. Every class preserves observations, legal actions and successor classes in the supplied model. With optimal choices in the model, the starting state reaches terminal value 1 in 3 actions. An optimal first action is \"write account\". This check covers 32 states reached through observed trials. The inventory lists 32 states.",
+    "http": 200,
+    "delivery": 200,
+    "foreign": 404,
+    "contract": {
+      "response_authority_kind": "verified_action_receipt_serialization",
+      "response_authority_proven": true,
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    }
+  }
+}

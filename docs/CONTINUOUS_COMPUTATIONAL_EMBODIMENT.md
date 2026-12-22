@@ -613,7 +613,12 @@ state and a failed write. The checked plan replays against fresh
 readings and requires a separate database connection to see the
 committed result. A changed reading stops the replay before the next
 action. This instrument provides a reset, bounded controls, and task
-measurements. [Transaction controls](../tests/test_observed_task_learning.py)
+measurements. The signed app checked the attached trace from 48 reset
+visits, inducing 22 classes across 32 states and establishing a
+three-action route. The signed reply used zero model generations and
+replayed in its original session. The independent SQLite connection
+confirmed the commit in the instrumented replay. [Transaction controls](../tests/test_observed_task_learning.py)
+· [Signed evidence and observed trace](evidence/OBSERVED_SQLITE_TRANSACTION_2026-12-22.json)
 
 The 2D and 3D chat plot controls expose the supplied coordinates in a
 keyboard-accessible data table and preserve the plot specification.
