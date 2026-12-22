@@ -166,7 +166,7 @@ class WorldEvidence:
             if material is not None and copies[material] > 1:
                 first = shared.setdefault(material, number)
                 if first != number:
-                    label += f", same publication lineage as source {first}"
+                    label += f", shares evidence with source {first}"
             lines.append(fence(source.text, label=label))
         for query in self.searched:
             kept = "; saved to memory" if self.saved else ""

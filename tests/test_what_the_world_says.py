@@ -420,7 +420,7 @@ def test_retained_note_reopens_exact_publication_before_comparison(monkeypatch, 
         WorldSource("web", "Own report", "https://third.example/ocean", "An independent measurement.",
                     material_digest=source_text_digest("An independent measurement.")),
     ])
-    assert combined.render().count("same publication lineage as source 1") == 1
+    assert combined.render().count("shares evidence with source 1") == 1
 
 
 def test_a_file_path_is_not_searched_for_as_words() -> None:
@@ -828,7 +828,7 @@ def test_search_keeps_observed_revisions_and_does_not_promote_snippets(judge):
     assert all("mirror.example" not in source.location for source in evidence.sources)
     assert hit.evidence_kind == "search_snippet" and not hit.full_text and hit.location not in evidence.read
     assert "web search snippet" in evidence.render()
-    assert "same publication lineage as source" in evidence.render()
+    assert "shares evidence with source" in evidence.render()
 
     delivered = _delivered_with_sources(WorldEvidence(sources=[archived, hit]))
     prior = select_prior_delivered_answer([delivered], session_id="session-a")

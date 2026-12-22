@@ -400,10 +400,11 @@ def _web_identity(url: str) -> str:
 
 
 def material_origins[T: (Attestation, SourceReading)](readings: Sequence[T]) -> dict[T, str]:
-    """Connect observed copies, including transitive publisher-declared links.
+    """Group observations sharing material, a declared origin, or the same substantive passage.
 
-    A declared link can remove independence. It grants no standing and does
-    not supply a digest for material that was never read.
+    An exact passage match removes separate evidence credit. The matching
+    words do not establish who wrote them first. A short shared phrase is
+    insufficient to group two sources.
     """
     roots: dict[str, str] = {}
 
@@ -421,6 +422,14 @@ def material_origins[T: (Attestation, SourceReading)](readings: Sequence[T]) -> 
             continue
         material = "digest:" + digest
         materials[reading] = material
+        passage = reading.quote if isinstance(reading, Attestation) else reading.excerpt
+        if (not isinstance(reading, Attestation) or reading.basis_version == _PUBLICATION_BASIS_VERSION):
+            # A complete supporting passage may be reproduced inside pages
+            # with different introductions, footers or unrelated material.
+            sample = passage.split(maxsplit=19)
+            if len(sample) == 20:
+                passage_key = "passage:" + source_text_digest(passage)
+                roots[root(passage_key)] = root(material)
         for candidate in (reading.url, reading.canonical_url, *reading.related_urls):
             if address := _web_identity(candidate):
                 roots[root(address)] = root(material)

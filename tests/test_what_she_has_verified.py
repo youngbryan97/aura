@@ -562,3 +562,26 @@ def test_old_claim_bound_ratings_remain_history_without_a_deciding_vote(tmp_path
     assert _attest(reopened, LIGHT, NASA, SUPPORTED, "new account two").status == VERIFIED
     flush_writes_behind()
     assert VerifiedFacts(path).get(LIGHT).status == VERIFIED
+
+
+def test_republished_supporting_passage_cannot_corroborate_itself(tmp_path):
+    from core.epistemics.what_she_has_verified import SINGLE_SOURCE, SUPPORTED, VERIFIED, VerifiedFacts
+
+    store = VerifiedFacts(tmp_path / "facts.json")
+    claim = "The observatory reopened for visitors in June."
+    copied = (
+        "The observatory reopened for visitors in June after a renovation that repaired the dome, "
+        "restored the original telescope, and improved the accessible entrance."
+    )
+    first = store.attest(claim, "https://science.nasa.gov/notice", SUPPORTED, copied, source_digest="first-page")
+    assert first.status == SINGLE_SOURCE
+    repost = store.attest(
+        claim, "https://www.noaa.gov/notice", SUPPORTED, copied.replace(" after ", "\n after "),
+        source_digest="second-page",
+    )
+    assert repost.status == SINGLE_SOURCE
+    new = store.attest(
+        claim, "https://en.wikipedia.org/wiki/observatory", SUPPORTED,
+        "Public tours resumed in June according to the opening-day schedule.", source_digest="independent-page",
+    )
+    assert new.status == VERIFIED
