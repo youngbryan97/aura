@@ -532,24 +532,35 @@ def _the_bound_effect_it_claims(
     parsed = parse(fold_typography(sentence))
     if parsed is None or len(list(parsed.sents)) != 1:
         return None
-    # Extra clauses, time and other adjuncts can describe a different act.
-    if any(token.dep_ in {"conj", "advcl", "relcl", "npadvmod", "ccomp", "xcomp"} for token in parsed):
+    # A bounded conjunction can report several outcomes. Conditions,
+    # alternatives and time adjuncts can refer to other events.
+    if any(token.dep_ in {"advcl", "relcl", "npadvmod", "ccomp", "xcomp"} for token in parsed):
         return None
     claims = list(acts_in(parsed))
-    if len(claims) != 1:
+    if not 1 <= len(claims) <= 8:
         return None
-    claim, = claims
-    if (claim.denied or not is_past(claim) or claim.of is None or claim.to is None
-            or claim.of.morph.get("Person") != ["1"] or claim.of.morph.get("Number") != ["Sing"]
-            or any(token.dep_ == "prep" for token in (*claim.act.children, *claim.to.children))):
+    root = next(iter(parsed.sents)).root
+    verbs = {claim.act for claim in claims}
+    if root not in verbs or any(token.dep_ == "conj" and (token not in verbs or token.head not in verbs)
+                                for token in parsed):
         return None
-    operand = " ".join(token.text.casefold() for token in named_in_full(claim.to))
-    competing = attempts.get((with_its_particle(claim.act), operand), ())
-    if not competing:
+    connectors = [token for token in parsed if token.dep_ == "cc"]
+    if len(claims) > 1 and (not connectors or any(token.lemma_ != "and" for token in connectors)):
         return None
-    if any(line.outcome == "done" for line in competing):
-        return ()
-    return tuple(competing)
+
+    unsettled = []
+    for claim in claims:
+        if (claim.denied or not is_past(claim) or claim.of is None or claim.to is None
+                or claim.of.morph.get("Person") != ["1"] or claim.of.morph.get("Number") != ["Sing"]
+                or any(token.dep_ == "prep" for token in (*claim.act.children, *claim.to.children))):
+            return None
+        operand = " ".join(token.text.casefold() for token in named_in_full(claim.to))
+        matching = attempts.get((with_its_particle(claim.act), operand))
+        if not matching:
+            return None
+        if all(line.outcome != "done" for line in matching):
+            unsettled.extend(line for line in matching if line not in unsettled)
+    return tuple(unsettled)
 
 
 def _says_it_was_done(read: Callable[[str, str], str], asked: str, sentence: str) -> bool:

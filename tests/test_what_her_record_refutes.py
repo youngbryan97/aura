@@ -444,6 +444,32 @@ def test_a_typed_operands_attempts_settle_a_completed_work_claim_without_inferen
     ], [failed], allow_inference=False) == []
 
 
+def test_coordinated_completed_claims_use_each_named_attempt_without_inference(monkeypatch):
+    def no_reader():
+        pytest.fail("Each coordinate has its own bound evidence")
+
+    monkeypatch.setattr(refutes, "_reader", no_reader)
+    opened = {"tool": "desktop_task", "action": "open_app", "object_ref": "Notes", "ok": True,
+              "effect_observed": True, "input_dispatched": True, "verification": "postcondition_verified"}
+    closed = {"tool": "desktop_task", "action": "close_app", "object_ref": "Calculator", "ok": False,
+              "effect_observed": False, "input_dispatched": False, "verification": "failed"}
+    sentence = "I opened Notes, and I closed Calculator."
+    finding, = what_her_record_refutes([sentence], [opened, closed])
+    assert finding.code == "failed_action_claim" and not finding.inference_used
+    assert [line.acted_on for line in finding.record] == ["Calculator"]
+    brief, = what_her_record_refutes(["I opened Safari and closed Calculator."], [
+        {**opened, "object_ref": "Safari"}, closed,
+    ])
+    assert brief.record == finding.record
+
+    succeeded = {**opened, "action": "close_app", "object_ref": "Calculator"}
+    assert what_her_record_refutes([sentence], [opened, succeeded]) == []
+    assert what_her_record_refutes([
+        "I opened Notes or closed Calculator.", "I opened Notes and did not close Calculator.",
+        "I opened Notes and closed Calendar.", "You opened Notes and I closed Calculator.",
+    ], [opened, closed], allow_inference=False) == []
+
+
 def test_a_desktop_task_reply_is_held_against_the_steps_it_ran(monkeypatch):
     from interface.routes import chat_desktop_objective
 
