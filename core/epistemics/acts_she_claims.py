@@ -192,6 +192,26 @@ def _done_in_the_saying(verb: Any) -> bool:
     return all(one.morph.get("Person") == ["2"] for one in to)
 
 
+def _is_what_a_clause_before_it_says(verb: Any) -> bool:
+    """Whether the verb's sentence only finishes the one before it: "The answer is: [fishing, hiking]".
+
+    The parser starts a new sentence at the bracket, so the verb has no subject inside its own. Its subject is the
+    answer, as it is where no bracket cuts the two apart. LIVE 21 December 2026 the last line of a right answer was
+    taken out this way, as work she had announced and not done.
+    """
+    sentence = verb.sent
+    if sentence.start == 0:
+        return False
+    before = verb.doc[sentence.start - 1]
+    while before.is_punct and before.text != ":" and before.i > 0:
+        before = before.nbor(-1)
+    if before.text != ":" or before.i == 0:
+        return False
+    links = before.nbor(-1)
+    return (links.lemma_ == "be" and links.sent.end <= sentence.start
+            and any(child.dep_ in ("nsubj", "nsubjpass") and not _hers(child) for child in links.children))
+
+
 def _in_progress(verb: Any) -> bool:
     if verb.tag_ != "VBG" or verb.dep_ != "ROOT" or _done_in_the_saying(verb):
         return False
@@ -201,7 +221,7 @@ def _in_progress(verb: Any) -> bool:
         return len(helpers) == 1 and helpers[0].lemma_ == "be" and helpers[0].tag_ == "VBP"
     # A subjectless, standalone present-participle clause is the speaker's
     # progress report. A gerund naming an activity has a different root.
-    return not subject and not helpers
+    return not subject and not helpers and not _is_what_a_clause_before_it_says(verb)
 
 
 def _contingent(verb: Any) -> bool:

@@ -81,6 +81,20 @@ _RULE = re.compile(r"^[ \t]*(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})
 _BLOCK = re.compile(r"\S(?:.*\S)?(?:\n[ \t]*\S.*)*")
 
 
+def _is_worked_where_it_stands(sentence: str) -> bool:
+    """Whether the sentence holds the sum it announces, and the sum comes out: "Subtracting 2: 4 − 2 = 2".
+
+    That act was done on the page. LIVE 21 December 2026: over 3,000 saved answers, lines like this one were taken out as
+    work never done, the last line of three of them included. "Running the tests: all pass" holds no sum and is still
+    stopped, and so is a sum that comes out wrong.
+    """
+    from core.reasoning.symbolic_bridge import SymbolicBridge
+
+    _opening, colon, work = sentence.partition(":")
+    claims = SymbolicBridge().inspect_arithmetic_claims(re.sub(r"[*_`$]", "", work).replace("−", "-")) if colon else []
+    return bool(claims) and all(claim["valid"] for claim in claims)
+
+
 def _points_at_it(sentence: str, before: str, called: frozenset[str]) -> bool:
     """Whether the sentence speaks of the writing from outside: "I will email it to him" with nothing before it that "it"
     could be, or "I am saving the letter". "This letter" is the letter speaking of itself."""
@@ -185,7 +199,8 @@ def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[Unbacke
             sentence = draft[start:ends].rstrip()
             spoken = re.sub(r"^[\s*_#-]+", "", sentence)
             if (acts_she_announces(fold_typography(spoken), include_progress=True)
-                    and not _announces_nothing(draft, start, start + len(sentence), maths)):
+                    and not _announces_nothing(draft, start, start + len(sentence), maths)
+                    and not _is_worked_where_it_stands(sentence)):
                 claims.append(UnbackedWorkClaim(
                     sentence, "An authored announcement carries no admitted operation or pending job.",
                     "unbacked_execution_promise", start, start + len(sentence),

@@ -5,6 +5,7 @@ import ast
 import math
 import re
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 
@@ -86,11 +87,43 @@ _CLAIM_REFUTATION_AFTER_RE = re.compile(
 #: What sits just before a claim when the claim is the tail of a longer
 #: expression: an operator, an exponent or subscript, an opening brace, or a
 #: LaTeX command such as \\cdot or \\frac.
-_CONTINUES_BEFORE_RE = re.compile(r"(?:[\^_{\\*/+\-×·=<>!]|\\[A-Za-z]+)\s*$")
+_CONTINUES_BEFORE_RE = re.compile(r"(?:[\^_{\\*/+\-−÷×·=<>!]|\\[A-Za-z]+)\s*$")
 #: What follows a claim's right side when the claim is the head of a longer
 #: expression: a variable, an exponent, a brace or command, or an operator
 #: with something to apply to.
-_CONTINUES_AFTER_RE = re.compile(r"^(?:[A-Za-z^_{\\(]|\s*(?:[*/×·^!]|[+\-]\s*[\w(\\]))")
+_CONTINUES_AFTER_RE = re.compile(r"^(?:[A-Za-z^_{\\(]|\s*(?:[*/÷×·^!]|[+\-−]\s*[\w(\\]))")
+#: The claim begins or ends inside a number: a time of day ("12:41 AM + 19 minutes = 1:00 AM") or digits set in
+#: groups of three ("360 716 × 3 = 1 082 148"). Of 43 sums called false in 3,000 of her saved answers, 42 were true
+#: or were pieces like these (21 December 2026).
+_INSIDE_A_NUMBER_BEFORE_RE = re.compile(r"\d(?::|[ \u00a0\u202f](?=\d{3}(?!\d)))")
+_INSIDE_A_NUMBER_AFTER_RE = re.compile(r"^(?::\d|[ \u00a0\u202f]\d{3}(?!\d))")
+
+
+#: Three numbers held together by one mark: "2013-10-20", "10/20/2013".
+_JOINED_BY_ONE_MARK_RE = re.compile(r"(\d{1,4})([-/])(\d{1,2})\2(\d{1,4})")
+
+
+def _names_a_day(expression: str) -> bool:
+    """Whether what stands left of the equals sign is a day on the calendar rather than a sum.
+
+    LIVE 21 December 2026: "2013-05-20 → 2013-10-20 = 5 months" is true. It was read as 2013 - 10 - 20, called false
+    with 1983 for its correction, and the right answer it belonged to was held back for repair.
+    """
+    joined = _JOINED_BY_ONE_MARK_RE.fullmatch(expression.strip())
+    if joined is None:
+        return False
+    first, middle, last = joined.group(1), joined.group(3), joined.group(4)
+    if (len(first) == 4) == (len(last) == 4):
+        return False
+    year, other = (first, last) if len(first) == 4 else (last, first)
+    for month, day in ((middle, other), (other, middle)):
+        try:
+            date(int(year), int(month), int(day))
+        # not a failure: numbers that make no day in this order may make one in the other.
+        except ValueError:
+            continue
+        return True
+    return False
 
 
 def _claim_stands_alone(text: str, start: int, end: int) -> bool:
@@ -104,7 +137,30 @@ def _claim_stands_alone(text: str, start: int, end: int) -> bool:
         return False
     if _CONTINUES_BEFORE_RE.search(text[max(0, start - 24) : start]):
         return False
+    if _INSIDE_A_NUMBER_AFTER_RE.match(text[end : end + 5]):
+        return False
+    if start > 1 and _INSIDE_A_NUMBER_BEFORE_RE.match(text, start - 2):
+        return False
     return not _CONTINUES_AFTER_RE.match(text[end : end + 24])
+
+
+_ONE_DIVISION_RE = re.compile(r"\(?\s*(\d+)\s*\)?\s*/\s*\(?\s*(\d+)\s*\)?")
+
+
+def _reads_true_as_a_quotient(expression: str, exact: float, stated: str) -> bool:
+    """Whether a division that does not come out even is stated as far as it was taken.
+
+    "317923 / 55 = 5780.4..." is right to the digits it gives, and "7989 / 457 = 17 with a remainder of 220" gives the
+    whole-number quotient. Neither is provably false, and putting 17.4814 where 17 stands makes the second one wrong.
+    """
+    if "/" not in expression:
+        return False
+    digits = stated.replace(",", "")
+    _, point, decimals = digits.partition(".")
+    if point:
+        return abs(exact - float(digits)) < 10.0 ** -len(decimals)
+    whole = _ONE_DIVISION_RE.fullmatch(expression.strip())
+    return whole is not None and int(whole.group(2)) > 0 and int(whole.group(1)) // int(whole.group(2)) == int(digits)
 
 
 def _claim_is_refuted(text: str, start: int, end: int) -> bool:
@@ -286,14 +342,18 @@ class SymbolicBridge:
             if _claim_is_refuted(source, m.start(), m.end()):
                 continue
             lhs_raw, rhs_raw = m.group("lhs"), m.group("rhs")
-            lhs_val = _safe_arith(_normalize_arithmetic_expression(lhs_raw))
+            if _names_a_day(lhs_raw):
+                continue
+            expression = _normalize_arithmetic_expression(lhs_raw)
+            lhs_val = _safe_arith(expression)
             if lhs_val is None:
                 continue
             try:
                 rhs_val = float(rhs_raw.replace(",", ""))
             except ValueError:
                 continue
-            correct = abs(lhs_val - rhs_val) <= 1e-6 * max(1.0, abs(rhs_val))
+            correct = (abs(lhs_val - rhs_val) <= 1e-6 * max(1.0, abs(rhs_val))
+                       or _reads_true_as_a_quotient(expression, lhs_val, rhs_raw))
             observations.append(
                 {
                     "claim": m.group(0).strip(),
