@@ -399,6 +399,21 @@ class Together:
             open_now = [held for (scope, _), held in self._withs.items() if scope == session_id and held.open]
             return max(open_now, key=lambda held: held.began) if open_now else None
 
+    def record_speech(
+        self, expected: With, by: str, at: float, *, about: tuple[str, ...], unprompted: bool = False,
+    ) -> bool:
+        """Attach a completed reading to the same activity and conversation it observed."""
+        if expected.session_id != current_conversation_session():
+            return False
+        with self._lock:
+            held = self._withs.get((expected.session_id, expected.who))
+            if held is not expected or not held.open or not held.began <= at:
+                return False
+            if any(turn.by != IT and turn.at > at for turn in held.turns):
+                return False
+            held.said(by, at, about=about, until=at, unprompted=unprompted)
+            return True
+
     def end(self, who: str, *, by: str, at: float | None = None,
             expected: With | None = None, session_id: str | None = None) -> With | None:
         at = time.time() if at is None else at

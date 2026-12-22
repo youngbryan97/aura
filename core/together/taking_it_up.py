@@ -68,16 +68,17 @@ class TakingItUp:
         previous = self._read_here()
         if previous.get("said") == said and previous.get("who") == who:
             return previous
+        held = self._activity_for_turn(who)
         participation = joint_action_questions(said)
         acts = the_parts_that_ask_her(said)
         questions = the_questions_put_to_her(said)
         kind = "join" if participation else "do" if acts else "ask" if questions else ""
         record = self._her_record()
-        about = [f"topic:{subject.title}" for subject in record.about.read_already(said) or []]
-        held = self._activity_for_turn(who)
-        if held is not None:
-            held.said(THEM, at, about=about, until=at)
-        answer = her_answer(record, who, about) if participation and who else None
+        about = tuple(f"topic:{subject.title}" for subject in record.about.read_already(said) or ())
+        attached = held is not None and self._withs().record_speech(held, THEM, at, about=about)
+        answer = her_answer(record, who, about) if participation and who and (held is None or attached) else None
+        if not attached:
+            held = None
         read = {
             "said": said,
             "who": who,
@@ -102,8 +103,9 @@ class TakingItUp:
 
     async def heard(self, said: str, *, who: str, at: float | None = None) -> dict[str, Any]:
         """Read with the local grammar off the event loop."""
+        observed_at = time.time() if at is None else at
         try:
-            read = await asyncio.to_thread(self.read, said, who=who, at=at)
+            read = await asyncio.to_thread(self.read, said, who=who, at=observed_at)
         except (ImportError, ArithmeticError, LookupError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation(
                 "together", exc, severity="warning",
@@ -141,13 +143,8 @@ class TakingItUp:
         at = time.time() if at is None else at
         if admitted_at is not None and not held.began <= admitted_at <= at:
             return
-        about = [f"topic:{subject.title}" for subject in self._her_record().about.read_soon(str(said or "")) or []]
-        if self._activity_for_turn(who) is not held:
-            return
-        # A delayed memory write cannot settle a newer remark or interrupt a later turn.
-        if admitted_at is not None and any(turn.at > at for turn in held.turns):
-            return
-        held.said(HER, at, about=about, until=at, unprompted=unprompted)
+        about = tuple(f"topic:{subject.title}" for subject in self._her_record().about.read_soon(str(said or "")) or ())
+        self._withs().record_speech(held, HER, at, about=about, unprompted=unprompted)
 
     async def take_what_it_needs(self, read: dict[str, Any] | None = None) -> None:
         """Read readiness for a grounded request and shared sight for the same ongoing activity."""

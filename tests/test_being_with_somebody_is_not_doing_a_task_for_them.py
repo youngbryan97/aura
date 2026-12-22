@@ -1159,3 +1159,30 @@ def test_a_remark_does_not_follow_a_view_that_changed_while_it_was_composed(monk
 
     assert asyncio.run(remark_in_a_with(held, _Screen("A heron in the shallows"), now=later, compose=compose)) == ""
     assert held.remarks == 6
+
+
+def test_delayed_utterance_cannot_settle_a_replacement_activity_or_a_newer_turn(record, monkeypatch):
+    from core.language import what_she_is_asked_to_do
+
+    taking, withs = _taking(record)
+    original = withs.begin(INES, FILM, at=10.0)
+    read_joint_questions = what_she_is_asked_to_do.joint_action_questions
+
+    def replace_while_reading(said):
+        replacement = withs.begin(INES, "compare the schedules", at=21.0)
+        replacement.said(HER, 22.0, until=22.0, unprompted=True)
+        return read_joint_questions(said)
+
+    monkeypatch.setattr(what_she_is_asked_to_do, "joint_action_questions", replace_while_reading)
+    result = taking.read("Would you like to compare notes with me?", who=INES, at=20.0)
+    current = withs.current(INES)
+    assert current is not original and len(current.turns) == 1
+    assert original.ended == 21.0 and not original.turns
+    assert current.taken_up == current.went_by == 0
+    assert result["with"] is None and result["answer"] is None
+
+    monkeypatch.setattr(what_she_is_asked_to_do, "joint_action_questions", read_joint_questions)
+    taking.read("I was already speaking.", who=INES, at=21.5)
+    assert len(current.turns) == 1 and current.taken_up == current.went_by == 0
+    taking.read("Let's look at the plan.", who=INES, at=23.0)
+    assert len(current.turns) == 2 and current.turns[-1].at == 23.0

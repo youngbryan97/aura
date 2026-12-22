@@ -110,6 +110,11 @@ These are functional claims. Use the evidence stages in
   activity leaves its replacement and the concurrent activity open. Moving
   on in conversation can indicate engagement. Explicit reference or a jointly
   visible observation is required to mark the topic as common ground.
+  A slow language read binds to the activity observed when it starts.
+  If another activity replaces it, or a later turn has already reached
+  the activity, the old utterance does not change its remark feedback.
+  A regression replaces the activity during the grammar read and checks
+  that neither activity receives the delayed turn.
   Local screen observations remain available in the activity timeline.
   They provide no evidence of joint visibility, even while an activity
   is open or local focus and clipboard readings agree.
