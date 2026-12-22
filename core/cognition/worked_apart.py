@@ -700,6 +700,13 @@ def _observed_procedure(given: Mapping[str, Any]) -> tuple[str, str, str, dict[s
     return operation, status, summary, receipt
 
 
+def _observed_procedure_comparison(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.learning.observed_procedure import compare_checked_procedures
+
+    status, summary, evidence = compare_checked_procedures(given["left"], given["right"])
+    return "compare the independently checked procedures", status, summary, evidence
+
+
 def _procedure_observation(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.learning.active_procedure import what_to_observe
     from core.learning.procedure_induction import PRIMITIVE_SET_SHA, TaskInstance
@@ -1844,6 +1851,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "grid": _grid, "game": _game, "total": _total, "sequence": _sequence,
     "how many": _how_many, "how sure": _how_sure, "quantity": _quantity, "floor": _floor,
     "observed_procedure": _observed_procedure,
+    "observed procedure comparison": _observed_procedure_comparison,
     "procedure observation": _procedure_observation,
     "finite state abstraction": _finite_state_abstraction,
     "finite outcome refinement": _finite_outcome_refinement,

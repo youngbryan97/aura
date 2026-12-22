@@ -372,6 +372,7 @@ class ResultConsumer:
     result_number: int | None = None
     peer_result_number: int | None = None
     projection: str = ""
+    peer_projection: str = ""
 
 
 # Recognize an explicitly written relative path in a destination slot. The
@@ -452,6 +453,7 @@ def result_consumer(
     covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
     destination = None
     peer_result_number = None
+    peer_projection = ""
     if allow_result_pair and result_number is not None and not destination_relation:
         anchors = (root, operand) if projection else (root,)
         peers = [word for anchor in anchors for word in anchor.children if word.dep_ == "prep" and word.lemma_ in {"with", "to"}]
@@ -464,6 +466,20 @@ def result_consumer(
                 peer_result_number = _ordinal_result(target, peer_modifiers)
                 if peer_result_number is not None:
                     covered.update({connector.i, target.i, *(word.i for word in peer_modifiers)})
+                elif target.pos_ == "NOUN" and target.lemma_ != "result" and len(peer_modifiers) == 2:
+                    articles = [word for word in peer_modifiers if word.dep_ == "det" and "Def" in word.morph.get("Definite")]
+                    links = [word for word in peer_modifiers if word.dep_ == "prep" and word.lemma_ == "from"]
+                    if len(articles) == len(links) == 1:
+                        link, = links
+                        sources = [word for word in link.children if word.dep_ == "pobj"]
+                        if len(sources) == 1:
+                            source, = sources
+                            parts = tuple(word for word in source.children if not word.is_punct)
+                            peer_result_number = _ordinal_result(source, parts)
+                            if peer_result_number is not None:
+                                peer_projection = target.lemma_.casefold()
+                                covered.update({connector.i, target.i, *(word.i for word in peer_modifiers),
+                                                source.i, *(word.i for word in parts)})
     if destination_relation:
         locators = [word for word in root.children if word.dep_ == "prep" and word.lemma_ == destination_relation]
         if len(locators) > 1:
@@ -491,7 +507,7 @@ def result_consumer(
         return None
     if projection and peer_result_number is None:
         return None
-    return ResultConsumer(destination, root.lemma_, result_number, peer_result_number, projection)
+    return ResultConsumer(destination, root.lemma_, result_number, peer_result_number, projection, peer_projection)
 
 
 @dataclass(frozen=True, slots=True)

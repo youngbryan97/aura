@@ -128,21 +128,22 @@ def computation_from_prior_results(
             for op, adapter, types in OBSERVED_PROCEDURE_TRANSFORMS
         }
         adapters = {adapter.__name__: adapter for _, adapter, _ in OBSERVED_PROCEDURE_TRANSFORMS}
-        route = plan_result_pair(consumer.predicate, consumer.projection, ports[0], ports[1], catalogue, max_steps=max_steps)
+        route = plan_result_pair(consumer.predicate, consumer.projection, ports[0], ports[1], catalogue, max_steps=max_steps,
+                                 peer_projection=consumer.peer_projection)
         if not route:
             return "No unique checked calculation accepts the selected results."
         sequence = []
-        current = sources[0]
+        current = list(sources)
         for calculation in route:
             transform = catalogue[calculation.tool].operation
             adapter = adapters[calculation.tool]
-            inputs = [(transform.input_field, current, calculation.source_port)]
+            inputs = [(transform.input_field, current[calculation.source_index], calculation.source_port)]
             if transform.peer_field:
-                inputs.append((transform.peer_field, sources[1], calculation.peer_port))
+                inputs.append((transform.peer_field, current[1], calculation.peer_port))
             required = set(prerequisites).union(index for _, index, _ in inputs)
             reading = _OperationReading(calculation.tool, adapter, transform.predicate, "pure_compute", {}, "",
                                         prerequisites=tuple(sorted(required)))
-            current = len(members) + len(sequence)
+            current[calculation.source_index] = len(members) + len(sequence)
             sequence.append(ResultComputation(reading, adapter, tuple(inputs), intermediate=transform.peer_field is None))
         return tuple(sequence)
 

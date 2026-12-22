@@ -25,86 +25,107 @@ class PlannedCalculation:
     tool: str
     source_port: str
     peer_port: str | None = None
+    source_index: int = 0
 
 
-def plan_result_pair(
-    predicate: str, projection: str, source: Mapping[str, ResultPort], peer: Mapping[str, ResultPort],
-    calculations: Mapping[str, CalculationContract], *, max_steps: int,
-) -> tuple[PlannedCalculation, ...]:
-    """Find one complete route from the first source to a consumer of both results.
+@dataclass(frozen=True, slots=True)
+class _OperandPlan:
+    port: str | None = None
+    calculations: tuple[PlannedCalculation, ...] = ()
+    indeterminate: bool = False
 
-    The planner sees available port types only. Each calculation must still
-    run through its caller's ordinary execution and verification steps.
-    A bare result never authorizes an inferred conversion.
-    """
+
+def _select_port(ports: Mapping[str, ResultPort], annotation: Any) -> str | None:
+    matches = [key for key, value in ports.items() if isinstance(value, ResultPort) and value.annotation == annotation]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _plan_operand(
+    projection: str, ports: Mapping[str, ResultPort], target: Any,
+    calculations: Mapping[str, CalculationContract], *, max_steps: int, source_index: int,
+) -> _OperandPlan:
+    if not projection or projection in ports:
+        available = {projection: ports[projection]} if projection else ports
+        matches = [key for key, value in available.items() if isinstance(value, ResultPort) and value.annotation == target]
+        return _OperandPlan(matches[0] if len(matches) == 1 else None, indeterminate=len(matches) > 1)
     if max_steps < 1:
-        return ()
+        return _OperandPlan()
+
     registry = ProcedureRegistry()
     names: dict[str, str] = {}
     types: dict[Any, int] = {}
 
-    def slot(kind: Any, role: str) -> str:
+    def slot(kind: Any, role: str = "source") -> str:
         return f"{role}:{types.setdefault(kind, len(types))}"
 
-    initial = {}
-    for name, port in source.items():
-        if isinstance(port, ResultPort):
-            initial[slot(port.annotation, "source")] = True
-            if projection and name == projection:
-                initial[slot(port.annotation, "named")] = True
-    for port in peer.values():
-        if isinstance(port, ResultPort):
-            initial[slot(port.annotation, "peer")] = True
-
+    initial = {slot(port.annotation): True for port in ports.values() if isinstance(port, ResultPort)}
     for name, contract in calculations.items():
         op = contract.operation
-        if not set(op.input_fields) <= contract.inputs.keys():
+        output = contract.outputs.get(op.derived_output)
+        if op.peer_field or not op.derived_output or not isinstance(output, ResultPort) or op.input_field not in contract.inputs:
             continue
-        first = contract.inputs[op.input_field]
-        if op.peer_field and op.predicate == predicate:
-            needs = (slot(first, "named" if projection else "source"), slot(contract.inputs[op.peer_field], "peer"))
-            effect = "requested"
-        elif projection and projection not in source and not op.peer_field and op.derived_output:
-            output = contract.outputs.get(op.derived_output)
-            if not isinstance(output, ResultPort):
-                continue
-            needs = (slot(first, "source"),)
-            effect = slot(output.annotation, "named" if op.derived_output == projection else "source")
-        else:
-            continue
-        signature = Signature(tuple(Precondition(key, "boolean") for key in needs), (Effect(effect, "boolean"),))
+        needs = slot(contract.inputs[op.input_field])
+        effect = slot(output.annotation, "named" if op.derived_output == projection else "source")
+        signature = Signature((Precondition(needs, "boolean"),), (Effect(effect, "boolean"),))
         procedure = registry.register(name, Backend.TOOL, signature, program=name)
         names[procedure.procedure_id] = name
     search = plan_procedure_candidates(
-        registry, initial, (Precondition("requested", "boolean"),), eligible=tuple(names),
+        registry, initial, (Precondition(slot(target, "named"), "boolean"),), eligible=tuple(names),
         max_steps=max_steps, max_expansions=256, max_plans=2,
     )
-    if not search.complete or len(search.plans) != 1:
-        return ()
-
-    def unique(ports: Mapping[str, ResultPort], annotation: Any) -> str | None:
-        matches = [key for key, value in ports.items() if isinstance(value, ResultPort) and value.annotation == annotation]
-        return matches[0] if len(matches) == 1 else None
+    if not search.complete or len(search.plans) > 1:
+        return _OperandPlan(indeterminate=True)
+    if not search.plans:
+        return _OperandPlan()
 
     steps = []
-    available = source
+    available = ports
     for identity in search.plans[0].procedure_ids:
         name = names[identity]
         contract = calculations[name]
         op = contract.operation
-        if op.peer_field and projection:
-            if projection not in available:
-                return ()
-            available = {projection: available[projection]}
-        first_port = unique(available, contract.inputs[op.input_field])
+        first_port = _select_port(available, contract.inputs[op.input_field])
         if first_port is None:
+            return _OperandPlan(indeterminate=True)
+        steps.append(PlannedCalculation(name, first_port, source_index=source_index))
+        available = {op.derived_output: contract.outputs[op.derived_output]}
+    if projection not in available or available[projection].annotation != target:
+        return _OperandPlan(indeterminate=True)
+    return _OperandPlan(projection, tuple(steps))
+
+
+def plan_result_pair(
+    predicate: str, projection: str, source: Mapping[str, ResultPort], peer: Mapping[str, ResultPort],
+    calculations: Mapping[str, CalculationContract], *, max_steps: int, peer_projection: str = "",
+) -> tuple[PlannedCalculation, ...]:
+    """Plan a unique route from each explicitly selected source to a common consumer.
+
+    Search each branch separately because its operations have no dependency
+    on the other source. Permutations of the two branches are the same plan.
+    A bare reference never authorizes inferred conversion. Each calculated
+    output still goes through the caller's execution and verification path.
+    """
+    if max_steps < 1:
+        return ()
+    possible = []
+    for name, contract in calculations.items():
+        op = contract.operation
+        if not op.peer_field or op.predicate != predicate or not set(op.input_fields) <= contract.inputs.keys():
+            continue
+        operands = (
+            _plan_operand(projection, source, contract.inputs[op.input_field], calculations,
+                          max_steps=max_steps - 1, source_index=0),
+            _plan_operand(peer_projection, peer, contract.inputs[op.peer_field], calculations,
+                          max_steps=max_steps - 1, source_index=1),
+        )
+        if any(not one.indeterminate and one.port is None for one in operands):
+            continue
+        if any(one.indeterminate for one in operands):
             return ()
-        other_port = None
-        if op.peer_field:
-            other_port = unique(peer, contract.inputs[op.peer_field])
-            if other_port is None:
-                return ()
-        else:
-            available = {op.derived_output: contract.outputs[op.derived_output]}
-        steps.append(PlannedCalculation(name, first_port, other_port))
-    return tuple(steps)
+        left, right = operands
+        route = (*left.calculations, *right.calculations, PlannedCalculation(name, left.port, right.port))
+        if len(route) <= max_steps:
+            possible.append(route)
+        if len(possible) > 1:
+            return ()
+    return possible[0] if len(possible) == 1 else ()

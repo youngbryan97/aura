@@ -838,7 +838,7 @@ async def test_two_observed_results_feed_a_comparison_after_plan_recovery(monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("implicit", [False, True])
+@pytest.mark.parametrize("implicit", [False, True, "both"])
 async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monkeypatch, tmp_path, implicit):
     from core.cognition import invoking_herself
     from core.learning.observed_procedure import EXAMPLES_SCHEMA, INPUTS_SCHEMA
@@ -858,6 +858,12 @@ async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monke
         "checks": [{"inputs": [2, 17], "output": 19}, {"inputs": [-7, 3], "output": -4}],
     }), encoding="utf-8")
     inputs_text = json.dumps({"schema": INPUTS_SCHEMA, "inputs": [19, 14]})
+    if implicit == "both":
+        inputs_text = json.dumps({
+            "schema": EXAMPLES_SCHEMA,
+            "support": [{"inputs": [6, 7], "output": 42}, {"inputs": [9, -4], "output": -36}],
+            "checks": [{"inputs": [11, 3], "output": 33}, {"inputs": [-3, 6], "output": -18}],
+        })
     new_inputs.write_text(inputs_text, encoding="utf-8")
     reads = []
 
@@ -878,9 +884,18 @@ async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monke
     if implicit:
         goal = (f"Read {examples}. Read {new_inputs}. "
                 "Then apply the procedure from the first result to the second result.")
+    if implicit == "both":
+        goal = (f"Read {examples}. Read {new_inputs}. "
+                "Then compare the procedure from the first result with the procedure from the second result.")
     plan = await engine._decompose_goal(goal, "apply", None)
     expected = ["read_file", "read_file", "derive_procedure"] if implicit else ["read_file", "derive_procedure", "read_file"]
-    assert [step.tool for step in plan.steps] == [*expected, "apply_retained_procedure"]
+    if implicit == "both":
+        assert [step.tool for step in plan.steps] == [*expected, "derive_procedure", "compare_retained_procedures"]
+        assert plan.steps[3].result_bindings["source"].source_step == plan.steps[1].step_id
+        assert plan.steps[-1].result_bindings["left"].source_step == plan.steps[2].step_id
+        assert plan.steps[-1].result_bindings["right"].source_step == plan.steps[3].step_id
+    else:
+        assert [step.tool for step in plan.steps] == [*expected, "apply_retained_procedure"]
 
     plan.token_id = engine._capability_manager.generate_token([step.tool for step in plan.steps]).token_id
     await engine._execute_step_with_retry(plan.steps[0], plan)
@@ -894,16 +909,24 @@ async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monke
 
     async def verify_and_record(step, raw_result):
         verified = await verify_step(step, raw_result)
-        if verified and step.tool == "apply_retained_procedure":
+        if verified and step.tool in {"apply_retained_procedure", "compare_retained_procedures"}:
             application_receipts.append(raw_result["procedure_evidence"])
         return verified
 
     monkeypatch.setattr(engine, "_verify_step", verify_and_record)
     await engine._execute_plan(restored, on_progress=None)
     result = await engine._synthesize_result(restored, duration=0)
-    assert result.succeeded and "computed 33" in result.summary
+    assert result.succeeded
     assert reads == [str(examples), str(new_inputs)]
     evidence, = application_receipts
+    if implicit == "both":
+        assert "The procedures differ" in result.summary
+        assert evidence["inputs"] == [canonical_request_hash(restored.steps[index].observed_outputs["procedure"]) for index in (2, 3)]
+        assert evidence["counterexample"] is not None
+        assert evidence["checked_inputs"] == 8
+        assert not evidence["same_structure"]
+        return
+    assert "computed 33" in result.summary
     assert evidence["procedure_receipt_sha256"] == artifact["receipt_sha256"]
     assert evidence["source_sha256"] == canonical_request_hash({"path": str(new_inputs), "text": inputs_text})
     assert evidence["input_previously_checked"] is False

@@ -543,6 +543,25 @@ uses new port types to plan two intermediate calculations before a third
 combines the results. It checks planning only. Most installed skills still
 lack these contracts.
 
+A calculation can now request named results from both of its sources.
+Each branch plans its own derivation from declared input and output
+ports. The planner joins those branches only at the requested
+calculation and counts all operations against one bound. It treats
+independent ordering differences as the same plan. The desktop and task
+tests derive two procedures from separate files, preserve both receipts
+and compare the learned computations. They cover a missing first file
+and a task reopened after its first derivation.
+
+The procedure comparison replays each artifact's examples before
+checking both procedures on the union of their observed inputs. The
+result distinguishes a counterexample, a canonical computation
+correspondence, an exact integer-polynomial equality, and agreement
+limited to observed inputs. [Comparison tests](../tests/test_observed_procedure_comparison.py)
+also cover different computation structures representing the same
+polynomial and a modified receipt whose digest was recomputed. The
+planner reports shared source observations explicitly. Other forms of
+equivalence and most installed skills still require further contracts.
+
 For count inputs, a tool's declared question can supply the grammatical
 role of the number. The reader retains that role with the exact number
 from the request and uses it to rule out incompatible inputs. The

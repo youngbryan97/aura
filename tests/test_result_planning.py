@@ -81,3 +81,48 @@ def test_a_projection_is_requested_by_name_and_does_not_erase_qualifications():
     assert read(request.replace("calibration", "latest calibration")) is None
     assert read(request.replace("the first", "some")) is None
     assert read(request.replace(" to the second result", "")) is None
+
+
+def test_both_sources_can_supply_a_named_calculation_without_aliasing():
+    operations = {
+        "decode": CalculationContract(
+            ResultTransform("decode", "raw", "Decode samples.", derived_output="series"),
+            {"raw": Samples}, {"series": ResultPort(Series, _unused)},
+        ),
+        "estimate": CalculationContract(
+            ResultTransform("fit", "observations", "Estimate calibration.", derived_output="calibration"),
+            {"observations": Series}, {"calibration": ResultPort(Calibration, _unused)},
+        ),
+        "compare": CalculationContract(
+            ResultTransform("compare", "left", "Compare calibrations.", peer_field="right"),
+            {"left": Calibration, "right": Calibration}, {},
+        ),
+    }
+    def plan(bound=5, peer_projection="calibration"):
+        return plan_result_pair("compare", "calibration", {"sample": ResultPort(Samples, _unused)},
+                                {"peer_sample": ResultPort(Samples, _unused)}, operations,
+                                max_steps=bound, peer_projection=peer_projection)
+
+    assert plan() == (
+        PlannedCalculation("decode", "sample"),
+        PlannedCalculation("estimate", "series"),
+        PlannedCalculation("decode", "peer_sample", source_index=1),
+        PlannedCalculation("estimate", "series", source_index=1),
+        PlannedCalculation("compare", "calibration", "calibration"),
+    )
+    assert not plan(bound=4)
+    assert not plan(peer_projection="")
+    operations["alternative estimate"] = operations["estimate"]
+    assert not plan()
+
+
+def test_both_projections_must_be_explicitly_requested_by_name():
+    def read(said):
+        return result_consumer(said, allow_numbered_results=True, allow_result_pair=True)
+
+    phrase = "Compare the calibration from the first result with the calibration from the second result"
+    request = read(phrase)
+    assert (request.projection, request.peer_projection, request.result_number, request.peer_result_number) == (
+        "calibration", "calibration", 1, 2)
+    assert read(phrase.replace("with the calibration", "with the old calibration")) is None
+    assert read(phrase + " after approval") is None

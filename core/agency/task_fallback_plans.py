@@ -535,23 +535,26 @@ class _BuildsAPlanWithoutTheModel:
                 route = plan_result_pair(
                     request.predicate, request.projection, ports[0][1], getattr(registry.get(peer.tool), "result_ports", {}),
                     calculations, max_steps=self.MAX_STEPS - len(steps) - (len(clauses.parts) - index - 1),
+                    peer_projection=request.peer_projection,
                 )
-                current = selected[0]
+                current = [selected[0], peer]
                 for number, calculation in enumerate(route):
                     tool = calculation.tool
                     transform = transforms[tool]
-                    operands = {transform.input_field: ResultBinding(current.step_id, calculation.source_port)}
+                    prior = current[calculation.source_index]
+                    operands = {transform.input_field: ResultBinding(prior.step_id, calculation.source_port)}
                     if transform.peer_field:
-                        operands[transform.peer_field] = ResultBinding(peer.step_id, calculation.peer_port)
+                        operands[transform.peer_field] = ResultBinding(current[1].step_id, calculation.peer_port)
                         bound.append((tool, operands))
                     else:
-                        current = TaskStep(
+                        derived = TaskStep(
                             f"{plan_id}_s{index}_derive{number}", transform.description, tool, {},
                             "The calculation returned verified evidence",
-                            depends_on=list(dict.fromkeys([current.step_id, *ordering])), result_bindings=operands,
+                            depends_on=list(dict.fromkeys([prior.step_id, *ordering])), result_bindings=operands,
                             bound_transform_digest=transform.identity(registry[tool]),
                         )
-                        steps.append(current)
+                        current[calculation.source_index] = derived
+                        steps.append(derived)
             else:
                 for tool, field in candidates.items():
                     expected = getattr(registry.get(tool), "result_input_types", {}).get(field)

@@ -88,6 +88,27 @@ async def compare_observed_text(left: ObservedFileText, right: ObservedFileText)
     }
 
 
+async def compare_retained_procedures(left: CheckedProcedureArtifact, right: CheckedProcedureArtifact) -> dict[str, Any]:
+    """Compare two separately derived, replayable procedures."""
+    from core.learning.observed_procedure import PROCEDURE_COMPARISON_SCHEMA
+
+    input_digests = {"left": procedure_input_digest(left), "right": procedure_input_digest(right)}
+    result = await worked_apart("observed procedure comparison", {"left": left, "right": right}, within_s=12.0)
+    if isinstance(result, DeferredWork):
+        return {"ok": False, "status": "deferred", "reason": "Procedure comparison is waiting for resources."}
+    if result is None or not result.established:
+        return {"ok": False, "error": result.how if result is not None else "Procedure comparison produced no checked result."}
+    evidence = result.evidence
+    if (not isinstance(evidence, dict) or evidence.get("schema") != PROCEDURE_COMPARISON_SCHEMA
+            or evidence.get("inputs") != list(input_digests.values())
+            or evidence.get("receipt_sha256") != canonical_request_hash(
+                {key: value for key, value in evidence.items() if key != "receipt_sha256"}
+            )):
+        return {"ok": False, "error": "The comparison receipt did not match the selected procedures."}
+    return {"ok": True, "verified": True, "summary": result.how, "input_digests": input_digests,
+            "procedure_evidence": evidence}
+
+
 OBSERVED_PROCEDURE_TRANSFORMS = (
     (ResultTransform("derive", "source", "Derive and check an exact procedure from the observed examples.", derived_output="procedure"),
      derive_procedure, {"source": ObservedFileText}),
@@ -98,6 +119,8 @@ OBSERVED_PROCEDURE_TRANSFORMS = (
      apply_retained_procedure, {"artifact": CheckedProcedureArtifact, "source": ObservedFileText}),
     (ResultTransform("compare", "left", "Compare two complete observations of text.", peer_field="right"),
      compare_observed_text, {"left": ObservedFileText, "right": ObservedFileText}),
+    (ResultTransform("compare", "left", "Compare two independently derived procedures.", peer_field="right"),
+     compare_retained_procedures, {"left": CheckedProcedureArtifact, "right": CheckedProcedureArtifact}),
 )
 
 

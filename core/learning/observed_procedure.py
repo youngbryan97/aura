@@ -17,6 +17,7 @@ from core.learning.semantic_program_floor import (
     compile_source_independent_program_to_floor,
     execute_semantic_floor_program,
     semantic_program_structural_key,
+    semantic_program_polynomial_key,
 )
 from core.learning.semantic_program_ir import (
     MAX_SEMANTIC_PROGRAM_INPUTS,
@@ -167,6 +168,64 @@ def _restore(artifact: Any) -> tuple[Program, tuple[TaskInstance, ...]]:
         if _check_rows(program, rows, artifact["source_sha256"]) != artifact[key]:
             raise ValueError("The procedure's earlier checks could not be reproduced.")
     return program, (*support, *checks)
+
+
+PROCEDURE_COMPARISON_SCHEMA = "aura.observed_procedure_comparison.v1"
+
+
+def compare_checked_procedures(left: Any, right: Any) -> tuple[str, str, dict[str, Any]]:
+    """Replay both learned procedures and cross-check their observed domains."""
+    try:
+        if any(len(json.dumps(artifact, allow_nan=False).encode()) > MAX_SOURCE_BYTES for artifact in (left, right)):
+            raise ValueError("A retained procedure exceeds the comparison input budget.")
+        first, first_rows = _restore(left)
+        second, second_rows = _restore(right)
+        first_signature = tuple(map(type, first_rows[0].inputs)), type(first_rows[0].output)
+        second_signature = tuple(map(type, second_rows[0].inputs)), type(second_rows[0].output)
+        if first_signature != second_signature:
+            raise ValueError("The procedures have different observed input or output types.")
+        input_digests = [canonical_request_hash(artifact) for artifact in (left, right)]
+        source = canonical_request_hash({"procedures": input_digests})
+        same_structure = semantic_program_structural_key(first) == semantic_program_structural_key(second)
+        same_polynomial = False
+        if not same_structure and all(kind is int for kind in (*first_signature[0], first_signature[1])):
+            polynomial = semantic_program_polynomial_key(first)
+            same_polynomial = polynomial is not None and polynomial == semantic_program_polynomial_key(second)
+
+        checked = []
+        counterexample = None
+        for inputs in dict.fromkeys(row.inputs for row in (*first_rows, *second_rows)):
+            a, proof_a = _check(first, inputs, source)
+            b, proof_b = _check(second, inputs, source)
+            if type(a) is not first_signature[1] or type(b) is not first_signature[1]:
+                raise ValueError("An observed input produced a different output type.")
+            checked.append([proof_a, proof_b])
+            if a != b and counterexample is None:
+                counterexample = {"inputs": [semantic_value_to_json(value) for value in inputs],
+                                  "left": semantic_value_to_json(a), "right": semantic_value_to_json(b)}
+        if (same_structure or same_polynomial) and counterexample is not None:
+            raise ValueError("The structural correspondence failed the cross-check.")
+        if counterexample is not None:
+            summary = (f"The procedures differ on {json.dumps(counterexample['inputs'])}: "
+                       f"the first produced {json.dumps(counterexample['left'])} and "
+                       f"the second produced {json.dumps(counterexample['right'])}.")
+        elif same_structure:
+            summary = f"The procedures have the same canonical computation structure and agree on {len(checked)} distinct observed inputs."
+        elif same_polynomial:
+            summary = f"The integer procedures have the same exact polynomial and agree on {len(checked)} distinct observed inputs."
+        else:
+            summary = f"The procedures agree on {len(checked)} distinct observed inputs. Their structures differ, so general equivalence remains open."
+        shared_source = left["source_sha256"] == right["source_sha256"]
+        if shared_source:
+            summary += " Both derivations used the same source observation."
+        body = {"schema": PROCEDURE_COMPARISON_SCHEMA, "status": "proved", "inputs": input_digests,
+                "shared_source": shared_source,
+                "same_structure": same_structure, "same_integer_polynomial": same_polynomial,
+                "checked_inputs": len(checked), "cross_checks": checked,
+                "counterexample": counterexample}
+        return "checked", summary, {**body, "receipt_sha256": canonical_request_hash(body)}
+    except (ValueError, TypeError, RecursionError, FloorResourceLimit, OutOfFuel, Stuck) as exc:
+        return "open", (str(exc) or type(exc).__name__)[:240], {"status": "unresolved"}
 
 
 def _apply(request: Any, source_sha: str) -> tuple[str, dict[str, Any]]:
