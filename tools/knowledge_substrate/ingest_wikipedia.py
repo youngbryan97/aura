@@ -8,8 +8,10 @@ One command, bounded, resumable:
         --dump ~/.aura/knowledge/corpora/enwiki-latest-pages-articles-multistream.xml.bz2 \
         [--max-pages N] [--deadline-minutes M] [--resume]
 
-- streams bz2 → xml.etree.iterparse: the ~100GB decompressed stream is
-  never materialized; memory stays flat (elements cleared as consumed)
+- a multistream dump is thousands of bz2 streams of a hundred pages each, so
+  it is read by several processes at once and written in the dump's own order
+- any other dump goes bz2 → xml.etree.iterparse: the ~100GB decompressed
+  stream is never materialized; memory stays flat
 - namespace-0 articles only; redirects skipped
 - wikitext cleaned with a deliberately simple, honest pass (templates,
   tables, refs, markup) — BM25 retrieval tolerates residual markup, and
@@ -28,11 +30,16 @@ from __future__ import annotations
 import argparse
 import bz2
 import logging
+import mmap
+import multiprocessing
 import re
 import shutil
 import sqlite3
 import sys
 import time
+from collections import deque
+from collections.abc import Iterator
+from concurrent.futures import Future, ProcessPoolExecutor
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -44,7 +51,10 @@ from core.knowledge.local_corpus import LocalCorpusStore, default_corpus_db_path
 
 logger = logging.getLogger("Aura.Knowledge.WikipediaIngest")
 
-_BATCH_SIZE = 400
+_BATCH_SIZE = 4000
+#: What a bz2 stream opens with: its header, and the mark of its first block. How many streams one process reads at a time.
+_STREAM = b"BZh91AY&SY"
+_STREAMS_AT_ONCE = 8
 _MIN_BODY_CHARS = 200          # stubs below this add index noise, not knowledge
 _MAX_BODY_CHARS = 60_000       # cap pathological pages; FTS rows stay bounded
 
@@ -109,16 +119,67 @@ def iter_articles(dump_path: Path):
             continue
         ns = elem.tag[: elem.tag.rindex("}") + 1]
         try:
-            if (elem.findtext(f"{ns}ns") or "").strip() != "0":
-                continue
-            if elem.find(f"{ns}redirect") is not None:
-                continue
-            title = (elem.findtext(f"{ns}title") or "").strip()
-            text = elem.findtext(f"{ns}revision/{ns}text") or ""
-            if title and text:
-                yield title, text
+            if (article := _article(elem, ns)) is not None:
+                yield article
         finally:
             elem.clear()
+
+
+def _article(page: ElementTree.Element, ns: str) -> tuple[str, str] | None:
+    """The title and wikitext of a page, or None where it is no article: another namespace, or a redirect."""
+    if (page.findtext(f"{ns}ns") or "").strip() != "0" or page.find(f"{ns}redirect") is not None:
+        return None
+    title = (page.findtext(f"{ns}title") or "").strip()
+    text = page.findtext(f"{ns}revision/{ns}text") or ""
+    return (title, text) if title and text else None
+
+
+def _body(wikitext: str) -> str:
+    """The prose of an article, or empty where there is too little of it to keep."""
+    body = clean_wikitext(wikitext)
+    return body[:_MAX_BODY_CHARS] if len(body) >= _MIN_BODY_CHARS else ""
+
+
+def _streams(dump_path: Path) -> list[int]:
+    """Where each bz2 stream of the dump begins: the header a stream opens with, and the mark of its first block straight after."""
+    found: list[int] = []
+    with dump_path.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as whole:
+        at = whole.find(_STREAM)
+        while at >= 0:
+            found.append(at)
+            at = whole.find(_STREAM, at + len(_STREAM))
+    return [*found, dump_path.stat().st_size]
+
+
+def _read_streams(dump_path: Path, start: int, end: int) -> list[tuple[str, str]]:
+    """(title, body) of each article in the streams of one stretch of the dump. Read in a process of its own."""
+    with dump_path.open("rb") as handle:
+        handle.seek(start)
+        pages = bz2.decompress(handle.read(end - start))
+    # The first stream opens <mediawiki> and the last closes it, and neither has a page.
+    first, last = pages.find(b"<page>"), pages.rfind(b"</page>")
+    if first < 0:
+        return []
+    root = ElementTree.fromstring(b"<pages>" + pages[first:last + len(b"</page>")] + b"</pages>")
+    return [(article[0], _body(article[1])) for page in root.iter("page") if (article := _article(page, "")) is not None]
+
+
+def _articles_in_order(dump_path: Path, workers: int) -> Iterator[tuple[str, str]]:
+    """(title, body) of every article in the order of the dump, the body empty where it is too short to keep."""
+    at = _streams(dump_path) if workers > 1 else []
+    if len(at) <= 2:
+        yield from ((title, _body(text)) for title, text in iter_articles(dump_path))
+        return
+    edges = [*at[:-1:_STREAMS_AT_ONCE], at[-1]]
+    with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn")) as pool:
+        # A few stretches ahead of the writing and no more, so what is read and not yet written stays small.
+        ahead: deque[Future[list[tuple[str, str]]]] = deque()
+        for start, end in zip(edges, edges[1:], strict=False):
+            ahead.append(pool.submit(_read_streams, dump_path, start, end))
+            if len(ahead) >= 3 * workers:
+                yield from ahead.popleft().result()
+        while ahead:
+            yield from ahead.popleft().result()
 
 
 def ingest(
@@ -129,6 +190,7 @@ def ingest(
     deadline_minutes: float = 0.0,
     resume: bool = False,
     source_label: str = "wikipedia",
+    workers: int = 1,
 ) -> dict:
     """Run the bounded, resumable ingest. Returns a summary dict."""
     store = LocalCorpusStore(db_path or default_corpus_db_path())
@@ -155,15 +217,14 @@ def ingest(
         store.set_meta("sources", source_label)
 
     try:
-        for index, (title, wikitext) in enumerate(iter_articles(dump_path)):
+        for index, (title, body) in enumerate(_articles_in_order(dump_path, workers)):
             if index < skip:
                 continue
             processed = index + 1
-            body = clean_wikitext(wikitext)
-            if len(body) < _MIN_BODY_CHARS:
+            if not body:
                 skipped_short += 1
             else:
-                batch.append((title, body[:_MAX_BODY_CHARS], source_label))
+                batch.append((title, body, source_label))
                 if len(batch) >= _BATCH_SIZE:
                     flush()
             if max_pages and (processed - skip) >= max_pages:
@@ -266,6 +327,7 @@ def main() -> int:
     parser.add_argument("--max-pages", type=int, default=0)
     parser.add_argument("--deadline-minutes", type=float, default=0.0)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--workers", type=int, default=8, help="processes that read a multistream dump")
     parser.add_argument(
         "--rebuild", action="store_true",
         help=(
@@ -301,6 +363,7 @@ def main() -> int:
             max_pages=args.max_pages,
             deadline_minutes=args.deadline_minutes,
             resume=args.resume,
+            workers=args.workers,
         )
         if summary["stop_reason"] != "dump_exhausted":
             logger.warning(
@@ -326,6 +389,7 @@ def main() -> int:
         max_pages=args.max_pages,
         deadline_minutes=args.deadline_minutes,
         resume=args.resume,
+        workers=args.workers,
     )
     logger.info("ingest summary: %s", summary)
     return 0

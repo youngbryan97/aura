@@ -294,6 +294,41 @@ class TestBoundedIngest:
         assert hits and hits[0].title == "Topic 5"
 
 
+    @staticmethod
+    def _multistream(path: Path, articles: int) -> None:
+        """A dump as Wikimedia writes it: the opening, pages a few to a stream, and the closing, each a bz2 stream of its own."""
+        import bz2
+
+        def page(n: int) -> str:
+            if n % 7 == 3:
+                return f'<page><title>Alias {n}</title><ns>0</ns><id>{n}</id><redirect title="Topic 0"/><revision><id>{n}</id><text>#REDIRECT</text></revision></page>'
+            body = "Too short." if n % 7 == 5 else f"\'\'\'Topic {n}\'\'\' has enough prose, on [[Rivers|river]] number {n}, to be kept. " * 8
+            return f"<page><title>Topic {n}</title><ns>0</ns><id>{n}</id><revision><id>{n}</id><text>{body}</text></revision></page>"
+
+        streams = ['<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/"><siteinfo><sitename>W</sitename></siteinfo>']
+        streams += ["".join(page(n) for n in range(at, min(at + 3, articles))) for at in range(0, articles, 3)]
+        path.write_bytes(b"".join(bz2.compress(one.encode()) for one in (*streams, "</mediawiki>")))
+
+    def test_several_processes_take_in_exactly_what_one_does_and_in_the_same_order(self, tmp_path):
+        import sqlite3
+
+        from tools.knowledge_substrate.ingest_wikipedia import _streams, ingest
+
+        dump = tmp_path / "enwiki-multistream.xml.bz2"
+        self._multistream(dump, 80)
+        assert len(_streams(dump)) == 30
+        kept = {}
+        for workers in (1, 3):
+            db = tmp_path / f"{workers}.db"
+            first = ingest(dump, db_path=db, workers=workers, max_pages=20)
+            second = ingest(dump, db_path=db, workers=workers, resume=True)
+            assert first["stop_reason"] == "max_pages" and second["stop_reason"] == "dump_exhausted"
+            with sqlite3.connect(db) as conn:
+                kept[workers] = conn.execute("SELECT d.id, d.title, f.body FROM docs d JOIN docs_fts f ON f.rowid = d.id ORDER BY d.id").fetchall()
+            assert second["pages_processed"] == 80 - len(range(3, 80, 7))
+        assert kept[1] == kept[3] and len(kept[1]) == 80 - len(range(3, 80, 7)) - len(range(5, 80, 7))
+
+
 class TestReferenceRetrievalLane:
     def test_reference_store_registers_and_serves(self, tmp_path, monkeypatch):
         import core.knowledge.local_corpus as corpus_mod
