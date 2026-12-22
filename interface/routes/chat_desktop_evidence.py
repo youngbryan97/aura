@@ -456,7 +456,8 @@ def _filter_required_search_result_by_subject(
     # unrelated page text merely by pointing at the same address.
     candidates = [
         ({"title": row["title"][:180], "url": row["url"], "snippet": row["text"][:360],
-          "evidence_kind": "article_body"}, row) for row in observed
+          "evidence_kind": "publication_collection" if row.get("publication_collection") else "article_body"}, row)
+        for row in observed
     ]
     opened_urls = {entry["url"] for entry, _ in candidates}
     candidates.extend((entry, None) for entry in _search_result_entries(result) if entry["url"] not in opened_urls)
@@ -482,7 +483,7 @@ def _filter_required_search_result_by_subject(
                 kept_chunks.append({
                     **{key: chunk[key] for key in (
                         "url", "title", "fetched", "fetched_at", "document_sha256", "evidence_kind",
-                        "canonical_url", "resolved_url", "material_digest",
+                        "canonical_url", "resolved_url", "material_digest", "publication_collection", "publisher_date",
                     ) if key in chunk},
                     "text": entry["snippet"],
                 })
@@ -661,7 +662,8 @@ def _recovered_search_result(query: str, exc: BaseException) -> dict[str, Any]:
         "results": [
             {"title": item.title, "url": item.url, "snippet": item.text[:400] or item.snippet,
              "fetched": item.document is not None,
-             "evidence_kind": "article_body" if item.document is not None else "search_snippet"}
+             "evidence_kind": ("publication_collection" if item.document.get("publication_collection") else "article_body")
+             if item.document is not None else "search_snippet"}
             for item in sources
         ],
         "citations": [{"title": row["title"], "url": row["url"]} for row in documents],
@@ -1071,8 +1073,10 @@ def _pages_from_search(result: Any) -> list[dict[str, Any]]:
             resolved = str(row.get("resolved_url") or url)
             page = pages.setdefault((resolved, row["document_sha256"]), {
                 "url": url, "title": title, "text": "", "resolved_url": resolved,
-                "evidence_kind": "article_body", "material_digest": row.get("material_digest"),
+                "evidence_kind": "publication_collection" if row.get("publication_collection") else "article_body",
+                "material_digest": row.get("material_digest"),
                 "canonical_url": row.get("canonical_url"),
+                "publisher_date": row.get("publisher_date"),
             })
             page["text"] = f"{page['text']}\n\n{passage}".strip()
             continue
@@ -1530,7 +1534,9 @@ async def _what_the_world_says_for_the_turn(
             record_public_search_disposition(user_message, public_query, status="read", pages=pages,
                                              renewed=bool(continued_query))
         else:
-            if any(source.evidence_kind == "search_snippet" for source in evidence.sources):
+            if any(source.evidence_kind == "publication_collection" for source in evidence.sources):
+                status = "collection_only"
+            elif any(source.evidence_kind == "search_snippet" for source in evidence.sources):
                 status = "snippets_only"
             elif contracted:
                 status = "empty" if contracted.get("ok") is True else "failed"

@@ -393,6 +393,7 @@ async def test_renewed_owner_search_delivers_only_the_current_read_without_gener
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("kind", "linked", "expected_retry"), [
     ("search_snippet", True, True),
+    ("publication_collection", True, True),
     ("article_body", False, True),
     ("article_body", True, False),
 ])
@@ -408,7 +409,7 @@ async def test_followup_needs_a_delivered_link_to_an_observed_article(monkeypatc
     asked = "Any news today?"
     followup = "What did you find?"
     calls = []
-    reading = {"evidence_kind": kind, "material_digest": "a" * 64 if kind == "article_body" else "",
+    reading = {"evidence_kind": kind, "material_digest": "a" * 64 if kind != "search_snippet" else "",
                "origin": "web", "title": "Today's bulletin", "location": "https://example.org/",
                "passage": "First bulletin of the day."}
     unrelated = "https://example.net/other"
@@ -420,6 +421,13 @@ async def test_followup_needs_a_delivered_link_to_an_observed_article(monkeypatc
     async def search_skill(name, params, **_):
         assert name == "web_search"
         calls.append(params["query"])
+        if kind == "publication_collection":
+            from time import time
+
+            return {"ok": True, "chunks": [{
+                **reading, "url": reading["location"], "text": reading["passage"], "evidence_kind": "article_body",
+                "fetched": True, "fetched_at": time(), "document_sha256": "a" * 64, "publication_collection": True,
+            }]}
         sources = [reading | {"url": reading["location"], "snippet": reading["passage"]}] if kind == "search_snippet" else []
         return {"ok": True, "sources": sources}
 
@@ -441,7 +449,11 @@ async def test_followup_needs_a_delivered_link_to_an_observed_article(monkeypatc
         await route._what_the_world_says_for_the_turn(followup, followup, session_id="followup")
         if expected_retry:
             assert calls == [asked.rstrip("?")]
-            expected = "No article text was confirmed" if kind == "search_snippet" else "The web search returned no usable sources"
+            expected = {
+                "search_snippet": "No article text was confirmed",
+                "publication_collection": "No article body was confirmed",
+                "article_body": "The web search returned no usable sources",
+            }[kind]
             assert expected in supporting_reading_status(followup)
         else:
             assert not calls

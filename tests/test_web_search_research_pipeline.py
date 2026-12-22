@@ -961,7 +961,7 @@ def test_cached_mixed_results_rebuild_only_from_observed_pages(tmp_path):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("feed_type", ("json-ld", "rss", "atom"))
+@pytest.mark.parametrize("feed_type", ("json-ld", "rss", "atom", "section"))
 async def test_recent_search_reads_a_publishers_dated_links_and_checks_the_address(tmp_path, monkeypatch, feed_type):
     from core.search import research_pipeline
 
@@ -987,15 +987,18 @@ async def test_recent_search_reads_a_publishers_dated_links_and_checks_the_addre
         {"@type": "ListItem", "item": {"@type": 7}},
     ]}
     alternate = root + "feed.xml"
+    section = root + "reports/"
+    offered = section if feed_type == "section" else root
     if feed_type == "json-ld":
         markup = '<script type="application/ld+json">{"@type":"Thing","junk":}</script>'
         markup += f'<script type="application/ld+json">{json.dumps(data)}</script>'
         feed = ""
     else:
-        markup = f'<link rel="alternate" type="application/{feed_type}+xml" href="/feed.xml">'
+        syndication = "rss" if feed_type == "section" else feed_type
+        markup = f'<link rel="alternate" type="application/{syndication}+xml" href="/feed.xml">'
         markup = '<link rel="alternate" type="application/rss+xml" href="https://other.example/feed">' + markup
         rows = [row["item"] for row in data["itemListElement"][:-1]]
-        if feed_type == "rss":
+        if syndication == "rss":
             entries = "".join(
                 f'<item><title>{row["headline"]}</title><link>{row["url"]}</link><pubDate>'
                 + (format_datetime(datetime.fromisoformat(row["datePublished"])) if "datePublished" in row else "")
@@ -1013,6 +1016,9 @@ async def test_recent_search_reads_a_publishers_dated_links_and_checks_the_addre
     body = f"<head>{markup}</head><main><p>" + (
         "The publisher archives on-site research reports and regional bulletins. " * 10 + "</p></main>"
     )
+    collection = '<script type="application/ld+json">{"@type":"CollectionPage"}</script>' + (
+        "<main><p>" + "The publisher's section lists many research reports. " * 10 + "</p></main>"
+    )
     report = ("Volcanic ridge weathering left a measurable layer of sediment. "
               "The field team measured the layer at each of six stations. ") * 7
     fetched = []
@@ -1024,6 +1030,8 @@ async def test_recent_search_reads_a_publishers_dated_links_and_checks_the_addre
             if url == alternate:
                 assert kwargs["follow_redirects"] is False and kwargs["max_response_bytes"] > len(feed)
                 content = feed
+            elif url == section:
+                content = collection
             else:
                 content = body if url == root else "<article><p>" + report + "</p></article>"
             return {
@@ -1033,7 +1041,7 @@ async def test_recent_search_reads_a_publishers_dated_links_and_checks_the_addre
 
     async def discover(queries, *, num_results, recent_days, allow_cached):
         assert list(queries) == ["volcanic ridge weathering"] and recent_days == 7 and not allow_cached
-        return [SearchHit("Publisher index", root, position=1)]
+        return [SearchHit("Publisher index", offered, position=1)]
 
     pipeline = ResearchSearchPipeline(SearchArtifactStore(tmp_path / "research.jsonl"))
     monkeypatch.setattr(research_pipeline, "get_network_gateway", Gateway)
@@ -1043,13 +1051,20 @@ async def test_recent_search_reads_a_publishers_dated_links_and_checks_the_addre
         context={"recent_days": 7, "evidence_only": True},
     )
 
-    entry_offset = 2 if feed else 1
-    assert fetched[:entry_offset] == ([root, alternate] if feed else [root])
-    assert set(fetched[entry_offset:]) == {root + "ridge", root + "elsewhere"}
+    infrastructure = [root, alternate] if feed else [root]
+    if offered != root:
+        infrastructure.insert(0, offered)
+    assert fetched[:len(infrastructure)] == infrastructure
+    assert set(fetched[len(infrastructure):]) == {root + "ridge", root + "elsewhere"}
     article, *_ = result["chunks"]
     assert "measurable layer" in article["text"] and article["fetched"]
     assert article["url"] == article["resolved_url"] == root + "ridge"
     assert article["listed_on"] == (alternate if feed else root) and article["publisher_date"] == recent.isoformat()
     assert result["results"][0]["url"] == root + "ridge"
-    assert {item["url"] for item in result["citations"]} == {root, root + "ridge"}
+    assert {item["url"] for item in result["citations"]} == {offered, root + "ridge"}
+    from interface.routes.chat_desktop_evidence import _pages_from_search
+
+    pages = {page["url"]: page for page in _pages_from_search(result)}
+    assert pages[root + "ridge"]["evidence_kind"] == "article_body"
+    assert pages[offered]["evidence_kind"] == ("publication_collection" if feed else "article_body")
     assert result["reading_coverage"]["attempted"] == 3

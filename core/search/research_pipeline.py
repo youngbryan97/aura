@@ -361,6 +361,7 @@ class SearchPage:
     canonical_url: str = ""
     publications: tuple[DatedPublication, ...] = ()
     publication_feed: str = ""
+    publication_collection: bool = False
     listed_on: str = ""
     publisher_date: str = ""
 
@@ -377,6 +378,7 @@ class SearchPage:
             "resolved_url": self.resolved_url,
             "canonical_url": self.canonical_url,
             "evidence_kind": "article_body",
+            **({"publication_collection": True} if self.publication_collection else {}),
             **({"listed_on": self.listed_on, "publisher_date": self.publisher_date} if self.publisher_date else {}),
         }
 
@@ -785,6 +787,23 @@ class ResearchSearchPipeline:
             collect(page.publications, page.resolved_url or page.url)
         if len(candidates) < limit:
             feed = next((page.publication_feed for page in pages if page.publication_feed), "")
+            if not feed and (index := next((page for page in pages if page.publication_collection), None)):
+                origin = urlparse(index.resolved_url or index.url)
+                homepage = origin._replace(path="/", params="", query="", fragment="").geturl()
+                remaining = deadline - asyncio.get_running_loop().time()
+                if remaining > 0 and homepage.rstrip("/") not in already_read:
+                    home_budget = asyncio.timeout(min(remaining, 3.0))
+                    try:
+                        async with home_budget:
+                            home = await self._fetch_page(None, SearchHit(index.title, homepage),
+                                                          timeout_val=min(remaining, 3.0))
+                    except TimeoutError:
+                        if not home_budget.expired():
+                            raise
+                        home = None
+                    if home and home.resolved_url.rstrip("/") == homepage.rstrip("/"):
+                        collect(home.publications, home.resolved_url)
+                        feed = home.publication_feed
             if feed:
                 remaining = deadline - asyncio.get_running_loop().time()
                 if remaining <= 0:
@@ -1233,7 +1252,10 @@ class ResearchSearchPipeline:
             browser_hits = [
                 hit
                 for hit in hits
-                if current or hit.url not in pages or max(len(pages[hit.url].text), pages[hit.url].read_chars) <= 1000
+                if hit.url not in pages or (
+                    not pages[hit.url].publication_collection
+                    and (current or max(len(pages[hit.url].text), pages[hit.url].read_chars) <= 1000)
+                )
             ]
 
             async def rendered(hit: SearchHit) -> SearchPage | None:
@@ -1243,7 +1265,8 @@ class ResearchSearchPipeline:
                 if (rendered_page is not None and initial_page is not None
                         and rendered_page.resolved_url == initial_page.resolved_url):
                     return replace(rendered_page, publications=initial_page.publications,
-                                   publication_feed=initial_page.publication_feed)
+                                   publication_feed=initial_page.publication_feed,
+                                   publication_collection=initial_page.publication_collection)
                 return rendered_page
 
             await read_in_parallel(browser_hits, rendered, self.CONCURRENT_BROWSER_READS)
@@ -1297,9 +1320,10 @@ class ResearchSearchPipeline:
         title = _extract_title(body) or hit.title
         resolved = str(response.get("url") or hit.url)
         lowered = body.lower()
-        publications, feed = await asyncio.to_thread(publication_index, body, resolved) if (
+        publications, feed, collection = await asyncio.to_thread(publication_index, body, resolved) if (
             "application/ld+json" in lowered or "+xml" in lowered
-        ) else ((), "")
+        ) else ((), "", False)
+        collection = collection or bool(feed and urlparse(resolved).path in {"", "/"})
         return SearchPage(
             url=hit.url,
             title=title,
@@ -1312,6 +1336,7 @@ class ResearchSearchPipeline:
             canonical_url=published_canonical_url(body, resolved),
             publications=publications,
             publication_feed=feed,
+            publication_collection=collection,
         )
 
     async def _fetch_page_with_browser(self, hit: SearchHit) -> SearchPage | None:

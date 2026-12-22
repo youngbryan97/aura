@@ -308,7 +308,7 @@ def supporting_reply_dispositions(request: str) -> str:
 
 
 def record_public_search_disposition(
-    request: str, query: str, *, status: Literal["failed", "empty", "unconfirmed", "read", "snippets_only"],
+    request: str, query: str, *, status: Literal["failed", "empty", "unconfirmed", "read", "snippets_only", "collection_only"],
     pages: tuple[tuple[str, str], ...] = (), renewed: bool = False,
 ) -> None:
     """Keep a bounded search disposition with the question that owned it."""
@@ -368,6 +368,7 @@ def public_search_gap(request: str) -> str:
         "failed": "The web search failed before returning usable sources.",
         "empty": "The web search returned no usable sources.",
         "snippets_only": "The search surfaced snippets. No article text was confirmed for this request.",
+        "collection_only": "The search reached a publisher's collection page. No article body was confirmed for this request.",
         "unconfirmed": "The web search did not finish within this turn.",
     }
     return "\n".join(dict.fromkeys(

@@ -167,7 +167,14 @@ article links declared in publisher markup or in an advertised RSS or Atom
 feed. It uses the original read deadline and retains passages only from a
 confirmed article read. A direct run of the governed search instrument
 followed the same publisher's advertised feed and read two article bodies.
-The signed chat replay of article delivery remains open.
+The next signed chat replay at `2362933d6` reached a different address
+on that publisher, a section with a declared collection type. The
+conversation counted that page as a completed article read and the
+follow-up reused it. The repair carries the collection type through
+retrieval, response and follow-up. With no feed link on the section,
+a bounded read can discover the same publisher's feed at its homepage.
+A direct run from that exact section read two individual article bodies.
+A signed chat replay of this repair is still open.
 
 The same signed build returned both a proved and a refuted measured-region
 claim against supplied captures. A separate scale comparison delivered
@@ -197,6 +204,16 @@ exercises two owner sockets and a paired socket. On signed revision
 completion event per turn. A second owner socket received none. No
 event-loop lock hold appeared, and certification stayed ready.
 [Transport regression](../tests/test_a_reply_is_shown_as_it_forms.py)
+
+After a controlled restart, signed build `2362933d6` reported conversation
+and certification ready. A preview replay delivered text and a completion
+event to the requesting connection. The second connection received no
+preview frames, and the health endpoint reported no integrity blocker.
+In a separate owner turn the finite composition replay checked four states
+and three reused classes with zero model generations. The live browser
+also received and rendered the checked two-circle plot at widths of 1,240
+and 390 pixels. The rendered radii preserved their 2.25 ratio and the
+figure stayed within the chat message at both widths.
 
 The December 21 signed runtime also reported the vault ready. Its mesh
 sample count advanced from 192 to 264 across two read-only health

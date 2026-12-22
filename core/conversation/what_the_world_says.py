@@ -112,6 +112,8 @@ def world_source_from_retrieval(result: dict[str, Any], terms: Sequence[str] = (
         return WorldSource(f"{origin} search snippet", title, resolved, passage_of(text, terms), evidence_kind=kind)
     if kind == "offline_reference_snapshot":
         origin = "offline reference snapshot"
+    if kind == "publication_collection":
+        origin = "observed publisher collection"
     return WorldSource(
         origin, title, resolved, passage_of(text, terms), full_text=text, evidence_kind=kind,
         material_digest=digest, canonical_url=str(result.get("canonical_url") or ""),
@@ -558,7 +560,8 @@ async def read_as_shown(results: list[dict[str, Any]], render: Fetch, remaining:
 
     async def one(result: dict[str, Any]) -> None:
         url = str(result.get("url") or "")
-        if not url or result.get("evidence_kind") == "offline_reference_snapshot":
+        if (not url or result.get("evidence_kind") in {"offline_reference_snapshot", "publication_collection"}
+                or result.get("publisher_date")):
             return
         try:
             # The semaphore's own entry waits at most its budget, the turn's time (core/runtime/lockdep.py).

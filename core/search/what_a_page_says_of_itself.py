@@ -161,20 +161,29 @@ def _unambiguous(items: list[DatedPublication]) -> tuple[DatedPublication, ...]:
     return tuple(item for url, item in published.items() if url not in conflicts)
 
 
-def publication_index(html: str, address: str) -> tuple[tuple[DatedPublication, ...], str]:
-    """Read a publisher's declared articles and the address of its alternate feed."""
+def publication_index(html: str, address: str) -> tuple[tuple[DatedPublication, ...], str, bool]:
+    """Read declared articles, an alternate feed, and a declared collection type."""
     from bs4 import BeautifulSoup, SoupStrainer
 
     soup = BeautifulSoup(html, "html.parser", parse_only=SoupStrainer(["script", "link"]))
     published: list[DatedPublication] = []
+    collection = False
     for script in soup.find_all("script", type=re.compile(r"^application/ld\+json$", re.IGNORECASE), limit=12):
         raw = script.string or script.get_text()
         if not raw or len(raw) > 250_000:
             continue
         try:
-            things = _things(json.loads(raw))
+            data = json.loads(raw)
+            things = _things(data)
         except (ValueError, TypeError, RecursionError):
             continue
+        nodes = data if isinstance(data, list) else [data]
+        for node in nodes[:60]:
+            if not isinstance(node, dict):
+                continue
+            kinds = node.get("@type")
+            if kinds == "CollectionPage" or (isinstance(kinds, list) and "CollectionPage" in kinds):
+                collection = True
         for thing in things[:60]:
             if {"Article", "NewsArticle", "Report", "BlogPosting"} & set(thing["is"].split(", ")):
                 item = _publication(address, thing.get("headline") or thing.get("name", ""),
@@ -185,7 +194,7 @@ def publication_index(html: str, address: str) -> tuple[tuple[DatedPublication, 
     feed = next((url for tag in soup.find_all("link", rel="alternate", limit=30)
                  if str(tag.get("type")).lower() in _FEED_TYPES
                  if (url := _publisher_address(address, str(tag.get("href") or "")))), "")
-    return _unambiguous(published), feed
+    return _unambiguous(published), feed, collection
 
 
 def read_publication_feed(body: bytes, address: str) -> tuple[DatedPublication, ...]:
