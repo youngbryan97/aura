@@ -175,7 +175,8 @@ class _ScriptedVerifier:
 
 
 @pytest.mark.asyncio
-async def test_unchecked_pass_is_failure_memory_not_success_evidence():
+async def test_unchecked_pass_is_not_success_evidence():
+    """It is kept as neither a success nor a failure since 4 December 2026 (3e9caeaca): nothing was found out."""
     from core.brain.reasoning_amplifier_v2 import (
         AmplificationRequest,
         ReasoningAmplifierV2,
@@ -219,7 +220,7 @@ async def test_unchecked_pass_is_failure_memory_not_success_evidence():
     assert result.verified is False
     assert result.receipt.valid_candidates == 0
     assert result.confidence <= 0.55
-    assert records and records[-1]["passed"] is False
+    assert records == []
 
 
 @pytest.mark.asyncio

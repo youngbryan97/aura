@@ -67,8 +67,8 @@ def test_a_pass_that_reached_the_answer_keeps_it(tmp_path):
 def test_a_draft_proved_wrong_is_replaced_but_the_replacement_is_not_called_verified(tmp_path):
     out, _asked = _amplify(_Verifier(reaches=False, refutes="The area is 7."), "The area is 7.", "The area is 6.",
                            tmp_path)
-    assert out.receipt.promotion_authority == "checked_verifier"
-    assert out.answer.strip() == "The area is 6."
+    assert out.receipt.promotion_authority == "none"
+    assert "the area is 6." in out.answer.casefold() and "7" not in out.answer
     assert out.verified is False
 
 

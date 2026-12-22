@@ -194,8 +194,21 @@ async def test_live_phase_keeps_the_draft_over_an_unchecked_consensus(monkeypatc
     assert out == "INCUMBENT"
 
 
+@pytest.fixture(params=["her exact worker reads it", "nothing exact reads it"])
+def settled_exactly(request, monkeypatch):
+    """Whether her exact worker settles the request. Where it does, nothing more is generated; where not, a search is."""
+    if request.param == "her exact worker reads it":
+        return True
+
+    async def reads_nothing(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr("core.brain.reasoning_amplifier_v2._answer_from_native_worker", reads_nothing)
+    return False
+
+
 @pytest.mark.asyncio
-async def test_phase_amplifies_verified_math_turn(monkeypatch):
+async def test_phase_amplifies_verified_math_turn(monkeypatch, settled_exactly):
     # The request states its values: since 4 December 2026 (3e9caeaca) only a check that reaches the answer replaces
     # a draft, and "the product of the two given values" names no values a check could reach.
     monkeypatch.setattr("core.brain.llm.generation_allowance.resident_generation_seconds", lambda *_args, **_kwargs: 1.0)
@@ -216,7 +229,7 @@ async def test_phase_amplifies_verified_math_turn(monkeypatch):
     assert "144" in out
     assert me._last_reasoning_receipt is not None
     assert state.metadata.get("reasoning_receipt", {}).get("task_type") == "math"
-    assert llm.calls >= 1
+    assert (llm.calls == 0) is settled_exactly
 
 
 @pytest.mark.asyncio
@@ -320,7 +333,7 @@ async def test_phase_respects_env_disable(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_active_response_generation_phase_amplifies_verified_math_turn(monkeypatch):
+async def test_active_response_generation_phase_amplifies_verified_math_turn(monkeypatch, settled_exactly):
     # The request states its values: since 4 December 2026 (3e9caeaca) only a check that reaches the answer replaces
     # a draft, and "the product of the two given values" names no values a check could reach.
     monkeypatch.setattr("core.brain.llm.generation_allowance.resident_generation_seconds", lambda *_args, **_kwargs: 1.0)
@@ -346,8 +359,9 @@ async def test_active_response_generation_phase_amplifies_verified_math_turn(mon
     assert phase._last_reasoning_receipt is not None
     assert state.response_modifiers["reasoning_receipt"]["task_type"] == "math"
     assert state.response_modifiers["reasoning_amplifier_v2_active_phase"]["adopted"] is True
-    assert router.calls >= 1
-    assert router.kwargs[0]["desktop_cognitive_engine_required"] is True
+    assert (router.calls == 0) is settled_exactly
+    if not settled_exactly:
+        assert router.kwargs[0]["desktop_cognitive_engine_required"] is True
 
 
 @pytest.mark.asyncio

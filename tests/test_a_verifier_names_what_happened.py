@@ -184,13 +184,11 @@ def test_the_receipt_carries_the_outcome():
     assert receipt.to_dict()["verification_outcome"] in SIX
 
 
-def test_escalation_does_not_adopt_on_a_check_that_could_not_run():
-    """Source-level: the adoption gate reads whether verification was possible."""
-    import inspect
+@pytest.mark.parametrize("could_not_run", ["infrastructure_failed", "timed_out"])
+def test_escalation_does_not_adopt_on_a_check_that_could_not_run(could_not_run):
+    """The adoption gate is one question of the verdict, and a check that could not run never answers it with yes."""
+    from core.brain.verifiers.base import verifies_answer
 
-    from core.brain import reasoning_amplifier_v2 as v2
-
-    source = inspect.getsource(v2)
-    at = source.index("esc_verdict = await self._verify(cand")
-    gate = source[at: at + 600]
-    assert "verification_was_possible" in gate
+    passed = {"domain": "math", "ok": True, "checked": True, "reaches_the_answer": True, "engine": "stub"}
+    assert verifies_answer(VerificationResult(**passed)) is True
+    assert verifies_answer(VerificationResult(**passed, **{could_not_run: True})) is False

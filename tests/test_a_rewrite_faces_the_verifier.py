@@ -70,15 +70,15 @@ def _request() -> AmplificationRequest:
 
 
 @pytest.mark.asyncio
-async def test_a_rewrite_that_was_never_checked_is_not_delivered_as_verified(tmp_path):
+async def test_a_rewrite_that_was_never_checked_does_not_replace_the_checked_answer(tmp_path):
+    """Until 4 December 2026 (3e9caeaca) the rewrite went out, marked unverified. The answer that passed goes out now."""
     verifier = _PassesOnlyTheDraft()
     out = await _amp(verifier, _Rewrites("Probably 42, though I would check."), tmp_path).amplify(_request())
 
-    assert out.answer == "Probably 42, though I would check."
-    assert out.verified is False, "the rewrite inherited the draft's pass"
-    assert "Probably 42, though I would check." in verifier.seen, "the delivered text never faced the verifier"
-    assert out.receipt.verification_outcome == "unsupported"
-    assert out.confidence <= 0.55
+    assert "Probably 42, though I would check." in verifier.seen, "the rewrite never faced the verifier"
+    assert out.answer.strip() == DRAFT
+    assert out.verified is True
+    assert "retained_verified_answer_after_rewrite" in out.receipt.fallbacks_used
 
 
 @pytest.mark.asyncio
