@@ -1612,6 +1612,25 @@ def render_self_condition_comparison_reply(
     )
 
 
+def her_condition_now(kernel_state: Any | None = None, *, asked: str = "") -> SelfConditionProjection:
+    """Her condition read afresh, for an answer given now.
+
+    The reading that joins her feelings to her body is renewed when her model's prompt is put together and when an act of
+    hers is weighed (core/being/runtime.py). An answer her model has no part in comes before either, so it used to give the
+    reading of an earlier moment: on 22 December her valence was moved from 0.30 to 0.60 and to 0.00, and she said 0.45
+    each time.
+    """
+    state = kernel_state if kernel_state is not None else getattr(_safe_service("state_repository"), "_current", None)
+    being = _safe_service("being_runtime")
+    if state is not None and callable(getattr(being, "sample", None)):
+        try:
+            being.sample(state, objective=asked)
+        except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            record_degradation("self_condition", exc, severity="warning",
+                               action="answered from the last reading of her condition, with its own age on it")
+    return build_self_condition_projection(kernel_state=state)
+
+
 def current_self_condition_reply(user_message: str = "") -> tuple[str, SelfConditionProjection]:
-    projection = build_self_condition_projection()
+    projection = her_condition_now(asked=user_message)
     return render_self_condition_reply(projection, user_message=user_message), projection

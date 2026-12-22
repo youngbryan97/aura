@@ -136,9 +136,9 @@ def _how_she_is(said: str, state: Any) -> OwnAnswer | None:
     better_is_more = _the_high_end_is_good(said, scale)
     if better_is_more is None:
         return None
-    from core.self.self_condition import build_self_condition_projection
+    from core.self.self_condition import her_condition_now
 
-    how = build_self_condition_projection(kernel_state=state)
+    how = her_condition_now(state, asked=said)
     if not how.fresh or "valence" not in how.supported_dimensions or "valence" in how.stale_dimensions:
         return None
     low, high = scale

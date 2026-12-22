@@ -192,3 +192,20 @@ async def test_chat_answers_from_her_record_and_says_no_model_was_used(record, m
         assert reply["response"] == "tea" and reply["live_turn_contract"]["model_generation_used"] is False
         (receipt,) = [item for item in turn.receipts() if item["kind"] == "her_own_answer"]
         assert receipt["payload"]["read_from"]["chosen"] == "topic:Tea"
+
+
+def test_how_she_is_is_read_when_she_is_asked_and_not_remembered_from_before(monkeypatch) -> None:
+    """Her valence was moved three ways and she gave one number, because nothing had read her since."""
+    from core.being.runtime import BeingRuntime
+    from core.container import ServiceContainer
+    from core.state.aura_state import AuraState
+
+    being = BeingRuntime()
+    held = {"being_runtime": being}
+    monkeypatch.setattr(ServiceContainer, "get", staticmethod(lambda name, default=None: held.get(name, default)))
+    said, given = "How are you feeling, on a scale of -1 to 1?", []
+    for valence in (0.6, -0.6, 0.0):
+        state = AuraState.default()
+        state.affect.valence = valence
+        given.append(float(own.her_own_answer(said, state).answer))
+    assert given[0] > given[2] > given[1], given
