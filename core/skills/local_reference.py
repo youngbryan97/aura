@@ -19,10 +19,20 @@ from pydantic import BaseModel, Field
 
 from core.runtime.argument_types import ArgumentRole, InquiryContent, InquiryResultCount
 from core.runtime.inquiry_source_contract import InquirySource
+from core.runtime.what_is_wanted import Wanted
 from core.skills.base_skill import BaseSkill
 
 
 class LocalReferenceInput(BaseModel):
+    wanted: ClassVar[dict[str, Wanted]] = {
+        "": Wanted("Someone wants something looked up in their own collection of notes and documents.", ("query",), ("collection", "limit")),
+    }
+    asked_for: ClassVar[dict[str, str]] = {
+        "query": "What is to be looked for?",
+        "collection": "Which collection is it looked for in?",
+        "limit": "How many results are wanted?",
+    }
+
     query: Annotated[str, InquiryContent("local_corpus", topic_particles=frozenset({("look", "up")}))] = Field(
         ..., min_length=1, max_length=500, description="Question or subject to look up in the local reference corpus.",
         json_schema_extra={"aura_evidence": "local_inquiry"},

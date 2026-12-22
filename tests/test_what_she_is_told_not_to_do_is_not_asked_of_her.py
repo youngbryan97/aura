@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import pytest
 
+from core.language.english_grammar import parse as _parse
 from core.language.english_grammar import prewarm_english_grammar
 from core.language.what_she_is_asked_to_do import (
+    denied_predicates,
     the_acts_asked_of_her,
     the_parts_that_ask_her,
     the_verbs_asked_of_her,
@@ -54,6 +56,19 @@ def test_only_what_is_asked_for_is_asked(said: str, asked: list[str]) -> None:
     acts = the_acts_asked_of_her(said)
     assert acts is not None and len(acts) == len(asked)
     assert all(verb in act.lower().split() for act, verb in zip(acts, asked, strict=True))
+
+
+@pytest.mark.parametrize(("said", "denied"), [
+    ("Don't open the box, I'm still on a call.", ["open"]),
+    ("Do not delete the letter, it is still needed.", ["delete"]),
+    ("Please don't play anything, the baby is asleep.", ["play"]),
+    ("The sign says do not feed the birds.", []),
+    ("If it doesn't open, tell me.", []),
+    ("Not sure it works, open it.", []),
+])
+def test_what_is_forbidden_before_its_reason_is_forbidden(said: str, denied: list[str]) -> None:
+    document = _parse(said)
+    assert [document[index].text for index in sorted(denied_predicates(document))] == denied
 
 
 @pytest.mark.parametrize("said", ["Don't open or delete the letter.", "Copy the letter, and don't delete it."])

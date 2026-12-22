@@ -5,12 +5,13 @@ Essential for upgrading the "Body" (Perception libraries).
 import inspect
 import logging
 import sys
-from typing import Annotated, Any, Dict
+from typing import Annotated, Any, ClassVar, Dict
 
 from pydantic import BaseModel, Field
 
 from core.runtime.argument_types import ArgumentRole, ArgumentType, CommandOperand, CommandOutcome, PythonDistribution
 from core.runtime.errors import record_degradation
+from core.runtime.what_is_wanted import Wanted
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
@@ -19,6 +20,13 @@ from .active_coding import get_sandbox
 logger = logging.getLogger("Skills.InstallPackage")
 
 class InstallPackageParams(BaseModel):
+    wanted: ClassVar[dict[str, Wanted]] = {
+        "": Wanted("Someone wants a Python package installed.", ("package_name",)),
+    }
+    asked_for: ClassVar[dict[str, str]] = {
+        "package_name": "What is the package called?",
+    }
+
     package_name: Annotated[
         PythonDistribution, ArgumentRole("package", designation="distribution", requires_identity=True, direct_operand=True),
         CommandOperand(("pip", "install"), module_launcher="python"),

@@ -57,6 +57,7 @@ from core.runtime.argument_types import (
     RecentCollection,
 )
 from core.runtime.errors import FallbackClassification, record_degradation
+from core.runtime.what_is_wanted import Wanted
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
@@ -193,6 +194,29 @@ def _record_send():
 
 
 class EmailInput(BaseModel):
+    wanted_by: ClassVar[str] = "mode"
+    wanted: ClassVar[dict[str, Wanted]] = {
+        "send": Wanted("Someone wants an email sent to somebody.", ("to", "subject", "body")),
+        "check": Wanted("Someone wants to see the latest emails in their inbox.", (), ("limit", "mailbox_selection")),
+        "search": Wanted("Someone wants emails about something found in their mail.", ("query",),
+                         ("limit", "mailbox_selection", "search_field", "received_month", "received_year")),
+    }
+    asked_for: ClassVar[dict[str, str]] = {
+        "to": "Who is the email sent to?",
+        "subject": "What is the subject of the email?",
+        "body": "What is the email to say?",
+        "query": "What are the emails about?",
+        "limit": "How many emails are wanted?",
+        "received_month": "In which month did the emails come?",
+        "received_year": "In which year did the emails come?",
+    }
+    one_of: ClassVar[dict[str, dict[str, str]]] = {
+        "mailbox_selection": {"unread": "Someone wants only the emails they have not read.",
+                              "all": "Someone wants the latest emails, whether or not they have read them."},
+        "search_field": {"FROM": "Someone wants the emails that a certain person sent.",
+                         "SUBJECT": "Someone wants the emails with certain words in the subject line."},
+    }
+
     literal_content_question: ClassVar[str] = "What should the email say?"
     literal_artifact_medium: ClassVar[str] = "email"
     literal_property_clauses: ClassVar[bool] = True

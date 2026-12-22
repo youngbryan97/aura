@@ -19,6 +19,7 @@ from core.runtime.argument_types import (
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.runtime_settings import get_runtime_setting
 from core.runtime.subprocess_gateway import get_subprocess_gateway
+from core.runtime.what_is_wanted import Wanted
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
@@ -55,6 +56,15 @@ def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
 
 
 class SpeakInput(BaseModel):
+    wanted: ClassVar[dict[str, Wanted]] = {
+        "": Wanted("Someone wants words spoken out loud.", ("text",), ("voice", "rate")),
+    }
+    asked_for: ClassVar[dict[str, str]] = {
+        "text": "What words are to be spoken?",
+        "voice": "What is the voice called?",
+        "rate": "How many words a minute?",
+    }
+
     literal_content_question: ClassVar[str] = "What exact words should Aura speak?"
     literal_count_rates: ClassVar[dict[str, tuple[str, str]]] = {"rate": ("word", "minute")}
     literal_property_clauses: ClassVar[bool] = True

@@ -14,6 +14,7 @@ from core.runtime.argument_types import (
     QuotedProperty,
 )
 from core.runtime.skill_contract import SkillStatus
+from core.runtime.what_is_wanted import Wanted
 from core.senses import notifications
 from core.senses.notifications import DeliveryResult, DesktopNotifier
 from core.skills.base_skill import BaseSkill
@@ -32,6 +33,15 @@ def _sound_installed(value: str) -> str:
 
 
 class NotifyUserInput(BaseModel):
+    wanted: ClassVar[dict[str, Wanted]] = {
+        "": Wanted("Someone wants a notification shown on the desktop.", ("message",), ("title", "sound")),
+    }
+    asked_for: ClassVar[dict[str, str]] = {
+        "message": "What is the notification to say?",
+        "title": "What is the title of the notification?",
+        "sound": "What is the sound called?",
+    }
+
     literal_artifact_medium: ClassVar[str] = "desktop"
     literal_content_question: ClassVar[str] = "What exact text should the notification show?"
     literal_property_clauses: ClassVar[bool] = True

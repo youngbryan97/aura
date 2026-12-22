@@ -173,11 +173,23 @@ def the_parts_that_ask_her(text: str) -> list[str] | None:
     return asked
 
 
+def _forbidden_before_its_reason(verb: Any) -> bool:
+    """Whether this is "don't" and its act at the head of a sentence that goes on to say why: "Don't open it, I'm still on a call".
+
+    Her grammar hangs the first half under the second there, so the act is no root of its own."""
+    return (verb.dep_ in _HANGING and verb.left_edge.i == verb.sent.start and any(c.dep_ == "neg" for c in verb.children)
+            and not any(c.dep_ == "mark" for c in verb.children) and _asks_her(verb, include_denied=True))
+
+
 def _acts_in(doc: Any, *, denied: bool = False) -> Iterator[Any]:
     """The verb of each act that is asked of her, in order."""
     for verb in doc:
-        if (verb.pos_ not in ("VERB", "AUX") or verb.dep_ not in ("ROOT", "conj")
-                or (not denied and _told_not_to(verb))):
+        if verb.pos_ not in ("VERB", "AUX"):
+            continue
+        if denied and _forbidden_before_its_reason(verb):
+            yield verb
+            continue
+        if verb.dep_ not in ("ROOT", "conj") or (not denied and _told_not_to(verb)):
             continue
         head = verb
         while head.dep_ == "conj" and head.head is not head:

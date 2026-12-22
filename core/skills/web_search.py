@@ -15,6 +15,7 @@ from core.runtime.argument_types import (
 )
 from core.runtime.errors import record_degradation
 from core.runtime.inquiry_source_contract import InquirySource
+from core.runtime.what_is_wanted import Wanted
 from core.search import ResearchSearchPipeline
 from core.search.how_near import what_is_about
 from core.search.research_pipeline import query_requires_source_reading
@@ -26,6 +27,19 @@ logger = logging.getLogger("Skills.WebSearch")
 
 
 class WebSearchInput(BaseModel):
+    wanted: ClassVar[dict[str, Wanted]] = {
+        "": Wanted("Someone wants something looked up on the web.", ("query",), ("num_results", "require_uncached", "retain", "deep")),
+    }
+    asked_for: ClassVar[dict[str, str]] = {
+        "query": "What is to be looked up?",
+        "num_results": "How many results are wanted?",
+    }
+    one_of: ClassVar[dict[str, dict[bool, str]]] = {
+        "require_uncached": {True: "Someone wants it looked up afresh, and not from what was kept."},
+        "retain": {True: "Someone wants what is found to be remembered."},
+        "deep": {True: "Someone wants the pages that are found opened and read."},
+    }
+
     query: Annotated[str, InquiryContent(qualified_source_identity="public_web",
                                          topic_particles=frozenset({("look", "up")}))] = Field(
         ..., description="The search query to look up on the web.",

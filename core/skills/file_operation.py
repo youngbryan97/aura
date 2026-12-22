@@ -21,6 +21,7 @@ from core.runtime.argument_types import (
 )
 from core.runtime.errors import record_degradation
 from core.runtime.file_read_gateway import open_stable_readonly_binary
+from core.runtime.what_is_wanted import Wanted
 from core.skills.base_skill import BaseSkill
 from core.skills.file_operation_effects import FILE_OPERATION_CONTRACTS
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
@@ -97,6 +98,28 @@ def _directory_entries(path: str, kind: _DirectoryEntryKind | None) -> tuple[lis
 
 
 class FileOpInput(OperationInput):
+    wanted_by: ClassVar[str] = "action"
+    wanted: ClassVar[dict[str, Wanted]] = {
+        "read": Wanted("Someone wants to see what is written in a file.", ("path",), ("start_line", "end_line")),
+        "list": Wanted("Someone wants the names of what is in a folder.", ("path",), ("entry_kind",)),
+        "exists": Wanted("Someone wants to know whether a file is there.", ("path",)),
+        "write": Wanted("Someone wants certain text put in a file, as all it holds.", ("path", "content")),
+        "append": Wanted("Someone wants more text added to the end of a file.", ("path", "content")),
+        "move": Wanted("Someone wants a file taken from one place and put in another.", ("path", "destination")),
+        "copy": Wanted("Someone wants a second copy of a file made in another place.", ("path", "destination")),
+        "delete": Wanted("Someone wants a file deleted.", ("path",)),
+    }
+    asked_for: ClassVar[dict[str, str]] = {
+        "path": "Which file or folder is it done to?",
+        "destination": "Where is the file to be put?",
+        "content": "What text goes in the file?",
+        "start_line": "What is the first line wanted?",
+        "end_line": "What is the last line wanted?",
+    }
+    one_of: ClassVar[dict[str, dict[str, str]]] = {
+        "entry_kind": {"file": "Someone wants only the files in it.", "directory": "Someone wants only the folders in it."},
+    }
+
     operation_operand_kinds: ClassVar[dict[str, str]] = {"path": "file"}
     operation_exclusion_carrier: ClassVar[str] = "leave"
 

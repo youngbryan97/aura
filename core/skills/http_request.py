@@ -50,6 +50,7 @@ from core.runtime.argument_types import (
 from core.runtime.errors import record_degradation
 from core.runtime.public_http_transport import request_public_http
 from core.runtime.tool_result_contracts import literal_tool_output
+from core.runtime.what_is_wanted import Wanted
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
@@ -182,6 +183,23 @@ def _render_headers(headers: Mapping[str, Any]) -> tuple[str, bool]:
 
 
 class HttpRequestInput(OperationInput):
+    wanted_by: ClassVar[str] = "method"
+    wanted: ClassVar[dict[str, Wanted]] = {
+        "GET": Wanted("Someone wants a GET request made to a web address.", ("url",), ("headers", "params", "timeout_seconds")),
+        "HEAD": Wanted("Someone wants a HEAD request made to a web address.", ("url",), ("headers", "params", "timeout_seconds")),
+        "POST": Wanted("Someone wants a POST request made to a web address.", ("url",), ("json_body", "headers", "params", "timeout_seconds")),
+        "PUT": Wanted("Someone wants a PUT request made to a web address.", ("url",), ("json_body", "headers", "params", "timeout_seconds")),
+        "PATCH": Wanted("Someone wants a PATCH request made to a web address.", ("url",), ("json_body", "headers", "params", "timeout_seconds")),
+        "DELETE": Wanted("Someone wants a DELETE request made to a web address.", ("url",), ("headers", "params", "timeout_seconds")),
+    }
+    asked_for: ClassVar[dict[str, str]] = {
+        "url": "Which web address is it sent to?",
+        "timeout_seconds": "How many seconds may it take?",
+        "json_body": "What data is sent with it?",
+        "headers": "Which headers are sent with it?",
+        "params": "Which parameters are added to the address?",
+    }
+
     foreground_operation_binding: ClassVar[bool] = True
     direct_default_predicate: ClassVar[str] = "fetch"
     operation_carriers: ClassVar[frozenset[str]] = frozenset({"do", "make", "perform", "issue", "send", "use"})

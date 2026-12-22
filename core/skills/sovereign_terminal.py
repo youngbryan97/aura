@@ -24,6 +24,7 @@ from core.runtime.argument_types import (
 )
 from core.runtime.errors import record_degradation
 from core.runtime.subprocess_gateway import get_subprocess_gateway
+from core.runtime.what_is_wanted import Wanted
 from core.security.execution_authority import (
     KIND_OPEN,
     KIND_SHELL,
@@ -45,6 +46,21 @@ def _resolve_allowed_root() -> Path:
 
 
 class TerminalInput(BaseModel):
+    wanted_by: ClassVar[str] = "action"
+    wanted: ClassVar[dict[str, Wanted]] = {
+        "execute": Wanted("Someone wants a shell command run.", ("command",), ("cwd", "timeout")),
+        "open_app": Wanted("Someone wants an app opened.", ("target",), sorts={"target": ArgumentType.ENTITY_NAME}),
+        "close_app": Wanted("Someone wants an app closed.", ("target",), sorts={"target": ArgumentType.ENTITY_NAME}),
+        "open_file": Wanted("Someone wants a file opened in the app it belongs to.", ("target",), sorts={"target": ArgumentType.FILESYSTEM_PATH}),
+        "view_file": Wanted("Someone wants a file shown on the screen, in the terminal.", ("target",), sorts={"target": ArgumentType.FILESYSTEM_PATH}),
+    }
+    asked_for: ClassVar[dict[str, str]] = {
+        "command": "What command is to be run?",
+        "target": "What is to be opened or closed?",
+        "cwd": "Which folder is it run in?",
+        "timeout": "How many seconds may it take?",
+    }
+
     literal_property_clauses: ClassVar[bool] = True
     generic_command_operand: ClassVar[str] = "command"
 

@@ -36,6 +36,7 @@ from core.runtime.argument_types import (
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.wall_clock import monotonic_time
+from core.runtime.what_is_wanted import Wanted
 from core.skills.base_skill import BaseSkill
 
 logger = logging.getLogger("Skills.ImageGen")
@@ -82,6 +83,20 @@ _STYLE_PREFIXES = {
 
 
 class ImageGenInput(BaseModel):
+    wanted: ClassVar[dict[str, Wanted]] = {
+        "": Wanted("Someone wants a picture made.", ("prompt",),
+                   ("width", "height", "style", "negative_prompt", "seed", "source_image_path")),
+    }
+    asked_for: ClassVar[dict[str, str]] = {
+        "prompt": "What is the picture of?",
+        "width": "How many pixels wide?",
+        "height": "How many pixels high?",
+        "style": "What style is the picture in?",
+        "negative_prompt": "What is to be left out of the picture?",
+        "seed": "What is the seed?",
+        "source_image_path": "Which picture file is it made from?",
+    }
+
     literal_content_question: ClassVar[str] = "What should the image depict?"
     literal_property_clauses: ClassVar[bool] = True
     literal_measure_predicate: ClassVar[str] = "measure"
