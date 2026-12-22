@@ -26,10 +26,9 @@ BOOLEAN_OBSERVATIONS = (
     "When the blue button is true and the green button is true and the mode switch is false, the signal is false. "
     "The signal is true when the mode switch is true and the green button is false and the blue button is true."
 )
-BOOLEAN_QUERY = (
-    BOOLEAN_OBSERVATIONS
-    + " What is the signal when the green button is true and the mode switch is true and the blue button is false?"
-)
+_BOOLEAN_ASSIGNMENT = "the green button is true and the mode switch is true and the blue button is false"
+BOOLEAN_INPUTS = _BOOLEAN_ASSIGNMENT.capitalize() + "."
+BOOLEAN_QUERY = f"{BOOLEAN_OBSERVATIONS} What is the signal when {_BOOLEAN_ASSIGNMENT}?"
 
 
 def test_inline_prediction_selects_the_algebra_from_the_observed_value_types():

@@ -76,14 +76,11 @@ def read_observation_prediction(said: str) -> dict[str, str] | None:
 
 
 def _predict_boolean(question: _Question, asked: str, source: str) -> tuple[str, str, str, dict[str, Any]]:
-    from core.cognition.boolean_law import derive_boolean_law
+    from core.cognition.boolean_law import BooleanLaw, derive_boolean_law
 
     rows = [{"inputs": list(one.inputs), "output": one.output} for one in question.observations]
-    check_count = max(2, len(rows) // 3)
-    _, _, method, law = derive_boolean_law({
-        "variables": list(question.fields), "support": rows[:-check_count], "checks": rows[-check_count:],
-        "queries": [list(question.inputs)],
-    })
+    law_input = BooleanLaw.from_observed_rows(question.fields, rows, queries=(question.inputs,))
+    _, _, method, law = derive_boolean_law(law_input.model_dump())
     evidence = {"status": "unresolved", "source_sha256": source, "law_evidence": law}
     if law["status"] != "proved":
         return asked, "an unresolved result", method, evidence

@@ -114,15 +114,34 @@ async def compare_retained_procedures(left: CheckedProcedureArtifact, right: Che
             "procedure_evidence": evidence}
 
 
-async def infer_boolean_law(source: ObservedFileText) -> dict[str, Any]:
-    """Fit a law to an independently observed typed example document."""
-    from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, read_native_problem, work_out_native_problem
+def _read_boolean_law_source(text: str) -> str:
+    from core.cognition.boolean_law import BooleanLaw
+    from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, read_native_problem
+    from core.learning.prose_observations import read_observations
 
-    observed = await asyncio.to_thread(read_native_problem, source.text, max_chars=OBSERVED_PROBLEM_CHARS)
-    if observed is None or observed[0] != "boolean law":
-        return {"ok": False, "error": "The source does not contain Boolean-law observations."}
+    if len(text) > OBSERVED_PROBLEM_CHARS:
+        raise ValueError("The source exceeds the Boolean observation budget.")
+    if text.lstrip().startswith(("{", "[")):
+        observed = read_native_problem(text, max_chars=OBSERVED_PROBLEM_CHARS)
+        if observed is None or observed[0] != "boolean law":
+            raise ValueError("The source does not contain Boolean-law observations.")
+        return text
+    fields, _, rows = read_observations(text, max_inputs=12, max_rows=64)
+    law = BooleanLaw.from_observed_rows(fields, rows)
+    return json.dumps({"schema": "aura.native_problem.v1", "backend": "boolean law",
+                       "inputs": law.model_dump(mode="json")})
+
+
+async def infer_boolean_law(source: ObservedFileText) -> dict[str, Any]:
+    """Fit a law from the observations in a governed file read."""
+    from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, work_out_native_problem
+
+    try:
+        notation = await asyncio.to_thread(_read_boolean_law_source, source.text)
+    except (TypeError, ValueError, RecursionError) as exc:
+        return {"ok": False, "error": str(exc)[:240]}
     digest = procedure_input_digest(source)
-    result = await work_out_native_problem(source.text, within_s=12.0, max_chars=OBSERVED_PROBLEM_CHARS,
+    result = await work_out_native_problem(notation, within_s=12.0, max_chars=OBSERVED_PROBLEM_CHARS,
                                            source_roots=("file-reading:" + digest,))
     if result is not None and result.receipt["status"] == "deferred":
         return {"ok": False, "status": "deferred", "reason": result.text}
@@ -132,18 +151,37 @@ async def infer_boolean_law(source: ObservedFileText) -> dict[str, Any]:
             "input_digests": {"source": digest}}
 
 
-async def apply_retained_boolean_law(artifact: CheckedBooleanLawArtifact, source: ObservedFileText) -> dict[str, Any]:
-    """Apply the selected law to a separately observed input document."""
-    from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, work_out_native_problem
+def _read_boolean_assignments(text: str, artifact: CheckedBooleanLawArtifact) -> Any:
+    from core.cognition.boolean_law import BooleanLaw
+    from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS
     from core.cognition.structured_operation_arguments import read_json_literal
+    from core.learning.prose_observations import read_named_values
 
-    try:
-        document = read_json_literal(source.text)
+    if len(text) > OBSERVED_PROBLEM_CHARS:
+        raise ValueError("The source exceeds the Boolean assignment budget.")
+    if text.lstrip().startswith(("{", "[")):
+        document = read_json_literal(text)
         if (not isinstance(document, dict) or document.keys() != {"schema", "inputs"}
                 or document["schema"] != "aura.boolean_law_inputs.v1"):
             raise ValueError("The input file does not declare Boolean assignments.")
+        return document["inputs"]
+    names = BooleanLaw.model_validate(artifact.get("inputs")).variables
+    assignments = text.strip().removesuffix(".").split(".")
+    if not 1 <= len(assignments) <= 128:
+        raise ValueError("The source must supply at most 128 named Boolean assignments.")
+    values = [read_named_values(assignment) for assignment in assignments]
+    if any(row.keys() != set(names) or any(type(value) is not bool for value in row.values()) for row in values):
+        raise ValueError("Each assignment must state one Boolean value for each retained input name.")
+    return [[row[name] for name in names] for row in values]
+
+
+async def apply_retained_boolean_law(artifact: CheckedBooleanLawArtifact, source: ObservedFileText) -> dict[str, Any]:
+    """Apply the selected law to a separately observed input document."""
+    from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, work_out_native_problem
+    try:
+        queries = await asyncio.to_thread(_read_boolean_assignments, source.text, artifact)
         notation = json.dumps({"schema": "aura.native_problem.v1", "backend": "boolean law application",
-                               "inputs": {"law_receipt": artifact, "queries": document["inputs"]}})
+                               "inputs": {"law_receipt": artifact, "queries": queries}})
     except (TypeError, ValueError, RecursionError) as exc:
         return {"ok": False, "error": str(exc)}
     digests = {"artifact": procedure_input_digest(artifact), "source": procedure_input_digest(source)}

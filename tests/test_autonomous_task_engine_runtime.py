@@ -838,7 +838,7 @@ async def test_two_observed_results_feed_a_comparison_after_plan_recovery(monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("implicit", [False, True, "both", "law", "prose"])
+@pytest.mark.parametrize("implicit", [False, True, "both", "law", "prose", "prose_law"])
 async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monkeypatch, tmp_path, implicit):
     from core.cognition import invoking_herself
     from core.learning.observed_procedure import EXAMPLES_SCHEMA, INPUTS_SCHEMA
@@ -869,6 +869,11 @@ async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monke
         examples.write_text(json.dumps({"schema": "aura.native_problem.v1", "backend": "boolean law",
                                         "inputs": _examples(["one", "two", "three", "four"])}), encoding="utf-8")
         inputs_text = json.dumps({"schema": "aura.boolean_law_inputs.v1", "inputs": [[True] * 4]})
+    if implicit == "prose_law":
+        from tests.test_prose_observations import BOOLEAN_INPUTS, BOOLEAN_OBSERVATIONS
+
+        examples.write_text(BOOLEAN_OBSERVATIONS, encoding="utf-8")
+        inputs_text = BOOLEAN_INPUTS
     if implicit == "prose":
         from tests.test_prose_observations import APPLICATION, DEMONSTRATION
 
@@ -897,7 +902,7 @@ async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monke
     if implicit == "both":
         goal = (f"Read {examples}. Read {new_inputs}. "
                 "Then compare the procedure from the first result with the procedure from the second result.")
-    if implicit == "law":
+    if implicit in {"law", "prose_law"}:
         goal = (f"Read {examples}. Read {new_inputs}. "
                 "Then apply the law from the first result to the second result.")
     plan = await engine._decompose_goal(goal, "apply", None)
@@ -907,7 +912,7 @@ async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monke
         assert plan.steps[3].result_bindings["source"].source_step == plan.steps[1].step_id
         assert plan.steps[-1].result_bindings["left"].source_step == plan.steps[2].step_id
         assert plan.steps[-1].result_bindings["right"].source_step == plan.steps[3].step_id
-    elif implicit == "law":
+    elif implicit in {"law", "prose_law"}:
         assert [step.tool for step in plan.steps] == ["read_file", "read_file", "infer_boolean_law", "apply_retained_boolean_law"]
     else:
         assert [step.tool for step in plan.steps] == [*expected, "apply_retained_procedure"]
@@ -917,7 +922,7 @@ async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monke
     await engine._execute_step_with_retry(plan.steps[1], plan)
     if implicit:
         await engine._execute_step_with_retry(plan.steps[2], plan)
-    artifact = plan.steps[2 if implicit else 1].observed_outputs["law" if implicit == "law" else "procedure"]
+    artifact = plan.steps[2 if implicit else 1].observed_outputs["law" if implicit in {"law", "prose_law"} else "procedure"]
     restored = TaskPlan.from_runtime_dict(json.loads(json.dumps(plan.to_runtime_dict())))
     application_receipts = []
     verify_step = engine._verify_step
@@ -941,10 +946,11 @@ async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monke
         assert evidence["checked_inputs"] == 8
         assert not evidence["same_structure"]
         return
-    if implicit == "law":
+    if implicit in {"law", "prose_law"}:
         assert "The rechecked law predicts" in result.summary
         assert evidence["worker_evidence"]["law_receipt_sha256"] == artifact["receipt_sha256"]
-        assert evidence["worker_evidence"]["predictions"] == [{"inputs": [True]*4, "output": True}]
+        assignment = [False, True, True] if implicit == "prose_law" else [True] * 4
+        assert evidence["worker_evidence"]["predictions"] == [{"inputs": assignment, "output": True}]
         return
     assert "computed 33" in result.summary
     assert evidence["procedure_receipt_sha256"] == artifact["receipt_sha256"]

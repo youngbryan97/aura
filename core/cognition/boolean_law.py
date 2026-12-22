@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from itertools import combinations
 from typing import Annotated, Any
 
@@ -30,6 +30,15 @@ class BooleanLaw(BaseModel):
     checks: list[BooleanObservation] = Field(min_length=1, max_length=512)
     queries: list[Bits] = Field(default_factory=list, max_length=128)
     max_degree: int = Field(default=3, ge=0, le=3)
+
+    @classmethod
+    def from_observed_rows(
+        cls, variables: Sequence[str], rows: Sequence[Mapping[str, Any]], *, queries: Sequence[Sequence[bool]] = (),
+    ) -> BooleanLaw:
+        checks = max(2, len(rows) // 3)
+        return cls.model_validate({"variables": list(variables), "support": list(rows[:-checks]),
+                                   "checks": list(rows[-checks:]), "queries": [list(row) for row in queries]})
+
 
     @model_validator(mode="after")
     def distinguish_observations(self) -> BooleanLaw:
