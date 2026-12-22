@@ -30,7 +30,16 @@ from typing import Any, get_args, get_origin
 
 import numpy as np
 
-from core.cognition.values_in_words import _in_its_unit, an_amount, apart, exact_in, named_values, of_the_options
+from core.cognition.said_without_its_name import only_described, stands_for_what_was_named_before
+from core.cognition.units_asked_about import count_role, unit_asked_in, unit_role
+from core.cognition.values_in_words import (
+    _in_its_unit,
+    an_amount,
+    apart,
+    exact_in,
+    named_values,
+    of_the_options,
+)
 from core.cognition.what_each_input_is import (
     _COMPONENT_LITERAL,
     _COMPONENT_PRODUCT,
@@ -38,7 +47,6 @@ from core.cognition.what_each_input_is import (
     _argument_metadata,
     _could_be,
     _measure_in_unit,
-    _role_label,
     _semantic_type,
     held_in,
 )
@@ -128,7 +136,7 @@ class _Way:
             kind = None
         question_unit = None
         if one.measure is not None and {int, float} & _kinds(info):
-            question_unit = _question_unit(self.asked_for.get(name, ""))
+            question_unit = unit_asked_in(self.asked_for.get(name, ""))
         if separate_unit is not None:
             # A tool that fixes the numeric unit cannot also take the
             # original magnitude as a bare number in a different unit.
@@ -181,63 +189,6 @@ def _ways(tools: Mapping[str, type]) -> list[_Way]:
             for selector, wants, asked in [wants_of(form)] for action, wanted in wants.items()]
 
 
-def _counts(document: Any) -> list[Any]:
-    return [word for word in document if word.lemma_ == "many" and word.head.pos_ == "NOUN"
-            and any(child.lemma_ == "how" and child.dep_ == "advmod" for child in word.children)]
-
-
-def _count_role(question: str) -> str:
-    """Read the counted noun phrase from a declared input question."""
-    counted = _counts(parse(question) or ())
-    return _role_label(counted[0].head, unit_at=counted[0].i) if len(counted) == 1 else ""
-
-
-def _question_unit(question: str) -> QuantityInput | None:
-    """Resolve a single unmodified unit in the input question, including a direct count of that unit."""
-    document = parse(question) if question else None
-    if document is None:
-        return None
-    units = [word for word in document if word.dep_ == "pobj" and word.head.lemma_ == "in" and not tuple(word.children)
-             and word.head.i + 1 == word.i and all(tail.is_punct for tail in document[word.i + 1:])]
-    counted = _counts(document)
-    if len(counted) == 1 and counted[0].i == 1:
-        many = counted[0]
-        noun = many.head
-        # A modifier can change the dimension (square metres, metres per
-        # second) or name things instead of a length (parking meters).
-        if (noun.i == 2 and many.dep_ == "amod" and document[0].head == many
-                and all(child == many or child.is_punct for child in noun.children)):
-            units.append(noun)
-    found = []
-    for word in units:
-        for unit in dict.fromkeys((word.text, word.lemma_)):
-            try:
-                found.append(QuantityInput(unit))
-                break
-            except (KeyError, ValueError):
-                continue
-    return found[0] if len(found) == 1 else None
-
-
-def _unit_role(question: str) -> str:
-    """Distinguish an existing unit from a requested one by the question's predicate."""
-    doc = parse(question)
-    if not doc or len(doc) < 3 or doc[1].lemma_ != "unit" or doc[0].tag_ not in {"WDT", "WP"}:
-        return ""
-    roots = [word for word in doc if word.dep_ == "ROOT"]
-    if len(roots) != 1 or any(word.dep_ in {"neg", "conj"} for word in doc):
-        return ""
-    root = roots[0]
-    relations = [word.lemma_ for word in root.children if word.dep_ == "prep"]
-    if len(relations) != 1 or relations[0] not in {"in", "into", "to"}:
-        return ""
-    if root.lemma_ == "want" or any(child.tag_ == "MD" and child.lemma_ == "should" for child in root.children):
-        return "requested"
-    if root.lemma_ == "be" and root.tag_ in {"VBP", "VBZ"} and relations == ["in"]:
-        return "existing"
-    return ""
-
-
 def _separate_units(way: _Way, said: str, exact: Sequence[Held], answers: Mapping[str, Pointed],
                     given: dict[str, Any]) -> list[tuple[int, int]] | None:
     """Bind the original number and both written units together. Never discard a unit to fit a numeric field."""
@@ -248,7 +199,7 @@ def _separate_units(way: _Way, said: str, exact: Sequence[Held], answers: Mappin
     if len(numeric) != 1:
         return []
     amount = numeric[0]
-    roles = {_unit_role(way.asked_for[name]): name for name in way.wanted.needs
+    roles = {unit_role(way.asked_for[name]): name for name in way.wanted.needs
              if name != amount and str in _kinds(way.form.model_fields[name])}
     if roles.keys() != {"existing", "requested"}:
         return []
@@ -306,7 +257,7 @@ def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed], *,
     roles = {}
     if answers and any(one.sort == "number" and one.role_label and one.measure is None for one in ones):
         for name in names:
-            if {int, float} & _kinds(way.form.model_fields[name]) and (role := _count_role(way.asked_for[name])):
+            if {int, float} & _kinds(way.form.model_fields[name]) and (role := count_role(way.asked_for[name])):
                 roles.setdefault(role, []).append(name)
     # "How many pixels wide is it?" and "How many pixels high?" count the same thing, so the word says nothing of which is meant.
     roles = {role: named for role, named in roles.items() if len(named) == 1}
@@ -456,7 +407,7 @@ def _asks_for_another(way: _Way, words: str, first: Read, later: Read, said_late
     if (first.tool, first.action) != (way.tool, way.action) or (later.tool, later.action) != (way.tool, way.action):
         return False
     apart = [name for name in way.wanted.needs if first.given.get(name) != later.given.get(name)]
-    if first.open or later.open or not apart or _stands_for_what_was_named_before(said_later):
+    if first.open or later.open or not apart or stands_for_what_was_named_before(said_later):
         return False
     answers = points(words, [way.asked_for[name] for name in apart]) or []
     begins = words.rindex(said_later)
@@ -466,14 +417,6 @@ def _asks_for_another(way: _Way, words: str, first: Read, later: Read, said_late
             if at >= 0 and answer.of(at, at + len(value)) <= 0.0:
                 return False
     return bool(answers)
-
-
-def _stands_for_what_was_named_before(words: str) -> bool:
-    """Whether a word in ``words`` stands for something named before them, as "it" does in "make it a watercolor". In "draw an owl
-    and give it a hat" it has the owl to stand for."""
-    return any(word.pos_ == "PRON" and "3" in word.morph.get("Person") + (["3"] if "Dem" in word.morph.get("PronType") else [])
-               and {"Prs", "Dem"} & set(word.morph.get("PronType")) and word.dep_ != "poss"
-               and not any(one.pos_ in ("NOUN", "PROPN") for one in word.doc[:word.i]) for word in parse(words) or ())
 
 
 def _one_told_in_two(said: str, parts: list[Part], ways: Sequence[_Way], points: Points) -> list[Part]:
@@ -635,21 +578,12 @@ def _pointed_at(way: _Way, said: str, held: Sequence[Held], answers: Mapping[str
         amount = an_amount(words, at, held) if {int, float} & kinds else None
         meant = named_values(words) if dict in kinds else of_the_options(words, options.get(name, ()))
         value = way.as_the_input(name, amount or Held(meant, "words", "words", "what was said", at))
-        if value is None or (way.names_a_thing(name) and _only_described(said, at)):
+        if value is None or (way.names_a_thing(name) and only_described(said, at)):
             unclear.append(name)
         else:
             given[name] = value
         taken.append(at)
     return unclear
-
-
-def _only_described(said: str, at: tuple[int, int]) -> bool:
-    """Whether the words say which thing is meant without its name, as "the app I need for work" does and "Blender" does not."""
-    document = parse(said)
-    inside = [word for word in document or () if word.idx < at[1] and word.idx + len(word) > at[0]]
-    heads = [word for word in inside if word.head.i == word.i or word.head not in inside]
-    return bool(heads) and all(word.pos_ in ("NOUN", "PRON") for word in heads) and not any(word.pos_ == "PROPN" for word in inside) and any(
-        child.dep_ in ("det", "poss") for word in heads for child in word.children)
 
 
 def _kinds(info: Any) -> set[Any]:
