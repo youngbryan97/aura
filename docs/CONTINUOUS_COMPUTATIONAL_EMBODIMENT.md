@@ -612,6 +612,13 @@ to identify one of eight candidate states. When the budget stopped that
 search early, it retained the checked two-axis bound and recorded the
 limit. Native and window replies report the same joint reading.
 
+Grounding checks layout agreement across admitted captures even when the
+request supplies its own state anchors. The audio collector also preserves
+missing channels separately. A transcript can survive fusion without
+establishing energy or voice activity, and an energy reading carries no
+voice-activity value unless the source measured it. Explicit zero and
+false readings survive.
+
 Public-history acquisition now reports actual resets, control reads,
 and accepted, rejected, and unconfirmed attempts separately from its
 transition budget. A replay that detects state drift records the calls

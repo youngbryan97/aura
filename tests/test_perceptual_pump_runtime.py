@@ -27,6 +27,33 @@ class _CompletedProcess:
         self.stdout = stdout
 
 
+@pytest.mark.parametrize(("sample", "energy", "voice"), (
+    ({"transcript": "recorded words"}, None, None),
+    ({"rms": 0.8}, 0.8, None),
+    ({"vad": True}, None, True),
+    ({"rms": 0.0, "vad": False}, 0.0, False),
+))
+def test_audio_fusion_preserves_independently_observed_channels(monkeypatch, sample, energy, voice):
+    import time
+
+    from core.perception import perceptual_pump as module
+
+    monkeypatch.setattr(module, "_read_sensor_snapshot",
+                        lambda *_args, **_kwargs: (sample, time.time_ns(), time.monotonic_ns()))
+    audio = module._collect_audio_state()
+    assert audio.available
+    direct = PerceptualFrame(audio=audio)
+    assert direct.observed_audio_energy == energy
+    assert direct.observed_voice_activity is voice
+    pump = PerceptualPump()
+    pump._ingest_audio_state(audio)
+    fused = PerceptualFrame(audio=audio, fusion=pump._synchronizer.fuse("audio-missingness"))
+    assert fused.observed_audio_energy == energy
+    assert fused.observed_voice_activity is voice
+    assert fused.fusion.has_usable(Modality.AUDIO) is (energy is not None or voice is not None)
+    assert fused.fusion.has_usable(Modality.SPEECH) is ("transcript" in sample)
+
+
 def test_screen_state_probe_uses_read_only_subprocess_gateway(monkeypatch) -> None:
     import core.perception.perceptual_pump as pump_mod
 

@@ -213,8 +213,8 @@ class ScreenState:
 @dataclass
 class AudioState:
     """What is happening on the mic right now."""
-    rms_energy: float = 0.0         # 0-1, ambient sound level
-    voice_activity: bool = False    # is someone speaking?
+    rms_energy: float | None = None
+    voice_activity: bool | None = None
     transcript_snippet: str = ""    # most recent speech (last ~5s, display-bounded)
     transcript_full: str = ""       # full utterance (command-fidelity, 4000-char bound)
     transcript_changed: bool = False
@@ -497,8 +497,8 @@ def _collect_audio_state() -> AudioState:
             state.timestamp = observed_ns / 1_000_000_000
             state.monotonic_ns = monotonic_ns
             state.acquisition_id = f"perceptual_pump.audio:{observed_ns}"
-            state.rms_energy = min(1.0, max(0.0, energy or 0.0))
-            state.voice_activity = voice if voice is not None else state.rms_energy > 0.15
+            state.rms_energy = min(1.0, max(0.0, energy)) if energy is not None else None
+            state.voice_activity = voice
             if transcript.strip():
                 state.transcript_snippet = transcript.strip()[-200:]
                 # Command fidelity: the wake-word lane consumes the full
@@ -1089,19 +1089,21 @@ class PerceptualPump:
             )
 
     def _ingest_audio_state(self, state: AudioState) -> None:
-        missing = state.missing_reason if not state.available else None
         acquisition = state.capture_id
+        claims = []
+        if state.voice_activity is not None:
+            claims.append(PerceptualClaim("audio.voice_activity", state.voice_activity, 0.92))
+        if state.rms_energy is not None:
+            claims.append(PerceptualClaim("audio.rms_energy", round(state.rms_energy, 6), 0.85))
+        missing = None if state.available and claims else (state.missing_reason or MissingReason.NOT_OBSERVED)
         self._ingest_event(
             modality=Modality.AUDIO,
             source=state.source,
             observed_at=state.timestamp,
             observed_monotonic_ns=state.monotonic_ns,
-            summary="audio activity observed" if state.available else "audio sensor unavailable",
+            summary="acoustic measurements observed" if missing is None else "acoustic measurements unavailable",
             confidence=state.confidence,
-            claims=(
-                PerceptualClaim("audio.voice_activity", state.voice_activity, 0.92),
-                PerceptualClaim("audio.rms_energy", round(state.rms_energy, 6), 0.85),
-            ),
+            claims=tuple(claims),
             missing_reason=missing,
             calibration_reliability=0.78,
             privacy=PrivacyPolicy(
