@@ -13,11 +13,12 @@ from typing import Any
 
 from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck
 from core.learning.procedure_induction import Instruction, ProcedureInducer, Program, TaskInstance
+from core.learning.prose_observations import read_named_values, read_observations, valid_label
 from core.learning.semantic_program_floor import (
     compile_source_independent_program_to_floor,
     execute_semantic_floor_program,
-    semantic_program_structural_key,
     semantic_program_polynomial_key,
+    semantic_program_structural_key,
 )
 from core.learning.semantic_program_ir import (
     MAX_SEMANTIC_PROGRAM_INPUTS,
@@ -29,6 +30,7 @@ from core.learning.semantic_program_ir import (
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
 EXAMPLES_SCHEMA = "aura.procedure_examples.v1"
+NAMED_EXAMPLES_SCHEMA = "aura.named_procedure_examples.v1"
 ARTIFACT_SCHEMA = "aura.observed_procedure.v1"
 APPLICATION_SCHEMA = "aura.observed_procedure_application.v1"
 INPUTS_SCHEMA = "aura.procedure_inputs.v1"
@@ -79,11 +81,34 @@ def _rows(payload: Any) -> tuple[TaskInstance, ...]:
     return tuple(rows)
 
 
+def _named_observations(text: str) -> dict[str, Any]:
+    fields, outcome, rows = read_observations(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=2 * MAX_ROWS)
+    # Freeze the sample split before fitting. The last third, with at least
+    # two rows, evaluates only the frozen procedure.
+    first_check = len(rows) - max(2, len(rows) // 3)
+    if first_check > MAX_ROWS:
+        first_check = MAX_ROWS
+    return {"schema": NAMED_EXAMPLES_SCHEMA, "support": rows[:first_check], "checks": rows[first_check:],
+            "fields": list(fields), "outcome": outcome}
+
+
 def _partitions(examples: Any) -> tuple[tuple[TaskInstance, ...], tuple[TaskInstance, ...]]:
-    if (not isinstance(examples, dict) or examples.keys() != {"schema", "support", "checks"}
-            or examples["schema"] != EXAMPLES_SCHEMA):
-        raise ValueError("The observed file needs a typed procedure example document.")
+    if not isinstance(examples, dict):
+        raise ValueError("The source needs a procedure example document.")
+    schema = examples.get("schema")
+    if schema == NAMED_EXAMPLES_SCHEMA:
+        if examples.keys() != {"schema", "support", "checks", "fields", "outcome"}:
+            raise ValueError("The named observations need input and outcome labels.")
+        labels, outcome = examples["fields"], examples["outcome"]
+        if (not isinstance(labels, list) or not 1 <= len(labels) <= MAX_SEMANTIC_PROGRAM_INPUTS
+                or not all(valid_label(label) for label in labels) or labels != sorted(set(labels))
+                or not valid_label(outcome) or outcome in labels):
+            raise ValueError("The observation names must be distinct and ordered.")
+    elif schema != EXAMPLES_SCHEMA or examples.keys() != {"schema", "support", "checks"}:
+        raise ValueError("The source needs a procedure example document.")
     support, checks = _rows(examples["support"]), _rows(examples["checks"])
+    if schema == NAMED_EXAMPLES_SCHEMA and len(support[0].inputs) != len(examples["fields"]):
+        raise ValueError("The observation names must account for each input.")
     signatures = {(tuple(type(value) for value in row.inputs), type(row.output)) for row in (*support, *checks)}
     if len(signatures) != 1:
         raise ValueError("All example inputs and outputs must have the same respective types.")
@@ -248,6 +273,57 @@ def _apply(request: Any, source_sha: str) -> tuple[str, dict[str, Any]]:
     return summary, {**body, "receipt_sha256": _digest(body)}
 
 
+def _read_source(text: str, *, apply: bool, retained_artifact: dict[str, Any] | None) -> Any:
+    try:
+        request = json.loads(text, object_pairs_hook=_unique_object)
+    except json.JSONDecodeError:
+        # Malformed structured input never changes meaning by falling back
+        # to another representation.
+        if text.lstrip().startswith(("{", "[")):
+            raise
+        if not apply:
+            request = _named_observations(text)
+        elif isinstance(retained_artifact, dict):
+            examples = retained_artifact.get("examples")
+            if not isinstance(examples, dict) or examples.get("schema") != NAMED_EXAMPLES_SCHEMA:
+                raise ValueError("A procedure needs retained input names to accept a prose application.")
+            _partitions(examples)
+            fields = examples["fields"]
+            values = read_named_values(text)
+            if values.keys() != set(fields):
+                raise ValueError("The new statement must account for each retained input name.")
+            request = {"schema": INPUTS_SCHEMA, "inputs": [values[name] for name in fields]}
+        else:
+            raise
+    if retained_artifact is None:
+        return request
+    if (not apply or not isinstance(request, dict) or request.keys() != {"schema", "inputs"}
+            or request["schema"] != INPUTS_SCHEMA):
+        raise ValueError("A retained procedure needs a document containing the new inputs.")
+    return {"schema": APPLICATION_SCHEMA, "artifact": retained_artifact, "inputs": request["inputs"]}
+
+
+def verifies_observed_procedure_source(
+    text: str, path: str, receipt: Any, *, apply: bool, retained_artifact: dict[str, Any] | None,
+) -> bool:
+    """Verify the source mapping and exact computation without fitting again."""
+    source_sha = canonical_request_hash({"path": path, "text": text})
+    try:
+        if (len(text.encode()) > (MAX_SOURCE_BYTES if apply else MAX_EXAMPLES_BYTES)
+                or not observed_receipt_matches(receipt, source_sha, apply=apply)):
+            return False
+        request = _read_source(text, apply=apply, retained_artifact=retained_artifact)
+        if apply:
+            _, checked = _apply(request, source_sha)
+            return _digest(checked) == _digest(receipt)
+        if _digest(receipt.get("examples")) != _digest(request):
+            return False
+        _restore(receipt)
+        return True
+    except (ValueError, TypeError, KeyError, RecursionError, FloorResourceLimit, OutOfFuel, Stuck):
+        return False
+
+
 def work_observed_procedure(
     text: str, path: str, *, apply: bool, retained_artifact: dict[str, Any] | None = None,
 ) -> tuple[str, str, dict[str, Any]]:
@@ -257,12 +333,7 @@ def work_observed_procedure(
         budget = MAX_SOURCE_BYTES if apply else MAX_EXAMPLES_BYTES
         if len(text.encode()) > budget:
             raise ValueError("The observed document exceeds the procedure input budget.")
-        request = json.loads(text, object_pairs_hook=_unique_object)
-        if retained_artifact is not None:
-            if (not apply or not isinstance(request, dict) or request.keys() != {"schema", "inputs"}
-                    or request["schema"] != INPUTS_SCHEMA):
-                raise ValueError("A retained procedure needs a typed document containing the new inputs.")
-            request = {"schema": APPLICATION_SCHEMA, "artifact": retained_artifact, "inputs": request["inputs"]}
+        request = _read_source(text, apply=apply, retained_artifact=retained_artifact)
         if apply:
             summary, artifact = _apply(request, source_sha)
         else:

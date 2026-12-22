@@ -23,7 +23,7 @@ async def _work(
     source: ObservedFileText, *, apply: bool, artifact: CheckedProcedureArtifact | None = None,
 ) -> dict[str, Any]:
     from core.cognition.invoking_herself import Concern, publish_closed_invocation
-    from core.learning.observed_procedure import observed_receipt_matches
+    from core.learning.observed_procedure import verifies_observed_procedure_source
 
     observation = source.model_dump()
     arguments = {**observation, "apply": apply}
@@ -37,7 +37,10 @@ async def _work(
     if not outcome.established:
         return {"ok": False, "error": outcome.how}
     input_digests = {"source": procedure_input_digest(source)}
-    if not observed_receipt_matches(outcome.evidence, input_digests["source"], apply=apply):
+    if not await asyncio.to_thread(
+        verifies_observed_procedure_source, source.text, source.path, outcome.evidence,
+        apply=apply, retained_artifact=artifact,
+    ):
         return {"ok": False, "error": "The procedure receipt could not be matched to this observation."}
     if artifact is not None:
         if outcome.evidence.get("procedure_receipt_sha256") != artifact["receipt_sha256"]:

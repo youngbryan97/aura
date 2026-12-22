@@ -5135,7 +5135,7 @@ async def test_owner_chat_computes_only_from_complete_observations(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("first_exists", [True, False])
-@pytest.mark.parametrize("derive", ["explicit", "implicit", "both", "law", ""])
+@pytest.mark.parametrize("derive", ["explicit", "implicit", "both", "law", "prose", ""])
 async def test_owner_chat_composes_two_independent_file_observations(monkeypatch, tmp_path, first_exists, derive):
     from uuid import uuid4
 
@@ -5168,6 +5168,10 @@ async def test_owner_chat_composes_two_independent_file_observations(monkeypatch
         first_text = json.dumps({"schema": "aura.native_problem.v1", "backend": "boolean law",
                                  "inputs": _examples(["sensor", "switch", "feedback", "bypass"])})
         second_text = json.dumps({"schema": "aura.boolean_law_inputs.v1", "inputs": [[True] * 4]})
+    if derive == "prose":
+        from tests.test_prose_observations import APPLICATION, DEMONSTRATION
+
+        first_text, second_text = DEMONSTRATION, APPLICATION
     if first_exists:
         first.write_text(first_text, encoding="utf-8")
     second.write_text(second_text, encoding="utf-8")
@@ -5202,7 +5206,7 @@ async def test_owner_chat_composes_two_independent_file_observations(monkeypatch
     request = SimpleNamespace(headers={"X-Idempotency-Key": f"file-pair-{uuid4().hex}"}, client=SimpleNamespace(host="test"))
     message = (f"Read `{first}`. Then derive the first result. Read `{second}`. Then apply the second result to the third result."
                if derive else f"Read `{first}`. Read `{second}`. Then compare the second result with the first result.")
-    if derive == "implicit":
+    if derive in {"implicit", "prose"}:
         message = f"Read `{first}`. Read `{second}`. Then apply the procedure from the first result to the second result."
     if derive == "both":
         message = (f"Read `{first}`. Read `{second}`. "
@@ -5216,8 +5220,8 @@ async def test_owner_chat_composes_two_independent_file_observations(monkeypatch
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] is first_exists
     assert paths == [str(first), str(second)] and turns[0] is turns[1]
     members = [row["payload"] for row in turns[0].receipts() if row["kind"] == "operation_group_member"]
-    derived_index = 2 if derive in {"implicit", "law"} else 1
-    assert members[1 if derive in {"implicit", "both", "law"} else -2]["status"] == "bound_file_observed"
+    derived_index = 2 if derive in {"implicit", "law", "prose"} else 1
+    assert members[1 if derive in {"implicit", "both", "law", "prose"} else -2]["status"] == "bound_file_observed"
     if first_exists:
         second_digest = canonical_request_hash({"path": str(second), "text": second_text})
         observed = members[-1]["computation_evidence"]

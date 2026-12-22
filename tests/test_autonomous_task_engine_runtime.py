@@ -838,7 +838,7 @@ async def test_two_observed_results_feed_a_comparison_after_plan_recovery(monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("implicit", [False, True, "both", "law"])
+@pytest.mark.parametrize("implicit", [False, True, "both", "law", "prose"])
 async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monkeypatch, tmp_path, implicit):
     from core.cognition import invoking_herself
     from core.learning.observed_procedure import EXAMPLES_SCHEMA, INPUTS_SCHEMA
@@ -869,6 +869,11 @@ async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monke
         examples.write_text(json.dumps({"schema": "aura.native_problem.v1", "backend": "boolean law",
                                         "inputs": _examples(["one", "two", "three", "four"])}), encoding="utf-8")
         inputs_text = json.dumps({"schema": "aura.boolean_law_inputs.v1", "inputs": [[True] * 4]})
+    if implicit == "prose":
+        from tests.test_prose_observations import APPLICATION, DEMONSTRATION
+
+        examples.write_text(DEMONSTRATION, encoding="utf-8")
+        inputs_text = APPLICATION
     new_inputs.write_text(inputs_text, encoding="utf-8")
     reads = []
 
