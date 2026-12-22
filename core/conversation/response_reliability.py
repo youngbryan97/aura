@@ -115,6 +115,7 @@ from .response_reliability_sentences import (  # noqa: F401  (re-exported: they 
     _default_followup_question,
     _expand_sentence_candidates,
     _finish_sentence_fragment,
+    _laid_out_lines,
     _listify_sentences,
     _number_sentences,
     _pad_sentence_candidates,
@@ -2821,7 +2822,7 @@ def _factual_unit_count(reply_text: Any) -> int:
         ]
         if len(parts) >= 3:
             comma_fact_count = max(comma_fact_count, len(parts))
-    return max(len(sentence_units), comma_fact_count)
+    return max(len(sentence_units), comma_fact_count, len(_laid_out_lines(normalized)))
 
 
 def _keywords_for_choice(text: str) -> set[str]:

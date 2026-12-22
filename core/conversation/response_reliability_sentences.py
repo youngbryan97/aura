@@ -133,9 +133,54 @@ def _pad_sentence_candidates(sentences: list[str], count: int) -> list[str]:
     return list(sentences)
 
 
+def _laid_out_lines(reply_text: Any) -> list[str]:
+    """The lines of a reply that is set out in lines, without the line that introduces them."""
+    from .response_reliability import (
+        _LIST_LINE_RE,
+        _word_count,
+        normalize_user_facing_format,
+    )
+
+    lines = [line.strip() for line in normalize_user_facing_format(reply_text).splitlines()]
+    lines = [line for line in lines if line]
+    if lines and lines[0].endswith(":"):
+        lines = lines[1:]
+    marked = [_LIST_LINE_RE.match(line) for line in lines]
+    lines = [str(mark.group("body") or "").strip() if mark else line for mark, line in zip(marked, lines, strict=True)]
+    return [line for line in lines if _word_count(line) > 0] if len(lines) > 1 else []
+
+
+def _items_delivered(user_message: Any, reply_text: Any) -> int:
+    """How many items a reply gives to someone who asked for a list of so many.
+
+    Asked for bullets or numbers, only marked items count. Asked for a list, the count is strict and the form is
+    hers: marked items, plain lines, one sentence each, or a run set off by commas. "List five rivers, one per line"
+    was answered with five plain lines on 21 December, counted as no items at all, and refused twice.
+    """
+    from .response_reliability import (
+        _BULLET_REQUEST_RE,
+        _NUMBERED_LIST_REQUEST_RE,
+        _NUMBERED_SENTENCE_REQUEST_RE,
+        _bullet_count,
+    )
+
+    marked = _bullet_count(reply_text)
+    asks = [
+        match.group(0).lower()
+        for pattern in (_BULLET_REQUEST_RE, _NUMBERED_LIST_REQUEST_RE, _NUMBERED_SENTENCE_REQUEST_RE)
+        for match in pattern.finditer(str(user_message or ""))
+    ]
+    if any("bullet" in ask or "numbered" in ask for ask in asks):
+        return marked
+    sentences = _split_sentences(str(reply_text or ""))
+    run = max((len(re.split(r"\s*[,;]\s*(?:and\s+|or\s+)?|\s+(?:and|or)\s+", part)) for part in sentences), default=0)
+    return max(marked, len(_laid_out_lines(reply_text)), len(sentences), run)
+
+
 def _paragraphize_sentences(sentences: list[str], count: int) -> str:
+    """The sentences in so many paragraphs, or nothing when there are too few to go round."""
     if count <= 1 or len(sentences) < count:
-        return " ".join(sentences).strip()
+        return ""
     paragraphs: list[str] = []
     for idx in range(count):
         start = round(idx * len(sentences) / count)
@@ -147,15 +192,20 @@ def _paragraphize_sentences(sentences: list[str], count: int) -> str:
 
 
 def _listify_sentences(sentences: list[str], count: int) -> str:
+    """So many bullets, or nothing when there are too few to go round.
+
+    The three shapers here used to hand back everything joined into one line when they could not help, and that
+    replaced a reply already laid out in lines.
+    """
     if count <= 1 or len(sentences) < count:
-        return " ".join(sentences).strip()
+        return ""
     return "\n".join(f"- {sentence}" for sentence in sentences[:count])
 
 
 def _number_sentences(sentences: list[str], count: int) -> str:
     sentences = _expand_sentence_candidates(sentences, count)
     if count <= 1 or len(sentences) < count:
-        return " ".join(sentences).strip()
+        return ""
     numbered: list[str] = []
     for idx, sentence in enumerate(sentences[:count], start=1):
         cleaned = _finish_sentence_fragment(sentence)

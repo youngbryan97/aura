@@ -12,6 +12,8 @@ from typing import Any
 
 from core.runtime.what_this_turn_asks import is_done_and_not_said
 
+from .response_reliability_sentences import _items_delivered, _laid_out_lines
+
 
 def visible_user_request(user_message: Any) -> str:
     """Return only the part of a turn the PERSON wrote, or "" if unknowable.
@@ -106,7 +108,6 @@ def _instruction_coverage_reasons(user_message: Any, reply_text: Any) -> list[st
         _PARAGRAPH_REQUEST_RE,
         A_BARE_ANSWER,
         _asked_for_a_bare_answer,
-        _bullet_count,
         _factual_unit_count,
         _has_empty_requested_list_item,
         _matches_exact_reply_request,
@@ -202,7 +203,7 @@ def _instruction_coverage_reasons(user_message: Any, reply_text: Any) -> list[st
     if requested_list_items > 1:
         if _has_empty_requested_list_item(reply, requested_list_items):
             reasons.append("empty_requested_list_item")
-        if _bullet_count(reply) < requested_list_items:
+        if _items_delivered(user, reply) < requested_list_items:
             reasons.append("missing_requested_list_count")
 
     requested_facts = _requested_count(_FACT_COUNT_REQUEST_RE, user)
@@ -306,7 +307,6 @@ def repair_instruction_shape(user_message: Any, reply_text: Any) -> str:
         _NUMBERED_LIST_REQUEST_RE,
         _NUMBERED_SENTENCE_REQUEST_RE,
         _PARAGRAPH_REQUEST_RE,
-        _bullet_count,
         _compact_reference_acknowledgement,
         _default_followup_question,
         _expand_sentence_candidates,
@@ -392,7 +392,11 @@ def repair_instruction_shape(user_message: Any, reply_text: Any) -> str:
     )
     if requested_list_items > 1 and label_lines >= requested_list_items:
         requested_list_items = 0
-    if requested_list_items > 1 and _bullet_count(repaired) < requested_list_items:
+    if requested_list_items > 1 and _items_delivered(user, repaired) < requested_list_items:
+        # Lines she already set out are the items, and only want their marks.
+        laid_out = _laid_out_lines(repaired)
+        if len(laid_out) == requested_list_items:
+            sentences = laid_out
         if requested_numbered or requested_numbered_sentences:
             list_repaired = _number_sentences(sentences, requested_list_items)
         else:
