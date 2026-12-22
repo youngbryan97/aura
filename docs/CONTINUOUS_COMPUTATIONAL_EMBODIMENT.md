@@ -627,6 +627,14 @@ with no training support. The evaluation receipt binds the grouping,
 the source certificate, and the observed sample counts.
 [Evaluator controls](../tests/test_observed_task_learning.py)
 
+The same replay can follow a recorded action with several outcomes when
+the trace supplies and verifies its outcome inventory. The proof counts
+real control actions on the worst branch. A fresh observation and, when
+needed, a control read must identify one successor before replay can
+continue. The tests drive each branch, a changed observation, and an
+unavailable control read. Evaluator training uses the observed states.
+[Branch replay controls](../tests/test_observed_task_learning.py)
+
 The 2D and 3D chat plot controls expose the supplied coordinates in a
 keyboard-accessible data table and preserve the plot specification.
 Chromium and WebKit checked the data, point selection, and width at

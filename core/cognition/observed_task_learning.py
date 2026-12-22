@@ -26,6 +26,7 @@ class ObservedTask:
 
     world: FiniteObservationWorld
     certificate: dict[str, Any]
+    _environment_resolvers: frozenset[str] = frozenset()
 
     @classmethod
     def from_trace(cls, trace: FiniteTraceSpec) -> ObservedTask:
@@ -35,7 +36,8 @@ class ObservedTask:
             raise ValueError("task learning requires a closed observed trace")
         world = FiniteObservationWorld.model_validate(result["world"])
         certificate = result["abstraction"]
-        task = cls(world, certificate)
+        resolvers = frozenset(branch["resolver"] for branch in result.get("environment_choices", ()))
+        task = cls(world, certificate, resolvers)
         task._checked_snapshot()
         return task
 
@@ -45,7 +47,11 @@ class ObservedTask:
         certificate = deepcopy(self.certificate)
         if not recheck_finite_abstraction(world, certificate):
             raise ValueError("task certificate did not replay against the observed world")
-        if any(row.owner != "hers" for row in world.states.values()):
+        resolvers = self._environment_resolvers
+        if (resolvers != {name for name, row in world.states.items() if row.owner != "hers"}
+                or world.start in resolvers
+                or any(world.states[name].terminal is not None or len(world.states[name].transitions) < 2
+                       or resolvers.intersection(world.states[name].transitions.values()) for name in resolvers)):
             raise ValueError("a single-agent task requires control of each step")
         return world, certificate
 
@@ -68,7 +74,7 @@ def fit_observed_task_evaluator(
     seen: set[tuple[Hashable, str, int]] = set()
     groups = certificate["class_by_state"]
     for name, state in world.states.items():
-        if state.terminal is not None:
+        if state.terminal is not None or name in task._environment_resolvers:
             continue
         reading = StateObservation(
             observation=state.observation, owner=state.owner, legal_actions=sorted(state.transitions),
@@ -99,7 +105,8 @@ class ObservedTaskEvaluation(BaseModel):
 def evaluate_observed_task(spec: ObservedTaskEvaluation) -> dict[str, Any]:
     """Report means with their support, grounded in a rechecked outcome certificate."""
     task = ObservedTask.from_trace(spec.trace)
-    observed = {row.observation for row in task.world.states.values() if row.terminal is None}
+    observed = {row.observation for name, row in task.world.states.items()
+                if row.terminal is None and name not in task._environment_resolvers}
     if spec.feature_classes.keys() != observed:
         raise ValueError("the projection must assign a class to each distinct nonterminal observation")
     fitted = fit_observed_task_evaluator(task, lambda reading: spec.feature_classes[reading.observation])
@@ -113,6 +120,22 @@ def evaluate_observed_task(spec: ObservedTaskEvaluation) -> dict[str, Any]:
     return {**body, "receipt_sha256": canonical_request_hash(body)}
 
 
+def _policy_action_bound(world: FiniteObservationWorld, certificate: dict[str, Any], resolvers: frozenset[str]) -> int:
+    """Count real actions on the longest response to the chosen winning policy."""
+    groups, outcomes, policy = (certificate[key] for key in ("class_by_state", "outcomes", "optimal_actions"))
+    winning = ((outcomes[group][1], name) for name, group in groups.items() if outcomes[group][0] == 1)
+    lengths: dict[str, int] = {}
+    for _, name in sorted(winning):
+        row = world.states[name]
+        if row.terminal is not None:
+            lengths[name] = 0
+        elif name in resolvers:
+            lengths[name] = max(lengths[target] for target in row.transitions.values())
+        else:
+            lengths[name] = 1 + lengths[row.transitions[policy[groups[name]][0]]]
+    return lengths[world.start]
+
+
 def replay_observed_task(
     task: ObservedTask,
     instrument: PublicHistoryInstrument,
@@ -124,10 +147,12 @@ def replay_observed_task(
     if type(max_actions) is not int or not 0 <= max_actions <= 512:
         raise ValueError("task replay requires a bounded action allowance")
     world, certificate = task._checked_snapshot()
+    resolvers = task._environment_resolvers
     groups = certificate["class_by_state"]
     state = world.start
     executed: list[str] = []
     measured: list[dict[str, Any]] = []
+    resolved: list[dict[str, str]] = []
     goal = certificate["outcomes"][groups[state]]
 
     def finish(reason: str) -> dict[str, Any]:
@@ -135,44 +160,54 @@ def replay_observed_task(
             "status": "verified" if reason == "goal_confirmed" else "unresolved",
             "reason": reason, "actions": executed, "observations": measured,
             "certificate_sha256": certificate["receipt_sha256"],
+            **({"resolved_outcomes": resolved} if resolved else {}),
         }
         return {**body, "receipt_sha256": canonical_request_hash(body)}
 
-    if goal[0] != 1 or goal[1] > max_actions:
+    if goal[0] != 1 or _policy_action_bound(world, certificate, resolvers) > max_actions:
         return finish("no_bounded_winning_policy")
 
-    def matches(sample: PublicObservation) -> bool:
-        reading = sample.reading
-        measured.append(reading.model_dump(mode="json"))
-        expected = world.states[state]
+    def matches(reading: StateObservation, name: str) -> bool:
+        expected = world.states[name]
         return (
             (reading.observation, reading.owner, reading.terminal)
             == (expected.observation, expected.owner, expected.terminal)
             and (reading.legal_actions is None or sorted(reading.legal_actions) == sorted(expected.transitions))
         )
 
-    def matches_with_controls(sample: PublicObservation) -> bool:
-        if not matches(sample):
-            return False
-        if world.states[state].terminal is not None or sample.reading.legal_actions is not None:
-            return True
-        if instrument.read_controls is None:
-            return False
-        controls = instrument.read_controls()
-        return matches(controls) and controls.reading.legal_actions is not None
+    def identify(sample: PublicObservation, candidates: tuple[str, ...]) -> str | None:
+        reading = sample.reading
+        measured.append(reading.model_dump(mode="json"))
+        matching = tuple(name for name in candidates if matches(reading, name))
+        if not matching:
+            return None
+        if reading.legal_actions is None and reading.terminal is None:
+            if instrument.read_controls is None:
+                return None
+            controls = instrument.read_controls().reading
+            measured.append(controls.model_dump(mode="json"))
+            if controls.legal_actions is None:
+                return None
+            matching = tuple(name for name in matching if matches(controls, name))
+        return matching[0] if len(matching) == 1 else None
 
-    if not matches_with_controls(instrument.reset()):
+    if identify(instrument.reset(), (state,)) is None:
         return finish("start_observation_changed")
 
     while world.states[state].terminal is None:
         action = certificate["optimal_actions"][groups[state]][0]
         accepted, sample = instrument.attempt(action)
         executed.append(action)
-        state = world.states[state].transitions[action]
         if accepted is not True:
             measured.append(sample.reading.model_dump(mode="json"))
             return finish("action_or_observation_changed")
-        if not matches_with_controls(sample):
+        destination = world.states[state].transitions[action]
+        candidates = tuple(world.states[destination].transitions.values()) if destination in resolvers else (destination,)
+        reached = identify(sample, candidates)
+        if reached is None:
             return finish("action_or_observation_changed")
+        if destination in resolvers:
+            resolved.append({"before": state, "action": action, "after": reached})
+        state = reached
 
     return finish("goal_confirmed" if confirm_goal() is True else "independent_goal_unconfirmed")

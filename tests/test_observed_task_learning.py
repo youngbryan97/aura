@@ -184,6 +184,59 @@ def test_a_checked_adversarial_graph_does_not_grant_control_of_another_actors_tu
         db.close()
 
 
+@pytest.mark.parametrize(("branch", "read_controls", "expected_actions", "expected_status"), [
+    ("accept", True, ["sample", "accept"], "verified"),
+    ("adjust", True, ["sample", "adjust"], "verified"),
+    ("unobserved", True, ["sample"], "unresolved"),
+    ("accept", False, ["sample"], "unresolved"),
+])
+def test_replay_follows_only_the_measured_branch_of_an_uncertain_task(branch, read_controls, expected_actions, expected_status):
+    spec = FiniteTraceSpec.model_validate({
+        "start": "idle",
+        "states": {
+            "idle": {"observation": "awaiting sample", "legal_actions": ["sample"]},
+            "accept": {"observation": "sample ready", "legal_actions": ["accept"]},
+            "adjust": {"observation": "sample ready", "legal_actions": ["adjust"]},
+            "done": {"observation": "measurement recorded", "terminal": 1},
+        },
+        "observations": [
+            {"before": "idle", "action": "sample", "after": "accept"},
+            {"before": "idle", "action": "sample", "after": "adjust"},
+            {"before": "accept", "action": "accept", "after": "done"},
+            {"before": "adjust", "action": "adjust", "after": "done"},
+        ],
+        "outcome_inventories": [{"state": "idle", "action": "sample", "successors": ["accept", "adjust"]}],
+    })
+    task = ObservedTask.from_trace(spec)
+    attempts = []
+
+    def reset():
+        return PublicObservation(spec.states["idle"])
+
+    def attempt(action):
+        attempts.append(action)
+        if action != "sample":
+            assert action == branch
+            return True, PublicObservation(spec.states["done"])
+        if branch == "unobserved":
+            return True, PublicObservation(StateObservation(observation="unrecognized sample"))
+        return True, PublicObservation(StateObservation(observation="sample ready"))
+
+    def controls():
+        return PublicObservation(spec.states[branch])
+
+    port = PublicHistoryInstrument(reset, attempt, controls if read_controls else None)
+    assert replay_observed_task(task, port, lambda: False, max_actions=1)["reason"] == "no_bounded_winning_policy"
+    assert not attempts
+    receipt = replay_observed_task(task, port, lambda: attempts == ["sample", branch], max_actions=2)
+    assert receipt["status"] == expected_status
+    assert receipt["actions"] == attempts == expected_actions
+    if expected_status == "verified":
+        assert receipt["resolved_outcomes"] == [{"before": "idle", "action": "sample", "after": branch}]
+    fitted = fit_observed_task_evaluator(task, lambda reading: reading.observation)
+    assert set(fitted) == {"awaiting sample", "sample ready"}
+
+
 @pytest.mark.asyncio
 async def test_observed_task_evaluation_can_run_as_a_native_problem(tmp_path: Path) -> None:
     from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, work_out_native_problem
