@@ -1001,7 +1001,11 @@ async def test_registered_reads_keep_the_requested_dependency_in_an_executable_p
 
 
 @pytest.mark.asyncio
-async def test_registered_read_plan_keeps_independent_work_when_one_input_is_open(monkeypatch):
+@pytest.mark.parametrize(("first", "gap"), (
+    ("Send a HEAD request.", "URL"),
+    ("Calibrate the refractometer.", "No registered operation"),
+))
+async def test_registered_read_plan_keeps_independent_work_when_one_step_is_open(monkeypatch, first, gap):
     from core.cognition import invoking_herself
     from core.skills.http_request import HttpRequestSkill
 
@@ -1013,20 +1017,20 @@ async def test_registered_read_plan_keeps_independent_work_when_one_input_is_ope
     engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
     engine._invoke_tool = AsyncCallRecorder(return_value={"ok": True, "effect_verified": True, "status_code": 200})
     goal = (
-        "Send a HEAD request. Then send a GET request to https://example.com/dependent. "
+        f"{first} Then send a GET request to https://example.com/dependent. "
         "Send a GET request to https://example.com/independent."
     )
 
     plan = await engine._decompose_goal(goal, "registered-open-read", {})
     unbound, dependent, independent = plan.steps
     assert unbound.status == StepStatus.SKIPPED and unbound.attempts == 0
-    assert "URL" in unbound.error
+    assert gap in unbound.error
     assert dependent.depends_on == [unbound.step_id]
     assert independent.depends_on == []
     all_blocked = await engine._decompose_goal(
         goal.rsplit("Send a GET request", 1)[0].strip(), "all-blocked", {},
     )
-    assert not all_blocked.steps and "URL" in all_blocked.context["unbound_result"]
+    assert not all_blocked.steps and gap in all_blocked.context["unbound_result"]
     proposed_mutation = await engine._decompose_goal(
         goal.replace("GET request to https://example.com/independent", "DELETE request to https://example.com/independent"),
         "mixed-effects", {},
@@ -1040,7 +1044,7 @@ async def test_registered_read_plan_keeps_independent_work_when_one_input_is_ope
 
     assert not result.succeeded and result.completion_status == SkillStatus.PARTIAL_SUCCESS
     assert (result.steps_completed, result.steps_total) == (1, 3)
-    assert "URL" in result.summary
+    assert gap in result.summary
     assert plan.steps[1].status == StepStatus.SKIPPED and plan.steps[1].attempts == 0
     assert plan.steps[2].status == StepStatus.SUCCEEDED
     ((tool, arguments, *_), _context), = engine._invoke_tool.await_args_list

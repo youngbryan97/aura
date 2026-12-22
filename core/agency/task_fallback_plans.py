@@ -833,8 +833,8 @@ class _BuildsAPlanWithoutTheModel:
                 groups = ()
             else:
                 groups = tuple(read_operations(part, catalog) for part in parts)
-        if groups and any(not group for group in groups):
-            return None  # A typed result consumer may still bind through the chain planner.
+        if groups and not any(groups):
+            return None
 
         if not groups:
             return open_plan("This request exceeds the plan's operation limit.")
@@ -842,10 +842,18 @@ class _BuildsAPlanWithoutTheModel:
         open_steps = set()
         current = discoverable_skills()
         for index, group in enumerate(groups):
-            if len(group) != 1:
-                return open_plan("Which operation should run?")
             step_id = f"{plan_id}_s{index}"
             dependencies = [steps[prior].step_id for prior in clauses.dependencies(index)] if clauses is not None else []
+            if not group:
+                steps.append(TaskStep(
+                    step_id, "Identify the requested operation", "", {}, "", depends_on=dependencies,
+                    asked=parts[index], status=StepStatus.SKIPPED,
+                    error="No registered operation could be bound to this request.",
+                ))
+                open_steps.add(step_id)
+                continue
+            if len(group) != 1:
+                return open_plan("Which operation should run?")
             reading, = group
             if reading.arguments is None or reading.effect_scope is None or reading.pending is not None:
                 detail = reading.pending.question if reading.pending is not None else reading.gap

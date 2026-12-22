@@ -503,6 +503,10 @@ dependencies. An absent or
 incompatible result leaves the plan open. The [chat group controls](../tests/test_chat_binding_clarification.py)
 remove an operation after the group starts. The changed member and its
 dependent work stay open while the remaining independent read completes.
+A separately parsed directive with no bound registered operation also keeps
+its place in a read-only plan. A dependent read stays blocked after reopening.
+The independent read can complete, and the result reports the unbound
+directive.
 
 An interrupted read-only alternative now retains the replacement plan, the
 verified steps it carried forward, and the attempted reads for each clause.
