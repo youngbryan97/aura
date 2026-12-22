@@ -2085,9 +2085,29 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             resolved = self._resolve_step_args(step.args, plan, step, input_digests=current)
             if current != step.observed_input_digests:
                 raise ValueError(f"Step {step.step_id!r} depended on an earlier result that changed")
+        from core.cognition.floor_execution import FLOOR_TASK_TOOL
+
+        problem = resolved.get("problem")
         if isinstance(result, dict) and "computation_receipt" in result:
-            if not self._checked_computation_receipt(result, resolved.get("problem")):
+            if not self._checked_computation_receipt(result, problem):
                 raise ValueError(f"Retained step {step.step_id!r} has a different computation receipt")
+            summary = result.get("summary")
+            if not isinstance(summary, str) or not summary.strip():
+                raise ValueError(f"Retained step {step.step_id!r} lacks its computation summary")
+            expected = self._compact_tool_result(summary)
+            if put := [str(resolved[field]) for field, binding in step.result_bindings.items() if binding.put_in]:
+                expected = self._compact_tool_result(f"{'; '.join(put)}: {expected}")
+            if step.result_summary != expected:
+                raise ValueError(f"Retained step {step.step_id!r} has a different computation summary")
+        elif step.tool == FLOOR_TASK_TOOL:
+            from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, native_directive_input, read_native_problem
+
+            if isinstance(problem, ObservedFileText):
+                native = read_native_problem(problem.text, max_chars=OBSERVED_PROBLEM_CHARS) is not None
+            else:
+                native = isinstance(problem, str) and native_directive_input(problem) is not None
+            if native:
+                raise ValueError(f"Retained step {step.step_id!r} lacks its computation receipt")
 
     def _capture_bound_outputs(self, step: TaskStep, plan: TaskPlan, result: Any) -> None:
         uses = {
@@ -2268,8 +2288,9 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                         if (isinstance(raw_result, dict)
                                 and isinstance(raw_result.get("computation_receipt"), dict)):
                             encoded_receipt = json.dumps(raw_result, ensure_ascii=False, allow_nan=False).encode()
-                            if len(encoded_receipt) <= self.MAX_BOUND_RESULT_BYTES:
-                                step.raw_result = raw_result
+                            if len(encoded_receipt) > self.MAX_BOUND_RESULT_BYTES:
+                                raise ValueError("the computation receipt exceeds the retained result size limit")
+                            step.raw_result = raw_result
                         # Off her event loop: who a search was after is read from its pages by her grammar and her reader.
                         await asyncio.to_thread(self._capture_bound_outputs, step, plan, raw_result)
                     except (KeyError, TypeError, ValueError) as exc:

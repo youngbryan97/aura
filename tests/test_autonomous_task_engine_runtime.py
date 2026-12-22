@@ -2775,23 +2775,41 @@ async def test_read_only_plan_preserves_other_ports_when_one_observation_is_miss
 
 
 @pytest.mark.asyncio
-async def test_a_checked_native_result_survives_recovery_with_its_complete_receipt():
+@pytest.mark.parametrize("receipt_fits", (True, False))
+async def test_a_checked_native_result_survives_recovery_with_its_complete_receipt(monkeypatch, receipt_fits):
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
     engine._persist_plan_state = AsyncCallRecorder(return_value=True)
+    if not receipt_fits:
+        monkeypatch.setattr(engine, "MAX_BOUND_RESULT_BYTES", 32)
     goal = "Model thermal equilibrium."
     plan = await engine._decompose_goal(goal, "native-recovery", None)
     plan.token_id = engine._capability_manager.generate_token([step.tool for step in plan.steps]).token_id
     await engine._execute_step_with_retry(plan.steps[0], plan)
+    if not receipt_fits:
+        assert not plan.steps[0].verified
+        assert "exceeds the retained result size limit" in plan.steps[0].error
+        return
     assert plan.steps[0].verified
     saved = TaskPlan.from_runtime_dict(json.loads(json.dumps(plan.to_runtime_dict())))
-    receipt = saved.steps[0].raw_result["computation_receipt"]
+    step = saved.steps[0]
+    receipt = step.raw_result["computation_receipt"]
     assert receipt["worker_evidence"]["equilibrium_kelvin"] == "300"
     assert (await engine._synthesize_result(saved, duration=0)).succeeded
-    saved.steps[0].args["problem"] = "Model heat death."
+    original_summary = step.result_summary
+    step.result_summary = "Invented display text"
+    altered = await engine._synthesize_result(saved, duration=0)
+    assert not altered.succeeded and "different computation summary" in altered.summary
+    step.result_summary = original_summary
+    original_result = step.raw_result
+    step.raw_result = original_summary
+    missing = await engine._synthesize_result(saved, duration=0)
+    assert not missing.succeeded and "lacks its computation receipt" in missing.summary
+    step.raw_result = original_result
+    step.args["problem"] = "Model heat death."
     mismatched = await engine._synthesize_result(saved, duration=0)
     assert not mismatched.succeeded and "different computation receipt" in mismatched.summary
-    saved.steps[0].args["problem"] = goal
+    step.args["problem"] = goal
     receipt["answer"] = "an invented answer"
     damaged = await engine._synthesize_result(saved, duration=0)
     assert not damaged.succeeded and "different computation receipt" in damaged.summary
