@@ -137,3 +137,28 @@ def test_an_act_that_needs_words_is_not_taken_on_her_mind_alone():
     over = ActionOption(name="start over", detail="raise the number from the start", needs_words=True)
     assert _taken([*_options("up"), over], think=_voice("start over"), graph=_Graph()) == "up"
     assert _taken([over], think=_voice("start over"), graph=_Graph()) is None
+
+
+@pytest.mark.parametrize("rejected", [("blocked",), ("first", "blocked", "third")])
+def test_an_excluded_action_stays_out_of_the_fallback_and_follow_ons(monkeypatch, rejected):
+    monkeypatch.setattr(mind, "_ANSWERERS", mind._ANSWERERS.copy())
+    monkeypatch.setattr(mind, "_RESTS_ON", mind._RESTS_ON.copy())
+    monkeypatch.setattr(mind, "_READS_WORDS", mind._READS_WORDS.copy())
+
+    @mind.answers("observed control state", kinds=(which.WHICH_ACT,))
+    async def excludes(_asked):
+        return mind.Answer("observed control state", rules_out=frozenset(rejected))
+
+    options = _options("first", "blocked", "third")
+    history = [Attempt(option="earlier", expected="", verdict=Verdict(held=True, observed_change=True))]
+    settled = asyncio.run(deliberate(
+        "raise the number", "a board", options, think=None, lived=False,
+        announce=False, history=history, graph=_Graph(),
+    ))
+    if len(rejected) == len(options):
+        assert settled.chosen is None and settled.reason == "every option was ruled out"
+        assert not settled.then
+    else:
+        assert settled.heard.chosen is None
+        assert settled.chosen.name == "first"
+        assert [option.name for option in settled.then] == ["third"]

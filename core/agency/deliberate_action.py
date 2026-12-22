@@ -1055,12 +1055,14 @@ async def deliberate(
         her_own_why = _why_her_mind_took(heard, chosen, foresight)
         ranking = _ranked_by_her_mind(heard, ranking)
     else:
-        if heard is not None and structural is not None and structural.name not in heard.standing:
-            survivors = [option for option in admissible if option.name in heard.standing]
-            ranking.clear()
-            structural, why = choose_without_language(survivors, history, ranked=ranking)
-            if structural is None:
-                why = heard.why or why
+        if heard is not None:
+            ranking = [option for option in ranking if option.name in heard.standing]
+            if structural is not None and structural.name not in heard.standing:
+                survivors = [option for option in admissible if option.name in heard.standing]
+                ranking.clear()
+                structural, why = choose_without_language(survivors, history, ranked=ranking)
+                if structural is None:
+                    why = heard.why or why
         if structural is None:
             return Deliberation(
                 goal=goal,

@@ -63,8 +63,6 @@ def ranked_by(heard: Heard, order: Sequence[Any]) -> list[Any]:
     """``order`` as her mind stands on it: what it stands most for first, what it ruled out left out, and those it
     stands on alike in the order given."""
     standing = heard.standing
-    if not standing:
-        return list(order)
     at = {id(one): i for i, one in enumerate(order)}
     kept = [one for one in order if str(one.name) in standing]
     return sorted(kept, key=lambda one: (-standing[str(one.name)], at[id(one)]))
