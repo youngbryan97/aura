@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict, deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import combinations
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -201,41 +201,53 @@ def _group(signatures: Mapping[str, tuple]) -> dict[str, int]:
     return {state: names.setdefault(signature, len(names)) for state, signature in signatures.items()}
 
 
-def _stable_classes(states: Mapping[str, FiniteStateObservation]) -> dict[str, int]:
-    """Split by incoming actions to the current classes, visiting smaller halves next."""
+def _stable_classes(
+    states: Mapping[str, FiniteStateObservation], called: Callable[[str, str], str] | None = None,
+) -> dict[str, int]:
+    """Split by incoming actions to the current classes, visiting smaller parts next.
+
+    ``called`` gives the name an action goes by in a state. Actions that go by one name there are told apart only by
+    how many of them lead to each class, so what is found holds whatever each of them is really called.
+    """
     partition = _group({name: _facts(states[name]) for name in sorted(states)})
     blocks: list[set[str]] = [set() for _ in set(partition.values())]
     incoming: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for name, row in states.items():
         blocks[partition[name]].add(name)
         for action, successor in row.transitions.items():
-            incoming[successor].append((action, name))
+            incoming[successor].append((action if called is None else called(name, action), name))
     pending = deque(range(len(blocks)))
     while pending:
-        predecessors: dict[str, list[str]] = defaultdict(list)
+        predecessors: dict[str, Counter[str]] = defaultdict(Counter)
         for destination in blocks[pending.popleft()]:
             for action, source in incoming.get(destination, ()):
-                predecessors[action].append(source)
+                predecessors[action][source] += 1
         for sources in predecessors.values():
-            touched: dict[int, set[str]] = defaultdict(set)
-            for source in sources:
-                touched[partition[source]].add(source)
-            for group, subset in touched.items():
-                block = blocks[group]
-                if len(subset) == len(block):
-                    continue
-                smaller = subset if len(subset) * 2 <= len(block) else block - subset
-                block.difference_update(smaller)
-                new_group = len(blocks)
-                blocks.append(smaller)
-                for source in smaller:
-                    partition[source] = new_group
-                # An already queued group keeps its place with the larger half.
-                # Once a previous splitter was processed, its smaller half
-                # suffices to distinguish the two new blocks.
-                pending.append(new_group)
+            touched: dict[int, dict[int, set[str]]] = defaultdict(lambda: defaultdict(set))
+            for source, times in sources.items():
+                touched[partition[source]][times].add(source)
+            for group, by_times in touched.items():
+                for smaller in _all_but_the_largest(blocks[group], list(by_times.values())):
+                    blocks[group].difference_update(smaller)
+                    new_group = len(blocks)
+                    blocks.append(smaller)
+                    for source in smaller:
+                        partition[source] = new_group
+                    # An already queued group keeps its place with the largest part.
+                    # Once a previous splitter was processed, its smaller parts
+                    # suffice to distinguish the new blocks.
+                    pending.append(new_group)
     renumbered: dict[int, int] = {}
     return {name: renumbered.setdefault(group, len(renumbered)) for name, group in partition.items()}
+
+
+def _all_but_the_largest(block: set[str], parts: list[set[str]]) -> list[set[str]]:
+    """The parts to take out of a block: those given and whatever they leave, without the largest."""
+    left = len(block) - sum(map(len, parts))
+    parts.sort(key=len)
+    if left >= len(parts[-1]):
+        return parts
+    return [*parts[:-1], *([block.difference(*parts)] if left else [])]
 
 
 def _checked_representatives(
@@ -1188,14 +1200,30 @@ def _derive_correspondence(
     return correspondence
 
 
-def _action_profiles(states: Mapping[str, FiniteStateObservation]) -> dict[str, set[tuple]]:
-    """Record the observed precondition and successor kinds for each action."""
-    facts = {name: (_facts(row), len(row.transitions)) for name, row in states.items()}
+def _action_profiles(states: Mapping[str, FiniteStateObservation], kinds: Mapping[str, Any]) -> dict[str, set[tuple]]:
+    """Record the kind of state each action was seen in and the kind it led to."""
     profiles: dict[str, set[tuple]] = defaultdict(set)
     for name, row in states.items():
         for action, following in row.transitions.items():
-            profiles[action].add((facts[name], facts[following]))
+            profiles[action].add((kinds[name], kinds[following]))
     return profiles
+
+
+def _at_a_glance(states: Mapping[str, FiniteStateObservation]) -> dict[str, tuple]:
+    return {name: (_facts(row), len(row.transitions)) for name, row in states.items()}
+
+
+def _kinds_in_both(
+    source: Mapping[str, FiniteStateObservation], target: Mapping[str, FiniteStateObservation], settled: Mapping[str, str],
+) -> tuple[dict[str, int], dict[str, int]]:
+    """Kinds of state across two worlds, by all that can follow from each, with only the ``settled`` actions named."""
+    known = {"target:" + action: original for action, original in settled.items()}
+    known.update({"source:" + original: original for original in settled.values()})
+    joined = {prefix + name: row.model_copy(update={"transitions": {a: prefix + to for a, to in row.transitions.items()}})
+              for prefix, states in (("source:", source), ("target:", target)) for name, row in states.items()}
+    unnamed = "\0"
+    kinds = _stable_classes(joined, lambda state, action: known.get(state[:7] + action, unnamed))
+    return {name: kinds["source:" + name] for name in source}, {name: kinds["target:" + name] for name in target}
 
 
 class AmbiguousActionCorrespondence(ValueError):
@@ -1255,64 +1283,81 @@ def discover_finite_correspondences(
     return actions, observations
 
 
+def _could_be(
+    source: Mapping[str, set[tuple]], target: Mapping[str, set[tuple]], settled: Mapping[str, str],
+) -> dict[str, tuple[str, ...]]:
+    """For each action not settled yet, the ones that were seen doing everything it was seen doing."""
+    taken = set(settled.values())
+    # One observed edge suffices to rule out a name that never exhibited it.
+    # Verify the rest of each profile after this inexpensive lookup.
+    required = {name: next(iter(profile)) for name, profile in target.items() if name not in settled}
+    by_fact: dict[tuple, set[str]] = {fact: set() for fact in required.values()}
+    indexed = set(by_fact)
+    for action, profile in source.items():
+        for fact in indexed.intersection(profile):
+            by_fact[fact].add(action)
+    return {action: tuple(original for original in sorted(by_fact[fact] - taken) if target[action] <= source[original])
+            for action, fact in required.items()}
+
+
 def _discover_renaming(
     source_states: Mapping[str, FiniteStateObservation], target_states: Mapping[str, FiniteStateObservation],
     anchors: Mapping[str, str],
 ) -> dict[str, str]:
-    source_profiles, target_profiles = _action_profiles(source_states), _action_profiles(target_states)
+    source_profiles = _action_profiles(source_states, _at_a_glance(source_states))
+    target_profiles = _action_profiles(target_states, _at_a_glance(target_states))
     if len(source_profiles) > 128 or len(target_profiles) > 128:
         raise ValueError("action correspondence exceeded the symbol budget")
     if (anchors.keys() - target_profiles.keys() or set(anchors.values()) - source_profiles.keys()
             or len(set(anchors.values())) != len(anchors)):
         raise ValueError("each action anchor needs distinct observed actions from both worlds")
-    reserved = set(anchors.values())
-    # One observed edge suffices to rule out a name that never exhibited it.
-    # Verify the rest of each profile after this inexpensive lookup.
-    required = {name: next(iter(profile)) for name, profile in target_profiles.items() if name not in anchors}
-    by_fact: dict[tuple, set[str]] = {fact: set() for fact in required.values()}
-    indexed = set(by_fact)
-    for action, profile in source_profiles.items():
-        for fact in indexed.intersection(profile):
-            by_fact[fact].add(action)
-    candidates = {}
-    for action, profile in target_profiles.items():
-        anchor = anchors.get(action)
-        pool = {anchor} if anchor is not None else by_fact[required[action]] - reserved
-        candidates[action] = tuple(original for original in sorted(pool) if profile <= source_profiles[original])
     remaining_branches = 1024
     remaining_checks = 32
     verified: dict[str, str] | None = None
-    assigned: dict[str, str] = {}
 
-    def search(used: set[str]) -> None:
-        nonlocal remaining_branches, remaining_checks, verified
-        if len(assigned) == len(candidates):
-            if remaining_checks <= 0:
-                raise ValueError("action correspondence exceeded the verification budget")
-            remaining_checks -= 1
-            try:
-                _derive_correspondence(source_states, target_states, assigned)
-            except ValueError:
-                return
-            if verified is not None:
-                different = min(name for name in verified if verified[name] != assigned[name])
-                raise AmbiguousActionCorrespondence(different, tuple(sorted((verified[different], assigned[different]))))
-            verified = dict(assigned)
+    def check(assigned: dict[str, str]) -> None:
+        nonlocal remaining_checks, verified
+        if remaining_checks <= 0:
+            raise ValueError("action correspondence exceeded the verification budget")
+        remaining_checks -= 1
+        try:
+            _derive_correspondence(source_states, target_states, assigned)
+        except ValueError:
             return
-        action, options = min(
-            ((name, tuple(candidate for candidate in options if candidate not in used))
-             for name, options in candidates.items() if name not in assigned),
-            key=lambda item: (len(item[1]), item[0]),
-        )
-        for original in options:
+        if verified is not None:
+            different = min(name for name in verified if verified[name] != assigned[name])
+            raise AmbiguousActionCorrespondence(different, tuple(sorted((verified[different], assigned[different]))))
+        verified = assigned
+
+    def search(settled: dict[str, str], options: dict[str, tuple[str, ...]]) -> None:
+        """Settle what has one option, look again by all that can follow, and try the options only of what is still open."""
+        nonlocal remaining_branches
+        if any(len(could) > 1 for could in options.values()):
+            here, there = _kinds_in_both(source_states, target_states, settled)
+            source, target = _action_profiles(source_states, here), _action_profiles(target_states, there)
+            if any(not target[action] <= source[original] for action, original in settled.items()):
+                return
+            options = _could_be(source, target, settled)
+        if not all(options.values()):
+            return
+        only = {action: could[0] for action, could in options.items() if len(could) == 1}
+        if len(set(only.values())) != len(only):
+            return
+        if len(only) == len(options):
+            check({**settled, **only})
+            return
+        action = min((name for name in options if name not in only), key=lambda name: (len(options[name]), name))
+        for original in options[action]:
+            if original in only.values():
+                continue
             if remaining_branches <= 0:
                 raise ValueError("action correspondence exceeded the search budget")
             remaining_branches -= 1
-            assigned[action] = original
-            search(used | {original})
-            del assigned[action]
+            search({**settled, **only, action: original}, {name: could for name, could in options.items()
+                                                          if name not in only and name != action})
 
-    search(set())
+    if all(target_profiles[action] <= source_profiles[original] for action, original in anchors.items()):
+        search(dict(anchors), _could_be(source_profiles, target_profiles, anchors))
     if verified is None:
         raise ValueError("no action correspondence fits the observed behavior")
     return verified
