@@ -168,6 +168,24 @@ def _is_of_the_whole(noun: Any) -> bool:
     return True
 
 
+def _is_asked_about(document: Any, noun: Any) -> bool:
+    """Whether a length stands in a question that wants to know if it holds, or held: "would your answer be longer than 40
+    words?", "did you write 300 words?". "Could you explain it in under 40 words?" and "what is it, in 40 words?" set one."""
+    ends = next((token.text for token in document[noun.i:] if token.text in {".", "?", "!"} or token.is_space and "\n" in token.text), "")
+    if ends != "?":
+        return False
+    below, verb = noun, noun.head
+    while verb.pos_ not in {"VERB", "AUX"} and verb.head is not verb:
+        below, verb = verb, verb.head
+    subject = next((child for child in verb.children if child.dep_ in {"nsubj", "nsubjpass"}), None)
+    if subject is None:
+        return False
+    opens = next((one.lower_ for one in (*verb.children, verb) if one.pos_ == "AUX" and one.i < subject.i), "")
+    if opens in {"can", "could"} or opens in {"will", "would"} and subject.lower_ == "you":
+        return False
+    return below.dep_ != "prep" or opens in {"did", "had", "have", "has"}
+
+
 def how_long_a_reply_is_to_be(request: str) -> tuple[Allowed, ...] | None:
     """The length a request sets for the whole reply, in words, sentences or paragraphs; None without her grammar.
 
@@ -185,7 +203,7 @@ def how_long_a_reply_is_to_be(request: str) -> tuple[Allowed, ...] | None:
         if index in inside or number_said(token) is None:
             continue
         noun = _what_it_counts(document, index)
-        if noun is None or not _is_of_the_whole(noun):
+        if noun is None or not _is_of_the_whole(noun) or _is_asked_about(document, noun):
             continue
         limit = ends[index][:2] if index in ends else _allowed(document, index, index, noun)
         if limit is not None and Fraction(limit[0]).denominator == 1:

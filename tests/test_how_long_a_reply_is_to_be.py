@@ -34,6 +34,26 @@ def test_a_count_of_some_of_the_words_is_no_length(request_):
     assert "word" not in _read(request_)
 
 
+@pytest.mark.parametrize("request_", [
+    "Would your answer about kelp be longer than 40 words?",
+    "Is your last reply longer than 40 words?",
+    "Did you write more than 300 words yesterday?",
+    "How many of these notes have more than 300 words?",
+])
+def test_a_length_that_is_asked_about_is_not_asked_for(request_):
+    assert _read(request_) == {}
+
+
+@pytest.mark.parametrize("request_", [
+    "Could you explain kelp in under 40 words?",
+    "What is kelp, in under 40 words?",
+    "Would you explain kelp in under 40 words?",
+    "Can your answer be shorter than 40 words?",
+])
+def test_a_question_may_still_set_the_length_of_its_answer(request_):
+    assert _read(request_) == {"word": (0, 39)}
+
+
 def test_a_reply_outside_the_length_is_known_to_be():
     from core.conversation.response_request_coverage import _lengths_not_kept
 
