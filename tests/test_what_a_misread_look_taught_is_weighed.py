@@ -159,3 +159,18 @@ def test_what_an_earlier_reading_held_to_change_is_weighed_by_the_positions_it_k
     assert read.becomings("Q") == [] and read.becomings("P") == ["Q"]
     # Once: what is kept now was counted by this reading.
     assert read.read_by == READING and not read.stays_unchecked
+
+
+def test_a_landing_read_as_staying_where_the_kind_nearly_always_changes_tells_against_no_becoming() -> None:
+    """MEASURED 22 December 2026 on her record: on the far row a stepper of hers had become one kind 29 times, another
+    once, and once was read as still itself. The one look that it stayed was held against the second becoming, which
+    the log of her games shows was made, and an ending worked out from her rules had six placements wrong for it."""
+    rules = _rules()
+    for _ in range(29):
+        rules._becomes("P", Move((6, 0), (FAR, 0), becomes="Q"), FAR)
+    rules._becomes("P", Move((6, 0), (FAR, 0), becomes="R"), FAR)
+    rules._becomes("P", Move((6, 1), (FAR, 1)), FAR)
+    assert rules.becomings("P") == ["Q", "R"]
+    for _ in range(4):
+        rules._becomes("P", Move((6, 1), (FAR, 1)), FAR)
+    assert rules.becomings("P") == ["Q"], "stayed too often for the staying to be the misreading"

@@ -801,6 +801,8 @@ class HowThePiecesMove:
         steppers become nothing there."""
         far = self.rows - 1
         counts, against = self.became_at.get(kind, {}).get(far, {}), self.stayed_at.get(kind, {}).get(far, 0)
+        # Where a kind nearly always changes, the look that said it stayed is the misreading, and tells against nothing.
+        against = 0 if against <= AGAINST_AT_MOST * sum(counts.values()) else against
         held = []
         for other in self.becomes.get(kind, []):
             seen = counts.get(other, 0)
@@ -812,9 +814,7 @@ class HowThePiecesMove:
             # Contradicted as often as seen, below what a way is believed on, is not held: LIVE 25 November 2026 her
             # slanting runner, held from one look to become her many-way runner on the far row, went there, stayed what
             # it was, and was still held to have become it, one against one; she played on as if it had.
-            if seen < SEEN_TO_BELIEVE and against and against >= seen:
-                continue
-            if against and seen <= AGAINST_AT_MOST * against:
+            if (seen < SEEN_TO_BELIEVE and against >= seen) or seen <= AGAINST_AT_MOST * against:
                 continue
             held.append(other)
         return held
