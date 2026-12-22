@@ -15,20 +15,21 @@ pytestmark = pytest.mark.unit
 
 
 def _recovery_helper(namespace):
-    """Execute the production closure without starting the desktop server."""
+    """Execute the production closure, and the one it asks her through, without starting the desktop server."""
     source = Path("interface/routes/chat.py")
     tree = ast.parse(source.read_text(encoding="utf-8"))
-    helper = next(
+    helpers = [
         node for node in ast.walk(tree)
         if isinstance(node, ast.AsyncFunctionDef)
-        and node.name == "_try_serve_grounded_recovery"
-    )
+        and node.name in ("_think_for_this_turn", "_try_serve_grounded_recovery")
+    ]
     factory = ast.parse(
         "def factory():\n"
         "    pending_exchange_id = None\n"
+        "    _conversation_resume_handle_for_turn = ''\n"
         "    return _try_serve_grounded_recovery\n"
     ).body[0]
-    factory.body.insert(1, helper)
+    factory.body[2:2] = helpers
     module = ast.Module(body=[factory], type_ignores=[])
     # Builds the closure under test from the module's own source.
     exec(compile(ast.fix_missing_locations(module), str(source), "exec"), namespace)  # noqa: S102
@@ -74,6 +75,15 @@ async def test_recovery_continues_only_an_owned_generation(monkeypatch, owned):
         # Her answer's own time, which starts again when a page she read is handed to her turn.
         "_her_answer_clock": {"from": started},
         "preflight_context_message": question,
+        "effective_user_message": question,
+        "_original_user_message": question,
+        "_declared_interlocutor": None,
+        "referential_anchor": "",
+        "Any": object,
+        "action_episode_evidence": "",
+        "prior_answer_provenance": None,
+        "desktop_required_search_evidence": None,
+        "_preflight": SimpleNamespace(evidence_profile=None),
         "_turn_sensory_evidence": None,
         "_chat_session_id": "test-session",
         "chat_origin": "user",

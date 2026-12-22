@@ -43,7 +43,7 @@ class _Rewrites:
     def __init__(self, rewrite: str | None):
         self._rewrite = rewrite
 
-    def assess(self, answer, *, verification=None, evidence=None, tool_verified=False):
+    def assess(self, answer, *, verification=None, evidence=None, tool_verified=False, include_live_felt=True):
         return CalibrationReport(
             overall=EpistemicStatus(next(iter(EpistemicStatus)).value),
             confidence=0.9,

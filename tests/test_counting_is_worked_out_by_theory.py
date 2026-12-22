@@ -128,12 +128,20 @@ def test_a_sum_too_long_to_add_up_is_worked_out():
     assert sum_by_formula("k", "k", 1, str(10 ** 12)) == str(10 ** 12 * (10 ** 12 + 1) // 2)
 
 
+def test_a_decimal_is_read_as_the_fraction_it_writes():
+    from fractions import Fraction
+
+    formula = sum_by_formula("0.3*k**2 - 0.07*k", "k", 1, "n")
+    for n in range(1, 30):
+        by_hand = sum(Fraction(3, 10) * k * k - Fraction(7, 100) * k for k in range(1, n + 1))
+        assert eval(formula, {"__builtins__": {}}, {"n": Fraction(n)}) == by_hand, formula
+
+
 @pytest.mark.parametrize(("expression", "first", "last"), [
     ("1/(k*(k+1))", -3, "5"),       # it divides by nothing at -1 and 0
     ("1/(k - m)", 1, "n"),          # and may here
     ("2**k", 0, str(10 ** 12)),     # too long to write out
     ("1/k", 1, "n"),                # there is no such formula
-    ("0.1*k", 1, "n"),              # a decimal is not exact
     ("k == 1", 1, "n"),
     ("k", 5, "3"),
     ("k", 1, "k"),
